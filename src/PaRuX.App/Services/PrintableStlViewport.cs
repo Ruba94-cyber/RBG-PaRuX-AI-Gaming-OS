@@ -245,7 +245,17 @@ internal sealed class PrintableStlViewport
     // A single exact cross-section line, not a fit test. Call only with the
     // held bytes of this viewport after verifying the receipt and one closed shell.
     internal double? MeasureCenteredGap(ReadOnlySpan<byte> bytes, double heightAboveBaseMm,
-        PrintableGapAxis axis, CancellationToken ct)
+        PrintableGapAxis axis, CancellationToken ct) =>
+        MeasureGapAtPoint(bytes, heightAboveBaseMm, axis, 0, 0, requireSingleGap: true, ct);
+
+    // Offsets specify the chosen point in world X/Y relative to the unsampled
+    // bounds center, not a presumed hole center or an absolute STL origin.
+    internal double? MeasureGapAtPoint(ReadOnlySpan<byte> bytes, double heightAboveBaseMm,
+        PrintableGapAxis axis, double xOffsetMm, double yOffsetMm, CancellationToken ct) =>
+        MeasureGapAtPoint(bytes, heightAboveBaseMm, axis, xOffsetMm, yOffsetMm, requireSingleGap: false, ct);
+
+    private double? MeasureGapAtPoint(ReadOnlySpan<byte> bytes, double heightAboveBaseMm,
+        PrintableGapAxis axis, double xOffsetMm, double yOffsetMm, bool requireSingleGap, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (axis is not (PrintableGapAxis.X or PrintableGapAxis.Y) || !double.IsFinite(heightAboveBaseMm) || heightAboveBaseMm <= 0 ||
@@ -254,12 +264,18 @@ internal sealed class PrintableStlViewport
             bytes.Length != Prefix + TriangleBytes * TriangleCount ||
             BinaryPrimitives.ReadUInt32LittleEndian(bytes.Slice(80, 4)) != TriangleCount) return null;
 
-        bool alongX = axis == PrintableGapAxis.X;
-        double targetY = alongX ? ((double)_min.Y + _max.Y) / 2 : ((double)_min.X + _max.X) / 2;
-        double targetZ = _min.Z + heightAboveBaseMm;
-        double centerX = alongX ? ((double)_min.X + _max.X) / 2 : ((double)_min.Y + _max.Y) / 2;
+        double probeX = ((double)_min.X + _max.X) / 2 + xOffsetMm;
+        double probeY = ((double)_min.Y + _max.Y) / 2 + yOffsetMm;
         const double edgeToleranceMm = 1e-8;
-        Span<(double X, int Direction)> crossings = stackalloc (double, int)[4];
+        if (!(probeX > _min.X + edgeToleranceMm && probeX < _max.X - edgeToleranceMm
+            && probeY > _min.Y + edgeToleranceMm && probeY < _max.Y - edgeToleranceMm)) return null;
+        bool alongX = axis == PrintableGapAxis.X;
+        double targetY = alongX ? probeY : probeX;
+        double targetZ = _min.Z + heightAboveBaseMm;
+        double selectedX = alongX ? probeX : probeY;
+        // Bound both persistent stack space and the amount of crossing sorting.
+        Span<(double X, int Direction)> crossings = stackalloc (double, int)[64];
+        int crossingLimit = requireSingleGap ? 4 : crossings.Length;
         int n = 0;
         for (int face = 0; face < TriangleCount; face++)
         {
@@ -292,10 +308,10 @@ internal sealed class PrintableStlViewport
 
             // Do not guess parity through a vertex, edge, or near-tangent face.
             if (Math.Abs(ab.Side) <= ab.Tolerance || Math.Abs(bc.Side) <= bc.Tolerance ||
-                Math.Abs(ca.Side) <= ca.Tolerance || n == crossings.Length) return null;
+                Math.Abs(ca.Side) <= ca.Tolerance || n == crossingLimit) return null;
             double x = (bc.Side * a.X + ca.Side * b.X + ab.Side * c.X) / area;
             if (!double.IsFinite(x)) return null;
-            // At most four admitted values: insertion order avoids allocations.
+            // A small bounded insertion sort keeps the exact crossing order.
             int at = n++;
             while (at > 0 && crossings[at - 1].X > x)
             {
@@ -306,12 +322,17 @@ internal sealed class PrintableStlViewport
         }
 
         ct.ThrowIfCancellationRequested();
-        if (n != 4 || !(crossings[1].X + edgeToleranceMm < centerX &&
-            centerX < crossings[2].X - edgeToleranceMm)) return null;
-        for (int i = 1; i < crossings.Length; i++)
+        if (n < 4 || (n & 1) != 0) return null;
+        for (int i = 1; i < n; i++)
             if (crossings[i].X - crossings[i - 1].X <= edgeToleranceMm ||
                 crossings[i].Direction == crossings[i - 1].Direction) return null;
-        return crossings[2].X - crossings[1].X;
+        // A closed shell is outside before the first crossing. After sorting,
+        // [0,1] is material; each [odd, next even] pair is an interior opening.
+        // Never return exterior space, material, or a point on a boundary.
+        for (int left = 1; left < n - 1; left += 2)
+            if (crossings[left].X + edgeToleranceMm < selectedX && selectedX < crossings[left + 1].X - edgeToleranceMm)
+                return crossings[left + 1].X - crossings[left].X;
+        return null;
 
         // Treat the chosen horizontal axis as the probe's X and the other
         // horizontal axis as its fixed Y. Z stays relative to the same mesh base.

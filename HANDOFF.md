@@ -1,3 +1,8 @@
+## 2026-12-15 - Measure explicit off-center openings in the existing STL inspector
+
+- This commit enables explicit X/Y-offset opening measurement in the existing verified-file inspector; the same part can have distinct measured openings. Empty offsets keep the centered check, invalid positions do not guess, and the original bytes are unchanged.
+- Linux: 105/105 direct linked geometry and source-wiring checks, including known offset 5 mm and 3 mm openings. Actual WinUI, physical tolerances, slicer and printing remain NOT RUN.
+
 ## 2026-12-15 - Reject masked Git paths in unsigned Windows candidate preflight
 
 - This commit refuses assume-unchanged and skip-worktree tracked paths before the shared exact-source preflight and does not rely on an optional filesystem monitor. No path is printed and no build, install or signing is performed.

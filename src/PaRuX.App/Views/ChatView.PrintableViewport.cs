@@ -881,11 +881,14 @@ public sealed partial class ChatView
         var axis = new ComboBox
         {
             Header = T("Measurement direction", "Direzione di misura"),
-            ItemsSource = new[] { T("Along X (Y center)", "Lungo X (centro Y)"),
-                T("Along Y (X center)", "Lungo Y (centro X)") },
+            ItemsSource = new[] { T("Along X", "Lungo X"), T("Along Y", "Lungo Y") },
             SelectedIndex = 0
         };
         AutomationProperties.SetAutomationId(axis, "Chat_Printable_GapAxis");
+        var offsetX = new TextBox { Header = T("X offset from center (optional, mm)", "Spostamento X dal centro (opzionale, mm)"), MaxLength = 12 };
+        var offsetY = new TextBox { Header = T("Y offset from center (optional, mm)", "Spostamento Y dal centro (opzionale, mm)"), MaxLength = 12 };
+        AutomationProperties.SetAutomationId(offsetX, "Chat_Printable_GapOffsetX");
+        AutomationProperties.SetAutomationId(offsetY, "Chat_Printable_GapOffsetY");
         var measure = new Button { Content = T("Measure inner gap", "Misura il varco interno") };
         AutomationProperties.SetAutomationId(measure, "Chat_Printable_MeasureInnerGap");
         var result = new TextBlock { TextWrapping = TextWrapping.Wrap };
@@ -893,17 +896,21 @@ public sealed partial class ChatView
         AutomationProperties.SetLiveSetting(result, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
         panel.Children.Add(new TextBlock
         {
-            Text = T("Check one line across the middle of the mesh along the selected axis. Try two heights to compare a clip's entrance and channel. This does not verify fit or printability.",
-                "Controlla una linea al centro della mesh lungo l’asse selezionato. Prova due quote per confrontare l’imbocco e il canale di una clip. Non verifica la vestibilità o la stampabilità."),
+            Text = T("Leave X and Y blank for a centered check, or enter offsets from the mesh bounds center to place a point inside the opening. This measures one line, not a diameter, fit or printability.",
+                "Lascia X e Y vuoti per misurare al centro oppure indica gli spostamenti dal centro della mesh per posizionare un punto nel varco. Misura una sola linea, non il diametro, la compatibilità o la stampabilità."),
             TextWrapping = TextWrapping.Wrap
         });
         panel.Children.Add(height);
         panel.Children.Add(axis);
+        panel.Children.Add(offsetX);
+        panel.Children.Add(offsetY);
         panel.Children.Add(measure);
         panel.Children.Add(result);
         int inputRevision = 0;
         void RetireMeasurement() { inputRevision++; result.Text = string.Empty; }
         height.TextChanged += (_, _) => RetireMeasurement();
+        offsetX.TextChanged += (_, _) => RetireMeasurement();
+        offsetY.TextChanged += (_, _) => RetireMeasurement();
         axis.SelectionChanged += (_, _) => RetireMeasurement();
         measure.Click += async (_, _) =>
         {
@@ -922,18 +929,31 @@ public sealed partial class ChatView
             var direction = axis.SelectedIndex == 0 ? PrintableGapAxis.X : PrintableGapAxis.Y;
             string gapAxis = direction == PrintableGapAxis.X ? "X" : "Y";
             string fixedAxis = direction == PrintableGapAxis.X ? "Y" : "X";
+            string xText = offsetX.Text.Trim(), yText = offsetY.Text.Trim();
+            bool selected = xText.Length != 0 || yText.Length != 0;
+            if (!TryOffset(xText, out double x) || !TryOffset(yText, out double y))
+            {
+                result.Text = T("Enter a numeric X and Y offset in mm, or leave either blank for zero.",
+                    "Inserisci uno spostamento numerico X e Y in mm o lascia vuoto il campo per zero.");
+                return;
+            }
             int revision = inputRevision;
             measure.IsEnabled = false;
             result.Text = T("Checking the opened mesh snapshot…", "Controllo dell’istantanea della mesh aperta…");
             try
             {
-                var width = await Task.Run(() => scene.MeasureCenteredGap(heldBytes, z, direction, ct), ct);
+                var width = await Task.Run(() => selected
+                    ? scene.MeasureGapAtPoint(heldBytes, z, direction, x, y, ct)
+                    : scene.MeasureCenteredGap(heldBytes, z, direction, ct), ct);
                 if (!ownsView() || ct.IsCancellationRequested || revision != inputRevision) return;
+                string position = selected
+                    ? T($"X offset {x:G}, Y offset {y:G} mm", $"spostamento X {x:G}, Y {y:G} mm")
+                    : T($"{fixedAxis} center", $"centro {fixedAxis}");
                 result.Text = width is double gap
-                    ? T($"Inner {gapAxis} gap: ≈ {gap:0.00} mm at {z:G} mm above the base ({fixedAxis} center).",
-                        $"Varco interno in {gapAxis}: ≈ {gap:0.00} mm a {z:G} mm sopra la base (centro {fixedAxis}).")
-                    : T("No unambiguous single inner gap at this height. Try another height.",
-                        "Nessun varco interno singolo e non ambiguo a questa quota. Prova un’altra quota.");
+                    ? T($"Inner {gapAxis} gap: ≈ {gap:0.00} mm at {z:G} mm above the base ({position}).",
+                        $"Varco interno in {gapAxis}: ≈ {gap:0.00} mm a {z:G} mm sopra la base ({position}).")
+                    : T("No unambiguous inner gap contains that point. Try another height or offset.",
+                        "Il punto non appartiene a un varco interno non ambiguo. Prova un’altra quota o spostamento.");
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
             finally
@@ -941,6 +961,14 @@ public sealed partial class ChatView
                 if (ownsView()) measure.IsEnabled = true;
             }
         };
+        static bool TryOffset(string text, out double value)
+        {
+            value = 0;
+            if (text.Length == 0) return true;
+            const NumberStyles style = NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint;
+            return (double.TryParse(text, style, CultureInfo.CurrentCulture, out value)
+                    || double.TryParse(text, style, CultureInfo.InvariantCulture, out value)) && double.IsFinite(value);
+        }
         return panel;
     }
 

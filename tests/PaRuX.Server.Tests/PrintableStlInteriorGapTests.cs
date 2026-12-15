@@ -134,6 +134,63 @@ public sealed class PrintableStlInteriorGapTests
         double Single(int start) => BinaryPrimitives.ReadSingleLittleEndian(bytes.AsSpan(start, 4));
     }
 
+    [Theory]
+    [InlineData(-7, 3, 5)]
+    [InlineData(7, 3, 3)]
+    public void Two_off_center_openings_can_be_measured_individually_on_the_same_mesh_line(double x, double y, double expected)
+    {
+        byte[] bytes = PlateFixture.Value;
+        string before = Digest(bytes);
+        var scene = PrintableStlViewport.Read(bytes);
+        Assert.Equal(PrintableTopologyObservation.Closed,
+            PrintableStlViewport.ObserveTopology(bytes, before, before, out int? shells));
+        Assert.Equal(1, shells);
+        Assert.Null(scene.MeasureCenteredGap(bytes, 2.23, PrintableGapAxis.X, default));
+        double alongX = Assert.IsType<double>(scene.MeasureGapAtPoint(bytes, 2.23, PrintableGapAxis.X, x, y, default));
+        double alongY = Assert.IsType<double>(scene.MeasureGapAtPoint(bytes, 2.23, PrintableGapAxis.Y, x, y, default));
+        // The SDF mesh's planar intersections approximate the requested bore.
+        Assert.InRange(alongX, expected - 0.2, expected + 0.2);
+        Assert.InRange(alongY, expected - 0.2, expected + 0.2);
+        Assert.Equal(before, Digest(bytes));
+    }
+
+    [Theory]
+    [InlineData(0, 3)]
+    [InlineData(-7, 0)]
+    [InlineData(15, 3)]
+    [InlineData(-16, 3)]
+    [InlineData(-7, 12)]
+    [InlineData(double.NaN, 3)]
+    [InlineData(-7, double.PositiveInfinity)]
+    public void Probe_does_not_report_a_nearby_gap_for_material_outside_or_nonfinite_positions(double x, double y)
+    {
+        byte[] bytes = PlateFixture.Value;
+        var scene = PrintableStlViewport.Read(bytes);
+        Assert.Null(scene.MeasureGapAtPoint(bytes, 2.23, PrintableGapAxis.X, x, y, default));
+    }
+
+    [Fact]
+    public void Off_center_measurement_honors_cancellation_before_reading()
+    {
+        byte[] bytes = PlateFixture.Value;
+        var scene = PrintableStlViewport.Read(bytes);
+        Assert.Throws<OperationCanceledException>(() =>
+            scene.MeasureGapAtPoint(bytes, 2.23, PrintableGapAxis.X, -7, 3, new CancellationToken(canceled: true)));
+    }
+
+    private static readonly Lazy<byte[]> PlateFixture = new(PerforatedPlate);
+
+    private static byte[] PerforatedPlate()
+    {
+        var (mesh, problem) = PrintableStlBuilder.Build([
+            new("add", "box", 24, -16, 0, 30, 24, 6),
+            new("cut", "cylinder_z", 17, -13, -1, 5, 5, 8),
+            new("cut", "cylinder_z", 31, -13, -1, 3, 3, 8)
+        ], default);
+        Assert.True(mesh is not null, problem);
+        return mesh!.Stl;
+    }
+
     [Fact]
     public void The_contextual_probe_requires_one_verified_shell_and_a_live_chat_snapshot()
     {
@@ -148,6 +205,9 @@ public sealed class PrintableStlInteriorGapTests
         Assert.Contains("scene.MeasureCenteredGap(heldBytes, z, direction, ct)", view);
         Assert.Contains("axis.SelectionChanged += (_, _) => RetireMeasurement()", view);
         Assert.Contains("axis.SelectedIndex is not (0 or 1)", view);
+        Assert.Contains("offsetX.TextChanged += (_, _) => RetireMeasurement()", view);
+        Assert.Contains("offsetY.TextChanged += (_, _) => RetireMeasurement()", view);
+        Assert.Contains("scene.MeasureGapAtPoint(heldBytes, z, direction, x, y, ct)", view);
     }
 
     internal static string Digest(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
