@@ -42,6 +42,74 @@ public sealed class StoryNarrationPickerSelectionTests
         Assert.False(MatchesNarrationPickerSelection(chat, initial));
     }
 
+    [Theory]
+    [InlineData("Check narration for storyboard scene 2.", "check-narration", 2)]
+    [InlineData("Controlla la narrazione della scena 2 dello storyboard", "check-narration", 2)]
+    [InlineData("/character story check-narration 2", "check-narration", 2)]
+    [InlineData("Check narration for storyboard scene 0", "invalid", 0)]
+    [InlineData("Check narration for storyboard scene 02", "invalid", 0)]
+    [InlineData("Check narration for storyboard scene 13", "invalid", 0)]
+    [InlineData("Check narration for storyboard scene 2 then replace it", "invalid", 0)]
+    [InlineData("Check narration for storyboard scene 2?", null, 0)]
+    [InlineData("Can you check narration for storyboard scene 2?", null, 0)]
+    public void Exact_narration_verification_is_not_an_inference_or_generation_route(string text, string? command, int number)
+    {
+        var result = Parse(text, RouteKind.ChatNormal);
+        Assert.Equal(command is null ? null : Story, result.Action);
+        if (command is not null)
+            Assert.Equal((command, number), (ParseStoryCommand(result.Prompt).Operation, ParseStoryCommand(result.Prompt).Number));
+    }
+
+    [Fact]
+    public void Verification_is_bound_to_current_ordinal_scope_and_immutable_receipt()
+    {
+        var owner = Board();
+        var original = Assert.IsType<NarrationPickerSelection>(CaptureNarrationPickerSelection(owner, 1));
+        var metadata = new StoryNarrationReceipt(Guid.NewGuid().ToString("N"), new string('A', 64), 46, 1, 24_000, 1);
+        Assert.Null(Capture(owner, 1));
+        var marker = Add(owner, "assistant", StoryNarration, "Exact narration", original.Target.ScopeId, original.Target.RevisionId);
+        marker.CharacterStoryNarration = metadata with { Sha256 = "invalid" };
+        Assert.Null(Capture(owner, 1));
+        marker.CharacterStoryNarration = metadata;
+        var reviewed = Assert.IsType<NarrationPickerSelection>(Capture(owner, 1));
+        Assert.True(Current(owner, reviewed));
+        Assert.Null(Capture(owner, 2));
+        marker.CharacterStoryNarration = metadata with { };
+        Assert.False(Current(owner, reviewed));
+        marker.CharacterStoryNarration = metadata;
+        Assert.True(Current(owner, reviewed));
+        owner.IsIncognito = true;
+        Assert.False(Current(owner, reviewed));
+        Assert.Null(Capture(owner, 1));
+        owner.IsIncognito = false;
+        var sibling = Assert.IsType<NarrationTarget>(MakeNarrationTarget(owner, 2));
+        Add(owner, "user", StoryMove, "1", sibling.ScopeId, sibling.SceneId);
+        Assert.False(Current(owner, reviewed));
+    }
+
+    [Fact]
+    public void Verification_does_not_fall_back_to_a_detached_or_older_receipt()
+    {
+        var owner = Board();
+        var target = Assert.IsType<NarrationTarget>(MakeNarrationTarget(owner, 1));
+        var metadata = new StoryNarrationReceipt(Guid.NewGuid().ToString("N"), new string('A', 64), 46, 1, 24_000, 1);
+        Add(owner, "assistant", StoryNarration, "First", target.ScopeId, target.RevisionId).CharacterStoryNarration = metadata;
+        var reviewed = Assert.IsType<NarrationPickerSelection>(Capture(owner, 1));
+        Add(owner, "assistant", StoryNarrationClear, "Detached", target.ScopeId, target.RevisionId);
+        Assert.Null(Capture(owner, 1));
+        Assert.False(Current(owner, reviewed));
+    }
+
+    private static NarrationPickerSelection? Capture(Conversation chat, int number) =>
+        (NarrationPickerSelection?)Rule("CaptureNarrationVerification").Invoke(null, [chat, number]);
+
+    private static bool Current(Conversation chat, NarrationPickerSelection selection) =>
+        (bool)Rule("MatchesNarrationVerification").Invoke(null, [chat, selection])!;
+
+    private static System.Reflection.MethodInfo Rule(string name) =>
+        typeof(ChatCharacterReferencePolicy).GetMethod(name, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+        ?? throw new InvalidOperationException($"Missing narration verification rule: {name}.");
+
     private static Conversation Board()
     {
         var owner = new Conversation();

@@ -497,6 +497,16 @@ namespace PaRuX.Services
             RouteKind ordinaryRoute = RouterService.Classify(text);
             var character = ChatCharacterReferencePolicy.Parse(text, ordinaryRoute, ChatCharacterReferencePolicy.HasPin(Conversation));
             if (character.Action == ChatCharacterReferencePolicy.Story
+                && ChatCharacterReferencePolicy.ParseStoryCommand(character.Prompt).Operation == ChatCharacterReferencePolicy.CheckSceneNarration
+                && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
+            {
+                if (!Conversation.IsIncognito)
+                    RecordStoryNotice(T("Check the saved narration in its storyboard chat, without attachments or a one-time skill.",
+                        "Verifica la narrazione nella chat salvata dello storyboard, senza allegati o skill per questo invio."),
+                        error: true, persist: false);
+                return Task.CompletedTask;
+            }
+            if (character.Action == ChatCharacterReferencePolicy.Story
                 && ChatCharacterReferencePolicy.IsNamedStoryboardSceneEditCommand(character.Prompt)
                 && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
             {
@@ -1126,6 +1136,12 @@ namespace PaRuX.Services
             {
                 RecordStoryNotice(T("Use /character story narration N from the main desktop chat to choose a local WAV.",
                     "Usa /character story narration N dalla chat desktop principale per scegliere un WAV locale."), error: true);
+                return;
+            }
+            if (command.Operation == ChatCharacterReferencePolicy.CheckSceneNarration)
+            {
+                if (ReferenceEquals(boardOwner, Conversation) && boardVisit == ConversationRevision)
+                    await CheckStoryNarrationAsync(command.Number);
                 return;
             }
             if (command.Operation == "narration-copy")

@@ -75,6 +75,72 @@ public sealed partial class ChatSession
         }, voice, prior);
     }
 
+    private async Task CheckStoryNarrationAsync(int scene)
+    {
+        Conversation owner = Conversation;
+        long visit = ConversationRevision;
+        var gaming = GamingManager.Current;
+        if (owner.IsIncognito || IsBusy || _characterIntake) return;
+        if (gaming.IsActive || ChatCharacterReferencePolicy.CaptureNarrationVerification(owner, scene) is not { Receipt: { } receipt } selection)
+        {
+            RecordStoryNotice(T("Choose a current scene with saved narration, outside Gaming Mode. No audio was opened.",
+                "Scegli una scena corrente con una narrazione salvata, fuori dalla modalità Gaming. Nessun audio è stato aperto."),
+                error: true, persist: false);
+            return;
+        }
+
+        using var cts = new CancellationTokenSource();
+        _cts = cts;
+        IsBusy = true;
+        Status = T("Verifying the saved narration locally…", "Verifica locale della narrazione salvata…");
+        bool OwnsCheck() => ReferenceEquals(owner, Conversation) && ConversationRevision == visit && !owner.IsIncognito
+            && ReferenceEquals(_cts, cts) && !cts.IsCancellationRequested && !gaming.IsActive
+            && ChatCharacterReferencePolicy.MatchesNarrationVerification(owner, selection);
+        void Retire()
+        {
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            catch (AggregateException) { }
+        }
+        void RetireForGaming(object? sender, EventArgs e) { if (gaming.IsActive) Retire(); }
+        ConversationChanged += Retire;
+        gaming.StateChanged += RetireForGaming;
+
+        try
+        {
+            RaiseState();
+            if (!OwnsCheck()) return;
+            string folder = StoryNarrationWav.ScopedDirectory(StoryNarrationRoot, selection.Target);
+            _ = await StoryNarrationWav.ReadVerifiedAsync(folder, receipt, cts.Token);
+            if (!OwnsCheck()) return;
+            string seconds = ((double)receipt.Frames / receipt.SampleRate).ToString("0.00", System.Globalization.CultureInfo.CurrentCulture);
+            RecordStoryNotice(T($"Scene {scene}: the saved WAV matches its SHA-256 and PCM format ({seconds} s). The clip and audio fit were not checked.",
+                $"Scena {scene}: il WAV salvato corrisponde allo SHA-256 e al formato PCM ({seconds} s). La clip e la durata rispetto al video non sono state verificate."),
+                persist: false);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or NotSupportedException
+            or UnauthorizedAccessException or System.Security.SecurityException or FormatException)
+        {
+            if (OwnsCheck())
+                RecordStoryNotice(T("The saved narration is missing, unreadable or does not match its recorded WAV. Nothing was changed.",
+                    "La narrazione salvata manca, non è leggibile o non corrisponde al WAV registrato. Non è stato modificato nulla."),
+                    error: true, persist: false);
+        }
+        finally
+        {
+            ConversationChanged -= Retire;
+            gaming.StateChanged -= RetireForGaming;
+            if (ReferenceEquals(_cts, cts))
+            {
+                _cts = null;
+                IsBusy = false;
+                Status = string.Empty;
+                RaiseState();
+            }
+        }
+    }
+
     private async Task CopyStoryNarrationAsync(int from, int to)
     {
         Conversation owner = Conversation;

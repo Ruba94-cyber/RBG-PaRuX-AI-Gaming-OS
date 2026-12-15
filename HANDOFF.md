@@ -1,3 +1,8 @@
+## 2026-12-15 - Check the exact recorded narration of one storyboard scene
+
+- This commit supports checking the exact recorded WAV for one current scene from ordinary Chat, reporting the verified local digest/format and measured frame duration. No media is opened for playback or sent to a renderer, and this cannot attest video or synchronization.
+- Linux: 70/70 linked synthetic and receipt cases versus 61/70 prior, plus 7/7 extracted inert handlers. Actual Windows WinUI, saved native audio and playback remain NOT RUN.
+
 ## 2026-12-15 - Open the existing local model picker from confirmed offline Setup
 
 - This commit replaces an empty offline setup handoff with the existing explicit local model picker from confirmed running Core inventory, including when any cached recommendation is not installed. It does not choose from cached hints, launch Core or write a preference by opening.

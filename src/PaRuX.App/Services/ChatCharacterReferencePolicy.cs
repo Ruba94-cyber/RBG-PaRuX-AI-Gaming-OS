@@ -124,6 +124,7 @@ internal static class ChatCharacterReferencePolicy
         if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
         if (StoryClipPreviewTitle(trimmed) is not null || StoryboardStillComparison.Parse(trimmed) is not null)
             return (Story, "invalid"); // Desktop visual review only; never model dispatch.
+        if (TryCheckSceneNarrationFollowUp(trimmed) is { } narrationCheck) return (Story, narrationCheck);
         if (TryStoryboardNarrationFollowUp(trimmed) is { } narration) return (Story, narration);
         if (TryNarrationCopyFollowUp(trimmed) is { } copyNarration) return (Story, copyNarration);
         if (TrySceneDirectionCopyFollowUp(trimmed) is not null)
@@ -578,6 +579,24 @@ internal static class ChatCharacterReferencePolicy
             || length >= TimeSpan.FromSeconds(StoryNarrationWav.MaximumSeconds)) return false;
         milliseconds = (int)(length.Ticks / TimeSpan.TicksPerMillisecond);
         return true;
+    }
+
+    internal const string CheckSceneNarration = "check-narration";
+
+    private static readonly Regex CheckSceneNarrationFollowUp = new(
+        @"\A(?:check narration for storyboard scene (?<number>[1-9][0-9]?)|controlla la narrazione della scena (?<number>[1-9][0-9]?) dello storyboard)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static string? TryCheckSceneNarrationFollowUp(string text)
+    {
+        int prefix = PrefixLength(text, "check narration for storyboard scene", "controlla la narrazione della scena");
+        if (prefix == 0 || (text.Length > prefix && text[prefix] != '.' && !char.IsWhiteSpace(text[prefix]))
+            || text.EndsWith('?')) return null;
+        if (!IsBoundedLine(text, 108)) return CheckSceneNarration;
+        if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        Match match = CheckSceneNarrationFollowUp.Match(text);
+        return match.Success && TryCanonicalFocusedSceneNumber(match.Groups["number"].Value, out int number)
+            ? FormattableString.Invariant($"{CheckSceneNarration} {number}") : CheckSceneNarration;
     }
 
     private static readonly Regex NarrateSceneFollowUp = new(
@@ -1425,7 +1444,7 @@ internal static class ChatCharacterReferencePolicy
         if (command == RenderNamedScene)
             return !input.Any(char.IsControl) && TryReadQuotedSceneTitle(value.AsSpan(), out string titleForRender)
                 ? new(command, string.Empty, TargetTitle: titleForRender) : new("invalid", string.Empty);
-        if (command is RenderSelectedScene or DiscardFocusedStoryboardResume)
+        if (command is RenderSelectedScene or DiscardFocusedStoryboardResume or CheckSceneNarration)
             return !input.Any(char.IsControl) && TryCanonicalFocusedSceneNumber(value, out int focus)
                 ? new(command, string.Empty, focus) : new("invalid", string.Empty);
         if (command == ShowStoryboardProgress)
@@ -1901,6 +1920,15 @@ internal static class ChatCharacterReferencePolicy
         && current.Target == selection.Target && current.BoardActivation == selection.BoardActivation
         && ReferenceEquals(current.Marker, selection.Marker) && current.MarkerAction == selection.MarkerAction
         && ReferenceEquals(current.Receipt, selection.Receipt);
+
+    internal static NarrationPickerSelection? CaptureNarrationVerification(Conversation chat, int number) =>
+        !HasActiveStoryJobs(chat) && CaptureNarrationPickerSelection(chat, number) is
+            { MarkerAction: StoryNarration, Receipt: { } receipt } selection && StoryNarrationWav.IsReceipt(receipt)
+                ? selection : null;
+
+    internal static bool MatchesNarrationVerification(Conversation chat, NarrationPickerSelection selection) =>
+        selection.MarkerAction == StoryNarration && StoryNarrationWav.IsReceipt(selection.Receipt)
+        && !HasActiveStoryJobs(chat) && MatchesNarrationPickerSelection(chat, selection);
 
     internal sealed record NarrationRestore(NarrationPickerSelection Selection, ChatMessage Detach, ChatMessage Prior, StoryNarrationReceipt Receipt)
     {
