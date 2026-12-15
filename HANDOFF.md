@@ -1,3 +1,5 @@
+- **Windows BIC-10:** Roslyn Saved Symbols covers exact unambiguous C# conversion-operator local declarations. Sixteen offline Roslyn/SQLite checks and one additional managed epoch test passed, including retained IDs/links and a subsequent no-op. No workspace source was executed. Native LSP and the 50,000-file Windows benchmark remain NOT RUN.
+
 - **Windows BIC-13:** Fresh and continued supported LTX/Wan image-to-video graphs require the exact reviewed clip intent and silent reference contract before submission. 94 offline graph and source checks passed. Codecs, native rendering, actual reference motion, production S2V and resident video remain NOT RUN.
 
 - **Windows BIC-16:** Simple Model Hub can compare saved current Trending evidence after an explicit exact-file review, separately showing unavailable and NoWinner. It does not evaluate, download, start a model or promote. 232 offline linked checks passed; native WinUI/Core/hardware remain NOT RUN. Simple evaluation dispatch and promotion are still open.

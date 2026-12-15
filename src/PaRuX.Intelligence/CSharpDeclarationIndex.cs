@@ -612,10 +612,13 @@ public static class CSharpDeclarationIndex
             AddNamedAccessorLocalLocations(ordinaryEvents, events: true);
         if (result.Count < MaxDeclarations && uniqueOperatorBodies is not null)
             AddOperatorLocalLocations(uniqueOperatorBodies);
+        List<(BlockSyntax Body, string Name, string Label)>? conversionLocalBodies = null;
         if (result.Count < MaxDeclarations && !conversionsOverflow && conversions is not null)
             AddQualifiedConversions(conversions);
         if (result.Count < MaxDeclarations && !finalizersOverflow && finalizers is not null)
             AddQualifiedFinalizers(finalizers);
+        if (result.Count < MaxDeclarations && conversionLocalBodies is not null)
+            AddConversionLocalLocations(conversionLocalBodies);
         cancellationToken.ThrowIfCancellationRequested();
         return result;
 
@@ -687,7 +690,7 @@ public static class CSharpDeclarationIndex
         {
             const string separator = " -> ";
             const int maximumNameLength = 256;
-            var locations = new List<(SyntaxToken Token, string Name, string Label, string Bare)>();
+            var locations = new List<(ConversionOperatorDeclarationSyntax Conversion, SyntaxToken Token, string Name, string Label, string Bare)>();
             // Saved Symbols compares text case-insensitively. Never introduce
             // two navigable aliases its exact-match list cannot distinguish.
             var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -717,16 +720,51 @@ public static class CSharpDeclarationIndex
                 string label = prefix + type.Label + separator + targetLabel;
                 counts[name] = counts.GetValueOrDefault(name) + 1;
                 if (conversion.ExplicitInterfaceSpecifier is null)
-                    locations.Add((token, name, label, bare));
+                    locations.Add((conversion, token, name, label, bare));
             }
 
             // Preserve all older declarations. Type spellings are lexical,
             // not inferred bindings; same-owner target overloads are omitted.
-            foreach (var (token, name, label, bare) in locations)
+            foreach (var (conversion, token, name, label, bare) in locations)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (result.Count == MaxDeclarations) break;
-                if (bareCounts[bare] > 1 && counts[name] == 1) Add(token, label, name);
+                if (counts[name] != 1) continue;
+                if (bareCounts[bare] > 1) Add(token, label, name);
+                if (!conversion.OperatorKeyword.IsMissing && !conversion.Type.ContainsDiagnostics
+                    && conversion.Body is { OpenBraceToken.IsMissing: false, CloseBraceToken.IsMissing: false } body)
+                    (conversionLocalBodies ??= new()).Add((body, name, label));
+            }
+        }
+
+        void AddConversionLocalLocations(List<(BlockSyntax Body, string Name, string Label)> bodies)
+        {
+            const string prefix = "conversion local ";
+            const int maximumNameLength = 256;
+            int candidates = 0;
+            var locations = new List<(SyntaxToken Identifier, string Name, string Label)>();
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (body, name, label) in bodies)
+            {
+                foreach (SyntaxNode node in body.DescendantNodes(
+                    descendIntoChildren: child => child is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (node is not LocalFunctionStatementSyntax { Identifier.IsMissing: false } local) continue;
+                    if (++candidates > MaxDeclarations) return;
+                    string candidate = prefix + name + "." + local.Identifier.ValueText;
+                    if (candidate.Length > maximumNameLength) continue;
+                    counts[candidate] = counts.GetValueOrDefault(candidate) + 1;
+                    string display = prefix + label + "." + local.Identifier.Text;
+                    if (display.Length <= MaxSignatureCharacters) locations.Add((local.Identifier, candidate, display));
+                }
+            }
+            // Append after older declarations so their budget and order do not change.
+            foreach (var (identifier, name, label) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                if (counts[name] == 1) Add(identifier, label, name);
             }
         }
 
