@@ -2896,6 +2896,11 @@ namespace PaRuX.Views
             var stepCheckPanel = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed };
             var stepToCheck = new ComboBox { Header = T("Queued step", "Passaggio accodato") };
             var checkStep = new Button { Content = T("Check selected step", "Controlla il passaggio selezionato") };
+            var checkRun = new Button { Content = T("Check all queued steps", "Controlla tutti i passaggi accodati") };
+            var recordedRunStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(checkRun, "Workflows_ConfirmedRun_CheckAllSteps");
+            AutomationProperties.SetAutomationId(recordedRunStatus, "Workflows_ConfirmedRun_AllStepStatuses");
+            AutomationProperties.SetLiveSetting(recordedRunStatus, AutomationLiveSetting.Polite);
             var recordedStepStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
             AutomationProperties.SetAutomationId(stepToCheck, "Workflows_ConfirmedRun_Step");
             AutomationProperties.SetAutomationId(checkStep, "Workflows_ConfirmedRun_CheckStep");
@@ -2907,6 +2912,8 @@ namespace PaRuX.Views
             stepCheckPanel.Children.Add(stepToCheck);
             stepCheckPanel.Children.Add(checkStep);
             stepCheckPanel.Children.Add(recordedStepStatus);
+            stepCheckPanel.Children.Add(checkRun);
+            stepCheckPanel.Children.Add(recordedRunStatus);
             content.Children.Add(stepCheckPanel);
             var scroll = new ScrollViewer
             {
@@ -2934,8 +2941,9 @@ namespace PaRuX.Views
             bool confirmed = false;
             string? legacyInput = null;
             bool checkingStep = false;
+            bool reviewHidden = false;
             long stepSelectionVersion = 0;
-            bool OwnsReview() => !closed && !reviewToken.IsCancellationRequested && IsLoaded
+            bool OwnsReview() => !closed && !reviewHidden && !reviewToken.IsCancellationRequested && IsLoaded
                 && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, reviewRoot);
             bool previewRetired = false;
             ownsPreview = () => !previewRetired && OwnsReview() && !busy && submitted is null;
@@ -2949,7 +2957,7 @@ namespace PaRuX.Views
                 if (!OwnsReview() || !confirmed || checkingStep || session is null || submitted is null || stepToCheck.SelectedIndex < 0)
                     return;
                 checkingStep = true;
-                checkStep.IsEnabled = false;
+                checkStep.IsEnabled = checkRun.IsEnabled = false;
                 int index = stepToCheck.SelectedIndex;
                 long selection = stepSelectionVersion;
                 recordedStepStatus.Text = T("Checking recorded step status…", "Controllo dello stato registrato…");
@@ -2957,18 +2965,7 @@ namespace PaRuX.Views
                 {
                     string? observed = await session.CheckStepAsync(submitted, index, reviewToken);
                     if (!OwnsReview() || selection != stepSelectionVersion || stepToCheck.SelectedIndex != index) return;
-                    string? status = observed switch
-                    {
-                        AgentTaskStatus.Queued => T("Queued", "Accodato"),
-                        AgentTaskStatus.Waiting => T("Waiting", "In attesa"),
-                        AgentTaskStatus.Running => T("Running", "In corso"),
-                        AgentTaskStatus.Verifying => T("Verifying", "In verifica"),
-                        AgentTaskStatus.Blocked => T("Blocked", "Bloccato"),
-                        AgentTaskStatus.Failed => T("Failed", "Non riuscito"),
-                        AgentTaskStatus.Completed => T("Completed", "Completato"),
-                        AgentTaskStatus.Cancelled => T("Cancelled", "Annullato"),
-                        _ => null
-                    };
+                    string? status = StatusCaption(observed);
                     recordedStepStatus.Text = status is null
                         ? T("The original Core did not confirm this step’s status.", "Il Core originale non ha confermato lo stato del passaggio.")
                         : T($"Step {index + 1}, recorded at this check: {status}.", $"Passaggio {index + 1}, stato registrato al controllo: {status}.");
@@ -2976,7 +2973,54 @@ namespace PaRuX.Views
                 finally
                 {
                     checkingStep = false;
-                    if (OwnsReview()) checkStep.IsEnabled = true;
+                    if (OwnsReview()) checkStep.IsEnabled = checkRun.IsEnabled = true;
+                }
+            };
+            string? StatusCaption(string? observed) => observed switch
+            {
+                AgentTaskStatus.Queued => T("Queued", "Accodato"),
+                AgentTaskStatus.Waiting => T("Waiting", "In attesa"),
+                AgentTaskStatus.Running => T("Running", "In corso"),
+                AgentTaskStatus.Verifying => T("Verifying", "In verifica"),
+                AgentTaskStatus.Blocked => T("Blocked", "Bloccato"),
+                AgentTaskStatus.Failed => T("Failed", "Non riuscito"),
+                AgentTaskStatus.Completed => T("Completed", "Completato"),
+                AgentTaskStatus.Cancelled => T("Cancelled", "Annullato"),
+                _ => null
+            };
+            checkRun.Click += async (_, _) =>
+            {
+                if (!OwnsReview() || !confirmed || checkingStep || session is null || submitted is null) return;
+                checkingStep = true;
+                checkStep.IsEnabled = checkRun.IsEnabled = false;
+                recordedStepStatus.Text = string.Empty;
+                recordedRunStatus.Text = T("Checking queued steps…", "Controllo dei passaggi accodati…");
+                try
+                {
+                    var states = await session.CheckRunAsync(submitted, reviewToken);
+                    if (!OwnsReview()) return;
+                    if (states is null)
+                    {
+                        recordedRunStatus.Text = T("The original Core did not confirm this run’s steps.",
+                            "Il Core originale non ha confermato i passaggi di questa esecuzione.");
+                        return;
+                    }
+                    var lines = new List<string>(states.Count + 1)
+                    {
+                        T("Step statuses were checked separately, not at one instant. Unconfirmed includes steps not reached.",
+                            "Gli stati sono stati controllati separatamente, non nello stesso istante. Non confermato include i passaggi non raggiunti.")
+                    };
+                    for (int index = 0; index < states.Count; index++)
+                    {
+                        string caption = StatusCaption(states[index]) ?? T("Unconfirmed", "Non confermato");
+                        lines.Add(T($"Step {index + 1}: {caption}", $"Passaggio {index + 1}: {caption}"));
+                    }
+                    recordedRunStatus.Text = string.Join("\n", lines);
+                }
+                finally
+                {
+                    checkingStep = false;
+                    if (OwnsReview()) checkStep.IsEnabled = checkRun.IsEnabled = true;
                 }
             };
             async Task SendAsync(bool check)
@@ -3061,6 +3105,7 @@ namespace PaRuX.Views
                 if (closed) return;
                 closed = true;
                 retirePreview();
+                recordedStepStatus.Text = recordedRunStatus.Text = string.Empty;
                 lifetime.Cancel();
             }
             dialog.Closing += (_, _) => RetireReview();
@@ -3071,6 +3116,8 @@ namespace PaRuX.Views
                 if (Visibility == Visibility.Visible) return;
                 previewRetired = true;
                 retirePreview();
+                reviewHidden = true;
+                RetireReview();
             });
             ContentDialogResult resultOfDialog;
             try { resultOfDialog = await dialog.ShowAsync(); }
@@ -3080,7 +3127,7 @@ namespace PaRuX.Views
                 Unloaded -= onUnloaded;
                 UnregisterPropertyChangedCallback(VisibilityProperty, previewVisibilityChanged);
             }
-            if (resultOfDialog != ContentDialogResult.Primary || legacyInput is null) return;
+            if (resultOfDialog != ContentDialogResult.Primary || legacyInput is null || reviewHidden) return;
             bool OwnsLegacyStatus() => IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, reviewRoot);
             string unconfirmed = T("Queueing not confirmed. Check Core before starting another run to avoid duplicates.",
                 "Accodamento non confermato. Controlla Core prima di avviare un’altra esecuzione per evitare duplicati.");

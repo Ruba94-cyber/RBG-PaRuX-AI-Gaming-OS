@@ -1,3 +1,8 @@
+## 2026-12-15 - Review all confirmed workflow steps without resubmitting
+
+- Confirmed recoverable Run Review can read all queued step statuses sequentially. The same original Core, exact submitted attempt and receipt IDs are required throughout. Unavailable or mismatched observation stops the pass and leaves later rows unconfirmed. The deadline covers the batch, a retired review clears output, and no goal, task result or mutation is added.
+- Linux: 20/20 directly compiled queue and status cases versus 12/20 on the parent, plus 42/42 workflow preview regressions and two syntax checks. Native WinUI, a real Core and workflow execution remain NOT RUN.
+
 ## 2026-12-15 - Keep MCP usage bound to canonical round evidence
 
 - The accounting-only MCP identity fence rejects case aliases of consumed frame and selected-choice evidence, including aliases accompanied by a canonical field. A subsequent valid frame cannot recertify that round. Unrelated extensions and legacy omission remain compatible. Response and tool processing are untouched.

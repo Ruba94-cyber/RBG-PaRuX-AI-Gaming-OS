@@ -106,6 +106,46 @@ internal sealed class WorkflowQueueSession(
             taskId = ids[index];
             _checkingStep = true;
         }
+        try { return await ReadVerifiedStatusAsync(taskId, ct).ConfigureAwait(false); }
+        finally { lock (_gate) _checkingStep = false; }
+    }
+
+    /// <summary>Sequential, non-atomic observations of the frozen receipt's tasks. Stop at
+    /// the first unavailable result or the aggregate deadline. Never publish observations
+    /// from a different Core or a cancelled review; unread ordinals remain unconfirmed.</summary>
+    internal async Task<IReadOnlyList<string?>?> CheckRunAsync(WorkflowQueueAttempt attempt,
+        CancellationToken ct, TimeSpan? budget = null)
+    {
+        string[] taskIds;
+        lock (_gate)
+        {
+            if (_checkingStep || !ReferenceEquals(attempt, _submitted) || _confirmedTaskIds is not { } ids)
+                return null;
+            taskIds = ids;
+            _checkingStep = true;
+        }
+
+        try
+        {
+            if (ct.IsCancellationRequested || original != readIdentity()) return null;
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(budget ?? TimeSpan.FromSeconds(12));
+
+            var states = new string?[taskIds.Length];
+            for (int index = 0; index < taskIds.Length; index++)
+            {
+                if (deadline.IsCancellationRequested) break;
+                states[index] = await ReadVerifiedStatusAsync(taskIds[index], deadline.Token).ConfigureAwait(false);
+                // No retry or additional requests after a failed observation.
+                if (states[index] is null) break;
+            }
+            return ct.IsCancellationRequested || original != readIdentity() ? null : Array.AsReadOnly(states);
+        }
+        finally { lock (_gate) _checkingStep = false; }
+    }
+
+    private async Task<string?> ReadVerifiedStatusAsync(string taskId, CancellationToken ct)
+    {
         try
         {
             if (ct.IsCancellationRequested || original != readIdentity()) return null;
@@ -117,10 +157,6 @@ internal sealed class WorkflowQueueSession(
             or System.IO.IOException or System.Text.Json.JsonException or InvalidOperationException)
         {
             return null;
-        }
-        finally
-        {
-            lock (_gate) _checkingStep = false;
         }
     }
 
