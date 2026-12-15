@@ -1,3 +1,6 @@
+using Microsoft.Data.Sqlite;
+using PaRuX.Contracts;
+using PaRuX.Server.ContextGraph;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -63,6 +66,86 @@ public sealed class SemanticIndexBenchmarkChurnTests
         Assert.True(expected.SequenceEqual(Enumerable.Range(0, fileCount)
             .Where(i => SemanticIndexBenchmarkChurn.Includes(i, edits))));
         Assert.True(expected.SequenceEqual(Enumerable.Range(1, edits).Select(SemanticIndexBenchmarkChurn.CorpusIndex)));
+    }
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(6)]
+    public void Every_benchmark_language_renames_one_exact_declaration_at_the_same_byte_length(int languageCount)
+    {
+        string[] extensions = [".cs", ".py", ".ts", ".go", ".java", ".js"];
+        var probes = SemanticIndexBenchmarkChurn.SymbolProbes(500, languageCount,
+            index => $"fixture/source{index:D6}{extensions[index % languageCount]}");
+        Assert.Equal(languageCount, probes.Count);
+        Assert.Equal(languageCount, probes.Select(probe => Path.GetExtension(probe.RelativePath)).Distinct().Count());
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-semantic-language-churn-");
+        try
+        {
+            foreach (var probe in probes)
+            {
+                Assert.True(SemanticIndexBenchmarkChurn.Includes(probe.Index, 500));
+                string path = Path.Combine(temp.FullName, probe.RelativePath);
+                SemanticIndexV2MultiLanguage50kBenchmark.WriteFile(temp.FullName, probe.RelativePath, probe.Index, 1, null);
+                Assert.Contains(probe.Before, File.ReadAllLines(path)[probe.Line - 1]);
+                SemanticIndexBenchmarkChurn.RecordInitialEpoch(path);
+                SemanticIndexBenchmarkChurn.RewritePreservingLength(path, () =>
+                    SemanticIndexV2MultiLanguage50kBenchmark.WriteFile(temp.FullName, probe.RelativePath, probe.Index, 2, null,
+                        renameChurnType: true));
+                Assert.Contains(probe.After, File.ReadAllLines(path)[probe.Line - 1]);
+                Assert.DoesNotContain(probe.Before, File.ReadAllText(path), StringComparison.Ordinal);
+            }
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void Real_saved_symbol_reader_requires_the_current_exact_location_and_no_stale_symbol()
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-semantic-churn-receipt-");
+        try
+        {
+            string database = Path.Combine(temp.FullName, "index.db");
+            string key = SavedRepoSymbolSearchPolicy.RepositoryKey(temp.FullName)!;
+            string scope = SavedRepoSymbolSearchPolicy.ScopeTag(key);
+            var probe = new SemanticIndexBenchmarkChurn.SymbolProbe(7, "file.cs", "Mod000007", "Alt000007", 2);
+            using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = database, Pooling = false
+            }.ConnectionString);
+            db.Open();
+            using (var schema = db.CreateCommand())
+            {
+                schema.CommandText = "CREATE TABLE context_entities(id TEXT,name TEXT,source TEXT,entity_type TEXT,metadata_json TEXT);";
+                schema.ExecuteNonQuery();
+            }
+            void Insert(string id, string name, int line)
+            {
+                using var insert = db.CreateCommand();
+                insert.CommandText = "INSERT INTO context_entities VALUES($id,$name,$source,'symbol',$metadata);";
+                insert.Parameters.AddWithValue("$id", id);
+                insert.Parameters.AddWithValue("$name", name);
+                insert.Parameters.AddWithValue("$source", "repo-index:" + key + "::" + probe.RelativePath);
+                insert.Parameters.AddWithValue("$metadata", System.Text.Json.JsonSerializer.Serialize(new
+                    { relativePath = probe.RelativePath, line }));
+                insert.ExecuteNonQuery();
+            }
+            using var write = db.CreateCommand();
+            bool Observe(bool edited) => SemanticIndexBenchmarkChurn.MatchesSymbolProbe(probe, scope, edited,
+                name => SavedRepoSymbolReader.Read(database, key, name, CancellationToken.None,
+                    probe.RelativePath, filterFile: true));
+
+            Insert("older", probe.Before, probe.Line);
+            Assert.True(Observe(false));
+            Assert.False(Observe(true));
+            Insert("newer", probe.After, probe.Line);
+            Assert.False(Observe(true)); // A renamed symbol must retire its predecessor, not only add a row.
+            write.CommandText = "DELETE FROM context_entities WHERE id='older';";
+            write.ExecuteNonQuery();
+            Assert.True(Observe(true));
+            Insert("another", probe.After, 3);
+            Assert.False(Observe(true)); // Ambiguous or wrong locations are not benchmark evidence.
+        }
+        finally { temp.Delete(recursive: true); }
     }
 
     [Fact]

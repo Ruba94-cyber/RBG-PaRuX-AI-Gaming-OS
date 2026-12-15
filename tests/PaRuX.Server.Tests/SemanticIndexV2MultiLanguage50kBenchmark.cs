@@ -59,6 +59,19 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
         {
             var planted = new Dictionary<string, string>(StringComparer.Ordinal); // symbol -> relative file
             int edits = FileCount / 100; // 1% churn: edits, plus a few adds/removes
+            var symbolProbes = SemanticIndexBenchmarkChurn.SymbolProbes(edits, extensions.Length,
+                index => RelativePath(index, extensions));
+            var changedProbeIndexes = symbolProbes.Select(probe => probe.Index).ToHashSet();
+            string symbolDatabase = Path.Combine(stateDir, "context-graph.db");
+            string repoKey = Assert.IsType<string>(SavedRepoSymbolSearchPolicy.RepositoryKey(repoDir));
+            string scopeTag = SavedRepoSymbolSearchPolicy.ScopeTag(repoKey);
+            void AssertSymbolRefresh(bool edited)
+            {
+                foreach (var probe in symbolProbes)
+                    Assert.True(SemanticIndexBenchmarkChurn.MatchesSymbolProbe(probe, scopeTag, edited,
+                        name => SavedRepoSymbolReader.Read(symbolDatabase, repoKey, name, CancellationToken.None,
+                            probe.RelativePath, filterFile: true)), "Exact saved symbol churn did not converge.");
+            }
             Stopwatch generation = Stopwatch.StartNew();
             for (int index = 0; index < FileCount; index++)
             {
@@ -102,6 +115,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             long managedRetainedInitial = GC.GetTotalMemory(true);
             Assert.True(initial.FullRebuild);
             Assert.Equal(FileCount, initial.IndexedFiles);
+            AssertSymbolRefresh(edited: false);
 
             for (int edit = 1; edit <= edits; edit++)
             {
@@ -109,7 +123,8 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
                 string relative = RelativePath(index, extensions);
                 SemanticIndexBenchmarkChurn.RewritePreservingLength(Path.Combine(repoDir, relative),
                     () => WriteFile(repoDir, relative, index, version: 2,
-                        PlantedSymbolFor(index), normalizedPythonPlant: usePython));
+                        PlantedSymbolFor(index), normalizedPythonPlant: usePython,
+                        renameChurnType: changedProbeIndexes.Contains(index)));
             }
             for (int index = 0; index < 50; index++)
                 File.Delete(Path.Combine(repoDir, RelativePath(FileCount - 1 - index * 3, extensions)));
@@ -128,6 +143,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             Assert.Equal(edits, incremental.ChangedFiles);
             Assert.Equal(50, incremental.AddedFiles);
             Assert.Equal(50, incremental.RemovedFiles);
+            AssertSymbolRefresh(edited: true);
 
             clock.Restart();
             SemanticRepositorySyncResult noop = service.Sync(new SemanticIndexSyncRequest
@@ -140,6 +156,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             Assert.Equal(0, noop.AddedFiles);
             Assert.Equal(0, noop.RemovedFiles);
             Assert.Equal(0, noop.ChangedFiles);
+            AssertSymbolRefresh(edited: true);
 
             int hitsAtK = 0, hitsAt1 = 0;
             Stopwatch search = Stopwatch.StartNew();
@@ -199,6 +216,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
 
             _output.WriteLine($"BENCH50K files={FileCount} cohort={cohort} languages={string.Join(",", extensions.Select(e => e[1..]))} generationMs={generation.ElapsedMilliseconds}");
             _output.WriteLine($"BENCH50K initialIndexMs={initialMs} indexed={initial.IndexedFiles}");
+            _output.WriteLine($"BENCH50K verifiedChurnSymbols={symbolProbes.Count}");
             _output.WriteLine($"BENCH50K incrementalSyncMs={incrementalMs} added={incremental.AddedFiles} removed={incremental.RemovedFiles} changed={incremental.ChangedFiles}");
             _output.WriteLine($"BENCH50K noopSyncMs={noopMs} changed={noop.ChangedFiles}");
             _output.WriteLine($"BENCH50K precision@{TopK}={hitsAtK}/{planted.Count} precision@1={hitsAt1}/{planted.Count} searchTotalMs={search.ElapsedMilliseconds}");
@@ -318,11 +336,11 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
     }
 
     internal static void WriteFile(string root, string relative, int index, int version, string? planted,
-        bool normalizedPythonPlant = false)
+        bool normalizedPythonPlant = false, bool renameChurnType = false)
     {
         string path = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        string name = "Mod" + index.ToString("D6");
+        string name = (renameChurnType ? "Alt" : "Mod") + index.ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
         string needle = planted ?? string.Empty;
         string text = Path.GetExtension(path) switch
         {

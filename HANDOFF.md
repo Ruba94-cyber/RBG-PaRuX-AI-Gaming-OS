@@ -1,3 +1,8 @@
+## 2026-12-15 - Require exact changed-symbol evidence in the large index benchmark
+
+- This commit requires a deterministic same-length declaration rename per enabled language within the existing edit cohort. The saved reader confirms exact before/after/retired names outside the timing measurements. The TRX proof must report that exact cohort count and rejects older counts-only evidence. No timing threshold or tracked edit count was changed.
+- Linux: 7/7 direct filesystem/generated-source and real SQLite reader cases, and 38/38 PowerShell evidence checks. The parent accepted the old counts-only fixture. The full 50,000-file benchmark, native parser workers and Windows/WinUI remain NOT RUN.
+
 ## 2026-12-15 - Report known configured model formats in Ollama tags
 
 - This commit adds the known configured GGUF or built-in ONNX embedding format to native `/api/tags` consistently with `/api/show`. Unknown formats stay absent. It reads no model files and exposes no filepath, physical bytes, install state or runtime liveness.
