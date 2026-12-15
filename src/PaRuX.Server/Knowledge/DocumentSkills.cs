@@ -142,7 +142,8 @@ public static class DocumentSkills
 
     private static string Label(IndexedFile f) => f.Name + " (" + f.ShortHash + ", modified " + new DateTime(f.MtimeTicks, DateTimeKind.Utc).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ")";
 
-    private static string Cite(IndexedFile f, DocumentPosition p) => f.Name + ", " + p.Describe();
+    private static string Cite(IndexedFile f, DocumentPosition p, bool sharedName, char side) =>
+        f.Name + (sharedName ? " (revision " + side + ", " + f.ShortHash + ")" : string.Empty) + ", " + p.Describe();
 
     /// <summary>Lines of a passage; long lines are split into sentences. Whitespace-normalised for comparison.</summary>
     private static List<Unit> Units(IReadOnlyList<IndexedPassage> passages)
@@ -246,6 +247,9 @@ public static class DocumentSkills
         var changed = diff.Changes.Where(c => c.Old != null && c.New != null).ToList();
         var removed = diff.Changes.Where(c => c.Old != null && c.New == null).ToList();
         var added = diff.Changes.Where(c => c.Old == null && c.New != null).ToList();
+        // Preserve both sides when basename and position collide. The
+        // A/B label stays distinct even if the displayed hash prefixes agree.
+        bool sharedName = string.Equals(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
         var citations = new List<string>();
         var sb = new StringBuilder("Revision comparison (deterministic text diff, no language model was used).");
         sb.Append(pairNote).Append('\n');
@@ -266,7 +270,7 @@ public static class DocumentSkills
         if (changed.Count > 0) sb.Append("\nChanged\n");
         foreach (Change c in changed.Take(Cap))
         {
-            string ca = Cite(a, c.Old!.Position), cb = Cite(b, c.New!.Position);
+            string ca = Cite(a, c.Old!.Position, sharedName, 'A'), cb = Cite(b, c.New!.Position, sharedName, 'B');
             citations.Add(ca); citations.Add(cb);
             sb.Append("- A [").Append(ca).Append("]: ").Append(Snip(c.Old.Text)).Append('\n');
             sb.Append("  B [").Append(cb).Append("]: ").Append(Snip(c.New.Text)).Append('\n');
@@ -275,10 +279,10 @@ public static class DocumentSkills
         }
         if (changed.Count > Cap) sb.Append("  ... and ").Append(changed.Count - Cap).Append(" more changed passages.\n");
         if (added.Count > 0) sb.Append("\nAdded in B\n");
-        foreach (Change c in added.Take(Cap)) { string cb = Cite(b, c.New!.Position); citations.Add(cb); sb.Append("- [").Append(cb).Append("] ").Append(Snip(c.New.Text)).Append('\n'); }
+        foreach (Change c in added.Take(Cap)) { string cb = Cite(b, c.New!.Position, sharedName, 'B'); citations.Add(cb); sb.Append("- [").Append(cb).Append("] ").Append(Snip(c.New.Text)).Append('\n'); }
         if (added.Count > Cap) sb.Append("  ... and ").Append(added.Count - Cap).Append(" more.\n");
         if (removed.Count > 0) sb.Append("\nRemoved from A\n");
-        foreach (Change c in removed.Take(Cap)) { string ca = Cite(a, c.Old!.Position); citations.Add(ca); sb.Append("- [").Append(ca).Append("] ").Append(Snip(c.Old.Text)).Append('\n'); }
+        foreach (Change c in removed.Take(Cap)) { string ca = Cite(a, c.Old!.Position, sharedName, 'A'); citations.Add(ca); sb.Append("- [").Append(ca).Append("] ").Append(Snip(c.Old.Text)).Append('\n'); }
         if (removed.Count > Cap) sb.Append("  ... and ").Append(removed.Count - Cap).Append(" more.\n");
         return new(DocumentChatKind.Deterministic, sb.ToString().TrimEnd(), citations.Distinct(StringComparer.OrdinalIgnoreCase).ToList(), Array.Empty<KnowledgeHit>());
     }

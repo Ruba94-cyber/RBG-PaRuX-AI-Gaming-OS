@@ -1,3 +1,8 @@
+## 2026-12-15 - Distinguish same-name revision citations in document Chat
+
+- This commit retains distinct A/B citations for changed, removed and added excerpts, even when both revisions have the same basename, position and displayed hash prefix. Distinct filenames retain their previous labels and source paths remain undisclosed.
+- Linux: 4/4 tests using the existing document command, revision comparison and real SQLite, versus 1/4 on the exact parent. Full indexing and live WinUI source presentation remain NOT RUN.
+
 ## 2026-12-15 - Accept direct comic requests in general Chat
 
 - This commit routes ordinary requests such as `Creami un fumetto su un faro in quattro vignette` and `Make a 3-panel comic about the moon` through the existing count-bound text-draft flow. Missing, unsupported and clearly contradictory counts are refused; unrelated chat remains unrelated. No fixed button, rendering route or authority was added.
