@@ -18,4 +18,14 @@ public sealed class ConsoleStartupPolicyTests
     public void The_start_preference_resolves_to_console_normal_or_minimized(
         bool enabled, string? target, bool tvPresent, string? fallback, ConsoleStartupDecision expected) =>
         Assert.Equal(expected, ConsoleStartupPolicy.Decide(enabled, target, tvPresent, fallback));
+    [Theory]
+    [InlineData(true, true, false, true)]
+    [InlineData(true, false, true, false)]
+    [InlineData(false, false, true, true)]
+    [InlineData(false, false, false, false)]
+    [InlineData(false, true, true, false)]
+    public void Pending_startup_rechecks_the_owner_preference_that_originally_admitted_it(
+        bool wasAlways, bool nowAlways, bool nowTv, bool admitted) =>
+        Assert.Equal(admitted, ConsoleStartupPolicy.PreferenceStillEnabled(wasAlways, nowAlways, nowTv));
+
 }

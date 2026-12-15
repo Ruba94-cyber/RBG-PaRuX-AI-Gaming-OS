@@ -32,12 +32,14 @@ public sealed partial class MainWindow
                 GamingCoreTopologyProvider.Provider, () => SettingsStore.Current.Data.ConsoleTvs, simulation,
                 (delay, ct) => Task.Delay(delay, ct), () => App.IsShuttingDown, ConsoleStartupMaxProbes,
                 ConsoleStartupAbsentConfirmations, ConsoleStartupProbeInterval);
-            if (App.IsShuttingDown) return;
+            if (App.IsShuttingDown || !ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)) return;
             RefreshTvSettingsFromSnapshot(probe.Snapshot);
             string targetId = probe.DisplayId ?? string.Empty;
             bool tvPresent = probe.TvPresent;
 
-            switch (ConsoleStartupPolicy.Decide(data.ConsoleStartOnTvWhenPresent, targetId, tvPresent, data.StartupWithoutTv))
+            var current = SettingsStore.Current.Data;
+            if (!ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)) return;
+            switch (ConsoleStartupPolicy.Decide(current.ConsoleStartOnTvWhenPresent, targetId, tvPresent, current.StartupWithoutTv))
             {
                 case ConsoleStartupDecision.EnterConsole:
                     if (_consoleRoutingInProgress || GamingManager.Current.IsActive
@@ -48,11 +50,12 @@ public sealed partial class MainWindow
                     {
                         // Preferred Console UI is Playnite Fullscreen + the owner's Aniki theme:
                         // avoid creating the heavy legacy Gaming Home just to cover it immediately.
-                        ConsolePlayniteStartResult handoff = await TryStartPlayniteConsoleAsync();
+                        ConsolePlayniteStartResult handoff = await TryStartPlayniteConsoleAsync(
+                            ownsStartupPreference: () => ConsoleStartupPreferenceStillEnabled(alwaysConsole: false));
                         ConsoleStartFollowUp follow = ConsoleModeReadiness.FollowUp(handoff, alwaysConsole: false);
                         if (follow == ConsoleStartFollowUp.MinimizePaRuX)
                         {
-                            if (TryMinimizeForPlayniteConsole())
+                            if (ConsoleStartupPreferenceStillEnabled(alwaysConsole: false) && TryMinimizeForPlayniteConsole())
                                 Log.Write("Console startup: Playnite Fullscreen accepted; PaRuX remains available for AI.");
                             break;
                         }

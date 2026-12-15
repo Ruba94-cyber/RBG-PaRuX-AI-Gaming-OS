@@ -71,11 +71,11 @@ public sealed partial class MainWindow
     /// </summary>
     internal async Task<ConsolePlayniteStartResult> TryStartPlayniteConsoleAsync(bool explicitRequest = false,
         PlayniteConnectedTvLaunchRequest? automaticTv = null, CancellationToken cancellationToken = default,
-        Func<bool>? ownsAutomaticTv = null)
+        Func<bool>? ownsAutomaticTv = null, Func<bool>? ownsStartupPreference = null)
     {
         bool ConsoleVisitAlive() => !App.IsShuttingDown && !cancellationToken.IsCancellationRequested;
         bool CanDispatchManual() => ConsoleVisitAlive() && !GamingManager.Current.IsActive
-            && !LocalAiController.Current.IsGameActive();
+            && !LocalAiController.Current.IsGameActive() && (ownsStartupPreference?.Invoke() ?? true);
         bool CanDispatchAutomaticTv() => automaticTv != null && ownsAutomaticTv?.Invoke() == true
             && MayLaunchForSelectedTv(automaticTv, cancellationToken);
         if (!_consoleLaunchAdmission.Wait(0)) return ConsolePlayniteStartResult.Unavailable;
@@ -206,11 +206,12 @@ public sealed partial class MainWindow
     {
         if (!SettingsStore.Current.Data.StartInConsoleMode) return false;
         if (GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive()) return true;   // a game is running: never take the screen
-        ConsolePlayniteStartResult result = await TryStartPlayniteConsoleAsync(explicitRequest: true);
+        ConsolePlayniteStartResult result = await TryStartPlayniteConsoleAsync(explicitRequest: true,
+            ownsStartupPreference: () => ConsoleStartupPreferenceStillEnabled(alwaysConsole: true));
         switch (ConsoleModeReadiness.FollowUp(result, alwaysConsole: true))
         {
             case ConsoleStartFollowUp.MinimizePaRuX:
-                if (TryMinimizeForPlayniteConsole())
+                if (ConsoleStartupPreferenceStillEnabled(alwaysConsole: true) && TryMinimizeForPlayniteConsole())
                     Log.Write("Console mode start: Playnite Fullscreen accepted; PaRuX minimized, AI stays available.");
                 break;
             default:
@@ -219,6 +220,13 @@ public sealed partial class MainWindow
                 break;
         }
         return true;
+    }
+
+    private static bool ConsoleStartupPreferenceStillEnabled(bool alwaysConsole)
+    {
+        var current = SettingsStore.Current.Data;
+        return ConsoleStartupPolicy.PreferenceStillEnabled(alwaysConsole, current.StartInConsoleMode,
+            current.ConsoleStartOnTvWhenPresent);
     }
 
     /// <summary>

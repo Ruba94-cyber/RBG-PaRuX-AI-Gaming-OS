@@ -106,7 +106,12 @@ public sealed partial class MainWindow
                 case LogonMode.Settings: ShowPlayniteLauncher(PlayniteLauncherAction.Settings, App.StartupLauncherRequest.Gamepad, fromRequest: true); break;
                 case LogonMode.Streaming: ShowPlayniteLauncher(PlayniteLauncherAction.Streaming, App.StartupLauncherRequest.Gamepad, fromRequest: true); break;
                 case LogonMode.Launcher: ShowPlayniteLauncher(PlayniteLauncherAction.Open, App.StartupLauncherRequest.Gamepad, fromRequest: true); break;
-                case LogonMode.Console: await StartLogonConsoleAsync(settings.StartInConsoleMode || request.Force || resolution.Action == PlayniteLauncherAction.Console); break;
+                case LogonMode.Console:
+                    bool explicitConsole = request.Force || resolution.Action == PlayniteLauncherAction.Console;
+                    await StartLogonConsoleAsync(settings.StartInConsoleMode || explicitConsole,
+                        ownsStartupPreference: explicitConsole ? null
+                            : () => ConsoleStartupPreferenceStillEnabled(settings.StartInConsoleMode));
+                    break;
                 default:
                     // The owner's "without TV" choice: minimised only when chosen; otherwise the window opens normally and comes to the front.
                     if (plan.Window == LogonWindow.Minimized)
@@ -155,15 +160,20 @@ public sealed partial class MainWindow
         LogonStartMarker.Write(RegistryRunKeyStore.LogonStartMarkerPath, started, via);
     }
 
-    private async Task StartLogonConsoleAsync(bool playniteOnly)
+    private async Task StartLogonConsoleAsync(bool playniteOnly, Func<bool>? ownsStartupPreference)
     {
         if (_consoleRoutingInProgress || GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive()) return;
         _consoleRoutingInProgress = true;
         try
         {
-            ConsolePlayniteStartResult handoff = await TryStartPlayniteConsoleAsync(explicitRequest: playniteOnly);
+            ConsolePlayniteStartResult handoff = await TryStartPlayniteConsoleAsync(explicitRequest: playniteOnly,
+                ownsStartupPreference: ownsStartupPreference);
             ConsoleStartFollowUp follow = ConsoleModeReadiness.FollowUp(handoff, alwaysConsole: playniteOnly);
-            if (follow == ConsoleStartFollowUp.MinimizePaRuX) { TryMinimizeForPlayniteConsole(); return; }
+            if (follow == ConsoleStartFollowUp.MinimizePaRuX)
+            {
+                if (ownsStartupPreference?.Invoke() ?? true) TryMinimizeForPlayniteConsole();
+                return;
+            }
             if (follow == ConsoleStartFollowUp.StayOpen) return;
             // Playnite was not started: PaRuX simply stays in its normal window (the native Console/TV shell was removed).
             Log.Write("Sign-in Console start: Playnite Fullscreen was not started (" + handoff + "); PaRuX stays in its normal window.");

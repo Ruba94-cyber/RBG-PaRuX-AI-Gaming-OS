@@ -21,6 +21,11 @@ public static class ConsoleStartupPolicy
     public const string FallbackNormal = "normal";
     public const string FallbackMinimized = "minimized";
 
+    /// <summary>Recheck the particular automatic preference that admitted this startup,
+    /// not another preference selected while its observations were pending.</summary>
+    public static bool PreferenceStillEnabled(bool reviewedAlwaysConsole, bool currentAlwaysConsole, bool currentTvStartup) =>
+        reviewedAlwaysConsole ? currentAlwaysConsole : !currentAlwaysConsole && currentTvStartup;
+
     public static ConsoleStartupDecision Decide(bool startOnTvWhenPresent, string? targetDisplayId, bool tvPresent, string? withoutTvFallback)
     {
         if (!startOnTvWhenPresent) return ConsoleStartupDecision.Normal;

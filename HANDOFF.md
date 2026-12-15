@@ -1,3 +1,5 @@
+- **Windows Playnite:** Sign-in and ordinary automatic Console startup recheck the specific TV or Always Console opt-in before dispatch and local handoff. Eighteen offline policy/wiring checks passed; no Playnite, OS, controller or game launch occurred. Native behavior remains NOT RUN.
+
 - **Windows BIC-16:** Simple can now explicitly recheck a completed exact evaluation-only job and compare saved evidence for the same file. Seventeen additional offline cases and five linked-route checks passed, alongside 255 prior linked cases and syntax checks. No Core, inference, promotion or native app launched. Full cohort and native evidence remain open.
 
 - **Windows BIC-09:** Existing VS Code review handoffs reject a retired originating chat/card or a different task's worktree receipt. Six offline exact-handler scenarios passed; no actual process, workspace or WinUI/VS Code operation executed.

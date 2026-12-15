@@ -5,6 +5,25 @@ namespace PaRuX.Server.Tests;
 public sealed class PlayniteOptionalStartupWiringTests
 {
     [Fact]
+    public void Only_automatic_startup_keeps_a_live_opt_in_fence_through_the_existing_handoff()
+    {
+        string app = "src/PaRuX.App";
+        string startup = File.ReadAllText(Path.Combine(app, "MainWindow.PlayniteStartup.cs"));
+        string normal = File.ReadAllText(Path.Combine(app, "MainWindow.ConsoleStartup.cs"));
+        string logon = File.ReadAllText(Path.Combine(app, "MainWindow.LogonStartup.cs"));
+        Assert.Contains("ownsStartupPreference?.Invoke() ?? true", startup);
+        Assert.Contains("ownsStartupPreference: () => ConsoleStartupPreferenceStillEnabled(alwaysConsole: true)", startup);
+        Assert.Contains("ownsStartupPreference: () => ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)", normal);
+        Assert.Contains("ownsStartupPreference: explicitConsole ? null", logon);
+        Assert.Contains("ownsStartupPreference: ownsStartupPreference", logon);
+        Assert.Contains("if (ownsStartupPreference?.Invoke() ?? true) TryMinimizeForPlayniteConsole();", logon);
+
+        int manual = startup.IndexOf("internal async Task<bool> TryDirectPlayniteConsoleAsync", StringComparison.Ordinal);
+        Assert.True(manual >= 0);
+        Assert.Contains("TryStartPlayniteConsoleAsync(explicitRequest: true);", startup[manual..]);
+    }
+
+    [Fact]
     public void Optional_startup_reads_before_admission_and_rechecks_after_await()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);
@@ -79,7 +98,7 @@ public sealed class PlayniteOptionalStartupWiringTests
         int beforeMinimize = startup.IndexOf("if (!CanChangePlayniteForeground()", minimize, StringComparison.Ordinal);
         Assert.True(beforeMinimize > minimize && beforeMinimize < startup.IndexOf("p.Minimize();", minimize, StringComparison.Ordinal));
         Assert.Contains("TryMinimizeForPlayniteConsole();", Read("LogonStartup"));
-        Assert.Contains("if (TryMinimizeForPlayniteConsole())", Read("ConsoleStartup"));
+        Assert.Contains("TryMinimizeForPlayniteConsole())", Read("ConsoleStartup"));
         Assert.Contains("CanChangePlayniteForeground, TimeSpan.FromSeconds(12)", startup);
         string mode = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "ConsoleModeReadiness.cs"));
         Assert.Contains("or ConsolePlayniteStartResult.AcceptedWithoutDesktopHandoff => ConsoleStartFollowUp.StayOpen", mode);
