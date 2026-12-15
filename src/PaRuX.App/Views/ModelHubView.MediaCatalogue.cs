@@ -251,6 +251,7 @@ namespace PaRuX.Views
             FileName = c.Path.Contains('/') ? c.Path[(c.Path.LastIndexOf('/') + 1)..] : c.Path,
             DownloadUrl = c.DownloadUrl,
             SizeBytes = c.SizeBytes,
+            SizeBasis = c.SizeBytes > 0 ? "exact_listing" : string.Empty,
             License = c.License,
             Support = c.ExecutionBlockedReason is null ? "resolver_only" : "blocked",
             SupportReason = c.ExecutionBlockedReason
@@ -310,6 +311,13 @@ namespace PaRuX.Views
         private UIElement BuildMediaCatalogueCard(MediaHubCard card, MediaCheckpointStatus? current, Func<bool>? isSearchCurrent = null)
         {
             var panel = new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 0) };
+            string cardLane = _mediaLane;
+            bool retired = false;
+            panel.Unloaded += (_, _) => retired = true;
+            bool OwnsListing() => !retired && IsLoaded && Visibility == Visibility.Visible
+                && panel.IsLoaded && XamlRoot is { } root && ReferenceEquals(panel.XamlRoot, root)
+                && _activeTab == ModelHubTab.Media && _mediaLane == cardLane && isSearchCurrent?.Invoke() != false;
+
             panel.Children.Add(new TextBlock
             {
                 Text = (card.Badge.Length > 0 ? card.Badge + " · " : card.IsBest ? T("Recommended · ", "Consigliato · ") : string.Empty) + card.Title,
@@ -322,6 +330,18 @@ namespace PaRuX.Views
             panel.Children.Add(new TextBlock { Text = card.Reason, TextWrapping = TextWrapping.Wrap, Opacity = 0.76 });
             if (card.Status.Length > 0)
                 panel.Children.Add(new TextBlock { Text = card.Status, TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.72 });
+
+            if (MediaHubPresenter.PublisherListingText(card.Entry, PaRuX.Services.UiText.IsItalian) is { } listing)
+            {
+                var details = new Expander
+                {
+                    Header = T("Publisher file evidence", "Evidenze del file del publisher"),
+                    Content = new TextBlock { Text = listing, FontSize = 12, TextWrapping = TextWrapping.Wrap },
+                    HorizontalAlignment = HorizontalAlignment.Stretch
+                };
+                AutomationProperties.SetAutomationId(details, "ModelHub_MediaPublisherEvidence");
+                panel.Children.Add(details);
+            }
 
             MediaSelectionModel selection = MediaSelectionPresenter.ForCard(card.Entry, current);
             if (selection.ShowUse)
@@ -377,7 +397,14 @@ namespace PaRuX.Views
                 var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                 var get = new Button { Content = "1. " + card.ActionLabel };
                 AutomationProperties.SetName(get, T("Download ", "Scarica ") + card.Title);
-                get.Click += async (_, _) => await DownloadMediaCheckpointAsync(download, get, isSearchCurrent);
+                get.Click += async (_, _) =>
+                {
+                    if (!OwnsListing()) return;
+                    long reviewedEpoch = _mediaSelectionEpoch;
+                    int reviewedGeneration = _refreshGeneration;
+                    await DownloadMediaCheckpointAsync(download, get, () => OwnsListing()
+                        && _mediaSelectionEpoch == reviewedEpoch && _refreshGeneration == reviewedGeneration);
+                };
                 buttons.Children.Add(get);
                 if (MediaCatalogueActionPolicy.CanInstallAutomatically(card.Entry.Support, card.Entry.Downloadable))
                 {
@@ -385,7 +412,7 @@ namespace PaRuX.Views
                     AutomationProperties.SetName(install, T("Install ", "Installa ") + card.Title + T(" for automatic use", " per l'uso automatico"));
                     install.Click += async (_, _) =>
                     {
-                        if (isSearchCurrent?.Invoke() == false) return;
+                        if (!OwnsListing()) return;
                         await InstallMediaCheckpointForAutomaticAsync(download);
                     };
                     buttons.Children.Add(install);

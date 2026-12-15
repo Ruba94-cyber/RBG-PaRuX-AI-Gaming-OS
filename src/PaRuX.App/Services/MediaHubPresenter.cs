@@ -134,6 +134,39 @@ public static class MediaHubPresenter
         };
     }
 
+    /// <summary>Show source evidence only for this exact listing, never as local byte or runtime proof.</summary>
+    internal static string? PublisherListingText(MediaCatalogueEntryDto entry, bool italian)
+    {
+        if (!entry.Discovered && string.IsNullOrEmpty(entry.Repository)) return null;
+        static bool SafeRepoPart(string value) => value.Length is > 0 and <= 100 && value is not "." and not ".."
+            && value.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '-' or '_');
+        string[] repo = (entry.Repository ?? string.Empty).Split('/');
+        string? leaf = entry.FileName;
+        bool validName = leaf is { Length: > 0 and <= 200 } && leaf is not "." and not ".." && leaf == leaf.Trim()
+            && !leaf.EndsWith(".", StringComparison.Ordinal)
+            && !leaf.Any(ch => ch is '/' or '\\' or ':' || char.IsControl(ch) || char.IsSurrogate(ch)
+                || char.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.Format);
+        string? revision = ModelRevisionIdentity.Normalize(entry.Revision);
+        bool hasPin = revision is not null && revision == entry.Revision
+            && entry.Sha256 is { Length: 64 } hash
+            && hash.All(ch => ch is >= '0' and <= '9' or >= 'a' and <= 'f');
+        if (repo.Length != 2 || !repo.All(SafeRepoPart) || !validName || !hasPin)
+            return italian ? "Nessun record del publisher con file, revisione e SHA-256 esatti."
+                : "No exact publisher record with a file, revision and SHA-256.";
+        var lines = new List<string>
+        {
+            italian ? "Metadati del publisher. Non verificano il file locale né il runtime."
+                : "Publisher metadata only. It does not verify local bytes or the runtime.",
+            entry.Repository + " · " + leaf,
+            (italian ? "Revisione: " : "Revision: ") + revision,
+            "SHA-256: " + entry.Sha256
+        };
+        if (entry.SizeBasis == "exact_listing" && entry.SizeBytes > 0)
+            lines.Add((italian ? "Dimensione pubblicata: " : "Listed size: ")
+                + entry.SizeBytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + " bytes");
+        return string.Join("\n", lines);
+    }
+
     internal static string Subtitle(MediaCatalogueEntryDto e)
     {
         string fit = e.FitClass switch

@@ -1,3 +1,8 @@
+## 2026-12-15 - Review publisher file details on exact media catalogue cards
+
+- A collapsed media-card panel shows an exact safe publisher file, immutable revision, SHA-256 and listing byte size where known. It does not expose a URL, query parameters or arbitrary diagnostics, certify installed bytes, or contact the publisher. Existing download consent cannot survive retirement of the exact card, visit, search or lane.
+- Linux: 9/9 actual xUnit and wiring checks; the prior source had neither the panel nor its guard (0/9 new checks). The changed Desktop sources parsed without errors. Native WinUI, live Core and downloads remain NOT RUN.
+
 ## 2026-12-15 - Verify the exact Playnite game before publishing its pad session
 
 - An otherwise eligible controller receipt reuses one existing exact candidate process probe before it can apply a mapping. A game exit, reused PID, changed executable, missing window or unavailable observation does not publish a stale receipt. No new full process scan, ledger retirement, launch or profile authority is added.
