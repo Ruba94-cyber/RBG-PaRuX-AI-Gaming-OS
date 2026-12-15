@@ -55,10 +55,12 @@ namespace PaRuX.Services
                 List<Entry> entries = LoadUnsafe();
                 Entry? existing = entries.FirstOrDefault(e =>
                     string.Equals(e.FileName, request.FileName, StringComparison.OrdinalIgnoreCase));
-                if (existing is { ExpectedSha256: not null } && !MatchesPinnedOffer(existing, request))
+                if (existing is not null && !MatchesRecordedOffer(existing, request))
                 {
                     // This journal is written before Core admission. A new offer cannot
-                    // relabel another reviewed partial just because its destination matches.
+                    // relabel another partial just because its destination matches.
+                    // An old unverified partial is still bound to its recorded source;
+                    // a new checksum does not attest the bytes it already holds.
                     if (!request.DiscardPartial && PartialMayExist(existing.FileName)) return;
                     entries.Remove(existing);
                     existing = null; // Never let an old resume button resolve to the replacement offer.
@@ -181,9 +183,10 @@ namespace PaRuX.Services
             { return false; }
         }
 
-        private static bool MatchesPinnedOffer(Entry existing, ModelDownloadRequest request) =>
-            NormalizeExpectedSha256(existing.ExpectedSha256) is { } recordedDigest
-            && string.Equals(recordedDigest, NormalizeExpectedSha256(request.ExpectedSha256), StringComparison.Ordinal)
+        private static bool MatchesRecordedOffer(Entry existing, ModelDownloadRequest request) =>
+            HasValidExpectedSha256(existing.ExpectedSha256)
+            && string.Equals(NormalizeExpectedSha256(existing.ExpectedSha256),
+                NormalizeExpectedSha256(request.ExpectedSha256), StringComparison.Ordinal)
             && string.Equals(existing.RepoId, request.RepoId?.Trim(), StringComparison.Ordinal)
             && string.Equals(existing.Revision, ModelRevisionIdentity.Normalize(request.Revision), StringComparison.Ordinal)
             && string.Equals(existing.FileName, request.FileName.Trim(), StringComparison.Ordinal)

@@ -202,6 +202,75 @@ public sealed class ModelDownloadResumeCatalogTests : IDisposable
         Assert.Equal(new byte[25], File.ReadAllBytes(partial));
     }
 
+    [Theory]
+    [InlineData("same")]
+    [InlineData("different-repository")]
+    [InlineData("different-url")]
+    [InlineData("different-revision")]
+    [InlineData("new-checksum")]
+    [InlineData("different-size")]
+    [InlineData("explicit-discard")]
+    [InlineData("no-partial")]
+    public void A_saved_legacy_resume_id_cannot_be_rebound_to_another_source(string change)
+    {
+        ModelDownloadRequest old = PinnedOffer();
+        old.ExpectedSha256 = null;
+        var catalog = new ModelDownloadResumeCatalog(_directory);
+        catalog.Remember(old);
+        string partial = Path.Combine(_directory, old.FileName + ".partial");
+        byte[] preserved = [1, 2, 3, 4];
+        File.WriteAllBytes(partial, preserved);
+        string oldId = Assert.Single(catalog.ListResumable([])).Id;
+
+        ModelDownloadRequest next = PinnedOffer();
+        if (change is not ("new-checksum" or "explicit-discard" or "no-partial")) next.ExpectedSha256 = null;
+        switch (change)
+        {
+            case "different-repository":
+                next.RepoId = "other/collection";
+                next.DownloadUrl = next.DownloadUrl.Replace("/owner/model/", "/other/collection/", StringComparison.Ordinal);
+                break;
+            case "different-url": next.DownloadUrl += "?download=true"; break;
+            case "different-revision":
+                var revision = new string('d', 40);
+                next.DownloadUrl = next.DownloadUrl.Replace(next.Revision!, revision, StringComparison.Ordinal);
+                next.Revision = revision;
+                break;
+            case "different-size": next.SizeBytes++; break;
+            case "explicit-discard": next.DiscardPartial = true; break;
+            case "no-partial": File.Delete(partial); break;
+        }
+
+        catalog.Remember(next);
+        var reopened = new ModelDownloadResumeCatalog(_directory);
+        if (change == "no-partial")
+        {
+            // The replacement may accumulate its own bytes before any new
+            // inventory scan; the old button still cannot resolve in that case.
+            File.WriteAllBytes(partial, [5, 6]);
+        }
+        var visible = Assert.Single(reopened.ListResumable([]));
+        if (change is "explicit-discard" or "no-partial")
+        {
+            Assert.NotEqual(oldId, visible.Id);
+            Assert.False(reopened.TryResolve(oldId, out _));
+            Assert.True(reopened.TryResolve(visible.Id, out var replacement));
+            Assert.Equal(next.ExpectedSha256, replacement.ExpectedSha256);
+            Assert.False(replacement.DiscardPartial);
+        }
+        else
+        {
+            Assert.Equal(oldId, visible.Id);
+            Assert.True(reopened.TryResolve(oldId, out var retained));
+            Assert.Equal(old.RepoId, retained.RepoId);
+            Assert.Equal(old.DownloadUrl, retained.DownloadUrl);
+            Assert.Equal(old.Revision, retained.Revision);
+            Assert.Equal(old.SizeBytes, retained.SizeBytes);
+            Assert.Null(retained.ExpectedSha256);
+        }
+        Assert.Equal(change == "no-partial" ? new byte[] {5, 6} : preserved, File.ReadAllBytes(partial));
+    }
+
     [Fact]
     public void Exact_compatible_retry_keeps_old_id_but_explicit_discard_can_replace_metadata_with_a_fresh_id()
     {

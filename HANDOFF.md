@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep legacy model Resume bound to the originally recorded source
+
+- This commit keeps legacy hashless partials tied to the exact original source, including known length; another source or newly introduced digest cannot inherit the existing Resume identity. It neither discards nor transfers bytes.
+- Linux: 30/30 exact temporary filesystem and journal cases, versus 23/30 on the prior code. Actual network resume and native Windows remain NOT RUN.
+
 ## 2026-12-15 - Assess the paired Incognito acceptance record without private data
 
 - This commit adds a strictly bounded stdin-only assessor for the documented synthetic Windows–Android two-way isolation and ordinary-sync observations, including restart and the same authorized pair. An observed leak remains a failure, even with missing positive controls. Assessment does not certify native acceptance, access devices or print submitted contents.
