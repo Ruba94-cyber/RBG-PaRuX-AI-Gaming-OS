@@ -2450,6 +2450,30 @@ namespace PaRuX.Views
                         fields.Children.Add(appendCopy);
                     }
 
+                    var followUp = new Button
+                    {
+                        Content = T("Add follow-up using this step", "Aggiungi passaggio a valle"),
+                        IsEnabled = steps.Count < WorkflowStepEditor.MaximumSteps
+                    };
+                    AutomationProperties.SetAutomationId(followUp, "Workflows_AppendDependentStep_" + index);
+                    AutomationProperties.SetHelpText(followUp, T(
+                        "Adds a blank step at the end with this step as its only input. Existing inputs stay unchanged.",
+                        "Aggiunge in fondo un passaggio vuoto con questo passaggio come unico input. Gli input esistenti non cambiano."));
+                    followUp.Click += (_, _) =>
+                    {
+                        if (rendered != editorRender || index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
+                        if (WorkflowStepEditor.AppendDependentDraftStep(steps, index, step) is not int position)
+                        {
+                            error.Text = T("Cannot add a follow-up. Check the dependencies and the 64-step limit. No steps were changed.",
+                                "Impossibile aggiungere il passaggio. Controlla le dipendenze e il limite di 64 passaggi. Nessun passaggio è stato modificato.");
+                            return;
+                        }
+                        error.Text = T("A blank follow-up was added to the draft. Enter its goal before saving.",
+                            "Aggiunto un passaggio vuoto a valle nella bozza. Inserisci l’obiettivo prima di salvare.");
+                        RenderSteps(position, focusGoal: true);
+                    };
+                    fields.Children.Add(followUp);
+
                     var inspectImpact = new Button
                     {
                         Content = T("Inspect downstream steps", "Controlla i passaggi a valle")

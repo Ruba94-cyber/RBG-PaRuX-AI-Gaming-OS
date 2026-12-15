@@ -1072,6 +1072,19 @@ internal static class WorkflowStepEditor
 
     // Copy only the source card's own dependencies; other cards continue to target
     // the originals after their numeric indexes have been shifted.
+    // A new follow-up uses this exact source once, without changing which
+    // existing consumers use it. It remains a blank, unsaved draft step.
+    internal static int? AppendDependentDraftStep(List<WorkflowStepTemplate> steps, int sourceIndex,
+        WorkflowStepTemplate expectedSource)
+    {
+        if (sourceIndex < 0 || sourceIndex >= steps.Count
+            || !ReferenceEquals(steps[sourceIndex], expectedSource)) return null;
+        int position = steps.Count;
+        if (!TryInsertBlank(steps, position)) return null;
+        steps[position].DependsOnStepIndexes = [sourceIndex];
+        return position;
+    }
+
     internal static bool TryDuplicate(List<WorkflowStepTemplate> steps, int index) =>
         index >= 0 && index < steps.Count && TryInsert(steps, index + 1, duplicateIndex: index);
 

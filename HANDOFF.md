@@ -1,3 +1,8 @@
+## 2026-12-15 - Append a draft workflow follow-up with one exact predecessor
+
+- This commit adds a blank follow-up at the end of the current draft with one direct input from the selected exact card. It focuses the missing goal, preserves earlier step positions and dependencies, and copies neither role, goal nor ancestor inputs. Saving and running require the existing actions.
+- Linux: 58/58 linked draft and source-wiring checks, versus 55/58 on the prior code. Actual WinUI, FlaUI, Core and workflow execution remain NOT RUN.
+
 ## 2026-12-15 - Find one exact redacted entry on the reviewed Corporate audit page
 
 - This commit supports exact numbered lookup in an already reviewed page, preserving its category and any redaction. An invalid or missing number yields no copy, and changing pages clears the lookup. No new audit, network or clipboard-sharing scope is used.
