@@ -86,6 +86,21 @@ public sealed class ConsolePadFocusScopeWiringTests
         Assert.Contains("OwnsInteractiveFocus(close, child) && close.Focus(FocusState.Programmatic);", body[safeFallback..generic]);
     }
 
+    [Fact]
+    public void Back_can_use_the_attached_launcher_without_an_interactive_popup()
+    {
+        string overlays = Read("MainWindow.ConsolePad.cs");
+        Assert.Contains("ConsoleOverlayOpen => ConsoleFocusScope().Root is not null", overlays);
+        Assert.Contains("_plDialog is not { IsLoaded: true } launcher", overlays);
+        string close = overlays.Split("private void CloseTopConsoleOverlay()")[1]
+            .Split("private static ContentDialog? FindDialog")[0];
+        Assert.Contains("var (root, popup) = ConsoleFocusScope();", close);
+        Assert.Contains("ReferenceEquals(root, keyboard)", close);
+        Assert.Contains("if (popup is null)", close);
+        Assert.Contains("if (root is ContentDialog launcher) launcher.Hide();", close);
+        Assert.Contains("if (popup.Child is not DependencyObject child || !ReferenceEquals(child, root)) return;", close);
+    }
+
     private static string Read(string name)
     {
         string path = Path.Combine("src", "PaRuX.App", name);

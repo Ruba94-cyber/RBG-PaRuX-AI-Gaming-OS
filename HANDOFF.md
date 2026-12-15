@@ -1,3 +1,8 @@
+## 2026-12-15 - Route controller Back to the exact attached Playnite launcher
+
+- This commit makes a live attached launcher eligible for controller Back even without an interactive popup. It uses existing Back-before-Close semantics and retains nested popup and matching keyboard priority. Retired visits and wrong roots cannot close an overlay.
+- Linux: 14/14 exact extracted handler/policy and source-wiring checks, versus 9/14 on the prior code. Native Windows WinUI, Playnite and controller acceptance remain NOT RUN.
+
 ## 2026-12-15 - Show the exact interrupted storyboard scene and saved next stage
 
 - This commit displays the exact focused scene and saved next step in ordinary Chat progress, with Resume or Discard guidance only when the observed state permits it. It does not dispatch, expose media paths or change legacy ordered progress.

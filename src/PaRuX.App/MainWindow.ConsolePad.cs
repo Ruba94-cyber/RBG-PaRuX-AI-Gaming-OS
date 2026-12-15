@@ -42,8 +42,8 @@ public sealed partial class MainWindow
         return popups.Count > 0 ? popups[^1] : null;
     }
 
-    /// <summary>True while a dialog, flyout, drop-down or the on-screen keyboard is what the pad is operating.</summary>
-    private bool ConsoleOverlayOpen => _keyboardOverlay?.IsOpen == true || TopInteractivePopup() is not null;
+    /// <summary>The attached launcher is an overlay even when WinUI exposes no interactive popup.</summary>
+    private bool ConsoleOverlayOpen => ConsoleFocusScope().Root is not null;
 
     private bool ConsolePadInputActive =>
         PlayniteLauncherOpen && System.Threading.Volatile.Read(ref _playniteLauncherClosing) == 0;
@@ -52,11 +52,11 @@ public sealed partial class MainWindow
     private (DependencyObject? Root, Popup? Popup) ConsoleFocusScope()
     {
         if (!ConsolePadInputActive || RootGrid.XamlRoot is not { } xamlRoot ||
-            _plDialog is null || !ReferenceEquals(_plDialog.XamlRoot, xamlRoot)) return (null, null);
+            _plDialog is not { IsLoaded: true } launcher || !ReferenceEquals(launcher.XamlRoot, xamlRoot)) return (null, null);
         if (_keyboardOverlay is { IsOpen: true } keyboard)
             return ReferenceEquals(keyboard.XamlRoot, xamlRoot) ? (keyboard, null) : (null, null);
         var popup = TopInteractivePopup();
-        return popup?.Child is { } popupChild ? (popupChild, popup) : (_plDialog, null);
+        return popup?.Child is { } popupChild ? (popupChild, popup) : (launcher, null);
     }
 
     /// <summary>Handles any pad action while an overlay is open. Returns true (the action is consumed): B closes the overlay,
@@ -112,9 +112,21 @@ public sealed partial class MainWindow
     {
         try
         {
-            if (_keyboardOverlay?.IsOpen == true) { _keyboardOverlay.Close(commit: false); return; }
-            Popup? popup = TopInteractivePopup();
-            if (popup?.Child is not DependencyObject child) return;
+            var (root, popup) = ConsoleFocusScope();
+            if (root is null) return;
+            if (_keyboardOverlay is { IsOpen: true } keyboard && ReferenceEquals(root, keyboard))
+            {
+                keyboard.Close(commit: false);
+                return;
+            }
+            if (popup is null)
+            {
+                // Keep the existing Closing event and its Back-before-Close
+                // decision. The owned launcher need not appear in the popup list.
+                if (root is ContentDialog launcher) launcher.Hide();
+                return;
+            }
+            if (popup.Child is not DependencyObject child || !ReferenceEquals(child, root)) return;
             if (FindDialog(child) is { } dialog) { dialog.Hide(); return; }
             if (ConsoleFocusedElement() is ComboBoxItem item && OwnsInteractiveFocus(item, child)
                 && ItemsControl.ItemsControlFromItemContainer(item) is ComboBox { IsEnabled: true, Visibility: Visibility.Visible } combo)
