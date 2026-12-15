@@ -614,6 +614,14 @@ namespace PaRuX.Views
             };
             var locateBlock = new Button { Content = GameUi.T("Show matching block", "Mostra il blocco corrispondente") };
             var locateStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            var focusedLine = new TextBlock
+            {
+                FontFamily = new FontFamily("Consolas"), TextWrapping = TextWrapping.Wrap,
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetName(focusedLine, GameUi.T("Old line, new line, exact snapshot row",
+                "Riga prima, riga dopo, riga esatta dell’istantanea"));
+            AutomationProperties.SetAutomationId(focusedLine, "Chat_CodingTask_FindingDiffFocusLine");
             AutomationProperties.SetAutomationId(locateSide, "Chat_CodingTask_FindingDiffLocateSide");
             AutomationProperties.SetAutomationId(locateLine, "Chat_CodingTask_FindingDiffLocateLine");
             AutomationProperties.SetAutomationId(locateBlock, "Chat_CodingTask_FindingDiffLocateBlock");
@@ -625,7 +633,7 @@ namespace PaRuX.Views
             text.Children.Add(new Expander
             {
                 Header = GameUi.T("Find a snapshot line", "Trova una riga nell’istantanea"),
-                Content = new StackPanel { Spacing = 6, Children = { locateSide, locateLine, locateBlock, locateStatus } }
+                Content = new StackPanel { Spacing = 6, Children = { locateSide, locateLine, locateBlock, locateStatus, focusedLine } }
             });
             var diffBlocks = new StackPanel { Spacing = 8 };
             var filterScroll = new ScrollViewer
@@ -676,11 +684,17 @@ namespace PaRuX.Views
             }
             var matchingRows = Enumerable.Range(0, rows.Count).ToList();
             int? selectedBlock = null;
+            void ClearLocatedLine()
+            {
+                locateStatus.Text = string.Empty;
+                focusedLine.Text = string.Empty;
+                focusedLine.Visibility = Visibility.Collapsed;
+            }
             void RenderFindingDiffSelection(int direction)
             {
                 if (!isCurrent()) return;
                 bool oneAtATime = oneBlock.IsChecked == true;
-                if (!oneAtATime || direction != 0) locateStatus.Text = string.Empty;
+                if (!oneAtATime || direction != 0) ClearLocatedLine();
                 var selection = oneAtATime
                     ? CodingHunkReviewPlanner.SelectSnapshotBlock(matchingRows, selectedBlock, direction) : null;
                 selectedBlock = selection?.OriginalIndex;
@@ -704,11 +718,12 @@ namespace PaRuX.Views
             oneBlock.Unchecked += (_, _) => RenderFindingDiffSelection(0);
             previousBlock.Click += (_, _) => RenderFindingDiffSelection(-1);
             nextBlock.Click += (_, _) => RenderFindingDiffSelection(1);
-            locateLine.TextChanged += (_, _) => locateStatus.Text = string.Empty;
-            locateSide.SelectionChanged += (_, _) => locateStatus.Text = string.Empty;
+            locateLine.TextChanged += (_, _) => ClearLocatedLine();
+            locateSide.SelectionChanged += (_, _) => ClearLocatedLine();
             locateBlock.Click += (_, _) =>
             {
                 if (!isCurrent()) return;
+                ClearLocatedLine();
                 if (!CodingHunkReviewPlanner.TryParseSnapshotLine(locateLine.Text, out int line)
                     || locateSide.SelectedIndex is not (0 or 1))
                 {
@@ -727,15 +742,23 @@ namespace PaRuX.Views
                 if (oneBlock.IsChecked == true) RenderFindingDiffSelection(0);
                 else oneBlock.IsChecked = true;
                 locateStatus.Text = GameUi.T($"Line {line} is in snapshot block {found.OriginalIndex + 1}.",
-                    $"La riga {line} è nel blocco {found.OriginalIndex + 1} dell’istantanea.")
-                    + (compactView.IsChecked == true
-                        ? GameUi.T(" Show unchanged context if the line itself is hidden.", "Mostra il contesto invariato se la riga è nascosta.")
-                        : string.Empty);
+                    $"La riga {line} è nel blocco {found.OriginalIndex + 1} dell’istantanea.");
+                if (numbered is not null && CodingHunkReviewPlanner.FocusNumberedSnapshotLine(
+                        numbered[found.OriginalIndex], line, oldSide: locateSide.SelectedIndex == 1) is { } focus)
+                {
+                    locateStatus.Text += "\n" + GameUi.T("Old line · New line · Exact row",
+                        "Riga prima · Riga dopo · Riga esatta");
+                    focusedLine.Text = focus;
+                    focusedLine.Visibility = Visibility.Visible;
+                }
+                else
+                    locateStatus.Text += GameUi.T(" The exact row is unavailable within the preview limits.",
+                        " La riga esatta non è disponibile entro i limiti dell’anteprima.");
             };
             void ApplyFindingDiffFilters()
             {
                 if (!isCurrent()) return;
-                locateStatus.Text = string.Empty;
+                ClearLocatedLine();
                 matchingRows.Clear();
                 bool onlyReportedLines = lineFilter.IsChecked == true;
                 var side = sideFilter.SelectedIndex switch

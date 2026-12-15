@@ -65,6 +65,43 @@ public sealed class CodingFindingSnapshotLineTests
     public void Parses_only_positive_plain_line_numbers(string input, bool valid) =>
         Assert.Equal(valid, CodingHunkReviewPlanner.TryParseSnapshotLine(input, out _));
 
+    [Theory]
+    [InlineData(0, 10, false, null, 10, "+one")]
+    [InlineData(1, 15, true, 15, null, "-old one")]
+    [InlineData(2, 20, true, 20, 20, " context")]
+    [InlineData(2, 20, false, 20, 20, " context")]
+    [InlineData(2, 21, false, null, 21, "+after")]
+    [InlineData(2, 21, true, 21, null, "-before")]
+    public void Focus_shows_one_exact_display_row_with_no_invented_counterpart(
+        int block, int line, bool oldSide, int? oldExpected, int? newExpected, string content)
+    {
+        var hunks = Snapshot();
+        var display = Assert.IsAssignableFrom<IReadOnlyList<CodingHunkReviewPlanner.PickerHunkText>>(
+            CodingHunkReviewPlanner.FormatPickerHunks(hunks));
+        var numbered = Assert.IsAssignableFrom<IReadOnlyList<CodingHunkReviewPlanner.NumberedPickerHunk>>(
+            CodingHunkReviewPlanner.NumberPickerHunks(display, hunks));
+        string result = Assert.IsType<string>(CodingHunkReviewPlanner.FocusNumberedSnapshotLine(numbered[block], line, oldSide));
+        Assert.Equal((oldExpected?.ToString() ?? "").PadLeft(10) + " " + (newExpected?.ToString() ?? "").PadLeft(10)
+            + "  | " + content, result);
+        if (content.StartsWith(' '))
+            Assert.DoesNotContain(content, numbered[block].ChangesOnly);
+    }
+
+    [Fact]
+    public void Focus_refuses_absent_ambiguous_or_overlong_rows_instead_of_substituting_or_clipping()
+    {
+        var hunks = Snapshot();
+        var display = CodingHunkReviewPlanner.FormatPickerHunks(hunks)!;
+        var numbered = CodingHunkReviewPlanner.NumberPickerHunks(display, hunks)!;
+        Assert.Null(CodingHunkReviewPlanner.FocusNumberedSnapshotLine(numbered[0], 10, oldSide: true));
+        Assert.Null(CodingHunkReviewPlanner.FocusNumberedSnapshotLine(numbered[1], 15, oldSide: false));
+        var duplicate = numbered[0] with { WithContext = numbered[0].WithContext + "\n" + numbered[0].WithContext };
+        Assert.Null(CodingHunkReviewPlanner.FocusNumberedSnapshotLine(duplicate, 10, oldSide: false));
+        var oversized = numbered[0] with { WithContext = numbered[0].WithContext.Replace("+one", "+" + new string('x', 1024)) };
+        Assert.Null(CodingHunkReviewPlanner.FocusNumberedSnapshotLine(oversized, 10, oldSide: false));
+        Assert.Contains("+two", CodingHunkReviewPlanner.FocusNumberedSnapshotLine(oversized, 11, oldSide: false));
+    }
+
     [Fact]
     public void Locator_is_inside_the_verified_immutable_preview_and_only_changes_visible_snapshot_navigation()
     {
@@ -83,6 +120,11 @@ public sealed class CodingFindingSnapshotLineTests
         Assert.Contains("selectedBlock = found.OriginalIndex;", locator);
         Assert.Contains("if (oneBlock.IsChecked == true) RenderFindingDiffSelection(0);", locator);
         Assert.Contains("else oneBlock.IsChecked = true;", locator);
+        Assert.Contains("FocusNumberedSnapshotLine(", locator);
+        Assert.Contains("focusedLine.Text = focus;", locator);
+        Assert.Contains("ClearLocatedLine();", locator);
+        Assert.Contains("locateLine.TextChanged += (_, _) => ClearLocatedLine();", view);
+        Assert.Contains("if (!oneAtATime || direction != 0) ClearLocatedLine();", view);
         Assert.DoesNotContain("await ", locator);
         Assert.DoesNotContain("File.", locator);
         Assert.DoesNotContain("Apply", locator);

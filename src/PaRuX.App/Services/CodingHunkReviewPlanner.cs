@@ -410,7 +410,39 @@ namespace PaRuX.Services
             return text.ToString();
         }
 
+        private const int SnapshotNumberWidth = 10;
+        private const string SnapshotNumberSeparator = "  | ";
+        internal const int MaximumFocusedLineCharacters = 1024;
         internal sealed record NumberedPickerHunk(string WithContext, string ChangesOnly);
+
+        // Focus the exact display row, including unchanged context when the
+        // main preview is compact. Never infer a counterpart for an addition
+        // or removal and never clip a long line into a misleading full row.
+        internal static string? FocusNumberedSnapshotLine(NumberedPickerHunk hunk, int line, bool oldSide)
+        {
+            if (line <= 0) return null;
+            int prefix = 2 * SnapshotNumberWidth + 1;
+            int marker = prefix + SnapshotNumberSeparator.Length;
+            string? found = null;
+            ReadOnlySpan<char> remaining = hunk.WithContext.AsSpan();
+            while (!remaining.IsEmpty)
+            {
+                int end = remaining.IndexOf('\n');
+                ReadOnlySpan<char> row = end < 0 ? remaining : remaining[..end];
+                remaining = end < 0 ? default : remaining[(end + 1)..];
+                if (row.Length <= marker || row[SnapshotNumberWidth] != ' '
+                    || !row.Slice(prefix, SnapshotNumberSeparator.Length).SequenceEqual(SnapshotNumberSeparator))
+                    return null;
+                if (row[marker] is not (' ' or '+' or '-')) continue; // Not a source row (e.g. final newline marker).
+                if (!int.TryParse(row.Slice(oldSide ? 0 : SnapshotNumberWidth + 1, SnapshotNumberWidth).Trim(),
+                        NumberStyles.None, CultureInfo.InvariantCulture, out int coordinate)
+                    || coordinate != line)
+                    continue;
+                if (found is not null || row.Length > MaximumFocusedLineCharacters) return null;
+                found = row.ToString();
+            }
+            return found;
+        }
 
         /// <summary>Add display-only old/new coordinates to already escaped, admitted hunks.</summary>
         internal static IReadOnlyList<NumberedPickerHunk>? NumberPickerHunks(
@@ -460,12 +492,13 @@ namespace PaRuX.Services
 
             bool Append(StringBuilder buffer, string oldLabel, string newLabel, ReadOnlySpan<char> line)
             {
-                const int columns = 25; // ten digits per coordinate, plus separators.
+                int columns = 2 * SnapshotNumberWidth + 1 + SnapshotNumberSeparator.Length;
                 int newline = buffer.Length > 0 ? 1 : 0;
                 if (line.Length > remainingBudget - columns - newline) return false;
                 remainingBudget -= line.Length + columns + newline;
                 if (newline != 0) buffer.Append('\n');
-                buffer.Append(oldLabel.PadLeft(10)).Append(' ').Append(newLabel.PadLeft(10)).Append("  | ").Append(line);
+                buffer.Append(oldLabel.PadLeft(SnapshotNumberWidth)).Append(' ')
+                    .Append(newLabel.PadLeft(SnapshotNumberWidth)).Append(SnapshotNumberSeparator).Append(line);
                 return true;
             }
         }

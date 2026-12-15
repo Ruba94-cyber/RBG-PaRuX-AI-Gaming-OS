@@ -1,3 +1,8 @@
+## 2026-12-15 - Show the exact reviewed line when finding a diff snapshot row
+
+- This commit displays the exact before/after-numbered reviewed row, including a requested hidden context row, without reading Git again or changing Apply. Ambiguous or oversize rows cannot be guessed and navigation clears the focused row.
+- Linux: 165/165 linked model, planner and source-wiring checks, versus 157/165 on the prior code. Native WinUI, actual editor integration and Apply remain NOT RUN.
+
 ## 2026-12-15 - Do not treat reserved Intel integrated memory as independent VRAM
 
 - This commit excludes firmware-reserved bytes from dedicated runtime headroom on explicitly identified Intel UHD, HD and Iris Xe integrated adapters. Raw inventory, ambiguous generic Arc and discrete Iris Xe MAX or Arc retain prior behavior.
