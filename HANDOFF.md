@@ -1,3 +1,8 @@
+## 2026-12-15 - Require a confirmed local drive before Corporate offline package lookup
+
+- This commit refuses relative paths, namespace aliases, and network or unknown drive roots before probing Corporate offline package members. Existing admissible ordinary local drives remain available. No network content is opened and no operating-system identity lease is claimed.
+- Linux: 69/69 linked offline readiness and local-attribute cases, versus 60/69 on the prior code. Actual Windows mapped drives, managed policy and native Corporate startup remain NOT RUN.
+
 ## 2026-12-15 - Preserve explicit Ollama proposal identities in response translation
 
 - This commit preserves valid provider proposal IDs in complete and assembled streaming responses. Existing transcript input can then correlate same-name results even out of order. Unspecified IDs remain optional and no tool is executed by translation.

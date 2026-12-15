@@ -10,20 +10,11 @@ public static class CorporateModelImportPolicy
         Func<string, FileAttributes>? readAttributes = null,
         Func<string, DriveType>? readDriveType = null)
     {
-        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)
-            || path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal))
-            return false;
         try
         {
-            string fullPath = Path.GetFullPath(path);
-            if (fullPath.StartsWith(@"\\", StringComparison.Ordinal) || fullPath.StartsWith("//", StringComparison.Ordinal))
-                return false;
-            string? parent = Path.GetDirectoryName(fullPath);
-            string? root = Path.GetPathRoot(fullPath);
-            if (parent == null || root == null) return false;
-            readDriveType ??= drive => new DriveInfo(drive).DriveType;
-            if (readDriveType(root) is not (DriveType.Fixed or DriveType.Removable or DriveType.CDRom or DriveType.Ram))
-                return false;
+            string? fullPath = GetApprovedLocalPath(path, readDriveType);
+            string? parent = fullPath is null ? null : Path.GetDirectoryName(fullPath);
+            if (fullPath is null || parent is null) return false;
 
             readAttributes ??= File.GetAttributes;
             if (CorporatePackagePathObservation.InspectDirectoryChain(parent, readAttributes) != DirectoryObservation.Ordinary)
@@ -34,6 +25,24 @@ public static class CorporateModelImportPolicy
         {
             return false;
         }
+    }
+
+    // This is a root-type observation, not a guarantee against remapping or a
+    // filesystem lease. Do not inspect package descendants until it succeeds.
+    internal static string? GetApprovedLocalPath(string? path, Func<string, DriveType>? readDriveType = null)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || HasNamespacePrefix(path))
+            return null;
+        string fullPath = Path.GetFullPath(path);
+        if (HasNamespacePrefix(fullPath) || Path.GetPathRoot(fullPath) is not { } root)
+            return null;
+        readDriveType ??= drive => new DriveInfo(drive).DriveType;
+        return readDriveType(root) is DriveType.Fixed or DriveType.Removable or DriveType.CDRom or DriveType.Ram
+            ? fullPath
+            : null;
+
+        static bool HasNamespacePrefix(string value) => value.Length >= 2
+            && (value[0] is '/' or '\\') && (value[1] is '/' or '\\');
     }
 
     /// <summary>Checks only the four-byte GGUF signature without reading a

@@ -154,7 +154,8 @@ public sealed record CorporateOfflineReadiness(
         Inspect(dataRoot, File.GetAttributes, path => new FileInfo(path).Length);
 
     internal static CorporateOfflineReadiness Inspect(string? dataRoot,
-        Func<string, FileAttributes> readAttributes, Func<string, long> readLength)
+        Func<string, FileAttributes> readAttributes, Func<string, long> readLength,
+        Func<string, DriveType>? readDriveType = null)
     {
         static CorporateOfflineReadiness UnconfirmedRoot() =>
             new(false, false, false, false, null)
@@ -176,7 +177,8 @@ public sealed record CorporateOfflineReadiness(
             };
         try
         {
-            dataRoot = Path.GetFullPath(dataRoot);
+            dataRoot = CorporateModelImportPolicy.GetApprovedLocalPath(dataRoot, readDriveType);
+            if (dataRoot is null) return UnconfirmedRoot();
             var rootStatus = CorporatePackagePathObservation.InspectDirectoryChain(dataRoot, readAttributes);
             if (rootStatus == DirectoryObservation.Unconfirmed) return UnconfirmedRoot();
             if (rootStatus == DirectoryObservation.Missing)
@@ -272,12 +274,15 @@ public sealed record CorporateOfflineReadiness(
 
     internal static StarterCandidate ObserveChatModelCandidate(string modelsDirectory,
         Func<string, FileAttributes>? readAttributes = null,
-        Func<string, IEnumerable<string>>? enumerateLegacy = null)
+        Func<string, IEnumerable<string>>? enumerateLegacy = null,
+        Func<string, DriveType>? readDriveType = null)
     {
         readAttributes ??= File.GetAttributes;
         try
         {
-            modelsDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(modelsDirectory));
+            string? localDirectory = CorporateModelImportPolicy.GetApprovedLocalPath(modelsDirectory, readDriveType);
+            if (localDirectory is null) return new(null, false, true);
+            modelsDirectory = Path.TrimEndingDirectorySeparator(localDirectory);
             var location = CorporatePackagePathObservation.InspectDirectoryChain(modelsDirectory, readAttributes);
             if (location != DirectoryObservation.Ordinary)
                 return new(null, false, location == DirectoryObservation.Unconfirmed);
