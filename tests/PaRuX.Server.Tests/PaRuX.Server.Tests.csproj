@@ -149,6 +149,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ComicStoryChat.cs" Link="Chat\ComicStoryChat.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ComicDiscussionMode.cs" Link="Chat\ComicDiscussionMode.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ComicStoryboardBridge.cs" Link="Chat\ComicStoryboardBridge.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\TextComicBatchSelection.cs" Link="Chat\TextComicBatchSelection.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ComicPanelRenderCoordinator.cs" Link="Chat\ComicPanelRenderCoordinator.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ComicPanelJournal.cs" Link="Chat\ComicPanelJournal.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ProtectedComicPanelArchive.cs" Link="Chat\ProtectedComicPanelArchive.cs" />
