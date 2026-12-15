@@ -20,6 +20,7 @@ internal static class ComputerUseRunAttestation
     private const int MaximumResultChars = 32_768;
     private const int MaximumReceiptChars = 4_096;
     private const string Domain = "PaRuX.ComputerUse.WorkerOutcome.v1";
+    private const string ActionDomain = "PaRuX.ComputerUse.ActionDelivery.v2";
     private static readonly JsonSerializerOptions WireOptions = new(JsonSerializerDefaults.Web);
 
     internal static ComputerUseReceiptAttestation? Sign(ECDsa key, string taskId, Guid runId,
@@ -120,23 +121,31 @@ internal static class ComputerUseRunAttestation
     }
 
     /// <summary>Sign ordered executor dispatch outcomes, not action content or OS effects.
-    /// Binding the exact run receipt prevents reusing the action set after a cancelled re-sign.</summary>
+    /// Bind to the authenticated run signature as well as its canonical summary.
+    /// Separately signed envelopes in the same second cannot exchange action sets.</summary>
     internal static ComputerUseActionAttestation[]? SignActions(ECDsa key, string taskId,
         ComputerUseReceiptAttestation run, ComputerUseGuiRunReceipt receipt)
     {
         if (key.KeySize != 256 || !CanonicalTaskId(taskId) || run.SchemaVersion != Version
-            || !CanonicalTaskId(run.RunId) || run.RecordedUnixSeconds <= 0 || !KnownReceipt(receipt)
+            || !CanonicalTaskId(run.RunId) || run.RecordedUnixSeconds <= 0 || run.Signature is not { Length: 88 }
+            || !KnownReceipt(receipt)
             || receipt.ActionsAttempted == 0 || receipt.ActionDeliveryOrdinalMask is not uint mask)
             return null;
 
-        string receiptDigest = ReceiptDigest(JsonSerializer.Serialize(receipt, WireOptions));
+        string canonicalReceipt = JsonSerializer.Serialize(receipt, WireOptions);
+        Span<byte> runSignature = stackalloc byte[64];
+        if (!TryDecodeCanonicalSignature(run.Signature, runSignature)
+            || !key.VerifyData(Message(taskId, run.RunId, run.RecordedUnixSeconds, canonicalReceipt), runSignature,
+                HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+            return null;
+        string receiptDigest = ReceiptDigest(canonicalReceipt);
         var actions = new ComputerUseActionAttestation[receipt.ActionsAttempted];
         for (int i = 0; i < actions.Length; i++)
         {
             int ordinal = i + 1;
             bool dispatched = (mask & (1u << i)) != 0;
             byte[] signature = key.SignData(ActionMessage(taskId, run.RunId, run.RecordedUnixSeconds,
-                receiptDigest, ordinal, dispatched), HashAlgorithmName.SHA256,
+                receiptDigest, run.Signature, ordinal, dispatched), HashAlgorithmName.SHA256,
                 DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
             actions[i] = new(ordinal, dispatched, Convert.ToBase64String(signature));
         }
@@ -178,6 +187,10 @@ internal static class ComputerUseRunAttestation
 
             string runId = run.GetProperty("runId").GetString()!;
             long seconds = run.GetProperty("recordedUnixSeconds").GetInt64();
+            // VerifyCore authenticated this exact canonical signature. An old
+            // action set without this binding is not verified by a fallback;
+            // the historic run-summary signature remains independently valid.
+            string runSignature = run.GetProperty("signature").GetString()!;
             string digest = ReceiptDigest(receipt.GetRawText());
             Span<byte> signature = stackalloc byte[64];
             int i = 0;
@@ -196,7 +209,7 @@ internal static class ComputerUseRunAttestation
                     return null;
                 int fields = 0;
                 foreach (JsonProperty _ in row.EnumerateObject()) fields++;
-                if (fields != 3 || !key.VerifyData(ActionMessage(taskId, runId, seconds, digest, ordinal, dispatched),
+                if (fields != 3 || !key.VerifyData(ActionMessage(taskId, runId, seconds, digest, runSignature, ordinal, dispatched),
                     signature, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
                     return null;
                 i++;
@@ -220,9 +233,10 @@ internal static class ComputerUseRunAttestation
     private static string ReceiptDigest(string receipt) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(receipt)));
 
-    private static byte[] ActionMessage(string taskId, string runId, long seconds, string digest, int ordinal, bool dispatched) =>
-        Encoding.UTF8.GetBytes(string.Concat("PaRuX.ComputerUse.ActionDelivery.v1\n", taskId, "\n", runId, "\n",
-            seconds.ToString(CultureInfo.InvariantCulture), "\n", digest, "\n",
+    private static byte[] ActionMessage(string taskId, string runId, long seconds, string digest, string runSignature,
+        int ordinal, bool dispatched) =>
+        Encoding.UTF8.GetBytes(string.Concat(ActionDomain, "\n", taskId, "\n", runId, "\n",
+            seconds.ToString(CultureInfo.InvariantCulture), "\n", digest, "\n", runSignature, "\n",
             ordinal.ToString(CultureInfo.InvariantCulture), "\n", dispatched ? "1" : "0"));
 
     private static byte[] Message(string taskId, string runId, long seconds, string receiptJson) =>

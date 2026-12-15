@@ -374,6 +374,50 @@ public sealed class ComputerUseRunAttestationTests
     }
 
     [Fact]
+    public void Action_provenance_requires_the_exact_authenticated_run_signature_even_at_the_same_second()
+    {
+        using ECDsa fixture = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        ComputerUseGuiRunReceipt receipt = ThreeAttempts(cancelled: false);
+        var first = Assert.IsType<ComputerUseReceiptAttestation>(
+            ComputerUseRunAttestation.Sign(fixture, TaskId, RunId, Stamp, receipt));
+        var second = Assert.IsType<ComputerUseReceiptAttestation>(
+            ComputerUseRunAttestation.Sign(fixture, TaskId, RunId, Stamp, receipt));
+        Assert.NotEqual(first.Signature, second.Signature);
+        var firstActions = Assert.IsType<ComputerUseActionAttestation[]>(
+            ComputerUseRunAttestation.SignActions(fixture, TaskId, first, receipt));
+        var secondActions = Assert.IsType<ComputerUseActionAttestation[]>(
+            ComputerUseRunAttestation.SignActions(fixture, TaskId, second, receipt));
+
+        string observed = ActionEnvelope(receipt, second, firstActions);
+        Assert.True(ComputerUseRunAttestation.Verify(fixture, TaskId, observed, Stamp));
+        Assert.Null(ComputerUseRunAttestation.VerifyActionDispatches(fixture, TaskId, observed, Stamp, RunId));
+        Assert.False(ComputerUseRunAttestation.VerifyAcceptedEnvelope(fixture, TaskId, RunId, observed, Stamp, 3));
+        Assert.Equal(3, ComputerUseRunAttestation.VerifyActions(fixture, TaskId,
+            ActionEnvelope(receipt, first, firstActions), Stamp, RunId));
+        Assert.Equal(3, ComputerUseRunAttestation.VerifyActions(fixture, TaskId,
+            ActionEnvelope(receipt, second, secondActions), Stamp, RunId));
+        Assert.True(ComputerUseRunAttestation.Verify(fixture, TaskId,
+            ActionEnvelope(receipt, second, null), Stamp));
+    }
+
+    [Fact]
+    public void Sign_actions_only_for_a_run_already_authenticated_by_the_same_key_and_statement()
+    {
+        using ECDsa fixture = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using ECDsa anotherFixture = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        ComputerUseGuiRunReceipt receipt = ThreeAttempts(cancelled: false);
+        var run = Assert.IsType<ComputerUseReceiptAttestation>(
+            ComputerUseRunAttestation.Sign(fixture, TaskId, RunId, Stamp, receipt));
+
+        Assert.Null(ComputerUseRunAttestation.SignActions(anotherFixture, TaskId, run, receipt));
+        Assert.Null(ComputerUseRunAttestation.SignActions(fixture, Guid.NewGuid().ToString("N"), run, receipt));
+        Assert.Null(ComputerUseRunAttestation.SignActions(fixture, TaskId, run, ThreeAttempts(cancelled: true)));
+        Assert.Null(ComputerUseRunAttestation.SignActions(fixture, TaskId,
+            run with { Signature = Convert.ToBase64String(new byte[64]) }, receipt));
+        Assert.NotNull(ComputerUseRunAttestation.SignActions(fixture, TaskId, run, receipt));
+    }
+
+    [Fact]
     public void Existing_trusted_key_must_authenticate_the_run_and_any_supplied_exact_action_set()
     {
         using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);

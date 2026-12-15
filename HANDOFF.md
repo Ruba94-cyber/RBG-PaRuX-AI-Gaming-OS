@@ -1,3 +1,8 @@
+## 2026-12-15 - Bind signed Computer Use actions to the exact authenticated run
+
+- This commit authenticates the exact run signature before producing v2 ordered action evidence and binds each action signature to that envelope. Historic summaries remain readable while action evidence without that exact binding cannot qualify. It does not infer actual effects or change action authority.
+- Linux: 114/114 linked attestation, trace and verifier cases using inert fixtures and ephemeral keys, versus 112/114 on the prior code. Native CNG, source trust and actual Windows action/custody acceptance remain NOT RUN.
+
 ## 2026-12-15 - Retire displayed Model Hub speed when its reviewed scope changes
 
 - This commit keeps visible measured and censored speed tied to the exact reviewed target and observed Core peer. It retires stale observation before awaiting the existing transfer poll and never initiates a fresh benchmark or launch.
