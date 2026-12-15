@@ -52,7 +52,10 @@ public sealed class CreateVideoTemplateInputTests
         Assert.Contains("hasPickedVideoReference = !string.IsNullOrEmpty(selectedStartImage);", generation[..check]);
         Assert.Contains("if (hasPickedVideoReference)", generation[missing..read]);
         Assert.Contains("continuePickedVideo", generation[enhance..scope]);
-        Assert.DoesNotContain("ReadPickedFileAsync(", generation[enhance..]);
+        int endOfVideo = generation.IndexOf("else if (type is \"edit\"", enhance, StringComparison.Ordinal);
+        Assert.True(endOfVideo > enhance);
+        Assert.DoesNotContain("ReadPickedFileAsync(", generation[enhance..endOfVideo]);
+        Assert.Single(generation.Split("ReadPickedFileAsync(selectedStartImage!", StringSplitOptions.None).Skip(1));
         Assert.DoesNotContain("SourceImageBase64 = Convert.ToBase64String(start)", generation);
     }
 
@@ -109,10 +112,18 @@ public sealed class CreateVideoTemplateInputTests
         string view = Read();
         string retry = Between(view, "private async Task<(MediaAsset Asset", "private async Task<string> SaveMediaAssetAsync");
         Assert.Contains("if (stillCurrent?.Invoke() == false) throw new OperationCanceledException(ct);", retry);
-        Assert.Contains("await RunWithCompanionConsentAsync(request, type, progress, ticket.Token, continuePickedVideo)", view);
+        Assert.Contains("continuePickedVideo = hasPickedVideoReference ? OwnsPickedVideoReference : null;", view);
+        Assert.Contains("await RunWithCompanionConsentAsync(request, type, progress, ticket.Token, continueInpaint ?? continuePickedVideo)", view);
+        string video = Between(view, "else if (type == \"video\")", "else if (type is \"edit\"");
+        Assert.DoesNotContain("continueInpaint =", video);
+        Assert.Contains("CheckCurrent();\n                return await MediaJobClient.Current.RunWithReceiptAsync(request, progress, ct);", retry);
         Assert.Contains("CheckCurrent();\n                var content", retry);
         Assert.Contains("await dialog.ShowAsync();\n                CheckCurrent();", retry);
         Assert.Contains("CheckCurrent();\n                _progress.Value = 0;", retry);
+        string decision = Between(retry, "ContentDialogResult choice = await dialog.ShowAsync();", "fetched = await MediaJobClient.Current.FetchCompanionsAsync(plan, ct);");
+        Assert.Contains("if (choice != ContentDialogResult.Primary)\n                    throw new MediaDependencyJobException", decision);
+        string replay = Between(retry, "Retrying the media job once", "return await MediaJobClient.Current.RunWithReceiptAsync(request, progress, ct);");
+        Assert.Contains("CheckCurrent();", replay);
     }
 
     private static string Between(string text, string first, string last)

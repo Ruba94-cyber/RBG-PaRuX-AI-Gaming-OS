@@ -1,3 +1,8 @@
+## 2026-12-15 - Reconfirm the same selected video source immediately before read and retry
+
+- This commit adds exact ownership checks after operation UI effects and before retry dispatch, so a change cannot reuse a previously reviewed start image. Updated source assertions check that the ownership gate brackets the one bounded read, verifies reuse, and refuses after companion decline. These supersede three stale syntactic assertions without dropping their safety invariants.
+- Linux: 52/52 linked adjacent cases and 9/9 exact inert video handler cases, versus 49/52 and 6/9 on the prior code. Actual Windows input, native runtime and companion installation remain NOT RUN.
+
 ## 2026-12-15 - Make the advertised Ctrl+F shortcut reach Chat history search
 
 - This commit routes Ctrl+F to the existing labeled Chat history control, including opening a compact pane only when focus succeeds. The existing command palette reuses that guarded path. Conversation and text stay unchanged.

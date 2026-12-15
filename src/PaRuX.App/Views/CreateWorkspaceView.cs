@@ -794,6 +794,7 @@ namespace PaRuX.Views
 
         private bool IsCurrentPickedVideoInput(long visit, long selection, bool requiresStartImage) =>
             _createLoaded && Visibility == Visibility.Visible && _selectedMode == "Video" && !GamingManager.Current.IsActive
+            && !LocalAiController.Current.IsGameActive()
             && _videoTemplateRequiresStartImage == requiresStartImage && _videoInputVisit == visit && _videoStartImageRevision == selection;
 
         private async Task GenerateMediaAsync(string type)
@@ -850,6 +851,8 @@ namespace PaRuX.Views
                         if (ticket is null) return;
                         try
                         {
+                            ticket.Token.ThrowIfCancellationRequested();
+                            if (!OwnsPickedVideoReference()) { FinishOperation(ticket); return; }
                             reviewedVideoReference = await VideoStartImageUpload.ReadPickedFileAsync(selectedStartImage!, ticket.Token);
                             ticket.Token.ThrowIfCancellationRequested();
                             if (!OwnsPickedVideoReference()) { FinishOperation(ticket); return; }
@@ -1084,6 +1087,7 @@ namespace PaRuX.Views
                 CheckCurrent();
                 _progress.Value = 0;
                 _status.Text = T("Companions installed. Retrying the media job once…", "Componenti installati. Nuovo tentativo del job multimediale una volta…");
+                CheckCurrent();
                 return await MediaJobClient.Current.RunWithReceiptAsync(request, progress, ct);
             }
         }

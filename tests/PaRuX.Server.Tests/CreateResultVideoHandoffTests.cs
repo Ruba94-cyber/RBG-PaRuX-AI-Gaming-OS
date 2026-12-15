@@ -58,12 +58,47 @@ public sealed class CreateResultVideoHandoffTests
         Assert.Contains("if (selection != _videoStartImageRevision) return;", selection);
         Assert.Contains("RenderVideoStartImageAspect();", selection);
         Assert.Contains("if (picker == _videoStartPickerRequest && !string.IsNullOrEmpty(picked)", create);
-        string generation = create.Split("private async Task GenerateMediaAsync")[1];
-        int optional = generation.IndexOf("if (!string.IsNullOrEmpty(selectedStartImage))", StringComparison.Ordinal);
-        Assert.True(optional >= 0);
-        int read = generation.IndexOf("VideoStartImageUpload.ReadPickedFileAsync(selectedStartImage, ticket.Token)", optional, StringComparison.Ordinal);
-        int before = generation.IndexOf("if (selectedStartImageRevision != _videoStartImageRevision)", StringComparison.Ordinal);
-        int after = generation.LastIndexOf("if (selectedStartImageRevision != _videoStartImageRevision)", StringComparison.Ordinal);
-        Assert.True(before >= 0 && read > before && after > read);
+        string admission = Between(create, "private bool IsCurrentPickedVideoInput(", "private async Task GenerateMediaAsync(");
+        Assert.Contains("_selectedMode == \"Video\"", admission);
+        Assert.Contains("!GamingManager.Current.IsActive", admission);
+        Assert.Contains("!LocalAiController.Current.IsGameActive()", admission);
+        Assert.Contains("_videoTemplateRequiresStartImage == requiresStartImage", admission);
+        Assert.Contains("_videoInputVisit == visit && _videoStartImageRevision == selection", admission);
+
+        string generation = Between(create, "private async Task GenerateMediaAsync(", "private async Task<(MediaAsset Asset");
+        Assert.Contains("string? selectedStartImage = type == \"video\" ? _videoStartImagePath : null;", generation);
+        Assert.Contains("long selectedStartImageRevision = _videoStartImageRevision;", generation);
+        Assert.Contains("long videoVisit = _videoInputVisit;", generation);
+        Assert.Contains("OwnsPickedVideoReference() => IsCurrentPickedVideoInput(videoVisit, selectedStartImageRevision, requiresVideoReference);", generation);
+        Assert.Contains("continuePickedVideo = hasPickedVideoReference ? OwnsPickedVideoReference : null;", generation);
+
+        string preflight = Between(generation, "else if (type == \"video\")", "else if (type is \"edit\"");
+        string read = "reviewedVideoReference = await VideoStartImageUpload.ReadPickedFileAsync(selectedStartImage!, ticket.Token);";
+        string guard = "if (!OwnsPickedVideoReference()) { FinishOperation(ticket); return; }";
+        string beforeRead = Between(preflight, "ticket = BeginOperation(", read);
+        Assert.Contains(guard, beforeRead);
+        Assert.Contains("ticket.Token.ThrowIfCancellationRequested();", beforeRead);
+        string afterRead = Between(preflight, read, "VideoStartImageHeader.Inspect(reviewedVideoReference)");
+        Assert.Contains(guard, afterRead);
+        Assert.Contains("ticket.Token.ThrowIfCancellationRequested();", afterRead);
+        string afterEnhancement = preflight[preflight.IndexOf("if (!await ApplyPromptEnhancementAsync(_enhanceVideo", StringComparison.Ordinal)..];
+        Assert.Contains(guard, afterEnhancement);
+        Assert.DoesNotContain("ReadPickedFileAsync(", afterEnhancement);
+
+        string reuse = Between(generation, "ticket ??= BeginOperation(", "var jobClock");
+        Assert.Contains("if (selectedStartImageRevision != _videoStartImageRevision)", reuse);
+        Assert.Contains("if (reviewedVideoReference is not null)", reuse);
+        Assert.Contains(guard, Between(reuse, "if (reviewedVideoReference is not null)", "request.SourceImageBase64 = Convert.ToBase64String(reviewedVideoReference);"));
+        Assert.DoesNotContain("ReadPickedFileAsync(", reuse);
+        Assert.Contains("await RunWithCompanionConsentAsync(request, type, progress, ticket.Token, continueInpaint ?? continuePickedVideo);", generation);
+    }
+
+    private static string Between(string text, string start, string end)
+    {
+        int first = text.IndexOf(start, StringComparison.Ordinal);
+        Assert.True(first >= 0, start);
+        int last = text.IndexOf(end, first + start.Length, StringComparison.Ordinal);
+        Assert.True(last > first, end);
+        return text[first..last];
     }
 }
