@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep manually reviewed rollback bound to the exact Core peer
+
+- This commit binds the owner-reviewed rollback to the same attested Core process before and after consent. It allows one request using the existing reviewed transport, with no fallback start, reconnect or replay. AUTO and action scope are unchanged.
+- Linux: 23/23 linked exact policy and source-wiring checks, versus 19/23 on the prior code. Native WinUI, actual Core/network and rollback or activation remain NOT RUN.
+
 ## 2026-12-15 - Compare the active character reference with a saved scene still
 
 - This commit adds exact English and Italian ordinary Chat comparison between the active saved local character reference and one later recorded storyboard still. Stale, duplicate or missing evidence cannot substitute an image. It is read-only and does not score identity, render or export.

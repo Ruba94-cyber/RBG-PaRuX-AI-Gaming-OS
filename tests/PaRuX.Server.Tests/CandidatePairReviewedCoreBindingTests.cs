@@ -40,7 +40,7 @@ public sealed class CandidatePairReviewedCoreBindingTests
         string transition = Between(view, "private async Task RunRecommendationTransitionAsync(", "private async Task IgnoreCandidateAsync(");
         Assert.Equal(1, transition.Split("await send()", StringSplitOptions.None).Length - 1);
         RequireOrder(transition, "else observed = await ModelDownloadClient.Current.ReadReviewedCandidateRecommendationStatusAsync(reviewedCore,",
-            "if (reviewedCore is not null && !OwnsReviewedPairPeer(reviewedCore))", "receipt = null;", "observed = null;",
+            "if (reviewedCore is not null && !ReviewCoreStillOwned())", "receipt = null;", "observed = null;",
             "_recommendationStatus = observed;");
     }
 
@@ -78,6 +78,34 @@ public sealed class CandidatePairReviewedCoreBindingTests
             "await MediaCheckpointsClient.SendReviewedAsync<CandidateMeasuredShortlistRead>(",
             "TryReadReviewedCoreIdentity() == reviewedCore",
             "BindShortlistVerificationToRead(response, requestedUtc, DateTimeOffset.UtcNow)");
+    }
+
+    [Fact]
+    public void Rollback_rechecks_the_exact_previous_target_on_the_same_core_before_consent_and_dispatch()
+    {
+        string view = AppSource("Views", "ModelHubView.cs");
+        string rollback = Between(view, "private async Task RollbackRecommendationAsync(", "private string DescribeWithdrawalBlock");
+        RequireOrder(rollback, "_measuredShortlistVisit.Capture()", "TryReadReviewedCoreIdentity() is not { } reviewedCore",
+            "await ModelDownloadClient.Current.ReadReviewedCandidateRecommendationStatusAsync(",
+            "reviewed.MatchesAttestedStatus(attested, reviewedCore,", "if (!confirmed)",
+            "await ConfirmRecommendationTransitionAsync(confirm)", "if (!IsCurrentReview()) return;",
+            "TryReadReviewedCoreIdentity() != reviewedCore", "await RunRecommendationTransitionAsync",
+            "ForReviewedPrevious(reviewed.Generation, reviewed.Previous)",
+            "reviewedCore, CancellationToken.None), showRollbackResult: true, reviewedCore: reviewedCore");
+        Assert.Contains("_measuredShortlistVisit.Owns(reviewVisit, _activeTab == ModelHubTab.Text)", rollback);
+        Assert.DoesNotContain("EnsureRunningAsync", rollback);
+
+        string client = AppSource("Services", "ModelDownloadClient.cs");
+        string send = Between(client, "Task<CandidateRecommendationTransitionResponse> RollbackCandidateRecommendationAsync(",
+            "Task<CandidateRecommendationTransitionResponse> WithdrawCandidateRecommendationAsync(");
+        Assert.Contains("WorkflowQueueIdentity reviewedCore", send);
+        Assert.Contains("request, ct, reviewedCore", send);
+        Assert.DoesNotContain("EnsureRunningAsync", send);
+
+        string transition = Between(view, "private async Task RunRecommendationTransitionAsync(", "private async Task IgnoreCandidateAsync(");
+        Assert.Contains("PaRuXServerController.TryReadReviewedCoreIdentity() == reviewedCore", transition);
+        Assert.Contains("else observed = await ModelDownloadClient.Current.ReadReviewedCandidateRecommendationStatusAsync(reviewedCore,", transition);
+        Assert.Equal(1, transition.Split("await send()", StringSplitOptions.None).Length - 1);
     }
 
     private static void RequireOrder(string source, params string[] pieces)

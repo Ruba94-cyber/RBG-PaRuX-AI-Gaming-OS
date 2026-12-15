@@ -16,6 +16,10 @@ internal sealed record RecommendationRollbackReview(long Generation, string Acti
         && previous.IsValid() && previous.CandidateKey != status.ActiveCandidateKey
         ? new(status.Generation, status.ActiveCandidateKey, previous) : null;
 
+    internal bool MatchesAttestedStatus(CandidateRecommendationStatusResponse? currentStatus,
+        WorkflowQueueIdentity reviewedPeer, WorkflowQueueIdentity? observedPeer) =>
+        reviewedPeer == observedPeer && Capture(currentStatus) == this;
+
     internal string Describe(bool italian) =>
         (italian ? "Torna a: " : "Return to: ") + Previous.ManagedFileName
         + (italian ? "\nRevisione: " : "\nRevision: ") + Previous.Revision

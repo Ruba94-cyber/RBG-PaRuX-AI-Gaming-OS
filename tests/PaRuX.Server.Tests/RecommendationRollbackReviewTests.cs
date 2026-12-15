@@ -66,6 +66,29 @@ public sealed class RecommendationRollbackReviewTests
         Assert.Equal(Previous, request.ReviewedPrevious);
     }
 
+    [Theory]
+    [InlineData("same", true)]
+    [InlineData("same-address-restart", false)]
+    [InlineData("missing-peer", false)]
+    [InlineData("different-generation", false)]
+    [InlineData("different-target", false)]
+    [InlineData("no-longer-allowed", false)]
+    public void Exact_rollback_consent_requires_the_attested_status_and_peer(string change, bool confirmed)
+    {
+        var review = Assert.IsType<RecommendationRollbackReview>(RecommendationRollbackReview.Capture(Status()));
+        var peer = new WorkflowQueueIdentity(new Uri("http://127.0.0.1:51123/"), "synthetic", 12, 30, 40, "fixture", "fixture");
+        WorkflowQueueIdentity? observed = change == "same-address-restart" ? peer with { ProcessStartUtcTicks = 31 }
+            : change == "missing-peer" ? null : peer;
+        var current = change switch
+        {
+            "different-generation" => Status() with { Generation = 9 },
+            "different-target" => Status() with { PreviousTarget = Previous with { ManagedFileName = "other.gguf" } },
+            "no-longer-allowed" => Status() with { CanRollback = false },
+            _ => Status()
+        };
+        Assert.Equal(confirmed, review.MatchesAttestedStatus(current, peer, observed));
+    }
+
     [Fact]
     public void Dialog_review_retires_when_generation_or_exact_target_changes()
     {

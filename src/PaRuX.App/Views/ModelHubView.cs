@@ -3333,6 +3333,8 @@ namespace PaRuX.Views
         }
 
 #if DEBUG
+        private CandidateRecommendationStatusResponse? _debugRollbackStatus;
+
         private void SimulateRecommendationFixture(bool canPromote, bool canRollback)
         {
             string key = new string('a', 64);
@@ -3347,6 +3349,7 @@ namespace PaRuX.Views
                     PreviousTarget = new(new string('b', 64), "previous-fixture.gguf", new string('c', 40),
                         new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), new(new string('d', 64), 1024))
                 };
+            _debugRollbackStatus = canRollback ? _recommendationStatus : null;
             _candidatePromotable.Clear();
             if (canPromote || !canRollback) _candidatePromotable.Add(key);
             RenderCandidates();
@@ -3405,9 +3408,78 @@ namespace PaRuX.Views
             if (!IsLoaded || Visibility != Visibility.Visible || !_isAdvancedMode || _activeTab != ModelHubTab.Text
                 || _recommendationTransitionInFlight || _candidateUtilityCompareInFlight.Count > 0
                 || RecommendationRollbackReview.Capture(_recommendationStatus) != reviewed) return;
+#if DEBUG
+            if (ReferenceEquals(_recommendationStatus, _debugRollbackStatus))
+            {
+                // Native UI fixture only: show the existing dialog without
+                // ever allowing it to attest or dispatch a real rollback.
+                await ConfirmRecommendationTransitionAsync(BuildRollbackConfirmation(reviewed));
+                return;
+            }
+#endif
             long scope = _candidateUtilityStateVersion;
+            object reviewVisit = _measuredShortlistVisit.Capture();
+            bool IsCurrentReview() => IsLoaded && Visibility == Visibility.Visible && _isAdvancedMode
+                && _measuredShortlistVisit.Owns(reviewVisit, _activeTab == ModelHubTab.Text)
+                && _candidateUtilityCompareInFlight.Count == 0 && scope == _candidateUtilityStateVersion
+                && RecommendationRollbackReview.Capture(_recommendationStatus) == reviewed;
+
+            void ShowReviewUnavailable()
+            {
+                if (!IsCurrentReview()) return;
+                _recommendationRollbackMessage = StartItalian
+                    ? "Il Core o la raccomandazione precedente non sono stati confermati. Aggiorna Model Hub e riprova."
+                    : "The Core or previous recommendation could not be confirmed. Refresh Model Hub and try again.";
+                RenderCandidates();
+            }
+
+            // The general status can render a button, but only an attested
+            // read of its exact target can show a dialog for this local Core.
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() is not { } reviewedCore)
+            {
+                ShowReviewUnavailable();
+                return;
+            }
+            CandidateRecommendationStatusResponse attested;
+            bool confirmed;
+            _recommendationTransitionInFlight = true;
+            try
+            {
+                attested = await ModelDownloadClient.Current.ReadReviewedCandidateRecommendationStatusAsync(
+                    reviewedCore, CancellationToken.None);
+                confirmed = reviewed.MatchesAttestedStatus(attested, reviewedCore,
+                    PaRuXServerController.TryReadReviewedCoreIdentity());
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            { confirmed = false; }
+            finally { _recommendationTransitionInFlight = false; }
+
+            if (!IsCurrentReview()) return;
+            if (!confirmed)
+            {
+                ShowReviewUnavailable();
+                return;
+            }
+
+            ContentDialog confirm = BuildRollbackConfirmation(reviewed);
+            if (!await ConfirmRecommendationTransitionAsync(confirm)) return;
+            if (!IsCurrentReview()) return;
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != reviewedCore)
+            {
+                ShowReviewUnavailable();
+                return;
+            }
+            _recommendationRollbackMessage = null;
+            await RunRecommendationTransitionAsync(reviewed.ActiveCandidateKey, reviewed.Generation,
+                () => ModelDownloadClient.Current.RollbackCandidateRecommendationAsync(
+                    RollbackCandidateRecommendationRequest.ForReviewedPrevious(reviewed.Generation, reviewed.Previous),
+                    reviewedCore, CancellationToken.None), showRollbackResult: true, reviewedCore: reviewedCore);
+        }
+
+        private ContentDialog BuildRollbackConfirmation(RecommendationRollbackReview reviewed)
+        {
             string description = reviewed.Describe(StartItalian);
-            var confirm = new ContentDialog
+            return new ContentDialog
             {
                 Title = StartItalian ? "Tornare alla raccomandazione precedente?" : "Go back to the previous recommendation?",
                 Content = new TextBlock
@@ -3422,16 +3494,6 @@ namespace PaRuX.Views
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = XamlRoot
             };
-            if (!await ConfirmRecommendationTransitionAsync(confirm)) return;
-            if (!IsLoaded || Visibility != Visibility.Visible || !_isAdvancedMode || _activeTab != ModelHubTab.Text
-                || _candidateUtilityCompareInFlight.Count > 0 || scope != _candidateUtilityStateVersion
-                || RecommendationRollbackReview.Capture(_recommendationStatus) != reviewed)
-                return;
-            _recommendationRollbackMessage = null;
-            await RunRecommendationTransitionAsync(reviewed.ActiveCandidateKey, reviewed.Generation,
-                () => ModelDownloadClient.Current.RollbackCandidateRecommendationAsync(
-                    RollbackCandidateRecommendationRequest.ForReviewedPrevious(reviewed.Generation, reviewed.Previous),
-                    CancellationToken.None), showRollbackResult: true);
         }
 
         private string DescribeWithdrawalBlock(string reason) => (StartItalian, reason) switch
@@ -3492,7 +3554,10 @@ namespace PaRuX.Views
                 }
 
                 if (!IsLoaded || view != _candidateUtilityStateVersion) return;
-                if (reviewedCore is not null && !OwnsReviewedPairPeer(reviewedCore))
+                bool ReviewCoreStillOwned() => reviewedCore is null || (showRollbackResult
+                    ? PaRuXServerController.TryReadReviewedCoreIdentity() == reviewedCore
+                    : OwnsReviewedPairPeer(reviewedCore));
+                if (reviewedCore is not null && !ReviewCoreStillOwned())
                 {
                     // An old peer may have accepted the request. Do not retry
                     // or use any old receipt to report current recommendation.
