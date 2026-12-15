@@ -153,10 +153,12 @@ internal sealed class PlayniteSessionService : BackgroundService
                 authorizedVersion == current.WorkloadVersion && _drivenVersion == authorizedVersion &&
                 _last?.ControllerCandidate is { } candidate && SameControllerCandidate(candidate, current.Process)
                 ? current : null;
-        // Only an otherwise publishable receipt needs a current ownership read,
-        // and the launcher lock must not be entered under the session lock.
-        if (binding?.Process.OwnedRoot is not { } root || _launcher.OwnedIdentity != root ||
-            _target.ActiveSessionVersion != authorizedVersion || _settings.Get() is not { AiYieldEnabled: true, Skipped: false })
+        // A game can exit, reuse its PID or lose its window between watcher
+        // samples. Re-observe the single candidate before publishing a receipt
+        // that could apply a profile. Missing evidence is not a confirmed exit.
+        // Do not probe a process or enter the launcher lock under _gate.
+        if (binding is null || binding.Process.Path is not { Length: > 0 } path ||
+            !ConfirmControllerCandidate(binding.Process, path, binding.WorkloadVersion))
             return null;
         lock (_gate)
             return ReferenceEquals(_pad, binding) && !_snapshotUnavailable && !_lastTickFailed &&

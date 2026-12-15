@@ -194,6 +194,62 @@ public sealed class PlayniteSessionServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData("exit")]
+    [InlineData("reused")]
+    [InlineData("path")]
+    [InlineData("window")]
+    [InlineData("unreadable")]
+    public async Task Receipt_checks_exact_game_identity_between_watcher_ticks_without_retiring_the_ledger(string change)
+    {
+        string playnite = Path.Combine(_dir, "Playnite.FullscreenApp.exe");
+        string game = Path.Combine(_dir, "NativeGame.exe");
+        File.WriteAllText(playnite, "fixture only; FakeHost never executes it");
+        var env = new FakeEnv();
+        env.Files.Add(playnite);
+        Assert.True(_settings.SetLocatedFolder(_dir));
+        var host = new FakeHost { FixtureStartUtc = FakeProcessWorld.T0 };
+        var launcher = new PlayniteLauncher(host, env, _ => true);
+        var locator = new PlayniteLocator(env);
+        Assert.True(launcher.Launch(locator.Detect(_dir), _settings.Get(), "console", null, explicitRequest: true).Ok);
+        var root = Assert.IsType<FakeHost.Proc>(host.Last);
+        var source = new FakeProcessWorld()
+            .Add(root.Id, 1, "Playnite.FullscreenApp.exe", 0, path: playnite)
+            .Add(44, root.Id, "NativeGame.exe", 10, path: game);
+        var pad = new PadFixture();
+        var service = new PlayniteSessionService(_settings, locator, launcher, source, _target,
+            new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4)), () => _now, padTarget: pad,
+            elapsedClock: () => _now - FakeProcessWorld.T0);
+        _now = FakeProcessWorld.T0.AddSeconds(10);
+        await service.TickAsync(default);
+        _now = FakeProcessWorld.T0.AddSeconds(14);
+        await service.TickAsync(default);
+
+        var receipt = Assert.IsType<ManualGamePadSessionReceipt>(service.GetControllerSession());
+        switch (change)
+        {
+            case "exit": source.Remove(44); break;
+            case "reused": source.Add(44, root.Id, "NativeGame.exe", 14, path: game); break;
+            case "path": source.Add(44, root.Id, "NativeGame.exe", 10, path: game + ".other"); break;
+            case "window": source.Add(44, root.Id, "NativeGame.exe", 10, window: false, path: game); break;
+            case "unreadable": source.UnreadablePid = 44; break;
+        }
+
+        // The pad observer must not start a mapping using a stale receipt.
+        int reads = source.IdentifyCalls;
+        Assert.Null(service.GetControllerSession());
+        Assert.Equal(reads + 1, source.IdentifyCalls);
+        Assert.Equal(ManualGamePadSessionStates.Active, pad.Ledger.Get(receipt.Identity)?.State);
+        Assert.Single(pad.Registered);
+        Assert.True(service.GameRunning);
+
+        if (change == "unreadable")
+        {
+            source.UnreadablePid = null;
+            Assert.Equal(receipt, service.GetControllerSession());
+        }
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]

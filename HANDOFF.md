@@ -1,3 +1,8 @@
+## 2026-12-15 - Verify the exact Playnite game before publishing its pad session
+
+- An otherwise eligible controller receipt reuses one existing exact candidate process probe before it can apply a mapping. A game exit, reused PID, changed executable, missing window or unavailable observation does not publish a stale receipt. No new full process scan, ledger retirement, launch or profile authority is added.
+- Linux: 110/110 compiled Playnite tests with inert OS adapters versus 105/110 on the parent. Native Windows, real Playnite and controller behavior remain NOT RUN.
+
 ## 2026-12-15 - Preview a saved storyboard clip by its scene title
 
 - Normal Chat accepts a full quoted current scene title to review its recorded local clip. Canonically equivalent titles are supported, and scenes with ambiguous titles require their current ordinal. The view rechecks the exact story, scene and clip receipt while open. It adds no fixed Story control, export, rendering or model dispatch.
