@@ -50,6 +50,7 @@ public sealed class WordRevisionProjectionTests : IDisposable
     [InlineData("docx")]
     [InlineData("docx-current-revisions-v1")]
     [InlineData("docx-directly-visible-runs-v2")]
+    [InlineData("docx-unresolved-alternates-omitted-v3")]
     public async Task Structured_word_cache_withholds_old_revisions_until_explicit_successful_rescan(string earlierExtractor)
     {
         string sourceFolder = Directory.CreateDirectory(Path.Combine(_root, "source")).FullName;
@@ -106,7 +107,7 @@ public sealed class WordRevisionProjectionTests : IDisposable
         Assert.Equal(1, (await upgraded.IndexFolderAsync("fixture", sourceFolder)).Indexed);
         var refreshed = Assert.Single(upgraded.FindFiles("sample.DOCX", ["fixture"]));
         Assert.Equal(path, refreshed.Path);
-        Assert.Equal("docx-unresolved-alternates-omitted-v3", Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", refreshed.Id));
+        Assert.Equal("docx-outline-levels-v4", Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", refreshed.Id));
         Assert.Empty(upgraded.Search("deletedword", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
         Assert.Empty(upgraded.Search("choiceonly", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
         Assert.Empty(upgraded.Search("explicitlyhidden", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));

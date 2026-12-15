@@ -1,3 +1,8 @@
+## 2026-12-15 - Follow actual Word outline levels in structured citations
+
+- This commit resolves section hierarchy using actual Word heading levels, including gaps, repeated levels and explicitly assigned outline/body paragraphs. It does not write or open the original file. Earlier structured projections remain stored but require reindexing before use. Classic and archived readers are unchanged.
+- Linux: 2/2 generated DOCX/DOCM OpenXML fixtures versus 0/2 and 4/4 exact SQLite predicate/mapping checks versus 2/4 on the parent. The new repository reindex scenario, native Office and Windows remain NOT RUN.
+
 ## 2026-12-15 - Reject completion counts above the benchmark's actual output cap
 
 - This commit refuses winner evidence if a provider reports more completion tokens than the request's actual limit. The check covers both per-row and paired comparison. Raw diagnostics remain, and a natural stop with valid usage exactly at the cap can still qualify.

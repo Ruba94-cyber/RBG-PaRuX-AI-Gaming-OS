@@ -247,7 +247,8 @@ internal sealed class WordExtractor : IDocumentExtractor
     internal const string PriorName = "docx";
     internal const string RevisionsOnlyName = "docx-current-revisions-v1";
     internal const string DirectRunVisibilityName = "docx-directly-visible-runs-v2";
-    internal const string CurrentName = "docx-unresolved-alternates-omitted-v3";
+    internal const string AlternateVisibilityName = "docx-unresolved-alternates-omitted-v3";
+    internal const string CurrentName = "docx-outline-levels-v4";
 
     public string Name => CurrentName;
     public bool CanHandle(string path) => Path.GetExtension(path).ToLowerInvariant() is ".docx" or ".docm";
@@ -255,7 +256,7 @@ internal sealed class WordExtractor : IDocumentExtractor
     public ExtractedDocument Extract(string path, ExtractionLimits limits, CancellationToken ct)
     {
         var segments = new List<DocumentSegment>();
-        var headings = new List<string>();
+        var headings = new List<(int Level, string Text)>();
         var buffer = new StringBuilder();
         long total = 0, offset = 0, sectionStart = 0;
         bool truncated = false;
@@ -265,7 +266,7 @@ internal sealed class WordExtractor : IDocumentExtractor
         {
             if (buffer.Length == 0) return;
             segments.Add(new DocumentSegment(buffer.ToString().TrimEnd(),
-                new DocumentPosition(Heading: headings.Count == 0 ? null : string.Join(" > ", headings), CharOffset: sectionStart)));
+                new DocumentPosition(Heading: headings.Count == 0 ? null : string.Join(" > ", headings.Select(heading => heading.Text)), CharOffset: sectionStart)));
             buffer.Clear();
         }
 
@@ -282,8 +283,8 @@ internal sealed class WordExtractor : IDocumentExtractor
                 if (level > 0)
                 {
                     Flush();
-                    while (headings.Count >= level) headings.RemoveAt(headings.Count - 1);
-                    headings.Add(text);
+                    while (headings.Count > 0 && headings[^1].Level >= level) headings.RemoveAt(headings.Count - 1);
+                    headings.Add((level, text));
                     sectionStart = offset;
                 }
                 if (buffer.Length == 0) sectionStart = offset;
@@ -309,6 +310,12 @@ internal sealed class WordExtractor : IDocumentExtractor
 
     private static int HeadingLevel(Paragraph paragraph)
     {
+        // Word outline levels are zero-based; 9 explicitly marks body text, even
+        // when the paragraph uses a conventionally named heading style.
+        if (paragraph.ParagraphProperties?.OutlineLevel?.Val?.Value is int outlineLevel
+            && outlineLevel is >= 0 and <= 9)
+            return outlineLevel == 9 ? 0 : outlineLevel + 1;
+
         string? style = paragraph.ParagraphProperties?.ParagraphStyleId?.Val?.Value;
         if (style == null) return 0;
         if (style.Equals("Title", StringComparison.OrdinalIgnoreCase)) return 1;
