@@ -56,6 +56,48 @@ public sealed class WorkflowAppendDependentStepTests
     }
 
     [Fact]
+    public void Inserting_next_keeps_every_original_input_identity_and_priority()
+    {
+        var steps = new List<WorkflowStepTemplate>
+        {
+            new() { Goal = "Find sources", Name = "Research", Role = "research" },
+            new() { Goal = "Group sources", DependsOnStepIndexes = [0] },
+            new() { Goal = "Review both", DependsOnStepIndexes = [1, 0] }
+        };
+        var originals = steps.ToArray();
+        Assert.Equal(1, WorkflowStepEditor.InsertNextDependentDraftStep(steps, 0, originals[0]));
+        Assert.Equal(originals, steps.Where((_, index) => index != 1));
+        var created = steps[1];
+        Assert.Equal(new[] { 0 }, created.DependsOnStepIndexes);
+        Assert.Equal(new[] { 0 }, steps[2].DependsOnStepIndexes);
+        Assert.Equal(new[] { 2, 0 }, steps[3].DependsOnStepIndexes);
+        Assert.True(string.IsNullOrEmpty(created.Goal));
+        Assert.True(string.IsNullOrEmpty(created.Name));
+        Assert.True(string.IsNullOrEmpty(created.Role));
+        Assert.NotNull(WorkflowStepEditor.Validate("Example", steps, italian: false));
+        created.Goal = "Check dates";
+        Assert.Null(WorkflowStepEditor.Validate("Example", steps, italian: false));
+    }
+
+    [Fact]
+    public void Inserting_next_refuses_last_stale_malformed_and_full_drafts_without_changes()
+    {
+        var source = new WorkflowStepTemplate { Goal = "Collect sources" };
+        var other = new WorkflowStepTemplate { DependsOnStepIndexes = [0] };
+        var steps = new List<WorkflowStepTemplate> { source, other };
+        var sameText = new WorkflowStepTemplate { Goal = source.Goal };
+        Assert.Null(WorkflowStepEditor.InsertNextDependentDraftStep(steps, 0, sameText));
+        Assert.Null(WorkflowStepEditor.InsertNextDependentDraftStep(steps, 1, other));
+        other.DependsOnStepIndexes.Add(0);
+        Assert.Null(WorkflowStepEditor.InsertNextDependentDraftStep(steps, 0, source));
+        Assert.Equal(new[] { 0, 0 }, other.DependsOnStepIndexes);
+        Assert.Equal(new[] { source, other }, steps);
+        var full = Enumerable.Range(0, WorkflowStepEditor.MaximumSteps).Select(_ => new WorkflowStepTemplate()).ToList();
+        Assert.Null(WorkflowStepEditor.InsertNextDependentDraftStep(full, 0, full[0]));
+        Assert.Equal(WorkflowStepEditor.MaximumSteps, full.Count);
+    }
+
+    [Fact]
     public void Windows_follow_up_uses_visible_card_and_focuses_the_unsaved_goal_only()
     {
         const string path = "src/PaRuX.App/Views/WorkflowWorkspaceView.cs";
@@ -69,6 +111,9 @@ public sealed class WorkflowAppendDependentStepTests
         Assert.Contains("rendered != editorRender", edit);
         Assert.Contains("ReferenceEquals(steps[index], step)", edit);
         Assert.Contains("AppendDependentDraftStep(steps, index, step)", edit);
+        Assert.Contains("Workflows_InsertNextDependentStep_", edit);
+        Assert.Contains("InsertNextDependentDraftStep(steps, index, step)", edit);
+        Assert.Contains("AddDraftFollowUp(immediatelyAfter: true)", edit);
         Assert.Contains("RenderSteps(position, focusGoal: true)", edit);
         Assert.DoesNotContain("await ", edit);
         Assert.DoesNotContain("SaveAsync", edit);

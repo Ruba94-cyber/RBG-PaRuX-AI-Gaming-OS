@@ -1,3 +1,8 @@
+## 2026-12-15 - Insert a dependent draft step immediately after its exact source
+
+- This commit adds explicit adjacent follow-up insertion to the local draft. Existing input identities and priorities survive positional remapping. The blank card has only the selected source and still needs a goal. The action saves or dispatches nothing.
+- Linux: 60/60 linked draft policy and view source cases, versus 57/60 on the prior append-only code. Native WinUI, actual authoring and workflow execution remain NOT RUN.
+
 ## 2026-12-15 - Bind optional Corporate prerequisite observations to their exact receipt bytes
 
 - This commit binds the optional prerequisite report to the exact associated byte digest and validates its expected observation shape. Legacy diagnostic reports remain compatible when the optional evidence is not required. Host authenticity and native execution are not inferred.

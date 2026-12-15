@@ -2459,10 +2459,13 @@ namespace PaRuX.Views
                     AutomationProperties.SetHelpText(followUp, T(
                         "Adds a blank step at the end with this step as its only input. Existing inputs stay unchanged.",
                         "Aggiunge in fondo un passaggio vuoto con questo passaggio come unico input. Gli input esistenti non cambiano."));
-                    followUp.Click += (_, _) =>
+                    void AddDraftFollowUp(bool immediatelyAfter)
                     {
                         if (rendered != editorRender || index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
-                        if (WorkflowStepEditor.AppendDependentDraftStep(steps, index, step) is not int position)
+                        var inserted = immediatelyAfter
+                            ? WorkflowStepEditor.InsertNextDependentDraftStep(steps, index, step)
+                            : WorkflowStepEditor.AppendDependentDraftStep(steps, index, step);
+                        if (inserted is not int position)
                         {
                             error.Text = T("Cannot add a follow-up. Check the dependencies and the 64-step limit. No steps were changed.",
                                 "Impossibile aggiungere il passaggio. Controlla le dipendenze e il limite di 64 passaggi. Nessun passaggio è stato modificato.");
@@ -2471,8 +2474,23 @@ namespace PaRuX.Views
                         error.Text = T("A blank follow-up was added to the draft. Enter its goal before saving.",
                             "Aggiunto un passaggio vuoto a valle nella bozza. Inserisci l’obiettivo prima di salvare.");
                         RenderSteps(position, focusGoal: true);
-                    };
+                    }
+                    followUp.Click += (_, _) => AddDraftFollowUp(immediatelyAfter: false);
                     fields.Children.Add(followUp);
+
+                    if (index < steps.Count - 1 && steps.Count < WorkflowStepEditor.MaximumSteps)
+                    {
+                        var insertFollowUp = new Button
+                        {
+                            Content = T("Insert follow-up directly after", "Inserisci un passaggio a valle subito dopo")
+                        };
+                        AutomationProperties.SetAutomationId(insertFollowUp, "Workflows_InsertNextDependentStep_" + index);
+                        AutomationProperties.SetHelpText(insertFollowUp, T(
+                            "Inserts a blank step with this step as its only input. Existing steps keep the same inputs in the same order.",
+                            "Inserisce un passaggio vuoto con questo passaggio come unico input. I passaggi esistenti mantengono gli stessi input nello stesso ordine."));
+                        insertFollowUp.Click += (_, _) => AddDraftFollowUp(immediatelyAfter: true);
+                        fields.Children.Add(insertFollowUp);
+                    }
 
                     var inspectImpact = new Button
                     {
