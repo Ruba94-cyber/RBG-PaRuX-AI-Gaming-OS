@@ -1,3 +1,8 @@
+## 2026-12-15 - Navigate exact named Go interface method declarations
+
+- This commit indexes direct named Go interface methods at exact source lines, with conservative exclusions for ambiguous keys and embedded or nested declarations. It bumps only the Go projection epoch and adds an epoch-refresh regression test.
+- Linux: 6/6 linked syntax and exact SQLite reader cases, versus 3/6 on the prior code. The complete service epoch test, native Windows/WinUI/LSP and 50,000-file benchmark remain NOT RUN.
+
 ## 2026-12-15 - Require one owned window and monitor throughout each DPI case
 
 - This commit binds the observations of each opt-in matrix case to the same owned HWND and selected monitor, even when DPI and bounds still match. Handles stay in process and the TRX schema is unchanged.

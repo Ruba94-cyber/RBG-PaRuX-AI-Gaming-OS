@@ -2,7 +2,7 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Server.ContextGraph;
 
-/// <summary>Bounded syntax-only exact Go receiver method locations, not type resolution.</summary>
+/// <summary>Bounded syntax-only exact Go receiver and interface method locations, not type resolution.</summary>
 internal static class GoReceiverDeclarationIndex
 {
     private const int MaxCharacters = 256 * 1024;
@@ -29,6 +29,9 @@ internal static class GoReceiverDeclarationIndex
         if (tokens == null) return [];
 
         var rows = new List<(string Name, string Signature, int LineNumber)>();
+        var interfaces = new List<(string Name, string Signature, int LineNumber)>();
+        var interfaceCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        int groupedTypesAt = -1;
         var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var brackets = new Stack<string>();
         for (int i = 0; i < tokens.Count; i++)
@@ -42,6 +45,24 @@ internal static class GoReceiverDeclarationIndex
                 counts[method.Name] = counts.GetValueOrDefault(method.Name) + 1;
                 rows.Add(method);
             }
+            bool statementStart = i == 0 || tokens[i - 1].Text == ";"
+                || (tokens[i - 1].Line < current.Line && EndsStatement(tokens[i - 1]));
+            int interfaceOwner = -1;
+            if (brackets.Count == 0 && statementStart && current.Text == "type" && i + 1 < tokens.Count)
+            {
+                if (tokens[i + 1].Text == "(") groupedTypesAt = i + 1;
+                else interfaceOwner = i + 1;
+            }
+            else if (brackets.Count == 1 && groupedTypesAt >= 0 && i > groupedTypesAt
+                     && (statementStart || i == groupedTypesAt + 1))
+                interfaceOwner = i;
+            if (interfaceOwner >= 0)
+                foreach (var item in InterfaceMethods(tokens, interfaceOwner, ct))
+                {
+                    interfaceCounts[item.Name] = interfaceCounts.GetValueOrDefault(item.Name) + 1;
+                    interfaces.Add(item);
+                }
+
             switch (current.Text)
             {
                 case "(" or "[" or "{":
@@ -50,11 +71,64 @@ internal static class GoReceiverDeclarationIndex
                 case ")" or "]" or "}":
                     string expected = current.Text == ")" ? "(" : current.Text == "]" ? "[" : "{";
                     if (!brackets.TryPop(out string? open) || open != expected) return [];
+                    if (brackets.Count == 0) groupedTypesAt = -1;
                     break;
             }
         }
         if (brackets.Count != 0) return [];
-        return rows.Where(row => counts[row.Name] == 1).ToList();
+        return rows.Where(row => counts[row.Name] == 1)
+            .Concat(interfaces.Where(row => interfaceCounts[row.Name] == 1 && !counts.ContainsKey(row.Name)))
+            .ToList();
+    }
+
+    private static bool EndsStatement(Token token) => token.Text is ")" or "]" or "}" or "<literal>"
+        || (token.Identifier && !Keywords.Contains(token.Text))
+        || (token.Text.Length == 1 && char.IsAsciiDigit(token.Text[0]));
+
+    // Read only direct method declarations. Embedded interfaces, constraint
+    // unions, nested signature interfaces and aliases do not own these locations.
+    private static IEnumerable<(string Name, string Signature, int LineNumber)> InterfaceMethods(
+        List<Token> tokens, int i, CancellationToken ct)
+    {
+        Token owner = tokens[i++];
+        if (!owner.Identifier || owner.Text == "_" || Keywords.Contains(owner.Text)) yield break;
+        if (i < tokens.Count && tokens[i].Text == "[" && tokens[i].Line == owner.Line)
+        {
+            int depth = 0;
+            do
+            {
+                ct.ThrowIfCancellationRequested();
+                if (tokens[i].Text == "[") depth++;
+                else if (tokens[i].Text == "]") depth--;
+                i++;
+            } while (depth > 0 && i < tokens.Count);
+        }
+        if (i + 1 >= tokens.Count || tokens[i].Text != "interface" || tokens[i + 1].Text != "{"
+            || tokens[i - 1].Line != tokens[i].Line)
+            yield break;
+
+        int first = i + 2;
+        int nesting = 0;
+        for (i = first; i < tokens.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            Token member = tokens[i];
+            if (nesting == 0)
+            {
+                if (member.Text == "}") yield break;
+                bool memberStart = i == first || tokens[i - 1].Text == ";"
+                    || (tokens[i - 1].Line < member.Line && EndsStatement(tokens[i - 1]));
+                if (memberStart && member.Identifier && member.Text != "_" && !Keywords.Contains(member.Text)
+                    && i + 1 < tokens.Count && tokens[i + 1].Text == "(" && tokens[i + 1].Line == member.Line)
+                {
+                    string name = owner.Text + "." + member.Text;
+                    if (name.Length <= 240 && SavedRepoSymbolSearchPolicy.IsSafeName(name))
+                        yield return (name, "interface method " + name, member.Line);
+                }
+            }
+            if (member.Text is "(" or "[" or "{") nesting++;
+            else if (member.Text is ")" or "]" or "}") nesting--;
+        }
     }
 
     private static (string Name, string Signature, int LineNumber)? ReceiverMethod(List<Token> tokens, int i)

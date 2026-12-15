@@ -56,7 +56,7 @@ public sealed partial class SemanticIndexV2Service
     internal const int FullRebuildMinimumFiles = 200;
     // Increment independently whenever a language's declarations can change without a source-byte change.
     private const int CSharpProjectionEpoch = 33;
-    private const int GoProjectionEpoch = 1;
+    private const int GoProjectionEpoch = 2;
     private const int JavaScriptProjectionEpoch = 9;
     private const int JavaScriptTopologyEpoch = 5;
     // Bump when the pinned optional compiler or its declaration projection changes.

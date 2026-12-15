@@ -70,12 +70,64 @@ public sealed class GoReceiverNavigationTests
     }
 
     [Fact]
+    public void Named_generic_and_grouped_interfaces_expose_direct_methods_at_physical_locations()
+    {
+        var declarations = RepoIndexService.ExtractSymbols("adapter.go",
+        [
+            "package fixture",
+            "type Decoder[T interface{ ~string | ~[]byte }] interface {",
+            "    Read(input T) (T, error)",
+            "    ReadOptional(callback func(interface{ Nested() int })) T",
+            "    Embedded[T]",
+            "    ~string |",
+            "        ~[]byte",
+            "}",
+            "type (",
+            "    Sink interface { Write([]byte) error; Flush() error }",
+            "    Embedded[T any] interface { Close() }",
+            ")",
+            "type Alias = interface { NotAnIndependentType() }",
+            "func (Codec) Read() {}"
+        ]);
+
+        Assert.Equal(new[]
+        {
+            ("Decoder.Read", "interface method Decoder.Read", 3),
+            ("Decoder.ReadOptional", "interface method Decoder.ReadOptional", 4),
+            ("Sink.Write", "interface method Sink.Write", 10),
+            ("Sink.Flush", "interface method Sink.Flush", 10),
+            ("Embedded.Close", "interface method Embedded.Close", 11)
+        }, declarations.Where(row => row.Signature.StartsWith("interface method ", StringComparison.Ordinal)));
+        Assert.Contains(("Codec.Read", "receiver method Codec.Read", 14), declarations);
+    }
+
+    [Fact]
+    public void Ambiguous_interface_names_and_opaque_text_do_not_create_contract_locations()
+    {
+        var declarations = RepoIndexService.ExtractSymbols("adapter.go",
+        [
+            "package fixture",
+            "const quoted = `type Fake interface { Ghost() }`",
+            "/* type Old interface { Removed() } */",
+            "type Reader interface { Audit() }",
+            "type reader interface { audit() }",
+            "const count = 2",
+            "type Local interface { Own() }"
+        ]);
+
+        Assert.Equal(("Local.Own", "interface method Local.Own", 7), Assert.Single(declarations,
+            row => row.Signature.StartsWith("interface method ", StringComparison.Ordinal)));
+        Assert.DoesNotContain(RepoIndexService.ExtractSymbols("adapter.go",
+            ["type Incomplete interface {", "Own()"]), row => row.Name == "Incomplete.Own");
+    }
+
+    [Fact]
     public void Unchanged_go_epoch_refresh_appends_exact_saved_navigation_and_keeps_old_ids()
     {
         using var sandbox = new TemporaryStore();
         string repo = sandbox.Repo, state = sandbox.State;
         const string relative = "codec.go";
-        string text = "package fixture\ntype Codec struct{}\nfunc (Codec) Read() {}\n";
+        string text = "package fixture\ntype Codec struct{}\nfunc (Codec) Read() {}\ntype Source interface { Read() }\n";
         File.WriteAllText(Path.Combine(repo, relative), text);
         File.WriteAllText(Path.Combine(repo, "other.cs"), "class Retained {}");
         var graph = new ContextGraphStore(state);
@@ -93,7 +145,8 @@ public sealed class GoReceiverNavigationTests
             { EntityType = "note", Name = "Reviewed fixture", Source = "owner" });
         var link = graph.CreateRelation(new CreateContextRelationRequest
             { FromEntityId = note.Id, ToEntityId = bare, RelationType = "USES", Source = "owner" });
-        if (graph.ListEntities("symbol").SingleOrDefault(item => item.Name == "Codec.Read") is { } projected)
+        string receiver = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Codec.Read").Id;
+        if (graph.ListEntities("symbol").SingleOrDefault(item => item.Name == "Source.Read") is { } projected)
             Assert.True(graph.DeleteEntity(projected.Id));
 
         using (var sql = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -101,7 +154,7 @@ public sealed class GoReceiverNavigationTests
         {
             sql.Open();
             using var command = sql.CreateCommand();
-            command.CommandText = "DELETE FROM semantic_go_projection WHERE alias='fixture';";
+            command.CommandText = "UPDATE semantic_go_projection SET epoch=1 WHERE alias='fixture';";
             Assert.Equal(1, command.ExecuteNonQuery());
         }
 
@@ -116,9 +169,10 @@ public sealed class GoReceiverNavigationTests
         Assert.Equal(file, Assert.Single(graph.ListEntities("file"), item => item.Name == relative).Id);
         Assert.Equal(other, Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Retained").Id);
         Assert.Contains(graph.GetNeighborhood(note.Id)!.OutgoingRelations, relation => relation.Id == link.Id);
+        Assert.Equal(receiver, Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Codec.Read").Id);
         var response = SavedRepoSymbolReader.Read(Path.Combine(state, "context-graph.db"),
-            SavedRepoSymbolSearchPolicy.RepositoryKey(repo)!, "Codec.Read", default, relative, filterFile: true);
-        Assert.Equal(new SavedRepoSymbol("Codec.Read", relative, 3), Assert.Single(response.Symbols));
+            SavedRepoSymbolSearchPolicy.RepositoryKey(repo)!, "Source.Read", default, relative, filterFile: true);
+        Assert.Equal(new SavedRepoSymbol("Source.Read", relative, 4), Assert.Single(response.Symbols));
 
         observed.Clear();
         reopened.Sync(request);
