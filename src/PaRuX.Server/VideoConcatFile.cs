@@ -31,7 +31,7 @@ internal static class VideoConcatFile
         File.Move(stagedPath, destination);
     }
 
-    private static async Task RequireCompleteMp4EnvelopeAsync(Stream stream, CancellationToken ct)
+    internal static async Task RequireCompleteMp4EnvelopeAsync(Stream stream, CancellationToken ct)
     {
         long openedLength = stream.Length;
         const int maxBoxes = 1024;

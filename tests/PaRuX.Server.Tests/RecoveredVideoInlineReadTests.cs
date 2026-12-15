@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Text;
 using PaRuX.Server;
 using Xunit;
 
@@ -8,9 +10,10 @@ public sealed class RecoveredVideoInlineReadTests
     [Fact]
     public async Task Exact_opened_size_returns_all_bytes_without_claiming_decode()
     {
-        byte[] arbitraryBytes = [1, 2, 3];
-        using var stream = new ObservedStream(arbitraryBytes, arbitraryBytes.Length);
-        Assert.Equal(arbitraryBytes, await MediaJobService.ReadRecoveredVideoInlineAsync(stream, default));
+        byte[] framed = [.. Header("ftyp", 16), .. new byte[8],
+            .. Header("moov", 16), .. new byte[8], .. Header("mdat", 9), 1];
+        using var stream = new ObservedStream(framed, framed.Length);
+        Assert.Equal(framed, await MediaJobService.ReadRecoveredVideoInlineAsync(stream, default));
     }
 
     [Fact]
@@ -24,9 +27,44 @@ public sealed class RecoveredVideoInlineReadTests
     [Fact]
     public async Task Oversized_opened_artifact_stays_path_only_without_payload_read()
     {
-        using var stream = new ObservedStream([], MediaJobService.MaximumRecoveredArtifactBytes + 1);
+        long length = MediaJobService.MaximumRecoveredArtifactBytes + 1;
+        // File length spans a tail payload; the fixture supplies only the
+        // headers the path-only inspection may actually read.
+        byte[] headers = [.. Header("ftyp", 16), .. new byte[8],
+            .. Header("moov", 16), .. new byte[8], .. Header("mdat", checked((uint)(length - 32)))];
+        using var stream = new ObservedStream(headers, length);
         Assert.Null(await MediaJobService.ReadRecoveredVideoInlineAsync(stream, default));
-        Assert.Equal(0, stream.Requested);
+        Assert.InRange(stream.Requested, 1, 24);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Wrong_container_cannot_publish_an_inline_or_path_only_video(bool oversized)
+    {
+        byte[] bytes = [137, 80, 78, 71, 13, 10, 26, 10];
+        long length = oversized ? MediaJobService.MaximumRecoveredArtifactBytes + 1 : bytes.Length;
+        using var stream = new ObservedStream(bytes, length);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            MediaJobService.ReadRecoveredVideoInlineAsync(stream, default));
+    }
+
+    [Fact]
+    public async Task Stable_file_size_does_not_hide_an_incomplete_box()
+    {
+        byte[] bytes = [.. Header("ftyp", 16), .. new byte[8],
+            .. Header("moov", 16), .. new byte[8], .. Header("mdat", 20), 1];
+        using var stream = new ObservedStream(bytes, bytes.Length);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            MediaJobService.ReadRecoveredVideoInlineAsync(stream, default));
+    }
+
+    private static byte[] Header(string type, uint size)
+    {
+        var header = new byte[8];
+        BinaryPrimitives.WriteUInt32BigEndian(header, size);
+        Encoding.ASCII.GetBytes(type, header.AsSpan(4));
+        return header;
     }
 
     [Fact]

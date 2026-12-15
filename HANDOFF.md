@@ -1,3 +1,8 @@
+## 2026-12-15 - Verify complete MP4 framing before recovered video receipts
+
+- This commit verifies the exact recovered MP4 framing before producing an inline or a large path-only result. The large path-only case reads bounded headers rather than allocating the payload. This is not a codec or playback claim.
+- Linux: 31/31 linked collector and assembler fixture checks, versus 27/31 on the same fixtures at the prior code. Full Core integration suite, native recovery, FFmpeg, playback and codec acceptance remain NOT RUN.
+
 ## 2026-12-15 - Recover the most recent relevant turns from long saved chats
 
 - This commit searches the most recent 2,000 stored turns of eligible chats and prefers the newer turn at equal relevance. Private or ambiguous retention markers are refused before ranking; existing project and locality checks remain in force.

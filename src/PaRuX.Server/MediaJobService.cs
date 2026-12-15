@@ -1466,7 +1466,7 @@ public sealed class MediaJobService
     {
         ct.ThrowIfCancellationRequested();
         await using var stream = new FileStream(outputPath, FileMode.Open, FileAccess.Read, FileShare.Read,
-            bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.RandomAccess);
         byte[]? bytes = await ReadRecoveredVideoInlineAsync(stream, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         // A larger artifact is kept as a path-only reference without collecting its bytes.
@@ -1494,7 +1494,16 @@ public sealed class MediaJobService
         ct.ThrowIfCancellationRequested();
         long length = stream.Length;
         if (length <= 0) throw new InvalidDataException("The finished video output is empty.");
-        if (length > MaximumRecoveredArtifactBytes) return null;
+        if (length > MaximumRecoveredArtifactBytes)
+        {
+            // Inspect headers on the same open file before publishing a
+            // path-only receipt; never allocate or read the video payload.
+            await VideoConcatFile.RequireCompleteMp4EnvelopeAsync(stream, ct).ConfigureAwait(false);
+            if (stream.Length != length)
+                throw new InvalidDataException("The finished video output changed size during recovery.");
+            ct.ThrowIfCancellationRequested();
+            return null;
+        }
 
         var bytes = new byte[(int)length];
         await stream.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
@@ -1503,6 +1512,12 @@ public sealed class MediaJobService
         var extra = new byte[1];
         if (await stream.ReadAsync(extra, ct).ConfigureAwait(false) != 0)
             throw new InvalidDataException("The finished video output changed size during recovery.");
+        if (stream.Length != length)
+            throw new InvalidDataException("The finished video output changed size during recovery.");
+        // Validate the snapshot that is returned, not a second observation
+        // of the file. Complete framing does not prove decodability.
+        using var snapshot = new MemoryStream(bytes, writable: false);
+        await VideoConcatFile.RequireCompleteMp4EnvelopeAsync(snapshot, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         return bytes;
     }

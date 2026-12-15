@@ -773,16 +773,20 @@ public sealed class MediaJobRecoveryTests : IDisposable
     }
 
     [Theory]
-    [InlineData("wan2.2-14b", 24, false)]
-    [InlineData("unknown-video-family", 16, false)]
-    [InlineData("wan2.2-14b", 16, true)]
-    public async Task Finished_video_recovery_requires_a_consistent_journal_clock(
-        string familyId, int fps, bool expectedToRecover)
+    [InlineData("wan2.2-14b", 24, true, false)]
+    [InlineData("unknown-video-family", 16, true, false)]
+    [InlineData("wan2.2-14b", 16, false, false)]
+    [InlineData("wan2.2-14b", 16, true, true)]
+    public async Task Finished_video_recovery_requires_a_consistent_journal_clock_and_complete_framing(
+        string familyId, int fps, bool completeEnvelope, bool expectedToRecover)
     {
         string videoDirectory = Path.Combine(OutputRoot, "LocalAI_videos");
         Directory.CreateDirectory(videoDirectory);
         string finalPath = Path.Combine(videoDirectory, "PaRuX_" + Guid.NewGuid().ToString("N") + "_final.mp4");
-        byte[] original = Encoding.ASCII.GetBytes("synthetic finished video");
+        // Structural fixture only: ftyp, nonempty mdat and moov.
+        byte[] original = completeEnvelope
+            ? Convert.FromHexString("000000106674797069736F6D00000000000000096D64617401000000106D6F6F760000000000000000")
+            : Encoding.ASCII.GetBytes("synthetic unfinished video");
         File.WriteAllBytes(finalPath, original);
         var record = Record("job-video-clock", "running", DateTime.UtcNow, type: "video");
         record.VideoFinalPath = finalPath;
@@ -815,7 +819,15 @@ public sealed class MediaJobRecoveryTests : IDisposable
         Directory.CreateDirectory(videoDirectory);
         string finalPath = Path.Combine(videoDirectory, "PaRuX_" + Guid.NewGuid().ToString("N") + "_final.mp4");
         using (var sparse = new FileStream(finalPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            sparse.SetLength(MediaJobService.MaximumRecoveredArtifactBytes + 1);
+        {
+            long length = MediaJobService.MaximumRecoveredArtifactBytes + 1;
+            byte[] headers = Convert.FromHexString(
+                "000000106674797069736F6D00000000000000106D6F6F760000000000000000000000006D646174");
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(headers.AsSpan(32, 4),
+                checked((uint)(length - 32)));
+            sparse.Write(headers);
+            sparse.SetLength(length);
+        }
         var record = Record("job-video", "running", DateTime.UtcNow, type: "video");
         record.VideoFinalPath = finalPath;
         var store = new MediaJobStore(StateDir);
