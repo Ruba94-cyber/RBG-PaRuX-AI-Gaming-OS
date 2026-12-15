@@ -1,3 +1,5 @@
+- **Windows BIC-16:** Internal managed split admission can SHA-check every exact shard under bounded simultaneous read leases. Nineteen offline temp-file and provenance cases passed. Generic resident activation remains unwired pending native Windows proof of compatible hold-through-shard-open and release after readiness; no backend, model or transfer ran.
+
 - **Windows BIC-13:** Exact unpinned comic range storage can atomically append all reviewed text-only scenes or none; actual TEMP SQLite exercised valid ordered append, incomplete input, transaction veto, competing source/board revision and duplicate replay. The existing pinned path is unchanged. No visible chat action or native rendering yet.
 
 - **Windows Corporate:** Live validation wrapper and offline collector now share strict native AMD64 prerequisite evidence requirements. Eight additional synthetic observations passed along with 73 prior checks; no company data, native harness, package execution or device accessed.

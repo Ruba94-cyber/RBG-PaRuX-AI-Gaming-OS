@@ -12,6 +12,7 @@ internal static class ModelDownloadProvenanceManifestStore
     private const string ManifestFileName = ".model-provenance.json";
     private const int CurrentSchemaVersion = 1;
     private const int MaximumEntries = 100_000;
+    private const int MaximumSplitAdmissionManifestBytes = 32 * 1024 * 1024;
     private static readonly object Gate = new();
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -19,11 +20,51 @@ internal static class ModelDownloadProvenanceManifestStore
         MaxDepth = 32
     };
 
+    private static readonly JsonSerializerOptions SplitAdmissionJson = new(JsonOptions)
+    {
+        AllowDuplicateProperties = false,
+        PropertyNameCaseInsensitive = false,
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
+    };
+
     internal static ModelProvenanceManifestDocument Load(string directory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         lock (Gate)
             return LoadCore(directory);
+    }
+
+    /// <summary>Ownership read for exact split admission. An invalid or unreadable existing manifest
+    /// is distinct from no recorded provenance; it cannot be treated as legacy ownership.</summary>
+    internal static ModelProvenanceManifestDocument? ReadForSplitAdmission(string directory,
+        int maximumBytes = MaximumSplitAdmissionManifestBytes)
+    {
+        if (maximumBytes is < 1 or > MaximumSplitAdmissionManifestBytes) return null;
+        lock (CandidateEvidenceMetadataGate.SyncRoot)
+        lock (Gate)
+        {
+            string path = Path.Combine(directory, ManifestFileName);
+            bool manifestObserved = false;
+            try
+            {
+                const FileAttributes rejected = FileAttributes.ReparsePoint | FileAttributes.Directory
+                    | FileAttributes.Offline | (FileAttributes)0x00040000 | (FileAttributes)0x00400000;
+                FileAttributes attributes = File.GetAttributes(path);
+                manifestObserved = true;
+                if ((attributes & rejected) != 0) return null;
+                using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (stream.Length > maximumBytes) return null;
+                // Check the open handle before parsing and also bound bytes during parsing:
+                // a cooperating filesystem share is not the parser's allocation limit.
+                using var bounded = new BoundedReadStream(stream, maximumBytes);
+                return JsonSerializer.Deserialize<ModelProvenanceManifestDocument>(bounded, SplitAdmissionJson) is { } parsed
+                    && TryNormalize(parsed, out var normalized) ? normalized : null;
+            }
+            catch (FileNotFoundException) when (!manifestObserved) { return Empty(); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+                or JsonException or NotSupportedException)
+            { return null; }
+        }
     }
 
     internal static ModelDownloadProvenance? Get(string directory, string fileName)
