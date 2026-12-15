@@ -170,6 +170,18 @@ try {
         Check-Rejected { Assert-PaRuXCorporatePrerequisiteRecord $badEvidence.bytes } 'incompatible or ambiguous prerequisite evidence rejected'
     }
 
+    foreach ($extension in @(
+        '{"valid":true}',
+        '{"":{"notRepresentable":true}}',
+        '{"Label":1,"label":2}',
+        (('[' * 32) + '"leaf"' + (']' * 32))
+    )) {
+        $raw = $canonicalPrereq.Insert(1, '"diagnostic":' + $extension + ',')
+        $evidence = New-PaRuXCorporatePrerequisiteEvidence $raw
+        if ($extension -ceq '{"valid":true}') { Assert-PaRuXCorporatePrerequisiteRecord $evidence.bytes }
+        else { Check-Rejected { Assert-PaRuXCorporatePrerequisiteRecord $evidence.bytes } 'unrepresentable prerequisite diagnostic rejected' }
+    }
+
     $inventoryText = '{"scope":"prerequisite inventory only","nativeTests":"NOT RUN","fixture":"è"}'
     $inventoryEvidence = New-PaRuXCorporatePrerequisiteEvidence $inventoryText
     $inventoryPath = Join-Path $base 'prerequisites.json'

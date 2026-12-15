@@ -26,7 +26,7 @@ CORPORATE_WRAPPER_MAX_SUMMARY_BYTES = 64 * 1024
 CORPORATE_PREREQUISITE_MAX_BYTES = 64 * 1024
 # Its raw JSON-to-XML reader quota counts the document root and each
 # nested JSON value, including scalars, as one element level.
-CORPORATE_WRAPPER_MAX_SUMMARY_LEVELS = 32
+CORPORATE_WRAPPER_MAX_JSON_LEVELS = 32
 CORPORATE_STAGES = (
     "portable_stage_killrecovery",
     "portable_stage_unicode",
@@ -133,13 +133,13 @@ def validate_corporate(report, candidate_zip, revision, cutoff):
     return lane("FAIL" if problems else "PASS", problems, time_evidence)
 
 
-def corporate_wrapper_summary_problem(report):
+def corporate_wrapper_json_problem(report, label="Corporate summary"):
     """Check the exact snapshot against known producer object and depth constraints."""
     pending = [(report, 1)]
     while pending:
         value, level = pending.pop()
-        if level > CORPORATE_WRAPPER_MAX_SUMMARY_LEVELS:
-            return "Corporate summary exceeds the wrapper's JSON depth bound"
+        if level > CORPORATE_WRAPPER_MAX_JSON_LEVELS:
+            return f"{label} exceeds the wrapper's JSON depth bound"
         if isinstance(value, dict):
             # ConvertFrom-Json produces a PSCustomObject, even for additive
             # metadata. It rejects empty names and case-only sibling keys.
@@ -148,11 +148,11 @@ def corporate_wrapper_summary_problem(report):
             ascii_seen = set()
             for name, child in value.items():
                 if not name:
-                    return "Corporate summary contains an empty JSON property name"
+                    return f"{label} contains an empty JSON property name"
                 if name.isascii():
                     folded = name.lower()
                     if folded in ascii_seen:
-                        return "Corporate summary contains case-conflicting JSON properties"
+                        return f"{label} contains case-conflicting JSON properties"
                     ascii_seen.add(folded)
                 pending.append((child, level + 1))
         elif isinstance(value, list):
@@ -188,6 +188,7 @@ def corporate_prerequisites_match(wrapper, report, digest, size):
     keys = ("schemaVersion", "scope", "platform", "nativeTests", "windows")
     windows = report.get("windows")
     return (size <= CORPORATE_PREREQUISITE_MAX_BYTES
+            and corporate_wrapper_json_problem(report, "Corporate prerequisites") is None
             and wrapper.get("prereqSha256") == digest
             and not has_evidence_case_alias(report, keys)
             and type(report.get("schemaVersion")) is int and report["schemaVersion"] == 2
@@ -305,7 +306,7 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
             if size > CORPORATE_WRAPPER_MAX_SUMMARY_BYTES:
                 return lane("FAIL", ["Corporate summary exceeds the wrapper's 64 KiB input bound"],
                             result["timestampEvidence"])
-            summary_problem = corporate_wrapper_summary_problem(report)
+            summary_problem = corporate_wrapper_json_problem(report)
             if summary_problem is not None:
                 return lane("FAIL", [summary_problem], result["timestampEvidence"])
             if not corporate_wrapper_matches(wrapper, report, digest, corporate_zip, revision):

@@ -379,6 +379,11 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
             ("other architecture", {"windows": base["windows"] | {"architecture": "ARM64"}}, True, "FAIL"),
             ("unattested x64", {"windows": base["windows"] | {"nativeAmd64Runner": "NOT VERIFIED"}}, True, "FAIL"),
             ("too large", {"padding": "x" * 65536}, True, "FAIL"),
+            ("representable additive diagnostic", {"diagnostic": {"valid": True}}, True, "PASS"),
+            ("empty diagnostic key", {"diagnostic": {"": {"notRepresentable": True}}}, True, "FAIL"),
+            ("case-conflicting diagnostic keys", {"diagnostic": {"Label": 1, "label": 2}}, True, "FAIL"),
+            ("depth beyond wrapper quota", {"diagnostic": json.loads("[" * 32 + '"leaf"' + "]" * 32)},
+             True, "FAIL"),
         ):
             with self.subTest(label=label):
                 self.emit("prerequisites.json", base | change)
