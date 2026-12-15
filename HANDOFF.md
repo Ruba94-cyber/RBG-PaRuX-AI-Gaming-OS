@@ -1,3 +1,8 @@
+## 2026-12-15 - Bind paired model evidence to the exact finished evaluation job
+
+- This commit retains the exact evaluated job identity and timestamps through comparison and existing reviewed promotion controls. A replacement completed job for the same local model cannot inherit the old result or permission; the original Core and file gates stay in force.
+- Linux: 234/234 linked comparison and source checks, versus 224/234 on the prior code. Actual Core provider, native WinUI and promotion remain NOT RUN.
+
 ## 2026-12-15 - Undo only an unchanged newly added workflow follow-up
 
 - This commit lets a user undo a newly added blank follow-up, whether placed adjacent or at the end, while preserving later unrelated draft edits. Changed cards, replacements and new dependents refuse. Nothing is saved or dispatched.

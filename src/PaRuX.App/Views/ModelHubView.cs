@@ -137,7 +137,7 @@ namespace PaRuX.Views
         private readonly HashSet<string> _candidateIgnoreFixtureIgnored = new HashSet<string>(StringComparer.Ordinal);
 #endif
         private readonly Dictionary<string, long> _candidateUtilityCompareInFlight = new Dictionary<string, long>(StringComparer.Ordinal);
-        private readonly Dictionary<string, (DiscoverSpeedTarget Target, WorkflowQueueIdentity Peer)> _candidateUtilityPairTargets = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, CandidateUtilityPairReview> _candidateUtilityPairTargets = new(StringComparer.Ordinal);
         private readonly CandidateMeasuredShortlistVisit _measuredShortlistVisit = new();
         private readonly Dictionary<string, string> _candidateMeasuredShortlistMessages = new(StringComparer.Ordinal);
         private readonly Dictionary<string, (DiscoverMeasuredShortlistScope Scope, WorkflowQueueIdentity Peer)> _candidateMeasuredShortlistScopes = new(StringComparer.Ordinal);
@@ -2474,7 +2474,8 @@ namespace PaRuX.Views
                         && string.Equals(jobStatus.CandidateKey, candidate.Key, StringComparison.Ordinal);
                     bool utilityPolicyReady = _candidateUtilityPolicy is
                         { Configured: true, Readiness: "WellFormed", Policy: not null };
-                    DiscoverSpeedTarget? reviewedPairTarget = GetShortlistChallenger(candidate.Key);
+                    CandidateUtilityPairReview? displayedPairReview = CaptureUtilityPairReview(candidate.Key);
+                    DiscoverSpeedTarget? reviewedPairTarget = displayedPairReview?.Target;
                     var compare = new Button
                     {
                         Content = candidateUtilityComparisonInFlight
@@ -2489,19 +2490,19 @@ namespace PaRuX.Views
                             && !_candidateUtilityPolicyUnavailable && !_candidateUtilityPolicyMutationInFlight
                             && !anyCandidateIgnoreInFlight
                     };
-                    if (reviewedPairTarget is null || TryGetShortlistInventoryPeer() is null)
+                    if (displayedPairReview is null)
                     {
                         compare.IsEnabled = false;
                         ToolTipService.SetToolTip(compare, StartItalian
-                            ? "Il confronto richiede un file gestito verificato e l’inventario del Core in esecuzione. Aggiorna il Centro modelli."
-                            : "Comparison requires a verified managed file and the running Core inventory. Refresh Model Hub.");
+                            ? "Il confronto richiede un file verificato, l’inventario di Core e una valutazione completata identificabile. Aggiorna il Centro modelli."
+                            : "Comparison requires a verified file, the Core inventory, and an identifiable completed evaluation. Refresh Model Hub.");
                     }
                     AutomationProperties.SetAutomationId(compare, "ModelHub_CandidateCompare_" + candidate.Key);
                     long comparisonScope = _candidateUtilityStateVersion;
                     compare.Click += async (_, _) =>
                     {
-                        if (comparisonScope == _candidateUtilityStateVersion && reviewedPairTarget is not null)
-                            await CompareCandidateUtilityAsync(candidate.Key, reviewedPairTarget: reviewedPairTarget);
+                        if (comparisonScope == _candidateUtilityStateVersion && displayedPairReview is not null)
+                            await CompareCandidateUtilityAsync(candidate.Key, pairReview: displayedPairReview);
                     };
                     actions.Children.Add(compare);
                     var shortlist = new Button
@@ -2527,6 +2528,7 @@ namespace PaRuX.Views
                     actions.Children.Add(shortlist);
                     if (_candidatePromotable.Contains(candidate.Key) && reviewedPairTarget is not null
                         && _candidateUtilityPairTargets.TryGetValue(candidate.Key, out var comparedTarget)
+                        && CaptureUtilityPairReview(candidate.Key, requireNewReviewAdmission: false) == comparedTarget
                         && comparedTarget.Target == reviewedPairTarget && TryGetShortlistInventoryPeer() == comparedTarget.Peer && _recommendationStatus is { CanPromote: true }
                         && CandidateManagedFileName(candidate) is { } promoteFile)
                     {
@@ -3180,27 +3182,34 @@ namespace PaRuX.Views
             }
 
             if (!_candidateUtilityPairTargets.TryGetValue(candidateKey, out var recorded)) return true;
-            if (TryGetShortlistInventoryPeer() == recorded.Peer
-                && GetShortlistChallenger(candidateKey, requireNewReviewAdmission: false) == recorded.Target) return true;
+            if (CaptureUtilityPairReview(candidateKey, requireNewReviewAdmission: false) == recorded) return true;
             _candidateUtilityPairTargets.Remove(candidateKey);
             _candidateUtilityResultMessages.Remove(candidateKey);
             _candidatePromotable.Remove(candidateKey);
             return false;
         }
 
+        private CandidateUtilityPairReview? CaptureUtilityPairReview(string candidateKey, bool requireNewReviewAdmission = true) =>
+            GetShortlistChallenger(candidateKey, requireNewReviewAdmission) is { } target
+                && TryGetShortlistInventoryPeer() is { } peer
+                && _candidateJobStatuses.TryGetValue(candidateKey, out CandidateEvaluationJobStatus? job)
+                ? CandidateUtilityPairReview.Capture(target, peer, job) : null;
+
         private bool OwnsReviewedPairPeer(WorkflowQueueIdentity peer) => TryGetShortlistInventoryPeer() == peer
             && PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
 
         private async Task CompareCandidateUtilityAsync(string candidateKey, IReadOnlyList<string>? shortlistMatchingKeys = null,
-            bool trendingShortlist = false, DiscoverSpeedTarget? reviewedPairTarget = null)
+            bool trendingShortlist = false, CandidateUtilityPairReview? pairReview = null)
         {
+            DiscoverSpeedTarget? reviewedPairTarget = pairReview?.Target;
             if (!IsLoaded || Visibility != Visibility.Visible || _candidateUtilityCompareInFlight.Count > 0 || _candidateUtilityPolicyMutationInFlight
                 || (shortlistMatchingKeys is null
-                    ? _candidateUtilityPolicyUnavailable || reviewedPairTarget is null
-                        || GetShortlistChallenger(candidateKey) != reviewedPairTarget
+                    ? _candidateUtilityPolicyUnavailable || pairReview is null
+                        || CaptureUtilityPairReview(candidateKey) != pairReview
                     : _activeTab != ModelHubTab.Text || GetPinnedShortlistChallenger(candidateKey) is null)) return;
             WorkflowQueueIdentity? pairPeer = shortlistMatchingKeys is null ? TryGetShortlistInventoryPeer() : null;
-            if (shortlistMatchingKeys is null && (pairPeer is null || !OwnsReviewedPairPeer(pairPeer))) return;
+            if (shortlistMatchingKeys is null && (pairPeer is null || pairReview?.Peer != pairPeer
+                || !OwnsReviewedPairPeer(pairPeer))) return;
             object reviewVisit = _measuredShortlistVisit.Capture();
             object? shortlistVisit = shortlistMatchingKeys is not null ? reviewVisit : null;
             long requestId = ++_candidateUtilityRequestId;
@@ -3212,14 +3221,14 @@ namespace PaRuX.Views
                 _candidateUtilityCompareInFlight.TryGetValue(candidateKey, out long activeRequest) &&
                 activeRequest == requestId &&
                 _measuredShortlistVisit.Owns(reviewVisit, _activeTab == ModelHubTab.Text) &&
-                (reviewedPairTarget is null || (pairPeer is not null && OwnsReviewedPairPeer(pairPeer)
-                    && GetShortlistChallenger(candidateKey) == reviewedPairTarget));
+                (pairReview is null || (OwnsReviewedPairPeer(pairReview.Peer)
+                    && CaptureUtilityPairReview(candidateKey) == pairReview));
             _candidateUtilityResultMessages.Remove(candidateKey);
             _candidateMeasuredShortlistMessages.Remove(candidateKey);
             _candidateMeasuredShortlistScopes.Remove(candidateKey);
             _candidateUtilityPairTargets.Remove(candidateKey);
-            if (reviewedPairTarget is not null && pairPeer is not null)
-                _candidateUtilityPairTargets[candidateKey] = (reviewedPairTarget, pairPeer);
+            if (pairReview is not null)
+                _candidateUtilityPairTargets[candidateKey] = pairReview;
             _candidatePromotable.Remove(candidateKey);
             RenderCandidates();
             RenderCandidateUtilityPolicyStatus();
@@ -3472,7 +3481,7 @@ namespace PaRuX.Views
                 || _recommendationTransitionInFlight || _recommendationStatus is not { CanPromote: true } status
                 || !_candidatePromotable.Contains(candidateKey)
                 || !_candidateUtilityPairTargets.TryGetValue(candidateKey, out var reviewed)
-                || reviewed.Target.LocalFile.FileName != managedFileName || GetShortlistChallenger(candidateKey) != reviewed.Target
+                || reviewed.Target.LocalFile.FileName != managedFileName || CaptureUtilityPairReview(candidateKey) != reviewed
                 || !OwnsReviewedPairPeer(reviewed.Peer)) return;
             var reviewedPin = new CandidateUtilityReviewedPublisherPin(reviewed.Target.Sha256, reviewed.Target.LocalFile.SizeBytes);
             long comparisonScope = _candidateUtilityStateVersion;
@@ -3495,7 +3504,7 @@ namespace PaRuX.Views
                 || _candidateUtilityCompareInFlight.Count > 0
                 || comparisonScope != _candidateUtilityStateVersion || !_candidatePromotable.Contains(candidateKey)
                 || !_candidateUtilityPairTargets.TryGetValue(candidateKey, out var current)
-                || current != reviewed || GetShortlistChallenger(candidateKey) != reviewed.Target
+                || current != reviewed || CaptureUtilityPairReview(candidateKey) != reviewed
                 || _recommendationStatus != status || !OwnsReviewedPairPeer(reviewed.Peer)) return;
             await RunRecommendationTransitionAsync(candidateKey, status.Generation,
                 () => ModelDownloadClient.Current.PromoteCandidateRecommendationAsync(
