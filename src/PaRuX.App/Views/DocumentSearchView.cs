@@ -43,6 +43,7 @@ namespace PaRuX.Views
         private int _folderPageIndex;
         private readonly TextBox _query = new TextBox { MinWidth = 0, MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Stretch };
         private readonly ComboBox _mode = new ComboBox { MinWidth = 0, MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Stretch };
+        private readonly ComboBox _resultLimit = new() { MinWidth = 0, MinHeight = 40, HorizontalAlignment = HorizontalAlignment.Stretch };
         private readonly StackPanel _results = new StackPanel { Spacing = 10 };
         private readonly TextBox _resultFilter = new()
         {
@@ -216,6 +217,18 @@ namespace PaRuX.Views
             row.Children.Add(_mode);
             row.Children.Add(go);
             root.Children.Add(row);
+            string limitLabel = T("Results per search", "Risultati per ricerca");
+            _resultLimit.Header = limitLabel;
+            AutomationProperties.SetName(_resultLimit, limitLabel);
+            AutomationProperties.SetAutomationId(_resultLimit, "DocSearch_ResultLimit_ComboBox");
+            AutomationProperties.SetHelpText(_resultLimit, T(
+                "Applies the next time you select Search. The selected folder is unchanged.",
+                "Si applica la prossima volta che selezioni Cerca. La cartella selezionata non cambia."));
+            foreach (int number in DocumentSearchResultLimit.Choices)
+                _resultLimit.Items.Add(number);
+            _resultLimit.SelectedIndex = 0;
+            _resultLimit.SelectionChanged += (_, _) => InvalidateEditedSearch();
+            root.Children.Add(_resultLimit);
             root.Children.Add(_searchStop);
             AutomationProperties.SetAutomationId(_status, "DocSearch_Status_Text");
             AutomationProperties.SetLiveSetting(_status, AutomationLiveSetting.Polite);
@@ -1122,7 +1135,8 @@ namespace PaRuX.Views
         private async Task SearchAsync()
         {
             string q = _query.Text.Trim();
-            if (!_shown || q.Length == 0 || _activeSearch is not null) return;
+            if (!_shown || q.Length == 0 || _activeSearch is not null
+                || DocumentSearchResultLimit.Resolve(_resultLimit.SelectedIndex) is not int requested) return;
             using var search = new CancellationTokenSource();
             _activeSearch = search;
             OfferSearchStop(search);
@@ -1133,15 +1147,16 @@ namespace PaRuX.Views
             try
             {
                 string mode = (_mode.SelectedItem as ComboBoxItem)?.Tag as string ?? "Auto";
-                List<KnowledgeHitView> hits = await KnowledgeClient.Current.SearchAsync(q, mode, 15, search.Token, sourceId);
+                List<KnowledgeHitView> hits = await KnowledgeClient.Current.SearchAsync(q, mode, requested, search.Token, sourceId);
                 if (!ReferenceEquals(_activeSearch, search)) return;
-                _status.Text = hits.Count == 0
+                int displayedCount = Math.Min(hits.Count, requested);
+                _status.Text = displayedCount == 0
                     ? sourceId != null
                         ? T("Nothing found in this folder. No other folders were searched.", "Nessun risultato in questa cartella. Nessuna ricerca nelle altre cartelle.")
                         : T("Nothing found in the indexed folders. Try other words, or check that the folder is indexed.", "Nessun risultato nelle cartelle indicizzate. Prova altre parole o controlla che la cartella sia indicizzata.")
-                    : hits.Count + T(" results returned", " risultati restituiti");
+                    : DocumentSearchResultLimit.Describe(displayedCount, requested, UiText.IsItalian);
                 var displayed = _displayedResults = _openFeedback.BeginResults();
-                foreach (KnowledgeHitView hit in hits)
+                foreach (KnowledgeHitView hit in hits.Take(requested))
                 {
                     var item = new StackPanel { Spacing = 3 };
                     var card = new Border { Padding = new Thickness(12), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Child = item };

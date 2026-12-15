@@ -147,3 +147,18 @@ internal static class DocumentSearchResultFilter
         catch (ArgumentException) { return null; }
     }
 }
+
+
+internal static class DocumentSearchResultLimit
+{
+    internal static IReadOnlyList<int> Choices { get; } = Array.AsReadOnly(new[] { 15, 30, 50 });
+
+    internal static int? Resolve(int selectedIndex) =>
+        selectedIndex >= 0 && selectedIndex < Choices.Count ? Choices[selectedIndex] : null;
+
+    internal static string Describe(int displayed, int requested, bool italian) =>
+        displayed == requested
+            ? (italian ? $"Visualizzati fino a {requested} risultati. Potrebbero essercene altri."
+                : $"Showing up to {requested} results. There may be more.")
+            : (italian ? $"{displayed} risultati restituiti" : $"{displayed} results returned");
+}

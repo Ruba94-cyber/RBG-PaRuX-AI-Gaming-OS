@@ -1,3 +1,8 @@
+## 2026-12-15 - Choose a bounded result count for the next document search
+
+- This commit offers explicit 15, 30 or 50 result slots with unchanged default. A change does not dispatch a search; the next explicit search keeps its exact existing query, mode and folder scope. Results do not claim that no other matches exist.
+- Linux: 50/50 linked helper and source cases, versus 44/50 on the prior code. Actual Core search, native WinUI and Windows remain NOT RUN.
+
 ## 2026-12-15 - Reject contradictory explicit cached and prefill counts in model evidence
 
 - This commit refuses contradictory explicit cache and prefill evidence in new candidate streams and does not invent cache counts when omitted. Compatible native and ordinary recorded fixtures still parse; historical evidence and authority remain unchanged.
