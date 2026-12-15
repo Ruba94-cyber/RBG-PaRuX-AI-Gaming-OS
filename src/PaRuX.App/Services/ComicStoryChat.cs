@@ -73,6 +73,15 @@ internal static class ComicStoryChat
         _ => ComicDiscussionControl.None
     };
 
+    internal static bool IsDraftRouteReview(string? text)
+    {
+        if (text is null || text.Length > 90 || text.Any(char.IsControl)) return false;
+        string request = text.Trim();
+        if (request.Length != 0 && request[^1] is '.' or '?') request = request[..^1];
+        return request.Equals("Review comic draft routing", StringComparison.OrdinalIgnoreCase)
+            || request.Equals("Mostra il percorso del modello del fumetto", StringComparison.OrdinalIgnoreCase);
+    }
+
     // null is ordinary Chat; zero is a recognized local review with an unsupported ordinal.
     internal static int? ComparePreviousPanelNumber(string? text)
     {

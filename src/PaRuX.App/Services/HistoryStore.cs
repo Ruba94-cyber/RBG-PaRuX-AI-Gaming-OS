@@ -440,13 +440,21 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             }
         }
 
-        internal static NamedStoryboardCheckpoint? CaptureNamedStoryboardCheckpoint(string id)
+        internal static NamedStoryboardCheckpoint? CaptureNamedStoryboardCheckpoint(string id, bool readOnly = false)
         {
             try
             {
                 lock (Gate)
                 {
-                    using var connection = Open();
+                    // Inspection must not initialize, migrate, back up, or recover the history database.
+                    using var connection = readOnly
+                        ? new SqliteConnection(new SqliteConnectionStringBuilder
+                        {
+                            DataSource = AppPaths.DatabaseFile, Mode = SqliteOpenMode.ReadOnly,
+                            Pooling = false, DefaultTimeout = 1
+                        }.ToString())
+                        : Open();
+                    if (readOnly) connection.Open();
                     return ReadNamedStoryboardCheckpoint(connection, id, transaction: null);
                 }
             }

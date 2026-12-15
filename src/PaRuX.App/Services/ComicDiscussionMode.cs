@@ -69,7 +69,11 @@ internal sealed class ComicDiscussionMode(Conversation owner, ChatMessage draftM
 
 internal static class ComicPreviousDraft
 {
-    internal static ComicStoryDraft? Resolve(Conversation owner, ChatMessage current, bool requireUnchangedPinEvent = false)
+    internal static ComicStoryDraft? Resolve(Conversation owner, ChatMessage current, bool requireUnchangedPinEvent = false) =>
+        ResolveMarker(owner, current, requireUnchangedPinEvent)?.ComicStory is { } previous
+            ? previous with { Panels = previous.Panels.ToArray() } : null;
+
+    internal static ChatMessage? ResolveMarker(Conversation owner, ChatMessage current, bool requireUnchangedPinEvent)
     {
         if (owner.IsIncognito || !IsOwnedDraft(owner, current)
             || current.MessageId is not { } currentId || !LocalStoryboardRenderArchive.IsCanonicalId(currentId)
@@ -106,7 +110,7 @@ internal static class ComicPreviousDraft
             || prior.ComicStory is not { } previous || !ComicDraftRevisionShape.Matches(previous, currentDraft))
             return null;
 
-        return previous with { Panels = previous.Panels.ToArray() };
+        return prior;
     }
 
     internal sealed record PanelTextComparison(ComicStoryPanel Previous, ComicStoryPanel Current);
@@ -178,5 +182,28 @@ internal static class ComicDraftRevisionShape
         int left = changed[0] + 1, right = changed[^1] + 1;
         return former.MovePanel(left, right)?.Panels.SequenceEqual(after) == true
             || former.MovePanel(right, left)?.Panels.SequenceEqual(after) == true;
+    }
+}
+
+
+// A saved receipt describes one exact text operation. Neither a preceding receipt
+// nor today's route may fill an absent receipt on a manual or restored draft.
+internal sealed record ComicDraftRouteReview(ChatModelRouteInfo Current, ChatModelRouteInfo? Previous)
+{
+    internal static ComicDraftRouteReview? FromSaved(Conversation saved, ChatMessage marker)
+    {
+        if (saved.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(marker.MessageId)
+            || saved.Messages.Count(message => message.MessageId == marker.MessageId) != 1
+            || !ReferenceEquals(marker, saved.Messages.LastOrDefault(message => message.Role == "assistant"
+                && message.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft
+                && ChatCharacterReferencePolicy.IsOwnedBy(saved, message)))
+            || marker.IsStreaming || marker.IsError
+            || marker.ComicStory is not { Panels: { } panels } draft || !draft.IsValid(panels.Length)) return null;
+
+        var prior = ComicPreviousDraft.ResolveMarker(saved, marker, requireUnchangedPinEvent: true);
+        return new(Project(marker), prior is { IsStreaming: false, IsError: false } ? Project(prior) : null);
+
+        static ChatModelRouteInfo Project(ChatMessage reply) => ChatModelRouteInfo.FromComicReply(
+            reply.ModelId, reply.Locality == "local", reply.ComicTextRuntimeBackend, reply.ComicTextRoles, reply.ComicTextSelection);
     }
 }

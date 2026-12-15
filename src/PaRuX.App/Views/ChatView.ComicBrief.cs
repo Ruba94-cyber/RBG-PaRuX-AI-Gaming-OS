@@ -109,6 +109,93 @@ public sealed partial class ChatView
         }
     }
 
+    private async Task ShowComicDraftRoutingAsync(Conversation owner, string exactCommand)
+    {
+        var session = ChatSession.Current;
+        var gaming = GamingManager.Current;
+        var visit = _boundAttachmentVisit;
+        if (!IsLoaded || XamlRoot is not { } root) return;
+        int retired = 0;
+        bool Current() => Volatile.Read(ref retired) == 0 && IsLoaded && XamlRoot == root && !gaming.IsActive
+            && !owner.IsIncognito && OwnsComposerVisit(owner, visit) && _pendingAttachments.Count == 0
+            && InputBox.Text == exactCommand;
+        if (!Current()) return;
+        var review = session.ReadSavedComicDraftRouting(owner);
+        if (!Current()) return;
+        if (review is null)
+        {
+            ShowTransientStatus(T("The exact saved comic draft is unavailable for routing review.",
+                "La bozza esatta salvata non è disponibile per la revisione del percorso."));
+            return;
+        }
+
+        bool italian = ChatItalian;
+        var rows = new StackPanel { Spacing = 8, MaxWidth = 540 };
+        void AddText(string text, bool heading = false)
+        {
+            var row = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = false };
+            if (heading) row.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+            rows.Children.Add(row);
+        }
+        void AddRoute(string title, ChatModelRouteInfo route)
+        {
+            AddText(title, heading: true);
+            foreach (var line in ChatModelRouteExplanationBuilder.Build(route, italian))
+                AddText(line.Label + ": " + line.Value);
+        }
+        AddRoute(T("Current saved draft · text", "Bozza attuale salvata · testo"), review.Current);
+        if (review.Previous is { } prior)
+            AddRoute(T("Linked previous draft · text", "Bozza precedente collegata · testo"), prior);
+        AddText(T("This review shows saved text evidence only. It does not confirm routing for any panel image or video.",
+            "Questa revisione mostra solo evidenze testuali salvate. Non conferma il percorso di immagini o video delle vignette."));
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root,
+            Title = T("Comic draft routing", "Percorso del modello del fumetto"),
+            CloseButtonText = T("Close", "Chiudi"),
+            DefaultButton = ContentDialogButton.Close,
+            Content = CreateComicTextReviewScroll(rows, T("Saved text routing evidence", "Evidenze salvate del percorso testuale"),
+                "Chat_ComicDraftRouting_Scroll")
+        };
+        AutomationProperties.SetAutomationId(dialog, "Chat_ComicDraftRouting");
+        void Retire()
+        {
+            if (Interlocked.Exchange(ref retired, 1) != 0) return;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                rows.Children.Clear();
+                try { dialog.Hide(); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            });
+        }
+        void RetireOnUnload(object sender, RoutedEventArgs args) => Retire();
+        void RetireOnGaming(object? sender, EventArgs args) { if (gaming.IsActive) Retire(); }
+        session.ConversationChanged += Retire;
+        Unloaded += RetireOnUnload;
+        gaming.StateChanged += RetireOnGaming;
+        try
+        {
+            if (!Current()) return;
+            await dialog.ShowAsync();
+            if (!Current()) return;
+            ChatDraftCoordinator.Current.ClearDraft(owner.Id);
+            InputBox.Text = string.Empty;
+            SetRoutePreview(null);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            if (Current())
+                ShowTransientStatus(T("The routing review could not open.", "Non è stato possibile aprire la revisione del percorso."));
+        }
+        finally
+        {
+            session.ConversationChanged -= Retire;
+            Unloaded -= RetireOnUnload;
+            gaming.StateChanged -= RetireOnGaming;
+        }
+    }
+
     private async Task ShowComicBriefAsync(ChatMessage message)
     {
         var session = ChatSession.Current;

@@ -460,7 +460,8 @@ namespace PaRuX.Services
             // must not reinterpret its exact command as a provider prompt.
             if (CharacterReferenceFileReview.CheckReferenceNumber(text) is not null
                 || ComicStoryboardBridge.AppendPanelFromComposer(text) is not null
-                || ComicStoryChat.ComparePreviousPanelNumber(text) is not null) return Task.CompletedTask;
+                || ComicStoryChat.ComparePreviousPanelNumber(text) is not null
+                || ComicStoryChat.IsDraftRouteReview(text)) return Task.CompletedTask;
             if (ChatCharacterReferencePolicy.IsReferenceReview(text))
             {
                 ReviewCharacterReferences(hasAttachments || !string.IsNullOrEmpty(oneShotSkillId));

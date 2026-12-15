@@ -65,6 +65,24 @@ public sealed partial class ChatSession
         }
     }
 
+    internal ComicDraftRouteReview? ReadSavedComicDraftRouting(Conversation owner)
+    {
+        string ownerId = owner.Id;
+        long revision = ConversationRevision;
+        bool Current() => ReferenceEquals(owner, Conversation) && owner.Id == ownerId && !owner.IsIncognito
+            && ConversationRevision == revision && !GamingManager.Current.IsActive && !IsBusy && !_characterIntake;
+        lock (_persistGate)
+        {
+            if (!Current() || LatestComicDraft(owner) is not { } target || CaptureComicDraft(target) is null
+                || HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true) is not { } checkpoint
+                || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                || LatestComicDraft(checkpoint.Conversation) is not { } saved || saved.MessageId != target.MessageId)
+                return null;
+            var review = ComicDraftRouteReview.FromSaved(checkpoint.Conversation, saved);
+            return Current() && CaptureComicDraft(target) is not null ? review : null;
+        }
+    }
+
     internal string? BuildCurrentComicTextBrief(ChatMessage target, ComicDiscussionMode selection,
         bool italian, int? panelNumber, ComicPanelField field)
     {

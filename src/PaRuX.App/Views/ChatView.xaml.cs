@@ -3719,6 +3719,15 @@ namespace PaRuX.Views
                         "Usa un titolo tra virgolette nella chat dello storyboard salvato, senza nuovi allegati."));
                 return;
             }
+            if (ComicStoryChat.IsDraftRouteReview(text))
+            {
+                bool local = !ChatSession.Current.Conversation.IsIncognito && _pendingAttachments.Count == 0;
+                SetRoutePreview(local ? T("Comic routing review · local", "Percorso del modello del fumetto · locale")
+                    : T("Comic routing review unavailable", "Revisione del percorso non disponibile"));
+                ToolTipService.SetToolTip(RoutePill, T("Reviews existing local text receipts. No model or render starts.",
+                    "Mostra le ricevute testuali locali esistenti. Non avvia modelli o generazioni."));
+                return;
+            }
             if (ComicStoryChat.ComparePreviousPanelNumber(text) is { } comicPanel)
             {
                 bool canOpenLocalReview = comicPanel > 0 && !ChatSession.Current.Conversation.IsIncognito
@@ -3803,6 +3812,15 @@ namespace PaRuX.Views
             }
             if (ChatSession.Current.IsBusy || _isSwitchingProfile) return;
             (string? skillId, string stripped) slash = ParseSlashCommand(text.TrimStart());
+            if (ComicStoryChat.IsDraftRouteReview(slash.stripped))
+            {
+                if (owner.IsIncognito || _pendingAttachments.Count != 0 || !string.IsNullOrEmpty(slash.skillId))
+                    ShowTransientStatus(T("Review model routing in the saved comic chat without attachments or a one-time skill.",
+                        "Mostra il percorso del modello nella chat salvata del fumetto, senza allegati o skill per il singolo invio."));
+                else
+                    _ = ShowComicDraftRoutingAsync(owner, text);
+                return;
+            }
             if (ComicStoryChat.ComparePreviousPanelNumber(slash.stripped) is { } comicPanelNumber)
             {
                 if (owner.IsIncognito || _pendingAttachments.Count != 0 || !string.IsNullOrEmpty(slash.skillId))

@@ -1,3 +1,8 @@
+## 2026-12-15 - Review recorded text routing of the exact saved comic draft
+
+- A contextual English/Italian Chat request shows the current saved comic text routing and its exact previous draft when that history link can be proven. Absent evidence stays unavailable; unsaved drafts, ordinary turns or retired conversations cannot supply a substitute receipt. The review does not start inference, render anything or certify panel image or video routing. No fixed Story control is added.
+- Linux: 120/120 direct xUnit cases including 21 new and 99 verified baseline cases, plus nine production source syntax checks. Native WinUI, a live in-app persisted history review, render and inference remain NOT RUN.
+
 ## 2026-12-15 - Verify all live PowerPoint slide identities before structured citations
 
 - Structured standalone PPTX/PPTM reuses the classic complete manifest validation before indexing slide text or notes. Ambiguous numeric IDs, repeated parts, absent IDs and competing lists cannot publish misleading positions even beyond the text budget. Valid ordinals and notes remain; only older structured projections require refresh. Classic and archived behavior is unchanged.
