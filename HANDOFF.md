@@ -1,3 +1,8 @@
+## 2026-12-15 - Compare two inspectable returned document excerpts in place
+
+- This commit lets a user compare two exact current result excerpts and their citations without opening originals or starting a new query. Retired or hidden rows clear the selection; a third row cannot silently replace a chosen pair. Previous-index warnings remain visible.
+- Linux: 55/55 linked exact helper and view-wiring cases, versus 50/55 on the prior code. Actual WinUI, Office or live search remain NOT RUN.
+
 ## 2026-12-15 - Review and select an eligible installed Standard candidate directly for Chat
 
 - This commit lets an owner review file, source, revision and licence and choose an exact eligible installed Standard candidate from its card. The operation retains attested Core, exact inventory and receipt ownership; it does not launch, promote or change AUTO.

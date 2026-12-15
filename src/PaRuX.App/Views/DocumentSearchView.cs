@@ -44,6 +44,10 @@ namespace PaRuX.Views
         private readonly TextBox _query = new TextBox { MinWidth = 0, MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Stretch };
         private readonly ComboBox _mode = new ComboBox { MinWidth = 0, MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Stretch };
         private readonly ComboBox _resultLimit = new() { MinWidth = 0, MinHeight = 40, HorizontalAlignment = HorizontalAlignment.Stretch };
+        private readonly DocumentSearchExcerptComparison _comparison = new();
+        private readonly StackPanel _comparisonPanel = new() { Spacing = 8, Visibility = Visibility.Collapsed };
+        private readonly StackPanel _comparisonRows = new() { Spacing = 8 };
+        private readonly TextBlock _comparisonStatus = new() { TextWrapping = TextWrapping.Wrap };
         private readonly StackPanel _results = new StackPanel { Spacing = 10 };
         private readonly TextBox _resultFilter = new()
         {
@@ -297,6 +301,20 @@ namespace PaRuX.Views
             root.Children.Add(_clearDocumentGroup);
             root.Children.Add(_hidePreviousVersions);
             root.Children.Add(_resultFilterStatus);
+            AutomationProperties.SetAutomationId(_comparisonPanel, "DocSearch_ExcerptComparison");
+            AutomationProperties.SetLiveSetting(_comparisonStatus, AutomationLiveSetting.Polite);
+            var clearComparison = new Button { Content = T("Clear excerpt comparison", "Azzera confronto estratti") };
+            clearComparison.Click += (_, _) =>
+            {
+                if (!_shown || _displayedResults is not { } displayed || !_openFeedback.IsDisplayed(displayed)) return;
+                _comparison.Clear();
+                RefreshExcerptComparison();
+                _resultFilter.Focus(FocusState.Programmatic);
+            };
+            _comparisonPanel.Children.Add(_comparisonStatus);
+            _comparisonPanel.Children.Add(clearComparison);
+            _comparisonPanel.Children.Add(_comparisonRows);
+            root.Children.Add(_comparisonPanel);
             root.Children.Add(_results);
 
             Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -344,6 +362,7 @@ namespace PaRuX.Views
                 _status.Text = "";
             }
             _openFeedback.Suspend();
+            RefreshExcerptComparison();
             CancelPendingSearch();
         }
 
@@ -897,6 +916,8 @@ namespace PaRuX.Views
         {
             _openFeedback.RetireResults();
             _displayedResults = null;
+            _comparison.Clear();
+            RefreshExcerptComparison();
             _selectedDocumentGroup = null;
             _clearDocumentGroup.Visibility = Visibility.Collapsed;
             _hidePreviousVersions.Visibility = Visibility.Collapsed;
@@ -945,6 +966,7 @@ namespace PaRuX.Views
                     ? Visibility.Visible : Visibility.Collapsed;
             }
             if (changedSubset) _openFeedback.RetirePendingOpen();
+            if (changedSubset) RefreshExcerptComparison();
             bool filteringText = !string.IsNullOrWhiteSpace(_resultFilter.Text);
             bool filteringDocument = _selectedDocumentGroup != null;
             _clearResultFilter.Visibility = filteringText ? Visibility.Visible : Visibility.Collapsed;
@@ -960,6 +982,51 @@ namespace PaRuX.Views
             if (filteringVersions)
                 _resultFilterStatus.Text += T(" The current files were not checked.",
                     " Non è stata verificata la versione corrente dei file.");
+        }
+
+        private bool IsVisibleComparisonCard(object candidate) =>
+            candidate is Border card && card.Visibility == Visibility.Visible && _results.Children.Contains(card);
+
+        private void RefreshExcerptComparison(bool announceFull = false, bool showCompletedPair = false)
+        {
+            var current = _shown && _displayedResults is { } displayed && _openFeedback.IsDisplayed(displayed)
+                ? displayed : null;
+            var (first, second) = _comparison.RetainVisible(current, IsVisibleComparisonCard);
+            _comparisonRows.Children.Clear();
+            _comparisonPanel.Visibility = first is null ? Visibility.Collapsed : Visibility.Visible;
+            _comparisonStatus.Text = first is null ? "" : second is null
+                ? T("First excerpt selected. Choose a different returned excerpt to compare.",
+                    "Primo estratto selezionato. Scegli un altro estratto restituito da confrontare.")
+                : announceFull
+                    ? T("Two excerpts are already selected. Clear the comparison to select a new pair.",
+                        "Sono già selezionati due estratti. Azzera il confronto per scegliere un’altra coppia.")
+                    : T("Comparing two saved excerpts. The current files were not checked.",
+                        "Confronto tra due estratti salvati. Non è stata verificata la versione corrente dei file.");
+            if (first is not null) AddExcerpt(first, "A");
+            if (second is not null)
+            {
+                AddExcerpt(second, "B");
+                if (showCompletedPair) _comparisonPanel.StartBringIntoView();
+            }
+
+            void AddExcerpt(DocumentSearchExcerptComparison.Row row, string label)
+            {
+                _comparisonRows.Children.Add(new TextBlock
+                {
+                    Text = label + " · " + row.Citation, TextWrapping = TextWrapping.Wrap,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+                });
+                if (row.Previous)
+                    _comparisonRows.Children.Add(new TextBlock
+                    {
+                        Text = T("Previous indexed version", "Versione indicizzata precedente"),
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                _comparisonRows.Children.Add(new TextBlock
+                {
+                    Text = row.Excerpt.Expanded ?? row.Excerpt.Summary, TextWrapping = TextWrapping.Wrap
+                });
+            }
         }
 
         private void CancelPendingSearch()
@@ -1191,6 +1258,23 @@ namespace PaRuX.Views
                                 : T("Show more of the excerpt", "Mostra altro dell’estratto");
                         };
                         item.Children.Add(toggleExcerpt);
+                    }
+                    if (displayedCount >= 2 && !string.IsNullOrWhiteSpace(hit.Citation)
+                        && !string.IsNullOrWhiteSpace(excerpt.Expanded ?? excerpt.Summary))
+                    {
+                        var comparisonRow = new DocumentSearchExcerptComparison.Row(displayed, card, hit.Citation,
+                            excerpt, hit.IsPreviousIndexedVersion);
+                        string compareLabel = T("Add to excerpt comparison", "Aggiungi al confronto estratti");
+                        var compare = new Button { Content = compareLabel };
+                        AutomationProperties.SetAutomationId(compare, "DocSearch_CompareExcerpt");
+                        AutomationProperties.SetName(compare, compareLabel + ": " + hit.Citation);
+                        compare.Click += (_, _) =>
+                        {
+                            if (!CanUseRow() || !item.Children.Contains(compare)) return;
+                            bool added = _comparison.TryAdd(_displayedResults, comparisonRow, IsVisibleComparisonCard);
+                            RefreshExcerptComparison(announceFull: !added, showCompletedPair: added);
+                        };
+                        item.Children.Add(compare);
                     }
                     AddCitationCopyAction(item, hit.Citation, hit.IsPreviousIndexedVersion, CanUseRow);
                     AddOpenAction(item, hit, displayed, CanUseRow);

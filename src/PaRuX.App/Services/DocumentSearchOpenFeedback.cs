@@ -162,3 +162,37 @@ internal static class DocumentSearchResultLimit
                 : $"Showing up to {requested} results. There may be more.")
             : (italian ? $"{displayed} risultati restituiti" : $"{displayed} results returned");
 }
+
+/// <summary>At most two inspectable excerpts from one still-visible returned result list.</summary>
+internal sealed class DocumentSearchExcerptComparison
+{
+    internal sealed record Row(DocumentSearchOpenFeedback.ResultList Displayed, object Card, string Citation,
+        DocumentSearchExcerpt.Preview Excerpt, bool Previous);
+
+    private Row? _first;
+    private Row? _second;
+
+    internal bool TryAdd(DocumentSearchOpenFeedback.ResultList? active, Row row, Func<object, bool> cardVisible)
+    {
+        if (!ReferenceEquals(active, row.Displayed) || !cardVisible(row.Card)
+            || string.IsNullOrWhiteSpace(row.Citation)
+            || string.IsNullOrWhiteSpace(row.Excerpt.Expanded ?? row.Excerpt.Summary))
+            return false;
+        RetainVisible(active, cardVisible);
+        if (_first is null) { _first = row; return true; }
+        if (_second is not null || ReferenceEquals(_first.Card, row.Card)) return false;
+        _second = row;
+        return true;
+    }
+
+    internal (Row? First, Row? Second) RetainVisible(DocumentSearchOpenFeedback.ResultList? active,
+        Func<object, bool> cardVisible)
+    {
+        if (!Owns(_first) || (_second is not null && !Owns(_second))) Clear();
+        return (_first, _second);
+
+        bool Owns(Row? row) => row is not null && ReferenceEquals(active, row.Displayed) && cardVisible(row.Card);
+    }
+
+    internal void Clear() => (_first, _second) = (null, null);
+}
