@@ -6,6 +6,7 @@ namespace PaRuX.Contracts;
 /// <summary>Shared literal expansion used for Core queuing and local read-only review.</summary>
 public static class WorkflowRunExpansion
 {
+    public const string InputPlaceholder = "{{input}}";
     public const int MaximumGoalCharacters = 16_000;
     public const int MaximumInputCharacters = 64_000;
 
@@ -21,21 +22,20 @@ public static class WorkflowRunExpansion
 
     public static string ExpandGoal(string goal, string input, out int substitutions)
     {
-        const string placeholder = "{{input}}";
         substitutions = 0;
         if (input.Length == 0) return goal;
         const int maxExpanded = MaximumGoalCharacters + MaximumInputCharacters;
         long expandedLength = goal.Length;
         for (int offset = 0; ;)
         {
-            int next = goal.IndexOf(placeholder, offset, StringComparison.Ordinal);
+            int next = goal.IndexOf(InputPlaceholder, offset, StringComparison.Ordinal);
             if (next < 0) break;
             substitutions++;
-            expandedLength += input.Length - placeholder.Length;
+            expandedLength += input.Length - InputPlaceholder.Length;
             if (expandedLength > maxExpanded)
                 throw new InvalidDataException("Expanded workflow step goal is too large to execute safely.");
-            offset = next + placeholder.Length;
+            offset = next + InputPlaceholder.Length;
         }
-        return goal.Replace(placeholder, input, StringComparison.Ordinal);
+        return goal.Replace(InputPlaceholder, input, StringComparison.Ordinal);
     }
 }

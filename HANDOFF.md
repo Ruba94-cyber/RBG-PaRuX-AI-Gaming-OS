@@ -1,3 +1,8 @@
+## 2026-12-15 - Insert the existing run-input placeholder in editable workflow goals
+
+- Each current draft goal provides a localized action that inserts the literal marker at the caret or replaces the selection through the existing text-editing path. The current visit and step ownership are checked; a damaged Unicode selection or oversized result leaves the draft unchanged. No workflow is saved, dispatched or granted authority. Core expansion keeps the same meaning and now uses the shared marker constant.
+- Linux: 53/53 direct xUnit cases including 11 new insertion checks and 42 existing regressions, plus three source syntax checks. Native WinUI selection, persistence and actual workflow execution remain NOT RUN.
+
 ## 2026-12-15 - Run the Corporate offline preflight without blocking Settings
 
 - The explicit Models file check shows accessible progress while its existing metadata-only probe runs off the UI thread. It admits one scan at a time on the Settings surface and discards a result when its Models visit or root retires. Nothing is installed, opened for content or changed by the operation.

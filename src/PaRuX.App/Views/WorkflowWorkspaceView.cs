@@ -1933,6 +1933,29 @@ namespace PaRuX.Views
                     };
                     fields.Children.Add(stepName);
                     fields.Children.Add(goal);
+                    var insertInput = new Button
+                    {
+                        Content = T("Insert run-input placeholder", "Inserisci segnaposto per l’input")
+                    };
+                    AutomationProperties.SetAutomationId(insertInput, "Workflows_InsertRunInput_" + i);
+                    insertInput.Click += (_, _) =>
+                    {
+                        if (!StarterVisitCurrent() || !OwnsRenderedStep()) return;
+                        int start = goal.SelectionStart;
+                        int length = goal.SelectionLength;
+                        if (!WorkflowStepEditor.CanInsertRunInput(goal.Text, start, length))
+                        {
+                            error.Text = T("The placeholder would exceed the goal limit or leave invalid text. Nothing changed.",
+                                "Il segnaposto supererebbe il limite dell’obiettivo o lascerebbe testo non valido. Nessuna modifica.");
+                            return;
+                        }
+                        // Use the ordinary TextBox edit path, including TextChanged and its draft ownership.
+                        goal.SelectedText = WorkflowRunExpansion.InputPlaceholder;
+                        goal.Focus(FocusState.Programmatic);
+                        goal.Select(start + WorkflowRunExpansion.InputPlaceholder.Length, 0);
+                        error.Text = string.Empty;
+                    };
+                    fields.Children.Add(insertInput);
                     fields.Children.Add(role);
 
                     if (i > 0)

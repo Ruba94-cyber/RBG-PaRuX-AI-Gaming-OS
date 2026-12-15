@@ -21,6 +21,16 @@ internal static class WorkflowStepEditor
         catch (EncoderFallbackException) { return false; }
     }
 
+    /// <summary>Validate the exact literal edit before the text box inserts the run-input marker.</summary>
+    internal static bool CanInsertRunInput(string goal, int start, int length)
+    {
+        if (start < 0 || length < 0 || start > goal.Length || length > goal.Length - start
+            || goal.Length - length > MaximumGoalCharacters - WorkflowRunExpansion.InputPlaceholder.Length)
+            return false;
+        string edited = goal[..start] + WorkflowRunExpansion.InputPlaceholder + goal[(start + length)..];
+        return CanEncodeLiteralText(edited);
+    }
+
     internal static List<WorkflowStepTemplate> Copy(IEnumerable<WorkflowStepTemplate> source) =>
         source.Select(step => new WorkflowStepTemplate
         {
