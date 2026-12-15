@@ -111,7 +111,7 @@ internal static class GoalResearchSavedCollectionPresenter
     }
 
     internal readonly record struct ExactRunResult(string Summary, GoalResearchSavedCollection? Collection = null,
-        GoalResearchSavedDraft? Draft = null);
+        GoalResearchSavedDraft? Draft = null, bool Historical = false);
 
     internal static bool HasReviewableSavedSources(GoalResearchSavedCollection collection, GoalResearchScope scope,
         bool allowEmpty = false) =>
@@ -140,13 +140,30 @@ internal static class GoalResearchSavedCollectionPresenter
     {
         string Text(string en, string it) => italian ? it : en;
         if (observed?.Overview is not { Approval: { Scope: { } current } approval } overview ||
-            ObserveRun(reviewed.Revision, runId, overview) != RunObservation.Ended ||
+            !MatchesAvailableRevision(reviewed.Revision, overview) || runId == Guid.Empty ||
             reviewed.Scope is not { ApprovedHosts: { } hosts } scope ||
             current.ApprovedHosts is not { } returnedHosts ||
             approval.IntervalMinutes != reviewed.IntervalMinutes || approval.ApprovedUtc != reviewed.ApprovedUtc ||
             current.SearchPhrase != scope.SearchPhrase || current.MaxPages != scope.MaxPages ||
             !returnedHosts.SequenceEqual(hosts, StringComparer.Ordinal))
             return null;
+
+        // A new claim clears LastSettledRun and LastOutcome but keeps the
+        // previous saved collection. That durable receipt names only the
+        // watched run; the newer claim's checkpoints and Stop are unrelated.
+        if (overview is { Running: true, ActiveRunId: { } active, LastSettledRunId: null, LastOutcome: null }
+            && active != Guid.Empty && active != runId && observed.LastCollection is { } saved
+            && saved.RunId == runId && HasReviewableSavedSources(saved, scope))
+        {
+            var historicalDraft = overview.LocalDraft
+                && ReviewSavedDraft(observed.OwnerDraft?.LastDraft, saved, scope) is { Outcome: "ready" } previousDraft
+                    ? previousDraft : null;
+            return new(Text(
+                "Saved evidence from the exact earlier run. A different run is now current; this review does not follow it or establish what caused the earlier run to end.",
+                "Evidenze salvate di quella specifica esecuzione precedente. Un’altra esecuzione è ora quella corrente: questa revisione non la segue né stabilisce perché la precedente sia terminata."),
+                saved, historicalDraft, Historical: true);
+        }
+        if (ObserveRun(reviewed.Revision, runId, overview) != RunObservation.Ended) return null;
 
         switch (overview.LastOutcome)
         {

@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep exact saved workflow research evidence visible after a newer claim
+
+- This commit lets the existing review show a previous run's exact persisted collection and only its matching admitted local draft when a different claim is active. The view labels it historical and cannot inherit the new claim's status, cause, Stop or other actions. The patch adds no reads, research, system commands or publication.
+- Linux: 88/88 direct tests including the existing file-backed journal reopened with a second claim versus 82/88 on the parent. Real network, local model, WinUI and Windows execution remain NOT RUN.
+
 ## 2026-12-15 - Compare a saved STL with a usable build volume
 
 - This commit adds a contextual build-volume check to the existing verified STL preview. It measures the full unsampled mesh in current axes and a hypothetical 90-degree turn around Z. The original, preview pose and printer settings are unchanged. The check excludes supports, brims and build margins and does not attest printability.

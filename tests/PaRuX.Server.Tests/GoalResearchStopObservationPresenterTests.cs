@@ -218,6 +218,73 @@ public sealed class GoalResearchStopObservationPresenterTests
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void The_exact_saved_receipt_stays_reviewable_when_the_next_claim_starts(bool parked, bool nextStop)
+    {
+        var lastRun = SavedResult();
+        var later = lastRun with { Overview = lastRun.Overview with
+        {
+            ActiveRunId = OtherRun, Running = true, WaitingToResume = parked, StopRequested = nextStop,
+            LastSettledRunId = null, LastOutcome = null, LastCompletedCheckpoint = GoalResearchCheckpointNames.SourcesSaved
+        } };
+        var historical = GoalResearchSavedCollectionPresenter.PresentExactRunResult(ReviewedApproval, Run, later, false);
+        Assert.NotNull(historical);
+        Assert.Contains("exact earlier run", historical.Value.Summary);
+        Assert.Same(lastRun.LastCollection, historical.Value.Collection);
+        Assert.Same(lastRun.OwnerDraft!.LastDraft, historical.Value.Draft);
+        Assert.Contains("A different run is now current", historical.Value.Summary);
+        Assert.Contains("Un’altra esecuzione è ora quella corrente",
+            GoalResearchSavedCollectionPresenter.PresentExactRunResult(ReviewedApproval, Run, later, true)!.Value.Summary);
+        Assert.False(MayStop(later.Overview));
+        Assert.False(GoalResearchSavedCollectionPresenter.RetainStopEvidence(false, Revision, Run, later.Overview));
+        Assert.Null(GoalResearchSavedCollectionPresenter.PresentExactRunResult(ReviewedApproval, OtherRun, later, false));
+    }
+
+    [Theory]
+    [InlineData("wrong-revision")]
+    [InlineData("changed-scope")]
+    [InlineData("missing-receipt")]
+    [InlineData("foreign-receipt")]
+    [InlineData("unapproved-source")]
+    [InlineData("contradictory-settled-id")]
+    [InlineData("contradictory-outcome")]
+    [InlineData("empty-active-id")]
+    [InlineData("state-unavailable")]
+    public void Historical_sources_need_the_same_exact_receipt_and_a_coherent_new_claim(string drift)
+    {
+        var lastRun = SavedResult(collectionRun: drift == "foreign-receipt" ? OtherRun : null,
+            address: drift == "unapproved-source" ? "https://other.example/source" : "https://approved.example/source");
+        var overview = lastRun.Overview with { Running = true, ActiveRunId = OtherRun, LastSettledRunId = null, LastOutcome = null };
+        overview = drift switch
+        {
+            "wrong-revision" => overview with { Approval = ReviewedApproval with { Revision = "drift" } },
+            "changed-scope" => overview with { Approval = ReviewedApproval with { IntervalMinutes = 90 } },
+            "contradictory-settled-id" => overview with { LastSettledRunId = Run },
+            "contradictory-outcome" => overview with { LastOutcome = "draft_ready" },
+            "empty-active-id" => overview with { ActiveRunId = Guid.Empty },
+            "state-unavailable" => overview with { StateUnavailable = true },
+            _ => overview
+        };
+        var newer = lastRun with { Overview = overview, LastCollection = drift == "missing-receipt" ? null : lastRun.LastCollection };
+        Assert.Null(GoalResearchSavedCollectionPresenter.PresentExactRunResult(ReviewedApproval, Run, newer, false));
+    }
+
+    [Fact]
+    public void Historical_sources_do_not_borrow_the_next_runs_draft()
+    {
+        var lastRun = SavedResult(draftRun: OtherRun);
+        var overview = lastRun.Overview with { Running = true, ActiveRunId = OtherRun, LastSettledRunId = null, LastOutcome = null };
+        var result = GoalResearchSavedCollectionPresenter.PresentExactRunResult(ReviewedApproval, Run,
+            lastRun with { Overview = overview }, false);
+        Assert.NotNull(result);
+        Assert.Contains("exact earlier run", result.Value.Summary);
+        Assert.Same(lastRun.LastCollection, result.Value.Collection);
+        Assert.Null(result.Value.Draft);
+    }
+
+    [Theory]
     [InlineData("archived-collection")]
     [InlineData("unapproved-source")]
     [InlineData("failed")]
@@ -411,6 +478,11 @@ public sealed class GoalResearchStopObservationPresenterTests
         Assert.Contains("deadline.Token.ThrowIfCancellationRequested();", check);
         Assert.Contains("PresentExactRunResult(approval, runId, exactDetails, italian)", check);
         Assert.Contains("resultPanel.Children.Clear();", check);
+        int historical = check.IndexOf("exactResult is { Historical: true }", StringComparison.Ordinal);
+        Assert.True(historical >= 0);
+        int freeze = check.IndexOf("endedObserved = true;", historical, StringComparison.Ordinal);
+        Assert.True(freeze > historical);
+
         Assert.Contains("revision, runId, latest, italian, afterStop: stopAttempted", check);
         Assert.Contains("if (!OwnsReview()) return;", check);
         Assert.Contains("stopControl.IsEnabled = !stopAttempted", check);

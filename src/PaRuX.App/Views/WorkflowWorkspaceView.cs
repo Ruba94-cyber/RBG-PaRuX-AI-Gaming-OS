@@ -734,9 +734,18 @@ namespace PaRuX.Views
                         stopAttempted = GoalResearchSavedCollectionPresenter.RetainStopEvidence(stopAttempted, revision, runId, latest);
                         endedObserved = GoalResearchSavedCollectionPresenter.RetainEndedEvidence(endedObserved, revision, runId, latest);
                         var exactResult = GoalResearchSavedCollectionPresenter.PresentExactRunResult(approval, runId, exactDetails, italian);
-                        ShowObservation(GoalResearchSavedCollectionPresenter.PresentRunObservation(
-                            revision, runId, latest, italian, afterStop: stopAttempted, exactResultShown: exactResult is not null,
-                            previouslyEnded: endedObserved));
+                        if (exactResult is { Historical: true })
+                        {
+                            // The exact earlier collection remains available, but a
+                            // stale active response must never re-enable its Stop.
+                            endedObserved = true;
+                            ShowObservation(T("The saved evidence below is from the earlier run you were reviewing.",
+                                "Le evidenze salvate sotto appartengono all’esecuzione precedente che stavi rivedendo."));
+                        }
+                        else
+                            ShowObservation(GoalResearchSavedCollectionPresenter.PresentRunObservation(
+                                revision, runId, latest, italian, afterStop: stopAttempted, exactResultShown: exactResult is not null,
+                                previouslyEnded: endedObserved));
                         if (exactResult is { } result)
                         {
                             resultPanel.Children.Clear();
