@@ -1,3 +1,8 @@
+## 2026-12-15 - Use dedicated GPU capacity for media fit
+
+- Media fit uses the same shared-memory topology rule as the rest of the GPU inventory. Firmware UMA reservations no longer count as separate dedicated capacity in addition to the host RAM budget. Genuine dedicated adapters and the separate NVIDIA-only CUDA bootstrap rule are unchanged.
+- Linux: 16/16 directly compiled inventory and fit checks, versus 13/16 on the parent. Synthetic mixed/shared and dedicated adapter cases do not prove physical DXGI, RTX or OCuLink/eGPU behavior. Native Windows and real ComfyUI rendering remain NOT RUN.
+
 ## 2026-12-15 - Verify an upstream body before admitting gateway SSE
 
 - The shared Anthropic Messages and OpenAI Responses stream no longer emits a successful start when a provider replies with success headers but cannot open a readable body. Opening uses the existing provider deadline, failed or late opens release the response, and an admitted stream continues with caller cancellation rather than the opening deadline. Existing routing, HTTP refusals and Ollama/raw OpenAI streaming paths are unchanged.

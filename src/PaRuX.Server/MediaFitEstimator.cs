@@ -18,8 +18,10 @@ internal sealed record MediaHardware(long? VramBytes, long? RamBytes)
         long? vram = null;
         if (gpu is { Adapters.Count: > 0 })
         {
-            long best = gpu.Adapters.Where(a => !a.IsSoftware).Select(a => a.DedicatedVideoMemoryBytes).DefaultIfEmpty(0).Max();
-            vram = best;
+            // A firmware UMA reservation can appear in the DXGI dedicated column even
+            // when the GPU uses system RAM. The estimator budgets host memory separately.
+            vram = gpu.Adapters.Where(a => !a.IsSoftware && !GpuMemoryTopology.IsSharedMemoryPrimary(a))
+                .Select(a => a.DedicatedVideoMemoryBytes).DefaultIfEmpty(0).Max();
         }
         return new MediaHardware(vram, systemRamBytes is > 0 ? systemRamBytes : null)
         {
