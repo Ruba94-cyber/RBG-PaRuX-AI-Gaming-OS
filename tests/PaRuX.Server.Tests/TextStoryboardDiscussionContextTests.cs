@@ -19,6 +19,9 @@ public sealed class TextStoryboardDiscussionContextTests
 
     [Theory]
     [InlineData("Discuss storyboard scene 02: question")]
+    [InlineData("Discuss storyboard scene -2: question")]
+    [InlineData("Discuss storyboard scene ٢: question")]
+    [InlineData("Discuti la scena dello storyboard: quale movimento?")]
     [InlineData("Discuss storyboard scene 13: question")]
     [InlineData("Discuss storyboard scene 2")]
     [InlineData("Discuss storyboard scene 2: ")]
@@ -37,6 +40,12 @@ public sealed class TextStoryboardDiscussionContextTests
     [InlineData("How can I discuss storyboard scene 2?")]
     [InlineData("Discuti la scena di questo libro")]
     [InlineData("Discuss storyboard scenes with me")]
+    [InlineData("Discuss storyboard scene pacing with me")]
+    [InlineData("Discuss storyboard scene composition: where should I use a wide shot?")]
+    [InlineData("Discuss storyboard scene transitions and suggest a framework")]
+    [InlineData("Discuti la scena finale dello storyboard e poi dimmi cosa ne pensi")]
+    [InlineData("Discuti la scena finale dello storyboard: che cosa ti lascia?")]
+    [InlineData("Discuti la scena del faro dello storyboard: possiamo parlare del ritmo?")]
     public void Ordinary_chat_remains_unreserved(string command) => Assert.Null(TextStoryboardDiscussionContext.Parse(command));
 
     [Fact]

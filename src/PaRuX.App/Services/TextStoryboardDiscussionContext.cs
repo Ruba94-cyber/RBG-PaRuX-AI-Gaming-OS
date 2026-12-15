@@ -49,8 +49,18 @@ internal sealed record TextStoryboardDiscussionContext(string ConversationId, st
         if (it && (colon < 0 ? line : line[..colon]).IndexOf("dello storyboard", StringComparison.OrdinalIgnoreCase) < 0)
             return null;
         var invalid = new Request(0, string.Empty);
+        int prefixLength = en ? english.Length : italian.Length;
+        ReadOnlySpan<char> target = (colon < 0 ? line[prefixLength..] : line[prefixLength..colon]).Trim();
+        // Phrases about a storyboard scene also belong to ordinary Chat. Reserve the
+        // dedicated route only for an empty or ordinal-shaped target. Recognized unsafe
+        // or malformed numeric commands still fail locally instead of falling through.
+        ReadOnlySpan<char> ordinalShape = target;
+        if (it && target.Equals("dello storyboard", StringComparison.OrdinalIgnoreCase))
+            ordinalShape = default;
+        if (!ordinalShape.IsEmpty && !char.IsDigit(ordinalShape[0])
+            && !(ordinalShape.Length > 1 && (ordinalShape[0] is '+' or '-') && char.IsDigit(ordinalShape[1])))
+            return null;
         if (line.Length > 700 || colon < 0) return invalid;
-        ReadOnlySpan<char> target = line[(en ? english.Length : italian.Length)..colon].Trim();
         if (it)
         {
             const string suffix = " dello storyboard";
