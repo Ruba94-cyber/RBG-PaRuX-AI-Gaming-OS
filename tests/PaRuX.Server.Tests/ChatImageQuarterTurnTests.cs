@@ -171,6 +171,37 @@ public sealed class ChatImageQuarterTurnTests
             saturationPercent: amount));
     }
 
+    [Theory]
+    [InlineData(50, 80, 50, 40)]
+    [InlineData(100, 100, 40, 20)]
+    [InlineData(150, 120, 30, 0)]
+    public void Contrast_is_centered_on_alpha_scaled_midgray_and_keeps_source_unchanged(int amount, int b, int g, int r)
+    {
+        byte[] source = [100, 40, 20, 120, 0, 0, 0, 0, 0, 128, 255, 255];
+        var copy = ChatImageQuarterTurn.CopyBgra(source, 3, 1, 0, contrastPercent: amount);
+        Assert.Equal(new byte[] { (byte)b, (byte)g, (byte)r, 120 }, copy.Pixels[..4]);
+        Assert.Equal(new byte[4], copy.Pixels[4..8]);
+        Assert.Equal((byte)255, copy.Pixels[11]);
+        Assert.Equal(new byte[] { 100, 40, 20, 120, 0, 0, 0, 0, 0, 128, 255, 255 }, source);
+    }
+
+    [Fact]
+    public void Contrast_applies_after_grayscale_and_before_brightness()
+    {
+        byte[] source = [100, 40, 20, 120];
+        var choice = new ChatImageQuarterTurn.Choice(0, false, false, true, 150, Saturation: 200, Contrast: 150);
+        Assert.Equal(new byte[] { 45, 45, 45, 120 }, ChatImageQuarterTurn.CopyBgra(source, 1, 1, choice).Pixels);
+    }
+
+    [Theory]
+    [InlineData(49)]
+    [InlineData(151)]
+    public void Contrast_outside_the_review_range_is_refused(int amount)
+    {
+        Assert.Throws<ArgumentException>(() => ChatImageQuarterTurn.CopyBgra(new byte[4], 1, 1, 0,
+            contrastPercent: amount));
+    }
+
     private static byte[] Pixels(string order) => order.SelectMany(s =>
         new byte[] { (byte)s, (byte)(s + 11), (byte)(s + 22), (byte)(s + 33) }).ToArray();
 }

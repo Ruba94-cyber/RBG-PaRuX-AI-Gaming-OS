@@ -1,3 +1,8 @@
+## 2026-12-15 - Adjust image contrast in the reviewed Chat copy
+
+- This commit adds a 50–150% contrast adjustment to the contextual image preview in ordinary Chat. It operates around an alpha-aware midpoint after color adjustment and before brightness. Reset and save remain bound to the exact preview and separate copy; the original is unchanged.
+- Linux: 46/46 direct compiled pixel and ownership checks versus 38 legacy cases on the exact parent. Native WinUI, WIC decoding and copy persistence remain NOT RUN.
+
 ## 2026-12-15 - Require exact decode samples before saving llama-bench throughput
 
 - This commit saves new throughput only from one canonical row for the requested model path and 128-token decode-only workload. Three reported timings and rates must agree with the reported average. Contradictory schema, path, repetitions or workload refuse without exposing the selected path. Older rows are not recertified; reported GPU labels are not adapter evidence.

@@ -17,7 +17,7 @@ public sealed class ChatImageTransformScopeContractTests
         Assert.Contains("review.Accepted is not { } accepted || !StillReviewed()", source);
         Assert.Contains("ChatImageQuarterTurn.CopyBgra(original, width, height, accepted, ct)", source);
         Assert.Contains("geometryChanged && (accepted.Mirror || accepted.VerticalMirror), accepted.Grayscale, accepted.Brightness,", source);
-        Assert.Contains("accepted.Saturation, ct) && StillReviewed()", source);
+        Assert.Contains("accepted.Saturation, accepted.Contrast, ct) && StillReviewed()", source);
         Assert.Contains("session.ConversationChanged += Revoke;", source);
         Assert.Contains("view.Unloaded += OnUnloaded;", source);
         Assert.Contains("_gaming.StateChanged += OnGamingChanged;", source);
@@ -57,6 +57,7 @@ public sealed class ChatImageTransformScopeContractTests
         Assert.Contains("grayscale.IsChecked = false;", reset);
         Assert.Contains("brightness.Value = ChatImageQuarterTurn.NeutralBrightness;", reset);
         Assert.Contains("saturation.Value = ChatImageQuarterTurn.NeutralSaturation;", reset);
+        Assert.Contains("contrast.Value = ChatImageQuarterTurn.NeutralContrast;", reset);
         Assert.Contains("if (StillAllowed()) Refresh();", reset);
         Assert.DoesNotContain("Save", reset);
         Assert.DoesNotContain("BitmapEncoder", reset);
@@ -75,6 +76,21 @@ public sealed class ChatImageTransformScopeContractTests
         Assert.Contains("bool adjustedSaturation = !grayscale && saturationPercent != ChatImageQuarterTurn.NeutralSaturation;", session);
         Assert.Contains("!grayscale && !adjustedBrightness && !adjustedSaturation", session);
         Assert.Contains("adjustedSaturation ? \"saturation-\"", session);
+    }
+
+    [Fact]
+    public void Contextual_contrast_uses_existing_preview_reset_and_ordinary_separate_copy_save()
+    {
+        string view = ReadSource("src", "PaRuX.App", "Views", "ChatView.ImageRotation.cs");
+        string session = ReadSource("src", "PaRuX.App", "Services", "ChatSession.ImageCrop.cs");
+        Assert.Contains("Chat_ImageRotation_Contrast", view);
+        Assert.Contains("(int)Math.Round(contrast.Value)", view);
+        Assert.Contains("contrast.ValueChanged += (_, _) => RefreshFromControl();", view);
+        Assert.Contains("contrast.Value = ChatImageQuarterTurn.NeutralContrast;", view);
+        Assert.Contains("accepted.Saturation, accepted.Contrast, ct) && StillReviewed()", view);
+        Assert.Contains("!ChatImageQuarterTurn.IsSupportedContrast(contrastPercent)", session);
+        Assert.Contains("!adjustedSaturation && !adjustedContrast", session);
+        Assert.Contains("adjustedContrast ? \"contrast-\"", session);
     }
 
     private static string ReadSource(params string[] relative)

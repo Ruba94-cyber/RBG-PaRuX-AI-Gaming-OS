@@ -61,13 +61,15 @@ public sealed partial class ChatSession
 
     internal Task<bool> SaveTransformedImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
         byte[] png, int width, int height, bool rotated, bool mirrored, bool grayscale, int brightnessPercent,
-        int saturationPercent, CancellationToken ct)
+        int saturationPercent, int contrastPercent, CancellationToken ct)
     {
         bool adjustedBrightness = brightnessPercent != ChatImageQuarterTurn.NeutralBrightness;
         bool adjustedSaturation = !grayscale && saturationPercent != ChatImageQuarterTurn.NeutralSaturation;
+        bool adjustedContrast = contrastPercent != ChatImageQuarterTurn.NeutralContrast;
         if (!ChatImageQuarterTurn.IsSupportedBrightness(brightnessPercent)
             || !ChatImageQuarterTurn.IsSupportedSaturation(saturationPercent)
-            || (!rotated && !mirrored && !grayscale && !adjustedBrightness && !adjustedSaturation)) return Task.FromResult(false);
+            || !ChatImageQuarterTurn.IsSupportedContrast(contrastPercent)
+            || (!rotated && !mirrored && !grayscale && !adjustedBrightness && !adjustedSaturation && !adjustedContrast)) return Task.FromResult(false);
         string kind = (rotated, mirrored) switch
         {
             (true, true) => T("Rotated and mirrored copy", "Copia ruotata e specchiata"),
@@ -79,7 +81,8 @@ public sealed partial class ChatSession
         if (grayscale && (rotated || mirrored)) kind += T(" in grayscale", " in scala di grigi");
         if (adjustedBrightness) kind += T($" with brightness at {brightnessPercent}%", $" con luminosità al {brightnessPercent}%");
         if (adjustedSaturation) kind += T($" with saturation at {saturationPercent}%", $" con saturazione al {saturationPercent}%");
-        string prefix = adjustedSaturation ? "saturation-" : adjustedBrightness ? "brightness-" :
+        if (adjustedContrast) kind += T($" with contrast at {contrastPercent}%", $" con contrasto al {contrastPercent}%");
+        string prefix = adjustedContrast ? "contrast-" : adjustedSaturation ? "saturation-" : adjustedBrightness ? "brightness-" :
             grayscale ? "grayscale-" : mirrored ? "mirror-" : "rotate-";
         return SaveChatImageCopyAsync(owner, source, selectedPath, png, prefix,
             T($"{kind}: {width} × {height} px. The original is unchanged.",

@@ -105,6 +105,15 @@ public sealed partial class ChatView
             AutomationProperties.SetHelpText(saturation,
                 T("100% is unchanged; 0% removes color. The grayscale checkbox overrides this adjustment.",
                     "Il 100% lascia i colori invariati; lo 0% li rimuove. La casella scala di grigi prevale su questa regolazione."));
+            var contrast = new Slider
+            {
+                Header = T("Contrast", "Contrasto"),
+                Minimum = ChatImageQuarterTurn.MinimumContrast, Maximum = ChatImageQuarterTurn.MaximumContrast,
+                Value = ChatImageQuarterTurn.NeutralContrast, StepFrequency = 5, SmallChange = 5
+            };
+            AutomationProperties.SetAutomationId(contrast, "Chat_ImageRotation_Contrast");
+            AutomationProperties.SetHelpText(contrast, T("100% is unchanged. Lower contrast softens light and dark differences.",
+                "Il 100% lascia l’immagine invariata. Un contrasto più basso attenua le differenze tra chiari e scuri."));
             var reset = new Button { Content = T("Reset edits", "Azzera modifiche"), IsEnabled = false };
             AutomationProperties.SetAutomationId(reset, "Chat_ImageRotation_Reset");
             AutomationProperties.SetHelpText(reset, T("Restore the original preview without saving.",
@@ -118,6 +127,7 @@ public sealed partial class ChatView
             content.Children.Add(grayscale);
             content.Children.Add(brightness);
             content.Children.Add(saturation);
+            content.Children.Add(contrast);
             content.Children.Add(reset);
             content.Children.Add(details);
             var dialog = new ContentDialog
@@ -133,7 +143,7 @@ public sealed partial class ChatView
             var review = new ChatImageQuarterTurn.Review();
             ChatImageQuarterTurn.Choice ReadChoice() => new(turns, mirror.IsChecked == true,
                 verticalMirror.IsChecked == true, grayscale.IsChecked == true, (int)Math.Round(brightness.Value),
-                (int)Math.Round(saturation.Value));
+                (int)Math.Round(saturation.Value), (int)Math.Round(contrast.Value));
             bool StillReviewed() => StillAllowed() && review.CanSave(ReadChoice());
             AutomationProperties.SetAutomationId(dialog, "Chat_ImageRotation_Dialog");
             left.Click += (_, _) => Step(3);
@@ -146,6 +156,7 @@ public sealed partial class ChatView
             grayscale.Unchecked += (_, _) => RefreshFromControl();
             brightness.ValueChanged += (_, _) => RefreshFromControl();
             saturation.ValueChanged += (_, _) => RefreshFromControl();
+            contrast.ValueChanged += (_, _) => RefreshFromControl();
             reset.Click += (_, _) => ResetPendingEdits();
             dialog.PrimaryButtonClick += (_, args) =>
             {
@@ -177,7 +188,7 @@ public sealed partial class ChatView
             if (!await session.SaveTransformedImageCopyAsync(owner, source, selectedPath, output.ToArray(),
                 result.Width, result.Height, geometryChanged && accepted.Turns != 0,
                 geometryChanged && (accepted.Mirror || accepted.VerticalMirror), accepted.Grayscale, accepted.Brightness,
-                accepted.Saturation, ct) && StillReviewed())
+                accepted.Saturation, accepted.Contrast, ct) && StillReviewed())
                 ShowTransientStatus(T("The image copy was not added to this chat.", "La copia dell’immagine non è stata aggiunta alla chat."));
 
             void Step(int delta)
@@ -204,6 +215,7 @@ public sealed partial class ChatView
                     grayscale.IsChecked = false;
                     brightness.Value = ChatImageQuarterTurn.NeutralBrightness;
                     saturation.Value = ChatImageQuarterTurn.NeutralSaturation;
+                    contrast.Value = ChatImageQuarterTurn.NeutralContrast;
                 }
                 finally { resetting = false; }
                 if (StillAllowed()) Refresh();
@@ -235,6 +247,8 @@ public sealed partial class ChatView
                 if (next.Grayscale) details.Text += T(" Grayscale.", " Scala di grigi.");
                 else if (next.Saturation != ChatImageQuarterTurn.NeutralSaturation)
                     details.Text += T($" Saturation: {next.Saturation}%.", $" Saturazione: {next.Saturation}%.");
+                if (next.Contrast != ChatImageQuarterTurn.NeutralContrast)
+                    details.Text += T($" Contrast: {next.Contrast}%.", $" Contrasto: {next.Contrast}%.");
                 if (next.Brightness != ChatImageQuarterTurn.NeutralBrightness)
                     details.Text += T($" Brightness: {next.Brightness}%.", $" Luminosità: {next.Brightness}%.");
                 if (next.IsIdentity && next.Turns != 0)
@@ -245,7 +259,8 @@ public sealed partial class ChatView
                 dialog.IsPrimaryButtonEnabled = !next.IsIdentity;
                 reset.IsEnabled = next.Turns != 0 || next.Mirror || next.VerticalMirror || next.Grayscale
                     || next.Brightness != ChatImageQuarterTurn.NeutralBrightness
-                    || next.Saturation != ChatImageQuarterTurn.NeutralSaturation;
+                    || next.Saturation != ChatImageQuarterTurn.NeutralSaturation
+                    || next.Contrast != ChatImageQuarterTurn.NeutralContrast;
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

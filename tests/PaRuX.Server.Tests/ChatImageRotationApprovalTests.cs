@@ -74,4 +74,24 @@ public sealed class ChatImageRotationApprovalTests
         Assert.True(review.CanSave(changed));
         Assert.False(review.CanSave(changed with { Saturation = 150 }));
     }
+
+    [Fact]
+    public void Contrast_only_requires_exact_rendered_review_and_does_not_save_other_values()
+    {
+        var review = new ChatImageQuarterTurn.Review();
+        var original = new ChatImageQuarterTurn.Choice(0, false, false, false, 100);
+        var selected = original with { Contrast = 125 };
+        Assert.True(original.IsIdentity);
+        Assert.False(selected.IsIdentity);
+        Assert.True(review.BeginPreview());
+        review.MarkRendered(original);
+        Assert.False(review.TryConfirm(original));
+        Assert.False(review.TryConfirm(selected));
+        Assert.True(review.BeginPreview());
+        review.MarkRendered(selected);
+        Assert.True(review.TryConfirm(selected));
+        Assert.True(review.CanSave(selected));
+        Assert.False(review.CanSave(selected with { Contrast = 130 }));
+        Assert.False(review.CanSave(original));
+    }
 }
