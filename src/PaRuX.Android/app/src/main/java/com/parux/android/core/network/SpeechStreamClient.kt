@@ -33,9 +33,10 @@ class SpeechStreamClient(private val okHttp: OkHttpClient, private val endpoint:
     }
 
     private val json = Json { ignoreUnknownKeys = true }
-    @Volatile private var activeCall: Call? = null
+    private val lifetime = SpeechCallLifetime<Call>()
 
-    fun stream(request: SynthesizeRequest): Flow<SpeechStreamFrame> = callbackFlow {
+    internal fun stream(request: SynthesizeRequest,
+        enqueueForCurrentVisit: (() -> Boolean) -> Boolean): Flow<SpeechStreamFrame> = callbackFlow {
         val body = PaRuXHttpClient.json.encodeToString(SynthesizeRequest.serializer(), request)
             .toRequestBody("application/json".toMediaType())
         val httpRequest = Request.Builder()
@@ -43,9 +44,7 @@ class SpeechStreamClient(private val okHttp: OkHttpClient, private val endpoint:
             .post(body)
             .build()
         val call = okHttp.newCall(httpRequest)
-        activeCall = call
-
-        call.enqueue(object : Callback {
+        val callback = object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 if (call.isCanceled()) { close(); return }
                 close(IOException(e.message ?: "Continuous speech network error", e))
@@ -133,16 +132,14 @@ class SpeechStreamClient(private val okHttp: OkHttpClient, private val endpoint:
                     }
                 }
             }
-        })
-
-        awaitClose {
-            call.cancel()
-            if (activeCall === call) activeCall = null
         }
+        if (!enqueueForCurrentVisit { lifetime.enqueue(call) { it.enqueue(callback) } }) {
+            call.cancel()
+            close()
+            return@callbackFlow
+        }
+        awaitClose { lifetime.cancel(Call::cancel) }
     }.flowOn(Dispatchers.IO)
 
-    fun cancel() {
-        activeCall?.cancel()
-        activeCall = null
-    }
+    fun cancel() = lifetime.cancel(Call::cancel)
 }

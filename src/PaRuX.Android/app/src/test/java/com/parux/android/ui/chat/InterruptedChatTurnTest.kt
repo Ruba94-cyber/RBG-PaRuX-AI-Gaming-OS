@@ -124,11 +124,13 @@ class InterruptedChatTurnTest {
         for (failure in listOf(preflight, rejected, collectorFailure)) assertTrue(failure.contains("keepUnconfirmedTurn("))
         assertTrue(turn.contains("if (!stillOwnsVisibleTurn()) return"))
         assertTrue(turn.contains("showError = false"))
-        assertTrue(turn.contains("if (!settled) keepUnconfirmedTurn("))
-        val voice = source.substringAfter("    fun startVoiceMode()").substringBefore("    fun interruptVoicePlayback()")
+        assertTrue(turn.contains("if (!settled && !retireUnsentRegeneration()) keepUnconfirmedTurn("))
+        val voice = source.substringAfter("    internal fun startVoiceMode(permissionIntent: ChatVoicePermissionIntent)").substringBefore("    fun interruptVoicePlayback()")
         assertTrue(voice.contains("expectedClient = client"))
         assertTrue(voice.substringAfter("val answer = runChatTurn(").substringBefore("SpeechStreamClient(")
-            .contains("container.client.value !== client"))
+            .contains("if (!isCurrent()) break"))
+        assertTrue(voice.contains("expectedVoiceVisit = visit"))
+        assertTrue(voice.contains("container.enqueueForCurrentClient(client)"))
     }
 
     @Test fun unconfirmed_first_prompt_cannot_become_a_saved_title() {

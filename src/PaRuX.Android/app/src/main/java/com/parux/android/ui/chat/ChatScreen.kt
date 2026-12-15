@@ -151,8 +151,19 @@ fun ChatScreen(viewModel: ChatViewModel) {
             }
         }
     }
+    val voicePermissionRequest = remember(viewModel) { ChatVoicePermissionRequest() }
+    DisposableEffect(voicePermissionRequest) {
+        onDispose {
+            voicePermissionRequest.retire()
+            viewModel.retireVoiceScreen(voicePermissionRequest)
+        }
+    }
     val microphonePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) viewModel.startVoiceMode() else viewModel.microphonePermissionDenied()
+        val intent = voicePermissionRequest.consume(viewModel::ownsVoicePermission)
+        if (intent != null) {
+            if (granted) viewModel.startVoiceMode(intent)
+            else viewModel.microphonePermissionDenied()
+        }
     }
 
     fun toggleVoice() {
@@ -161,9 +172,18 @@ fun ChatScreen(viewModel: ChatViewModel) {
             else viewModel.stopVoiceMode()
             return
         }
+        val intent = viewModel.captureVoicePermission(voicePermissionRequest, state, localCore) ?: return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            viewModel.startVoiceMode()
-        } else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+            viewModel.startVoiceMode(intent)
+        } else if (voicePermissionRequest.start(intent)) {
+            try {
+                microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+            } catch (_: IllegalStateException) {
+                voicePermissionRequest.discard(intent)
+            } catch (_: android.content.ActivityNotFoundException) {
+                voicePermissionRequest.discard(intent)
+            }
+        }
     }
 
     Scaffold(

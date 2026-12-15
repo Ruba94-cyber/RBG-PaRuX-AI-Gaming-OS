@@ -60,51 +60,54 @@ class LocalVoiceEngine(private val context: Context) {
         private const val MinimumVoiceRms = 500.0
     }
 
-    @Volatile private var activeRecorder: AudioRecord? = null
+    private var activeRecorder: AudioRecord? = null
+    private var activeRecorderTicket: Any? = null
     @Volatile private var activePlayer: MediaPlayer? = null
     @Volatile private var activeTrack: AudioTrack? = null
-    @Volatile private var stopRequested = false
+    private val audioVisit = LiveAudioVisitGate()
 
-    fun stopAll() {
-        stopRequested = true
-        stopRecorder()
-        stopPlayback()
+    /** Ends this engine's entire visit; it cannot start another native handle. */
+    fun stopAll() = audioVisit.retire(::interruptHandles)
+
+    /** Interrupts the current playback operation, not a future utterance in the same visit. */
+    fun stopPlayback() = audioVisit.interrupt(::interruptHandles)
+
+    // Start and stop are serialized. Stop unblocks reads/writes; the coroutine
+    // that owns each allocated handle alone releases it in its finally block.
+    private fun interruptHandles() {
+        activeRecorder?.let(::stopRecorder)
+        activePlayer?.let { runCatching { if (it.isPlaying) it.stop() } }
+        activeTrack?.let(::interruptTrack)
     }
 
-    fun stopPlayback() {
-        // Also flips the loop guard used by streaming playback. ChatViewModel cancels the matching
-        // HTTP stream at the same time; this local flag guarantees an already-buffered PCM frame is
-        // never written after the user explicitly interrupts playback.
-        stopRequested = true
-
-        val player = activePlayer
-        activePlayer = null
-        if (player != null) {
-            runCatching { if (player.isPlaying) player.stop() }
-            runCatching { player.release() }
-        }
-
-        val track = activeTrack
-        activeTrack = null
-        if (track != null) {
-            runCatching { if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop() }
-            runCatching { track.flush() }
-            runCatching { track.release() }
-        }
-    }
-
-    private fun stopRecorder() {
-        val recorder = activeRecorder ?: return
-        activeRecorder = null
+    private fun stopRecorder(recorder: AudioRecord) {
         runCatching { if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop() }
+    }
+
+    private fun startRecorder(recorder: AudioRecord, ticket: Any, active: () -> Boolean): Boolean =
+        audioVisit.start(ticket, active) {
+            if (activeRecorder != null) return@start false
+            activeRecorder = recorder
+            activeRecorderTicket = ticket
+            recorder.startRecording()
+            true
+        }
+
+    private fun releaseRecorder(recorder: AudioRecord) = audioVisit.settle {
+        if (activeRecorder === recorder) {
+            activeRecorder = null
+            activeRecorderTicket = null
+        }
+        stopRecorder(recorder)
         runCatching { recorder.release() }
     }
 
     @SuppressLint("MissingPermission")
     suspend fun captureUtterance(): ByteArray? = withContext(Dispatchers.IO) {
-        stopRequested = false
+        val operation = currentCoroutineContext()
+        val active = { operation.isActive }
+        val ticket = audioVisit.begin(active) ?: return@withContext null
         val recorder = createRecorder(MediaRecorder.AudioSource.VOICE_RECOGNITION)
-        activeRecorder = recorder
         val startedAt = SystemClock.elapsedRealtime()
         var speechStartedAt = 0L
         var noiseFloor = 180.0
@@ -116,12 +119,13 @@ class LocalVoiceEngine(private val context: Context) {
         val frame = ShortArray(FrameSamples)
 
         try {
-            recorder.startRecording()
-            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING)
+            if (!startRecorder(recorder, ticket, active)) return@withContext null
+            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING && audioVisit.allows(ticket, active))
                 throw IllegalStateException("Android did not start microphone recording for PaRuX Live Voice.")
 
-            while (!stopRequested) {
+            while (audioVisit.allows(ticket, active)) {
                 val read = recorder.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
+                if (!audioVisit.allows(ticket, active)) return@withContext null
                 val now = SystemClock.elapsedRealtime()
                 if (read < 0)
                     throw IllegalStateException("Android microphone capture failed (${audioReadError(read)}).")
@@ -167,12 +171,10 @@ class LocalVoiceEngine(private val context: Context) {
                 if (spokenFor >= MaximumUtteranceMilliseconds) break
             }
         } finally {
-            if (activeRecorder === recorder) activeRecorder = null
-            runCatching { if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop() }
-            runCatching { recorder.release() }
+            releaseRecorder(recorder)
         }
 
-        if (stopRequested || !speechStarted || pcm.size() < SampleRate / 5 * 2) null
+        if (!audioVisit.allows(ticket, active) || !speechStarted || pcm.size() < SampleRate / 5 * 2) null
         else PcmWavEncoder.encode(pcm.toByteArray(), SampleRate, 1, 16)
     }
 
@@ -184,7 +186,8 @@ class LocalVoiceEngine(private val context: Context) {
      */
     @SuppressLint("MissingPermission")
     suspend fun playStreamingPcmWithBargeIn(frames: Flow<SpeechStreamFrame>): PlaybackResult = coroutineScope {
-        stopRequested = false
+        val active = { isActive }
+        val ticket = audioVisit.begin(active) ?: return@coroutineScope PlaybackResult.Stopped
         val channel = frames.produceIn(this)
         var track: AudioTrack? = null
         var detector: Deferred<Boolean>? = null
@@ -192,7 +195,7 @@ class LocalVoiceEngine(private val context: Context) {
         var sawDone = false
 
         try {
-            while (currentCoroutineContext().isActive && !stopRequested && !sawDone) {
+            while (audioVisit.allows(ticket, active) && !sawDone) {
                 var nextFrame: SpeechStreamFrame? = null
                 var detectorCompleted = false
                 val currentDetector = detector
@@ -211,15 +214,12 @@ class LocalVoiceEngine(private val context: Context) {
                         }
                     }
                 }
+                if (!audioVisit.allows(ticket, active)) return@coroutineScope PlaybackResult.Stopped
                 if (detectorCompleted) detector = null
-                if (interrupted) {
-                    stopTrack(track)
-                    return@coroutineScope PlaybackResult.BargeIn
-                }
+                if (interrupted) return@coroutineScope PlaybackResult.BargeIn
 
                 val frame = nextFrame
-                    ?: if (stopRequested) return@coroutineScope PlaybackResult.Stopped
-                    else throw IllegalStateException("PaRuX continuous speech ended before a done frame.")
+                    ?: throw IllegalStateException("PaRuX continuous speech ended before a done frame.")
 
                 when (frame.type) {
                     "start" -> {
@@ -228,9 +228,12 @@ class LocalVoiceEngine(private val context: Context) {
                             throw IllegalStateException("PaRuX continuous speech returned an unsupported PCM format.")
                         val newTrack = createPlaybackTrack(frame.sampleRate)
                         track = newTrack
-                        activeTrack = newTrack
-                        newTrack.play()
-                        detector = async(Dispatchers.IO) { detectBargeIn { isTrackRunning(newTrack) } }
+                        if (!audioVisit.start(ticket, active) {
+                                activeTrack = newTrack
+                                newTrack.play()
+                                true
+                            }) return@coroutineScope PlaybackResult.Stopped
+                        detector = async(Dispatchers.IO) { detectBargeIn(ticket, { isActive }) { isTrackRunning(newTrack) } }
                     }
                     "audio" -> {
                         val currentTrack = track ?: throw IllegalStateException("PaRuX continuous speech emitted audio before start.")
@@ -238,7 +241,7 @@ class LocalVoiceEngine(private val context: Context) {
                         catch (e: IllegalArgumentException) { throw IllegalStateException("PaRuX continuous speech returned invalid PCM Base64.", e) }
                         if (pcm.size != frame.samples * 2)
                             throw IllegalStateException("PaRuX continuous speech PCM size does not match its sample count.")
-                        if (!writePcmFully(currentTrack, pcm))
+                        if (!writePcmFully(currentTrack, pcm, ticket))
                             return@coroutineScope PlaybackResult.Stopped
                         samplesWritten += frame.samples.toLong()
                     }
@@ -248,15 +251,14 @@ class LocalVoiceEngine(private val context: Context) {
                 }
             }
 
-            if (stopRequested) return@coroutineScope PlaybackResult.Stopped
+            if (!audioVisit.allows(ticket, active)) return@coroutineScope PlaybackResult.Stopped
             val finalTrack = track ?: return@coroutineScope PlaybackResult.Completed
 
             // AudioTrack.write() means copied into the device buffer, not necessarily heard. Drain
             // the small remaining tail while still honoring near-end speech; this avoids chopping
             // the final word when Core sends done immediately after its last PCM frame.
             val drainDeadline = SystemClock.elapsedRealtime() + 4_000L
-            while (currentCoroutineContext().isActive
-                && !stopRequested
+            while (audioVisit.allows(ticket, active)
                 && finalTrack.playState == AudioTrack.PLAYSTATE_PLAYING
                 && finalTrack.playbackHeadPosition.toLong() < samplesWritten
                 && SystemClock.elapsedRealtime() < drainDeadline) {
@@ -264,19 +266,19 @@ class LocalVoiceEngine(private val context: Context) {
                 if (d != null && d.isCompleted) {
                     val interrupted = runCatching { d.await() }.getOrDefault(false)
                     detector = null
-                    if (interrupted) {
-                        stopTrack(finalTrack)
-                        return@coroutineScope PlaybackResult.BargeIn
-                    }
+                    if (interrupted) return@coroutineScope PlaybackResult.BargeIn
                 }
                 delay(12)
             }
-            if (stopRequested) PlaybackResult.Stopped else PlaybackResult.Completed
+            if (!audioVisit.allows(ticket, active)) PlaybackResult.Stopped else PlaybackResult.Completed
         } finally {
             channel.cancel()
             detector?.cancel()
-            if (activeTrack === track) activeTrack = null
-            stopTrack(track)
+            audioVisit.settle {
+                if (activeRecorderTicket === ticket) activeRecorder?.let(::stopRecorder)
+                if (activeTrack === track) activeTrack = null
+                stopTrack(track)
+            }
         }
     }
 
@@ -284,20 +286,24 @@ class LocalVoiceEngine(private val context: Context) {
     @SuppressLint("MissingPermission")
     suspend fun playBase64WavWithBargeIn(base64: String): PlaybackResult = coroutineScope {
         if (base64.isBlank()) return@coroutineScope PlaybackResult.Completed
-        stopRequested = false
+        val active = { isActive }
+        val ticket = audioVisit.begin(active) ?: return@coroutineScope PlaybackResult.Stopped
         val file = File.createTempFile("parux-voice-", ".wav", context.cacheDir)
         file.writeBytes(Base64.decode(base64, Base64.DEFAULT))
 
         val player = MediaPlayer()
-        activePlayer = player
         try {
             player.setDataSource(file.absolutePath)
             player.prepare()
-            player.start()
+            if (!audioVisit.start(ticket, active) {
+                    activePlayer = player
+                    player.start()
+                    true
+                }) return@coroutineScope PlaybackResult.Stopped
 
-            val detector = async(Dispatchers.IO) { detectBargeIn { isPlayerRunning(player) } }
+            val detector = async(Dispatchers.IO) { detectBargeIn(ticket, { isActive }) { isPlayerRunning(player) } }
             var result = PlaybackResult.Completed
-            while (isActive && !stopRequested && isPlayerRunning(player)) {
+            while (audioVisit.allows(ticket, active) && isPlayerRunning(player)) {
                 if (detector.isCompleted) {
                     val interrupted = runCatching { detector.await() }.getOrDefault(false)
                     if (interrupted) {
@@ -308,21 +314,24 @@ class LocalVoiceEngine(private val context: Context) {
                 }
                 delay(45)
             }
-            if (stopRequested) result = PlaybackResult.Stopped
+            if (!audioVisit.allows(ticket, active)) result = PlaybackResult.Stopped
             detector.cancel()
             result
         } finally {
-            if (activePlayer === player) activePlayer = null
-            runCatching { if (player.isPlaying) player.stop() }
-            runCatching { player.release() }
+            audioVisit.settle {
+                if (activeRecorderTicket === ticket) activeRecorder?.let(::stopRecorder)
+                if (activePlayer === player) activePlayer = null
+                runCatching { if (player.isPlaying) player.stop() }
+                runCatching { player.release() }
+            }
             runCatching { file.delete() }
         }
     }
 
     @SuppressLint("MissingPermission")
-    private fun detectBargeIn(isPlaybackRunning: () -> Boolean): Boolean {
+    private fun detectBargeIn(ticket: Any, active: () -> Boolean, isPlaybackRunning: () -> Boolean): Boolean {
+        if (!audioVisit.allows(ticket, active) || !isPlaybackRunning()) return false
         val recorder = try { createRecorder(MediaRecorder.AudioSource.VOICE_COMMUNICATION) } catch (_: Exception) { return false }
-        activeRecorder = recorder
         val echoCanceler = if (AcousticEchoCanceler.isAvailable())
             runCatching { AcousticEchoCanceler.create(recorder.audioSessionId) }.getOrNull()
         else null
@@ -333,11 +342,11 @@ class LocalVoiceEngine(private val context: Context) {
         var baselineFrames = 0
         var voicedFrames = 0
         try {
-            recorder.startRecording()
-            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) return false
-            while (!stopRequested && isPlaybackRunning()) {
+            if (!startRecorder(recorder, ticket) { active() && isPlaybackRunning() } ||
+                recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) return false
+            while (audioVisit.allows(ticket, active) && isPlaybackRunning()) {
                 val read = recorder.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
-                if (read < 0) return false
+                if (!audioVisit.allows(ticket, active) || read < 0) return false
                 if (read == 0) {
                     SystemClock.sleep(5)
                     continue
@@ -357,10 +366,8 @@ class LocalVoiceEngine(private val context: Context) {
             }
             return false
         } finally {
-            if (activeRecorder === recorder) activeRecorder = null
             runCatching { echoCanceler?.release() }
-            runCatching { if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop() }
-            runCatching { recorder.release() }
+            releaseRecorder(recorder)
         }
     }
 
@@ -395,18 +402,20 @@ class LocalVoiceEngine(private val context: Context) {
         return track
     }
 
-    private suspend fun writePcmFully(track: AudioTrack, pcm: ByteArray): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun writePcmFully(track: AudioTrack, pcm: ByteArray, ticket: Any): Boolean = withContext(Dispatchers.IO) {
+        val operation = currentCoroutineContext()
+        val active = { operation.isActive }
         var offset = 0
         while (offset < pcm.size) {
-            if (stopRequested) return@withContext false
+            if (!audioVisit.allows(ticket, active)) return@withContext false
             val written = try {
                 track.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
             } catch (e: IllegalStateException) {
-                if (stopRequested) return@withContext false
+                if (!audioVisit.allows(ticket, active)) return@withContext false
                 throw e
             }
             if (written < 0) {
-                if (stopRequested) return@withContext false
+                if (!audioVisit.allows(ticket, active)) return@withContext false
                 throw IllegalStateException("Android AudioTrack write failed with code $written.")
             }
             if (written == 0) {
@@ -440,10 +449,15 @@ class LocalVoiceEngine(private val context: Context) {
         return recorder
     }
 
+    private fun interruptTrack(track: AudioTrack) {
+        runCatching { if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.pause() }
+        runCatching { track.flush() }
+        runCatching { if (track.playState != AudioTrack.PLAYSTATE_STOPPED) track.stop() }
+    }
+
     private fun stopTrack(track: AudioTrack?) {
         if (track == null) return
-        runCatching { if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop() }
-        runCatching { track.flush() }
+        interruptTrack(track)
         runCatching { track.release() }
     }
 
@@ -456,10 +470,10 @@ class LocalVoiceEngine(private val context: Context) {
     }
 
     private fun isPlayerRunning(player: MediaPlayer): Boolean =
-        !stopRequested && runCatching { player.isPlaying }.getOrDefault(false)
+        runCatching { player.isPlaying }.getOrDefault(false)
 
     private fun isTrackRunning(track: AudioTrack): Boolean =
-        !stopRequested && runCatching { track.playState == AudioTrack.PLAYSTATE_PLAYING }.getOrDefault(false)
+        runCatching { track.playState == AudioTrack.PLAYSTATE_PLAYING }.getOrDefault(false)
 
     private fun rms(samples: ShortArray, length: Int = samples.size): Double {
         if (length <= 0) return 0.0

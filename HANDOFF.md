@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep Android Live Voice bound to the exact chat and paired PC
+
+- This commit ties ordinary Live Voice to its originating screen, chat and paired client. Retired microphone/track startup, late permission callbacks and deferred speech requests cannot adopt a new visit's identity. A permanent retirement is separate from restartable playback interruption. The boundary does not promise atomic cancellation of transport already dispatched; Incognito and stored history are unchanged.
+- Linux: 10/10 executable Kotlin inert permission, lifetime and callback cases versus 7/10 on the parent. Production audio/transport sources compile against the Android SDK in the focused check. Independent review rechecked the revised retirement and permission interleavings. Physical Android permissions, ON_STOP/background, microphone, real speech/Core and paired hardware remain NOT RUN.
+
 ## 2026-12-15 - Refuse ambiguous or unfit automatic tool-model selections
 
 - This commit stops the existing automatic tool-model selection from borrowing a mutable role lookup, selecting unknown or unfit hardware, or picking a filename shared by different paths. The selected registration has a request-private observation checked before the existing asynchronous load call. Existing historical synthetic tool checks stay historical; resident bytes and post-wait generation are not attested. Manual choices and all tool permissions and dispatch remain unchanged.

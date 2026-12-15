@@ -118,9 +118,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     /** Observable local-only connection for an honest, instantly updated
      * offline banner. No authentication data is rendered by the UI. */
     val localCoreConnection = container.client
-    private val voiceEngine = LocalVoiceEngine(container.appContext)
+    private var liveVoiceEngine: LocalVoiceEngine? = null
     private var chatJob: Job? = null
     private var voiceJob: Job? = null
+    private var liveVoiceScreen: ChatVoicePermissionRequest? = null
+    @Volatile private var liveVoiceVisit: ChatLiveVoiceVisit<PaRuXHttpClient.AuthenticatedClient>? = null
     private var historyListJob: Job? = null
     private var historyOpenJob: Job? = null
     private val historyPersistence = ChatHistoryPersistence()
@@ -150,6 +152,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     init {
         viewModelScope.launch {
             container.client.collect { client ->
+                if (liveVoiceVisit?.let { !isLiveVoiceCurrent(it) } == true)
+                    stopVoiceMode()
                 val retry = _state.value.mediaHistoryRetry as? ChatSavedMediaRetry
                 if (retry != null && retry.jobIfCurrent(_state.value, client) == null) {
                     _state.value = _state.value.copy(mediaHistoryRetry = null, mediaHistoryRetryPending = false)
@@ -767,54 +771,92 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         return true
     }
 
-    fun startVoiceMode() {
-        if (_state.value.incognito || _state.value.mediaSubmitting || _state.value.isMutatingHistory) return
-        val client = container.client.value ?: return
-        if (_state.value.voiceModeEnabled) return
-        if (_state.value.gamingMode) {
-            _state.value = _state.value.copy(errorMessage = gamingGateMessage(R.string.chatvm_gaming_voice))
+    private fun isLiveVoiceCurrent(visit: ChatLiveVoiceVisit<PaRuXHttpClient.AuthenticatedClient>,
+        requireCurrentCredential: Boolean = true): Boolean {
+        val state = _state.value
+        val currentClient = if (requireCurrentCredential) currentPairedRoutingClient() else container.client.value
+        return visit.isCurrent(liveVoiceVisit, currentClient, state.current.id,
+            state.incognito, state.voiceModeEnabled, state.gamingMode)
+    }
+
+    internal fun captureVoicePermission(screen: ChatVoicePermissionRequest, state: ChatUiState,
+        client: Any?): ChatVoicePermissionIntent? {
+        if (client == null) return null
+        val intent = ChatVoicePermissionIntent(screen, state.current.id, state.attachmentComposerVisit, client)
+        return intent.takeIf(::ownsVoicePermission)
+    }
+
+    internal fun ownsVoicePermission(intent: ChatVoicePermissionIntent): Boolean {
+        val state = _state.value
+        return !state.incognito && !state.gamingMode && !state.isStreaming &&
+            !state.voiceModeEnabled && !state.mediaSubmitting && !state.isMutatingHistory &&
+            intent.matches(state.current.id, state.attachmentComposerVisit, currentPairedRoutingClient())
+    }
+
+    internal fun startVoiceMode(permissionIntent: ChatVoicePermissionIntent) {
+        if (!ownsVoicePermission(permissionIntent)) return
+        val state = _state.value
+        if (state.incognito || state.mediaSubmitting || state.isMutatingHistory || state.voiceModeEnabled || state.isStreaming) return
+        val client = currentPairedRoutingClient() ?: return
+        if (client.deviceToken != conversationDeviceToken ||
+            !permissionIntent.matches(state.current.id, state.attachmentComposerVisit, client)) return
+        if (state.gamingMode) {
+            _state.value = state.copy(errorMessage = gamingGateMessage(R.string.chatvm_gaming_voice))
             return
         }
-        voiceEngine.stopAll()
+        val visit = ChatLiveVoiceVisit.capture(client, state.current.id, state.incognito, state.gamingMode) ?: return
+        liveVoiceEngine?.stopAll()
         voiceSpeechStreamClient?.cancel()
         voiceSpeechStreamClient = null
         voiceJob?.cancel()
-        _state.value = _state.value.copy(voiceModeEnabled = true, voicePhase = LiveVoicePhase.Checking, voiceLastTranscript = null, errorMessage = null)
+        val voiceEngine = LocalVoiceEngine(container.appContext)
+        liveVoiceEngine = voiceEngine
+        liveVoiceScreen = permissionIntent.screen
+        liveVoiceVisit = visit
+        _state.value = state.copy(voiceModeEnabled = true, voicePhase = LiveVoicePhase.Checking,
+            voiceLastTranscript = null, errorMessage = null)
         voiceJob = viewModelScope.launch {
+            fun isCurrent() = isActive && isLiveVoiceCurrent(visit)
             try {
+                if (!isCurrent()) return@launch
                 val speech = client.api.getSpeechEngineStatus()
+                if (!isCurrent()) return@launch
                 if (!speech.sttInstalled || !speech.ttsInstalled) {
                     failVoice(container.appContext.getString(R.string.chatvm_voice_runtime))
                     return@launch
                 }
-                while (currentCoroutineContext().isActive && _state.value.voiceModeEnabled) {
+                while (isCurrent()) {
                     _state.value = _state.value.copy(voicePhase = LiveVoicePhase.Listening)
                     val wav = voiceEngine.captureUtterance()
-                    if (!_state.value.voiceModeEnabled) break
+                    if (!isCurrent()) break
                     if (wav == null) continue
                     _state.value = _state.value.copy(voicePhase = LiveVoicePhase.Transcribing)
-                    val transcription = client.api.transcribe(TranscribeRequest(Base64.encodeToString(wav, Base64.NO_WRAP), "parux-live-voice.wav"))
+                    val request = TranscribeRequest(Base64.encodeToString(wav, Base64.NO_WRAP), "parux-live-voice.wav")
+                    if (!isCurrent()) break
+                    val transcription = client.api.transcribe(request)
+                    if (!isCurrent()) break
                     val spokenText = transcription.text.trim()
                     if (spokenText.isBlank()) continue
                     _state.value = _state.value.copy(voicePhase = LiveVoicePhase.Thinking, voiceLastTranscript = spokenText)
                     val answer = runChatTurn(
                         spokenText,
                         expectedClient = client,
+                        expectedVoiceVisit = visit,
                         additionalSystemPrompt = "Live Voice mode is active. Answer conversationally and directly for speech playback. Prefer concise natural sentences; avoid markdown tables or long code blocks unless essential."
                     )
-                    if (!_state.value.voiceModeEnabled) break
-                    if (container.client.value !== client) {
-                        failVoice(container.appContext.getString(R.string.chatvm_stream_interrupted))
-                        break
-                    }
+                    if (!isCurrent()) break
                     if (answer.isNullOrBlank()) continue
                     _state.value = _state.value.copy(voicePhase = LiveVoicePhase.Speaking)
                     val localVoice = if (Locale.getDefault().language.equals("it", ignoreCase = true)) "if_sara" else ""
                     val speechStream = SpeechStreamClient(client.okHttp, client.endpoint)
                     voiceSpeechStreamClient = speechStream
                     try {
-                        voiceEngine.playStreamingPcmWithBargeIn(
-                            speechStream.stream(SynthesizeRequest(answer, localVoice))
+                        if (isCurrent()) voiceEngine.playStreamingPcmWithBargeIn(
+                            speechStream.stream(SynthesizeRequest(answer, localVoice)) { enqueue ->
+                                container.enqueueForCurrentClient(client) {
+                                    isLiveVoiceCurrent(visit, requireCurrentCredential = false) && enqueue()
+                                }
+                            }
                         )
                     } finally {
                         speechStream.cancel()
@@ -822,27 +864,43 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     }
                 }
             } catch (_: CancellationException) { }
-            catch (e: SecurityException) { failVoice(container.appContext.getString(R.string.chatvm_mic)) }
-            catch (e: Exception) { failVoice(container.appContext.getString(R.string.chatvm_voice_stopped) + friendlyError(e)) }
-            finally {
-                voiceSpeechStreamClient?.cancel()
-                voiceSpeechStreamClient = null
+            catch (_: SecurityException) {
+                if (isCurrent()) failVoice(container.appContext.getString(R.string.chatvm_mic))
+            } catch (e: Exception) {
+                if (isCurrent()) failVoice(container.appContext.getString(R.string.chatvm_voice_stopped) + friendlyError(e))
+            } finally {
+                // A retired coroutine must never cancel playback or clear a successor session.
+                if (liveVoiceVisit === visit) {
+                    liveVoiceVisit = null
+                    liveVoiceScreen = null
+                    liveVoiceEngine = null
+                    voiceEngine.stopAll()
+                    _state.value = _state.value.copy(voiceModeEnabled = false, voicePhase = LiveVoicePhase.Off,
+                        voiceLastTranscript = null)
+                }
             }
         }
     }
 
     fun interruptVoicePlayback() {
         if (!_state.value.voiceModeEnabled || _state.value.voicePhase != LiveVoicePhase.Speaking) return
-        voiceEngine.stopPlayback()
+        liveVoiceEngine?.stopPlayback()
         voiceSpeechStreamClient?.cancel()
         voiceSpeechStreamClient = null
         _state.value = _state.value.copy(voicePhase = LiveVoicePhase.Listening)
     }
 
+    internal fun retireVoiceScreen(screen: ChatVoicePermissionRequest) {
+        if (liveVoiceScreen === screen) stopVoiceMode()
+    }
+
     fun stopVoiceMode() {
         if (!_state.value.voiceModeEnabled && _state.value.voicePhase == LiveVoicePhase.Off) return
-        _state.value = _state.value.copy(voiceModeEnabled = false, voicePhase = LiveVoicePhase.Off)
-        voiceEngine.stopAll()
+        liveVoiceVisit = null
+        liveVoiceScreen = null
+        _state.value = _state.value.copy(voiceModeEnabled = false, voicePhase = LiveVoicePhase.Off, voiceLastTranscript = null)
+        liveVoiceEngine?.stopAll()
+        liveVoiceEngine = null
         voiceSpeechStreamClient?.cancel()
         voiceSpeechStreamClient = null
         voiceJob?.cancel()
@@ -851,10 +909,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private fun failVoice(message: String) {
-        voiceEngine.stopAll()
+        liveVoiceVisit = null
+        liveVoiceScreen = null
+        liveVoiceEngine?.stopAll()
+        liveVoiceEngine = null
         voiceSpeechStreamClient?.cancel()
         voiceSpeechStreamClient = null
-        _state.value = _state.value.copy(voiceModeEnabled = false, voicePhase = LiveVoicePhase.Off, errorMessage = message)
+        _state.value = _state.value.copy(voiceModeEnabled = false, voicePhase = LiveVoicePhase.Off,
+            voiceLastTranscript = null, errorMessage = message)
     }
 
     private suspend fun runChatTurn(
@@ -864,10 +926,13 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         additionalSystemPrompt: String? = null,
         expectedClient: PaRuXHttpClient.AuthenticatedClient? = null,
         regeneration: ChatRegenerateScope? = null,
+        expectedVoiceVisit: ChatLiveVoiceVisit<PaRuXHttpClient.AuthenticatedClient>? = null,
     ): String? {
         if (text.isBlank() && image == null) return null
         val client = container.client.value ?: return null
         if (expectedClient != null && client !== expectedClient) return null
+        fun voiceIsCurrent() = expectedVoiceVisit == null || isLiveVoiceCurrent(expectedVoiceVisit)
+        if (!voiceIsCurrent()) return null
         if (client.deviceToken != conversationDeviceToken || _state.value.isStreaming || _state.value.isMutatingHistory) return null
         if (_state.value.gamingMode) {
             _state.value = _state.value.copy(errorMessage = gamingGateMessage(R.string.chatvm_gaming_long))
@@ -972,14 +1037,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
             // Project preflight suspends. Do not dispatch on a route or turn that changed meanwhile.
             if (retireUnsentRegeneration()) return null
-            if (container.client.value !== client || !_state.value.hasExactPendingTextTurn(
+            if (!voiceIsCurrent() || container.client.value !== client || !_state.value.hasExactPendingTextTurn(
                     conversation.id, incognito, userMessage.id, assistantMessage.id)) {
                 keepUnconfirmedTurn(container.appContext.getString(R.string.chatvm_stream_interrupted))
                 return null
             }
             val request = ChatCompletionRequest(
                 model = "local-default", messages = wireMessages, stream = true, skillId = forcedSkillId)
-            val events = if (!incognito && regeneration == null) sc.stream(request, conversation.id, selectedProjectId, incognito)
+            val events = if (!incognito && regeneration == null && expectedVoiceVisit == null)
+                sc.stream(request, conversation.id, selectedProjectId, incognito)
             else {
                 val turnContext = currentCoroutineContext()
                 sc.streamReviewed(request, conversation.id, selectedProjectId, incognito) { enqueue ->
@@ -989,7 +1055,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         val canEnqueue = if (regeneration != null) canEnqueueRegeneration()
                             else _state.value.hasExactPendingTextTurn(conversation.id, incognito,
                                 userMessage.id, assistantMessage.id)
-                        if (!canEnqueue) false
+                        if (!canEnqueue || !voiceIsCurrent()) false
                         else {
                             turnContext.ensureActive()
                             // From the enqueue handoff onward a failure is not proof of no send.
@@ -1000,7 +1066,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 }
             }
             events.collect { event ->
-                if (settled || !stillOwnsVisibleTurn() || !_state.value.hasExactPendingTextTurn(
+                // Streaming deltas remain in memory. Confirmed completion and every
+                // outbound transition use the full persisted-owner check.
+                if (settled || expectedVoiceVisit?.let { !isLiveVoiceCurrent(it, requireCurrentCredential = false) } == true
+                    || !stillOwnsVisibleTurn() || !_state.value.hasExactPendingTextTurn(
                         conversation.id, incognito, userMessage.id, assistantMessage.id)) return@collect
                 when (event) {
                     is ChatStreamEvent.ModelRouted -> {
@@ -1038,7 +1107,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         }
                     }
                     ChatStreamEvent.Done -> {
-                        if (container.client.value !== client) {
+                        if (!voiceIsCurrent() || container.client.value !== client) {
                             keepUnconfirmedTurn(container.appContext.getString(R.string.chatvm_stream_interrupted))
                             return@collect
                         }
@@ -1159,7 +1228,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     fun dismissError() { _state.value = _state.value.copy(errorMessage = null) }
 
     override fun onCleared() {
-        voiceEngine.stopAll()
+        liveVoiceVisit = null
+        liveVoiceScreen = null
+        liveVoiceEngine?.stopAll()
+        liveVoiceEngine = null
         voiceSpeechStreamClient?.cancel()
         voiceSpeechStreamClient = null
         voiceJob?.cancel()
