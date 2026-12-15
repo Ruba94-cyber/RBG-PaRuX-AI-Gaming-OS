@@ -26,6 +26,8 @@ public sealed class NavigationLayoutReachabilityTests
         if (expectedDpi is not uint dpi) return;
         nint hwnd = new(app.MainWindow.Properties.NativeWindowHandle.ValueOrDefault);
         _output.WriteLine(phase + ": " + NativeDpiAcceptance.RequireOwnedWindow(cell, hwnd, app.OwnedProcessId, dpi, width, height));
+        if (cell.ObserveArtifactOnce(app.OwnedProcessId, Repository.AppExecutable) is { } artifact)
+            _output.WriteLine(artifact);
     }
 
     private static readonly string[] SimpleWorkspaces =

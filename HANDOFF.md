@@ -1,3 +1,5 @@
+- **Windows BIC-06:** 100/125/150% evidence requires matching observed desktop executable and assembly digests across all cases/runs. Seventy synthetic PowerShell checks passed. The file claims are not source signing or runtime attestation; actual native Windows/FlaUI remain NOT RUN.
+
 - **Windows BIC-13:** Ordinary Chat GLB preview can inspect the exact original part and declared shared material indices. Six new encoded-GLB checks and 93 linked regressions passed, with unchanged geometry/source. This is read-only inspection, not recoloring or texture rendering. Native WinUI remains NOT RUN.
 
 - **Windows Playnite:** Sign-in and ordinary automatic Console startup recheck the specific TV or Always Console opt-in before dispatch and local handoff. Eighteen offline policy/wiring checks passed; no Playnite, OS, controller or game launch occurred. Native behavior remains NOT RUN.

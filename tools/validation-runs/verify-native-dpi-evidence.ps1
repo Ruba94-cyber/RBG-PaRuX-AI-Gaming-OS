@@ -176,6 +176,8 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
     }
 
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $artifact = $null
+    $artifactCases = 0
     # The pinned xUnit adapter includes the theory argument names and values.
     # An otherwise complete matrix of stdout dimensions cannot stand in for
     # a missing theory row or be attached to a different case.
@@ -205,7 +207,15 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
         # Classify phase-like lines before validating their payload. Matching
         # only well-formed lines would hide a contradictory malformed duplicate.
         $phaseRecords = [Collections.Generic.List[Text.RegularExpressions.Match]]::new()
+        $caseArtifact = $null
         foreach ($line in ($outputs[0].InnerText -split '\r?\n')) {
+            if ($line -match '^[ \t]*Native DPI artifact(?:[ \t]*:|[ \t]*$)') {
+                if ($null -ne $caseArtifact -or $line -cnotmatch '\A[ \t]*Native DPI artifact: executableSha256=([a-f0-9]{64}); assemblySha256=([a-f0-9]{64})[ \t]*\z') {
+                    throw 'Invalid or ambiguous native DPI artifact observation.'
+                }
+                $caseArtifact = @{ executableSha256 = $Matches[1]; assemblySha256 = $Matches[2] }
+                continue
+            }
             if ($line -match '^[ 	]*Native DPI acceptance NOT RUN:') {
                 throw 'Native DPI window observations contradict an unconfigured run.'
             }
@@ -217,6 +227,14 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
             if (!$phase.Success) { throw 'Malformed native DPI window observation.' }
             if ($phaseRecords.Count -ge $case.Phases.Count) { throw 'Unexpected extra native DPI window observation.' }
             $phaseRecords.Add($phase)
+        }
+        if ($null -ne $caseArtifact) {
+            $artifactCases++
+            if ($null -eq $artifact) { $artifact = $caseArtifact }
+            elseif ($caseArtifact.executableSha256 -cne $artifact.executableSha256 -or
+                $caseArtifact.assemblySha256 -cne $artifact.assemblySha256) {
+                throw 'Native DPI cases do not report matching desktop artifact files.'
+            }
         }
         if ($phaseRecords.Count -ne $case.Phases.Count) { throw 'Incomplete native DPI window observations.' }
         for ($i = 0; $i -lt $phaseRecords.Count; $i++) {
@@ -248,7 +266,11 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
     }
 
     if ($seen.Count -ne $numberOfCases) { throw 'Native DPI case inventory is incomplete.' }
+    if ($artifactCases -ne 0 -and $artifactCases -ne $seen.Count) {
+        throw 'Native DPI run mixes bound and unbound desktop artifact observations.'
+    }
     [pscustomobject]@{
+        observedDesktopFiles = $artifact
         scalePercent = $Scale; observedDpi = $ExpectedDpi; cases = $seen.Count; trxSha256 = $digest
         runStartedUtc = if ($null -ne $declaredStart) { $declaredStart.UtcDateTime.ToString('o', [Globalization.CultureInfo]::InvariantCulture) } else { $null }
         runFinishedUtc = if ($null -ne $declaredFinish) { $declaredFinish.UtcDateTime.ToString('o', [Globalization.CultureInfo]::InvariantCulture) } else { $null }
@@ -274,18 +296,33 @@ try {
             throw 'Native DPI scale runs overlap.'
         }
     }
+    $bound = @($records | Where-Object { $null -ne $_.observedDesktopFiles })
+    if ($bound.Count -ne 0 -and $bound.Count -ne $records.Count) {
+        throw 'The native DPI matrix mixes runs with and without desktop artifact observations.'
+    }
+    if ($bound.Count -ne 0) {
+        $wanted = $bound[0].observedDesktopFiles
+        foreach ($record in $bound) {
+            if ($record.observedDesktopFiles.executableSha256 -cne $wanted.executableSha256 -or
+                $record.observedDesktopFiles.assemblySha256 -cne $wanted.assemblySha256) {
+                throw 'Native DPI runs do not report matching desktop artifact files.'
+            }
+        }
+    }
     [ordered]@{
         schemaVersion = 1
-        status = if ($dated.Count -eq 0) { 'INCOMPLETE_TIMELINE' } else { 'EVIDENCE_COMPLETE' }
+        status = if ($dated.Count -eq 0) { 'INCOMPLETE_TIMELINE' }
+            elseif ($bound.Count -eq 0) { 'INCOMPLETE_ARTIFACT_BINDING' } else { 'EVIDENCE_COMPLETE' }
         scope = 'BIC-06 operator-recorded navigation tests only'
         nativeExecutionIndependentlyAttested = $false
         artifactSourceIndependentlyAttested = $false
+        recordedDesktopFiles = if ($bound.Count -eq 0) { 'NOT REPORTED' } else { 'MATCHING DECLARED FILE DIGESTS' }
         recordedTimeline = if ($dated.Count -eq 0) { 'NOT REPORTED' } else { 'DISJOINT DECLARED WINDOWS' }
         scales = $records
     } | ConvertTo-Json -Depth 4
     # Keep an explicit diagnostic for old undated reports without letting
     # callers that inspect only the exit code treat it as acceptance evidence.
-    if ($dated.Count -eq 0) { exit 2 }
+    if ($dated.Count -eq 0 -or $bound.Count -eq 0) { exit 2 }
     exit 0
 } catch {
     throw 'The BIC-06 evidence is incomplete or inconsistent; no DPI matrix result was issued.'

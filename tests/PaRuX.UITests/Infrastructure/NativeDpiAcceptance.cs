@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using Xunit;
 
 namespace PaRuX.UITests.Infrastructure;
@@ -22,6 +24,15 @@ internal static class NativeDpiAcceptance
     internal sealed class Cell
     {
         private nint _window, _monitor;
+        private bool _artifactRecorded;
+
+        internal string? ObserveArtifactOnce(int processId, string requestedExecutable)
+        {
+            if (_artifactRecorded) return null;
+            string evidence = ReadObservedDesktopArtifact(processId, requestedExecutable);
+            _artifactRecorded = true;
+            return evidence;
+        }
 
         internal bool TryObserve(nint window, nint monitorBefore, nint monitorAfter)
         {
@@ -62,6 +73,46 @@ internal static class NativeDpiAcceptance
             + "Keep the window on one monitor throughout this case.");
         // GetWindowRect uses Windows coordinates for the calling test host's awareness, not WinUI DIPs.
         return $"owned Per-Monitor V2 window; DPI={observedDpi}; test-host bounds={observedWidth}x{observedHeight}";
+    }
+
+    // Bind the observation to two files at the path reported by the owned
+    // process. These are on-disk observations, not proof of in-memory bytes,
+    // signatures, source provenance or every dependency in the distribution.
+    private static string ReadObservedDesktopArtifact(int processId, string requestedExecutable)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(processId);
+            string path = Path.GetFullPath(requestedExecutable);
+            string? observed = process.MainModule?.FileName;
+            if (process.HasExited || observed is null
+                || !string.Equals(Path.GetFullPath(observed), path, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(Path.GetFileName(path), "PaRuX.exe", StringComparison.OrdinalIgnoreCase))
+                throw new IOException();
+            string executable = HashOrdinaryFile(path);
+            string assembly = HashOrdinaryFile(Path.ChangeExtension(path, ".dll"));
+            if (process.HasExited) throw new IOException();
+            return $"Native DPI artifact: executableSha256={executable}; assemblySha256={assembly}";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException
+            or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            throw new InvalidOperationException(
+                "BLOCKED: the owned desktop process's local executable and assembly could not be observed.");
+        }
+    }
+
+    private static string HashOrdinaryFile(string path)
+    {
+        var unavailable = FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.Directory
+            | (FileAttributes)0x00440000;
+        if ((File.GetAttributes(path) & unavailable) != 0) throw new IOException();
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        long size = file.Length;
+        if (size is <= 0 or > 128 * 1024 * 1024) throw new IOException();
+        byte[] digest = SHA256.HashData(file);
+        if (file.Position != size || file.Length != size) throw new IOException();
+        return Convert.ToHexString(digest).ToLowerInvariant();
     }
 
     [StructLayout(LayoutKind.Sequential)]

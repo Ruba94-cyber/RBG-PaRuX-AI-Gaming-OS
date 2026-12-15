@@ -17,7 +17,8 @@ $cases = @(
 $testIds = @(1..8 | ForEach-Object { [Guid]::NewGuid().ToString('D') })
 function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$RunId = ([Guid]::NewGuid().ToString('D')),
     [string]$FirstExecutionId = ([Guid]::NewGuid().ToString('D')), [switch]$UpperCaseExecutionIds,
-    [switch]$ParameterizedDefinitions, [switch]$ShareFirstMethodDefinition, [switch]$Undated, [string]$TimeFault = '') {
+    [switch]$ParameterizedDefinitions, [switch]$ShareFirstMethodDefinition, [switch]$Undated, [string]$TimeFault = '',
+    [switch]$Unbound, [string]$AssemblyHash = ('b' * 64)) {
     # Date scales out of order and include an explicit non-UTC producer offset.
     $start = switch ($Dpi) {
         96 { '2026-02-01T10:12:00Z' }
@@ -60,6 +61,17 @@ function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$Ru
             $body = ($case.Phases | ForEach-Object {
                 "  ${_}: owned Per-Monitor V2 window; DPI=$Dpi; test-host bounds=$size"
             }) -join "`n"
+            $artifact = "Native DPI artifact: executableSha256=$('a' * 64); assemblySha256=$AssemblyHash"
+            if (-not $Unbound -and -not ($Defect -eq 'missing-artifact-row' -and $ordinal -eq 1)) {
+                if ($Defect -eq 'different-artifact-row' -and $ordinal -eq 1) {
+                    $artifact = $artifact.Replace($AssemblyHash, ('c' * 64))
+                }
+                if ($Defect -eq 'malformed-artifact' -and $ordinal -eq 1) {
+                    $artifact = $artifact.Replace($AssemblyHash, ('g' * 64))
+                }
+                $body += "`n$artifact"
+                if ($Defect -eq 'duplicate-artifact' -and $ordinal -eq 1) { $body += "`n$artifact" }
+            }
             $executionId = if ($rows.Count -eq 0) { $FirstExecutionId } else { [Guid]::NewGuid().ToString('D') }
             if ($UpperCaseExecutionIds) { $executionId = $executionId.ToUpperInvariant() }
             $definitionId = $caseId
@@ -208,6 +220,20 @@ try {
         if (-not $refused) { $failures.Add($fault) }
         $checked++
     }
+    $noBuild = @(New-Fixture 'legacy-100.trx' 96 -Unbound; New-Fixture 'legacy-125.trx' 120 -Unbound;
+        New-Fixture 'legacy-150.trx' 144 -Unbound)
+    $LASTEXITCODE = -1
+    $withoutBuild = (& $checker $noBuild[0] $noBuild[1] $noBuild[2]) | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 2 -or $withoutBuild.status -cne 'INCOMPLETE_ARTIFACT_BINDING' -or
+        $withoutBuild.recordedDesktopFiles -cne 'NOT REPORTED') { $failures.Add('missing desktop files must not pass') }
+    $checked++
+    $wrongBuild = New-Fixture 'different-150.trx' 144 -AssemblyHash ('c' * 64)
+    foreach ($inconsistent in @($wrongBuild, $noBuild[2])) {
+        $refused = $false
+        try { $null = & $checker $a $b $inconsistent } catch { $refused = $true }
+        if (-not $refused) { $failures.Add('different or unbound native scale run passed') }
+        $checked++
+    }
     $parameterized = New-Fixture 'parameterized.trx' 120 -ParameterizedDefinitions
     $sharedMethod = New-Fixture 'shared-method-id.trx' 120 -ShareFirstMethodDefinition
     $unrelatedOutput = New-Fixture 'unrelated-output.trx' 120 'unrelated-output'
@@ -225,7 +251,8 @@ try {
         'missing-test-entries', 'duplicate-entry-section', 'foreign-definition-class', 'wrong-definition-method',
         'wrong-definition-case', 'duplicate-definition-id', 'missing-definition-execution', 'wrong-definition-execution',
         'non-guid-result-test', 'undefined-result-test', 'wrong-result-test', 'wrong-entry-test', 'duplicate-entry-execution',
-        'missing-entry', 'native-not-run', 'row-error-info', 'duplicate-output', 'nested-result')) {
+        'missing-entry', 'native-not-run', 'row-error-info', 'duplicate-output', 'nested-result',
+        'missing-artifact-row', 'different-artifact-row', 'malformed-artifact', 'duplicate-artifact')) {
         $path = New-Fixture "$bad.trx" 120 $bad
         $refused = $false
         try { $null = & $checker $a $path $c } catch { $refused = $true }
