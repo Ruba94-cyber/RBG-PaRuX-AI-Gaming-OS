@@ -153,7 +153,7 @@ internal sealed record VideoFamilyContract(
         if (StepSplit is { Count: > 0 }) Set(request, StepSplit, SplitStepFor(clip.Steps));
         // A family trained at a fixed frame rate (Wan 2.2 14B: 16 fps) is written at that rate; otherwise motion plays too fast.
         Set(request, Fps, (double)(NativeFps > 0 ? NativeFps : clip.Fps));
-        Set(request, new[] { FilenamePrefix }, "LocalAI_videos/PaRuX_" + clip.JobId + "_clip_" + (clip.ClipIndex + 1));
+        Set(request, new[] { FilenamePrefix }, ClipOutputPrefix(clip));
         if (clip.StartImageName != null) ApplyStartImage(request, clip.StartImageName);
     }
 
@@ -170,6 +170,45 @@ internal sealed record VideoFamilyContract(
         if (FamilyId == VideoFamilyContracts.Wan14B.FamilyId && !HasReviewedWanExpertRoles(graph, clip))
             throw new InvalidDataException("The final Wan 14B workflow did not preserve the reviewed high-noise and low-noise expert roles. No clip was submitted. Select the reviewed text-to-video pair or restore its workflow template.");
     }
+
+    private static string ClipOutputPrefix(VideoClipSettings clip) =>
+        "LocalAI_videos/PaRuX_" + clip.JobId + "_clip_" + (clip.ClipIndex + 1);
+
+    /// <summary>Keep the supported, silent reference routes tied to the reviewed clip intent.
+    /// This only checks submitted literals; it cannot attest reference use or decoded output.</summary>
+    internal void RequireSubmittedImageClipIntent(JsonObject request, VideoClipSettings clip)
+    {
+        if (clip.StartImageName is null || request["prompt"] is not JsonObject graph
+            || !MatchesText(graph, Prompt, clip.Prompt)
+            || !Matches<long>(graph, Seed, clip.Seed) || !Matches<int>(graph, Steps, clip.Steps)
+            || !MatchesText(graph, new[] { FilenamePrefix }, ClipOutputPrefix(clip))
+            || !Matches<int>(graph, new[] { new VideoNodeInput(StartImageLatent.Node, "batch_size") }, 1)
+            // Owner-approved reference clips have no audio input. A modified
+            // local template must not substitute a different media workflow.
+            || graph["10"] is not JsonObject video || video["inputs"] is not JsonObject { Count: 2 } mux
+            || !mux.ContainsKey("images") || !mux.ContainsKey("fps")
+            || !CanConditionOnReviewedImage(graph))
+            throw new InvalidDataException(
+                "The final image-to-video graph did not preserve the reviewed prompt, seed, single-clip output or image conditioning. No clip was submitted.");
+    }
+
+    private bool CanConditionOnReviewedImage(JsonObject graph) =>
+        FamilyId == VideoFamilyContracts.Ltx.FamilyId
+            ? LiteralInUnitInterval(graph, StartImageLatent.Node, "strength")
+                && graph["8"] is JsonObject sampler && sampler["inputs"] is JsonObject inputs
+                && inputs["add_noise"] is JsonValue noise && noise.TryGetValue<bool>(out bool enabled) && enabled
+            : FamilyId == VideoFamilyContracts.Wan.FamilyId && LiteralInUnitInterval(graph, "8", "denoise");
+
+    private static bool LiteralInUnitInterval(JsonObject graph, string node, string input) =>
+        graph[node] is JsonObject entry && entry["inputs"] is JsonObject inputs
+        && inputs[input] is JsonValue literal && literal.TryGetValue<double>(out double value)
+        && double.IsFinite(value) && value > 0 && value <= 1;
+
+    private static bool MatchesText(JsonObject graph, IReadOnlyList<VideoNodeInput> targets, string expected) =>
+        targets.Count > 0 && targets.All(target =>
+            graph[target.Node] is JsonObject node && node["inputs"] is JsonObject inputs
+            && inputs[target.Input] is JsonValue value && value.TryGetValue<string>(out string? actual)
+            && string.Equals(actual, expected, StringComparison.Ordinal));
 
     // Only the shipped two-expert workflow is approved in this lane. Compare
     // loader literals, all graph edges and the sampler hand-off against the

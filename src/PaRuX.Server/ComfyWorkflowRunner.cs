@@ -617,7 +617,10 @@ public sealed class ComfyWorkflowRunner
             {
                 contract.RequireSubmittedClipClock(request, clip);
                 if (clip.StartImageName is { } expectedName)
+                {
                     VideoSubmissionModels.RequireStartImage(request, contract, expectedName);
+                    contract.RequireSubmittedImageClipIntent(request, clip);
+                }
                 observeSubmission?.Invoke(request);
             }).ConfigureAwait(false);
     }

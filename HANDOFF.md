@@ -1,3 +1,5 @@
+- **Windows BIC-13:** Fresh and continued supported LTX/Wan image-to-video graphs require the exact reviewed clip intent and silent reference contract before submission. 94 offline graph and source checks passed. Codecs, native rendering, actual reference motion, production S2V and resident video remain NOT RUN.
+
 - **Windows BIC-16:** Simple Model Hub can compare saved current Trending evidence after an explicit exact-file review, separately showing unavailable and NoWinner. It does not evaluate, download, start a model or promote. 232 offline linked checks passed; native WinUI/Core/hardware remain NOT RUN. Simple evaluation dispatch and promotion are still open.
 
 - **Windows owner scope:** Corporate human identities are not device roles. First-release local-account/SSO choice is pending; no new identity store or provider approval assumed. BIC-16 still needs a bounded Simple cohort workflow in addition to the available Advanced review and native measurements. No product, authority or physical-status change in this checkpoint.
