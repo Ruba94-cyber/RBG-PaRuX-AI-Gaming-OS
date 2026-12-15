@@ -62,6 +62,7 @@ internal static class ChatCharacterReferencePolicy
     internal const string RenderWholeBoard = "render-all";
     internal const string RenderNextScene = "render-next";
     internal const string RenderSelectedScene = "render-scene";
+    internal const string RenderNamedScene = "render-named-scene";
     internal const string ResumeStoryboard = "resume";
     internal const string DiscardStoryboardResume = "discard-resume";
     internal const string DiscardFocusedStoryboardResume = "discard-focused-render";
@@ -117,6 +118,7 @@ internal static class ChatCharacterReferencePolicy
         // An explicitly addressed scene is never a generic media prompt. The storyboard handler
         // refuses it in an unpinned chat instead of falling back to an unrelated image or video job.
         if (TryDiscardFocusedRenderFollowUp(trimmed) is { } focusedDiscard) return (Story, focusedDiscard);
+        if (TryRenderNamedSceneFollowUp(trimmed) is { } namedRender) return (Story, namedRender);
         if (TryRenderSelectedSceneFollowUp(trimmed) is { } selectedRender) return (Story, selectedRender);
         if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
         if (StoryClipPreviewTitle(trimmed) is not null || StoryboardStillComparison.Parse(trimmed) is not null)
@@ -277,6 +279,18 @@ internal static class ChatCharacterReferencePolicy
     private static readonly Regex NarratedRangeExportFollowUp = new(
         @"\A(?:export storyboard scenes (?<first>-?[0-9]{1,10}) to (?<last>-?[0-9]{1,10}) with narration|esporta le scene dalla (?<first>-?[0-9]{1,10}) alla (?<last>-?[0-9]{1,10}) dello storyboard con narrazione)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static string? TryRenderNamedSceneFollowUp(string text)
+    {
+        int prefix = PrefixLength(text, "render only storyboard scene named", "genera solo la scena dello storyboard intitolata");
+        if (prefix == 0 || (text.Length > prefix && !char.IsWhiteSpace(text[prefix])) || text.EndsWith('?'))
+            return null;
+        ReadOnlySpan<char> quoted = text.AsSpan(prefix).TrimStart();
+        if (!quoted.IsEmpty && quoted[^1] == '.') quoted = quoted[..^1];
+        // Malformed explicit title selection must not become a general media prompt.
+        return IsBoundedLine(text, 150) && TryReadQuotedSceneTitle(quoted, out _)
+            ? RenderNamedScene + " " + quoted.ToString() : RenderNamedScene;
+    }
 
     private static string? TryRenderSelectedSceneFollowUp(string text)
     {
@@ -1388,6 +1402,9 @@ internal static class ChatCharacterReferencePolicy
                 && TrySceneNumber(ordinals[0], out int first) && TrySceneNumber(ordinals[1], out int second) && first != second
                 ? new(command, string.Empty, first, second) : new("invalid", string.Empty);
         }
+        if (command == RenderNamedScene)
+            return !input.Any(char.IsControl) && TryReadQuotedSceneTitle(value.AsSpan(), out string titleForRender)
+                ? new(command, string.Empty, TargetTitle: titleForRender) : new("invalid", string.Empty);
         if (command is RenderSelectedScene or DiscardFocusedStoryboardResume)
             return !input.Any(char.IsControl) && TryCanonicalFocusedSceneNumber(value, out int focus)
                 ? new(command, string.Empty, focus) : new("invalid", string.Empty);

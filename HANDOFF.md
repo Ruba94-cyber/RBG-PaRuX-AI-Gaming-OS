@@ -1,3 +1,8 @@
+## 2026-12-15 - Render one storyboard scene by its exact quoted title in Chat
+
+- This commit accepts explicit normal Chat title-based single-scene rendering. Exact titles resolve within the current saved storyboard; duplicates or missing titles do not dispatch. The existing numbered option and local one-revision scope remain unchanged.
+- Linux: 41/41 linked direct cases with synthetic temporary SQLite, versus 37/41 on the prior code, and 7/7 source-extracted inert dispatch cases. Native WinUI, actual still/video rendering and continuity remain NOT RUN.
+
 ## 2026-12-15 - Bind the Simple Start download button to the displayed model offer
 
 - This commit captures the displayed offer, advice and Start visit with the control. Stale controls and duplicate clicks cannot open review for a different offer. Existing guided approval and download authority remain unchanged.

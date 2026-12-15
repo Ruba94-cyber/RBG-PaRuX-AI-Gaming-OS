@@ -505,7 +505,8 @@ namespace PaRuX.Services
                 return Task.CompletedTask;
             }
             if (character.Action == ChatCharacterReferencePolicy.Story
-                && ChatCharacterReferencePolicy.ParseStoryCommand(character.Prompt).Operation == ChatCharacterReferencePolicy.RenderSelectedScene
+                && (ChatCharacterReferencePolicy.ParseStoryCommand(character.Prompt).Operation
+                    is ChatCharacterReferencePolicy.RenderSelectedScene or ChatCharacterReferencePolicy.RenderNamedScene)
                 && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
             {
                 if (!Conversation.IsIncognito)
@@ -1234,10 +1235,25 @@ namespace PaRuX.Services
                 await RenderCharacterStoryAsync(board, resume.AllowedRevisions.Length, resume.NextOnly, resume);
                 return;
             }
-            if (command.Operation == ChatCharacterReferencePolicy.RenderSelectedScene)
+            if (command.Operation is ChatCharacterReferencePolicy.RenderSelectedScene or ChatCharacterReferencePolicy.RenderNamedScene)
             {
                 if (boardOwner.IsIncognito || !ReferenceEquals(boardOwner, Conversation) || boardVisit != ConversationRevision) return;
-                if (ChatCharacterReferencePolicy.NumberedScene(board, command.Number) is not { } scene)
+                int number = command.Number;
+                if (command.Operation == ChatCharacterReferencePolicy.RenderNamedScene)
+                {
+                    if (command.TargetTitle is not { } title) return;
+                    int[] matches = ChatCharacterReferencePolicy.NamedSceneOrdinals(board, title);
+                    if (matches.Length > 1)
+                    {
+                        string numbers = string.Join(", ", matches.Select(ordinal => ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                        RecordStoryNotice(T($"That title matches scenes {numbers}. Use a scene number to render only one. Nothing was queued.",
+                            $"Il titolo corrisponde alle scene {numbers}. Usa il numero per generarne una sola. Non è stato messo in coda nulla."),
+                            error: true, persist: false);
+                        return;
+                    }
+                    if (matches is [int exact]) number = exact;
+                }
+                if (ChatCharacterReferencePolicy.NumberedScene(board, number) is not { } scene)
                 {
                     RecordStoryNotice(T("That scene does not exist in the saved storyboard. Nothing was queued.",
                         "La scena non esiste nello storyboard salvato. Non è stato messo in coda nulla."), error: true, persist: false);

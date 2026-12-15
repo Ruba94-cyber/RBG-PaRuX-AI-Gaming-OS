@@ -35,6 +35,44 @@ public sealed class FocusedStoryboardRenderTests
         }
     }
 
+    [Theory]
+    [InlineData("Render only storyboard scene named \"Caffè\".", "Caffè")]
+    [InlineData("Genera solo la scena dello storyboard intitolata «Caffè».", "Caffè")]
+    [InlineData("/character story render-named-scene “Caffè”", "Caffè")]
+    [InlineData("Render only storyboard scene named \"Caffè\" then export", null)]
+    [InlineData("Render only storyboard scene named Caffè", null)]
+    [InlineData("Render only storyboard scene named “Caffè»", null)]
+    [InlineData("Render only storyboard scene named \"Caffè\nNuovo\"", null)]
+    public void Named_selection_is_an_exact_quoted_local_command(string prompt, string? expected)
+    {
+        var route = Parse(prompt, RouteKind.ChatNormal);
+        Assert.Equal(Story, route.Action);
+        var command = ParseStoryCommand(route.Prompt);
+        Assert.Equal(expected is null ? "invalid" : "render-named-scene", command.Operation);
+        Assert.Equal(expected, command.TargetTitle);
+        Assert.Equal(0, command.Number);
+    }
+
+    [Theory]
+    [InlineData("Render only storyboard scene named \"Caffè\"?")]
+    [InlineData("Explain how to render only storyboard scene named \"Caffè\".")]
+    [InlineData("Genera solo la scena dello storyboard intitolata «Caffè»?")]
+    public void Discussion_and_questions_are_not_commands(string prompt) =>
+        Assert.Null(Parse(prompt, RouteKind.ChatNormal).Action);
+
+    [Fact]
+    public void Named_selection_uses_only_a_unique_canonical_title_in_the_current_order()
+    {
+        var (_, _, board) = MakeBoard();
+        Scene second = board.Scenes[1] with { Title = "Caffè" };
+        board = board with { Scenes = [second, board.Scenes[0], board.Scenes[2]] };
+        Assert.Equal([1], NamedSceneOrdinals(board, "CAFFE\u0300"));
+        Assert.Equal((second, 1), Assert.Single(StoryRenderTargets(board, second.RevisionId)));
+        var ambiguous = board with { Scenes = [second, board.Scenes[1] with { Title = "Caffe\u0300" }, board.Scenes[2]] };
+        Assert.Equal([1, 2], NamedSceneOrdinals(ambiguous, "Caffè"));
+        Assert.Empty(NamedSceneOrdinals(board, "Caffe"));
+    }
+
     [Fact]
     public void Focused_ticket_never_queues_an_earlier_missing_or_unconfirmed_scene()
     {
@@ -126,6 +164,15 @@ public sealed class FocusedStoryboardRenderTests
         Assert.Contains("RenderCharacterStoryAsync(board, 1, nextOnly: true, focusedRevision: scene.RevisionId)", view);
         Assert.Contains("Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)", view);
         Assert.Contains("TryGetStoryRenderResumeFocus(owner, board, pin, pinDigest!, resume, out focusedRevision)", view);
+        int dispatch = view.IndexOf("if (command.Operation is ChatCharacterReferencePolicy.RenderSelectedScene or ChatCharacterReferencePolicy.RenderNamedScene)", StringComparison.Ordinal);
+        Assert.True(dispatch >= 0, "Numbered and named selection must share the focused handler.");
+        int endDispatch = view.IndexOf("if (command.Operation is \"render\"", dispatch, StringComparison.Ordinal);
+        string focused = view[dispatch..endDispatch];
+        Assert.Contains("boardVisit != ConversationRevision", focused);
+        Assert.Contains("ChatCharacterReferencePolicy.NamedSceneOrdinals(board, title)", focused);
+        Assert.Contains("if (matches.Length > 1)", focused);
+        Assert.Contains("if (matches is [int exact]) number = exact;", focused);
+        Assert.Contains("ChatCharacterReferencePolicy.NumberedScene(board, number)", focused);
         int target = view.IndexOf("var targets = ChatCharacterReferencePolicy.StoryRenderTargets(board, focusedRevision)", StringComparison.Ordinal);
         int saved = view.IndexOf("HistoryStore.SaveStoryRenderResume(owner, selected", target, StringComparison.Ordinal);
         int loop = view.IndexOf("foreach (var (scene, number) in targets)", saved, StringComparison.Ordinal);
