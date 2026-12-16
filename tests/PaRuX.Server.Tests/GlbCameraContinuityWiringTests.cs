@@ -5,6 +5,30 @@ namespace PaRuX.Server.Tests;
 public sealed class GlbCameraContinuityWiringTests
 {
     [Fact]
+    public void Hiding_the_cached_chat_retires_glb_picker_preview_and_save_for_that_visit()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.Glb.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int opening = view.IndexOf("private async Task OpenLocalGlbAsync(", StringComparison.Ordinal);
+        int preview = view.IndexOf("private async Task PreviewAndOrientGlbAsync(", StringComparison.Ordinal);
+        Assert.True(opening >= 0 && preview > opening);
+        string scope = view[opening..preview];
+
+        Assert.Contains("if (!IsLoaded || Visibility != Visibility.Visible ||", scope);
+        Assert.Contains("StillHere() => IsLoaded && Visibility == Visibility.Visible", scope);
+        int subscribe = scope.IndexOf("RegisterPropertyChangedCallback(VisibilityProperty", StringComparison.Ordinal);
+        int picker = scope.IndexOf("await picker.PickSingleFileAsync()", StringComparison.Ordinal);
+        Assert.True(subscribe >= 0 && picker > subscribe);
+        Assert.Contains("if (Visibility != Visibility.Visible) Invalidate();", scope);
+        Assert.Contains("if (selected == null || !StillHere()) return;", scope);
+        Assert.Contains("PreviewAndOrientGlbAsync(session, owner, root, path, StillHere", scope);
+        Assert.Contains("UnregisterPropertyChangedCallback(VisibilityProperty, visibilityCallback);", scope);
+    }
+
+    [Fact]
     public void Recentring_stays_with_the_exact_loaded_camera_and_does_not_change_the_reviewed_model()
     {
         const string relative = "src/PaRuX.App/Views/ChatView.Glb.cs";

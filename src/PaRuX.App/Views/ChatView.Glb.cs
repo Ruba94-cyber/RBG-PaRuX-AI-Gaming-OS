@@ -29,7 +29,7 @@ public sealed partial class ChatView
 
     private async Task OpenLocalGlbAsync(ChatAttachment? sourceCard = null)
     {
-        if (XamlRoot is not { } root || GamingManager.Current.IsActive) return;
+        if (!IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } root || GamingManager.Current.IsActive) return;
         ChatSession session = ChatSession.Current;
         Conversation owner = session.Conversation;
         if (owner.IsIncognito) return;
@@ -39,7 +39,7 @@ public sealed partial class ChatView
         using var lifetime = new CancellationTokenSource();
         CancellationToken ct = lifetime.Token;
         ContentDialog? showing = null;
-        bool StillHere() => !owner.IsIncognito && !ct.IsCancellationRequested && ReferenceEquals(XamlRoot, root) && !gaming.IsActive
+        bool StillHere() => IsLoaded && Visibility == Visibility.Visible && !owner.IsIncognito && !ct.IsCancellationRequested && ReferenceEquals(XamlRoot, root) && !gaming.IsActive
             && ReferenceEquals(owner, session.Conversation)
             && (sourceCard == null || session.CanEditChatMedia(owner, sourceCard, selectedPath));
         void Invalidate()
@@ -63,6 +63,11 @@ public sealed partial class ChatView
         session.ConversationChanged += Invalidate;
         Unloaded += OnUnloaded;
         gaming.StateChanged += OnGamingChanged;
+        long visibilityCallback = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+        {
+            // Moving to another workspace hides the cached Chat without unloading it.
+            if (Visibility != Visibility.Visible) Invalidate();
+        });
         try
         {
             if (!StillHere()) return;
@@ -94,6 +99,7 @@ public sealed partial class ChatView
         finally
         {
             showing = null;
+            UnregisterPropertyChangedCallback(VisibilityProperty, visibilityCallback);
             gaming.StateChanged -= OnGamingChanged;
             Unloaded -= OnUnloaded;
             session.ConversationChanged -= Invalidate;
