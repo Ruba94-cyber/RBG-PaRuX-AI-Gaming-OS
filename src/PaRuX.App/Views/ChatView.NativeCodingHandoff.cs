@@ -898,7 +898,9 @@ namespace PaRuX.Views
             internal int FindingsPage { get; set; }
             internal bool FindingsOpenOnly { get; set; }
             internal string FindingsFileFilter { get; set; } = string.Empty;
+            internal string? FindingsExactFileGroup { get; set; }
             internal TextBox? FindingsFileFilterControl { get; set; }
+            internal Button? FindingsClearExactPathControl { get; set; }
         }
 
         private void UpdateCodingPublishedReviewRegion(StackPanel panel, CodingPublishedReviewRegion region,
@@ -908,7 +910,10 @@ namespace PaRuX.Views
             bool restoreFilterFocus = priorFilter is not null && priorFilter.FocusState != FocusState.Unfocused;
             int selectionStart = restoreFilterFocus ? priorFilter!.SelectionStart : 0;
             int selectionLength = restoreFilterFocus ? priorFilter!.SelectionLength : 0;
+            bool restoreExactClearFocus = region.FindingsClearExactPathControl is { } priorClear
+                && priorClear.FocusState != FocusState.Unfocused;
             region.FindingsFileFilterControl = null;
+            region.FindingsClearExactPathControl = null;
             panel.Children.Clear();
             AppendCodingReviewStatusUi(panel, region, message, task);
             panel.Visibility = panel.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -917,6 +922,9 @@ namespace PaRuX.Views
                 int start = Math.Clamp(selectionStart, 0, filter.Text.Length);
                 filter.Select(start, Math.Clamp(selectionLength, 0, filter.Text.Length - start));
             }
+            else if (restoreExactClearFocus
+                && region.FindingsClearExactPathControl is { Visibility: Visibility.Visible } clearExact)
+                clearExact.Focus(FocusState.Programmatic);
         }
 
         /// <summary>
@@ -937,15 +945,17 @@ namespace PaRuX.Views
             catch (System.Text.Json.JsonException) { return; }
             if (status == null) return;
 
-            if (status.Findings is { Count: > 0 })
+            if (status.Findings is { Count: > 0 } || region.FindingsExactFileGroup is not null)
             {
-                var allPages = new CodingReviewFindingPages(status.Findings.Where(finding => finding != null));
+                var findings = status.Findings ?? [];
+                var allPages = new CodingReviewFindingPages(findings.Where(finding => finding != null));
                 HashSet<string>? navigableFindingIds = CodingTaskApplyAdmissionPolicy.CanApply(task, message.CodeTaskId)
-                    ? CodingPublishedFindingTarget.UniquePublishedIds(status.Findings) : null;
+                    ? CodingPublishedFindingTarget.UniquePublishedIds(findings) : null;
                 CodingReviewFindingPages? openPages = null;
                 CodingReviewFindingPages CurrentPages() =>
                     (region.FindingsOpenOnly ? openPages ??= allPages.OnlyOpen() : allPages)
-                        .FilterByFile(region.FindingsFileFilter);
+                        .FilterByFile(region.FindingsFileFilter)
+                        .FilterByExactFileGroup(region.FindingsExactFileGroup);
                 var pages = CurrentPages();
                 var findingsStack = new StackPanel { Spacing = 2, Margin = new Thickness(0, 4, 0, 4) };
                 findingsStack.Children.Add(new TextBlock
@@ -973,6 +983,16 @@ namespace PaRuX.Views
                     IsChecked = region.FindingsOpenOnly
                 }, "CodingTask_Findings_OpenOnly");
                 filters.Children.Add(openOnly);
+                var exactFileLabel = AutoId(new TextBlock { TextWrapping = TextWrapping.Wrap },
+                    "CodingTask_Findings_ExactFile");
+                AutomationProperties.SetLiveSetting(exactFileLabel, AutomationLiveSetting.Polite);
+                filters.Children.Add(exactFileLabel);
+                var clearExactFile = AutoId(new Button
+                {
+                    Content = T("Clear exact path", "Azzera percorso esatto")
+                }, "CodingTask_Findings_ClearExactFile");
+                region.FindingsClearExactPathControl = clearExactFile;
+                filters.Children.Add(clearExactFile);
                 findingsStack.Children.Add(filters);
 
                 int page = pages.ClampPage(region.FindingsPage);
@@ -996,6 +1016,7 @@ namespace PaRuX.Views
                     region.FindingsPage = page;
                     IReadOnlyList<AgentReviewFindingStatusDto> visible = pages.GetPage(page);
                     rows.Children.Clear();
+                    var filesOnPage = new HashSet<string>(StringComparer.Ordinal);
                     foreach (AgentReviewFindingStatusDto finding in visible)
                     {
                         string line = "[" + finding.State + "] " + finding.Severity + "  " + finding.File + ":" + finding.StartLine
@@ -1008,6 +1029,26 @@ namespace PaRuX.Views
                             TextWrapping = TextWrapping.Wrap,
                             Opacity = finding.State == "fixed" ? 0.6 : 0.9
                         });
+                        if (region.FindingsExactFileGroup is null && finding.File is { } publishedPath
+                            && filesOnPage.Add(publishedPath)
+                            && CodingReviewFindingPages.DisplayExactFileGroup(publishedPath) is { } displayPath)
+                        {
+                            var showFile = AutoId(new Button
+                            {
+                                Content = T("Show findings for this exact path", "Mostra i risultati per questo percorso esatto"),
+                                Padding = new Thickness(10, 4, 10, 4)
+                            }, "CodingTask_Findings_OnlyThisPath");
+                            SetCodingActionHelp(showFile, displayPath);
+                            showFile.Click += (_, _) =>
+                            {
+                                if (!showFile.IsLoaded || !ReferenceEquals(region.FindingsFileFilterControl, filter)
+                                    || !rows.Children.Contains(showFile) || region.FindingsExactFileGroup is not null) return;
+                                region.FindingsExactFileGroup = publishedPath;
+                                ApplyFindingFilters();
+                                clearExactFile.Focus(FocusState.Programmatic);
+                            };
+                            rows.Children.Add(showFile);
+                        }
                         if (navigableFindingIds is not null && task.ReviewStatusJson is { } observedReview
                             && CodingPublishedFindingTarget.From(finding, navigableFindingIds) is { } target)
                         {
@@ -1026,7 +1067,13 @@ namespace PaRuX.Views
                     }
 
                     int offset = page * CodingReviewFindingPages.PageSize;
-                    bool filtered = region.FindingsOpenOnly || !string.IsNullOrWhiteSpace(region.FindingsFileFilter);
+                    string? selectedPath = CodingReviewFindingPages.DisplayExactFileGroup(region.FindingsExactFileGroup);
+                    exactFileLabel.Text = selectedPath is null ? string.Empty
+                        : T("Exact reported path: ", "Percorso segnalato esatto: ") + selectedPath;
+                    exactFileLabel.Visibility = clearExactFile.Visibility = region.FindingsExactFileGroup is null
+                        ? Visibility.Collapsed : Visibility.Visible;
+                    bool filtered = region.FindingsExactFileGroup is not null || region.FindingsOpenOnly
+                        || !string.IsNullOrWhiteSpace(region.FindingsFileFilter);
                     range.Text = visible.Count == 0
                         ? filtered ? T("No findings match these filters.", "Nessun risultato corrisponde ai filtri.")
                             : T("No findings can be displayed.", "Nessun risultato visualizzabile.")
@@ -1055,6 +1102,14 @@ namespace PaRuX.Views
                 }
                 openOnly.Checked += (_, _) => { region.FindingsOpenOnly = true; ApplyFindingFilters(); };
                 openOnly.Unchecked += (_, _) => { region.FindingsOpenOnly = false; ApplyFindingFilters(); };
+                clearExactFile.Click += (_, _) =>
+                {
+                    if (!clearExactFile.IsLoaded || !ReferenceEquals(region.FindingsFileFilterControl, filter)
+                        || region.FindingsExactFileGroup is null) return;
+                    region.FindingsExactFileGroup = null;
+                    filter.Focus(FocusState.Programmatic);
+                    ApplyFindingFilters();
+                };
                 reset.Click += (_, _) =>
                 {
                     filter.Text = string.Empty;

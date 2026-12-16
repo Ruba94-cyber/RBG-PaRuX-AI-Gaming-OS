@@ -69,6 +69,21 @@ namespace PaRuX.Services
                 && path.Replace('\\', '/').Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray());
         }
 
+        // A displayed group names a literal published path, not an actual
+        // file identity. Case aliases and other path spellings stay distinct.
+        internal static string? DisplayExactFileGroup(string? path) =>
+            CodingHunkReviewPlanner.FormatPickerPath(path)
+            ?? (path is { Length: <= 512 } && CodingHunkReviewDiffReader.IsOrdinarySpacedPath(path) ? path : null);
+
+        internal CodingReviewFindingPages FilterByExactFileGroup(string? path)
+        {
+            if (path is null) return this;
+            if (DisplayExactFileGroup(path) is null)
+                return new CodingReviewFindingPages(Array.Empty<AgentReviewFindingStatusDto>());
+            return new CodingReviewFindingPages(_ordered.Where(finding =>
+                string.Equals(finding.File, path, StringComparison.Ordinal)).ToArray());
+        }
+
         internal CodingReviewFindingPages OnlyOpen() => OpenCount == Total
             ? this : new CodingReviewFindingPages(_ordered.AsSpan(0, OpenCount).ToArray());
 

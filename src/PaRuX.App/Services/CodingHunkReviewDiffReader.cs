@@ -52,7 +52,7 @@ namespace PaRuX.Services
         // Do not admit a spaced name for selective review/apply. Merely recognize
         // a narrowly bounded ordinary spelling and omit it without hiding other
         // manifest defects (e.g. leading/trailing whitespace or case collisions).
-        private static bool IsOrdinarySpacedPath(string path) =>
+        internal static bool IsOrdinarySpacedPath(string path) =>
             path.Contains(' ') && SafePath(path.Replace(' ', '_'))
             && path.Split('/').All(part => part[0] != ' ' && part[^1] != ' '
                 && part.All(c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '.' or '-' or '_' or '(' or ')' or '[' or ']')

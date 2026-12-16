@@ -1,3 +1,5 @@
+- **Windows BIC-09 / exact finding path:** Review findings for one exact reported path without opening a file or changing Apply. Existing filters remain in effect, and a vanished path's group stays empty instead of broadening. The 250 linked and extracted inert-handler checks passed. Native WinUI, VS Code and real Apply were NOT RUN.
+
 - **Windows BIC-13 / image color balance:** The normal Chat image editor adds reversible warm/cool settings while preserving alpha, the original and explicit reviewed-copy save. Grayscale and zero saturation suppress warmth without losing the draft setting. Seventy-five linked synthetic pixel and approval checks passed. Native WIC, WinUI and actual save were NOT RUN.
 
 - **Windows BIC-13 / STL gap profile:** Compare two selected heights and their midpoint on the same inspected original and measurement axis. The 109 linked geometry checks include an ordinary cable clip and two off-center bores; the original is unchanged. Native WinUI, slicer and physical printing were NOT RUN; sampled sections are not proof of fit or continuity.

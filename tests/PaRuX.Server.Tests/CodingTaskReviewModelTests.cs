@@ -101,6 +101,56 @@ namespace PaRuX.Server.Tests
             Assert.Same(open, open.OnlyOpen());
         }
 
+        [Fact]
+        public void Exact_path_group_finds_the_same_file_across_pages_without_case_or_suffix_aliases()
+        {
+            var entries = Enumerable.Range(0, 100).Select(i => Finding(i, "accepted")).ToArray();
+            foreach (var item in entries) item.File = "src/other/Controller.cs";
+            entries[70].File = "src/feature/Controller.cs";
+            entries[77].File = "src/feature/Controller.cs";
+            entries[77].State = "open";
+            entries[79].File = "src/feature/Controller.cs";
+            entries[79].State = "open";
+            entries[80].File = "SRC/feature/Controller.cs";
+            entries[80].State = "open";
+            entries[81].File = "src/feature/Controller.cs.backup";
+            entries[81].State = "open";
+            entries[82].File = @"src\feature\Controller.cs";
+            entries[82].State = "open";
+            var all = new CodingReviewFindingPages(entries);
+
+            var group = all.FilterByFile("Controller.cs").FilterByExactFileGroup("src/feature/Controller.cs");
+            Assert.Equal(new[] { "77", "79", "70" }, group.GetPage(0).Select(item => item.Id));
+            Assert.Equal(new[] { "77", "79" }, group.OnlyOpen().GetPage(0).Select(item => item.Id));
+            Assert.Equal(0, group.ClampPage(3));
+            Assert.Equal(100, all.Total);
+            Assert.Equal("accepted", entries[70].State);
+        }
+
+        [Theory]
+        [InlineData("My Project/Controller.cs", "My Project/Controller.cs")]
+        [InlineData("src/Contrôleur.cs", @"src/Contr\u00F4leur.cs")]
+        [InlineData("src/Controller[1].cs", "src/Controller[1].cs")]
+        [InlineData("../Controller.cs", null)]
+        [InlineData("C:/Controller.cs", null)]
+        [InlineData("src/With\nControl.cs", null)]
+        [InlineData("src/ bad.cs", null)]
+        [InlineData("src/Trailing .cs ", null)]
+        public void Exact_groups_use_a_bounded_visible_literal_path(string raw, string? visible) =>
+            Assert.Equal(visible, CodingReviewFindingPages.DisplayExactFileGroup(raw));
+
+        [Fact]
+        public void Missing_or_undisplayable_group_never_expands_to_other_results()
+        {
+            var other = Finding(1, "open");
+            other.File = "src/controller.cs";
+            var all = new CodingReviewFindingPages(new[] { other });
+            Assert.Empty(all.FilterByExactFileGroup("src/removed.cs").GetPage(0));
+            Assert.Empty(all.FilterByExactFileGroup("../src/controller.cs").GetPage(0));
+            Assert.Empty(all.FilterByExactFileGroup(new string(' ', 513)).GetPage(0));
+            Assert.Same(all, all.FilterByExactFileGroup(null));
+        }
+
         [Theory]
         [InlineData("accepted")]
         [InlineData("rejected")]
