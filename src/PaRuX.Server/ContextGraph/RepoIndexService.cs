@@ -1506,6 +1506,7 @@ public sealed class RepoIndexService
         var seen = new HashSet<string>(StringComparer.Ordinal);
         JvmImportLexicalState? jvm = extension is ".java" or ".kt" ? new(extension == ".kt") : null;
         RustLexicalState? rust = extension == ".rs" ? new() : null;
+        PythonImportLexicalState? python = extension == ".py" ? new() : null;
         foreach (string line in lines.Take(20_000))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -1520,6 +1521,12 @@ public sealed class RepoIndexService
                 bool canReadModule = rust.StartsInCode;
                 rust.Observe(line, cancellationToken);
                 if (!canReadModule) continue;
+            }
+            if (python is not null)
+            {
+                bool canReadImport = python.StartsInCode;
+                python.Observe(line, cancellationToken);
+                if (!canReadImport) continue;
             }
             Match match = Match.Empty;
             try

@@ -63,7 +63,7 @@ public sealed partial class SemanticIndexV2Service
     // Bump when the pinned optional compiler or its declaration projection changes.
     private const int TypeScriptProjectionEpoch = 3;
     private const int TypeScriptTopologyEpoch = 1;
-    private const int PythonTopologyEpoch = 2;
+    private const int PythonTopologyEpoch = 3;
     private const int JvmImportTopologyEpoch = 3;
     private const int RustModuleTopologyEpoch = 2;
     private const int PythonProjectionEpoch = 2;
@@ -564,13 +564,6 @@ ON CONFLICT(alias) DO UPDATE SET
             .Concat(graphRemoved)
             .ToList();
         int byteOrRemovalChangeCount = graphChangedPaths.Count;
-        if (!pythonTopologyCurrent)
-        {
-            // Resolve stored imports again under the new rule, without replacing unchanged symbols
-            // or triggering a full repository rebuild just because the topology policy changed.
-            var changedSet = graphChangedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            graphChangedPaths.AddRange(current.Keys.Where(path => NeedsPythonTopologyRefresh(path) && changedSet.Add(path)));
-        }
         string? ExpectedHash(string path) => current.TryGetValue(path, out var fingerprint) ? fingerprint.Sha256 : null;
         // Interrupted append-only work is itself idempotent and does not enter
         // the replacement journal; an absent epoch witness retries it safely.
@@ -637,10 +630,11 @@ ON CONFLICT(alias) DO UPDATE SET
 
             // The import policy is independent of symbol projection. A retry is idempotent:
             // each source's checked inputs and owned edges commit together before the manifest witnesses this epoch.
-            if (!full && (!javaScriptTopologyCurrent || !typeScriptTopologyCurrent || !jvmImportTopologyCurrent || !rustModuleTopologyCurrent))
+            if (!full && (!javaScriptTopologyCurrent || !typeScriptTopologyCurrent || !jvmImportTopologyCurrent
+                || !rustModuleTopologyCurrent || !pythonTopologyCurrent))
                 _index.RefreshVerifiedImports(root, current.Keys.Where(path =>
                     NeedsJavaScriptTopologyRefresh(path) || NeedsTypeScriptTopologyRefresh(path) || NeedsJvmImportTopologyRefresh(path)
-                    || NeedsRustModuleTopologyRefresh(path)),
+                    || NeedsRustModuleTopologyRefresh(path) || NeedsPythonTopologyRefresh(path)),
                     cancellationToken, ExpectedHash);
             if (!full && declarationRefresh.Length > 0)
                 _index.AppendVerifiedDeclarations(root, declarationRefresh.Where(path => (!IsTypeScript(path)
