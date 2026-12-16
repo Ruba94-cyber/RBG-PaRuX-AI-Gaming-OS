@@ -1918,6 +1918,24 @@ namespace PaRuX.Views
             };
             AutomationProperties.SetAutomationId(undoFollowUp, "Workflows_UndoFollowUp_Button");
             var rangeActions = new StackPanel();
+            var finderQuery = new TextBox
+            {
+                Header = T("Step title or #number", "Titolo o #numero del passaggio"),
+                MaxLength = WorkflowStepEditor.MaximumStepFinderQuery
+            };
+            var finderResults = new ComboBox { Header = T("Matching draft steps", "Passaggi corrispondenti") };
+            var finderGo = new Button { Content = T("Go to selected step", "Vai al passaggio selezionato"), IsEnabled = false };
+            var finderStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            var stepFinder = new Expander
+            {
+                Header = T("Find a draft step", "Trova un passaggio della bozza"),
+                Content = new StackPanel { Spacing = 6, Children = { finderQuery, finderResults, finderGo, finderStatus } }
+            };
+            AutomationProperties.SetAutomationId(finderQuery, "Workflows_DraftFinder_Query");
+            AutomationProperties.SetAutomationId(finderResults, "Workflows_DraftFinder_Results");
+            AutomationProperties.SetAutomationId(finderGo, "Workflows_DraftFinder_Go");
+            AutomationProperties.SetLiveSetting(finderStatus, AutomationLiveSetting.Polite);
+            var draftTargets = new List<(WorkflowStepTemplate Step, StackPanel Card, TextBox NameBox)>();
             bool saving = false;
             bool rangeVisitRetired = false;
             bool RangeVisitCurrent() => !saving && !rangeVisitRetired && ReconnectVisitCurrent();
@@ -1931,6 +1949,12 @@ namespace PaRuX.Views
             void RetireRangeVisit()
             {
                 rangeVisitRetired = true;
+                stepFinder.IsExpanded = false;
+                stepFinder.IsEnabled = false;
+                finderQuery.Text = string.Empty;
+                finderResults.Items.Clear();
+                finderStatus.Text = string.Empty;
+                draftTargets.Clear();
                 rangeActions.Children.Clear();
                 lastRangeCopy = null;
                 undoRangeCopy.Visibility = Visibility.Collapsed;
@@ -1973,11 +1997,50 @@ namespace PaRuX.Views
             }
 
             long editorRender = 0;
+            void RefreshDraftFinder(bool expanding = false)
+            {
+                if (!RangeVisitCurrent() || (!expanding && !stepFinder.IsExpanded)) return;
+                finderResults.Items.Clear();
+                var matches = WorkflowStepEditor.FindDraftSteps(steps, finderQuery.Text);
+                foreach (var match in matches)
+                {
+                    string label = T("Step ", "Passaggio ") + (match.Index + 1);
+                    label += " · " + (match.DisplayTitle is { Length: > 0 } title ? title : T("Untitled", "Senza titolo"));
+                    finderResults.Items.Add(new ComboBoxItem { Content = label, Tag = match });
+                }
+                finderStatus.Text = matches.Count == 0 ? T("No matching draft steps.", "Nessun passaggio corrispondente.")
+                    : T($"Matches: {matches.Count}.", $"Risultati: {matches.Count}.");
+            }
+
+            finderResults.SelectionChanged += (_, _) => finderGo.IsEnabled = finderResults.SelectedItem is ComboBoxItem;
+            finderQuery.TextChanged += (_, _) => RefreshDraftFinder();
+            stepFinder.Expanding += (_, _) => RefreshDraftFinder(expanding: true);
+            stepFinder.Collapsed += (_, _) =>
+            {
+                finderQuery.Text = string.Empty;
+                finderResults.Items.Clear();
+                finderStatus.Text = string.Empty;
+            };
+            finderGo.Click += (_, _) =>
+            {
+                if (!RangeVisitCurrent() || !stepFinder.IsExpanded
+                    || finderResults.SelectedItem is not ComboBoxItem { Tag: WorkflowStepEditor.DraftStepMatch match } selected
+                    || !finderResults.Items.Contains(selected) || !match.IsCurrent(steps)
+                    || match.Index >= draftTargets.Count)
+                    return;
+                var target = draftTargets[match.Index];
+                if (!ReferenceEquals(target.Step, match.Step) || !cards.Children.Contains(target.Card)
+                    || !target.NameBox.IsLoaded || !target.Card.Children.Contains(target.NameBox)) return;
+                target.NameBox.StartBringIntoView();
+                target.NameBox.Focus(FocusState.Programmatic);
+            };
+
             void RenderSteps(int focusIndex = -1, int focusDirection = 0, bool focusPosition = false,
                 bool focusGoal = false, int focusDependency = -1)
             {
                 long rendered = ++editorRender;
                 cards.Children.Clear();
+                draftTargets.Clear();
                 UpdateStarterUndo();
                 UpdateSpliceUndo();
                 UpdateReplacementUndo();
@@ -2141,6 +2204,7 @@ namespace PaRuX.Views
                         if (!OwnsRenderedStep() || step.Name == stepName.Text) return;
                         step.Name = stepName.Text;
                         CheckInsertedDraft();
+                        RefreshDraftFinder();
                     };
                     goal.TextChanged += (_, _) =>
                     {
@@ -2849,7 +2913,9 @@ namespace PaRuX.Views
                     fields.Children.Add(remove);
                     fields.Children.Add(dependents);
                     cards.Children.Add(fields);
+                    draftTargets.Add((step, fields, stepName));
                 }
+                RefreshDraftFinder();
             }
 
             void InsertBlankAt(int position)
@@ -3054,6 +3120,7 @@ namespace PaRuX.Views
                         + previous.VersionNumber + T(" stays unchanged.", " rimane invariata."),
                 TextWrapping = TextWrapping.Wrap
             });
+            panel.Children.Add(stepFinder);
             panel.Children.Add(cards);
             panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { add, undoRemove } });
             panel.Children.Add(undoMove);

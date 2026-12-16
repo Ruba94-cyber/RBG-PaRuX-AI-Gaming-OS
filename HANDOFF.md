@@ -1,3 +1,5 @@
+- **Windows PRX-AUTO-001/004 / draft step finder:** Search the current draft by title or explicit #number and go to the exact existing step without rebuilding its controls or discarding edits. The 136 linked checks and three source parses passed. Native WinUI, keyboard focus, durable save and runtime execution were NOT RUN.
+
 - **Windows BIC-13 / GLB part isolation:** Preview just the exact selected original part as a read-only wireframe with independent framing. Hiding or changing selection retires the preview and leaves the original and any reviewed copy unchanged. Thirty-nine linked checks passed; native WinUI, touch and slicer acceptance were NOT RUN.
 
 - **Windows BIC-16 / Simple batch choice:** Choose one or two exact installed files from up to six eligible Trending options and set which is evaluated first. Unselected options cannot be compared; the dialog distinguishes eligible saved Core evidence from the current batch's observed progress. The 273 linked checks and three source parses passed. Native WinUI, active inference and promotion acceptance were NOT RUN; AUTO authority is unchanged.

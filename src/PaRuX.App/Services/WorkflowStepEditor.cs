@@ -386,6 +386,66 @@ internal static class WorkflowStepEditor
         receipt is not null && !string.Equals(receipt.Id, sourceVersionId, StringComparison.OrdinalIgnoreCase)
         && ConfirmsSavedVersion(submitted, previous: null, receipt);
 
+    internal const int MaximumStepFinderQuery = 80;
+    private const int MaximumFinderTitle = 4096;
+
+    internal sealed record DraftStepMatch(int Index, WorkflowStepTemplate Step, string Title)
+    {
+        internal string DisplayTitle
+        {
+            get
+            {
+                const int limit = 100;
+                string display = Title.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ').Trim();
+                if (display.Length <= limit) return display;
+                int cut = char.IsHighSurrogate(display[limit - 1]) ? limit - 1 : limit;
+                return display[..cut] + "…";
+            }
+        }
+
+        internal bool IsCurrent(IReadOnlyList<WorkflowStepTemplate> steps) => Index >= 0 && Index < steps.Count
+            && ReferenceEquals(steps[Index], Step) && string.Equals(steps[Index].Name ?? string.Empty, Title, StringComparison.Ordinal)
+            && steps.Count(card => ReferenceEquals(card, Step)) == 1;
+    }
+
+    // Only the editable title and current ordinal participate. Never inspect a goal,
+    // a saved/queued run or another workflow. Duplicate titles are separate matches.
+    internal static IReadOnlyList<DraftStepMatch> FindDraftSteps(IReadOnlyList<WorkflowStepTemplate> steps, string query)
+    {
+        if (steps.Count is < 1 or > MaximumSteps || query.Length > MaximumStepFinderQuery || !CanEncodeLiteralText(query))
+            return [];
+        string term = query.Trim();
+        int? ordinal = null;
+        if (term.StartsWith('#'))
+        {
+            var digits = term.AsSpan(1);
+            if (digits.Length is < 1 or > 2 || digits.IndexOfAnyExceptInRange('0', '9') >= 0
+                || !int.TryParse(digits, System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out int requested)
+                || requested <= 0 || requested > steps.Count)
+                return [];
+            ordinal = requested;
+        }
+        else term = term.Normalize(NormalizationForm.FormC);
+
+        var matches = new List<DraftStepMatch>();
+        var counts = new Dictionary<WorkflowStepTemplate, int>(ReferenceEqualityComparer.Instance);
+        foreach (var step in steps)
+            if (step is not null) counts[step] = counts.GetValueOrDefault(step) + 1;
+        for (int i = 0; i < steps.Count; i++)
+        {
+            if (ordinal is int selected && selected != i + 1 || steps[i] is not { } step || counts[step] != 1)
+                continue;
+            string title = step.Name ?? string.Empty;
+            if (title.Length > MaximumFinderTitle || !CanEncodeLiteralText(title)) continue;
+            if (ordinal is null && term.Length != 0
+                && !title.Normalize(NormalizationForm.FormC).Contains(term, StringComparison.OrdinalIgnoreCase))
+                continue;
+            matches.Add(new(i, step, title));
+        }
+        return matches;
+    }
+
     internal sealed record ExpandedStepReview(string Name, string Goal, string? RequestedRole, IReadOnlyList<int> Dependencies,
         int InputSubstitutions);
 
