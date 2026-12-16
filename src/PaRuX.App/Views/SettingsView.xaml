@@ -2369,7 +2369,7 @@
             </StackPanel>
 
             <!-- ==================== Advanced / diagnostics ==================== -->
-            <StackPanel Spacing="{StaticResource PaRuXSpaceS}" Tag="Advanced">
+            <StackPanel Spacing="{StaticResource PaRuXSpaceS}" x:Name="AdvancedDiagnosticsSection" Tag="Advanced">
                 <TextBlock Text="ADVANCED" loc:Loc.ItText="AVANZATE" Style="{StaticResource PaRuXSectionHeaderTextStyle}" Margin="4,0,0,0" />
                 <Border Style="{StaticResource PaRuXCardStyle}">
                     <StackPanel Spacing="{StaticResource PaRuXSpaceL}">
@@ -2382,7 +2382,7 @@
                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
                                 <TextBlock Text="Local AI diagnostics" loc:Loc.ItText="Diagnostica dell&#x27;IA locale" Style="{StaticResource PaRuXBodyStrongTextStyle}" />
                                 <TextBlock
-                                    Text="Live state of llama-server, refreshed every three seconds." loc:Loc.ItText="Stato in tempo reale di llama-server, aggiornato ogni tre secondi."
+                                    Text="Live state of llama-server. Checks every three seconds while this section is open." loc:Loc.ItText="Stato in tempo reale di llama-server. Controllo ogni tre secondi mentre questa sezione è aperta."
                                     Style="{StaticResource PaRuXCaptionTextStyle}" />
                             </StackPanel>
                             <Button Grid.Column="1" Content="Refresh" loc:Loc.ItContent="Aggiorna"

@@ -1,3 +1,5 @@
+- **Windows BIC-04 / Diagnostics refresh:** Hidden settings no longer read Diagnostics, and timer/manual reads share one cancellable slot. Retired results do not publish on reopen; Agents keeps its existing cadence. Three repository contracts and three extracted inert scenarios passed. Native WinUI, GPU timing and physical driver tests were NOT RUN.
+
 - **Windows BIC-08 / returned document excerpts:** Previous and Next move only among visible excerpts from the exact selected returned file/version, without a new search, clipboard use or file open. The 67 linked checks passed. Native WinUI, keyboard, live RAG and Office were NOT RUN.
 
 - **Windows BIC-16 / stale Trending status:** An owner may check an already accepted evaluation after its discovery review expires, on the same attested Core with the exact receipt. A stale completion is visible but closes the batch without counting or triggering another action. The 282 linked checks and three source parses passed. Native WinUI, live evaluation and promotion were NOT RUN; AUTO authority is unchanged.

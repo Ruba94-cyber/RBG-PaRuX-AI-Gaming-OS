@@ -63,6 +63,14 @@ namespace PaRuX.Views
             _diagTimer = _dispatcher.CreateTimer();
             _diagTimer.Interval = TimeSpan.FromSeconds(3);
             _diagTimer.Tick += OnDiagTick;
+            RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible)
+                {
+                    _diagnosticRefresh?.Cancel();
+                    _diagTimer.Stop();
+                }
+            });
 
             DiagEndpoint.Text = T("Endpoint unavailable", "Endpoint non disponibile")
                               + T("   ·   settings at ", "   ·   impostazioni in ") + AppPaths.SettingsFile;
@@ -92,6 +100,8 @@ namespace PaRuX.Views
             };
             Unloaded += (_, _) =>
             {
+                _diagnosticRefresh?.Cancel();
+                _diagTimer.Stop();
                 _backupRestoreViewRevision++;
                 _consoleCurrentMonitorRevision++;
                 RetireBenchmarkTargetDisplay();
@@ -345,6 +355,8 @@ namespace PaRuX.Views
                 RetireBenchmarkTargetDisplay();
             }
             _selectedSettingsCategory = category;
+            if (category != "Advanced")
+                _diagnosticRefresh?.Cancel();
 
             if (SettingsCompactCategoryPicker != null)
             {
@@ -455,9 +467,6 @@ namespace PaRuX.Views
             // Switching a category always reloads its state so hidden panels cannot become stale.
             switch (_selectedSettingsCategory)
             {
-                case "General":
-                    _ = RefreshDiagnosticsAsync();
-                    break;
                 case "Models":
                     if (CorporateMode.IsActive) break; // Already-bundled CPU; only compact model library entry is shown.
                     // The local AI root and runtime components panels live in this category (not "PaRuX Platform").
@@ -6212,12 +6221,33 @@ namespace PaRuX.Views
             _ = RefreshDiagnosticsAsync();
         }
 
+        private CancellationTokenSource? _diagnosticRefresh;
+
+        private bool IsDiagnosticsVisible() =>
+            IsLoaded && Visibility == Visibility.Visible
+            && _selectedSettingsCategory == "Advanced"
+            && AdvancedDiagnosticsSection.Visibility == Visibility.Visible;
+
         private async Task RefreshDiagnosticsAsync()
         {
+            // Timer, category activation and Refresh all use the same UI-thread slot.
+            // A cancelled visit retains the slot until its provider work has unwound.
+            if (_diagnosticRefresh != null || !IsDiagnosticsVisible()) return;
+            using var refresh = new CancellationTokenSource();
+            _diagnosticRefresh = refresh;
+            try { await ReadDiagnosticsAsync(refresh.Token); }
+            finally { _diagnosticRefresh = null; }
+        }
+
+        private async Task ReadDiagnosticsAsync(CancellationToken ct)
+        {
+            bool CanPublish() => !ct.IsCancellationRequested && IsDiagnosticsVisible();
+
             try
             {
                 LocalAiState state = await Task.Run(() =>
-                    LocalAiController.Current.GetStateAsync(CancellationToken.None));
+                    LocalAiController.Current.GetStateAsync(ct), ct);
+                if (!CanPublish()) return;
 
                 DiagHealth.Text = state.Healthy
                     ? T("healthy", "in salute")
@@ -6236,6 +6266,7 @@ namespace PaRuX.Views
             }
             catch (Exception ex)
             {
+                if (!CanPublish()) return;
                 Log.Write("RefreshDiagnostics failed: " + ex.Message);
                 DiagHealth.Text = T("unavailable", "non disponibile");
                 SetHealthDot("PaRuXDotOffBrush");
@@ -6243,7 +6274,8 @@ namespace PaRuX.Views
 
             try
             {
-                string? endpoint = await LocalAiController.Current.GetManagedProviderEndpointAsync(CancellationToken.None);
+                string? endpoint = await LocalAiController.Current.GetManagedProviderEndpointAsync(ct);
+                if (!CanPublish()) return;
                 // SEC-F01: the runtime requires a per-launch key that only PaRuX Core holds, so its own built-in
                 // web page cannot be used from a browser; chat and the Local AI Gateway reach it through Core.
                 DiagEndpoint.Text = T("Endpoint ", "Endpoint ") + (endpoint ?? T("unavailable", "non disponibile"))
@@ -6253,6 +6285,7 @@ namespace PaRuX.Views
             }
             catch (Exception ex)
             {
+                if (!CanPublish()) return;
                 Log.Write("RefreshManagedProviderEndpoint failed: " + ex.Message);
                 DiagEndpoint.Text = T("Endpoint unavailable", "Endpoint non disponibile")
                                   + T("   ·   settings at ", "   ·   impostazioni in ") + AppPaths.SettingsFile;
@@ -6260,7 +6293,8 @@ namespace PaRuX.Views
 
             try
             {
-                ResourceSnapshot resources = await ResourceMonitorService.GetSnapshotAsync(CancellationToken.None);
+                ResourceSnapshot resources = await ResourceMonitorService.GetSnapshotAsync(ct);
+                if (!CanPublish()) return;
                 bool italian = UiText.IsItalian;
                 string gpuDescription = ResourceHardwareSnapshotMapper.DescribeGpu(resources, italian);
                 string usage = ResourceHardwareSnapshotMapper.DescribeDedicatedUsage(resources, italian);
@@ -6271,6 +6305,7 @@ namespace PaRuX.Views
             }
             catch (Exception ex)
             {
+                if (!CanPublish()) return;
                 Log.Write("Resource snapshot failed: " + ex.Message);
                 DiagVram.Text = T("unavailable", "non disponibile");
                 DiagRam.Text = T("unavailable", "non disponibile");
