@@ -4,7 +4,7 @@ namespace PaRuX.Server;
 
 /// <summary>Provider counts only; no estimate or duration is inferred.
 /// Unknown optional fields are compatible with a single known count.
-/// Duplicate evidence or contradictory totals cannot certify any count.</summary>
+/// Duplicate aggregate evidence or contradictory totals cannot certify any count.</summary>
 internal readonly record struct OllamaReportedTokenUsage(int? ReportedPrompt, int? ReportedCompletion, int? Total,
     bool Conflict = false, bool InvalidPrompt = false, bool InvalidCompletion = false)
 {
@@ -57,11 +57,18 @@ internal readonly record struct OllamaReportedTokenUsage(int? ReportedPrompt, in
             if (usage.ValueKind != JsonValueKind.Object) return Conflicting;
 
             int? prompt = null, completion = null, total = null;
-            bool invalidPrompt = false, invalidCompletion = false;
+            bool invalidPrompt = false, invalidCompletion = false, seenCompletionDetails = false;
             var properties = new HashSet<string>(StringComparer.Ordinal);
             foreach (JsonProperty property in usage.EnumerateObject())
             {
                 string name = property.Name;
+                if (string.Equals(name, "completion_tokens_details", StringComparison.OrdinalIgnoreCase))
+                {
+                    invalidCompletion |= seenCompletionDetails || name != "completion_tokens_details"
+                        || HasUnrelayedCompletion(property.Value);
+                    seenCompletionDetails = true;
+                    continue;
+                }
                 if (!properties.Add(name) || IsUsageCaseAlias(name, "prompt_tokens")
                     || IsUsageCaseAlias(name, "completion_tokens") || IsUsageCaseAlias(name, "total_tokens"))
                     return Conflicting;
@@ -73,7 +80,7 @@ internal readonly record struct OllamaReportedTokenUsage(int? ReportedPrompt, in
                 else if (name == "completion_tokens")
                 {
                     completion = Count(property.Value);
-                    invalidCompletion = completion is null && property.Value.ValueKind != JsonValueKind.Null;
+                    invalidCompletion |= completion is null && property.Value.ValueKind != JsonValueKind.Null;
                 }
                 else if (name == "total_tokens" && property.Value.ValueKind != JsonValueKind.Null)
                 {
@@ -100,6 +107,35 @@ internal readonly record struct OllamaReportedTokenUsage(int? ReportedPrompt, in
             InvalidPrompt: InvalidPrompt || other.InvalidPrompt,
             InvalidCompletion: InvalidCompletion || other.InvalidCompletion);
         return Consistent(merged.ReportedPrompt, merged.ReportedCompletion, merged.Total) ? merged : Conflicting;
+    }
+
+    // A provider can bill audio or rejected predictions in its aggregate
+    // completion field even though this bridge did not return those tokens.
+    // Unknown or contradictory subset evidence cannot make eval_count exact.
+    private static bool HasUnrelayedCompletion(JsonElement details)
+    {
+        if (details.ValueKind == JsonValueKind.Null) return false;
+        if (details.ValueKind != JsonValueKind.Object) return true;
+        bool audioSeen = false, rejectedSeen = false;
+        foreach (JsonProperty property in details.EnumerateObject())
+        {
+            string name = property.Name;
+            if (IsUsageCaseAlias(name, "audio_tokens") || IsUsageCaseAlias(name, "rejected_prediction_tokens"))
+                return true;
+            if (name == "audio_tokens")
+            {
+                if (audioSeen) return true;
+                audioSeen = true;
+            }
+            else if (name == "rejected_prediction_tokens")
+            {
+                if (rejectedSeen) return true;
+                rejectedSeen = true;
+            }
+            else continue;
+            if (property.Value.ValueKind != JsonValueKind.Null && Count(property.Value) != 0) return true;
+        }
+        return false;
     }
 
     // Protocol field names are exact. A differently cased alias is not an

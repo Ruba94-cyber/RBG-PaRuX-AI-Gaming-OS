@@ -37,6 +37,54 @@ public sealed class OllamaUsageEventTests
         if (completion.ValueKind != JsonValueKind.Undefined) Assert.Equal(2, completion.GetInt32());
     }
 
+    [Theory]
+    [InlineData(""" "completion_tokens_details":{"audio_tokens":2} """, false)]
+    [InlineData(""" "completion_tokens_details":{"rejected_prediction_tokens":1} """, false)]
+    [InlineData(""" "completion_tokens_details":{"audio_tokens":-1} """, false)]
+    [InlineData(""" "completion_tokens_details":{"rejected_prediction_tokens":"0"} """, false)]
+    [InlineData(""" "Completion_Tokens_Details":{"audio_tokens":0} """, false)]
+    [InlineData(""" "completion_tokens_details":{"Audio_Tokens":0} """, false)]
+    [InlineData(""" "completion_tokens_details":{"audio_tokens":0,"audio_tokens":0} """, false)]
+    [InlineData(""" "completion_tokens_details":null,"completion_tokens_details":null """, false)]
+    [InlineData(""" "completion_tokens_details":[] """, false)]
+    [InlineData(""" "completion_tokens_details":{"audio_tokens":0,"rejected_prediction_tokens":null} """, true)]
+    [InlineData(""" "completion_tokens_details":{"reasoning_tokens":1,"vendor_metric":3} """, true)]
+    [InlineData(""" "completion_tokens_details":null """, true)]
+    public async Task Unrelayed_or_uncertain_completion_details_cannot_recertify_ollama_eval_count(string details, bool publish)
+    {
+        // Put the subset before the aggregate in this frame, then deliver
+        // a separate clean report for the same reply to test sticky invalidation.
+        string observed = "data: {\"choices\":[],\"usage\":{" + details
+            + ",\"prompt_tokens\":9,\"completion_tokens\":2,\"total_tokens\":11}}";
+        var frames = await TranslateAsync(string.Join("\n\n", [Answer, Finish, observed, Usage, "data: [DONE]", ""]));
+        Assert.Equal("first", frames[0].GetProperty("message").GetProperty("content").GetString());
+        var terminal = frames[^1];
+        Assert.Equal(9, terminal.GetProperty("prompt_eval_count").GetInt32());
+        Assert.Equal(publish, terminal.TryGetProperty("eval_count", out var completion));
+        if (publish) Assert.Equal(2, completion.GetInt32());
+    }
+
+    [Theory]
+    [InlineData("""{"audio_tokens":1}""", false)]
+    [InlineData("""{"rejected_prediction_tokens":1}""", false)]
+    [InlineData("""{"audio_tokens":0,"rejected_prediction_tokens":0}""", true)]
+    [InlineData("""{"other_tokens":7}""", true)]
+    public void Buffered_reply_does_not_count_explicit_unrelayed_completion(string details, bool publish)
+    {
+        string json = """{"choices":[{"index":0,"message":{"content":"visible"}}],"usage":{"prompt_tokens":9,"completion_tokens":2,"total_tokens":11,"completion_tokens_details":"""
+            + details + "}}";
+        MethodInfo frame = typeof(OllamaCompatibilityEndpoints)
+            .GetMethod("FrameFromOpenAi", BindingFlags.Static | BindingFlags.NonPublic)!;
+        string result = Assert.IsType<string>(frame.Invoke(null, new object?[]
+            { "example-model", "fixture", json, false, false, false, null, null }));
+        using var document = JsonDocument.Parse(result);
+        var root = document.RootElement;
+        Assert.Equal("visible", root.GetProperty("message").GetProperty("content").GetString());
+        Assert.Equal(9, root.GetProperty("prompt_eval_count").GetInt32());
+        Assert.Equal(publish, root.TryGetProperty("eval_count", out var completion));
+        if (publish) Assert.Equal(2, completion.GetInt32());
+    }
+
     [Fact]
     public async Task Invalid_prompt_alone_before_more_text_does_not_make_later_completion_stale()
     {
