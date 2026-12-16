@@ -44,11 +44,35 @@ public sealed class PlayniteOptionalStartupWiringTests
         int status = startup.IndexOf("await PlayniteClient.Current.GetStatusAsync()", StringComparison.Ordinal);
         int admit = startup.IndexOf("_consoleLaunchAdmission.Wait(0)", StringComparison.Ordinal);
         int current = startup.IndexOf("if (!CanDispatch()) return;", StringComparison.Ordinal);
-        int launch = startup.IndexOf("await PlayniteClient.Current.LaunchAsync(null, PlayniteDisplayId())", StringComparison.Ordinal);
+        int launch = startup.IndexOf("await PlayniteClient.Current.LaunchAtStartupAsync(PlayniteDisplayId())", StringComparison.Ordinal);
         int watch = startup.IndexOf("if (IsCurrent() && result.Succeeded", StringComparison.Ordinal);
         int release = startup.IndexOf("finally { _consoleLaunchAdmission.Release(); }", StringComparison.Ordinal);
         Assert.True(status >= 0 && status < admit && admit < current && current < launch && launch < watch && watch < release);
     }
+    [Fact]
+    public void Independent_startup_has_a_distinct_owner_route_and_never_uses_manual_fallback()
+    {
+        const string endpoint = "src/PaRuX.Server/Orchestration/Gaming/Playnite/PlayniteEndpoints.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, endpoint))) root = root.Parent;
+        Assert.NotNull(root);
+        string core = File.ReadAllText(Path.Combine(root.FullName, endpoint));
+        int begin = core.IndexOf("app.MapPost(root + \"/launch-at-startup\"", StringComparison.Ordinal);
+        int next = core.IndexOf("app.MapPost(root + \"/launch-connected-tv\"", StringComparison.Ordinal);
+        Assert.True(begin >= 0 && next > begin);
+        string route = core[begin..next];
+        Assert.Contains("launcher.LaunchAtStartup(", route);
+        Assert.Contains("!ct.IsCancellationRequested && !session.GameRunningAtDispatch && !runtime.GamingMode", route);
+        Assert.Contains("}).RequireDesktopOwner();", route);
+
+        string client = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/PlayniteClient.cs"));
+        int clientBegin = client.IndexOf("LaunchAtStartupAsync(", StringComparison.Ordinal);
+        int clientEnd = client.IndexOf("LaunchForConnectedTvAsync(", StringComparison.Ordinal);
+        Assert.True(clientBegin >= 0 && clientEnd > clientBegin);
+        Assert.Contains("HttpMethod.Post, Root + \"/launch-at-startup\"", client[clientBegin..clientEnd]);
+        Assert.DoesNotContain("LaunchAsync(", client[clientBegin..clientEnd]);
+    }
+
     [Fact]
     public void Manual_console_start_rechecks_shutting_down_gaming_and_cancellation_during_preflight()
     {
@@ -100,7 +124,10 @@ public sealed class PlayniteOptionalStartupWiringTests
         Assert.True(beforeMinimize > minimize && beforeMinimize < startup.IndexOf("p.Minimize();", minimize, StringComparison.Ordinal));
         Assert.Contains("TryMinimizeForPlayniteConsole();", Read("LogonStartup"));
         Assert.Contains("TryMinimizeForPlayniteConsole())", Read("ConsoleStartup"));
-        Assert.Contains("CanChangePlayniteForeground, TimeSpan.FromSeconds(12)", startup);
+        int retry = startup.IndexOf("bool MayRaise()", StringComparison.Ordinal);
+        int handoffRaise = startup.IndexOf("MayRaise, TimeSpan.FromSeconds(12)", StringComparison.Ordinal);
+        Assert.True(retry >= 0 && handoffRaise > retry);
+        Assert.Contains("&& CanChangePlayniteForeground();", startup[retry..handoffRaise]);
         string mode = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "ConsoleModeReadiness.cs"));
         Assert.Contains("or ConsolePlayniteStartResult.AcceptedWithoutDesktopHandoff => ConsoleStartFollowUp.StayOpen", mode);
 

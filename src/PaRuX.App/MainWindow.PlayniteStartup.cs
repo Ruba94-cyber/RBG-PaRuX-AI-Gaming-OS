@@ -46,7 +46,7 @@ public sealed partial class MainWindow
             try
             {
                 if (!CanDispatch()) return;
-                var result = await PlayniteClient.Current.LaunchAsync(null, PlayniteDisplayId());
+                var result = await PlayniteClient.Current.LaunchAtStartupAsync(PlayniteDisplayId());
                 Log.Write("Playnite startup: " + (result.Value?.Outcome ?? result.Error ?? "no answer"));
                 if (IsCurrent() && result.Succeeded &&
                     PlayniteLauncherAvailability.ConfirmOwnedLaunchReturn(result.Value) is { } anchor)

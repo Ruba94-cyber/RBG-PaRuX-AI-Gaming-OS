@@ -63,6 +63,10 @@ namespace PaRuX.Services
         public Task<GamingCallResult<PlayniteLaunchResultDto>> LaunchAsync(string? mode, string? displayId, CancellationToken ct = default, bool explicitRequest = false) =>
             SendAsync<PlayniteLaunchResultDto>(HttpMethod.Post, Root + "/launch", new PlayniteLaunchRequest { Mode = mode, DisplayId = displayId, Explicit = explicitRequest }, ct);
 
+        internal Task<GamingCallResult<PlayniteLaunchResultDto>> LaunchAtStartupAsync(string? displayId) =>
+            SendAsync<PlayniteLaunchResultDto>(HttpMethod.Post, Root + "/launch-at-startup",
+                new PlayniteLaunchRequest { DisplayId = displayId }, default);
+
         internal Task<GamingCallResult<PlayniteLaunchResultDto>> LaunchForConnectedTvAsync(PlayniteConnectedTvLaunchRequest target, CancellationToken ct) =>
             SendAsync<PlayniteLaunchResultDto>(HttpMethod.Post, Root + "/launch-connected-tv", target, ct);
 

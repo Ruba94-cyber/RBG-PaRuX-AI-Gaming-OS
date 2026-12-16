@@ -231,6 +231,119 @@ public sealed class PlayniteLauncherTests
     }
 
     [Theory]
+    [InlineData("off")]
+    [InlineData("off-on")]
+    [InlineData("skip-unskip")]
+    [InlineData("mode")]
+    [InlineData("located-folder")]
+    public void Optional_sign_in_refuses_a_retired_saved_startup_choice_before_start(string change)
+    {
+        var (launcher, host, env, component, dir) = Make();
+        try
+        {
+            var store = new PlayniteSettingsStore(Path.Combine(dir, "settings.json"));
+            Assert.NotNull(store.Save(new() { LaunchAtStartup = true }).Saved);
+            env.OnProcessSnapshot = () =>
+            {
+                if (change == "skip-unskip")
+                {
+                    Assert.True(store.SetSkipped(true));
+                    Assert.True(store.SetSkipped(false));
+                }
+                else if (change == "located-folder")
+                    Assert.True(store.SetLocatedFolder(dir));
+                else
+                {
+                    var edited = store.Get();
+                    if (change == "mode") edited.StartMode = PlayniteModes.Console;
+                    else edited.LaunchAtStartup = false;
+                    Assert.NotNull(store.Save(edited).Saved);
+                    if (change == "off-on")
+                    {
+                        edited.LaunchAtStartup = true;
+                        Assert.NotNull(store.Save(edited).Saved);
+                    }
+                }
+            };
+            PlayniteLaunchResultDto result = launcher.LaunchAtStartup(
+                () => component, store, displayId: null, canDispatch: () => true);
+            Assert.False(result.Ok);
+            Assert.Empty(host.Starts);
+            Assert.Empty(host.Focused);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void Optional_sign_in_never_steals_focus_after_opt_out_or_late_game(bool owned, bool lateGame)
+    {
+        var (launcher, host, env, component, dir) = Make();
+        try
+        {
+            var store = new PlayniteSettingsStore(Path.Combine(dir, "settings.json"));
+            Assert.NotNull(store.Save(new() { LaunchAtStartup = true }).Saved);
+            if (owned)
+                Assert.True(launcher.Launch(component, store.Get(), PlayniteModes.Desktop, null).Ok);
+            else
+                env.Running.Add(new(71, component.DesktopExe!));
+            PlayniteLaunchResultDto result = launcher.LaunchAtStartup(() =>
+            {
+                if (!lateGame) Assert.NotNull(store.Save(new() { LaunchAtStartup = false }).Saved);
+                return component;
+            }, store, displayId: null, canDispatch: () => !lateGame);
+            Assert.False(result.Ok);
+            Assert.Empty(host.Focused);
+            Assert.Equal(owned ? 1 : 0, host.Starts.Count);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void Optional_sign_in_keeps_the_saved_display_fallback_and_ignores_unrelated_prefs()
+    {
+        var (launcher, host, _, component, dir) = Make(displayConnected: false);
+        try
+        {
+            var store = new PlayniteSettingsStore(Path.Combine(dir, "settings.json"));
+            Assert.NotNull(store.Save(new()
+            {
+                LaunchAtStartup = true, StartMode = PlayniteModes.Console, ConsoleOnlyWhenTargetConnected = true,
+                TargetDisplayId = "display:fixture", FallbackWithoutDisplay = ConsoleStartupPolicy.FallbackMinimized
+            }).Saved);
+            PlayniteLaunchResultDto result = launcher.LaunchAtStartup(() =>
+            {
+                var same = store.Get();
+                same.AiYieldEnabled = false;
+                Assert.NotNull(store.Save(same).Saved);
+                return component;
+            }, store, displayId: null, canDispatch: () => true);
+            Assert.True(result.Ok);
+            Assert.Equal(PlayniteModes.Desktop, result.Mode);
+            Assert.True(Assert.Single(host.Starts).Minimized);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void Startup_opt_out_does_not_disable_an_explicit_manual_launch()
+    {
+        var (launcher, host, _, component, dir) = Make();
+        try
+        {
+            var store = new PlayniteSettingsStore(Path.Combine(dir, "settings.json"));
+            Assert.False(launcher.LaunchAtStartup(() => throw new InvalidOperationException("Startup must not probe"),
+                store, displayId: null, canDispatch: () => true).Ok);
+            Assert.True(launcher.Launch(component, store.Get(), PlayniteModes.Console, null, explicitRequest: true).Ok);
+            Assert.EndsWith("Playnite.FullscreenApp.exe", Assert.Single(host.Starts).Exe);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Theory]
     [InlineData(null, true, false)]
     [InlineData("display:fixture", false, false)]
     [InlineData("display:fixture", true, true)]

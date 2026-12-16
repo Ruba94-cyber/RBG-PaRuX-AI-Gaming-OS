@@ -149,9 +149,32 @@ internal sealed class PlayniteLauncher
             return current.ConsoleStartsPlaynite && !current.Skipped && canDispatch();
         });
 
+    internal PlayniteLaunchResultDto LaunchAtStartup(Func<PlayniteComponentDto> inspect,
+        PlayniteSettingsStore settings, string? displayId, Func<bool> canDispatch)
+    {
+        var (generation, saved) = settings.ReadStartupChoice();
+        if (!saved.LaunchAtStartup || saved.Skipped)
+            return Refused("Playnite startup is no longer enabled; nothing was changed.");
+        return LaunchCore(inspect(), saved, requestedMode: null, displayId, explicitRequest: false,
+            requireConnectedDisplay: false, stableDisplayId: null, canDispatch: null,
+            startup: new StartupDispatch(settings, generation, canDispatch));
+    }
+
+    private sealed record StartupDispatch(PlayniteSettingsStore Settings, long Generation, Func<bool> CanDispatch)
+    {
+        internal bool TryRun<T>(Func<T> action, out T result)
+        {
+            // Game state/cancellation can retire an admitted request while startup probes run.
+            bool saved = Settings.TryRunStartupAction(Generation,
+                () => CanDispatch() ? (true, action()) : (false, default(T)!), out (bool ran, T value) receipt);
+            result = receipt.value;
+            return saved && receipt.ran;
+        }
+    }
+
     private PlayniteLaunchResultDto LaunchCore(PlayniteComponentDto component, PlayniteSettingsDto settings,
         string? requestedMode, string? requestedDisplay, bool explicitRequest, bool requireConnectedDisplay,
-        string? stableDisplayId, Func<bool>? canDispatch, IOwnedPlayniteProcess? switchSource = null)
+        string? stableDisplayId, Func<bool>? canDispatch, IOwnedPlayniteProcess? switchSource = null, StartupDispatch? startup = null)
     {
         if (settings.Skipped) return Refused("Playnite is skipped. Choose it again in Settings before starting it.");
         if (requireConnectedDisplay && !settings.ConsoleStartsPlaynite)
@@ -179,7 +202,8 @@ internal sealed class PlayniteLauncher
             {
                 if (requireConnectedDisplay) return Refused("Playnite is already running; nothing was changed.");
                 bool sameMode = string.Equals(_ownedMode, mode, StringComparison.Ordinal);
-                bool focused = _host.Focus(owned.Id);
+                if (!TryDispatchStartup(() => _host.Focus(owned.Id), out bool focused))
+                    return Refused("Playnite startup is no longer available; nothing was changed.");
                 return new PlayniteLaunchResultDto
                 {
                     Ok = sameMode,
@@ -201,7 +225,8 @@ internal sealed class PlayniteLauncher
             {
                 if (requireConnectedDisplay) return Refused("Playnite is already running; nothing was changed.");
                 bool sameMode = string.Equals(Path.GetFileName(running.ExePath), Path.GetFileName(exe), StringComparison.OrdinalIgnoreCase);
-                bool focused = _host.Focus(running.Pid);
+                if (!TryDispatchStartup(() => _host.Focus(running.Pid), out bool focused))
+                    return Refused("Playnite startup is no longer available; nothing was changed.");
                 return new PlayniteLaunchResultDto
                 {
                     Ok = sameMode,
@@ -233,7 +258,8 @@ internal sealed class PlayniteLauncher
                 // launch, so a delayed predecessor signal cannot prove this close.
                 if (_owned is { HasExited: true }) _recordOwnedExit?.Invoke();
                 long beforeStart = ClosedCounter;
-                IOwnedPlayniteProcess? started = _host.Start(exe, component.Folder, minimized);
+                if (!TryDispatchStartup(() => _host.Start(exe, component.Folder, minimized), out IOwnedPlayniteProcess? started))
+                    return Refused("Playnite startup is no longer available; nothing was changed.");
                 if (started is null) return Refused("Windows did not start Playnite.");
                 _owned?.Dispose();
                 _owned = started;
@@ -268,6 +294,13 @@ internal sealed class PlayniteLauncher
             {
                 return Refused("Playnite could not be started: " + ex.GetType().Name);
             }
+        }
+
+        bool TryDispatchStartup<T>(Func<T> effect, out T result)
+        {
+            if (startup is not null) return startup.TryRun(effect, out result);
+            result = effect();
+            return true;
         }
     }
 

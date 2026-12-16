@@ -564,6 +564,7 @@ DENY POST /api/v1/gaming/mods/temporary/restore
 DENY POST /api/v1/gaming/playnite/install
 DENY POST /api/v1/gaming/playnite/install/cancel
 DENY POST /api/v1/gaming/playnite/launch
+DENY POST /api/v1/gaming/playnite/launch-at-startup
 DENY POST /api/v1/gaming/playnite/launch-connected-tv
 DENY POST /api/v1/gaming/playnite/locate
 DENY POST /api/v1/gaming/playnite/skip

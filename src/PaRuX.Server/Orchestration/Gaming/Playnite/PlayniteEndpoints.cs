@@ -135,6 +135,21 @@ public static class PlayniteEndpoints
             return result.Outcome == "refused" ? Results.Conflict(result) : Results.Ok(result);
         }).RequireDesktopOwner();
 
+        // A sign-in intent is not an explicit launch. Older Core builds cannot accidentally
+        // interpret it as one, and current Core verifies its saved opt-in at dispatch.
+        app.MapPost(root + "/launch-at-startup", (PlayniteLaunchRequest? request, PlayniteSessionService session,
+            PlayniteLauncher launcher, PlayniteSettingsStore settings, PaRuX.Server.LocalRuntimeService runtime, CancellationToken ct) =>
+        {
+            PlayniteLaunchResultDto? blocked = PlayniteForegroundAdmission.Check(session.GameRunning, runtime.GamingMode);
+            if (blocked is not null) return Results.Conflict(blocked);
+            PlayniteLaunchResultDto result = launcher.LaunchAtStartup(
+                () => session.Component(true), settings, request?.DisplayId,
+                () => !ct.IsCancellationRequested && !session.GameRunningAtDispatch && !runtime.GamingMode);
+            if (result.Outcome == "refused") return Results.Conflict(result);
+            session.Boost();
+            return Results.Ok(result);
+        }).RequireDesktopOwner();
+
         // A separate route ensures a newer App cannot fall back to the permissive legacy launch
         // behavior when connected to an older Core. Only the desktop owner can request it.
         app.MapPost(root + "/launch-connected-tv", (PlayniteConnectedTvLaunchRequest? request, PlayniteSessionService session,

@@ -43,6 +43,36 @@ public sealed class PlayniteSettingsStore
         return p;
     }
 
+    private long _startupGeneration;
+
+    private sealed record StartupChoice(bool Enabled, bool Skipped, string Mode, string? Display,
+        bool NeedsDisplay, string Fallback, string? LocatedFolder)
+    {
+        internal static StartupChoice Capture(Persisted p) => new(p.Settings.LaunchAtStartup, p.Settings.Skipped,
+            p.Settings.StartMode, p.Settings.TargetDisplayId, p.Settings.ConsoleOnlyWhenTargetConnected,
+            p.Settings.FallbackWithoutDisplay, p.LocatedFolder);
+    }
+
+    internal (long Generation, PlayniteSettingsDto Settings) ReadStartupChoice()
+    {
+        lock (_gate) return (_startupGeneration, Copy(_state.Settings));
+    }
+
+    // Only the final synchronous OS action runs inside this gate, not locator or display probes.
+    internal bool TryRunStartupAction<T>(long generation, Func<T> run, out T result)
+    {
+        lock (_gate)
+        {
+            if (generation == _startupGeneration && _state.Settings.LaunchAtStartup && !_state.Settings.Skipped)
+            {
+                result = run();
+                return true;
+            }
+        }
+        result = default!;
+        return false;
+    }
+
     public PlayniteSettingsDto Get() { lock (_gate) return Copy(_state.Settings); }
     public string? LocatedFolder { get { lock (_gate) return _state.LocatedFolder; } }
 
@@ -119,6 +149,7 @@ public sealed class PlayniteSettingsStore
             string temp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(next, JsonOptions));
             File.Move(temp, _path, overwrite: true);
+            if (StartupChoice.Capture(_state) != StartupChoice.Capture(next)) _startupGeneration++;
             _state = next;
             return true;
         }
