@@ -156,11 +156,15 @@ public sealed partial class ChatSession
         bool restorePanelField = command.RestorePanelFieldFromPrevious;
         bool fromChatPair = command.PairedImagePrompt is not null;
         pairedImagePrompt ??= command.PairedImagePrompt;
+        void Refuse(string text) => RecordStoryNotice(text, error: true, persist: !command.RequireSavedCharacter);
         if (IsBusy || _characterIntake || GamingManager.Current.IsActive || !PreparedReviewCurrent()) return false;
         bool DiscussionMatches() => discussionMode is null ? _comicDiscussion is null : MatchesComicDiscussion(discussionMode);
         if (owner.IsIncognito || incompatibleInput || !command.Valid || !DiscussionMatches())
         {
-            if (expectedDraft is null) RecordStoryNotice(fromChatPair
+            if (expectedDraft is null) Refuse(command.RequireSavedCharacter
+                ? T("In a saved chat, use “Using the same saved character, update the text of comic panel 2: caption | image description” without attachments or a skill.",
+                    "In una chat salvata, usa «Con lo stesso personaggio salvato, aggiorna il testo della vignetta 2 del fumetto: didascalia | descrizione» senza allegati o skill.")
+                : fromChatPair
                 ? T("In a saved chat, use “Update the text of comic panel 2: caption | image description” without attachments or a skill.",
                     "In una chat salvata, usa «Aggiorna il testo della vignetta 2 del fumetto: didascalia | descrizione» senza allegati o skill.")
                 : restorePanelField
@@ -205,7 +209,7 @@ public sealed partial class ChatSession
                 : moveTo.HasValue ? T("In a saved chat, use “Move comic panel 3 to position 1” without attachments or a skill.",
                     "In una chat salvata, usa «Sposta la vignetta 3 del fumetto alla posizione 1» senza allegati o skill.")
                 : T("In a saved chat, specify one panel and its replacement text. Do not attach files or select a skill for this edit.",
-                    "In una chat salvata, indica una vignetta e il testo da sostituire. Non allegare file né selezionare una skill per questa modifica."), error: true);
+                    "In una chat salvata, indica una vignetta e il testo da sostituire. Non allegare file né selezionare una skill per questa modifica."));
             return false;
         }
 
@@ -223,7 +227,13 @@ public sealed partial class ChatSession
             ? ComicStoryChat.CaptureRequestDraft(draft) : null;
         ComicStoryDraft? restorePrevious = restorePanelField && parent is not null
             ? ComicPreviousDraft.Resolve(owner, parent, requireUnchangedPinEvent: true) : null;
-        ComicStoryDraft? updated = restorePanelField
+        bool matchesSavedCharacter = false;
+        ComicStoryDraft? updated = command.RequireSavedCharacter
+            ? ComicStoryChat.EditPanelWithSavedCharacter(pairSnapshot, command.Count, command.Text, pairedImagePrompt,
+                pin is not null && LocalStoryboardRenderArchive.IsCanonicalId(pinId)
+                && ChatCharacterReferencePolicy.IsDigest(digest), pinId, digest,
+                parent?.CharacterStoryLifecycleParentId, parent?.CharacterReferenceDigest, out matchesSavedCharacter)
+            : restorePanelField
             ? ComicPreviousDraft.RestorePanelField(restoreCurrent, restorePrevious, command.Count, command.EditPanelField)
             : command.ReplaceNarrative ? draft?.EditStoryText(ComicStoryTextField.Narrative, command.Text)
             : command.EditContinuity ? draft?.EditStoryText(ComicStoryTextField.Continuity, command.Text)
@@ -243,13 +253,19 @@ public sealed partial class ChatSession
             ? draft?.MovePanel(command.Count, position)
             : pairedImagePrompt is not null ? (fromChatPair ? pairSnapshot : draft)?.EditPanelText(command.Count, command.Text, pairedImagePrompt)
             : draft?.EditPanel(command.Count, command.EditPanelField, command.Text);
+        if (command.RequireSavedCharacter && !matchesSavedCharacter)
+        {
+            Refuse(T("The current draft does not match this chat’s saved character. No text, reference or images changed.",
+                "La bozza corrente non corrisponde al personaggio salvato in questa chat. Testo, riferimento e immagini non sono cambiati."));
+            return false;
+        }
         if (parent is null || !LocalStoryboardRenderArchive.IsCanonicalId(parentId)
             || (pin is not null && (image is null || !LocalStoryboardRenderArchive.IsCanonicalId(pinId)
                 || !ChatCharacterReferencePolicy.IsDigest(digest)))
             || parent.CharacterStoryLifecycleParentId != pinId || parent.CharacterReferenceDigest != digest
             || updated is null)
         {
-            if (expectedDraft is null) RecordStoryNotice(restorePanelField
+            if (expectedDraft is null) Refuse(restorePanelField
                 ? T("The matching previous text for that panel could not be verified. No draft or image was changed.",
                     "Non è stato possibile verificare il testo precedente di quella vignetta. Nessuna bozza o immagine è cambiata.")
                 : command.ReplaceNarrative
@@ -288,7 +304,7 @@ public sealed partial class ChatSession
                 : moveTo.HasValue ? T("The current comic draft does not have both requested positions, or its reference changed. Nothing was moved.",
                     "La bozza corrente non contiene entrambe le posizioni richieste o il suo riferimento è cambiato. Nessuna vignetta è stata spostata.")
                 : T("This panel or text could not be used in the current comic draft. The draft and images were not changed.",
-                    "Non è stato possibile usare questa vignetta o questo testo nella bozza corrente. Bozza e immagini non sono cambiate."), error: true);
+                    "Non è stato possibile usare questa vignetta o questo testo nella bozza corrente. Bozza e immagini non sono cambiate."));
             return false;
         }
 
@@ -339,6 +355,9 @@ public sealed partial class ChatSession
             : moveTo is { } destination
             ? T($"Moved panel {command.Count} to position {destination} in a new text draft. The narrative and previous draft were kept. No images were moved, reused, or generated.",
                 $"Vignetta {command.Count} spostata alla posizione {destination} in una nuova bozza testuale. Il racconto e la bozza precedente sono rimasti invariati. Nessuna immagine è stata spostata, riutilizzata o generata.")
+            : command.RequireSavedCharacter
+            ? T($"Updated only panel {command.Count} text. The same saved character, previous draft and images were kept. No image was generated.",
+                $"Aggiornato solo il testo della vignetta {command.Count}. Il personaggio salvato, la bozza precedente e le immagini restano invariati. Nessuna immagine è stata generata.")
             : pairedImagePrompt is not null
             ? T($"Updated the text of panel {command.Count} in a single draft. The previous draft and images were kept.",
                 $"Il testo della vignetta {command.Count} è stato aggiornato in un’unica bozza. La bozza precedente e le immagini sono rimaste invariate.")
@@ -384,6 +403,10 @@ public sealed partial class ChatSession
                 : moveTo is { } newIndex
                 ? T($"Move comic panel {command.Count} to position {newIndex}.",
                     $"Sposta la vignetta {command.Count} del fumetto alla posizione {newIndex}.")
+                : command.RequireSavedCharacter
+                ? T($"Using the same saved character, update the text of comic panel {command.Count}: ",
+                    $"Con lo stesso personaggio salvato, aggiorna il testo della vignetta {command.Count} del fumetto: ")
+                    + command.Text + " | " + pairedImagePrompt
                 : fromChatPair
                 ? T($"Update the text of comic panel {command.Count}: ", $"Aggiorna il testo della vignetta {command.Count} del fumetto: ")
                     + command.Text + " | " + pairedImagePrompt

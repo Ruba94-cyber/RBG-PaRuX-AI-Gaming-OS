@@ -6,7 +6,7 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null, bool RestorePreviousDraft = false, bool RenameTitle = false, bool EditContinuity = false, int? InsertAfter = null, bool ReplaceNarrative = false, int? SwapPanelWith = null, int? InsertBefore = null, int? CopyCaptionTo = null, bool SwapOnlyImagePrompts = false, bool RestorePanelFieldFromPrevious = false, string? PairedImagePrompt = null, bool SwapOnlyCaptions = false, int? InsertCopiedCaptionAfter = null)
+internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null, bool RestorePreviousDraft = false, bool RenameTitle = false, bool EditContinuity = false, int? InsertAfter = null, bool ReplaceNarrative = false, int? SwapPanelWith = null, int? InsertBefore = null, int? CopyCaptionTo = null, bool SwapOnlyImagePrompts = false, bool RestorePanelFieldFromPrevious = false, string? PairedImagePrompt = null, bool SwapOnlyCaptions = false, int? InsertCopiedCaptionAfter = null, bool RequireSavedCharacter = false)
 {
     internal bool RevisesText => ReviseEnding || ReviseNarrative || PanelRevision is not null;
     internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue || SwapPanelWith.HasValue || CopyCaptionTo.HasValue || InsertCopiedCaptionAfter.HasValue || PairedImagePrompt is not null || RemovePanel || AppendPanel;
@@ -209,17 +209,41 @@ internal static class ComicStoryChat
         return null;
     }
 
+    internal static ComicStoryDraft? EditPanelWithSavedCharacter(ComicStoryDraft? draft, int number, string caption,
+        string? prompt, bool hasVerifiedPin, string? selectedId, string? selectedDigest, string? draftId,
+        string? draftDigest, out bool matchesReference)
+    {
+        matchesReference = hasVerifiedPin && !string.IsNullOrEmpty(selectedId) && !string.IsNullOrEmpty(selectedDigest)
+            && selectedId == draftId && selectedDigest == draftDigest;
+        return matchesReference && prompt is not null ? draft?.EditPanelText(number, caption, prompt) : null;
+    }
+
     internal static ComicStoryCommand? ParseLiteralPanelPair(string text)
     {
         text = text.Trim();
-        string exact = text.EndsWith('.') ? text[..^1] : text;
-        bool Starts(string prefix) => text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
         const string pairEnglish = "Update the text of comic panel";
         const string pairItalian = "Aggiorna il testo della vignetta";
-        if (exact.Equals(pairEnglish, StringComparison.OrdinalIgnoreCase) || Starts(pairEnglish + " ") || Starts(pairEnglish + ":")
-            || (Starts(pairItalian + " ") && text.Contains(" del fumetto", StringComparison.OrdinalIgnoreCase)))
+        bool requireSavedCharacter = StripSavedCharacterPrefix("Using the same saved character, ", pairEnglish)
+            || StripSavedCharacterPrefix("Con lo stesso personaggio salvato, ", pairItalian);
+
+        bool StripSavedCharacterPrefix(string prefix, string pair)
         {
-            ComicStoryCommand InvalidPair() => new(string.Empty, 0, false, false, PairedImagePrompt: string.Empty);
+            if (!text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+            ReadOnlySpan<char> candidate = text.AsSpan(prefix.Length);
+            if (!candidate.StartsWith(pair, StringComparison.OrdinalIgnoreCase)
+                || (candidate.Length != pair.Length && candidate[pair.Length] is not (' ' or ':' or '.')))
+                return false;
+            text = text[prefix.Length..];
+            return true;
+        }
+
+        string exact = text.EndsWith('.') ? text[..^1] : text;
+        bool Starts(string prefix) => text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        if (exact.Equals(pairEnglish, StringComparison.OrdinalIgnoreCase) || Starts(pairEnglish + " ") || Starts(pairEnglish + ":")
+            || (Starts(pairItalian + " ") && text.Contains(" del fumetto", StringComparison.OrdinalIgnoreCase))
+            || requireSavedCharacter)
+        {
+            ComicStoryCommand InvalidPair() => new(string.Empty, 0, false, false, PairedImagePrompt: string.Empty, RequireSavedCharacter: requireSavedCharacter);
             int colon = text.IndexOf(':');
             if (text.Length > 700 || colon < 0 || text.IndexOfAny(['\u2028', '\u2029']) >= 0)
                 return InvalidPair();
@@ -230,7 +254,7 @@ internal static class ComicStoryChat
             bool valid = number <= ComicStoryDraft.MaximumPanels
                 && ComicStoryDraft.ValidLine(caption, ComicStoryDraft.PanelFieldLimit(ComicPanelField.Caption))
                 && ComicStoryDraft.ValidLine(prompt, ComicStoryDraft.PanelFieldLimit(ComicPanelField.ImagePrompt));
-            return new(caption, number, false, valid, PairedImagePrompt: prompt);
+            return new(caption, number, false, valid, PairedImagePrompt: prompt, RequireSavedCharacter: requireSavedCharacter);
         }
         return null;
     }
