@@ -270,19 +270,84 @@ internal static class StoryNarrationWav
     }
 
     internal const int ValidationSampleRate = 16_000;
+    private const int GeneratedNarrationSampleRate = 24_000;
+    private const int ValidationFilterScale = 1 << 20;
+    private const int ValidationFilterRadius = 24;
+
+    // Two normalized Q20 fractional-delay phases of a Blackman-windowed
+    // sinc (7 kHz cutoff, 24 kHz source, support of 24 samples on either side).
+    // Each phase sums to 2^20, preserving DC. Fixed coefficients and signed
+    // integer rounding make the converter deterministic without runtime DSP.
+    private static readonly int[] ValidationPhaseWhole =
+    [
+        0, -22, 48, 164, -390, -200, 1232, -482, -2349, 2708,
+        2638, -6881, 0, 11958, -8013, -14548, 22763, 8684, -43031, 14468,
+        64532, -73832, -81126, 320137, 611660, 320137, -81126, -73832, 64532, 14468,
+        -43031, 8684, 22763, -14548, -8013, 11958, 0, -6881, 2638, 2708,
+        -2349, -482, 1232, -200, -390, 164, 48, -22, 0,
+    ];
+    private static readonly int[] ValidationPhaseHalf =
+    [
+        0, -4, -20, 154, -43, -552, 599, 928, -2086, -422,
+        4469, -2352, -6524, 8597, 5397, -18017, 3036, 27431, -23108, -29789,
+        59366, 11416, -126664, 83815, 528661, 528661, 83815, -126664, 11416, 59366,
+        -29789, -23108, 27431, 3036, -18017, 5397, 8597, -6524, -2352, 4469,
+        -422, -2086, 928, 599, -552, -43, 154, -20, -4,
+    ];
 
     internal static bool SupportsValidationSample(StoryNarrationReceipt? receipt) =>
-        IsReceipt(receipt) && receipt is { SampleRate: ValidationSampleRate, Channels: 1, Frames: >= ValidationSampleRate };
+        IsReceipt(receipt) && receipt is { SampleRate: ValidationSampleRate or GeneratedNarrationSampleRate, Channels: 1 }
+        && receipt.Frames >= receipt.SampleRate;
+
+    internal static int LastValidationSampleStart(StoryNarrationReceipt receipt) =>
+        SupportsValidationSample(receipt) ? (receipt.Frames - receipt.SampleRate) / (receipt.SampleRate / 1000) : -1;
 
     internal static Audio ExtractValidationSample(ReadOnlySpan<byte> original, int startMilliseconds, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (startMilliseconds < 0 || !StoryCanonicalPcm.TryInspect(original, out var witness)
-            || witness.Rate != ValidationSampleRate || witness.Channels != 1
-            || (long)startMilliseconds * 16 + ValidationSampleRate > witness.Frames)
+            || witness.Rate is not (ValidationSampleRate or GeneratedNarrationSampleRate) || witness.Channels != 1)
             throw Invalid();
-        // At 16 kHz every integer millisecond is exactly 16 whole PCM frames.
-        return KeepFrames(original, startMilliseconds * 16, ValidationSampleRate, ValidationSampleRate, 1, ct);
+        int framesPerMillisecond = witness.Rate / 1000;
+        if ((long)startMilliseconds * framesPerMillisecond + witness.Rate > witness.Frames)
+            throw Invalid();
+
+        // Each accepted source rate has an integral number of frames per
+        // millisecond. Read exactly the selected second, excluding neighbors.
+        int first = startMilliseconds * framesPerMillisecond;
+        if (witness.Rate == ValidationSampleRate)
+            return KeepFrames(original, first, ValidationSampleRate, ValidationSampleRate, 1, ct);
+        return ResampleValidationSecond(original, first, ct);
+    }
+
+    private static Audio ResampleValidationSecond(ReadOnlySpan<byte> original, int first, CancellationToken ct)
+    {
+        ReadOnlySpan<byte> selected = original.Slice(44 + first * 2, GeneratedNarrationSampleRate * 2);
+        byte[] output = new byte[44 + ValidationSampleRate * 2];
+        original[..44].CopyTo(output);
+        BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan(4), (uint)output.Length - 8);
+        BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan(24), ValidationSampleRate);
+        BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan(28), ValidationSampleRate * 2);
+        BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan(40), ValidationSampleRate * 2);
+        for (int frame = 0; frame < ValidationSampleRate; frame++)
+        {
+            if ((frame & 255) == 0) ct.ThrowIfCancellationRequested();
+            int center = frame * 3 / 2;
+            int[] phase = (frame & 1) == 0 ? ValidationPhaseWhole : ValidationPhaseHalf;
+            long accumulator = 0;
+            for (int n = 0; n < phase.Length; n++)
+            {
+                // Extend the chosen edge sample, never read sound from before
+                // or after the explicitly selected source second.
+                int index = Math.Clamp(center + n - ValidationFilterRadius, 0, GeneratedNarrationSampleRate - 1);
+                accumulator += (long)phase[n] * BinaryPrimitives.ReadInt16LittleEndian(selected.Slice(index * 2, 2));
+            }
+            long rounded = (accumulator + (accumulator < 0 ? -ValidationFilterScale / 2 : ValidationFilterScale / 2))
+                / ValidationFilterScale;
+            BinaryPrimitives.WriteInt16LittleEndian(output.AsSpan(44 + frame * 2), (short)Math.Clamp(rounded, short.MinValue, short.MaxValue));
+        }
+        ct.ThrowIfCancellationRequested();
+        return new(output, ValidationSampleRate, ValidationSampleRate, 1);
     }
 
     internal static async Task<Audio> ReadValidationSampleAsync(string managedRoot, Conversation owner,

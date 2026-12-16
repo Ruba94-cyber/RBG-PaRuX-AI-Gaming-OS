@@ -149,7 +149,8 @@ public sealed partial class ChatView
             && OwnsComposerVisit(owner, visit) && ChatCharacterReferencePolicy.MatchesNarrationVerification(owner, selection);
         if (!Current()) return;
 
-        int last = (receipt.Frames - StoryNarrationWav.ValidationSampleRate) / 16;
+        int last = StoryNarrationWav.LastValidationSampleStart(receipt);
+        if (last < 0) return;
         var start = new TextBox { Header = T($"Start in milliseconds (0–{last})", $"Inizio in millisecondi (0–{last})"), Text = "0", MaxLength = 5 };
         AutomationProperties.SetAutomationId(start, "StoryNarrationSpeechSampleStart");
         var prompt = new ContentDialog

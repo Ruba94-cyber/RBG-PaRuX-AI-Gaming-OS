@@ -230,13 +230,15 @@ public sealed class ChatStoryNarrationTrimTests
             root.Path, chat, target, plan, 3, default, 1, silence: true));
     }
 
-    [Fact]
-    public async Task Speech_validation_sample_saves_only_the_exact_one_second_with_original_unchanged()
+    [Theory]
+    [InlineData(16_000)]
+    [InlineData(24_000)]
+    public async Task Speech_validation_sample_saves_only_the_exact_one_second_with_original_unchanged(int rate)
     {
         using var sourceRoot = new Root();
         using var destination = new Root();
         var (chat, target) = Story();
-        byte[] waveform = ValidationWave(16_320);
+        byte[] waveform = ValidationWave(rate + rate / 50, (uint)rate);
         string dir = StoryNarrationWav.ScopedDirectory(sourceRoot.Path, target);
         var original = await StoryNarrationWav.SaveAsync(dir, StoryNarrationWav.Parse(waveform), default);
         var marker = Attach(chat, target, original.Receipt);
@@ -244,7 +246,9 @@ public sealed class ChatStoryNarrationTrimTests
         Assert.NotNull(selection);
         var sample = await StoryNarrationWav.ReadValidationSampleAsync(sourceRoot.Path, chat, selection, 20, () => true, default);
         Assert.Equal((16_000, 16_000, 1), (sample.Frames, sample.Rate, sample.Channels));
-        Assert.Equal(waveform.AsSpan(44 + 320 * 2, 32_000).ToArray(), sample.Bytes[44..]);
+        Assert.Equal(20, StoryNarrationWav.LastValidationSampleStart(original.Receipt));
+        if (rate == 16_000)
+            Assert.Equal(waveform.AsSpan(44 + 320 * 2, 32_000).ToArray(), sample.Bytes[44..]);
         string leaf = await StoryNarrationWav.SaveValidationSampleCopyAsync(destination.Path, sample, () => true, default);
         Assert.EndsWith(".wav", leaf);
         Assert.Equal(sample.Bytes, await File.ReadAllBytesAsync(Path.Combine(destination.Path, leaf)));
@@ -282,14 +286,63 @@ public sealed class ChatStoryNarrationTrimTests
         Assert.Empty(Directory.GetFiles(destination.Path));
     }
 
-    private static byte[] ValidationWave(int frames)
+    [Theory]
+    [InlineData(1_000, true)]
+    [InlineData(5_000, true)]
+    [InlineData(9_000, false)]
+    [InlineData(10_000, false)]
+    [InlineData(11_000, false)]
+    public void Generated_source_converter_preserves_passband_and_rejects_alias_bands(int hz, bool passband)
+    {
+        byte[] original = ValidationWave(24_480, 24_000);
+        for (int frame = 0; frame < 24_480; frame++)
+            BinaryPrimitives.WriteInt16LittleEndian(original.AsSpan(44 + frame * 2),
+                (short)Math.Round(12_000 * Math.Sin(2 * Math.PI * hz * frame / 24_000)));
+        byte[] before = original.ToArray();
+        var sample = StoryNarrationWav.ExtractValidationSample(original, 20, default);
+        using var validationInput = new MemoryStream(sample.Bytes, writable: false);
+        Assert.True(Wan14BSpeechValidationGraph.IsCanonicalSpeechWav(validationInput));
+        Assert.Equal(before, original);
+        Assert.Equal(sample.Bytes, StoryNarrationWav.ExtractValidationSample(original, 20, default).Bytes);
+
+        // Exclude the bounded endpoint extension when measuring steady-state
+        // gain. Keep an integral number of each tested tone's periods.
+        double energy = 0;
+        for (int frame = 64; frame < 15_936; frame++)
+        {
+            double value = BinaryPrimitives.ReadInt16LittleEndian(sample.Bytes.AsSpan(44 + frame * 2));
+            energy += value * value;
+        }
+        double gain = Math.Sqrt(energy / 15_872) / (12_000 / Math.Sqrt(2));
+        if (passband) Assert.InRange(gain, 0.99, 1.01);
+        else Assert.InRange(gain, 0, 0.0032); // residual below -49.9 dB for this cohort
+    }
+
+    [Theory]
+    [InlineData(-32768)]
+    [InlineData(32767)]
+    [InlineData(0)]
+    public void Converter_ignores_sound_outside_the_one_second_selection_and_preserves_exact_dc(int value)
+    {
+        byte[] original = ValidationWave(24_072, 24_000);
+        for (int frame = 24; frame < 24_024; frame++)
+            BinaryPrimitives.WriteInt16LittleEndian(original.AsSpan(44 + frame * 2), (short)value);
+        var held = StoryNarrationWav.ExtractValidationSample(original, 1, default);
+        for (int frame = 0; frame < 16_000; frame++)
+            Assert.Equal(value, BinaryPrimitives.ReadInt16LittleEndian(held.Bytes.AsSpan(44 + frame * 2)));
+        Assert.Throws<InvalidDataException>(() => StoryNarrationWav.ExtractValidationSample(original, 4, default));
+        Assert.Throws<OperationCanceledException>(() =>
+            StoryNarrationWav.ExtractValidationSample(original, 1, new CancellationToken(true)));
+    }
+
+    private static byte[] ValidationWave(int frames, uint rate = 16_000)
     {
         byte[] source = Wave()[..44];
         Array.Resize(ref source, 44 + frames * 2);
         BinaryPrimitives.WriteUInt32LittleEndian(source.AsSpan(4), (uint)source.Length - 8);
         BinaryPrimitives.WriteUInt16LittleEndian(source.AsSpan(22), 1);
-        BinaryPrimitives.WriteUInt32LittleEndian(source.AsSpan(24), 16_000);
-        BinaryPrimitives.WriteUInt32LittleEndian(source.AsSpan(28), 32_000);
+        BinaryPrimitives.WriteUInt32LittleEndian(source.AsSpan(24), rate);
+        BinaryPrimitives.WriteUInt32LittleEndian(source.AsSpan(28), rate * 2);
         BinaryPrimitives.WriteUInt16LittleEndian(source.AsSpan(32), 2);
         BinaryPrimitives.WriteUInt32LittleEndian(source.AsSpan(40), (uint)frames * 2);
         for (int i = 44; i < source.Length; i++) source[i] = (byte)(i % 251);
