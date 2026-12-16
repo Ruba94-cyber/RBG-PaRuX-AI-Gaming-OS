@@ -129,6 +129,12 @@ def exercise(client, identity_client, model: str, live: bool) -> list[dict]:
             if response.status_code not in (401, 403):
                 raise ValueError("Provider key was not denied at the owner boundary")
 
+    def verify_live_frame(output):
+        # The SDK exposes the compatibility alias, not a loaded-file receipt.
+        # Don't count a different alias or an indeterminate lifecycle as evidence.
+        if output.model != model or type(output.done) is not bool:
+            raise ValueError("Unexpected model alias or response lifecycle")
+
     def verify_text_completion(output):
         # The small token cap may legitimately finish with length. Older
         # bridges omit the reason, but an explicit failure must not pass.
@@ -138,6 +144,7 @@ def exercise(client, identity_client, model: str, live: bool) -> list[dict]:
     def verify_buffered():
         output = client.chat(model=model, messages=[{"role": "user", "content": PROMPT}],
                              options={"num_predict": 16, "temperature": 0.0}, stream=False)
+        verify_live_frame(output)
         verify_text_completion(output)
         if not (output.message.content or "").strip():
             raise ValueError("No complete reply")
@@ -152,6 +159,7 @@ def exercise(client, identity_client, model: str, live: bool) -> list[dict]:
             for index, chunk in enumerate(chunks):
                 if finished or index >= 512 or time.monotonic() > deadline:
                     raise ValueError("Invalid stream termination")
+                verify_live_frame(chunk)
                 has_output = has_output or bool((chunk.response or "").strip())
                 if chunk.done is True:
                     verify_text_completion(chunk)
@@ -170,7 +178,10 @@ def exercise(client, identity_client, model: str, live: bool) -> list[dict]:
         deadline = time.monotonic() + 60
         try:
             for index, chunk in enumerate(chunks):
-                if index >= 512 or time.monotonic() > deadline or chunk.done is True:
+                if index >= 512 or time.monotonic() > deadline:
+                    break
+                verify_live_frame(chunk)
+                if chunk.done is True:
                     break
                 if chunk.done is False and (chunk.response or "").strip():
                     return

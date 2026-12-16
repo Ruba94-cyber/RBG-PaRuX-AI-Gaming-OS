@@ -63,8 +63,8 @@ class SdkProbeTests(unittest.TestCase):
 
         def run(reason, *, done=True):
             def reply():
-                yield Record(done=False, done_reason=None, response="OLLAMA")
-                yield Record(done=done, done_reason=reason, response="")
+                yield Record(model="parux-main", done=False, done_reason=None, response="OLLAMA")
+                yield Record(model="parux-main", done=done, done_reason=reason, response="")
 
             class Client:
                 def list(self):
@@ -80,7 +80,7 @@ class SdkProbeTests(unittest.TestCase):
                     return Record(capabilities=["completion"])
 
                 def chat(self, **args):
-                    return Record(done=done, done_reason=reason, message=Record(content="OLLAMA"))
+                    return Record(model="parux-main", done=done, done_reason=reason, message=Record(content="OLLAMA"))
 
                 def generate(self, **args):
                     return reply()
@@ -135,6 +135,67 @@ class SdkProbeTests(unittest.TestCase):
         with scope_client(401) as identity:
             cases = _probe.exercise(Client(), identity, "parux-main", live=False)
         self.assertEqual(["PASS"] * 6 + ["NOT RUN"] * 3, [case["status"] for case in cases])
+
+    def test_live_evidence_requires_the_exact_alias_and_lifecycle_on_each_used_frame(self):
+        from types import SimpleNamespace as Record
+
+        selected = "parux-main"
+        other = "fixture-other-model"
+        fields = {
+            "buffered_chat": (selected, True),
+            "streamed_payload": (selected, False),
+            "streamed_terminal": (selected, True),
+            "client_closes_active_stream": (selected, False),
+        }
+
+        def run(altered, pair):
+            frames = fields | {altered: pair}
+            closed = []
+
+            def row(name, **data):
+                alias, done = frames[name]
+                return Record(model=alias, done=done, done_reason=None, **data)
+
+            class Client:
+                def list(self):
+                    return Record(models=[])
+
+                ps = list
+
+                def show(self, model):
+                    if model == " ":
+                        raise RejectedSelector(400)
+                    if model == "parux-test-absent-model":
+                        raise RejectedSelector(404)
+                    return Record(capabilities=["completion"])
+
+                def chat(self, **args):
+                    return row("buffered_chat", message=Record(content="OLLAMA"))
+
+                def generate(self, **args):
+                    lane = "streamed_generate" if args["prompt"] == _probe.PROMPT else "client_closes_active_stream"
+                    try:
+                        if lane == "streamed_generate":
+                            yield row("streamed_payload", response="OLLAMA")
+                            yield row("streamed_terminal", response="")
+                        else:
+                            yield row(lane, response="1 ")
+                    finally:
+                        closed.append(lane)
+
+            with scope_client() as identity:
+                rows = _probe.exercise(Client(), identity, selected, live=True)
+            self.assertEqual(["streamed_generate", "client_closes_active_stream"], closed)
+            self.assertNotIn(other, json.dumps(rows))
+            return {row["check"]: row["status"] for row in rows[6:]}
+
+        expected = {"buffered_chat": "PASS", "streamed_generate": "PASS", "client_closes_active_stream": "PASS"}
+        self.assertEqual(expected, run("buffered_chat", (selected, True)))
+        for frame, (_, done) in fields.items():
+            lane = "streamed_generate" if frame.startswith("streamed_") else frame
+            for pair in ((other, done), (selected, None)):
+                with self.subTest(frame=frame, pair=pair):
+                    self.assertEqual(expected | {lane: "FAIL"}, run(frame, pair))
 
     def test_upstream_sdk_consumes_buffered_and_streamed_wire_shapes(self):
         if wheel is None:
