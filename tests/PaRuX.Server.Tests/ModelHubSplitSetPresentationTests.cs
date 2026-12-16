@@ -7,6 +7,45 @@ namespace PaRuX.Server.Tests;
 
 public sealed class ModelHubSplitSetPresentationTests
 {
+    [Theory]
+    [InlineData("match", true)]
+    [InlineData("empty", true)]
+    [InlineData("wrong-review", false)]
+    [InlineData("wrong-revision", false)]
+    [InlineData("wrong-weight", false)]
+    [InlineData("duplicate", false)]
+    public void Exact_manual_receipt_is_not_accepted_for_another_attempt_or_roster(string shape, bool matches)
+    {
+        const string repo = "fixture/chat";
+        string revision = new('a', 40);
+        string digest = new('b', 64);
+        var plan = new ModelDownloadPlan
+        {
+            RepoId = repo, Revision = revision, PartCount = 1, SetName = "chat", Quantization = "Q4_K_M",
+            Parts = [new() { Index = 1, RepoFilePath = "Q4/chat.gguf", FileName = "chat.gguf", SizeBytes = 17, Sha256 = digest }],
+            Projector = new() { Index = 0, RepoFilePath = "Q4/mmproj.gguf", FileName = "mmproj.gguf", SizeBytes = 31, Sha256 = digest }
+        };
+        var review = new ManualGgufDownloadReview(Guid.NewGuid(), plan, DateTime.UtcNow, "mit", null, null);
+        var choice = new ModelQuantChoice
+            { SetName = plan.SetName, PartCount = 1, Quantization = "Q4_K_M", FilePaths = ["Q4/chat.gguf"] };
+        var pins = ModelHubSplitSetPresentation.PinExactPlan(repo, choice, review)!;
+        Assert.Equal(2, pins.Count);
+        Assert.Equal("Q4/mmproj.gguf", pins[1].Path);
+        Assert.Null(ModelHubSplitSetPresentation.PinExactPlan("other/chat", choice, review));
+        Assert.Null(ModelHubSplitSetPresentation.PinExactPlan(repo, choice, review with { ReviewId = Guid.Empty }));
+        choice.FilePaths = ["different/chat.gguf"];
+        Assert.Null(ModelHubSplitSetPresentation.PinExactPlan(repo, choice, review));
+        var job = new ModelDownloadStatus
+        {
+            Id = Guid.NewGuid().ToString("N"), FileName = "chat.gguf", Status = "queued", TotalBytes = 17,
+            Sha256 = shape == "wrong-weight" ? new string('c', 64) : digest,
+            Revision = shape == "wrong-revision" ? new string('f', 40) : revision
+        };
+        var receipt = new ManualGgufDownloadReceipt(shape == "wrong-review" ? Guid.NewGuid() : review.ReviewId,
+            shape == "empty" ? [] : shape == "duplicate" ? [job, job] : [job]);
+        Assert.Equal(matches, ModelHubSplitSetPresentation.MatchesExactManualReceipt(receipt, review.ReviewId, revision, pins));
+    }
+
     [Fact]
     public void Search_choices_show_one_selectable_quant_option_per_set_and_disable_incomplete_sets()
     {

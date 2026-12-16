@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
@@ -5859,19 +5860,37 @@ namespace PaRuX.Views
             SetBusy(true, "Preparing " + choice.Quantization + "…");
             ModelRepoDetails? details = null;
             bool detailsRetrieved = false;
-            try
+            ManualGgufDownloadReview? exact = null;
+            WorkflowQueueIdentity? manualCore = null;
+            XamlRoot? reviewRoot = XamlRoot;
+            int reviewGeneration = _refreshGeneration;
+            ModelDownloadPlan plan;
+            if (reviewedRecommendation is null && !CorporateMode.IsActive)
             {
-                details = await ModelDownloadClient.Current.GetDetailsAsync(repoId, CancellationToken.None);
-                detailsRetrieved = true;
+                RequireVisibleManualReview();
+                await PaRuXServerController.Current.EnsureRunningAsync(null, CancellationToken.None);
+                manualCore = PaRuXServerController.TryReadReviewedCoreIdentity() ?? throw ManualReviewUnavailable();
+                RequireVisibleManualReview();
+                try { exact = await ModelDownloadClient.Current.ReviewManualGgufAsync(manualCore, repoId, choice, CancellationToken.None); }
+                catch (Exception ex) when (ex is HttpRequestException or LocalAiException or OperationCanceledException or System.Text.Json.JsonException)
+                { throw ManualReviewUnavailable(); }
+                plan = exact.Plan ?? throw ManualReviewUnavailable();
             }
-            catch (Exception ex)
+            else
             {
-                Log.Write("Model license metadata lookup failed for " + repoId + ": " + ex.Message);
+                try
+                {
+                    details = await ModelDownloadClient.Current.GetDetailsAsync(repoId, CancellationToken.None);
+                    detailsRetrieved = true;
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("Model license metadata lookup failed for " + repoId + ": " + ex.Message);
+                }
+                plan = await ModelDownloadClient.Current.GetDownloadPlanAsync(
+                    repoId, string.IsNullOrWhiteSpace(choice.Quantization) ? null : choice.Quantization,
+                    choice.SetName, choice.Directory, choice.PartCount, CancellationToken.None);
             }
-
-            ModelDownloadPlan plan = await ModelDownloadClient.Current.GetDownloadPlanAsync(
-                repoId, string.IsNullOrWhiteSpace(choice.Quantization) ? null : choice.Quantization,
-                choice.SetName, choice.Directory, choice.PartCount, CancellationToken.None);
             if (!plan.Complete)
                 throw new InvalidOperationException("The selected set is incomplete at the source and cannot be downloaded.");
             if (!ModelRevisionIdentity.IsValid(plan.Revision))
@@ -5880,7 +5899,8 @@ namespace PaRuX.Views
                 && !string.Equals(ModelRevisionIdentity.Normalize(details!.Revision), plan.Revision, StringComparison.Ordinal))
                 throw new InvalidOperationException("The repository changed while the download plan was being prepared. Refresh the search and try again.");
 
-            List<RecommendedModelPublisherFile>? expectedPublisherFiles = ReadReviewedRecommendationPins();
+            List<RecommendedModelPublisherFile>? expectedPublisherFiles = exact is null ? ReadReviewedRecommendationPins()
+                : ModelHubSplitSetPresentation.PinExactPlan(repoId, choice, exact) ?? throw ManualReviewUnavailable();
 
             if (_hardware == null) _hardware = await TryGetHardwareAsync(CancellationToken.None);
             ModelHardwareFitEstimate fit = ModelHardwareFitEstimator.Estimate(plan.TotalBytes, _hardware);
@@ -5922,25 +5942,49 @@ namespace PaRuX.Views
             if (!string.IsNullOrWhiteSpace(plan.TextOnlyNote))
                 planContent.Children.Add(new TextBlock { Text = plan.TextOnlyNote, TextWrapping = TextWrapping.Wrap });
 
+            ModelLicenseConsentPolicy.Decision licenseDecision = exact is null
+                ? ModelLicenseConsentPolicy.Evaluate(details?.License, detailsRetrieved)
+                : ModelLicenseConsentPolicy.Evaluate(exact.PublisherDeclaredLicense, metadataRetrieved: true, exact.MetadataObservedUtc);
+            if (exact is not null)
+            {
+                planContent.Children.Add(new TextBlock
+                {
+                    Text = exact.PublisherDeclaredLicense is { } licence
+                        ? T("Publisher-declared licence: ", "Licenza dichiarata dal publisher: ") + licence
+                        : T("The publisher did not declare a licence.", "Il publisher non ha dichiarato una licenza."),
+                    TextWrapping = TextWrapping.Wrap
+                });
+                if (exact.PublisherLicenseName is { } licenceName)
+                    planContent.Children.Add(new TextBlock { Text = licenceName, TextWrapping = TextWrapping.Wrap });
+                if (exact.PublisherLicenseLink is { } licenceLink)
+                    planContent.Children.Add(new TextBlock { Text = licenceLink, TextWrapping = TextWrapping.Wrap });
+                planContent.Children.Add(new TextBlock
+                {
+                    Text = T("Review again if Internet access changes or this review expires.", "Se cambia l’accesso a Internet o la verifica scade, rivedi il piano."),
+                    TextWrapping = TextWrapping.Wrap
+                });
+            }
+
             var planDialog = new ContentDialog
             {
                 Title = T("Review GGUF download plan", "Controlla il piano di download GGUF"),
-                Content = planContent,
+                Content = exact is null ? planContent : new ScrollViewer
+                    { Content = planContent, MaxHeight = 400, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
                 PrimaryButtonText = T("Continue", "Continua"),
                 CloseButtonText = T("Cancel", "Annulla"),
                 DefaultButton = ContentDialogButton.Primary,
                 XamlRoot = XamlRoot
             };
-            _ = ReadReviewedRecommendationPins();
+            if (exact is not null) RequireVisibleManualReview();
+            else _ = ReadReviewedRecommendationPins();
             if (await planDialog.ShowAsync() != ContentDialogResult.Primary)
             {
                 SetBusy(false, "Download cancelled.");
                 return;
             }
 
-            _ = ReadReviewedRecommendationPins();
-            ModelLicenseConsentPolicy.Decision licenseDecision =
-                ModelLicenseConsentPolicy.Evaluate(details?.License, detailsRetrieved);
+            if (exact is not null) RequireVisibleManualReview();
+            else _ = ReadReviewedRecommendationPins();
             int jobsStarted = 0;
             bool queued = await ModelLicenseConsentPrompt.ConfirmAndStartAtRevisionAsync(
                 XamlRoot,
@@ -5950,13 +5994,17 @@ namespace PaRuX.Views
                 plan.Revision,
                 async (_, licenseEvidence) =>
                 {
-                    List<RecommendedModelPublisherFile>? currentPins = ReadReviewedRecommendationPins();
-                    if (expectedPublisherFiles != null && (currentPins is null || !currentPins
-                        .Select(pin => (pin.Path, pin.SizeBytes, pin.Sha256))
-                        .SequenceEqual(expectedPublisherFiles.Select(pin => (pin.Path, pin.SizeBytes, pin.Sha256)))))
-                        throw RecommendationNoLongerMatches();
+                    if (exact is not null) RequireVisibleManualReview();
+                    else
+                    {
+                        List<RecommendedModelPublisherFile>? currentPins = ReadReviewedRecommendationPins();
+                        if (expectedPublisherFiles != null && (currentPins is null || !currentPins
+                            .Select(pin => (pin.Path, pin.SizeBytes, pin.Sha256))
+                            .SequenceEqual(expectedPublisherFiles.Select(pin => (pin.Path, pin.SizeBytes, pin.Sha256)))))
+                            throw RecommendationNoLongerMatches();
+                    }
                     SetBusy(true, "Starting " + plan.SetName + "…");
-                    jobsStarted = (await ModelDownloadClient.Current.StartDownloadPlanAsync(new ModelDownloadPlanRequest
+                    var startRequest = new ModelDownloadPlanRequest
                     {
                         RepoId = repoId,
                         Quantization = choice.Quantization,
@@ -5965,8 +6013,31 @@ namespace PaRuX.Views
                         PartCount = choice.PartCount,
                         Revision = plan.Revision,
                         ExpectedPublisherFiles = expectedPublisherFiles,
+                        ManualReviewId = exact?.ReviewId,
                         LicenseEvidence = licenseEvidence
-                    }, CancellationToken.None)).Count;
+                    };
+                    if (exact is null)
+                        jobsStarted = (await ModelDownloadClient.Current.StartDownloadPlanAsync(startRequest, CancellationToken.None)).Count;
+                    else
+                    {
+                        try
+                        {
+                            ManualGgufDownloadReceipt receipt = await ModelDownloadClient.Current.StartManualGgufAsync(
+                                manualCore!, startRequest, CancellationToken.None);
+                            RequireVisibleManualReview();
+                            if (!ModelHubSplitSetPresentation.MatchesExactManualReceipt(
+                                receipt, exact.ReviewId, plan.Revision!, expectedPublisherFiles!))
+                                throw new InvalidOperationException();
+                            jobsStarted = receipt.Jobs.Count;
+                        }
+                        catch (Exception ex) when (ex is HttpRequestException or LocalAiException or OperationCanceledException
+                            or System.Text.Json.JsonException or InvalidOperationException)
+                        {
+                            throw new InvalidOperationException(T(
+                                "The exact download result could not be confirmed. Check the existing downloads before reviewing again.",
+                                "Impossibile confermare l’esito esatto. Controlla i download esistenti prima di rivedere il piano."));
+                        }
+                    }
                 });
             if (!queued)
             {
@@ -5976,8 +6047,23 @@ namespace PaRuX.Views
 
             _status.Text = jobsStarted == 0
                 ? T("The existing set was verified. No download was needed.", "Il set esistente è stato verificato. Nessun download necessario.")
-                : T("Queued the missing files for ", "Messi in coda i file mancanti per ") + plan.SetName + ".";
+                : exact is not null
+                    ? T("Core confirmed this download request. See Downloads for the current result.",
+                        "Core ha confermato la richiesta. Controlla l’esito attuale nei Download.")
+                    : T("Queued the missing files for ", "Messi in coda i file mancanti per ") + plan.SetName + ".";
             await RefreshAllAsync();
+
+            void RequireVisibleManualReview()
+            {
+                if (!IsLoaded || Visibility != Visibility.Visible || reviewRoot is null || !ReferenceEquals(reviewRoot, XamlRoot)
+                    || reviewGeneration != _refreshGeneration || GamingManager.Current.IsActive
+                    || manualCore is not null && PaRuXServerController.TryReadReviewedCoreIdentity() != manualCore)
+                    throw ManualReviewUnavailable();
+            }
+
+            InvalidOperationException ManualReviewUnavailable() => new(T(
+                "Core could not prepare the exact review from public publisher metadata. Refresh and review again. No download was requested.",
+                "Core non ha potuto preparare la verifica esatta dai metadati pubblici. Aggiorna e rivedi il piano. Nessun download è stato richiesto."));
 
             List<RecommendedModelPublisherFile>? ReadReviewedRecommendationPins()
             {

@@ -82,6 +82,44 @@ namespace PaRuX.Services
                 ? "/api/v1/models/download-plan/start-publisher-pinned"
                 : "/api/v1/models/download-plan/start-verified", request, ct);
 
+        internal Task<ManualGgufDownloadReview> ReviewManualGgufAsync(WorkflowQueueIdentity peer,
+            string repoId, ModelQuantChoice choice, CancellationToken ct) =>
+            SendManualGgufAsync<ManualGgufDownloadReview>(peer, HttpMethod.Get,
+                "/api/v1/models/download-plan/exact-review?repoId=" + Uri.EscapeDataString(repoId)
+                + (string.IsNullOrWhiteSpace(choice.Quantization) ? string.Empty : "&quantization=" + Uri.EscapeDataString(choice.Quantization))
+                + "&setName=" + Uri.EscapeDataString(choice.SetName)
+                + (choice.Directory == null ? string.Empty : "&directory=" + Uri.EscapeDataString(choice.Directory))
+                + "&partCount=" + choice.PartCount.ToString(System.Globalization.CultureInfo.InvariantCulture), null, ct);
+
+        internal Task<ManualGgufDownloadReceipt> StartManualGgufAsync(WorkflowQueueIdentity peer,
+            ModelDownloadPlanRequest request, CancellationToken ct) =>
+            SendManualGgufAsync<ManualGgufDownloadReceipt>(peer, HttpMethod.Post,
+                "/api/v1/models/download-plan/start-exact-reviewed", request, ct);
+
+        private static readonly JsonSerializerOptions ManualGgufWireJson = new(JsonSerializerDefaults.Web)
+        {
+            PropertyNameCaseInsensitive = false,
+            AllowDuplicateProperties = false,
+            MaxDepth = 24
+        };
+
+        private static async Task<T> SendManualGgufAsync<T>(WorkflowQueueIdentity peer, HttpMethod method,
+            string path, object? body, CancellationToken ct) where T : class
+        {
+            RequireReviewedRecommendationCore(peer, ct);
+            using HttpClient client = CreateRecommendationPeerClient(peer, TimeSpan.FromSeconds(30), 512 * 1024);
+            using var request = new HttpRequestMessage(method, new Uri(peer.Endpoint, path));
+            if (body is not null) request.Content = JsonContent.Create(body);
+            request.Headers.Add("X-PaRuX-Token", peer.OwnerToken);
+            // No reconnect or alternate route. The response is both byte-bounded and bound to the reviewed process.
+            using HttpResponseMessage response = await client.SendAsync(request, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                throw new LocalAiException("Core did not confirm the exact GGUF request (HTTP " + (int)response.StatusCode + ").");
+            T? value = await response.Content.ReadFromJsonAsync<T>(ManualGgufWireJson, ct).ConfigureAwait(false);
+            RequireReviewedRecommendationCore(peer, ct);
+            return value ?? throw new LocalAiException("Core did not return an exact GGUF receipt.");
+        }
+
         /// <summary>Curated "which text model should I get" picks.</summary>
         public Task<List<RecommendedModel>> GetRecommendedAsync(CancellationToken ct) =>
             SendAsync<List<RecommendedModel>>(HttpMethod.Get, "/api/v1/models/recommended", null, ct);
@@ -454,13 +492,14 @@ namespace PaRuX.Services
             return typed!;
         }
 
-        private static HttpClient CreateRecommendationPeerClient(WorkflowQueueIdentity reviewedCore, TimeSpan timeout)
+        private static HttpClient CreateRecommendationPeerClient(WorkflowQueueIdentity reviewedCore, TimeSpan timeout,
+            int maximumResponseBytes = 16 * 1024)
         {
             var peer = new PaRuX.Server.ExpectedPeerIdentity(reviewedCore.ProcessId,
                 reviewedCore.ProcessStartUtcTicks, reviewedCore.ImagePath);
             return new HttpClient(PaRuX.Server.AttestedLoopbackHttp.CreateHandler(
                 endpoint => endpoint.Port == reviewedCore.Endpoint.Port ? new[] { peer } : Array.Empty<PaRuX.Server.ExpectedPeerIdentity>(),
-                allowUnattestedWhenPlatformUnsupported: false)) { Timeout = timeout, MaxResponseContentBufferSize = 16 * 1024 };
+                allowUnattestedWhenPlatformUnsupported: false)) { Timeout = timeout, MaxResponseContentBufferSize = maximumResponseBytes };
         }
 
         public async Task<CandidateEvaluationJobStatus?> GetCandidateEvaluationJobAsync(

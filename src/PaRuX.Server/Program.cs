@@ -3939,6 +3939,8 @@ foreach ((string route, bool requirePublisherPins) in new[]
     RouteHandlerBuilder startPlan = app.MapPost(route, async (ModelDownloadPlanRequest request,
         ModelDownloadService models, InternetSettingsService internet, CancellationToken ct) =>
     {
+        if (request.ManualReviewId is not null)
+            return Results.BadRequest(new { error = "Use the exact reviewed GGUF start route for this review." });
         RuntimeDependencyInternetAdmission? transferInternet = requirePublisherPins
             ? RuntimeDependencyInternetAdmission.Capture(internet) : null;
         if (requirePublisherPins && request.ExpectedPublisherFiles == null)
@@ -3964,6 +3966,37 @@ foreach ((string route, bool requirePublisherPins) in new[]
     if (requirePublisherPins)
         startPlan.RequireDesktopOwner().WithMetadata(new RequestSizeLimitAttribute(400 * 1024));
 }
+
+// A distinct endpoint pair cannot be emulated by older Core builds or legacy start routes.
+app.MapGet("/api/v1/models/download-plan/exact-review", async (string repoId, string? quantization,
+    string? setName, string? directory, int? partCount, ModelDownloadService models, InternetSettingsService internet,
+    CancellationToken ct) =>
+{
+    if (RuntimeDependencyInternetAdmission.Capture(internet) is not { } grant)
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+    using var admission = CancellationTokenSource.CreateLinkedTokenSource(ct, grant.Epoch);
+    try
+    {
+        return Results.Ok(await models.ReviewManualGgufDownloadAsync(repoId, quantization, setName, directory, partCount,
+            grant, admission.Token));
+    }
+    catch (OperationCanceledException) when (!ct.IsCancellationRequested && !grant.IsCurrent)
+    { return Results.StatusCode(StatusCodes.Status403Forbidden); }
+    catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
+    catch (Exception ex) when (ex is HttpRequestException || ex is OperationCanceledException && !ct.IsCancellationRequested)
+    { return Results.Conflict(new { error = "Public publisher metadata is unavailable." }); }
+}).RequireDesktopOwner();
+
+app.MapPost("/api/v1/models/download-plan/start-exact-reviewed", async (ModelDownloadPlanRequest request,
+    ModelDownloadService models, CancellationToken ct) =>
+{
+    try { return Results.Ok(await models.StartExactManualGgufDownloadAsync(request, ct)); }
+    catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
+    catch (Exception ex) when (ex is HttpRequestException || ex is OperationCanceledException && !ct.IsCancellationRequested)
+    { return Results.Conflict(new { error = "Public publisher metadata is unavailable." }); }
+    catch (Exception ex) when (ex is InvalidOperationException or IOException)
+    { return Results.Conflict(new { error = ex.Message }); }
+}).RequireDesktopOwner().WithMetadata(new RequestSizeLimitAttribute(400 * 1024));
 
 // Incomplete split sets are listed here, not in /api/v1/models/library, so the library keeps offering
 // only models that can be loaded while the UI is still being taught to show the missing parts.

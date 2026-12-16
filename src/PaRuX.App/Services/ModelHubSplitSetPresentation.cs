@@ -177,6 +177,73 @@ namespace PaRuX.Services
             }).ToList();
         }
 
+        /// <summary>Copy the exact final publisher roster, including any visible projector.</summary>
+        internal static List<RecommendedModelPublisherFile>? PinExactPlan(string repoId, ModelQuantChoice choice, ManualGgufDownloadReview review)
+        {
+            if (review.ReviewId == Guid.Empty || review.MetadataObservedUtc.Kind != DateTimeKind.Utc
+                || review.Plan is not { } plan || plan.Parts is null || plan.ConflictingPaths is null
+                || plan.MissingPartIndexes is null || !plan.Complete
+                || !string.Equals(repoId, plan.RepoId, StringComparison.Ordinal)
+                || !ModelRevisionIdentity.IsValid(plan.Revision)
+                || !string.Equals(choice.SetName, plan.SetName, StringComparison.Ordinal)
+                || choice.Directory != null && !string.Equals(choice.Directory, plan.Directory, StringComparison.Ordinal)
+                || !string.IsNullOrWhiteSpace(choice.Quantization)
+                    && !string.Equals(choice.Quantization, plan.Quantization, StringComparison.OrdinalIgnoreCase)
+                || choice.PartCount != plan.PartCount || plan.PartCount is < 1 or > 120
+                || plan.Parts.Count != plan.PartCount || plan.Projector is { Index: not 0 }
+                || choice.FilePaths is { Count: > 0 } selectedPaths && selectedPaths.Count != plan.PartCount)
+                return null;
+
+            var pins = new List<RecommendedModelPublisherFile>();
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var indexes = new HashSet<int>();
+            long bytesLeft = long.MaxValue;
+            foreach (ModelDownloadPlanFile part in plan.Parts.Concat(plan.Projector is { } projector ? new[] { projector } : Array.Empty<ModelDownloadPlanFile>()))
+            {
+                if (part is null || part.Sha256 is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit)
+                    || part.RepoFilePath is not { Length: > 0 and <= 512 } path
+                    || path.Contains('\\')
+                    || part.SizeBytes <= 0 || part.SizeBytes > bytesLeft
+                    || !indexes.Add(part.Index)
+                    || part.Index < 0 || part.Index > plan.PartCount
+                    || part.Index == 0 && !ReferenceEquals(part, plan.Projector)
+                    || part.Index > 0 && choice.FilePaths is { Count: > 0 } paths
+                        && !string.Equals(path, paths[part.Index - 1], StringComparison.Ordinal))
+                    return null;
+                string[] segments = path.Split('/');
+                if (segments.Length > 16 || segments.Any(segment => segment.Length is < 1 or > 240
+                    || segment == "." || segment == ".." || segment != segment.Trim() || segment.EndsWith('.')
+                    || segment.Any(c => char.IsControl(c) || c is ':' or '<' or '>' or '"' or '|' or '?' or '*' or '#' or '%'))
+                    || !string.Equals(part.FileName, segments[^1], StringComparison.Ordinal)
+                    || !part.FileName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+                    || !names.Add(part.FileName))
+                    return null;
+                pins.Add(new RecommendedModelPublisherFile { Path = path, SizeBytes = part.SizeBytes, Sha256 = digest.ToLowerInvariant() });
+                bytesLeft -= part.SizeBytes;
+            }
+            return pins;
+        }
+
+        internal static bool MatchesExactManualReceipt(ManualGgufDownloadReceipt receipt, Guid expectedReview,
+            string exactRevision, IReadOnlyList<RecommendedModelPublisherFile> pins)
+        {
+            if (expectedReview == Guid.Empty || receipt.ReviewId != expectedReview
+                || receipt.Jobs is null || receipt.Jobs.Count > pins.Count) return false;
+            var ids = new HashSet<Guid>();
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (ModelDownloadStatus job in receipt.Jobs)
+            {
+                if (job is null || !Guid.TryParseExact(job.Id, "N", out Guid id) || id == Guid.Empty || !ids.Add(id)
+                    || job.FileName is not { Length: > 0 } name || !names.Add(name)
+                    || !string.Equals(job.Revision, exactRevision, StringComparison.Ordinal)
+                    || job.Status is not ("queued" or "downloading" or "retrying" or "paused" or "failed" or "cancelled" or "completed")
+                    || !pins.Any(pin => string.Equals(name, pin.Path.Split('/')[^1], StringComparison.Ordinal)
+                        && pin.SizeBytes == job.TotalBytes && string.Equals(pin.Sha256, job.Sha256, StringComparison.Ordinal)))
+                    return false;
+            }
+            return true;
+        }
+
         public static IncompleteSetRow? BuildIncompleteSetRow(ManagedModelInfo model)
         {
             ManagedModelSplitInfo? split = model.SplitSet;

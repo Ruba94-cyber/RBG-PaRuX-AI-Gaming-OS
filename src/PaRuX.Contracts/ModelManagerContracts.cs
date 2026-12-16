@@ -260,6 +260,13 @@ public sealed class ModelDownloadPlan
     public long TotalBytes => Parts.Sum(part => part.SizeBytes) + (Projector?.SizeBytes ?? 0);
 }
 
+/// <summary>Short-lived owner-only review of one exact public-metadata GGUF plan.</summary>
+public sealed record ManualGgufDownloadReview(Guid ReviewId, ModelDownloadPlan Plan, DateTime MetadataObservedUtc,
+    string? PublisherDeclaredLicense, string? PublisherLicenseName, string? PublisherLicenseLink);
+
+/// <summary>An exact start receipt, not proof of transfer completion or runtime readiness.</summary>
+public sealed record ManualGgufDownloadReceipt(Guid ReviewId, IReadOnlyList<ModelDownloadStatus> Jobs);
+
 /// <summary>Body for POST /api/v1/models/download-plan/start. Carries no URLs: the server plans the
 /// set from the repository itself, so a client cannot inject a source.</summary>
 public sealed class ModelDownloadPlanRequest
@@ -277,6 +284,9 @@ public sealed class ModelDownloadPlanRequest
     /// <summary>Exact reviewed parts and projector, if any. Null retains ordinary manual admission.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public List<RecommendedModelPublisherFile>? ExpectedPublisherFiles { get; set; }
+    /// <summary>Only the dedicated desktop exact-review start accepts this one-use identifier.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ManualReviewId { get; set; }
     public ModelDownloadLicenseEvidence? LicenseEvidence { get; set; }
 }
 

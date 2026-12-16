@@ -281,6 +281,7 @@ DENY GET /api/v1/models/discovery
 DENY GET /api/v1/models/discovery/policy
 DENY GET /api/v1/models/download-credentials
 DENY GET /api/v1/models/download-plan
+DENY GET /api/v1/models/download-plan/exact-review
 DENY GET /api/v1/models/download-settings
 DENY GET /api/v1/models/downloads
 DENY GET /api/v1/models/downloads/{id}
@@ -696,6 +697,7 @@ DENY POST /api/v1/models/discovery/{key}/ignore
 DENY POST /api/v1/models/discovery/{key}/notice/handled
 DENY POST /api/v1/models/discovery/{key}/notice/later
 DENY POST /api/v1/models/download-plan/start
+DENY POST /api/v1/models/download-plan/start-exact-reviewed
 DENY POST /api/v1/models/download-plan/start-publisher-pinned
 DENY POST /api/v1/models/download-plan/start-verified
 DENY POST /api/v1/models/downloads
