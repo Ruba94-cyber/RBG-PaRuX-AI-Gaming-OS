@@ -71,7 +71,7 @@ public sealed partial class MainWindow
     /// </summary>
     internal async Task<ConsolePlayniteStartResult> TryStartPlayniteConsoleAsync(bool explicitRequest = false,
         PlayniteConnectedTvLaunchRequest? automaticTv = null, CancellationToken cancellationToken = default,
-        Func<bool>? ownsAutomaticTv = null, Func<bool>? ownsStartupPreference = null)
+        Func<bool>? ownsAutomaticTv = null, Func<bool>? ownsStartupPreference = null, string? reviewedStartupDisplayId = null)
     {
         bool ConsoleVisitAlive() => !App.IsShuttingDown && !cancellationToken.IsCancellationRequested;
         bool CanDispatchManual() => ConsoleVisitAlive() && !GamingManager.Current.IsActive
@@ -106,8 +106,12 @@ public sealed partial class MainWindow
             if (automaticTv != null && !CanDispatchAutomaticTv())
                 return ConsolePlayniteStartResult.Unavailable;
 
+            // The TV-dependent path sends the approved alias itself, not a second
+            // lookup that could select another TV between preflight and dispatch.
             var result = automaticTv == null
-                ? await PlayniteClient.Current.LaunchAsync(PlayniteModes.Console, PlayniteDisplayId(), cancellationToken, explicitRequest)
+                ? (reviewedStartupDisplayId == null
+                    ? await PlayniteClient.Current.LaunchAsync(PlayniteModes.Console, PlayniteDisplayId(), cancellationToken, explicitRequest)
+                    : await PlayniteClient.Current.LaunchAsync(PlayniteModes.Console, reviewedStartupDisplayId, cancellationToken, explicitRequest))
                 : await PlayniteClient.Current.LaunchForConnectedTvAsync(automaticTv, cancellationToken);
             // The Core request may already have committed. A retired automatic
             // ticket cannot start a second, Desktop-side handoff; do not retry,

@@ -32,7 +32,8 @@ public sealed partial class MainWindow
                 GamingCoreTopologyProvider.Provider, () => SettingsStore.Current.Data.ConsoleTvs, simulation,
                 (delay, ct) => Task.Delay(delay, ct), () => App.IsShuttingDown, ConsoleStartupMaxProbes,
                 ConsoleStartupAbsentConfirmations, ConsoleStartupProbeInterval);
-            if (App.IsShuttingDown || !ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)) return;
+            if (App.IsShuttingDown || !ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)
+                || !probe.MatchesTvSelection(SettingsStore.Current.Data.ConsoleTvs)) return;
             RefreshTvSettingsFromSnapshot(probe.Snapshot);
             string targetId = probe.DisplayId ?? string.Empty;
             bool tvPresent = probe.TvPresent;
@@ -42,6 +43,9 @@ public sealed partial class MainWindow
             switch (ConsoleStartupPolicy.Decide(current.ConsoleStartOnTvWhenPresent, targetId, tvPresent, current.StartupWithoutTv))
             {
                 case ConsoleStartupDecision.EnterConsole:
+                    bool OwnsReviewedTvStartup() => ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)
+                        && probe.MatchesProjectedTvStartup(SettingsStore.Current.Data.ConsoleTvs, PlayniteDisplayId());
+                    if (!OwnsReviewedTvStartup()) return;
                     if (_consoleRoutingInProgress || GamingManager.Current.IsActive
                         || LocalAiController.Current.IsGameActive())
                         return;
@@ -51,11 +55,11 @@ public sealed partial class MainWindow
                         // Preferred Console UI is Playnite Fullscreen + the owner's Aniki theme:
                         // avoid creating the heavy legacy Gaming Home just to cover it immediately.
                         ConsolePlayniteStartResult handoff = await TryStartPlayniteConsoleAsync(
-                            ownsStartupPreference: () => ConsoleStartupPreferenceStillEnabled(alwaysConsole: false));
+                            ownsStartupPreference: OwnsReviewedTvStartup, reviewedStartupDisplayId: probe.DisplayId);
                         ConsoleStartFollowUp follow = ConsoleModeReadiness.FollowUp(handoff, alwaysConsole: false);
                         if (follow == ConsoleStartFollowUp.MinimizePaRuX)
                         {
-                            if (ConsoleStartupPreferenceStillEnabled(alwaysConsole: false) && TryMinimizeForPlayniteConsole())
+                            if (OwnsReviewedTvStartup() && TryMinimizeForPlayniteConsole())
                                 Log.Write("Console startup: Playnite Fullscreen accepted; PaRuX remains available for AI.");
                             break;
                         }
@@ -72,7 +76,8 @@ public sealed partial class MainWindow
                     finally { _consoleRoutingInProgress = false; }
                     break;
                 case ConsoleStartupDecision.Minimize:
-                    if (AppWindow.Presenter is OverlappedPresenter overlapped)
+                    if (probe.MatchesTvSelection(SettingsStore.Current.Data.ConsoleTvs)
+                        && AppWindow.Presenter is OverlappedPresenter overlapped)
                     {
                         overlapped.Minimize();
                         Log.Write("Console/TV start preference: TV not connected, started minimized.");

@@ -30,7 +30,7 @@ public sealed partial class MainWindow
     }
 
     /// <summary>Reads everything the decision needs. Read-only: it starts nothing and changes no setting.</summary>
-    internal async Task<(LogonStartupSettings Settings, LogonProbe Probe)> GatherLogonInputsAsync(LogonStartupRequest request, PlayniteLauncherResolution resolution, bool quick)
+    internal async Task<(LogonStartupSettings Settings, LogonProbe Probe, ConsoleStartupTvProbe.Result? TvReview)> GatherLogonInputsAsync(LogonStartupRequest request, PlayniteLauncherResolution resolution, bool quick)
     {
         var data = SettingsStore.Current.Data;
         int helpers = 0;
@@ -53,6 +53,7 @@ public sealed partial class MainWindow
         bool gaming = GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive();
         ConsoleTvSimulation.Mode simulation = ConsoleTvSimulation.FromEnvironment();
         bool tvSelected = ConsoleTvRegistry.HasSelection(data.ConsoleTvs, simulation);
+        ConsoleStartupTvProbe.Result? tvReview = null;
         bool tvPresent = false;
         bool tvAbsenceConfirmed = false;
         bool explicitOrForced = resolution.Action != PlayniteLauncherAction.None || request.Force || request.NoStart;
@@ -64,6 +65,7 @@ public sealed partial class MainWindow
                 GamingCoreTopologyProvider.Provider, () => SettingsStore.Current.Data.ConsoleTvs, simulation,
                 (delay, ct) => Task.Delay(delay, ct), () => App.IsShuttingDown, quick ? 2 : ConsoleStartupMaxProbes,
                 ConsoleStartupAbsentConfirmations, quick ? TimeSpan.FromSeconds(1) : ConsoleStartupProbeInterval);
+            tvReview = probe;
             tvSelected = probe.HasSelection;
             tvPresent = probe.TvPresent;
             tvAbsenceConfirmed = probe.TvAbsenceConfirmed;
@@ -71,7 +73,7 @@ public sealed partial class MainWindow
         }
         bool? gpuPresent = null;
         if (gpuRule is not null && !gaming && !explicitOrForced) gpuPresent = LogonGpuRule.Matches(gpuRule, PresentDisplayAdapters.Read());
-        return (settings, new LogonProbe(tvSelected, tvPresent, gpuPresent, gaming) { TvAbsenceConfirmed = tvAbsenceConfirmed });
+        return (settings, new LogonProbe(tvSelected, tvPresent, gpuPresent, gaming) { TvAbsenceConfirmed = tvAbsenceConfirmed }, tvReview);
     }
 
     /// <summary>Dry run: the exact decision and steps a sign-in start would take now, without starting or changing anything. Text in the UI language.</summary>
@@ -79,7 +81,7 @@ public sealed partial class MainWindow
     {
         var request = new LogonStartupRequest(true, false, false);
         PlayniteLauncherResolution resolution = PlayniteLauncherModeResolver.Resolve(PlayniteLauncherRequest.Nothing, false, false);
-        var (settings, probe) = await GatherLogonInputsAsync(request, resolution, quick: true);
+        var (settings, probe, _) = await GatherLogonInputsAsync(request, resolution, quick: true);
         LogonPlan plan = LogonStartupPolicy.Decide(request, resolution, settings, probe);
         bool it = UiText.IsItalian;
         return plan.Describe(it) + Environment.NewLine + (it ? "Prova a secco: non è stato avviato né modificato nulla." : "Dry run: nothing was started or changed.");
@@ -93,7 +95,7 @@ public sealed partial class MainWindow
         {
             timing.Mark("start sequence begins");
             RecordLogonStart();
-            var (settings, probe) = await GatherLogonInputsAsync(request, resolution, quick: false);
+            var (settings, probe, tvReview) = await GatherLogonInputsAsync(request, resolution, quick: false);
             timing.Mark("inputs read (TV " + (probe.TvPresent ? "present" : probe.TvAbsenceConfirmed ? "absent" : probe.TvSelected ? "unconfirmed" : "not chosen") + ", GPU rule " + (probe.GpuPresent?.ToString() ?? "off") + ")");
             if (App.IsShuttingDown) return true;
 
@@ -110,11 +112,14 @@ public sealed partial class MainWindow
                     bool explicitConsole = request.Force || resolution.Action == PlayniteLauncherAction.Console;
                     await StartLogonConsoleAsync(settings.StartInConsoleMode || explicitConsole,
                         ownsStartupPreference: explicitConsole ? null
-                            : () => ConsoleStartupPreferenceStillEnabled(settings.StartInConsoleMode));
+                            : () => ConsoleStartupPreferenceStillEnabled(settings.StartInConsoleMode)
+                                && (settings.StartInConsoleMode || tvReview?.MatchesProjectedTvStartup(SettingsStore.Current.Data.ConsoleTvs, PlayniteDisplayId()) == true),
+                        reviewedStartupDisplayId: settings.StartInConsoleMode || explicitConsole ? null : tvReview?.DisplayId);
                     break;
                 default:
                     // The owner's "without TV" choice: minimised only when chosen; otherwise the window opens normally and comes to the front.
-                    if (plan.Window == LogonWindow.Minimized)
+                    if (plan.Window == LogonWindow.Minimized
+                        && (tvReview is null || tvReview.MatchesTvSelection(SettingsStore.Current.Data.ConsoleTvs)))
                     {
                         if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter overlapped) overlapped.Minimize();
                     }
@@ -160,14 +165,15 @@ public sealed partial class MainWindow
         LogonStartMarker.Write(RegistryRunKeyStore.LogonStartMarkerPath, started, via);
     }
 
-    private async Task StartLogonConsoleAsync(bool playniteOnly, Func<bool>? ownsStartupPreference)
+    private async Task StartLogonConsoleAsync(bool playniteOnly, Func<bool>? ownsStartupPreference,
+        string? reviewedStartupDisplayId)
     {
         if (_consoleRoutingInProgress || GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive()) return;
         _consoleRoutingInProgress = true;
         try
         {
             ConsolePlayniteStartResult handoff = await TryStartPlayniteConsoleAsync(explicitRequest: playniteOnly,
-                ownsStartupPreference: ownsStartupPreference);
+                ownsStartupPreference: ownsStartupPreference, reviewedStartupDisplayId: reviewedStartupDisplayId);
             ConsoleStartFollowUp follow = ConsoleModeReadiness.FollowUp(handoff, alwaysConsole: playniteOnly);
             if (follow == ConsoleStartFollowUp.MinimizePaRuX)
             {

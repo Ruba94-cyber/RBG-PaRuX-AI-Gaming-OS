@@ -13,6 +13,120 @@ public sealed class ConsoleStartupCompleteTopologyTests
         new(true, "synthetic", displays) { InventoryIncomplete = partial };
 
     [Fact]
+    public async Task Startup_presence_and_absence_cannot_be_reused_after_an_owner_changes_the_selected_tv()
+    {
+        var selection = new ConsoleTvEntry { StableId = Tv.StableId!, Selected = true };
+        var old = new ConsoleTvEntry { StableId = "DDD0004-dddddddddddd", Selected = false };
+        ConsoleTvEntry[] selected = [selection, old];
+        Task<ConsoleStartupTvProbe.Result> Run(params GamingDisplaySnapshotDto[] samples) =>
+            ConsoleStartupTvProbe.RunAsync(new Provider(samples), () => selected,
+                ConsoleTvSimulation.Mode.Off, (_, _) => Task.CompletedTask, () => false, maxProbes: 2);
+        var present = await Run(Snapshot(false, Pc, Tv));
+        var absent = await Run(Snapshot(false, Pc), Snapshot(false, Pc));
+        Assert.True(present.TvPresent);
+        Assert.True(absent.TvAbsenceConfirmed);
+
+        bool PathStillOwnsStartup(ConsoleStartupTvProbe.Result review, bool requiresPresence) =>
+            // The startup toggle stays enabled in both scenarios; only the owner's
+            // selection changes between the initial review and pending handoff.
+            ConsoleStartupPolicy.PreferenceStillEnabled(false, false, true)
+            && (requiresPresence ? review.MatchesProjectedTvStartup(selected, Tv.DisplayId) : review.MatchesTvSelection(selected));
+
+        Assert.True(PathStillOwnsStartup(present, requiresPresence: true));
+        Assert.True(PathStillOwnsStartup(absent, requiresPresence: false));
+        Assert.False(PathStillOwnsStartup(absent, requiresPresence: true));
+        selection.Name = "A renamed TV";
+        selection.LastDisplayId = "different-alias";
+        old.Name = "Unrelated changed history";
+        selected = [old, selection];
+        Assert.True(PathStillOwnsStartup(present, requiresPresence: true));
+
+        selection.Selected = false;
+        old.Selected = true;
+        Assert.False(PathStillOwnsStartup(present, requiresPresence: true));
+        Assert.False(PathStillOwnsStartup(absent, requiresPresence: false));
+        selected = [];
+        Assert.False(PathStillOwnsStartup(present, requiresPresence: true));
+    }
+
+    [Fact]
+    public async Task Pending_same_model_fallback_is_retired_when_its_exact_replacement_becomes_remembered_unselected()
+    {
+        const string modelCode = "BBB0002";
+        var selected = new ConsoleTvEntry { StableId = Tv.StableId!, Selected = true, MonitorCode = modelCode };
+        var replacement = Tv with { StableId = "BBB0002-dddddddddddd", MonitorCode = modelCode };
+        var observation = Snapshot(false, Pc, replacement);
+        var review = await ConsoleStartupTvProbe.RunAsync(new Provider(observation), () => [selected],
+            ConsoleTvSimulation.Mode.Off, (_, _) => Task.CompletedTask, () => false);
+        Assert.True(review.TvPresent);
+
+        var unrelated = new ConsoleTvEntry { StableId = Pc.StableId!, Name = "Unrelated remembered display" };
+        Assert.True(review.MatchesProjectedTvStartup([selected, unrelated], replacement.DisplayId));
+        Assert.False(review.MatchesProjectedTvStartup([selected, unrelated], Pc.DisplayId));
+        Assert.False(review.MatchesProjectedTvStartup([selected, unrelated], null));
+        // A remembered identity blocks this fallback even with no stored model code.
+        var remembered = new ConsoleTvEntry { StableId = replacement.StableId!, Selected = false };
+        Assert.True(review.MatchesTvSelection([selected, unrelated, remembered]));
+        Assert.False(review.MatchesProjectedTvStartup([selected, unrelated, remembered], replacement.DisplayId));
+
+        var exact = await ConsoleStartupTvProbe.RunAsync(new Provider(Snapshot(false, Pc, Tv)), () => [selected],
+            ConsoleTvSimulation.Mode.Off, (_, _) => Task.CompletedTask, () => false);
+        Assert.True(exact.MatchesProjectedTvStartup([selected, unrelated, remembered], Tv.DisplayId));
+        var afterRefresh = ConsoleTvRegistry.Sync([selected], exact.Snapshot, [], "old-alias", DateTime.UnixEpoch, migrateLegacy: false);
+        Assert.Contains(afterRefresh.Tvs, entry => entry.StableId == Pc.StableId && !entry.Selected);
+        Assert.Equal(Tv.DisplayId, afterRefresh.TargetDisplayId);
+        Assert.True(exact.MatchesProjectedTvStartup(afterRefresh.Tvs, afterRefresh.TargetDisplayId));
+
+        var another = new ConsoleTvEntry { StableId = Pc.StableId!, Selected = true };
+        var simultaneous = await ConsoleStartupTvProbe.RunAsync(new Provider(Snapshot(false, Pc, Tv)), () => [selected, another],
+            ConsoleTvSimulation.Mode.Off, (_, _) => Task.CompletedTask, () => false);
+        Assert.True(simultaneous.MatchesProjectedTvStartup([selected, another], simultaneous.DisplayId!.ToLowerInvariant()));
+        string unreviewedAlias = simultaneous.DisplayId == Tv.DisplayId ? Pc.DisplayId : Tv.DisplayId;
+        Assert.False(simultaneous.MatchesProjectedTvStartup([selected, another], unreviewedAlias));
+    }
+
+    [Fact]
+    public void Normal_and_logon_startup_carry_the_review_into_existing_preflight_and_fallback_checks()
+    {
+        string normal = Source("ConsoleStartup");
+        string logon = Source("LogonStartup");
+        string launcher = Source("PlayniteStartup");
+        InOrder(normal, "ConsoleStartupTvProbe.RunAsync", "!probe.MatchesTvSelection(SettingsStore.Current.Data.ConsoleTvs)",
+            "bool OwnsReviewedTvStartup()", "probe.MatchesProjectedTvStartup(SettingsStore.Current.Data.ConsoleTvs, PlayniteDisplayId())",
+            "if (!OwnsReviewedTvStartup()) return;", "ownsStartupPreference: OwnsReviewedTvStartup, reviewedStartupDisplayId: probe.DisplayId",
+            "if (OwnsReviewedTvStartup() && TryMinimizeForPlayniteConsole())", "case ConsoleStartupDecision.Minimize:",
+            "if (probe.MatchesTvSelection(SettingsStore.Current.Data.ConsoleTvs)");
+        InOrder(logon, "tvReview = probe;", "}, tvReview);", "var (settings, probe, tvReview)", "ownsStartupPreference: explicitConsole ? null",
+            "settings.StartInConsoleMode || tvReview?.MatchesProjectedTvStartup", "reviewedStartupDisplayId: settings.StartInConsoleMode || explicitConsole ? null : tvReview?.DisplayId",
+            "tvReview is null || tvReview.MatchesTvSelection", "ownsStartupPreference: ownsStartupPreference, reviewedStartupDisplayId: reviewedStartupDisplayId");
+        InOrder(launcher, "ownsStartupPreference?.Invoke() ?? true", "GetStatusAsync(cancellationToken)",
+            "if (!CanDispatchManual())", "ReadAsync(cancellationToken)", "if (!CanDispatchManual())",
+            "if (automaticTv == null && !CanDispatchManual())", "LaunchAsync(PlayniteModes.Console, PlayniteDisplayId()",
+            "LaunchAsync(PlayniteModes.Console, reviewedStartupDisplayId",
+            "if (automaticTv == null && !CanDispatchManual())", "ConsolePlayniteStartResult.AcceptedWithoutDesktopHandoff");
+    }
+
+    private static string Source(string partialName)
+    {
+        string relative = "src/PaRuX.App/MainWindow." + partialName + ".cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        return File.ReadAllText(Path.Combine(root!.FullName, relative));
+    }
+
+    private static void InOrder(string content, params string[] snippets)
+    {
+        int position = 0;
+        foreach (string snippet in snippets)
+        {
+            int found = content.IndexOf(snippet, position, StringComparison.Ordinal);
+            Assert.True(found >= 0, "Missing or out of order: " + snippet);
+            position = found + snippet.Length;
+        }
+    }
+
+    [Fact]
     public async Task Partial_absences_do_not_trigger_fallback_before_the_chosen_tv_wakes()
     {
         var complete = Snapshot(false, Pc, Tv);

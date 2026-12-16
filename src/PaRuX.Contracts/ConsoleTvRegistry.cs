@@ -392,6 +392,28 @@ public static class ConsoleStartupTvProbe
     public sealed record Result(bool HasSelection, bool TvPresent, string? DisplayId, GamingDisplaySnapshotDto? Snapshot)
     {
         public bool TvAbsenceConfirmed { get; init; }
+        internal IReadOnlyList<string>? ReviewedSelectedTvIds { get; init; }
+        internal ConsoleTvSimulation.Mode ReviewedSimulation { get; init; }
+
+        /// <summary>A startup decision may outlive its probe but not the owner's reviewed TV selection.</summary>
+        public bool MatchesTvSelection(IEnumerable<ConsoleTvEntry?> selection) =>
+            ReviewedSelectedTvIds is { } reviewed && reviewed.SequenceEqual(SelectedTvIds(selection));
+
+        /// <summary>
+        /// Only the reviewed destination may be passed to Playnite. Reclassify
+        /// the held topology against current history: remembering a previously
+        /// unknown same-model display as unselected can retire that match.
+        /// This is not a new electrical connection check.
+        /// </summary>
+        public bool MatchesProjectedTvStartup(IEnumerable<ConsoleTvEntry?> selection, string? projectedDisplayId)
+        {
+            if (!TvPresent || !ConsoleDisplaySelectionPolicy.ValidDisplayId(DisplayId)
+                || !string.Equals(DisplayId, projectedDisplayId, StringComparison.OrdinalIgnoreCase)) return false;
+            var current = ConsoleTvRegistry.Sanitize(selection);
+            return MatchesTvSelection(current) && IsUsableTopology(current, Snapshot)
+                && ConsoleTvRegistry.ConnectedTvs(current, Snapshot, ReviewedSimulation)
+                    .Any(tv => string.Equals(tv.DisplayId, DisplayId, StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     public static async Task<Result> RunAsync(IConsoleTopologyProvider provider, Func<IReadOnlyList<ConsoleTvEntry>> selection,
@@ -402,7 +424,7 @@ public static class ConsoleStartupTvProbe
         List<ConsoleTvEntry> history = ConsoleTvRegistry.Sanitize(selection());
         var selectionIdentity = SelectionIdentity(history);
         if (!HasSelection())
-            return new Result(false, false, null, null);   // no TV chosen: nothing to wait for, Console never depends on one
+            return new Result(false, false, null, null) { ReviewedSelectedTvIds = SelectedTvIds(history) };   // no TV chosen: nothing to wait for, Console never depends on one
 
         GamingDisplaySnapshotDto? last = null;
         int absentSeen = 0;
@@ -410,7 +432,7 @@ public static class ConsoleStartupTvProbe
         {
             RefreshSelection();
             if (!HasSelection())
-                return new Result(false, false, null, null);
+                return new Result(false, false, null, null) { ReviewedSelectedTvIds = SelectedTvIds(history) };
 
             GamingDisplaySnapshotDto? snapshot = null;
             try { snapshot = await provider.ReadAsync(ct).ConfigureAwait(false); }
@@ -421,7 +443,7 @@ public static class ConsoleStartupTvProbe
             // let the previous selection contribute an absence confirmation.
             if (RefreshSelection()) snapshot = null;
             if (!HasSelection())
-                return new Result(false, false, null, null);
+                return new Result(false, false, null, null) { ReviewedSelectedTvIds = SelectedTvIds(history) };
 
             // Partial and ambiguous inventories cannot prove either presence or
             // absence and cannot replace the last usable settings observation.
@@ -431,13 +453,16 @@ public static class ConsoleStartupTvProbe
             bool present = tvs.Count > 0;
             absentSeen = readable && !present ? absentSeen + 1 : 0;
             ConsoleProbeStep step = ConsoleStartupProbePolicy.Next(probe, maxProbes, readable, present, absentSeen, absentConfirmations);
-            if (step == ConsoleProbeStep.Present) return new Result(true, true, tvs[0].DisplayId, last);
+            if (step == ConsoleProbeStep.Present)
+                return new Result(true, true, tvs[0].DisplayId, last)
+                    { ReviewedSelectedTvIds = SelectedTvIds(history), ReviewedSimulation = simulation };
             if (step == ConsoleProbeStep.Absent)
-                return new Result(true, false, null, last) { TvAbsenceConfirmed = true };
+                return new Result(true, false, null, last)
+                    { TvAbsenceConfirmed = true, ReviewedSelectedTvIds = SelectedTvIds(history) };
             if (step == ConsoleProbeStep.GiveUp) break;
             await delay(interval ?? TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
         }
-        return new Result(true, false, null, last);
+        return new Result(true, false, null, last) { ReviewedSelectedTvIds = SelectedTvIds(history) };
 
         bool HasSelection() => simulation == ConsoleTvSimulation.Mode.CurrentPrimary || history.Any(entry => entry.Selected);
 
@@ -452,6 +477,12 @@ public static class ConsoleStartupTvProbe
             return true;
         }
     }
+
+    // Only the owner's actual selection survives the probe. Discovery can
+    // legitimately change unrelated history and refresh names/endpoint aliases.
+    private static string[] SelectedTvIds(IEnumerable<ConsoleTvEntry?> selection) =>
+        ConsoleTvRegistry.Sanitize(selection).Where(entry => entry.Selected)
+            .Select(entry => entry.StableId.ToUpperInvariant()).OrderBy(id => id, StringComparer.Ordinal).ToArray();
 
     // Unselected identities also participate in ruling out same-model
     // replacements. Names, timestamps and last endpoint aliases do not.

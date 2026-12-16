@@ -1,3 +1,5 @@
+- **Windows Playnite / TV:** Normal startup and sign-in now bind their TV-dependent request to the exact reviewed destination and refuse a changed selection or conflicting remembered substitute. Twenty-seven synthetic topology/source cases passed. No native Playnite launch, controller, TV hot-plug or Windows sign-in ran.
+
 - **Windows BIC-16 / Simple:** A valid measured batch leader now hands its exact completed file to the existing manual review, not to promotion. Two hundred fifty-six linked offline checks passed; no run, download, routing change or AUTO enablement is added. Real measured model evaluation, WinUI and confirmed promotion remain NOT RUN.
 
 - **Windows Incognito / Quick Chat:** The bubble accepts and shows only exact ordinary visits, with a neutral private state and no private completion notifications. An ordinary draft remains memory-only across a private visit. Three offline production-state/source tests and Roslyn syntax passed. Native WinUI, clipboard and paired-device acceptance remain NOT RUN.

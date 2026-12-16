@@ -13,7 +13,8 @@ public sealed class PlayniteOptionalStartupWiringTests
         string logon = File.ReadAllText(Path.Combine(app, "MainWindow.LogonStartup.cs"));
         Assert.Contains("ownsStartupPreference?.Invoke() ?? true", startup);
         Assert.Contains("ownsStartupPreference: () => ConsoleStartupPreferenceStillEnabled(alwaysConsole: true)", startup);
-        Assert.Contains("ownsStartupPreference: () => ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)", normal);
+        Assert.Contains("bool OwnsReviewedTvStartup() => ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)", normal);
+        Assert.Contains("ownsStartupPreference: OwnsReviewedTvStartup, reviewedStartupDisplayId: probe.DisplayId", normal);
         Assert.Contains("ownsStartupPreference: explicitConsole ? null", logon);
         Assert.Contains("ownsStartupPreference: ownsStartupPreference", logon);
         Assert.Contains("if (ownsStartupPreference?.Invoke() ?? true) TryMinimizeForPlayniteConsole();", logon);
