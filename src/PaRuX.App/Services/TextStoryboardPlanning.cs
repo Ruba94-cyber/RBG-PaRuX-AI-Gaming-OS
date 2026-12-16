@@ -49,6 +49,11 @@ internal static class TextStoryboardPlanning
             return null;
 
         var (before, closed) = ReadTextStoryboard(owner);
+        if (command.Operation == SwapNamedStoryboardScenes)
+        {
+            if (before is null || BindNamedStoryboardSwap(before, command) is not { } pair) return null;
+            command = new("swap", string.Empty, pair.First, pair.Second);
+        }
         if (IsFieldEdit(command.Operation))
         {
             if (before is null || BindFieldEdit(before, command) is not { } change) return null;

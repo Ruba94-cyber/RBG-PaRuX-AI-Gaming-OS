@@ -76,6 +76,21 @@ internal static class LocalStoryboardRenderArchive
         return command.ExecuteNonQuery() == 1;
     }
 
+    // Admission is an absence proof, not receipt decoding. A malformed row
+    // still holds this chat's slot. A missing/unreadable table is not an empty
+    // archive; let the enclosing write fail without schema changes or recovery.
+    internal static bool ProvesNoResumeRow(SqliteConnection connection, SqliteTransaction transaction, string conversationId)
+    {
+        if (!IsCanonicalId(conversationId)) return false;
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT 1 FROM main.sqlite_master WHERE type='table' AND name='local_story_render_resume';";
+        if (command.ExecuteScalar() is not long table || table != 1) return false;
+        command.CommandText = "SELECT 1 FROM main.local_story_render_resume WHERE conversation_id=$chat COLLATE BINARY LIMIT 1;";
+        command.Parameters.AddWithValue("$chat", conversationId);
+        return command.ExecuteScalar() is null;
+    }
+
     internal static StoryRenderResumeTicket? Read(SqliteConnection connection, string conversationId, SqliteTransaction? transaction = null)
     {
         if (!IsCanonicalId(conversationId)) return null;

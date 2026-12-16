@@ -142,7 +142,7 @@ internal static class ChatCharacterReferencePolicy
         if (TryStoryboardInsertFollowUp(trimmed) is { } insert) return (Story, insert);
         if (TryStoryboardDuplicateFollowUp(trimmed) is { } duplicate) return (Story, duplicate);
         if (TryStoryboardSceneTitleFollowUp(trimmed) is { } sceneTitle) return (Story, sceneTitle);
-        if (TrySceneSwapFollowUp(trimmed) is { } swap) return (Story, swap);
+        if ((TryNamedStoryboardSwapFollowUp(trimmed) ?? TrySceneSwapFollowUp(trimmed)) is { } swap) return (Story, swap);
         if (TryScenePromptFollowUp(trimmed) is { } scenePrompt) return (Story, scenePrompt);
         if (IsReopenStoryFollowUp(trimmed)) return (Story, "reopen");
         if (IsStoryboardPromptComparisonFollowUp(trimmed)) return (Story, ComparePromptEdit);
@@ -966,6 +966,20 @@ internal static class ChatCharacterReferencePolicy
         text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
         && (text.Length == prefix.Length || char.IsWhiteSpace(text[prefix.Length]));
 
+    internal const string SwapNamedStoryboardScenes = "swap-scenes-named";
+    private const string SwapNamedStoryboardScenesEnglish = "swap storyboard scenes named ";
+    private const string SwapNamedStoryboardScenesItalian = "scambia le scene dello storyboard intitolate ";
+
+    internal static bool IsNamedStoryboardSwapCommand(string command) => HasCommandPrefix(command, SwapNamedStoryboardScenes);
+
+    private static string? TryNamedStoryboardSwapFollowUp(string text)
+    {
+        int prefix = PrefixLength(text, SwapNamedStoryboardScenesEnglish, SwapNamedStoryboardScenesItalian);
+        if (prefix == 0 || text.EndsWith('?') || prefix == text.Length || MatchingSceneQuote(text[prefix]) == default)
+            return null;
+        return IsBoundedLine(text, 320) ? SwapNamedStoryboardScenes + " " + text : SwapNamedStoryboardScenes;
+    }
+
     private static string? TryNamedStoryboardScenePairFollowUp(string text)
     {
         int prefix = PrefixLength(text, CompareNamedStoryboardScenesEnglish, CompareNamedStoryboardScenesItalian);
@@ -974,27 +988,36 @@ internal static class ChatCharacterReferencePolicy
         return IsBoundedLine(text, 320) ? CompareNamedStoryboardScenes + " " + text : CompareNamedStoryboardScenes;
     }
 
-    private static StoryCommand ParseNamedStoryboardScenePair(string text)
+    private static StoryCommand ParseNamedStoryboardScenePair(string text, string operation)
     {
         var invalid = new StoryCommand("invalid", string.Empty);
-        int prefix = PrefixLength(text, CompareNamedStoryboardScenesEnglish, CompareNamedStoryboardScenesItalian);
+        bool swap = operation == SwapNamedStoryboardScenes;
+        string english = swap ? SwapNamedStoryboardScenesEnglish : CompareNamedStoryboardScenesEnglish;
+        string italian = swap ? SwapNamedStoryboardScenesItalian : CompareNamedStoryboardScenesItalian;
+        int prefix = PrefixLength(text, english, italian);
         if (prefix == 0 || text.Length == prefix || !IsBoundedLine(text, 320)) return invalid;
         var rest = text.AsSpan(prefix);
         char end = MatchingSceneQuote(rest[0]);
         if (end == default) return invalid;
         int close = rest[1..].IndexOf(end) + 1;
-        string separator = prefix == CompareNamedStoryboardScenesEnglish.Length
-            ? " with scene named " : " con la scena intitolata ";
+        string separator = swap ? (prefix == english.Length ? " and " : " e ")
+            : (prefix == english.Length ? " with scene named " : " con la scena intitolata ");
         if (close < 2 || !TryReadQuotedSceneTitle(rest[..(close + 1)], out string first)
             || !rest[(close + 1)..].StartsWith(separator, StringComparison.OrdinalIgnoreCase)) return invalid;
         var tail = rest[(close + 1 + separator.Length)..];
         if (!tail.IsEmpty && tail[^1] == '.') tail = tail[..^1];
         return TryReadQuotedSceneTitle(tail, out string second)
-            ? new(CompareNamedStoryboardScenes, first, TargetTitle: second) : invalid;
+            ? new(operation, first, TargetTitle: second) : invalid;
     }
 
     internal static (int First, int Second)? BindNamedStoryboardScenePair(Storyboard board, StoryCommand command) =>
-        command.Operation == CompareNamedStoryboardScenes && command.TargetTitle is { } title
+        command.Operation == CompareNamedStoryboardScenes ? ResolveNamedStoryboardScenePair(board, command) : null;
+
+    internal static (int First, int Second)? BindNamedStoryboardSwap(Storyboard board, StoryCommand command) =>
+        command.Operation == SwapNamedStoryboardScenes ? ResolveNamedStoryboardScenePair(board, command) : null;
+
+    private static (int First, int Second)? ResolveNamedStoryboardScenePair(Storyboard board, StoryCommand command) =>
+        command.TargetTitle is { } title
         && NamedSceneOrdinals(board, command.Text) is [int first]
         && NamedSceneOrdinals(board, title) is [int second] && first != second
             ? (first, second) : null;
@@ -1570,8 +1593,8 @@ internal static class ChatCharacterReferencePolicy
         if (fields.Length == 0) return new("show", string.Empty);
         string command = fields[0].ToLowerInvariant();
         string value = fields.Length == 2 ? fields[1].Trim() : string.Empty;
-        if (command == CompareNamedStoryboardScenes)
-            return !input.Any(char.IsControl) ? ParseNamedStoryboardScenePair(value) : new("invalid", string.Empty);
+        if (command is CompareNamedStoryboardScenes or SwapNamedStoryboardScenes)
+            return !input.Any(char.IsControl) ? ParseNamedStoryboardScenePair(value, command) : new("invalid", string.Empty);
         if (command == CompareStoryboardScenes)
         {
             string[] ordinals = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);

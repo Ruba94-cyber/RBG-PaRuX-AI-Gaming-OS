@@ -440,11 +440,14 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             }
         }
 
-        internal static SqliteConnection OpenHistoryInspection()
+        internal static SqliteConnection OpenHistoryInspection() => OpenExistingHistory(SqliteOpenMode.ReadOnly);
+
+        private static SqliteConnection OpenExistingHistory(SqliteOpenMode mode)
         {
             var connection = new SqliteConnection(new SqliteConnectionStringBuilder
             {
-                DataSource = AppPaths.DatabaseFile, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 1
+                DataSource = AppPaths.DatabaseFile, Mode = mode, Pooling = false, DefaultTimeout = 1,
+                ForeignKeys = mode == SqliteOpenMode.ReadWrite ? true : null
             }.ToString());
             try
             {
@@ -532,6 +535,26 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             NamedStoryboardCheckpoint checkpoint) => SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
                 ChatCharacterReferencePolicy.MatchesNamedSceneEditPredecessor(candidate, durable, reviewed));
 
+        internal static bool SaveNamedStoryboardSwap(Conversation conversation, NamedStoryboardCheckpoint checkpoint,
+            ChatCharacterReferencePolicy.Storyboard reviewed, StorySceneSwapReceipt swap, string markerId) =>
+            SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
+                MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 2)
+                && ChatCharacterReferencePolicy.MatchesNamedSceneEditPredecessor(candidate, durable, reviewed)
+                && candidate.Messages is { Count: >= 2 } messages
+                && messages[^2] is { Role: "user" } marker && marker.MessageId == markerId
+                && marker.CharacterReferenceOwnerId == candidate.Id
+                && marker.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryMove
+                && marker.CharacterStoryScopeId == reviewed.ScopeId && marker.CharacterStorySwap == swap
+                && messages[^1] is { Role: "assistant", CharacterReferenceAction: ChatCharacterReferencePolicy.StorySummary } notice
+                && notice.CharacterReferenceOwnerId == candidate.Id
+                && ChatCharacterReferencePolicy.MakeSceneSwapReceipt(reviewed, swap.FirstPosition, swap.SecondPosition) == swap
+                && ChatCharacterReferencePolicy.ReadStoryboard(candidate) is { } projected
+                && projected.Title == reviewed.Title && projected.ScopeId == reviewed.ScopeId
+                && projected.ReopenedById == reviewed.ReopenedById && projected.UndoMove?.MoveId == markerId
+                && projected.Scenes.SequenceEqual(reviewed.Scenes.Select((scene, index) =>
+                    index + 1 == swap.FirstPosition ? reviewed.Scenes[swap.SecondPosition - 1]
+                    : index + 1 == swap.SecondPosition ? reviewed.Scenes[swap.FirstPosition - 1] : scene)), requireNoStoryRenderResume: true);
+
         internal static bool SaveStoryboardDirectionCopy(Conversation conversation, NamedStoryboardCheckpoint checkpoint,
             ChatCharacterReferencePolicy.Storyboard reviewed, ChatCharacterReferencePolicy.Scene expected, string fields) =>
             SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
@@ -605,8 +628,10 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                     ChatCharacterReferencePolicy.ReadStoryboard(candidate)));
 
         private static bool SaveCore(Conversation conversation, bool localCheckpoint, NamedStoryboardCheckpoint? checkpoint,
-            Func<Conversation, Conversation, bool>? matchesCheckpoint, bool requireMissingConversation = false)
+            Func<Conversation, Conversation, bool>? matchesCheckpoint, bool requireMissingConversation = false,
+            bool requireNoStoryRenderResume = false)
         {
+            if (requireNoStoryRenderResume && (checkpoint is null || requireMissingConversation)) return false;
             System.Threading.Interlocked.Increment(ref _writeVersion);
             if (conversation == null || conversation.IsIncognito) return false;
             // An untouched empty conversation is intentionally not materialized on disk.
@@ -624,12 +649,18 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             {
                 lock (Gate)
                 {
-                    using (SqliteConnection connection = Open())
+                    // The named swap already has an existing row. It must not create,
+                    // migrate or repair history to manufacture an empty resume archive.
+                    using (SqliteConnection connection = requireNoStoryRenderResume
+                        ? OpenExistingHistory(SqliteOpenMode.ReadWrite) : Open())
                     {
                         // Reviewed storyboard writes reserve the row before matching the captured predecessor.
                         // A newer write cannot replace it between verification and commit.
                         using SqliteTransaction? guardedWrite = checkpoint is null && !requireMissingConversation
                             ? null : connection.BeginTransaction(deferred: false);
+                        if (requireNoStoryRenderResume && (guardedWrite is null
+                            || !LocalStoryboardRenderArchive.ProvesNoResumeRow(connection, guardedWrite, candidate.Id)))
+                            return false;
                         Conversation? previous;
                         if (requireMissingConversation)
                         {

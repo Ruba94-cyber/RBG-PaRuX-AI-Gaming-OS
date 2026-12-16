@@ -46,6 +46,56 @@ public sealed class TextStoryboardPlanningTests
     }
 
     [Theory]
+    [InlineData("Swap storyboard scenes named \"Épilogue\" and \"Pier\".")]
+    [InlineData("Scambia le scene dello storyboard intitolate «Épilogue» e «Pier».")]
+    public void Named_swap_uses_both_exact_titles_and_undo_preserves_every_scene_identity(string prompt)
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "After the storm"));
+        Apply(owner, new("scene", "Pier|The old pier|Tracking left"));
+        Apply(owner, new("scene", "Light|Lighthouse at dawn|Static"));
+        Apply(owner, new("scene", "Épilogue|Warm window|Pull away"));
+        var before = ReadTextStoryboard(owner).Active!;
+        var route = Parse(prompt, RouteKind.ChatNormal, hasTextStoryboard: true);
+        Assert.Equal(Story, route.Action);
+        var command = ParseStoryCommand(route.Prompt);
+        Assert.Equal(SwapNamedStoryboardScenes, command.Operation);
+        Assert.Equal((3, 1), BindNamedStoryboardSwap(before, command));
+        Apply(owner, command);
+        Assert.Equal(new[] { before.Scenes[2], before.Scenes[1], before.Scenes[0] }, ReadTextStoryboard(owner).Active!.Scenes);
+        Apply(owner, new("undo-move", ""));
+        Assert.Equal(before.Scenes, ReadTextStoryboard(owner).Active!.Scenes);
+    }
+
+    [Fact]
+    public void Named_swap_refuses_duplicate_same_missing_and_malformed_targets_without_number_fallback()
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "After the storm"));
+        Apply(owner, new("scene", "Pier|The old pier|Tracking left"));
+        Apply(owner, new("scene", "Light|Lighthouse at dawn|Static"));
+        Apply(owner, new("scene", "Pier|The new pier|Pull away"));
+        var before = ReadTextStoryboard(owner).Active!;
+        foreach (string prompt in new[]
+        {
+            "Swap storyboard scenes named \"Pier\" and \"Light\".",
+            "Swap storyboard scenes named \"Light\" and \"Light\".",
+            "Swap storyboard scenes named \"Light\" and \"Unknown\".",
+            "Swap storyboard scenes named \"Light\" and scene 1."
+        })
+        {
+            var route = Parse(prompt, RouteKind.ChatNormal, hasTextStoryboard: true);
+            Assert.Equal(Story, route.Action);
+            var command = ParseStoryCommand(route.Prompt);
+            Assert.Null(BindNamedStoryboardSwap(before, command));
+            Assert.Null(TextStoryboardPlanning.Prepare(owner, command, Id()));
+        }
+        Assert.Equal(before.Scenes, ReadTextStoryboard(owner).Active!.Scenes);
+        Assert.Null(Parse("Can I swap storyboard scenes named \"Pier\" and \"Light\"?", RouteKind.ChatNormal).Action);
+        Assert.Null(Parse("Swap storyboard scenes named \"Pier\" and \"Light\"?", RouteKind.ChatNormal).Action);
+    }
+
+    [Theory]
     [InlineData("Remove scene 2 from the storyboard", "Restore the last removed storyboard scene")]
     [InlineData("Rimuovi la scena 2 dallo storyboard", "Ripristina l’ultima scena rimossa dallo storyboard")]
     public void Text_only_remove_and_exact_restore_keep_the_original_revision_and_order(string remove, string restore)

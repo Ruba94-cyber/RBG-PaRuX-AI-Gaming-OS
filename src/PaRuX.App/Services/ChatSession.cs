@@ -543,6 +543,16 @@ namespace PaRuX.Services
                 return Task.CompletedTask;
             }
             if (character.Action == ChatCharacterReferencePolicy.Story
+                && ChatCharacterReferencePolicy.IsNamedStoryboardSwapCommand(character.Prompt)
+                && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
+            {
+                if (!Conversation.IsIncognito)
+                    RecordStoryNotice(T("Swap named scenes in their saved storyboard chat without attachments or a one-time skill.",
+                        "Scambia le scene per titolo nella chat salvata dello storyboard, senza allegati o skill per questo invio."),
+                        error: true, persist: false);
+                return Task.CompletedTask;
+            }
+            if (character.Action == ChatCharacterReferencePolicy.Story
                 && ChatCharacterReferencePolicy.IsNamedStoryboardSceneEditCommand(character.Prompt)
                 && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
             {
@@ -884,7 +894,7 @@ namespace PaRuX.Services
                 || ChatCharacterReferencePolicy.HasActiveStoryJobs(Conversation))) return;
             if (command.Operation == "invalid" || input is { Count: > 0 })
             {
-                RecordStoryNotice(StoryHelp(), error: true, persist: !ChatCharacterReferencePolicy.IsStoryboardScenePairCommand(prompt));
+                RecordStoryNotice(StoryHelp(), error: true, persist: !ChatCharacterReferencePolicy.IsStoryboardScenePairCommand(prompt) && !ChatCharacterReferencePolicy.IsNamedStoryboardSwapCommand(prompt));
                 return;
             }
 
@@ -897,6 +907,11 @@ namespace PaRuX.Services
             long boardVisit = ConversationRevision;
             Conversation boardOwner = Conversation;
             var board = ChatCharacterReferencePolicy.ReadStoryboard(boardOwner);
+            if (command.Operation == ChatCharacterReferencePolicy.SwapNamedStoryboardScenes)
+            {
+                SwapNamedCharacterStoryboardScenes(boardOwner, boardVisit, board, command);
+                return;
+            }
             if (command.Operation is ChatCharacterReferencePolicy.CompareStoryboardScenes
                 or ChatCharacterReferencePolicy.CompareNamedStoryboardScenes)
             {
@@ -2481,6 +2496,81 @@ namespace PaRuX.Services
         private static string StoryHelpBase() => T(
             "After pinning your character, use /character story new <title>, /character story scene <title> | <still prompt> | <movement>, /character story show, /character story image N, and /character story video N. Use /character story render for up to three missing scenes, or say Render the next storyboard scene for just one. Say Render all storyboard scenes to finish the current board in one interactive run without assembling a movie. After an interruption or restart, say Resume the storyboard render in the same saved chat to continue only the previously selected scenes. Say Discard the saved storyboard render to clear only the saved selection. Say Check storyboard scene N to verify just one local clip and its Core receipt, or run /character story check to verify the ordered clips or /character story assemble to export a silent MP4. Use /character story narration N to attach a local WAV, or Narrate storyboard scene N: <text> for the offline voice. Add with voice if_sara before the colon to use that installed preset. Say Replace narration for storyboard scene N: <text> to keep the current track until its replacement is saved. Say Copy narration from storyboard scene 1 to scene 2 to reuse a verified track in a scene with no narration. Say Keep the first 1.5 seconds of narration for storyboard scene N to trim it without changing the old WAV or video. Say Keep narration from 0.5 to 2 seconds for storyboard scene N to retain only that interval. Say Silence narration from 0.5 to 2 seconds for storyboard scene N to mute only that interval without changing its duration. Say Reduce narration for storyboard scene N to 60% to lower the current local WAV without changing its duration. Say Restore narration for storyboard scene N to reattach the most recently detached verified WAV for the same scene revision. Use /character story assemble-narrated to export with the attached tracks, or say Export the storyboard with narration except scene 2 to omit only that track without detaching it. Use /character story edit N with the same three scene fields or /character story move N M to change its position, or /character story remove N to remove it without deleting files. Say Restore the last removed storyboard scene before the next scene edit to undo the removal. In normal Chat, say Start a character storyboard: <title> to create a board when none is active. Then use Add storyboard scene: <title> | <still prompt> | <movement>, or say “Move storyboard scene 2 to position 1.” Say Insert before storyboard scene 2: followed by the same three fields to add a scene at that position. Say Swap storyboard scenes 1 and 3 to exchange only those positions. Say Undo the last storyboard move before making another scene change. Use Edit storyboard scene 1: or Edit storyboard scene named “The pier”: followed by the same three fields to revise a scene. Say Change storyboard scene N motion: <prompt> or Change storyboard scene N still: <prompt> to replace one prompt. Say Copy motion from storyboard scene 1 to scene 2 to reuse only its movement, or Copy still prompt from storyboard scene 1 to scene 2 to reuse the image description without copying the image. Say Copy visual direction from storyboard scene 1 to scene 2 to copy both prompts in one edit without copying media. Say Compare the last storyboard prompt edit to review only what changed, or Undo the last storyboard prompt edit to restore the previous text as a new revision before another storyboard change. Say Show storyboard scene N to read just that scene, Show storyboard scenes 2 to 4 to review an exact range, Show storyboard scene named “The pier” to find one by title, or Show storyboard checklist to see the next steps without starting a render. Say Generate the image for storyboard scene 1, then Animate storyboard scene 1, or Export the storyboard without narration. Say Rename storyboard scene N: <title> to change only the scene title, or Duplicate storyboard scene N to copy its title and prompts without copying media. Say Rename the character storyboard: <title> to change its title without changing its scenes. Say Close the character storyboard to end the active board without deleting its files. Say Reopen the character storyboard to reopen it before starting another.",
             "Dopo aver fissato il personaggio usa /character story new <titolo>, /character story scene <titolo> | <descrizione immagine> | <movimento>, /character story show, /character story image N e /character story video N. Usa /character story render per generare fino a tre scene mancanti, oppure scrivi Genera la prossima scena dello storyboard per farne una sola. Scrivi Genera tutte le scene dello storyboard per completare lo storyboard corrente in un unico lavoro, senza montaggio. Dopo un’interruzione o un riavvio, scrivi Riprendi la generazione dello storyboard nella stessa chat salvata per continuare solo le scene già selezionate. Scrivi Scarta la generazione salvata dello storyboard per eliminare solo la selezione salvata. Scrivi Controlla la scena N dello storyboard per verificare solo una clip locale e la ricevuta del Core, oppure usa /character story check per verificare le clip nell’ordine previsto o /character story assemble per esportare un MP4 senza audio. Usa /character story narration N per associare un WAV locale, oppure Narra la scena N dello storyboard: <testo> (oppure aggiungi con la voce if_sara prima dei due punti per usare quel preset installato) per usare la voce offline installata. Scrivi Sostituisci la narrazione della scena N dello storyboard: <testo> per conservare la traccia corrente fino al salvataggio della nuova. Scrivi Copia la narrazione dalla scena 1 alla scena 2 dello storyboard per riutilizzare una traccia verificata in una scena senza narrazione. Scrivi Mantieni i primi 1,5 secondi della narrazione della scena N dello storyboard per tagliarla senza modificare il WAV precedente o il video. Scrivi Mantieni la narrazione da 0,5 a 2 secondi della scena N dello storyboard per conservare solo quell’intervallo. Scrivi Silenzia la narrazione da 0,5 a 2 secondi della scena N dello storyboard per silenziare solo quell’intervallo senza cambiarne la durata. Scrivi Riduci la narrazione della scena N dello storyboard al 60% per abbassare il WAV locale senza modificarne la durata. Scrivi Ripristina la narrazione della scena N dello storyboard per associare di nuovo l’ultimo WAV verificato scollegato dalla stessa revisione. Usa /character story assemble-narrated per esportare con le tracce allegate, oppure scrivi Esporta lo storyboard con narrazione tranne la scena 2 per omettere solo quella traccia senza scollegarla. Usa /character story edit N con gli stessi tre campi o /character story move N M per spostare la scena, oppure /character story remove N per rimuoverla senza cancellare i file. Scrivi Ripristina l’ultima scena rimossa dallo storyboard prima della prossima modifica per annullare la rimozione. Nella chat normale, usa Inizia uno storyboard del personaggio: <titolo> per creare uno storyboard quando non ce n’è uno attivo. Poi usa Aggiungi una scena allo storyboard: <titolo> | <descrizione immagine> | <movimento>, oppure “Sposta la scena 2 dello storyboard in posizione 1.” Scrivi Inserisci prima della scena 2 dello storyboard: seguito dagli stessi tre campi per aggiungere una scena in quella posizione. Scrivi Scambia le scene 1 e 3 dello storyboard per scambiare solo quelle posizioni. Scrivi Annulla l’ultimo spostamento dello storyboard prima di un’altra modifica alle scene. Per modificare una scena, usa Modifica la scena 1 dello storyboard: o Modifica la scena dello storyboard intitolata «Il molo»: seguito dagli stessi tre campi. Scrivi Cambia movimento della scena N dello storyboard: <descrizione> o Cambia immagine della scena N dello storyboard: <descrizione> per sostituire una sola descrizione. Scrivi Copia il movimento dalla scena 1 alla scena 2 dello storyboard per riutilizzare solo il suo movimento, oppure Copia la descrizione dell’immagine dalla scena 1 alla scena 2 dello storyboard per copiare il testo senza copiare l’immagine. Scrivi Copia la regia visiva dalla scena 1 alla scena 2 dello storyboard per copiare entrambe le descrizioni senza copiare i media. Scrivi Confronta l’ultima modifica dei prompt dello storyboard per rivedere solo le differenze, oppure Annulla l’ultima modifica dei prompt dello storyboard per ripristinare il testo precedente come nuova revisione prima di un’altra modifica allo storyboard. Scrivi Mostra la scena N dello storyboard per leggere solo quella scena, Mostra le scene dalla 2 alla 4 dello storyboard per un intervallo esatto, Mostra la scena dello storyboard intitolata «Il molo» per trovarla per titolo, o Mostra la checklist dello storyboard per vedere i prossimi passaggi, senza avviare una generazione. Scrivi Genera l’immagine per la scena 1 dello storyboard, poi Anima la scena 1 dello storyboard, oppure Esporta lo storyboard senza narrazione. Scrivi Rinomina la scena N dello storyboard: <titolo> per cambiare solo il titolo della scena, oppure Duplica la scena N dello storyboard per copiarne il titolo e le descrizioni senza copiare i media. Scrivi Rinomina lo storyboard del personaggio: <titolo> per cambiare il titolo senza modificare le scene. Scrivi Chiudi lo storyboard del personaggio per terminare quello attivo senza cancellarne i file. Scrivi Riapri lo storyboard del personaggio prima di iniziarne un altro.");
+
+        private void SwapNamedCharacterStoryboardScenes(Conversation owner, long visit,
+            ChatCharacterReferencePolicy.Storyboard? board, ChatCharacterReferencePolicy.StoryCommand command)
+        {
+            bool Current() => ReferenceEquals(Conversation, owner) && ConversationRevision == visit && !owner.IsIncognito
+                && !IsBusy && !_characterIntake && _comicDiscussion is null && !GamingManager.Current.IsActive;
+            if (!Current()) return;
+            ChatMessage? marker = null, notice = null;
+            lock (_persistGate)
+            {
+                if (!Current()) return;
+                string? failure = null;
+                if (board is null || ChatCharacterReferencePolicy.BindNamedStoryboardSwap(board, command) is not { } pair)
+                    failure = T("Use two different exact scene titles. For repeated titles, use scene numbers. Nothing was changed.",
+                        "Usa due titoli esatti e diversi. Per i titoli ripetuti, usa i numeri delle scene. Nessuna modifica effettuata.");
+                else
+                {
+                    var checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true);
+                    var (pin, digest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
+                    var resume = HistoryStore.ReadStoryRenderResume(owner, readOnly: true);
+                    var (admission, swap) = ChatCharacterReferencePolicy.PrepareSceneSwap(owner, board, pair.First, pair.Second, pin, digest, resume);
+                    if (!Current()) return;
+                    if (admission == ChatCharacterReferencePolicy.StoryboardChangeAdmission.HasResume)
+                        failure = StoryResumePendingNotice();
+                    else if (checkpoint is null || swap is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                        || !ChatCharacterReferencePolicy.MatchesNamedSceneEditPredecessor(owner, checkpoint.Conversation, board))
+                        failure = T("The idle saved storyboard could not be confirmed. Nothing was changed.",
+                            "Non è stato possibile confermare lo storyboard inattivo salvato. Nessuna modifica effettuata.");
+                    else
+                    {
+                        marker = new ChatMessage
+                        {
+                            Role = "user", MessageId = Guid.NewGuid().ToString("N"),
+                            Content = FormattableString.Invariant($"Swap storyboard scenes {pair.First} and {pair.Second}"),
+                            CharacterReferenceAction = ChatCharacterReferencePolicy.StoryMove, CharacterReferenceOwnerId = owner.Id,
+                            CharacterStoryScopeId = board.ScopeId, CharacterStorySceneId = board.Scenes[pair.First - 1].Id,
+                            CharacterStorySwap = swap
+                        };
+                        notice = MakeNotice(T("Scene positions swapped; existing media is unchanged. Say Undo the last storyboard move to reverse it.",
+                            "Posizioni delle scene scambiate. I media non cambiano. Scrivi Annulla l’ultimo spostamento dello storyboard per annullare."), false);
+                        owner.Messages.Add(marker);
+                        owner.Messages.Add(notice);
+                        bool saved = false;
+                        try { saved = Current() && HistoryStore.SaveNamedStoryboardSwap(owner, checkpoint, board, swap, marker.MessageId!); }
+                        finally
+                        {
+                            if (!saved)
+                            {
+                                owner.Messages.Remove(notice);
+                                owner.Messages.Remove(marker);
+                                marker = notice = null;
+                            }
+                        }
+                        if (!saved)
+                            failure = T("The scene positions could not be saved. Nothing was changed.",
+                                "Impossibile salvare le posizioni delle scene. Nessuna modifica effettuata.");
+                    }
+                }
+                if (failure is not null)
+                {
+                    if (!Current()) return;
+                    notice = MakeNotice(failure, true);
+                    owner.Messages.Add(notice);
+                }
+            }
+            if (!Current() || notice is null) return;
+            if (marker is not null) PublishWholeSceneEditRow(new(owner, owner.Id, visit, marker, null));
+            if (Current()) PublishWholeSceneEditRow(new(owner, owner.Id, visit, notice, marker));
+
+            ChatMessage MakeNotice(string text, bool error) => new()
+            {
+                Role = "assistant", Content = text, IsError = error,
+                CharacterReferenceOwnerId = owner.Id, CharacterReferenceAction = ChatCharacterReferencePolicy.StorySummary
+            };
+        }
 
         private void ReviewSavedStoryboardScenePair(Conversation owner, long visit,
             ChatCharacterReferencePolicy.Storyboard? board, ChatCharacterReferencePolicy.StoryCommand command)
