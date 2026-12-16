@@ -23,10 +23,15 @@ public sealed class CorporateGpuBackendTests : IDisposable
     private readonly string _work = Path.Combine(Path.GetTempPath(), "parux-corpgpu-" + Guid.NewGuid().ToString("N"));
     private readonly List<IDisposable> _scopes = [];
     private readonly Dictionary<string, string?> _savedEnvironment = [];
+    private readonly string _savedDataRoot = PaRuXDataRoot.Path;
 
     public CorporateGpuBackendTests()
     {
-        _scopes.Add(LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai")));
+        string data = Path.Combine(_work, "PaRuXData");
+        PaRuXDataRoot.UseForTests(data);
+        _scopes.Add(LocalAiPaths.UseRootForTests(Path.Combine(data, "LocalAI")));
+        CorporateSmallModelFallback.Memory.Shared.Forget();
+        CorporateSmallModelFallback.ClearPublished();
         _scopes.Add(LocalAiPaths.UseStateDirForTests(Path.Combine(_work, "state")));
         _scopes.Add(ModelDownloadService.UseModelsDirectoryForTests(Path.Combine(_work, "models")));
         SetEnvironment(CorporateMode.EnvironmentVariable, "1");
@@ -44,6 +49,9 @@ public sealed class CorporateGpuBackendTests : IDisposable
         CorporateGpuBackendPolicy.ResetForTests();
         foreach ((string name, string? value) in _savedEnvironment) Environment.SetEnvironmentVariable(name, value);
         for (int i = _scopes.Count - 1; i >= 0; i--) _scopes[i].Dispose();
+        PaRuXDataRoot.UseForTests(_savedDataRoot);
+        CorporateSmallModelFallback.Memory.Shared.Forget();
+        CorporateSmallModelFallback.ClearPublished();
         try { Directory.Delete(_work, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
@@ -229,7 +237,8 @@ public sealed class CorporateGpuBackendTests : IDisposable
     {
         string cpuDir = Path.Combine(LocalAiPaths.RuntimeRoot, "llama.cpp-b9999-cpu");
         Directory.CreateDirectory(cpuDir);
-        File.WriteAllText(Path.Combine(cpuDir, LocalAiPaths.LlamaServerExecutable), "stub");
+        File.WriteAllBytes(Path.Combine(cpuDir, LocalAiPaths.LlamaServerExecutable),
+            new byte[BundledCpuRuntimeSelection.MinimumCorporateExecutableBytes]);
         if (vulkanPresent)
         {
             Directory.CreateDirectory(LocalAiPaths.RuntimeVulkanPath);
@@ -330,6 +339,61 @@ public sealed class CorporateGpuBackendTests : IDisposable
             result.Message, StringComparison.Ordinal);
         Assert.Contains(manager.LastTextLaunchTrace, line => line.Contains("Vulkan0: failed", StringComparison.Ordinal));
         Assert.Contains(manager.LastTextLaunchTrace, line => line == "Corporate CPU: not started (fresh memory admission failed)");
+    }
+
+    [Theory]
+    [InlineData("fallback")]
+    [InlineData("explicit")]
+    [InlineData("bad-pin")]
+    [InlineData("lost-fresh-memory")]
+    [InlineData("failed-small-runtime")]
+    public async Task Failed_vulkan_can_replan_only_an_implicit_pinned_cpu_alternate(string scenario)
+    {
+        bool vulkanFailed = false;
+        int readsAfterFailure = 0;
+        var (manager, launches) = Prepare(true, GpuInventoryFixtures.Inventory(GpuInventoryFixtures.Nvidia()), kind =>
+        {
+            if (kind == "vulkan") { vulkanFailed = true; return false; }
+            return scenario != "failed-small-runtime";
+        });
+        string models = ModelDownloadService.ModelsDirectory;
+        string original = Path.Combine(models, "Starter-Q4_K_M.gguf");
+        using (var stream = new FileStream(original, FileMode.Open, FileAccess.Write, FileShare.None))
+            stream.SetLength(32L * 1024 * 1024); // Fixture only; no model is loaded.
+        string small = Path.Combine(models, "Smaller-Q4_K_M.gguf");
+        byte[] harmless = new byte[128 * 1024];
+        "GGUF"u8.CopyTo(harmless);
+        File.WriteAllBytes(small, harmless);
+        string pin = scenario == "bad-pin" ? new string('b', 64)
+            : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(harmless));
+        // The package path is isolated per scenario, beside its data directory.
+        string docs = Path.Combine(_work, "docs");
+        Directory.CreateDirectory(docs);
+        File.WriteAllText(Path.Combine(docs, "MANIFEST.json"),
+            JsonSerializer.Serialize(new { alternateModelIncluded = true, alternateModel = Path.GetFileName(small), alternateModelSha256 = pin }));
+        manager.CorporateRamSnapshot = () =>
+        {
+            if (!vulkanFailed) return SystemRamSnapshot.TryCreate(32 * GiB, 24 * GiB);
+            ++readsAfterFailure;
+            return scenario == "lost-fresh-memory" && readsAfterFailure > 1
+                ? null : SystemRamSnapshot.TryCreate(8 * GiB, 1800UL * 1024 * 1024);
+        };
+
+        var result = await manager.StartTextAsync(CancellationToken.None, scenario == "explicit" ? original : null);
+        Assert.Equal(scenario == "fallback", result.Success);
+        Assert.True(IsVulkan(launches[0]));
+        Assert.Equal(scenario is "fallback" or "failed-small-runtime" ? 2 : 1, launches.Count);
+        if (launches.Count == 2)
+        {
+            Assert.False(IsVulkan(launches[1]));
+            Assert.Equal(small, launches[1].Args[launches[1].Args.ToList().IndexOf("--model") + 1]);
+            Assert.Equal(2, readsAfterFailure);
+        }
+        Assert.Equal(scenario == "fallback", CorporateSmallModelFallback.CurrentFor(small) is not null);
+        if (scenario == "fallback") Assert.Contains("Smaller-Q4_K_M", result.Message);
+        if (scenario is "explicit" or "bad-pin" or "lost-fresh-memory")
+            Assert.Contains("CPU fallback was not started", result.Message);
+        Assert.Equal("Starter-Q4_K_M.gguf", File.ReadAllText(Path.Combine(models, ".corporate-default-model")));
     }
 
     [Fact]

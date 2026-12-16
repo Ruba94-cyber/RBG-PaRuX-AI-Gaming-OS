@@ -2200,14 +2200,34 @@ public sealed class LocalAiProcessManager
         }
         CorporateFallbackNotice? smallModelNotice = null;
         double fallbackAvailableMib = 0;
-        if (!memory.Fits)
+        async Task<string?> PickBundledCpuAlternateAsync(bool refreshMemoryAfterVerification)
         {
             string refusal = CorporateCpuMemoryPlanner.Shortfall(memory, ram, memoryCeiling);
-            if (!smallFallbackEligible) return new RuntimeResult(false, refusal);
+            if (!smallFallbackEligible || !CorporateSmallModelFallback.IsUnassignedPackageDefault(model))
+                return refusal;
             // Bounded (at most CorporateSmallModelFallback.MaxAttempts), planner-admitted, manifest-listed, largest first. A model
             // the planner refuses is never launched; if none fits the refusal above stands, with guidance.
             IReadOnlyList<string> alternates = await CorporateSmallModelFallback.ResolveForCurrentPackageAsync(
                 model, IsUsableCorporateTextGguf, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            // The caller may have chosen a Chat model while the manifest was being checked.
+            if (!CorporateSmallModelFallback.IsUnassignedPackageDefault(model))
+                return refusal;
+            if (refreshMemoryAfterVerification && alternates.Count != 0)
+            {
+                // A package file can take time to verify. Admit the actual CPU
+                // choice against memory observed after that verification, not before.
+                ram = CorporateRamSnapshot();
+                try { memory = CorporateCpuMemoryPlanner.ForModel(model, ram, memoryCeiling); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+                    or ArgumentException or NotSupportedException)
+                {
+                    return "The selected model footprint could not be measured safely. No model was changed.";
+                }
+                if (memory.Fits) return null;
+                refusal = CorporateCpuMemoryPlanner.Shortfall(memory, ram, memoryCeiling);
+                if (ram?.IsValid != true) return refusal;
+            }
             var admittedPlans = new Dictionary<string, (CorporateCpuMemoryPlanner.Plan Plan, double Ceiling)>(StringComparer.OrdinalIgnoreCase);
             CorporateSmallModelFallback.Selection chosen = CorporateSmallModelFallback.Choose(alternates, alt =>
             {
@@ -2220,7 +2240,7 @@ public sealed class LocalAiProcessManager
             {
                 smallMemory.Forget();
                 CorporateSmallModelFallback.ClearPublished();
-                return new RuntimeResult(false, CorporateSmallModelFallback.AppendNoSmallModelFits(refusal, chosen.Tried));
+                return CorporateSmallModelFallback.AppendNoSmallModelFits(refusal, chosen.Tried);
             }
             string defaultModel = model;
             smallModelNotice = CorporateSmallModelFallback.BuildNotice(defaultModel, chosen.ModelPath, memory.NeededMib, memory.AvailableMib);
@@ -2229,6 +2249,12 @@ public sealed class LocalAiProcessManager
             memory = picked.Plan;
             memoryCeiling = picked.Ceiling;
             profile = Path.GetFileNameWithoutExtension(model) + " CPU (Corporate Lite)";
+            return null;
+        }
+        if (!memory.Fits)
+        {
+            string? refusal = await PickBundledCpuAlternateAsync(refreshMemoryAfterVerification: false).ConfigureAwait(false);
+            if (refusal is not null) return new RuntimeResult(false, refusal);
         }
         if (bundle is not null && !bundle.MatchesRunnableBundle(LocalAiPaths.ObserveBundledCorporateCpuRuntime()))
             return new RuntimeResult(false, CorporateCpuBundleObservation.ChangedRecovery);
@@ -2236,7 +2262,8 @@ public sealed class LocalAiProcessManager
         if (portRefusal != null) return new RuntimeResult(false, portRefusal);
         // Corporate only: try the bundled, hash-pinned Vulkan engine first when an adapter is usable and IT has not disabled
         // it. Any failure (no driver, VM without GPU, allocation error, timeout, implausible output) stops that process and
-        // falls back only after the same selected model is admitted by a fresh CPU memory check.
+        // falls back only after fresh CPU memory admission. An explicitly
+        // selected model is never replaced.
         string gpuNotice = string.Empty;
         bool fallbackReported = false;
         var launchTrace = new List<string>();
@@ -2292,8 +2319,20 @@ public sealed class LocalAiProcessManager
                 }
                 ct.ThrowIfCancellationRequested();
                 if (!memory.Fits)
-                    return RefuseCpu(CorporateCpuMemoryPlanner.Shortfall(memory, ram, memoryCeiling));
-                _lastLaunchPlanExplanation = "GPU launch failed; the same model passed the fresh CPU memory check.";
+                {
+                    // One smaller-model selection per cold start. Never silently
+                    // substitute an explicitly selected or already-replaced model.
+                    if (smallModelNotice is not null || !smallFallbackEligible || ram?.IsValid != true)
+                        return RefuseCpu(CorporateCpuMemoryPlanner.Shortfall(memory, ram, memoryCeiling));
+                    string? refusal = await PickBundledCpuAlternateAsync(refreshMemoryAfterVerification: true).ConfigureAwait(false);
+                    if (refusal is not null) return RefuseCpu(refusal);
+                    ct.ThrowIfCancellationRequested();
+                    if (smallModelNotice is not null)
+                        launchTrace.Add("Memory fallback candidate after Vulkan: " + smallModelNotice.UsedName);
+                }
+                _lastLaunchPlanExplanation = smallModelNotice is not null
+                    ? "GPU launch failed; the smaller bundled model passed the fresh CPU memory check."
+                    : "GPU launch failed; the same model passed the fresh CPU memory check.";
             }
         }
         int idleUnloadSeconds = CorporateCpuMemoryPlanner.IdleUnloadSeconds(memory);
