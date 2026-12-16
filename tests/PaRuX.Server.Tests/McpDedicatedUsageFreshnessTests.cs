@@ -256,6 +256,44 @@ public sealed class McpDedicatedUsageFreshnessTests
     }
 
     [Theory]
+    [InlineData("""{"prompt_tokens_details":{"cached_tokens":2},"Prompt_Tokens_Details":{"cached_tokens":6}}""", null)]
+    [InlineData("""{"Prompt_Tokens_Details":{"cached_tokens":6}}""", null)]
+    [InlineData("""{"prompt_tokens_details":{"cached_tokens":2,"Cached_Tokens":6}}""", null)]
+    [InlineData("""{"prompt_tokens_details":{"Cached_Tokens":6}}""", null)]
+    [InlineData("""{"prompt_tokens_details":{"cached_tokens":2,"vendor_Cached_Tokens":6}}""", 2)]
+    public async Task Ambiguous_cache_details_do_not_certify_cached_tokens_or_erase_independent_counts(
+        string extraUsage, int? expectedCache)
+    {
+        JsonObject report = JsonNode.Parse(Usage)!.AsObject();
+        var usage = (JsonObject)report["usage"]!;
+        foreach (var member in JsonNode.Parse(extraUsage)!.AsObject())
+            usage[member.Key] = member.Value?.DeepClone();
+        const string timings = """{"choices":[],"timings":{"prompt_n":6,"cache_n":2,"predicted_n":3,"predicted_per_second":12.5}}""";
+        var result = await RunAsync([Sse(First, Stop, timings, report.ToJsonString())]);
+        Assert.Contains(result.Frames, node => DeltaField(node, "content") == "first");
+        Assert.Empty(result.Calls);
+        var summary = Assert.Single(result.Frames, node => node["usage"] is not null);
+        Assert.Equal(8, summary["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Equal(3, summary["usage"]!["completion_tokens"]!.GetValue<int>());
+        Assert.Equal(11, summary["usage"]!["total_tokens"]!.GetValue<int>());
+        Assert.Equal(12.5, summary["timings"]!["predicted_per_second"]!.GetValue<double>());
+        Assert.Equal(expectedCache, summary["timings"]!["cache_n"]?.GetValue<int>());
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task Canonical_cache_counts_include_known_zero(int expected)
+    {
+        JsonObject report = JsonNode.Parse(Usage)!.AsObject();
+        report["usage"]!["prompt_tokens_details"] = new JsonObject { ["cached_tokens"] = expected };
+        var result = await RunAsync([Sse(First, Stop, report.ToJsonString())]);
+        var summary = Assert.Single(result.Frames, node => node["usage"] is not null);
+        Assert.Equal(11, summary["usage"]!["total_tokens"]!.GetValue<int>());
+        Assert.Equal(expected, summary["timings"]!["cache_n"]!.GetValue<int>());
+    }
+
+    [Theory]
     [InlineData("matched-id", true)]
     [InlineData("legacy-no-ids", true)]
     [InlineData("mixed-use", true)]

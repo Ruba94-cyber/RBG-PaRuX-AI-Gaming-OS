@@ -959,11 +959,23 @@ internal sealed class StreamingMcpToolLoop
                 }
             }
 
+            private static readonly string[] CacheDetailsField = ["prompt_tokens_details"];
+            private static readonly string[] CachedTokensField = ["cached_tokens"];
+
             private void CaptureCache(JsonObject usage, int? sameFramePrompt)
             {
-                if (_cacheInvalid || !usage.TryGetPropertyValue("prompt_tokens_details", out JsonNode? node))
+                if (_cacheInvalid) return;
+                // Case aliases cannot stand in for omission, which could
+                // otherwise promote an ambiguous cache count from timings.
+                if (usage.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, CacheDetailsField)))
+                {
+                    _cacheInvalid = true;
                     return;
-                if (node is not JsonObject details || !TryReadCount(details, "cached_tokens", out int? cache)
+                }
+                if (!usage.TryGetPropertyValue("prompt_tokens_details", out JsonNode? node)) return;
+                if (node is not JsonObject details
+                    || details.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, CachedTokensField))
+                    || !TryReadCount(details, "cached_tokens", out int? cache)
                     || (cache is int count && (sameFramePrompt is not int prompt || count > prompt
                         || Conflicts(Cache, count))))
                     _cacheInvalid = true;

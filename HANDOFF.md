@@ -1,3 +1,5 @@
+- **Windows BIC-11 / MCP cache aliases:** Case aliases in prompt cache details or counts now retire cache evidence only, including its timing fallback. Valid zero and nonzero canonical counts, reply text and independent measurements remain intact. Eighty linked inert streaming cases passed (76 passed and four falsely credited cache on the parent). Windows and real providers were NOT RUN.
+
 - **Windows BIC-13 / ordinary MP4 source admission:** Picked and attached video use the existing ancestor-first metadata policy before source open and recheck before preview and edit decoders. One hundred eight linked policy and wiring cases passed. This does not certify local residency, Windows storage providers, codec playback or export; native checks were NOT RUN.
 
 - **Windows BIC-04 / GPU sample age:** The two-second ceiling now includes capture elapsed time. Expired or invalid monotonic samples cannot publish or reappear through the nonblocking guard. Twelve linked tests passed (six passed and six failed on the parent with new cases). Native Windows and real GPU probes were NOT RUN.
