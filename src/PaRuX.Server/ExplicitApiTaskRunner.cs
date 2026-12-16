@@ -83,7 +83,7 @@ public sealed class ExplicitApiTaskRunner
             policy, baseUri, apiKey, model, messages, maxOutputTokens, pricePerToken,
             admitted.Token).ConfigureAwait(false);
         ExplicitApiResponseReader.Completion completion = await ExplicitApiResponseReader.ReadCompletionAsync(
-            response, admitted.Token).ConfigureAwait(false);
+            response, admitted.Token, expectedModel: model).ConfigureAwait(false);
         decimal worstCaseEstimate = policy.EstimatedRemoteCost ??
             throw new InvalidOperationException("Remote task has no recorded cost estimate.");
 

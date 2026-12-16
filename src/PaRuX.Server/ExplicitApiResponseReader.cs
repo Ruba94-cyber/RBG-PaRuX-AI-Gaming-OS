@@ -21,7 +21,7 @@ public static class ExplicitApiResponseReader
     }
 
     internal static async Task<Completion> ReadCompletionAsync(
-        HttpResponseMessage response, CancellationToken cancellationToken)
+        HttpResponseMessage response, CancellationToken cancellationToken, string? expectedModel = null)
     {
         ArgumentNullException.ThrowIfNull(response);
         if (response.Content is null)
@@ -72,22 +72,47 @@ public static class ExplicitApiResponseReader
                 content.ValueKind != JsonValueKind.String)
                 throw new InvalidDataException("Remote API response has no text completion.");
 
-            Usage? usage = TryReadUsage(root, out long promptTokens, out long completionTokens)
-                ? new Usage(promptTokens, completionTokens)
-                : null;
+            Usage? usage = null;
+            try
+            {
+                if (TryReadUsage(root, expectedModel, out long promptTokens, out long completionTokens))
+                    usage = new Usage(promptTokens, completionTokens);
+            }
+            catch (InvalidOperationException)
+            {
+                // A lazily decoded malformed property or model string cannot
+                // certify accounting, but is independent of valid reply text.
+            }
             return new Completion(content.GetString() ?? string.Empty, usage);
         }
     }
 
-    private static bool TryReadUsage(JsonElement root, out long promptTokens, out long completionTokens)
+    private static bool TryReadUsage(JsonElement root, string? expectedModel, out long promptTokens, out long completionTokens)
     {
         promptTokens = 0;
         completionTokens = 0;
-        bool sawUsage = false;
+        bool sawUsage = false, sawModel = false;
         JsonElement usage = default;
         foreach (JsonProperty property in root.EnumerateObject())
         {
-            if (!property.NameEquals("usage")) continue;
+            // The granted price is for the dispatched model, not an explicitly
+            // different or ambiguous returned model. An omitted label remains
+            // compatible with legacy replies on this request's own transport.
+            if (string.Equals(property.Name, "model", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!property.NameEquals("model") || sawModel || property.Value.ValueKind != JsonValueKind.String
+                    || property.Value.GetString() is not { Length: > 0 } model
+                    || (expectedModel is not null && !string.Equals(model, expectedModel, StringComparison.Ordinal)))
+                    return false;
+                sawModel = true;
+                continue;
+            }
+
+            if (!property.NameEquals("usage"))
+            {
+                if (string.Equals(property.Name, "usage", StringComparison.OrdinalIgnoreCase)) return false;
+                continue;
+            }
             if (sawUsage) return false;
             sawUsage = true;
             usage = property.Value;
@@ -114,6 +139,10 @@ public static class ExplicitApiResponseReader
                 if (sawTotal || !ReadCount(property.Value, out total)) return false;
                 sawTotal = true;
             }
+            else if (string.Equals(property.Name, "prompt_tokens", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(property.Name, "completion_tokens", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(property.Name, "total_tokens", StringComparison.OrdinalIgnoreCase))
+                return false;
         }
 
         // Some compatible providers omit total. If present, it must agree;
