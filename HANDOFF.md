@@ -1,3 +1,5 @@
+- **Windows Playnite / AI restoration:** A due retry waits while a new exact game candidate is still being confirmed. A vanishing candidate consumes no retry and a verified replacement keeps the exact existing obligation. The 115 linked inert tests passed; native Playnite and GPU restoration were NOT RUN.
+
 - **Windows Corporate Model Hub:** Local readiness scanning runs off the UI thread and discards results after the card visit is retired. No network or runtime startup is added. Nine linked offline checks and seven exact inert handler assertions passed; native WinUI and portable-drive performance were NOT RUN.
 
 - **Windows BIC-10 / benchmark evidence:** The opt-in 50,000-file diagnostic now requires exact declared TRX run/execution identities and a case time inside the same invocation. Sixty synthetic checks and the generic TRX fixtures passed. Actual Windows, LSP and the 50,000-file workload were NOT RUN.

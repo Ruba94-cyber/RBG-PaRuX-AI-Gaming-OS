@@ -421,7 +421,10 @@ internal sealed class PlayniteSessionService : BackgroundService
                 version = null;
             }
             tryEnter = _pendingYield && result.Primary is not null && elapsed >= _nextAttempt;
-            tryExit = _pendingExit && elapsed >= _nextExitAttempt;
+            // A replacement may be present before its start debounce finishes.
+            // Keep the existing yield while the tracker judges that candidate;
+            // it can still hand off on Start or resume this retry if the candidate disappears.
+            tryExit = _pendingExit && result.Game.Count == 0 && elapsed >= _nextExitAttempt;
         }
 
         if (tryEnter && _settings.Get() is { AiYieldEnabled: true, Skipped: false })

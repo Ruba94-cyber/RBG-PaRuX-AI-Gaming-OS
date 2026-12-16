@@ -889,13 +889,13 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         Assert.Equal(1, _target.ExitCalls);
         Assert.Equal("restoring", _service.GetSession().State);
         _world.Add(201, 100, "second-game.exe", 40);
-        await Run(40, 43); // second restore fails before the new game qualifies
-        Assert.Equal(2, _target.ExitCalls);
+        await Run(40, 43); // a due retry must not restore AI while the candidate qualifies
+        Assert.Equal(1, _target.ExitCalls);
         Assert.Equal("restoring", _service.GetSession().State);
         if (ownerReplacedVersion) _target.ActiveSessionVersion = ownedVersion + 1;
 
-        await Run(44, 50); // game qualifies before the old third restore attempt
-        Assert.Equal(2, _target.ExitCalls);
+        await Run(44, 50); // the new game qualifies and carries only the original exact obligation
+        Assert.Equal(1, _target.ExitCalls);
         Assert.Equal(1, _target.EnterCalls);
         Assert.Equal("yielded", _service.GetSession().State);
         Assert.Equal("second-game", _service.GetSession().GameProcessName);
@@ -907,7 +907,7 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         Assert.Equal("idle", _service.GetSession().State);
         if (ownerReplacedVersion)
         {
-            Assert.Equal(2, _target.ExitCalls);
+            Assert.Equal(1, _target.ExitCalls);
             Assert.Equal(ownedVersion + 1, _target.ActiveSessionVersion);
             Assert.Equal("GamingLocal", _target.CurrentState);
         }
@@ -918,6 +918,34 @@ public sealed class PlayniteSessionServiceTests : IDisposable
             Assert.Null(_target.ActiveSessionVersion);
             Assert.Equal("AiReady", _target.CurrentState);
         }
+    }
+
+    [Fact]
+    public async Task A_short_replacement_candidate_delays_but_never_consumes_the_restore_retry()
+    {
+        _world.Add(200, 100, "first-game.exe", 10);
+        await Run(10, 30);
+        long ownedVersion = Assert.IsType<long>(_target.ActiveSessionVersion);
+        _target.ExitFailures = 1;
+        _world.Remove(200);
+        await Run(31, 39);
+        Assert.Equal(1, _target.ExitCalls);
+
+        _world.Add(201, 100, "short-game.exe", 40);
+        await Run(40, 41);
+        _world.UnreadablePid = 201;
+        await Run(42, 43);
+        Assert.False(_service.GameRunning);
+        Assert.Equal(1, _target.ExitCalls);
+        Assert.Equal(ownedVersion, _target.ActiveSessionVersion);
+
+        _world.Remove(201);
+        await Run(44, 44);
+        Assert.Equal(2, _target.ExitCalls);
+        Assert.Equal(1, _target.EnterCalls);
+        Assert.Equal("idle", _service.GetSession().State);
+        Assert.Equal("AiReady", _target.CurrentState);
+        Assert.Null(_target.ActiveSessionVersion);
     }
 
     [Fact]
