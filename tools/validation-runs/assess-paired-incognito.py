@@ -9,12 +9,22 @@ MAX_BYTES = 4096
 STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT RUN"}
 BUILD_FIELDS = {"windowsClientSha256", "androidApkSha256", "coreSha256"}
 ORDINARY = ("ordinaryPhoneToWindows", "ordinaryWindowsToPhone")
-ABSENCE = ("phonePrivateAbsentOnWindows", "windowsPrivateAbsentOnPhone")
-SCENARIOS = {
+CROSS_DEVICE_ABSENCE = ("phonePrivateAbsentOnWindows", "windowsPrivateAbsentOnPhone")
+ORIGIN_ABSENCE = ("phonePrivateAbsentOnPhone", "windowsPrivateAbsentOnWindows")
+FOLLOW_UP = ("phonePrivateFollowUp", "windowsPrivateFollowUp")
+REFUSAL = ("phoneRefusedWithoutOrdinaryFallback", "windowsRefusedWithoutOrdinaryFallback")
+SCENARIOS_V1 = {
     "before": ("authorizedPair", "syntheticOnly", *ORDINARY),
-    "immediate": ("phonePrivateSend", "windowsPrivateSend", *ABSENCE),
-    "afterRestart": ("windowsRestarted", "androidRestarted", "sameAuthorizedPair", *ORDINARY, *ABSENCE),
+    "immediate": ("phonePrivateSend", "windowsPrivateSend", *CROSS_DEVICE_ABSENCE),
+    "afterRestart": ("windowsRestarted", "androidRestarted", "sameAuthorizedPair", *ORDINARY, *CROSS_DEVICE_ABSENCE),
 }
+SCENARIOS_V2 = {
+    "before": SCENARIOS_V1["before"],
+    "immediate": (*SCENARIOS_V1["immediate"], *FOLLOW_UP),
+    "afterRestart": (*SCENARIOS_V1["afterRestart"], *ORIGIN_ABSENCE),
+    "refusedRoute": REFUSAL,
+}
+
 
 
 def exact(value, fields):
@@ -47,9 +57,10 @@ def summary(status, reason, unconfirmed=()):
 
 
 def assess(receipt):
-    exact(receipt, {"schema", "builds", *SCENARIOS})
-    if type(receipt["schema"]) is not int or receipt["schema"] != 1:
+    if type(receipt) is not dict or type(receipt.get("schema")) is not int or receipt["schema"] not in (1, 2):
         raise ValueError("invalid schema")
+    schema = SCENARIOS_V1 if receipt["schema"] == 1 else SCENARIOS_V2
+    exact(receipt, {"schema", "builds", *schema})
     builds = receipt["builds"]
     exact(builds, BUILD_FIELDS)
     if any(type(value) is not str or not re.fullmatch(r"[0-9A-Fa-f]{64}", value)
@@ -57,20 +68,25 @@ def assess(receipt):
         raise ValueError("invalid build identity")
 
     observations = []
-    for phase, fields in SCENARIOS.items():
-        result = receipt[phase]
-        exact(result, fields)
+    for phase, fields in SCENARIOS_V2.items():
+        present = schema.get(phase, ())
+        result = receipt[phase] if present else {}
+        exact(result, present)
         for scenario in fields:
-            status = result[scenario]
+            # Older receipts preserve their observations, but cannot cover new checks.
+            status = result[scenario] if scenario in present else "NOT RUN"
             if type(status) is not str or status not in STATUSES:
                 raise ValueError("invalid status")
-            observations.append((f"{phase}.{scenario}", scenario in ABSENCE, status))
+            observations.append((f"{phase}.{scenario}", scenario, status))
 
     unresolved = [name for name, _, status in observations if status != "PASS"]
-    # Never downgrade an explicitly observed private leak, even when ordinary
-    # sync or another control was unavailable. Absence requires all controls.
-    if any(is_absence and status == "FAIL" for _, is_absence, status in observations):
+    # Don't downgrade an explicit privacy failure when a control or one of
+    # the observations absent from a legacy record is unresolved.
+    if any(field in (*CROSS_DEVICE_ABSENCE, *ORIGIN_ABSENCE) and status == "FAIL"
+           for _, field, status in observations):
         return summary("FAIL", "Private history visibility was reported.", unresolved)
+    if any(field in REFUSAL and status == "FAIL" for _, field, status in observations):
+        return summary("FAIL", "A refused private prompt was reported reaching the ordinary route.", unresolved)
     if any(status in {"BLOCKED", "FAIL"} for _, _, status in observations):
         return summary("BLOCKED", "At least one observation or positive control is unavailable.", unresolved)
     if unresolved:

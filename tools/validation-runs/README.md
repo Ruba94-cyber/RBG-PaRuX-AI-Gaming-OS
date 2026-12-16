@@ -64,16 +64,24 @@ record only outcomes, exact build identifiers and any missing steps.
 1. Enable the ordinary history-sharing mode and verify an ordinary synthetic
    conversation appears on the other client. Test both directions before using
    absence as evidence; an inactive sync path cannot prove isolation.
-2. On the phone, send a distinct synthetic prompt in Incognito. Leave or close
-   the private conversation, refresh ordinary Windows history and verify it is
-   absent. Repeat with a different prompt starting on Windows and check Android.
+2. On the phone, send a distinct synthetic prompt in Incognito. In the same
+   private chat, continue with a synthetic follow-up that relies on the prior
+   turn. Leave the private conversation, refresh ordinary Windows history and
+   search, and verify both private turns are absent. Repeat with different
+   synthetic content starting on Windows and check Android.
 3. Restart both apps, re-establish the same authorized pairing if needed and
-   refresh ordinary history. Verify both private prompts remain absent on the
-   other client and ordinary conversations still sync.
-4. Record any visible cross-device private history as `FAIL`. If ordinary
-   sync is unavailable, pairing is unconfirmed or any step was not exercised,
-   record `BLOCKED` or `NOT RUN`, not a pass. Do not copy private message
-   text, pairing codes, endpoints, screenshots or raw history into the report.
+   refresh ordinary history and search. Check that the private conversations
+   are absent on both the originating and receiving clients. Send new ordinary
+   synthetic turns as a positive control in both directions.
+4. In a separate authorized synthetic test configuration, verify each client
+   refuses private sending when its managed private route is unavailable and
+   does not send the prompt through the ordinary route. If this condition or
+   the absence of fallback cannot be observed, record `BLOCKED` or `NOT RUN`.
+5. Mark any observed private history visibility or ordinary fallback on refusal
+   as `FAIL` in the matching item. If ordinary sync is unavailable, pairing is
+   unconfirmed or any step was not exercised, record `BLOCKED` or `NOT RUN`, not
+   a pass. Do not copy private message text, pairing codes, endpoints,
+   screenshots or raw history into the report.
 
 Assess a manually recorded outcome file offline; the checker does not connect
 to a client, read history, authenticate the observations, or change the
@@ -83,7 +91,9 @@ below and outcomes `PASS`, `FAIL`, `BLOCKED` or `NOT RUN`. A private-send
 pass requires observing that send in the originating private chat, not merely
 its absence on the other client. Post-restart ordinary controls and absence
 checks must be from the same authorized pair. A private absence item is `FAIL`
-if the other client displayed that private history.
+if the named client displayed that private history; inspect title, preview,
+history and search together. A schema 1 record preserves reported failures
+but cannot complete the expanded check.
 
 ```powershell
 Get-Content -Raw -LiteralPath 'paired-incognito-summary.json' | python tools/validation-runs/assess-paired-incognito.py
@@ -93,15 +103,16 @@ Schema example only, with synthetic build IDs and no observed results:
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "builds": {
     "windowsClientSha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     "androidApkSha256": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
     "coreSha256": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
   },
   "before": {"authorizedPair":"NOT RUN","syntheticOnly":"NOT RUN","ordinaryPhoneToWindows":"NOT RUN","ordinaryWindowsToPhone":"NOT RUN"},
-  "immediate": {"phonePrivateSend":"NOT RUN","windowsPrivateSend":"NOT RUN","phonePrivateAbsentOnWindows":"NOT RUN","windowsPrivateAbsentOnPhone":"NOT RUN"},
-  "afterRestart": {"windowsRestarted":"NOT RUN","androidRestarted":"NOT RUN","sameAuthorizedPair":"NOT RUN","ordinaryPhoneToWindows":"NOT RUN","ordinaryWindowsToPhone":"NOT RUN","phonePrivateAbsentOnWindows":"NOT RUN","windowsPrivateAbsentOnPhone":"NOT RUN"}
+  "immediate": {"phonePrivateSend":"NOT RUN","windowsPrivateSend":"NOT RUN","phonePrivateAbsentOnWindows":"NOT RUN","windowsPrivateAbsentOnPhone":"NOT RUN","phonePrivateFollowUp":"NOT RUN","windowsPrivateFollowUp":"NOT RUN"},
+  "afterRestart": {"windowsRestarted":"NOT RUN","androidRestarted":"NOT RUN","sameAuthorizedPair":"NOT RUN","ordinaryPhoneToWindows":"NOT RUN","ordinaryWindowsToPhone":"NOT RUN","phonePrivateAbsentOnWindows":"NOT RUN","windowsPrivateAbsentOnPhone":"NOT RUN","phonePrivateAbsentOnPhone":"NOT RUN","windowsPrivateAbsentOnWindows":"NOT RUN"},
+  "refusedRoute": {"phoneRefusedWithoutOrdinaryFallback":"NOT RUN","windowsRefusedWithoutOrdinaryFallback":"NOT RUN"}
 }
 ```
 

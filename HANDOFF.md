@@ -1,3 +1,5 @@
+- **Windows / paired Incognito acceptance:** The metadata-only checker now requires private follow-up, absence on the originating device after restart, and explicit refusal without ordinary fallback on both paired clients. Ten synthetic checks passed. Physical device acceptance, pairing and history inspection were NOT RUN.
+
 - **Windows BIC-16 / Simple Start:** Dated saved discovery and initial offline examples are informational, without live fit labels or new download actions. Only a current reviewed discovery can offer a new download; existing reviewed transfers are unchanged. The 134 linked tests and six syntax parses passed. WinUI, live publisher and transfers were NOT RUN.
 
 - **Windows BIC-09 / finding diff:** The read-only review filters complete snapshot blocks by additions only, removals only or mixed changes alongside the existing text and line filters. Context and write authority do not change. The 145 focused linked checks passed; native WinUI and live Git integration were NOT RUN.
