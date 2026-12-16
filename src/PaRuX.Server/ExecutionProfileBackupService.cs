@@ -61,10 +61,9 @@ public sealed class ExecutionProfileBackupService
         Stream zipContent, CancellationToken ct, bool allowIncompleteRollbackSnapshot = false)
     {
         ExecutionProfileStatus? profiles = InspectAdmittedArchive(zipContent, ct);
-        BackupImportResult result = await _backups.ImportAsync(zipContent, ct, allowIncompleteRollbackSnapshot).ConfigureAwait(false);
-        if (result.Success && profiles != null)
-            _profiles.ImportForBackup(profiles);
-        return result;
+        var restore = profiles is null ? null : new ExecutionProfileStore.BackupRestore(_profiles, profiles);
+        return await _backups.ImportWithExecutionProfilesAsync(zipContent, restore, ct, allowIncompleteRollbackSnapshot)
+            .ConfigureAwait(false);
     }
 
     /// <summary>Inspects the exact seekable spool already owned by the import guard;

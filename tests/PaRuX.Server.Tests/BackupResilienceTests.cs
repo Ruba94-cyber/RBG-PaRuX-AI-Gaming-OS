@@ -645,6 +645,139 @@ public sealed class BackupResilienceTests : IDisposable
     }
 
     [Fact]
+    public async Task V2_restore_commits_the_archived_profile_and_stores_together()
+    {
+        (Instance app, byte[] zip) = await PrepareDivergedAsync();
+        using (app)
+        {
+            var profiles = new ExecutionProfileStore(ServerDir);
+            profiles.SetQuality(ExecutionQualityProfile.Fast);
+            var service = new ExecutionProfileBackupService(app.Backups, profiles);
+            using var archive = new MemoryStream(WithArchivedProfile(zip));
+            var result = await service.ImportAdmittedAsync(archive, default);
+
+            Assert.True(result.Success);
+            Assert.Equal(ExecutionQualityProfile.Overnight, profiles.Get().ActiveQualityProfile);
+        }
+
+        using var restarted = Start();
+        Assert.Equal("in-archive", Assert.Single(restarted.Conversations.List()).Title);
+        Assert.Equal("mem-archive", Assert.Single(restarted.Memory.List()).Content);
+        Assert.Equal(ExecutionQualityProfile.Overnight, new ExecutionProfileStore(ServerDir).Get().ActiveQualityProfile);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Failed_v2_profile_publication_runs_the_existing_rollback_and_preserves_the_prior_profile(bool failRollback)
+    {
+        (Instance app, byte[] zip) = await PrepareDivergedAsync();
+        using (app)
+        {
+            var stored = new ExecutionProfileStore(ServerDir);
+            stored.SetQuality(ExecutionQualityProfile.Fast);
+            string priorPath = Path.Combine(ServerDir, "execution-profiles.json");
+            byte[] priorBytes = File.ReadAllBytes(priorPath);
+            int attempts = 0;
+            var rejected = new ExecutionProfileStore(_ =>
+            {
+                attempts++;
+                // This is the final store: it observes the already replaced
+                // databases and simulates an ordinary local write failure.
+                Assert.Equal("in-archive", Assert.Single(app.Conversations.List()).Title);
+                Assert.Equal("mem-archive", Assert.Single(app.Memory.List()).Content);
+                if (failRollback)
+                    File.WriteAllText(Assert.Single(Directory.GetFiles(Path.Combine(ClientDir, "backups"), "pre-restore-*.zip")), "incomplete fixture ZIP");
+                throw new IOException("Execution profile fixture write failed.");
+            });
+            var service = new ExecutionProfileBackupService(app.Backups, rejected);
+            using var archive = new MemoryStream(WithArchivedProfile(zip));
+
+            IOException error = await Assert.ThrowsAsync<IOException>(() => service.ImportAdmittedAsync(archive, default));
+
+            Assert.Equal(1, attempts);
+            Assert.Contains("Restoring execution profiles failed", error.Message);
+            Assert.Contains(failRollback ? "AUTOMATIC ROLLBACK ALSO FAILED" : "Rolled back automatically", error.Message);
+            Assert.Contains(Assert.Single(Directory.GetFiles(Path.Combine(ClientDir, "backups"), "pre-restore-*.zip")), error.Message);
+            Assert.Equal(priorBytes, File.ReadAllBytes(priorPath));
+        }
+
+        using var restarted = Start();
+        if (failRollback)
+            Assert.Equal("in-archive", Assert.Single(restarted.Conversations.List()).Title);
+        else
+            AssertPreRestoreState(restarted);
+        Assert.Equal(ExecutionQualityProfile.Fast, new ExecutionProfileStore(ServerDir).Get().ActiveQualityProfile);
+    }
+
+    [Fact]
+    public async Task V2_local_profile_move_failure_removes_the_created_temporary_file_and_rolls_back_databases()
+    {
+        (Instance app, byte[] zip) = await PrepareDivergedAsync();
+        using (app)
+        {
+            string profileFolder = Directory.CreateDirectory(Path.Combine(_root, "profile-files")).FullName;
+            var profiles = new ExecutionProfileStore(profileFolder);
+            profiles.SetQuality(ExecutionQualityProfile.Fast);
+            string target = Path.Combine(profileFolder, "execution-profiles.json");
+            string prior = Path.Combine(profileFolder, "prior-profile.json");
+            File.Move(target, prior);
+            Directory.CreateDirectory(target); // An incompatible target forces the actual atomic move to fail.
+            var service = new ExecutionProfileBackupService(app.Backups, profiles);
+            using var archive = new MemoryStream(WithArchivedProfile(zip));
+
+            IOException error = await Assert.ThrowsAsync<IOException>(() => service.ImportAdmittedAsync(archive, default));
+
+            Assert.Contains("Restoring execution profiles failed", error.Message);
+            Assert.Contains("Rolled back automatically", error.Message);
+            AssertPreRestoreState(app);
+            Assert.Empty(Directory.GetFiles(profileFolder, "execution-profiles.json.tmp-*"));
+            Assert.True(Directory.Exists(target));
+            Assert.Equal(ExecutionQualityProfile.Fast, profiles.Get().ActiveQualityProfile);
+            Directory.Delete(target);
+            File.Move(prior, target);
+            Assert.Equal(ExecutionQualityProfile.Fast, new ExecutionProfileStore(profileFolder).Get().ActiveQualityProfile);
+        }
+    }
+
+    [Fact]
+    public async Task Invalid_v2_profile_fails_before_snapshot_or_live_store_mutation()
+    {
+        (Instance app, byte[] zip) = await PrepareDivergedAsync();
+        using (app)
+        {
+            int steps = 0;
+            app.Backups.CommitStepObserver = _ => steps++;
+            var profiles = new ExecutionProfileStore(ServerDir);
+            profiles.SetQuality(ExecutionQualityProfile.Fast);
+            var service = new ExecutionProfileBackupService(app.Backups, profiles);
+            using var archive = new MemoryStream();
+            archive.Write(WithArchivedProfile(zip));
+            archive.Position = 0;
+            using (var bundle = new ZipArchive(archive, ZipArchiveMode.Update, leaveOpen: true))
+            {
+                bundle.GetEntry(ExecutionProfileBackupService.EntryName)!.Delete();
+                using var entry = bundle.CreateEntry(ExecutionProfileBackupService.EntryName).Open();
+                entry.Write("{\"activeQualityProfile\":\"unrecognized\"}"u8);
+            }
+            archive.Position = 0;
+
+            await Assert.ThrowsAsync<InvalidDataException>(() => service.ImportAdmittedAsync(archive, default));
+
+            Assert.Equal(0, steps);
+            Assert.False(Directory.Exists(Path.Combine(ClientDir, "backups")));
+            AssertPreRestoreState(app);
+            Assert.Equal(ExecutionQualityProfile.Fast, profiles.Get().ActiveQualityProfile);
+        }
+    }
+
+    private static byte[] WithArchivedProfile(byte[] zip) =>
+        ExecutionProfileBackupService.AddProfiles(zip, new ExecutionProfileStatus
+        {
+            ActiveQualityProfile = ExecutionQualityProfile.Overnight
+        });
+
+    [Fact]
     public async Task Failure_at_a_later_step_rolls_every_store_back_to_the_pre_restore_content()
     {
         (Instance app, byte[] zip) = await PrepareDivergedAsync();

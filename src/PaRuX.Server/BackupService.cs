@@ -444,13 +444,18 @@ public sealed class BackupService
     /// replace step then fails, the stores are restored from that archive (a rollback is never itself rolled back)
     /// and the error reports the rollback outcome and the archive path.
     /// </summary>
-    public async Task<BackupImportResult> ImportAsync(
-        Stream zipContent, CancellationToken ct, bool allowIncompleteRollbackSnapshot = false)
+    public Task<BackupImportResult> ImportAsync(
+        Stream zipContent, CancellationToken ct, bool allowIncompleteRollbackSnapshot = false) =>
+        ImportWithExecutionProfilesAsync(zipContent, null, ct, allowIncompleteRollbackSnapshot);
+
+    internal async Task<BackupImportResult> ImportWithExecutionProfilesAsync(
+        Stream zipContent, ExecutionProfileStore.BackupRestore? profiles, CancellationToken ct,
+        bool allowIncompleteRollbackSnapshot)
     {
         await _restoreGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return await ImportGatedAsync(zipContent, ct, allowIncompleteRollbackSnapshot).ConfigureAwait(false);
+            return await ImportGatedAsync(zipContent, profiles, ct, allowIncompleteRollbackSnapshot).ConfigureAwait(false);
         }
         finally
         {
@@ -504,19 +509,19 @@ public sealed class BackupService
     }
 
     private async Task<BackupImportResult> ImportGatedAsync(
-        Stream zipContent, CancellationToken ct, bool allowIncompleteRollbackSnapshot)
+        Stream zipContent, ExecutionProfileStore.BackupRestore? profiles, CancellationToken ct, bool allowIncompleteRollbackSnapshot)
     {
         LocalAiPaths.BackupConfigUndo? roleConfigUndo = null;
         string? snapshotPath = null;
-        IReadOnlyList<string> missing = Array.Empty<string>();
+        List<string> missing = new();
         try
         {
             BackupImportResult done = await ImportCoreAsync(
                 zipContent, ct, takeSnapshot: true, allowIncompleteRollbackSnapshot,
-                (path, unsnapshottable) => { snapshotPath = path; missing = unsnapshottable; },
-                undo => roleConfigUndo = undo).ConfigureAwait(false);
+                (path, unsnapshottable) => { snapshotPath = path; missing = unsnapshottable.ToList(); },
+                undo => roleConfigUndo = undo, profiles).ConfigureAwait(false);
             done.RollbackSnapshotPath = snapshotPath;
-            done.UnsnapshottableStores = missing.ToList();
+            done.UnsnapshottableStores = missing;
             return done;
         }
         catch (RestoreCommitException failure) when (snapshotPath != null)
@@ -739,7 +744,8 @@ public sealed class BackupService
     private async Task<BackupImportResult> ImportCoreAsync(
         Stream zipContent, CancellationToken ct, bool takeSnapshot, bool allowIncompleteRollbackSnapshot,
         Action<string, IReadOnlyList<string>>? snapshotCreated,
-        Action<LocalAiPaths.BackupConfigUndo>? registerRoleConfigUndo = null)
+        Action<LocalAiPaths.BackupConfigUndo>? registerRoleConfigUndo = null,
+        ExecutionProfileStore.BackupRestore? profiles = null)
     {
         string workDir = Path.Combine(CorporateTempFiles.Root, "parux-restore-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(workDir);
@@ -1041,7 +1047,7 @@ public sealed class BackupService
                 manifest.Contents.ModelProvenanceEntryCount = importedCount;
             }
 
-            return new BackupImportResult
+            var result = new BackupImportResult
             {
                 Success = true,
                 Message = "Backup restored successfully."
@@ -1050,6 +1056,21 @@ public sealed class BackupService
                 Restored = manifest.Contents,
                 IgnoredSecuritySensitive = takeSnapshot ? ignoredSecuritySensitive : new List<string>()
             };
+
+            // This is the last commit step, while the restore lease and safety
+            // snapshot still cover the other stores. The profile store publishes
+            // by atomic replacement, so a failed publication leaves the prior
+            // profile untouched. Do not replay the incoming sidecar on rollback.
+            if (profiles is not null)
+            {
+                try { profiles.Commit(); }
+                catch (Exception ex)
+                {
+                    throw new RestoreCommitException(
+                        "Restoring execution profiles failed: " + ex.Message + DescribeCompletedSteps(completedSteps), ex);
+                }
+            }
+            return result;
         }
         finally
         {

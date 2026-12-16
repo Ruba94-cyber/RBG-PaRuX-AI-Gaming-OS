@@ -109,10 +109,18 @@ public sealed class ExecutionProfileStore
     /// <summary>Atomically replaces both the active quality preference and the complete override
     /// set. Overrides absent from the backup are deliberately removed instead of leaking state from
     /// the machine being restored onto.</summary>
-    public void ImportForBackup(ExecutionProfileStatus backup)
+    public void ImportForBackup(ExecutionProfileStatus backup) => new BackupRestore(this, backup).Commit();
+
+    // Materialize validated inputs before the backup service can change any
+    // other store. This port is specific to the execution-profile sidecar.
+    internal sealed class BackupRestore(ExecutionProfileStore owner, ExecutionProfileStatus backup)
     {
-        State restored = BuildStateFromBackup(backup);
-        lock (Gate) SaveUnsafe(restored);
+        private readonly State _restored = BuildStateFromBackup(backup);
+
+        internal void Commit()
+        {
+            lock (Gate) owner.SaveUnsafe(_restored);
+        }
     }
 
     /// <summary>
@@ -314,8 +322,30 @@ public sealed class ExecutionProfileStore
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_filePath)!);
             string temp = _filePath + ".tmp-" + Guid.NewGuid().ToString("N");
-            File.WriteAllText(temp, json);
-            File.Move(temp, _filePath, overwrite: true);
+            bool created = false;
+            try
+            {
+                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    created = true;
+                    using var writer = new StreamWriter(stream);
+                    writer.Write(json);
+                }
+                File.Move(temp, _filePath, overwrite: true);
+                created = false;
+            }
+            finally
+            {
+                if (created)
+                {
+                    try
+                    {
+                        if ((File.GetAttributes(temp) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0)
+                            File.Delete(temp);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                }
+            }
         }
         // Retire old advice after successful persistence, before exposing new values.
         // Get() holds Gate, so a new revision never resolves using the prior cache.
