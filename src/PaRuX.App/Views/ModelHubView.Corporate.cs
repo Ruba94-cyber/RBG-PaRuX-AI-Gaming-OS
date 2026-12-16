@@ -17,7 +17,12 @@ namespace PaRuX.Views
     public sealed partial class ModelHubView
     {
         private int _corporateImportRevision;
-        private void RetireCorporateImportReview() => _corporateImportRevision++;
+        private Action? _retireCorporateFileCheck;
+        private void RetireCorporateImportReview()
+        {
+            _corporateImportRevision++;
+            _retireCorporateFileCheck?.Invoke();
+        }
 
         private UIElement BuildCorporateModelCard()
         {
@@ -50,9 +55,11 @@ namespace PaRuX.Views
             // Local-only preflight. It checks package files without loading a multi-GB model,
             // starting a backend or hitting the corporate network. This is not a "chat works"
             // green badge: the actual inference + RAG gate is run by the native acceptance suite.
+            string idle = it ? "Nessuna verifica dei file offline in questa visita."
+                : "Offline files have not been checked in this visit.";
             var readiness = new TextBlock
             {
-                Text = CorporateOfflineReadiness.Inspect(PaRuXDataRoot.Path).ToStatusText(it),
+                Text = idle,
                 TextWrapping = TextWrapping.Wrap,
                 Opacity = 0.9
             };
@@ -64,10 +71,52 @@ namespace PaRuX.Views
                 MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Left
             };
             AutomationProperties.SetAutomationId(recheck, "ModelHub_Corporate_OfflineReadiness_Recheck");
-            recheck.Click += (_, _) =>
+            int visit = 0;
+            bool pending = false;
+            _retireCorporateFileCheck = () =>
             {
-                readiness.Text = CorporateOfflineReadiness.Inspect(PaRuXDataRoot.Path).ToStatusText(it);
+                visit++;
+                readiness.Text = idle;
             };
+            async Task CheckFilesAsync()
+            {
+                if (pending || panel.XamlRoot is not { } origin) return;
+                int ownedVisit = visit;
+                bool Owns() => visit == ownedVisit && CorporateMode.IsActive && IsLoaded && panel.IsLoaded
+                    && recheck.IsLoaded && Visibility == Visibility.Visible && _activeTab == ModelHubTab.Start
+                    && ReferenceEquals(origin, XamlRoot) && ReferenceEquals(origin, recheck.XamlRoot);
+                if (!Owns()) return;
+                string root = PaRuXDataRoot.Path;
+                pending = true;
+                recheck.IsEnabled = false;
+                readiness.Text = it ? "Verifica locale dei file in corso…" : "Checking offline files…";
+                try
+                {
+                    var observed = await Task.Run(() => CorporateOfflineReadiness.Inspect(root));
+                    if (Owns()) readiness.Text = observed.ToStatusText(it);
+                }
+                catch (Exception ex)
+                {
+                    if (!Owns()) return;
+                    Log.Write("Corporate offline file check: " + ex.GetType().Name);
+                    readiness.Text = it ? "Impossibile confermare i file offline. Puoi riprovare."
+                        : "Offline files could not be confirmed. You can try again.";
+                }
+                finally
+                {
+                    pending = false;
+                    recheck.IsEnabled = true;
+                }
+            }
+            panel.Loaded += (_, _) =>
+            {
+                int loadedVisit = visit;
+                DispatcherQueue.TryEnqueue(async () =>
+                {
+                    if (visit == loadedVisit) await CheckFilesAsync();
+                });
+            };
+            recheck.Click += async (_, _) => await CheckFilesAsync();
             panel.Children.Add(recheck);
 
             var import = new Button

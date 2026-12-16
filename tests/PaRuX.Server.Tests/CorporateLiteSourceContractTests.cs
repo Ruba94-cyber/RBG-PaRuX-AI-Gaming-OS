@@ -9,6 +9,25 @@ namespace PaRuX.Server.Tests;
 public sealed class CorporateLiteSourceContractTests
 {
     [Fact]
+    public void Corporate_file_preflight_is_single_flight_and_cannot_publish_after_leaving_the_view()
+    {
+        string view = Read("src", "PaRuX.App", "Views", "ModelHubView.Corporate.cs");
+        int begin = view.IndexOf("async Task CheckFilesAsync()", StringComparison.Ordinal);
+        int end = view.IndexOf("panel.Children.Add(recheck);", StringComparison.Ordinal);
+        Assert.True(begin >= 0 && end > begin);
+        string flow = view[begin..end];
+        Assert.Contains("if (pending || panel.XamlRoot is not { } origin) return;", flow);
+        Assert.Contains("visit == ownedVisit && CorporateMode.IsActive", flow);
+        Assert.Contains("ReferenceEquals(origin, recheck.XamlRoot)", flow);
+        Assert.Contains("await Task.Run(() => CorporateOfflineReadiness.Inspect(root))", flow);
+        Assert.Contains("if (Owns()) readiness.Text = observed.ToStatusText(it);", flow);
+        Assert.Contains("DispatcherQueue.TryEnqueue(async () =>", flow);
+        Assert.Contains("if (visit == loadedVisit) await CheckFilesAsync();", flow);
+        Assert.Contains("_retireCorporateFileCheck?.Invoke();", view[..begin]);
+        Assert.DoesNotContain("CorporateOfflineReadiness.Inspect(", view[..begin]);
+    }
+
+    [Fact]
     public void Packaging_contains_cpu_engine_a_starter_and_two_unambiguous_launcher_modes()
     {
         string script = Read("scripts", "build-corporate-lite.ps1");
@@ -135,7 +154,8 @@ public sealed class CorporateLiteSourceContractTests
         string contract = Read("src", "PaRuX.Contracts", "CorporateOfflineReadiness.cs");
         Assert.Contains("ModelHub_Corporate_OfflineReadiness_Status", ui, StringComparison.Ordinal);
         Assert.Contains("ModelHub_Corporate_OfflineReadiness_Recheck", ui, StringComparison.Ordinal);
-        Assert.Contains("CorporateOfflineReadiness.Inspect(PaRuXDataRoot.Path)", ui, StringComparison.Ordinal);
+        Assert.Contains("string root = PaRuXDataRoot.Path;", ui, StringComparison.Ordinal);
+        Assert.Contains("CorporateOfflineReadiness.Inspect(root)", ui, StringComparison.Ordinal);
         Assert.Contains("not a functional test", contract, StringComparison.Ordinal);
         Assert.DoesNotContain("HttpClient", contract, StringComparison.Ordinal);
         Assert.DoesNotContain("Process.Start", contract, StringComparison.Ordinal);

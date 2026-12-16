@@ -1,3 +1,5 @@
+- **Windows Corporate Model Hub:** Local readiness scanning runs off the UI thread and discards results after the card visit is retired. No network or runtime startup is added. Nine linked offline checks and seven exact inert handler assertions passed; native WinUI and portable-drive performance were NOT RUN.
+
 - **Windows BIC-10 / benchmark evidence:** The opt-in 50,000-file diagnostic now requires exact declared TRX run/execution identities and a case time inside the same invocation. Sixty synthetic checks and the generic TRX fixtures passed. Actual Windows, LSP and the 50,000-file workload were NOT RUN.
 
 - **Windows BIC-15 / offline packet evidence:** An inconclusive egress receipt can retain its positive operator-reported count without upgrading the verdict or certifying scope. Fifteen synthetic tests passed. No capture, traffic, packet data or native Windows was used.
