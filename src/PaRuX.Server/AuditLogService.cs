@@ -257,7 +257,8 @@ public sealed class AuditLogService
             {
                 return new(new AuditVerification
                 {
-                    Intact = false, Message = "The audit log or its checkpoint cannot be read. Preserve the files for review.",
+                    Intact = false, FailureKind = AuditVerificationFailureKind.StorageUnavailable,
+                    Message = "The audit log or its checkpoint cannot be read. Preserve the files for review.",
                     ObservedWriteFailures = failedWrites
                 }, Array.Empty<AuditEntry>());
             }
@@ -308,20 +309,27 @@ public sealed class AuditLogService
             return new AuditVerification
             {
                 Intact = false, Entries = entries, FirstBrokenSequence = broken,
+                FailureKind = AuditVerificationFailureKind.BrokenChain,
                 Message = "The audit log was changed at entry " + broken + ".",
             };
         if (unreadable > 0)
-            return new AuditVerification { Intact = false, Entries = entries, Message = unreadable + " line(s) of the audit log cannot be read." };
+            return new AuditVerification
+            {
+                Intact = false, Entries = entries, FailureKind = AuditVerificationFailureKind.UnreadableRecords,
+                Message = unreadable + " line(s) of the audit log cannot be read."
+            };
         deferredHeadFailure?.Throw();
         if (head != ReadHead())
             return new AuditVerification
             {
                 Intact = false, Entries = entries,
+                FailureKind = AuditVerificationFailureKind.CheckpointChangedDuringRead,
                 Message = "The local audit checkpoint changed during this observation. Review again.",
             };
         if (head != null && hashAtCheckpoint != head.Hash)
             return new AuditVerification { Intact = false, Entries = entries,
                 FirstBrokenSequence = Math.Min(head.Sequence, (long)entries + 1),
+                FailureKind = AuditVerificationFailureKind.CheckpointMismatch,
                 Message = "The audit log is shorter than, or disagrees with, its saved checkpoint." };
         bool checkpointed = head != null && head.Sequence == entries;
         if (earlier is not null && (!checkpointed || head is null || entries != earlier.HeadSequence

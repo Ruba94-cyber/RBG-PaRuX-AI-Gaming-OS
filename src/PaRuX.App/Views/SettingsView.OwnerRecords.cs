@@ -1006,7 +1006,7 @@ namespace PaRuX.Views
                     SetAuditCategorySummary(AuditVerifiedCategorySummary.FromLatest(snapshot));
                 }
                 _auditStatus.Text = !v.Intact
-                    ? T("Integrity check failed. Preserve the log for review.", "Verifica di integrità non riuscita. Conserva il registro per la revisione.")
+                    ? ActivityLogReviewWindow.FailureStatus(v, UiText.IsItalian)
                     : v.Entries == 0
                         ? T("The log is empty.", "Il registro è vuoto.")
                         : v.Checkpointed

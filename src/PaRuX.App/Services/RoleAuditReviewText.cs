@@ -106,8 +106,9 @@ internal static class ActivityLogReviewWindow
         if (!v.Intact)
             return !v.Checkpointed && rows.Count == 0
                 && (v.FirstBrokenSequence is null
-                    || v.FirstBrokenSequence > 0 && v.FirstBrokenSequence <= (long)v.Entries + 1);
-        if (v.FirstBrokenSequence is not null || rows.Count != Math.Min(v.Entries, Limit))
+                    || v.FirstBrokenSequence > 0 && v.FirstBrokenSequence <= (long)v.Entries + 1)
+                && MatchesFailureKind(v);
+        if (v.FailureKind is not null || v.FirstBrokenSequence is not null || rows.Count != Math.Min(v.Entries, Limit))
             return false;
         if (v.Entries == 0) return !v.Checkpointed;
 
@@ -126,6 +127,37 @@ internal static class ActivityLogReviewWindow
         return true;
     }
 
+
+    private static bool MatchesFailureKind(AuditVerification verification) => verification.FailureKind switch
+    {
+        null => true, // Older Core: no typed evidence.
+        AuditVerificationFailureKind.BrokenChain => verification.FirstBrokenSequence is long sequence && sequence <= verification.Entries,
+        AuditVerificationFailureKind.CheckpointMismatch => verification.FirstBrokenSequence is not null,
+        AuditVerificationFailureKind.UnreadableRecords or AuditVerificationFailureKind.CheckpointChangedDuringRead
+            or AuditVerificationFailureKind.StorageUnavailable => verification.FirstBrokenSequence is null,
+        _ => false,
+    };
+
+    internal static string FailureStatus(AuditVerification verification, bool italian) => verification.FailureKind switch
+    {
+        AuditVerificationFailureKind.BrokenChain => italian
+            ? "Le voci non corrispondono alla catena di integrità. Conserva il registro originale per la revisione."
+            : "The entries do not match the integrity chain. Preserve the original log for review.",
+        AuditVerificationFailureKind.UnreadableRecords => italian
+            ? "Alcune voci del registro non sono leggibili. Conserva il registro originale per la revisione."
+            : "Some log entries cannot be read. Preserve the original log for review.",
+        AuditVerificationFailureKind.CheckpointMismatch => italian
+            ? "Il registro non corrisponde al checkpoint salvato. Conserva entrambi per la revisione."
+            : "The log does not match the saved checkpoint. Preserve both for review.",
+        AuditVerificationFailureKind.CheckpointChangedDuringRead => italian
+            ? "Il checkpoint è cambiato durante la lettura. Ripeti la verifica."
+            : "The checkpoint changed during the read. Check again.",
+        AuditVerificationFailureKind.StorageUnavailable => italian
+            ? "Impossibile leggere il registro locale o il checkpoint. Conserva i file e riprova quando sono accessibili."
+            : "The local log or checkpoint could not be read. Preserve the files and retry when they are accessible.",
+        _ => italian ? "Verifica di integrità non riuscita. Conserva il registro per la revisione."
+            : "Integrity check failed. Preserve the log for review."
+    };
 
     internal static string? FailurePositionNotice(AuditVerification verification, bool italian)
     {

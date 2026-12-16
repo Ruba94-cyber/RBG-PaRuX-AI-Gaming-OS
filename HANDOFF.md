@@ -1,3 +1,5 @@
+- **Windows Corporate / audit integrity:** Explicit verification tells the owner whether to retry a changed checkpoint or preserve potentially inconsistent or unreadable local evidence. No logs, access rights or identities are changed. The 143 linked checks include actual temporary ledger reads, wire shape and no-mutation checks. Native WinUI, Windows ACL and live authorization were NOT RUN.
+
 - **Windows BIC-11 / MCP aggregate usage:** If separate tool rounds repeat the same reported completion ID or explicitly report different models, the combined usage and cache totals are withheld. Text and tools are still delivered. Ninety-five linked offline streaming/accounting checks passed; seven new response cases failed under the preceding behavior. Native Windows multi-round accounting, real models and external non-llama parity were NOT RUN.
 
 - **Windows BIC-06 / Documents keyboard focus:** Removing an excerpt moves keyboard focus to a stable comparison or filter control before removing the focused row. Seventeen linked offline scenarios and three source parses passed. Added a native FlaUI keyboard regression; WinUI, index and DPI acceptance were NOT RUN.

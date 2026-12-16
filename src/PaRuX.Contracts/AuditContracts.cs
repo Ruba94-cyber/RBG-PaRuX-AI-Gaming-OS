@@ -14,6 +14,16 @@ public sealed class AuditEntry
     public string Hash { get; set; } = string.Empty;
 }
 
+/// <summary>Fixed local scan failure evidence; entry data and exception text are not part of this outcome.</summary>
+public enum AuditVerificationFailureKind
+{
+    BrokenChain = 1,
+    UnreadableRecords = 2,
+    CheckpointMismatch = 3,
+    CheckpointChangedDuringRead = 4,
+    StorageUnavailable = 5,
+}
+
 public sealed class AuditVerification
 {
     public bool Intact { get; set; }
@@ -24,6 +34,9 @@ public sealed class AuditVerification
     public int Entries { get; set; }
     /// <summary>Sequence number of the first entry that does not match, or null when the chain is intact.</summary>
     public long? FirstBrokenSequence { get; set; }
+    /// <summary>Absent on a successful scan and on older Core responses.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AuditVerificationFailureKind? FailureKind { get; set; }
     public string Message { get; set; } = string.Empty;
 }
 
