@@ -123,6 +123,38 @@ internal sealed class NoGpuAdapterEnumerator : IGpuAdapterEnumerator
     public IReadOnlyList<GpuAdapterStatus> Enumerate() => Array.Empty<GpuAdapterStatus>();
 }
 
+/// <summary>A bounded snapshot from one independently observed DXGI factory. An invalidated factory
+/// cannot publish any of its rows as the current inventory; the next request opens a fresh factory.</summary>
+internal static class DxgiAdapterSnapshot
+{
+    internal const int MaximumAdapters = 64;
+
+    internal static IReadOnlyList<GpuAdapterStatus> Capture(Func<bool> isCurrent, Func<int, GpuAdapterStatus?> read)
+    {
+        RequireCurrent();
+        var result = new List<GpuAdapterStatus>();
+        for (int index = 0; index <= MaximumAdapters; index++)
+        {
+            GpuAdapterStatus? row = read(index);
+            if (row is null)
+            {
+                RequireCurrent();
+                return result;
+            }
+            if (index == MaximumAdapters)
+                throw new InvalidDataException("DXGI adapter inventory exceeds its observation limit.");
+            result.Add(row);
+        }
+        throw new InvalidDataException("DXGI adapter inventory has no terminal observation.");
+
+        void RequireCurrent()
+        {
+            if (!isCurrent())
+                throw new InvalidDataException("DXGI adapter topology changed during inventory observation.");
+        }
+    }
+}
+
 /// <summary>Minimal DXGI COM interop. Only EnumAdapters1/GetDesc1 are called; the inherited COM
 /// methods are declared solely to preserve the correct vtable slots. No Direct3D device is
 /// created, so inventory has no GPU-compute side effects and does not reserve VRAM.</summary>
@@ -136,47 +168,57 @@ internal sealed class DxgiGpuAdapterEnumerator : IGpuAdapterEnumerator
     {
         Guid iid = typeof(IDXGIFactory1).GUID;
         int hr = CreateDXGIFactory1(ref iid, out IDXGIFactory1 factory);
-        Marshal.ThrowExceptionForHR(hr);
-
-        var result = new List<GpuAdapterStatus>();
         try
         {
-            for (uint index = 0; ; index++)
-            {
-                hr = factory.EnumAdapters1(index, out IDXGIAdapter1 adapter);
-                if (hr == DxgiErrorNotFound) break;
-                Marshal.ThrowExceptionForHR(hr);
-
-                try
-                {
-                    hr = adapter.GetDesc1(out DXGI_ADAPTER_DESC1 desc);
-                    Marshal.ThrowExceptionForHR(hr);
-                    result.Add(new GpuAdapterStatus
-                    {
-                        Index = checked((int)index),
-                        Name = (desc.Description ?? string.Empty).TrimEnd('\0', ' '),
-                        VendorId = desc.VendorId,
-                        DeviceId = desc.DeviceId,
-                        DxgiLuid = ((long)desc.AdapterLuid.HighPart << 32) | desc.AdapterLuid.LowPart,
-                        DedicatedVideoMemoryBytes = ToInt64Saturating(desc.DedicatedVideoMemory),
-                        DedicatedSystemMemoryBytes = ToInt64Saturating(desc.DedicatedSystemMemory),
-                        SharedSystemMemoryBytes = ToInt64Saturating(desc.SharedSystemMemory),
-                        IsSoftware = (desc.Flags & DxgiAdapterFlagSoftware) != 0,
-                        DriverVersion = QueryDriverVersion(adapter)
-                    });
-                }
-                finally
-                {
-                    if (Marshal.IsComObject(adapter)) Marshal.FinalReleaseComObject(adapter);
-                }
-            }
+            RequireSuccess(hr);
+            if (factory is null) throw new InvalidDataException("DXGI did not return an adapter factory.");
+            return DxgiAdapterSnapshot.Capture(factory.IsCurrent, index => ReadAdapter(factory, index));
         }
         finally
         {
-            if (Marshal.IsComObject(factory)) Marshal.FinalReleaseComObject(factory);
+            if (factory is not null && Marshal.IsComObject(factory)) Marshal.FinalReleaseComObject(factory);
         }
+    }
 
-        return result;
+    private static GpuAdapterStatus? ReadAdapter(IDXGIFactory1 factory, int index)
+    {
+        int hr = factory.EnumAdapters1((uint)index, out IDXGIAdapter1 adapter);
+        try
+        {
+            if (hr == DxgiErrorNotFound) return null;
+            RequireSuccess(hr);
+            if (adapter is null) throw new InvalidDataException("DXGI did not return the enumerated adapter.");
+
+            // One extra enumeration checks for truncation. Do not query its descriptor or driver.
+            if (index == DxgiAdapterSnapshot.MaximumAdapters)
+                throw new InvalidDataException("DXGI adapter inventory exceeds its observation limit.");
+
+            hr = adapter.GetDesc1(out DXGI_ADAPTER_DESC1 desc);
+            RequireSuccess(hr);
+            return new GpuAdapterStatus
+            {
+                Index = index,
+                Name = (desc.Description ?? string.Empty).TrimEnd('\0', ' '),
+                VendorId = desc.VendorId,
+                DeviceId = desc.DeviceId,
+                DxgiLuid = ((long)desc.AdapterLuid.HighPart << 32) | desc.AdapterLuid.LowPart,
+                DedicatedVideoMemoryBytes = ToInt64Saturating(desc.DedicatedVideoMemory),
+                DedicatedSystemMemoryBytes = ToInt64Saturating(desc.DedicatedSystemMemory),
+                SharedSystemMemoryBytes = ToInt64Saturating(desc.SharedSystemMemory),
+                IsSoftware = (desc.Flags & DxgiAdapterFlagSoftware) != 0,
+                DriverVersion = QueryDriverVersion(adapter)
+            };
+        }
+        finally
+        {
+            if (adapter is not null && Marshal.IsComObject(adapter)) Marshal.FinalReleaseComObject(adapter);
+        }
+    }
+
+    private static void RequireSuccess(int result)
+    {
+        Marshal.ThrowExceptionForHR(result);
+        if (result != 0) throw new InvalidDataException("DXGI returned an unexpected success status.");
     }
 
     /// <summary>IDXGIAdapter::CheckInterfaceSupport(IDXGIDevice) reports the user-mode-driver
@@ -228,7 +270,9 @@ internal sealed class DxgiGpuAdapterEnumerator : IGpuAdapterEnumerator
         [PreserveSig] int CreateSoftwareAdapter(IntPtr module, out IntPtr adapter);
         // IDXGIFactory1
         [PreserveSig] int EnumAdapters1(uint adapter, [MarshalAs(UnmanagedType.Interface)] out IDXGIAdapter1 ppAdapter);
-        [PreserveSig] int IsCurrent();
+        [PreserveSig]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        bool IsCurrent();
     }
 
     [ComImport]
