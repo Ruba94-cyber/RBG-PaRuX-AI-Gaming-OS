@@ -2205,10 +2205,19 @@ namespace PaRuX.Views
                 Content = T("Undo range move", "Annulla spostamento intervallo"), Visibility = Visibility.Collapsed
             };
             AutomationProperties.SetAutomationId(undoRangeMove, "Workflows_UndoRangeMove_Button");
+            WorkflowStepEditor.RemovedDraftRange? lastRangeRemove = null;
+            var undoRangeRemove = new Button
+            {
+                Content = T("Undo range removal", "Annulla rimozione intervallo"), Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(undoRangeRemove, "Workflows_UndoRangeRemove_Button");
+
             void UpdateRangeMoveUndo()
             {
                 if (lastRangeMove is { } ticket && !ticket.CanUndo(steps)) lastRangeMove = null;
                 undoRangeMove.Visibility = lastRangeMove is null ? Visibility.Collapsed : Visibility.Visible;
+                if (lastRangeRemove is { } removed && !removed.CanUndo(steps)) lastRangeRemove = null;
+                undoRangeRemove.Visibility = lastRangeRemove is null ? Visibility.Collapsed : Visibility.Visible;
             }
 
             void RetireRangeVisit()
@@ -2229,6 +2238,7 @@ namespace PaRuX.Views
                 UpdateInputRemovalUndo();
                 undoRangeCopy.Visibility = Visibility.Collapsed;
                 lastRangeMove = null;
+                lastRangeRemove = null;
                 UpdateRangeMoveUndo();
             }
 
@@ -2469,6 +2479,83 @@ namespace PaRuX.Views
                     };
                     rangeEditor.Expanding += (_, _) => RefreshReview();
                     rangeActions.Children.Add(rangeEditor);
+                }
+                if (!rangeVisitRetired && steps.Count >= 3)
+                {
+                    var first = new ComboBox { Header = T("First step to remove", "Primo passaggio da rimuovere") };
+                    var last = new ComboBox { Header = T("Last step to remove", "Ultimo passaggio da rimuovere") };
+                    var reviewText = new TextBlock { TextWrapping = TextWrapping.Wrap };
+                    var removeRange = new Button
+                    {
+                        Content = T("Remove reviewed range", "Rimuovi intervallo verificato"), IsEnabled = false
+                    };
+                    AutomationProperties.SetAutomationId(first, "Workflows_RemoveRange_First");
+                    AutomationProperties.SetAutomationId(last, "Workflows_RemoveRange_Last");
+                    AutomationProperties.SetAutomationId(reviewText, "Workflows_RemoveRange_Preview");
+                    AutomationProperties.SetLiveSetting(reviewText, AutomationLiveSetting.Polite);
+                    AutomationProperties.SetAutomationId(removeRange, "Workflows_RemoveRange_Apply");
+                    WorkflowStepEditor.DraftRangeRemovalReview? removal = null;
+                    for (int i = 0; i < steps.Count - 1; i++)
+                        first.Items.Add(i + 1);
+                    first.SelectionChanged += (_, _) =>
+                    {
+                        last.SelectedIndex = -1;
+                        last.Items.Clear();
+                        if (!RangeVisitCurrent() || rendered != editorRender || first.SelectedItem is not int begin)
+                            return;
+                        for (int i = begin + 1; i <= steps.Count; i++)
+                            if (!(begin == 1 && i == steps.Count)) last.Items.Add(i);
+                    };
+
+                    void ReviewRemoval()
+                    {
+                        removal = null;
+                        removeRange.IsEnabled = false;
+                        reviewText.Text = string.Empty;
+                        if (!RangeVisitCurrent() || rendered != editorRender ||
+                            first.SelectedItem is not int begin || last.SelectedItem is not int end)
+                            return;
+                        removal = WorkflowStepEditor.ReviewRangeRemoval(steps, begin - 1, end - 1);
+                        if (removal is null)
+                        {
+                            reviewText.Text = T("This range cannot be removed while another step depends on it.",
+                                "Non puoi rimuovere l’intervallo finché un altro passaggio ne dipende.");
+                            return;
+                        }
+                        reviewText.Text = T($"Remove steps {begin} through {end} from this draft?",
+                            $"Rimuovere dalla bozza i passaggi da {begin} a {end}?") + "\n"
+                            + string.Join("\n", Enumerable.Range(begin - 1, end - begin + 1)
+                                .Select(i => WorkflowStepEditor.StepLabel(steps[i], i, UiText.IsItalian)));
+                        removeRange.IsEnabled = true;
+                    }
+                    last.SelectionChanged += (_, _) => ReviewRemoval();
+                    removeRange.Click += (_, _) =>
+                    {
+                        if (!RangeVisitCurrent() || rendered != editorRender || removal is not { } confirmed)
+                            return;
+                        if (confirmed.TryApply(steps) is not { } removed)
+                        {
+                            ReviewRemoval();
+                            error.Text = T("The draft changed. Review the range again; no steps were removed.",
+                                "La bozza è cambiata. Rivedi l’intervallo: nessun passaggio è stato rimosso.");
+                            return;
+                        }
+                        lastRangeRemove = removed;
+                        error.Text = T("The range was removed from the draft. Nothing was saved or run.",
+                            "L’intervallo è stato rimosso dalla bozza. Nulla è stato salvato o eseguito.");
+                        RenderSteps(Math.Min(removed.OriginalPosition, steps.Count - 1), focusGoal: true);
+                    };
+                    var removeEditor = new Expander
+                    {
+                        Header = T("Remove a range of steps", "Rimuovi un intervallo di passaggi"),
+                        Content = new StackPanel
+                        {
+                            Spacing = 6,
+                            Children = { first, last, reviewText, removeRange }
+                        }
+                    };
+                    removeEditor.Expanding += (_, _) => ReviewRemoval();
+                    rangeActions.Children.Add(removeEditor);
                 }
                 if (!rangeVisitRetired && steps.Count >= 2 && remaining >= 1)
                 {
@@ -3430,6 +3517,21 @@ namespace PaRuX.Views
                     "La dipendenza diretta è stata ripristinata nella bozza.");
                 RenderSteps(splice.Position, focusDependency: splice.Predecessor);
             };
+            undoRangeRemove.Click += (_, _) =>
+            {
+                if (!RangeVisitCurrent() || lastRangeRemove is not { } removed) return;
+                lastRangeRemove = null;
+                if (!removed.TryUndo(steps))
+                {
+                    UpdateRangeMoveUndo();
+                    error.Text = T("The order or dependencies changed. No steps were restored.",
+                        "L’ordine o le dipendenze sono cambiati. Nessun passaggio è stato ripristinato.");
+                    return;
+                }
+                error.Text = T("The removed range was restored in the draft.",
+                    "L’intervallo rimosso è stato ripristinato nella bozza.");
+                RenderSteps(removed.OriginalPosition, focusGoal: true);
+            };
             undoRangeMove.Click += (_, _) =>
             {
                 if (!RangeVisitCurrent() || lastRangeMove is not { } ticket) return;
@@ -3542,6 +3644,7 @@ namespace PaRuX.Views
             panel.Children.Add(rangeActions);
             panel.Children.Add(undoRangeCopy);
             panel.Children.Add(undoRangeMove);
+            panel.Children.Add(undoRangeRemove);
             RenderSteps();
 
             var scroll = new ScrollViewer

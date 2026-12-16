@@ -1401,6 +1401,85 @@ internal static class WorkflowStepEditor
         return true;
     }
 
+    internal static DraftRangeRemovalReview? ReviewRangeRemoval(IReadOnlyList<WorkflowStepTemplate> steps,
+        int first, int last)
+    {
+        if (first < 0 || last <= first || last >= steps.Count || last - first + 1 >= steps.Count
+            || !HasCanonicalEdges(steps))
+            return null;
+        if (steps.Skip(last + 1).Any(card => card.DependsOnStepIndexes.Any(input => input >= first && input <= last)))
+            return null;
+        return new(steps, first, last);
+    }
+
+    internal sealed class DraftRangeRemovalReview
+    {
+        private readonly ReconnectDraftEdges _before;
+        private readonly WorkflowStepTemplate[] _cards;
+        internal int First { get; }
+        internal int Last { get; }
+
+        internal DraftRangeRemovalReview(IReadOnlyList<WorkflowStepTemplate> steps, int first, int last)
+        {
+            _before = new(steps);
+            First = first;
+            Last = last;
+            _cards = Copy(steps.Skip(first).Take(last - first + 1)).ToArray();
+        }
+
+        internal RemovedDraftRange? TryApply(List<WorkflowStepTemplate> steps)
+        {
+            if (!_before.Matches(steps) || !_cards.Select((card, i) =>
+                SameDraftCardText(card, steps[First + i])).All(matches => matches))
+                return null;
+            int length = _cards.Length;
+            var remapped = steps.Skip(Last + 1).Select(card => card.DependsOnStepIndexes
+                .Select(input => input > Last ? input - length : input).ToList()).ToArray();
+            steps.RemoveRange(First, length);
+            for (int i = 0; i < remapped.Length; i++)
+                steps[First + i].DependsOnStepIndexes = remapped[i];
+            return new(steps, First, _cards);
+        }
+
+        private static bool SameDraftCardText(WorkflowStepTemplate left, WorkflowStepTemplate right) =>
+            string.Equals(left.Name, right.Name, StringComparison.Ordinal)
+            && string.Equals(left.Goal, right.Goal, StringComparison.Ordinal)
+            && string.Equals(left.Role, right.Role, StringComparison.Ordinal);
+    }
+
+    internal sealed class RemovedDraftRange
+    {
+        private readonly ReconnectDraftEdges _after;
+        private readonly WorkflowStepTemplate[] _removed;
+        private bool _restored;
+        internal int OriginalPosition { get; }
+
+        internal RemovedDraftRange(IReadOnlyList<WorkflowStepTemplate> steps, int position, WorkflowStepTemplate[] removed)
+        {
+            _after = new(steps);
+            OriginalPosition = position;
+            _removed = removed;
+        }
+
+        internal bool CanUndo(IReadOnlyList<WorkflowStepTemplate> steps) => !_restored && _after.Matches(steps);
+
+        internal bool TryUndo(List<WorkflowStepTemplate> steps)
+        {
+            if (!CanUndo(steps)) return false;
+            int length = _removed.Length;
+            int first = OriginalPosition;
+            var remapped = steps.Skip(first).Select(card => card.DependsOnStepIndexes
+                .Select(input => input >= first ? input + length : input).ToList()).ToArray();
+            // Surviving text was never replaced, and a removed card is restored
+            // only from the exact pre-removal copy held by this one-use ticket.
+            steps.InsertRange(first, Copy(_removed));
+            for (int i = 0; i < remapped.Length; i++)
+                steps[first + length + i].DependsOnStepIndexes = remapped[i];
+            _restored = true;
+            return true;
+        }
+    }
+
     internal sealed class DraftRangeMoveReview
     {
         private readonly ReconnectDraftEdges _before;
