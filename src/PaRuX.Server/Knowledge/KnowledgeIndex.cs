@@ -302,8 +302,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
     private const string PriorPresentationExtractor = "pptx";
     private const string PriorEmlExtractor = "eml";
     private const string PriorMsgExtractor = "msg";
+    // The existing source notice is generic: some older structured results
+    // require a rescan. Standalone ODF uses it without changing archive epochs.
     private const string PriorPresentationExtractorsSql =
-        "'" + PriorPresentationExtractor + "', '" + PresentationExtractor.VisibilityOnlyName
+        "'" + OpenDocumentExtractor.PriorName + "', '" + PriorPresentationExtractor + "', '" + PresentationExtractor.VisibilityOnlyName
         + "', '" + LegacyPptExtractor.PriorName + "', '"
         + PriorEmlExtractor + "', '" + PriorMsgExtractor + "', '"
         + EmailExtractor.PriorAttachmentName + "', '" + MsgExtractor.PriorAttachmentName + "'";
@@ -318,6 +320,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         ? ArchiveExtractor.CurrentName : extractor switch
     {
         PriorPresentationExtractor or PresentationExtractor.VisibilityOnlyName => PresentationExtractor.CurrentName,
+        OpenDocumentExtractor.PriorName => OpenDocumentExtractor.CurrentName,
         WordExtractor.PriorName or WordExtractor.RevisionsOnlyName
             or WordExtractor.DirectRunVisibilityName or WordExtractor.AlternateVisibilityName => WordExtractor.CurrentName,
         OpenXmlSpreadsheetExtractor.PriorName or OpenXmlSpreadsheetExtractor.SheetVisibilityOnlyName
@@ -755,9 +758,17 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         {
             using SqliteConnection c = Open();
             using SqliteCommand cmd = c.CreateCommand();
+            // The package suffix can change interpretation, including presentation
+            // visibility. A ZIP or differently typed ODF cannot witness this projection.
+            const string twinFormat = " AND (($odfExtension IS NULL AND (f.extractor IS NULL OR f.extractor NOT IN ($odfPrior,$odfCurrent)))"
+                + " OR ($odfExtension IS NOT NULL AND f.extractor IN ($odfPrior,$odfCurrent) AND LOWER(SUBSTR(f.name,-4))=$odfExtension))";
             cmd.CommandText = "SELECT id,path,extractor,tier, " + WithheldWordArchiveSql
-                + " FROM kn_files f WHERE source_id=$s AND hash=$h AND path<>$p ORDER BY id LIMIT 1;";
+                + " FROM kn_files f WHERE source_id=$s AND hash=$h AND path<>$p" + twinFormat + " ORDER BY id LIMIT 1;";
             cmd.Parameters.AddWithValue("$s", sourceId); cmd.Parameters.AddWithValue("$h", hash); cmd.Parameters.AddWithValue("$p", excludePath);
+            cmd.Parameters.AddWithValue("$odfPrior", OpenDocumentExtractor.PriorName);
+            cmd.Parameters.AddWithValue("$odfCurrent", OpenDocumentExtractor.CurrentName);
+            cmd.Parameters.AddWithValue("$odfExtension", OpenDocumentExtractor.IsPath(excludePath)
+                ? Path.GetExtension(excludePath).ToLowerInvariant() : DBNull.Value);
             using SqliteDataReader r = cmd.ExecuteReader();
             return r.Read() ? (r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? string.Empty : r.GetString(2), r.GetString(3) == nameof(DocumentTier.Failed), r.GetInt64(4) != 0) : null;
         }
@@ -1044,7 +1055,7 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
         }
     }
 
-    /// <summary>Whether this source has withheld standalone presentation or mail-container rows.</summary>
+    /// <summary>Whether this source has withheld standalone structured container rows.</summary>
     internal bool HasWithheldPresentationRows(string sourceId) =>
         HasWithheldExtractorRows(sourceId, PriorPresentationExtractorsSql);
 

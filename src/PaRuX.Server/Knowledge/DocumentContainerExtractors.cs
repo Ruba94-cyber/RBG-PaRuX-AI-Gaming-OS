@@ -234,8 +234,11 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
 
     private const string NsPresentation = "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0";
 
-    public override string Name => "odf";
+    internal const string PriorName = "odf";
+    internal const string CurrentName = "odf-unique-root-content-v2";
+    public override string Name => CurrentName;
     protected override IReadOnlySet<string> Extensions => Exts;
+    internal static bool IsPath(string path) => Exts.Contains(Path.GetExtension(path));
 
     public override void Read(Stream stream, string fileName, ExtractionSink sink)
     {

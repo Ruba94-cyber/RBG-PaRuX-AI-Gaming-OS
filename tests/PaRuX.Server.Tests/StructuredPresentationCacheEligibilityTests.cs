@@ -18,6 +18,7 @@ public sealed class StructuredPresentationCacheEligibilityTests : IDisposable
     [InlineData("msg", true, false)]
     [InlineData("archive-visible-shapes-v5", false, true)]
     [InlineData(LegacyPptExtractor.PriorName, true, false)]
+    [InlineData(OpenDocumentExtractor.PriorName, true, false)]
     [InlineData(EmailExtractor.PriorAttachmentName, true, false)]
     [InlineData(MsgExtractor.PriorAttachmentName, true, false)]
     [InlineData(ArchiveExtractor.PriorAttachmentName, false, true)]
@@ -108,6 +109,54 @@ public sealed class StructuredPresentationCacheEligibilityTests : IDisposable
         Assert.Contains(retry.Search("orchardbody", KnowledgeSearchMode.Lexical), h => h.FilePath == current);
         Assert.Equal(1, (await retry.IndexFolderAsync("mail", source)).Unchanged);
         Assert.Equal(original, File.ReadAllBytes(current));
+    }
+
+    [Fact]
+    public async Task Standalone_odf_hides_unattested_cache_until_a_successful_ordinary_rescan()
+    {
+        string source = Source("odf");
+        string path = Path.Combine(source, "lesson.odt");
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+        using (var writer = new StreamWriter(zip.CreateEntry("content.xml").Open()))
+            writer.Write("""
+                <office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+                  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+                  <office:body><office:text><text:p>Verified orchardlesson.</text:p></office:text></office:body>
+                </office:document-content>
+                """);
+        byte[] valid = File.ReadAllBytes(path);
+        long id;
+        using (var initial = new KnowledgeIndex(Database))
+        {
+            Assert.Equal(1, (await initial.IndexFolderAsync("odf", source)).Indexed);
+            id = Assert.Single(initial.FindFiles("lesson.odt", ["odf"])).Id;
+        }
+        SetExtractor(id, OpenDocumentExtractor.PriorName);
+
+        using var reopened = new KnowledgeIndex(Database);
+        Assert.True(reopened.HasWithheldPresentationRows("odf"));
+        Assert.False(reopened.HasWithheldArchiveRows("odf"));
+        Assert.Empty(reopened.GetPassages(id));
+        Assert.True(RawContains(id, "orchardlesson"));
+
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Update))
+        using (var writer = new StreamWriter(zip.CreateEntry("content.xml").Open()))
+            writer.Write("<ignored />");
+        byte[] ambiguous = File.ReadAllBytes(path);
+        Assert.Equal(1, (await reopened.IndexFolderAsync("odf", source)).Failed);
+        Assert.Equal(ambiguous, File.ReadAllBytes(path));
+        Assert.Equal(OpenDocumentExtractor.PriorName, ReadExtractor(id));
+        Assert.True(reopened.HasWithheldPresentationRows("odf"));
+        Assert.Empty(reopened.Search("orchardlesson", KnowledgeSearchMode.Lexical));
+        Assert.True(RawContains(id, "orchardlesson"));
+
+        File.WriteAllBytes(path, valid);
+        Assert.Equal(1, (await reopened.IndexFolderAsync("odf", source)).Indexed);
+        Assert.Equal(OpenDocumentExtractor.CurrentName, ReadExtractor(id));
+        Assert.False(reopened.HasWithheldPresentationRows("odf"));
+        Assert.Contains(reopened.Search("orchardlesson", KnowledgeSearchMode.Lexical), hit => hit.FilePath == path);
+        Assert.Equal(1, (await reopened.IndexFolderAsync("odf", source)).Unchanged);
+        Assert.Equal(valid, File.ReadAllBytes(path));
     }
 
     [Fact]
