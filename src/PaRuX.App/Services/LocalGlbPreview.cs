@@ -38,6 +38,31 @@ internal static class LocalGlbPreview
         return (PrintableStlViewport.FromGlbMesh(mesh.Positions, mesh.TriangleIndices, mesh.PreviewColorRuns), parts);
     }
 
+    /// <summary>Isolate an exact draw part from the reviewed original; never reconstruct it from sampled preview triangles.</summary>
+    internal static PrintableStlViewport ReadIsolatedPart(byte[] bytes, int ordinal, GlbPreviewPart expected, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        GlbMeshData mesh = ReadMesh(bytes, inspectParts: true);
+        if ((uint)ordinal >= (uint)mesh.PreviewParts.Length || mesh.PreviewParts[ordinal] != expected)
+            throw new InvalidDataException("The selected GLB part no longer matches the original preview.");
+        int start = 0, selectedStart = 0;
+        for (int i = 0; i < mesh.PreviewParts.Length; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            int triangles = mesh.PreviewParts[i].TriangleCount;
+            if (triangles < 1 || triangles > (mesh.TriangleIndices.Length - start) / 3)
+                throw new InvalidDataException("The GLB part inventory is incomplete.");
+            if (ordinal == i) selectedStart = start;
+            start += triangles * 3;
+        }
+        if (start != mesh.TriangleIndices.Length)
+            throw new InvalidDataException("The GLB part inventory is incomplete.");
+        var preview = PrintableStlViewport.FromGlbMesh(mesh.Positions,
+            mesh.TriangleIndices.AsSpan(selectedStart, expected.TriangleCount * 3));
+        ct.ThrowIfCancellationRequested();
+        return preview;
+    }
+
     private static InspectedPart[] MeasureParts(GlbMeshData mesh, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();

@@ -127,6 +127,55 @@ public sealed class GlbVisiblePartInspectionTests
         Assert.Contains("uses == 1 ? part : null", colorSelection);
     }
 
+    [Fact]
+    public void Isolating_exact_instance_discards_other_instances_and_unused_vertices_without_changing_original()
+    {
+        byte[] source = MakeGlb(Scene, Nodes, Meshes), original = source.ToArray();
+        var (whole, parts) = LocalGlbPreview.ReadWithParts(source, default);
+        var selected = LocalGlbPreview.ReadIsolatedPart(source, 1, parts[1].Descriptor, default);
+        Assert.Equal(4, whole.TriangleCount);
+        Assert.Equal(1, selected.TriangleCount);
+        Assert.Equal(new Vector3(1, 2, 3), LocalGlbPreview.ModelBoundsMetres(selected));
+        Assert.False(selected.HasPreviewColors); // Geometry-only, with no misleading shared material.
+        Assert.Equal(original, source);
+        Assert.Equal(4, LocalGlbPreview.Read(source).TriangleCount);
+    }
+
+    [Fact]
+    public void Isolation_rejects_stale_ordinals_descriptor_and_incomplete_inventory()
+    {
+        byte[] source = MakeGlb(Scene, Nodes, Meshes);
+        var (_, parts) = LocalGlbPreview.ReadWithParts(source, default);
+        Assert.Throws<InvalidDataException>(() => LocalGlbPreview.ReadIsolatedPart(source, -1, parts[0].Descriptor, default));
+        Assert.Throws<InvalidDataException>(() => LocalGlbPreview.ReadIsolatedPart(source, 0, parts[2].Descriptor, default));
+        Assert.Throws<InvalidDataException>(() => LocalGlbPreview.ReadIsolatedPart(
+            MakeGlb(Scene, Nodes, Meshes.Replace("\"material\":1", "\"material\":9")), 0, parts[0].Descriptor, default));
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.Throws<OperationCanceledException>(() => LocalGlbPreview.ReadIsolatedPart(source, 0, parts[0].Descriptor, cts.Token));
+    }
+
+    [Fact]
+    public void Isolation_is_reversible_and_never_participates_in_the_reviewed_copy()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.Glb.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = view.IndexOf("if (partChoice is { } selector)", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string isolated = view[start..view.IndexOf("if (editAvailable)", start, StringComparison.Ordinal)];
+        Assert.Contains("selector.SelectionChanged += (_, _) => HideIsolated()", isolated);
+        Assert.Contains("closePart.Click += (_, _) => HideIsolated()", isolated);
+        Assert.Contains("requested == selectionVersion && selector.SelectedIndex == index", isolated);
+        Assert.Contains("if (!OwnsPart()) return;", isolated);
+        Assert.Contains("ownsPreview: OwnsPart", isolated);
+        Assert.DoesNotContain("activePreview =", isolated);
+        Assert.DoesNotContain("revised =", isolated);
+        Assert.DoesNotContain("SaveTransformedGlbCopyAsync", isolated);
+    }
+
     private static byte[] MakeGlb(string scenes, string nodes, string meshes)
     {
         byte[] json = Encoding.UTF8.GetBytes($$"""

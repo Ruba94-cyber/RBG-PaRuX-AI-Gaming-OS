@@ -179,6 +179,69 @@ public sealed partial class ChatView
         using var editLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var editToken = editLifetime.Token;
         bool closed = false, busy = false;
+        if (partChoice is { } selector)
+        {
+            var isolate = new Button { Content = T("Preview only this part", "Mostra solo questa parte"), IsEnabled = false };
+            AutomationProperties.SetAutomationId(isolate, "Chat_GLB_OriginalPart_Isolate");
+            var closePart = new Button { Content = T("Hide isolated preview", "Nascondi anteprima isolata"), IsEnabled = false };
+            AutomationProperties.SetAutomationId(closePart, "Chat_GLB_OriginalPart_HideIsolated");
+            var partStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetLiveSetting(partStatus, AutomationLiveSetting.Polite);
+            var isolatedHolder = new StackPanel();
+            int partControls = content.Children.IndexOf(selector) + 2;
+            content.Children.Insert(partControls, isolate);
+            content.Children.Insert(partControls + 1, closePart);
+            content.Children.Insert(partControls + 2, partStatus);
+            content.Children.Insert(partControls + 3, isolatedHolder);
+            long selectionVersion = 0;
+            bool pending = false;
+            void HideIsolated()
+            {
+                selectionVersion++;
+                isolatedHolder.Children.Clear();
+                partStatus.Text = string.Empty;
+                closePart.IsEnabled = false;
+                isolate.IsEnabled = !closed && !pending && StillHere() && (uint)selector.SelectedIndex < (uint)parts.Length;
+            }
+            selector.SelectionChanged += (_, _) => HideIsolated();
+            closePart.Click += (_, _) => HideIsolated();
+            isolate.Click += async (_, _) =>
+            {
+                int index = selector.SelectedIndex;
+                if (closed || pending || busy || !StillHere() || (uint)index >= (uint)parts.Length) return;
+                HideIsolated();
+                long requested = selectionVersion;
+                pending = true;
+                isolate.IsEnabled = false;
+                closePart.IsEnabled = true;
+                partStatus.Text = T("Preparing an isolated wireframe…", "Preparazione del reticolo isolato…");
+                bool OwnsPart() => !closed && StillHere() && requested == selectionVersion && selector.SelectedIndex == index;
+                try
+                {
+                    var selected = parts[index].Descriptor;
+                    PrintableStlViewport view = await Task.Run(
+                        () => LocalGlbPreview.ReadIsolatedPart(source, index, selected, editToken), editToken);
+                    if (!OwnsPart()) return;
+                    isolatedHolder.Children.Add(LocalGlbPreviewPanel.CreateInteractive(view, T, "Chat_GLB_IsolatedPart",
+                        initialCamera: originalPreview.ReadCamera() with { Zoom = 1, Pan = default }, ownsPreview: OwnsPart).Panel);
+                    partStatus.Text = T($"Part {index + 1} only: read-only geometry, framed separately. The original and any reviewed copy are unchanged.",
+                        $"Solo la parte {index + 1}: geometria in sola lettura, con inquadratura separata. L’originale e l’eventuale copia verificata non cambiano.");
+                }
+                catch (OperationCanceledException) when (editToken.IsCancellationRequested) { }
+                catch (Exception ex) when (GlbError(ex))
+                {
+                    if (OwnsPart())
+                        partStatus.Text = T("This part could not be isolated. The original preview is still available.",
+                            "Non è stato possibile isolare questa parte. L’anteprima originale è ancora disponibile.");
+                }
+                finally
+                {
+                    pending = false;
+                    if (!closed && StillHere())
+                        isolate.IsEnabled = (uint)selector.SelectedIndex < (uint)parts.Length;
+                }
+            };
+        }
         if (editAvailable)
         {
             var colorChoice = new ComboBox { Header = T("New base color for the inspected part", "Nuovo colore base per la parte selezionata"),
