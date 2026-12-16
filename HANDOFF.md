@@ -1,3 +1,5 @@
+- **Windows BIC-11 / MCP aggregate usage:** If separate tool rounds repeat the same reported completion ID or explicitly report different models, the combined usage and cache totals are withheld. Text and tools are still delivered. Ninety-five linked offline streaming/accounting checks passed; seven new response cases failed under the preceding behavior. Native Windows multi-round accounting, real models and external non-llama parity were NOT RUN.
+
 - **Windows BIC-06 / Documents keyboard focus:** Removing an excerpt moves keyboard focus to a stable comparison or filter control before removing the focused row. Seventeen linked offline scenarios and three source parses passed. Added a native FlaUI keyboard regression; WinUI, index and DPI acceptance were NOT RUN.
 
 - **Windows BIC-13 / synthetic Cutout acceptance:** The offline checker fingerprints the source and verifies decoded PNG alpha for explicitly chosen synthetic foreground and background regions. It also checks unchanged visible RGB and preservation of existing transparency. Eight portable tests passed. Native Cutout output, model identity and physical GPU behavior were NOT RUN.

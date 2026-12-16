@@ -105,6 +105,7 @@ internal sealed class StreamingMcpToolLoop
         HttpResponseMessage? response = first;
         // At most MaxToolRounds + 1 completed provider rounds per user reply.
         var roundUsage = new List<ChatTokenUsage?>();
+        var aggregateScope = new McpUsageAggregateScope();
         try
         {
             for (int round = 0; ; round++)
@@ -140,10 +141,11 @@ internal sealed class StreamingMcpToolLoop
                     return false;
                 }
                 if (turn.Errored) return false; // the provider's own error line was already forwarded, [DONE] sent
+                aggregateScope.Observe(turn.CompletionId, turn.ReportedModel);
                 roundUsage.Add(turn.GetUsage());
                 if (turn.ToolCalls.Count == 0 || !toolsAllowed)
                 {
-                    string? usageFrame = BuildUsageFrame(roundUsage);
+                    string? usageFrame = aggregateScope.CanPublish ? BuildUsageFrame(roundUsage) : null;
                     if (usageFrame != null)
                         await _writeFrame(usageFrame, cancellationToken).ConfigureAwait(false);
                     await _writeFrame("data: [DONE]\n\n", cancellationToken).ConfigureAwait(false);
@@ -607,6 +609,11 @@ internal sealed class StreamingMcpToolLoop
             turn.InvalidateAccounting();
         if (!accountingIdentity.CanPublish)
             turn.WithholdUnboundAccounting();
+        else
+        {
+            turn.CompletionId = accountingIdentity.CompletionId;
+            turn.ReportedModel = accountingIdentity.ReportedModel;
+        }
         if (!sawDone && !sawFinish)
         {
             turn.Failed = true;
@@ -758,6 +765,8 @@ internal sealed class StreamingMcpToolLoop
         private bool _invalidAccounting;
         private bool _unboundAccounting;
 
+        public string? CompletionId { get; set; }
+        public string? ReportedModel { get; set; }
         public bool HasDedicatedUsage => _terminalUsage.Observed;
         public void InvalidateAccounting() => _invalidAccounting = true;
         public void WithholdUnboundAccounting() => _unboundAccounting = true;
@@ -1039,6 +1048,8 @@ internal sealed class McpUsageIdentityFence
     private bool _ambiguous;
 
     internal bool CanPublish => _sawChoice && !_ambiguous;
+    internal string? CompletionId => _id;
+    internal string? ReportedModel => _observedModel;
 
     internal static Observation ReadFrame(JsonObject frame)
     {
@@ -1135,5 +1146,28 @@ internal sealed class McpUsageIdentityFence
             _ambiguous = _sawIdless || _id is not null && !string.Equals(_id, frame.Id, StringComparison.Ordinal);
             _id ??= frame.Id;
         }
+    }
+}
+
+/// <summary>Bind the total to separate completion receipts on one admitted model route.</summary>
+internal sealed class McpUsageAggregateScope
+{
+    private readonly HashSet<string> _observedCompletionIds = new(StringComparer.Ordinal);
+    private string? _observedModel;
+    internal bool CanPublish { get; private set; } = true;
+
+    internal void Observe(string? completionId, string? reportedModel)
+    {
+        if (!CanPublish) return;
+        // A missing label keeps older wire compatibility but never clears
+        // earlier evidence. Do not equate reported and requested model aliases.
+        if ((completionId is not null && !_observedCompletionIds.Add(completionId))
+            || (reportedModel is not null && _observedModel is not null
+                && !string.Equals(reportedModel, _observedModel, StringComparison.Ordinal)))
+        {
+            CanPublish = false;
+            return;
+        }
+        _observedModel ??= reportedModel;
     }
 }

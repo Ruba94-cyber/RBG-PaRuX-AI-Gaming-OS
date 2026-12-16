@@ -411,6 +411,75 @@ public sealed class McpDedicatedUsageFreshnessTests
     }
 
     [Theory]
+    [InlineData("round-1", "round-2", "canonical:v2", "canonical:v2", true)]
+    [InlineData("round-1", "round-1", "canonical:v2", "canonical:v2", false)]
+    [InlineData("round-1", "round-2", "canonical:v2", "other:v2", false)]
+    [InlineData("round-1", "round-2", "canonical:v2", "Canonical:v2", false)]
+    [InlineData("round-1", null, "canonical:v2", null, true)]
+    [InlineData(null, null, null, null, true)]
+    [InlineData(null, null, "canonical:v2", "other:v2", false)]
+    [InlineData("round-1", "round-1", null, null, false)]
+    public async Task Tool_turn_does_not_double_count_replayed_completion_or_mix_reported_models(
+        string? firstId, string? secondId, string? firstModel, string? secondModel, bool shouldReport)
+    {
+        const string tool = """{"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_fixture","index":0,"function":{"name":"local_fixture","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}""";
+        const string counts = """{"choices":[],"usage":{"prompt_tokens":8,"completion_tokens":3,"total_tokens":11,"prompt_tokens_details":{"cached_tokens":2}}}""";
+        static string Bind(string frame, string? id, string? model)
+        {
+            JsonObject obj = JsonNode.Parse(frame)!.AsObject();
+            if (id is not null) obj["id"] = id;
+            if (model is not null) obj["model"] = model;
+            return obj.ToJsonString();
+        }
+
+        string beforeTool = Sse(Bind(tool, firstId, firstModel), Bind(counts, firstId, firstModel));
+        string afterTool = Sse(Bind(First, secondId, secondModel), Bind(Stop, secondId, secondModel),
+            Bind(counts, secondId, secondModel));
+        var result = await RunAsync([beforeTool, afterTool], allowFixtureTool: true, requestedModel: "friendly-requested-alias");
+
+        Assert.Single(result.Calls);
+        Assert.Contains(result.Frames, frame => DeltaField(frame, "content") == "first");
+        if (!shouldReport)
+        {
+            Assert.DoesNotContain(result.Frames, frame => frame["usage"] is not null || frame["timings"] is not null);
+            return;
+        }
+
+        var summary = Assert.Single(result.Frames, frame => frame["usage"] is not null);
+        Assert.Equal(16, summary["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Equal(6, summary["usage"]!["completion_tokens"]!.GetValue<int>());
+        Assert.Equal(22, summary["usage"]!["total_tokens"]!.GetValue<int>());
+        Assert.Equal(4, summary["timings"]!["cache_n"]!.GetValue<int>());
+    }
+
+    [Theory]
+    [InlineData("original", "canonical:v2")]
+    [InlineData("different", "canonical:v3")]
+    public async Task Missing_middle_round_identity_does_not_clear_the_aggregate_fence(
+        string finalId, string finalModel)
+    {
+        static string Bind(string frame, string id, string model)
+        {
+            JsonObject obj = JsonNode.Parse(frame)!.AsObject();
+            obj["id"] = id;
+            obj["model"] = model;
+            return obj.ToJsonString();
+        }
+
+        const string firstCall = """{"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_first","index":0,"function":{"name":"local_fixture","arguments":"{\"page\":1}"}}]},"finish_reason":"tool_calls"}]}""";
+        const string secondCall = """{"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_second","index":0,"function":{"name":"local_fixture","arguments":"{\"page\":2}"}}]},"finish_reason":"tool_calls"}]}""";
+        var result = await RunAsync(
+        [
+            Sse(Bind(firstCall, "original", "canonical:v2"), Bind(Usage, "original", "canonical:v2")),
+            Sse(secondCall, Usage),
+            Sse(Bind(First, finalId, finalModel), Bind(Stop, finalId, finalModel), Bind(Usage, finalId, finalModel))
+        ], allowFixtureTool: true);
+        Assert.Equal(2, result.Calls.Count);
+        Assert.Contains(result.Frames, frame => DeltaField(frame, "content") == "first");
+        Assert.DoesNotContain(result.Frames, frame => frame["usage"] is not null || frame["timings"] is not null);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Metrics_without_generated_or_finished_choice_evidence_do_not_certify_an_answer(bool roleOnly)
