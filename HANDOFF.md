@@ -1,3 +1,5 @@
+- **Windows Controller mapping:** Retry this step restarts only the current transient capture on the same open device. Earlier draft mappings remain and nothing is saved. Fifty-one linked checks and seven inert handler assertions passed; native WinUI and the physical controller were NOT RUN.
+
 - **Windows PRX-AUTO / scheduled research:** Review, Check, Stop, Enable/Pause and the nested inactive draft revision use the original already-running attested Core. A changed Core requires reopening; no fallback or replay is sent. Fifty-four linked and six inert transport checks passed; native WinUI, live runtime and restart recovery were NOT RUN.
 
 - **Windows BIC-13 / Chat image editing:** Show original switches to the unedited preview without clearing pending adjustments. Saving is disabled until the exact edited preview is shown again. Sixty-five offline pixel and review checks passed; native WinUI, WIC and actual saving were NOT RUN.

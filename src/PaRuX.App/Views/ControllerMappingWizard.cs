@@ -70,10 +70,16 @@ namespace PaRuX.Views
                     "\" caricato nelle caselle di mappatura. È un punto di partenza non ancora verificato: attiva la Vista dal vivo o Leggi una volta, premi i pulsanti, correggi i numeri sbagliati, poi premi Salva mappatura."));
             };
             row.Children.Add(_usePreset);
+            var retry = new Button { Content = T("Retry this step", "Riprova questo passo") };
+            AutomationProperties.SetAutomationId(retry, "GameDevices_Wizard_RetryStep_Button");
+            AutomationProperties.SetHelpText(retry, T("Release the controls, then retry learning this step. Earlier mappings stay unchanged.",
+                "Rilascia i controlli, poi riprova questo passo. Le mappature precedenti restano invariate."));
+            retry.Click += (_, _) => RetryCurrentStep();
             row.Children.Add(_skip);
             row.Children.Add(_cancel);
             Children.Add(_progress);
             Children.Add(_prompt);
+            Children.Add(retry);
             Children.Add(row);
             _timer.Tick += (_, _) => Poll();
             Unloaded += (_, _) => Stop();
@@ -151,6 +157,14 @@ namespace PaRuX.Views
             _sampleWindow = new();
             _stepStarted = Stopwatch.GetTimestamp();
             _baseline = null;
+        }
+
+        private void RetryCurrentStep()
+        {
+            if (_source is null) return;
+            // Keep the current device and draft. Discard only the old baseline,
+            // sampling votes and settling clock before observing this step again.
+            ResetStep();
         }
 
         private void Advance(DetectedControl? assigned)

@@ -43,6 +43,26 @@ public sealed class ControllerMappingSelectionWiringTests
         Assert.Contains("Stop();\n            Ended?.Invoke(message);", wizard.Replace("\r\n", "\n"));
     }
 
+    [Fact]
+    public void Retry_restarts_only_the_current_step_capture_and_keeps_draft_mappings()
+    {
+        string wizard = ReadView("ControllerMappingWizard.cs");
+        Assert.Contains("retry.Click += (_, _) => RetryCurrentStep();", wizard);
+        int reset = wizard.IndexOf("private void ResetStep()", StringComparison.Ordinal);
+        int retry = wizard.IndexOf("private void RetryCurrentStep()", StringComparison.Ordinal);
+        int advance = wizard.IndexOf("private void Advance(", StringComparison.Ordinal);
+        Assert.True(reset >= 0 && retry > reset && advance > retry);
+        Assert.Contains("MappingStep step = _steps[_index];", wizard[reset..retry]);
+        Assert.Contains("_sampleWindow = new();", wizard[reset..retry]);
+        Assert.Contains("_stepStarted = Stopwatch.GetTimestamp();", wizard[reset..retry]);
+        Assert.Contains("_baseline = null;", wizard[reset..retry]);
+        Assert.Contains("if (_source is null) return;", wizard[retry..advance]);
+        Assert.DoesNotContain("Advance(", wizard[retry..advance]);
+        Assert.DoesNotContain("Stop(", wizard[retry..advance]);
+        Assert.DoesNotContain("TryOpen(", wizard[retry..advance]);
+        Assert.DoesNotContain(".Value =", wizard[reset..advance]);
+    }
+
     private static string ReadView(string name)
     {
         string? dir = AppContext.BaseDirectory;
