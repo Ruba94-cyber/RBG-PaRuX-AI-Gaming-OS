@@ -1,3 +1,5 @@
+- **Windows Incognito:** The main Chat renderer and message editors keep their exact private owner and visit. Ordinary Markdown stays interactive; private formatting remains but exposes no native text selection, link or Canvas action. Nine focused xUnit source contracts and three Roslyn syntax parses passed. Quick Chat, native WinUI/clipboard and physical paired-device acceptance remain NOT RUN.
+
 - **Windows BIC-16:** A managed model offer that changes during transfer cannot publish its superseded file or revision. Twenty-two focused inert-transport/TEMP-file cases passed; three publication assertions failed on the parent. Native Windows sharing, provider and transfer were NOT RUN.
 
 - **Windows BIC-16:** Explicit managed update review reads the selected file under a cancellable lease and will not reuse an old verified revision for new bytes. Twenty-seven inert-provider/synthetic-file cases passed; real provider, large file performance and native Windows sharing are NOT RUN.

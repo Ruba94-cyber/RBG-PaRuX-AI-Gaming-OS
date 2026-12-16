@@ -78,9 +78,87 @@ public sealed class ChatExplicitCopyPrivacyTests
         InOrder(text, "!current.IsIncognito", "ChatDraftCoordinator.Current.SaveDraft(current.Id, InputBox.Text);");
     }
 
-    private static string ReadView(string suffix = ".xaml.cs")
+    [Fact]
+    public void Private_message_row_disables_native_selection_and_actions_on_every_render_pass()
     {
-        string relative = "src/PaRuX.App/Views/ChatView" + suffix;
+        string view = ReadView();
+        Assert.Contains("new MessageVisuals { RenderAsIncognito = owner.IsIncognito }", view);
+        string render = Member(view, "private void RenderInto(", "private sealed record ReasoningTag(");
+        InOrder(render, "bool incognito = visuals?.RenderAsIncognito != false || ComposerClipboardMustStayLocal();",
+            "IsTextSelectionEnabled = !incognito", "defaultExpanded: true, incognito", "!incognito && message.IsStreaming",
+            "!incognito && !message.IsStreaming", "tag.Incognito == incognito",
+            "MarkdownRenderer.RenderStreaming(message.Content, panel, lead, incognito);",
+            "MarkdownRenderer.Render(message.Content, panel, incognito);",
+            "private FrameworkElement BuildReasoningPanel(", "IsTextSelectionEnabled = !incognito");
+        Assert.DoesNotContain("IsTextSelectionEnabled = true", render);
+    }
+
+    [Fact]
+    public void Delayed_message_rows_cannot_attach_to_a_different_or_revisited_conversation()
+    {
+        string view = ReadView();
+        InOrder(Member(view, "private void OnMessageAdded(", "private void OnDictationRowAdded("),
+            "QueueMessagePaint(message, windowed: false)", "Volatile.Read(ref _observedAttachmentVisit)",
+            "ReferenceEquals(visit.Owner, session.Conversation)", "Conversation owner = visit.Owner;",
+            "bool incognito = owner.IsIncognito;", "long revision = session.ConversationRevision;",
+            "_dispatcher.TryEnqueue", "session.ConversationRevision == revision",
+            "visualRevision == Interlocked.Read(ref _dictationVisualRevision)",
+            "owner.IsIncognito == incognito && OwnsComposerVisit(owner, visit)",
+            "owner.Messages.Contains(message)", "if (!OwnsPaint()) return;",
+            "PaintMessageAddedWindowed(message, owner)", "PaintMessageAdded(message, OwnsPaint)");
+        string bounded = ReadView(".RenderWindow.cs");
+        InOrder(bounded, "QueueMessagePaint(message, windowed: true)",
+            "if (!OwnsComposerVisit(owner, visit) || !owner.Messages.Contains(message)",
+            "AppendMessageElement(message, true, owner, visit);",
+            "if (!OwnsComposerVisit(owner, visit)) return;", "List<ChatMessage> messages = owner.Messages;",
+            "AppendMessageElement(messages[index], false, owner, visit)");
+        InOrder(Member(view, "private void RebuildMessages()", "private void BeginEditingMessage("),
+            "if (!OwnsComposerVisit(owner, visit)) return;", "List<ChatMessage> messages = owner.Messages;",
+            "AppendMessageElement(m, false, owner, visit)");
+    }
+
+    [Fact]
+    public void Private_markdown_preserves_structure_but_neither_offers_native_copy_nor_launch_actions()
+    {
+        string renderer = ReadRepoSource("src/PaRuX.App/Services/MarkdownRenderer.cs");
+        InOrder(renderer, "Render(string markdown, Panel target, bool incognito = false)",
+            "BuildBlock(block, target.Children, incognito, out _)",
+            "RenderStreaming(string markdown, Panel target, int lead, bool incognito = false)",
+            "state.Incognito == incognito", "Lead = lead, Incognito = incognito",
+            "BuildBlock(blocks[b], children, incognito, out TextBlock?");
+        foreach (string entry in new[] { "AddParagraph", "BuildTable", "BuildHeading", "BuildListItem", "BuildCodeBlock" })
+            Assert.Contains(entry + "(", renderer);
+        Assert.Equal(5, renderer.Split("IsTextSelectionEnabled = !incognito", StringSplitOptions.None).Length - 1);
+        Assert.DoesNotContain("IsTextSelectionEnabled = true", renderer);
+        InOrder(renderer, "bool previewable = !incognito && CodePreviewHandler", "if (previewable)",
+            "CodePreviewHandler?.Invoke", "AddInlines(bold.Inlines,", "close - i - 2), incognito",
+            "AddInlines(italic.Inlines,", "close - i - 1), incognito", "var labelRun = new Run",
+            "if (incognito)", "target.Add(labelRun);", "else", "var link = new Hyperlink");
+    }
+
+    [Fact]
+    public void Message_editors_intercept_native_private_copy_and_recheck_their_exact_visit_before_submission()
+    {
+        string view = ReadView();
+        string inline = Member(view, "private void BeginEditingMessage(", "private static bool IsGrillMeTurn(");
+        InOrder(inline, "_boundAttachmentVisit", "if (!OwnsMessageEdit(owner, visit, message, revision, incognito)) return;",
+            "ProtectPrivateMessageEditor(box, incognito);", "continueBtn.Click +=",
+            "if (!OwnsMessageEdit(owner, visit, message, revision, incognito)) return;", "ChatSession.Current.ContinueAsync");
+        string modal = Member(view, "private async Task EditAndResendAsync(", "private Button BuildActionButton(");
+        InOrder(modal, "_boundAttachmentVisit", "if (!OwnsMessageEdit(owner, visit, message, revision, incognito)) return;",
+            "ProtectPrivateMessageEditor(box, incognito);",
+            "await dialog.ShowAsync() != ContentDialogResult.Primary || !OwnsMessageEdit(owner, visit, message, revision, incognito)",
+            "ChatSession.Current.ResendEditedUserMessageAsync",
+            "ChatSession.Current.ConversationRevision == revision && owner.IsIncognito == incognito", "OwnsComposerVisit(owner, visit) && owner.Messages.Contains(message)",
+            "if (!incognito) return;", "box.CopyingToClipboard +=", "args.Handled = true;",
+            "box.CuttingToClipboard +=", "args.Handled = true;");
+        Assert.DoesNotContain("Clipboard.SetContent", modal);
+    }
+
+    private static string ReadView(string suffix = ".xaml.cs") => ReadRepoSource("src/PaRuX.App/Views/ChatView" + suffix);
+
+    private static string ReadRepoSource(string relative)
+    {
         DirectoryInfo? root = new(AppContext.BaseDirectory);
         while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
         Assert.NotNull(root);

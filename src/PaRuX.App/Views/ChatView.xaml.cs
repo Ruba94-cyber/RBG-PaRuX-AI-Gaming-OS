@@ -36,6 +36,7 @@ namespace PaRuX.Views
         /// </summary>
         private sealed class MessageVisuals
         {
+            public bool RenderAsIncognito { get; init; }
             public Border? Bubble;
             public Border? Caret;
             public Storyboard? CaretAnimation;
@@ -525,8 +526,28 @@ namespace PaRuX.Views
             _dispatcher.TryEnqueue(() => { _ = RefreshHeaderAsync(); });
         }
 
-        private void OnMessageAdded(ChatMessage message) =>
-            _dispatcher.TryEnqueue(() => PaintMessageAdded(message));
+        private void OnMessageAdded(ChatMessage message) => QueueMessagePaint(message, windowed: false);
+
+        private void QueueMessagePaint(ChatMessage message, bool windowed)
+        {
+            var session = ChatSession.Current;
+            ComposerAttachmentVisit? visit = Volatile.Read(ref _observedAttachmentVisit);
+            if (visit is null || !ReferenceEquals(visit.Owner, session.Conversation)) return;
+            Conversation owner = visit.Owner;
+            bool incognito = owner.IsIncognito;
+            long revision = session.ConversationRevision;
+            long visualRevision = Interlocked.Read(ref _dictationVisualRevision);
+            _dispatcher.TryEnqueue(() =>
+            {
+                bool OwnsPaint() => session.ConversationRevision == revision
+                    && visualRevision == Interlocked.Read(ref _dictationVisualRevision)
+                    && owner.IsIncognito == incognito && OwnsComposerVisit(owner, visit)
+                    && owner.Messages.Contains(message);
+                if (!OwnsPaint()) return;
+                if (windowed) PaintMessageAddedWindowed(message, owner);
+                else PaintMessageAdded(message, OwnsPaint);
+            });
+        }
 
         private void OnDictationRowAdded(ChatSession.DictationRow row)
         {
@@ -552,9 +573,12 @@ namespace PaRuX.Views
             // If the queued rebuild already observed that replacement, appending it again
             // creates a second orphaned thinking row. Keep one visual per message instance.
             StopStaleStoryNarration();
-            if (ownsPaint?.Invoke() == false || _contentPanels.ContainsKey(message)) return;
+            Conversation owner = ChatSession.Current.Conversation;
+            ComposerAttachmentVisit? visit = _boundAttachmentVisit;
+            if (ownsPaint?.Invoke() == false || !OwnsComposerVisit(owner, visit)
+                || !owner.Messages.Contains(message) || _contentPanels.ContainsKey(message)) return;
             EmptyState.Visibility = Visibility.Collapsed;
-            AppendMessageElement(message, true);
+            AppendMessageElement(message, true, owner, visit);
             // Literal comic edits can append without entering the busy/inference
             // lifecycle that ordinarily refreshes the answering-model footer.
             if (message.Role == "assistant" && ChatCharacterReferencePolicy.IsComicTurn(message))
@@ -663,6 +687,10 @@ namespace PaRuX.Views
 
         private void RebuildMessages()
         {
+            Conversation owner = ChatSession.Current.Conversation;
+            ComposerAttachmentVisit? visit = _boundAttachmentVisit;
+            if (!OwnsComposerVisit(owner, visit)) return;
+
             foreach (KeyValuePair<ChatMessage, MessageVisuals> pair in _visuals)
             {
                 StopBoard(pair.Value.CaretAnimation);
@@ -675,8 +703,8 @@ namespace PaRuX.Views
             _editingMessages.Clear();
             lock (_dirtyGate) _dirty.Clear();
 
-            List<ChatMessage> messages = ChatSession.Current.Conversation.Messages;
-            foreach (ChatMessage m in messages) AppendMessageElement(m, false);
+            List<ChatMessage> messages = owner.Messages;
+            foreach (ChatMessage m in messages) AppendMessageElement(m, false, owner, visit);
 
             EmptyState.Visibility = messages.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             UpdateRouteLabel();
@@ -693,6 +721,12 @@ namespace PaRuX.Views
         /// </summary>
         private void BeginEditingMessage(ChatMessage message)
         {
+            var session = ChatSession.Current;
+            Conversation owner = session.Conversation;
+            ComposerAttachmentVisit? visit = _boundAttachmentVisit;
+            long revision = session.ConversationRevision;
+            bool incognito = owner.IsIncognito;
+            if (!OwnsMessageEdit(owner, visit, message, revision, incognito)) return;
             if (ChatSession.Current.IsBusy || ChatCharacterReferencePolicy.IsComicTurn(message)) return;
             Panel? panel;
             if (!_contentPanels.TryGetValue(message, out panel)) return;
@@ -707,6 +741,7 @@ namespace PaRuX.Views
                 TextWrapping = TextWrapping.Wrap,
                 MinHeight = 80
             };
+            ProtectPrivateMessageEditor(box, incognito);
             panel.Children.Add(box);
 
             void RestoreRenderedView()
@@ -721,6 +756,7 @@ namespace PaRuX.Views
             var continueBtn = new Button { Content = T("Continue from here", "Continua da qui") };
             continueBtn.Click += (s, e) =>
             {
+                if (!OwnsMessageEdit(owner, visit, message, revision, incognito)) return;
                 string edited = box.Text ?? string.Empty;
                 _editingMessages.Remove(message);
                 _ = ChatSession.Current.ContinueAsync(message, edited);
@@ -842,6 +878,8 @@ namespace PaRuX.Views
                 visuals.ThinkingAnimation = null;
             }
 
+            // Keep the row's original privacy even while stale rendering callbacks are draining.
+            bool incognito = visuals?.RenderAsIncognito != false || ComposerClipboardMustStayLocal();
             if (message.Role == "user")
             {
                 panel.Children.Clear();
@@ -850,7 +888,7 @@ namespace PaRuX.Views
                 {
                     Text = message.Content,
                     TextWrapping = TextWrapping.Wrap,
-                    IsTextSelectionEnabled = true
+                    IsTextSelectionEnabled = !incognito
                 };
                 Style? userText = LocalStyle("PaRuXUserTextStyle");
                 if (userText != null) text.Style = userText;
@@ -874,14 +912,14 @@ namespace PaRuX.Views
                 // Reasoning tokens are arriving before the real answer does - show them live,
                 // expanded by default (this is the "watch it think" phase).
                 panel.Children.Clear();
-                panel.Children.Add(BuildReasoningPanel(message.Reasoning, visuals, defaultExpanded: true));
+                panel.Children.Add(BuildReasoningPanel(message.Reasoning, visuals, defaultExpanded: true, incognito));
                 return;
             }
 
             // Grill Me's structured turn streams as raw JSON while still in flight - not valid to
             // parse yet and unreadable as markdown. Show the same "preparing" indicator used before
             // any content has arrived, rather than a broken partial object.
-            if (message.IsStreaming && IsGrillMeTurn(message))
+            if (!incognito && message.IsStreaming && IsGrillMeTurn(message))
             {
                 panel.Children.Clear();
                 Storyboard grillBoard;
@@ -894,7 +932,7 @@ namespace PaRuX.Views
             // raw JSON, like Claude Code's AskUserQuestion. Only the newest message stays
             // interactive - an older, already-answered question should read as history, not offer
             // buttons for a question the user already responded to.
-            if (!message.IsStreaming && message.TextInterruption == null && IsGrillMeTurn(message)
+            if (!incognito && !message.IsStreaming && message.TextInterruption == null && IsGrillMeTurn(message)
                 && GrillMeTurnParser.TryParse(message.Content, out GrillMeTurn? quiz))
             {
                 panel.Children.Clear();
@@ -918,15 +956,16 @@ namespace PaRuX.Views
                 {
                     string reasoning = message.Reasoning;
                     FrameworkElement? existing = owned && panel.Children.Count > 0 ? panel.Children[0] as FrameworkElement : null;
-                    if (existing?.Tag is ReasoningTag tag && string.Equals(tag.Text, reasoning, StringComparison.Ordinal))
+                    if (existing?.Tag is ReasoningTag tag && tag.Incognito == incognito
+                        && string.Equals(tag.Text, reasoning, StringComparison.Ordinal))
                     {
                         lead = 1;
                     }
                     else
                     {
                         if (existing?.Tag is ReasoningTag) panel.Children.RemoveAt(0);
-                        FrameworkElement header = BuildReasoningPanel(reasoning, visuals, defaultExpanded: false);
-                        header.Tag = new ReasoningTag(reasoning);
+                        FrameworkElement header = BuildReasoningPanel(reasoning, visuals, defaultExpanded: false, incognito);
+                        header.Tag = new ReasoningTag(reasoning, incognito);
                         panel.Children.Insert(0, header);
                         lead = 1;
                     }
@@ -935,13 +974,13 @@ namespace PaRuX.Views
                 {
                     panel.Children.RemoveAt(0);
                 }
-                MarkdownRenderer.RenderStreaming(message.Content, panel, lead);
+                MarkdownRenderer.RenderStreaming(message.Content, panel, lead, incognito);
                 return;
             }
 
-            MarkdownRenderer.Render(message.Content, panel);
+            MarkdownRenderer.Render(message.Content, panel, incognito);
             if (!string.IsNullOrEmpty(message.Reasoning))
-                panel.Children.Insert(0, BuildReasoningPanel(message.Reasoning, visuals, defaultExpanded: false));
+                panel.Children.Insert(0, BuildReasoningPanel(message.Reasoning, visuals, defaultExpanded: false, incognito));
             AppendAttachmentPreviews(panel, message, HorizontalAlignment.Left);
             if (!message.IsStreaming && message.TextInterruption != null)
             {
@@ -970,7 +1009,7 @@ namespace PaRuX.Views
         /// <summary>Collapsible "Thinking" block for a reasoning model's chain-of-thought
         /// (ChatMessage.Reasoning). Plain text, not markdown - reasoning_content is prose, not
         /// formatted output meant to be rendered.</summary>
-        private FrameworkElement BuildReasoningPanel(string? reasoning, MessageVisuals? visuals, bool defaultExpanded)
+        private FrameworkElement BuildReasoningPanel(string? reasoning, MessageVisuals? visuals, bool defaultExpanded, bool incognito)
         {
             var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
             header.Children.Add(new TextBlock { Text = "💭", FontSize = 13 });
@@ -983,7 +1022,7 @@ namespace PaRuX.Views
                 TextWrapping = TextWrapping.Wrap,
                 Opacity = 0.7,
                 FontSize = 13,
-                IsTextSelectionEnabled = true
+                IsTextSelectionEnabled = !incognito
             };
 
             var expander = new Expander
@@ -1003,7 +1042,7 @@ namespace PaRuX.Views
             return expander;
         }
 
-        private sealed record ReasoningTag(string Text);
+        private sealed record ReasoningTag(string Text, bool Incognito);
 
         private void AppendAttachmentPreviews(
             Panel panel, ChatMessage message, HorizontalAlignment alignment)
@@ -1372,12 +1411,16 @@ namespace PaRuX.Views
             foreach (ChatMessage m in ChatSession.Current.Conversation.Messages) SyncStreamingChrome(m);
         }
 
-        private void AppendMessageElement(ChatMessage message, bool animate)
+        // The caller supplies membership from its admitted paint event or its exact
+        // owner's rebuild enumeration. Never infer the row's owner from the active view.
+        private void AppendMessageElement(ChatMessage message, bool animate,
+            Conversation owner, ComposerAttachmentVisit? visit)
         {
+            if (!OwnsComposerVisit(owner, visit)) return;
             var content = new StackPanel();
             _contentPanels[message] = content;
 
-            var visuals = new MessageVisuals();
+            var visuals = new MessageVisuals { RenderAsIncognito = owner.IsIncognito };
             SetMessageVisual(message, visuals);
 
             string styleKey = message.Role == "user"
@@ -2498,12 +2541,19 @@ namespace PaRuX.Views
 
         private async Task EditAndResendAsync(ChatMessage message)
         {
+            var session = ChatSession.Current;
+            Conversation owner = session.Conversation;
+            ComposerAttachmentVisit? visit = _boundAttachmentVisit;
+            long revision = session.ConversationRevision;
+            bool incognito = owner.IsIncognito;
+            if (!OwnsMessageEdit(owner, visit, message, revision, incognito)) return;
             if (ChatSession.Current.IsBusy)
             {
                 ShowTransientStatus(T("Stop the current generation before editing a message.", "Interrompi la generazione in corso prima di modificare un messaggio."));
                 return;
             }
             var box = new TextBox { Text = message.Content ?? string.Empty, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 120, MinWidth = 420 };
+            ProtectPrivateMessageEditor(box, incognito);
             AutomationProperties.SetAutomationId(box, "Chat_UserMessage_Edit_TextBox");
             var dialog = new ContentDialog
             {
@@ -2525,8 +2575,21 @@ namespace PaRuX.Views
                 XamlRoot = XamlRoot,
             };
             AutomationProperties.SetAutomationId(dialog, "Chat_UserMessage_Edit_Dialog");
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary || !OwnsMessageEdit(owner, visit, message, revision, incognito)) return;
             await ChatSession.Current.ResendEditedUserMessageAsync(message, box.Text);
+        }
+
+        private bool OwnsMessageEdit(Conversation owner, ComposerAttachmentVisit? visit, ChatMessage message,
+            long revision, bool incognito) =>
+            ChatSession.Current.ConversationRevision == revision && owner.IsIncognito == incognito
+            && OwnsComposerVisit(owner, visit) && owner.Messages.Contains(message);
+
+        private static void ProtectPrivateMessageEditor(TextBox box, bool incognito)
+        {
+            if (!incognito) return;
+            // Keep selection, editing and paste, but never offer native Windows Copy/Cut.
+            box.CopyingToClipboard += (_, args) => args.Handled = true;
+            box.CuttingToClipboard += (_, args) => args.Handled = true;
         }
 
         private Button BuildActionButton(string glyph, string tooltip)

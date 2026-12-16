@@ -27,6 +27,7 @@ namespace PaRuX.Services
         {
             public readonly MarkdownIncrementalSplitter Splitter = new MarkdownIncrementalSplitter();
             public int Lead;
+            public bool Incognito;
             public int StableElements;
             public readonly List<UIElement> Owned = new List<UIElement>();
             public TextBlock? TailCodeText;
@@ -40,14 +41,14 @@ namespace PaRuX.Services
         public static bool HasStreamingState(Panel target) => StreamStates.TryGetValue(target, out _);
 
         /// <summary>Replaces the contents of <paramref name="target"/> with rendered Markdown.</summary>
-        public static void Render(string markdown, Panel target)
+        public static void Render(string markdown, Panel target, bool incognito = false)
         {
             if (target == null) return;
             StreamStates.Remove(target);
             target.Children.Clear();
             if (string.IsNullOrEmpty(markdown)) return;
             foreach (MarkdownBlock block in MarkdownBlockSplitter.Split(markdown))
-                BuildBlock(block, target.Children, out _);
+                BuildBlock(block, target.Children, incognito, out _);
         }
 
         /// <summary>
@@ -55,13 +56,13 @@ namespace PaRuX.Services
         /// Completed blocks keep their elements between calls; only the open last block is rebuilt (an open code
         /// fence is updated in place). Call <see cref="Render"/> once at the end for a guaranteed-correct final pass.
         /// </summary>
-        public static void RenderStreaming(string markdown, Panel target, int lead)
+        public static void RenderStreaming(string markdown, Panel target, int lead, bool incognito = false)
         {
             if (target == null) return;
             UIElementCollection children = target.Children;
             StreamStates.TryGetValue(target, out StreamState? state);
 
-            bool intact = state != null && state.Lead == lead
+            bool intact = state != null && state.Lead == lead && state.Incognito == incognito
                 && children.Count == lead + state.Owned.Count
                 && (state.Owned.Count == 0
                     || (ReferenceEquals(children[lead], state.Owned[0])
@@ -69,7 +70,7 @@ namespace PaRuX.Services
             if (!intact)
             {
                 while (children.Count > lead) children.RemoveAt(children.Count - 1);
-                state = new StreamState { Lead = lead };
+                state = new StreamState { Lead = lead, Incognito = incognito };
                 StreamStates.Remove(target);
                 StreamStates.Add(target, state);
             }
@@ -109,7 +110,7 @@ namespace PaRuX.Services
             for (int b = 0; b < blocks.Count; b++)
             {
                 int before = children.Count;
-                BuildBlock(blocks[b], children, out TextBlock? codeText);
+                BuildBlock(blocks[b], children, incognito, out TextBlock? codeText);
                 for (int c = before; c < children.Count; c++) state.Owned.Add(children[c]);
                 if (b < update.NewlyStableBlocks) state.StableElements = state.Owned.Count;
                 else if (codeText != null && b == blocks.Count - 1)
@@ -121,21 +122,21 @@ namespace PaRuX.Services
             }
         }
 
-        private static void BuildBlock(MarkdownBlock block, UIElementCollection target, out TextBlock? codeText)
+        private static void BuildBlock(MarkdownBlock block, UIElementCollection target, bool incognito, out TextBlock? codeText)
         {
             codeText = null;
             switch (block.Kind)
             {
                 case MarkdownBlockKind.Code:
-                    target.Add(BuildCodeBlock(string.Join(Environment.NewLine, block.Lines), block.Language, out codeText));
+                    target.Add(BuildCodeBlock(string.Join(Environment.NewLine, block.Lines), block.Language, incognito, out codeText));
                     break;
                 case MarkdownBlockKind.Table:
-                    target.Add(BuildTable(block.Table!));
+                    target.Add(BuildTable(block.Table!, incognito));
                     break;
                 case MarkdownBlockKind.Heading:
                 {
                     Match h = MarkdownBlockSplitter.HeadingRx.Match(block.Lines[0]);
-                    target.Add(BuildHeading(h.Groups[2].Value, h.Groups[1].Value.Length));
+                    target.Add(BuildHeading(h.Groups[2].Value, h.Groups[1].Value.Length, incognito));
                     break;
                 }
                 case MarkdownBlockKind.List:
@@ -144,21 +145,21 @@ namespace PaRuX.Services
                         Match bullet = MarkdownBlockSplitter.BulletItemRx.Match(item);
                         if (bullet.Success)
                         {
-                            target.Add(BuildListItem("\u2022", bullet.Groups[2].Value, bullet.Groups[1].Value.Length));
+                            target.Add(BuildListItem("\u2022", bullet.Groups[2].Value, bullet.Groups[1].Value.Length, incognito));
                             continue;
                         }
                         Match ordered = MarkdownBlockSplitter.OrderedItemRx.Match(item);
                         if (ordered.Success)
-                            target.Add(BuildListItem(ordered.Groups[2].Value + ".", ordered.Groups[3].Value, ordered.Groups[1].Value.Length));
+                            target.Add(BuildListItem(ordered.Groups[2].Value + ".", ordered.Groups[3].Value, ordered.Groups[1].Value.Length, incognito));
                     }
                     break;
                 default:
-                    AddParagraph(block.Lines, target);
+                    AddParagraph(block.Lines, target, incognito);
                     break;
             }
         }
 
-        private static void AddParagraph(IReadOnlyList<string> lines, UIElementCollection target)
+        private static void AddParagraph(IReadOnlyList<string> lines, UIElementCollection target, bool incognito)
         {
             string text = string.Join(" ", lines).Trim();
             if (text.Length == 0) return;
@@ -166,17 +167,17 @@ namespace PaRuX.Services
             var rtb = new RichTextBlock
             {
                 TextWrapping = TextWrapping.Wrap,
-                IsTextSelectionEnabled = true,
+                IsTextSelectionEnabled = !incognito,
                 Margin = new Thickness(0, 0, 0, 8),
                 LineHeight = 21
             };
             var p = new Paragraph();
-            AddInlines(p.Inlines, text);
+            AddInlines(p.Inlines, text, incognito);
             rtb.Blocks.Add(p);
             target.Add(rtb);
         }
 
-        private static UIElement BuildTable(MarkdownTableParser.Table table)
+        private static UIElement BuildTable(MarkdownTableParser.Table table, bool incognito)
         {
             var grid = new Grid
             {
@@ -199,7 +200,7 @@ namespace PaRuX.Services
                     Padding = new Thickness(10, 6, 10, 6),
                     Background = header ? new SolidColorBrush(Color.FromArgb(28, 160, 160, 190)) : null
                 };
-                var rtb = new RichTextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+                var rtb = new RichTextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = !incognito };
                 var p = new Paragraph
                 {
                     FontWeight = header ? FontWeights.SemiBold : FontWeights.Normal,
@@ -210,7 +211,7 @@ namespace PaRuX.Services
                         _ => TextAlignment.Left
                     }
                 };
-                AddInlines(p.Inlines, text);
+                AddInlines(p.Inlines, text, incognito);
                 rtb.Blocks.Add(p);
                 cell.Child = rtb;
                 Grid.SetRow(cell, row);
@@ -225,12 +226,12 @@ namespace PaRuX.Services
             return grid;
         }
 
-        private static UIElement BuildHeading(string text, int level)
+        private static UIElement BuildHeading(string text, int level, bool incognito)
         {
             var rtb = new RichTextBlock
             {
                 TextWrapping = TextWrapping.Wrap,
-                IsTextSelectionEnabled = true,
+                IsTextSelectionEnabled = !incognito,
                 Margin = new Thickness(0, level <= 2 ? 12 : 8, 0, 6)
             };
             var p = new Paragraph
@@ -238,12 +239,12 @@ namespace PaRuX.Services
                 FontSize = level == 1 ? 20 : (level == 2 ? 17 : 15),
                 FontWeight = FontWeights.SemiBold
             };
-            AddInlines(p.Inlines, text);
+            AddInlines(p.Inlines, text, incognito);
             rtb.Blocks.Add(p);
             return rtb;
         }
 
-        private static UIElement BuildListItem(string marker, string text, int indent)
+        private static UIElement BuildListItem(string marker, string text, int indent, bool incognito)
         {
             int level = Math.Min(indent / 2, 3);
 
@@ -264,11 +265,11 @@ namespace PaRuX.Services
             var rtb = new RichTextBlock
             {
                 TextWrapping = TextWrapping.Wrap,
-                IsTextSelectionEnabled = true,
+                IsTextSelectionEnabled = !incognito,
                 LineHeight = 21
             };
             var p = new Paragraph();
-            AddInlines(p.Inlines, text);
+            AddInlines(p.Inlines, text, incognito);
             rtb.Blocks.Add(p);
             Grid.SetColumn(rtb, 1);
             grid.Children.Add(rtb);
@@ -279,7 +280,7 @@ namespace PaRuX.Services
         /// <summary>Set by the chat view: opens the sandboxed Canvas preview for (language, code). Null in hosts without Canvas.</summary>
         public static Action<string, string>? CodePreviewHandler { get; set; }
 
-        private static UIElement BuildCodeBlock(string code, string language, out TextBlock codeText)
+        private static UIElement BuildCodeBlock(string code, string language, bool incognito, out TextBlock codeText)
         {
             var stack = new StackPanel();
             var text = new TextBlock
@@ -288,11 +289,11 @@ namespace PaRuX.Services
                 FontFamily = Mono,
                 FontSize = 13,
                 TextWrapping = TextWrapping.NoWrap,
-                IsTextSelectionEnabled = true
+                IsTextSelectionEnabled = !incognito
             };
             codeText = text;
 
-            bool previewable = CodePreviewHandler != null
+            bool previewable = !incognito && CodePreviewHandler != null
                 && PaRuX.Intelligence.CanvasPreviewPolicy.Classify(language) != PaRuX.Intelligence.CanvasPreviewKind.None;
             if (!string.IsNullOrWhiteSpace(language) || previewable)
             {
@@ -358,7 +359,7 @@ namespace PaRuX.Services
         // Inline scanning: **bold**, *italic*, `code`, [text](url)
         // ------------------------------------------------------------------
 
-        private static void AddInlines(InlineCollection target, string text)
+        private static void AddInlines(InlineCollection target, string text, bool incognito)
         {
             if (string.IsNullOrEmpty(text)) return;
 
@@ -397,7 +398,7 @@ namespace PaRuX.Services
                     {
                         Flush(target, literal);
                         var bold = new Bold();
-                        AddInlines(bold.Inlines, text.Substring(i + 2, close - i - 2));
+                        AddInlines(bold.Inlines, text.Substring(i + 2, close - i - 2), incognito);
                         target.Add(bold);
                         i = close + 2;
                         continue;
@@ -412,7 +413,7 @@ namespace PaRuX.Services
                     {
                         Flush(target, literal);
                         var italic = new Italic();
-                        AddInlines(italic.Inlines, text.Substring(i + 1, close - i - 1));
+                        AddInlines(italic.Inlines, text.Substring(i + 1, close - i - 1), incognito);
                         target.Add(italic);
                         i = close + 1;
                         continue;
@@ -438,9 +439,18 @@ namespace PaRuX.Services
                             if (uri != null && (uri.Scheme == "http" || uri.Scheme == "https" || uri.Scheme == "mailto"))
                             {
                                 Flush(target, literal);
-                                var link = new Hyperlink { NavigateUri = uri };
-                                link.Inlines.Add(new Run { Text = label.Length > 0 ? label : url });
-                                target.Add(link);
+                                var labelRun = new Run { Text = label.Length > 0 ? label : url };
+                                if (incognito)
+                                {
+                                    // Preserve the text without offering to send the URI to another app.
+                                    target.Add(labelRun);
+                                }
+                                else
+                                {
+                                    var link = new Hyperlink { NavigateUri = uri };
+                                    link.Inlines.Add(labelRun);
+                                    target.Add(link);
+                                }
                                 i = closeParen + 1;
                                 continue;
                             }

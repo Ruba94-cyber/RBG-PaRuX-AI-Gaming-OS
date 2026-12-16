@@ -37,14 +37,16 @@ namespace PaRuX.Views
         }
 
         private void OnMessageAddedWindowed(ChatMessage message) =>
-            _dispatcher.TryEnqueue(() => PaintMessageAddedWindowed(message));
+            QueueMessagePaint(message, windowed: true);
 
-        private void PaintMessageAddedWindowed(ChatMessage message, Conversation? owner = null)
+        private void PaintMessageAddedWindowed(ChatMessage message, Conversation owner)
         {
             // Story commits can retire the active WAV even if a rebuild already drew the row.
             StopStaleStoryNarration();
             // A rebuild can have materialized the exact row already.
-            if (_contentPanels.ContainsKey(message)) return;
+            ComposerAttachmentVisit? visit = _boundAttachmentVisit;
+            if (!OwnsComposerVisit(owner, visit) || !owner.Messages.Contains(message)
+                || _contentPanels.ContainsKey(message)) return;
             EmptyState.Visibility = Visibility.Collapsed;
 
             if (ChatRenderWindowPolicy.NeedsLiveCompaction(
@@ -56,12 +58,16 @@ namespace PaRuX.Views
                 return;
             }
 
-            AppendMessageElement(message, true);
+            AppendMessageElement(message, true, owner, visit);
             ScrollToBottom(true);
         }
 
         private void RebuildMessagesWindowed(bool resetBudget, bool preserveViewport, Conversation? owner = null)
         {
+            owner ??= ChatSession.Current.Conversation;
+            ComposerAttachmentVisit? visit = _boundAttachmentVisit;
+            if (!OwnsComposerVisit(owner, visit)) return;
+
             double oldScrollableHeight = 0;
             double oldOffset = 0;
             if (preserveViewport)
@@ -87,7 +93,7 @@ namespace PaRuX.Views
             _editingMessages.Clear();
             lock (_dirtyGate) _dirty.Clear();
 
-            List<ChatMessage> messages = (owner ?? ChatSession.Current.Conversation).Messages;
+            List<ChatMessage> messages = owner.Messages;
             _renderedMessageBudget = resetBudget
                 ? ChatRenderWindowPolicy.InitialBudget(messages.Count)
                 : ChatRenderWindowPolicy.ClampBudget(messages.Count, _renderedMessageBudget);
@@ -99,7 +105,7 @@ namespace PaRuX.Views
             for (int index = start; index < messages.Count; index++)
             {
                 // One message that cannot be drawn must not blank the whole conversation.
-                try { AppendMessageElement(messages[index], false); }
+                try { AppendMessageElement(messages[index], false, owner, visit); }
                 catch (Exception ex)
                 {
                     Log.Write("Chat message " + index + " could not be rendered: " + ex);
