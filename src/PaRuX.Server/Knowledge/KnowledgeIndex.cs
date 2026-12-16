@@ -501,18 +501,20 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
 
             long ticks = info.LastWriteTimeUtc.Ticks;
             (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion, bool oldArchiveProjection, ProjectionDiagnostic diagnostic)? existing = Lookup(sourceId, file);
-            bool ocrMode = limits.Ocr != null
-                && (Path.GetExtension(file).Equals(".pdf", StringComparison.OrdinalIgnoreCase)
-                    || Path.GetExtension(file).Equals(".png", StringComparison.OrdinalIgnoreCase)
-                    || Path.GetExtension(file).Equals(".jpg", StringComparison.OrdinalIgnoreCase)
-                    || Path.GetExtension(file).Equals(".tiff", StringComparison.OrdinalIgnoreCase));
+            bool imageOcrPath = ImageOcrExtractor.IsImagePath(file);
+            bool ocrMode = limits.Ocr != null && (imageOcrPath
+                || Path.GetExtension(file).Equals(".pdf", StringComparison.OrdinalIgnoreCase));
+            // Older indexes could record a text-bearing image as OCR-off for some
+            // supported extensions. A surviving text projection is not reusable with OCR off.
+            bool NeedsOcrRefresh(bool recordedMode, bool hasText) =>
+                recordedMode != ocrMode || (!ocrMode && imageOcrPath && hasText);
             string? withheldTarget = VisibilityRefreshTarget(existing?.extractor, existing?.oldArchiveProjection == true);
             bool additiveExisting = withheldTarget == null && existing is { failed: false } &&
                 ArchiveExtractor.NeedsAdditiveLegacyRefresh(existing?.extractor, file, info.Length, limits, ct);
             // A failed decode is an observation, not a successfully reusable projection.
             // Retrying must re-open it even when the file metadata and digest still match.
             bool refreshParser = existing is { } old
-                && (old.failed || ocrMode != old.ocrMode || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null || additiveExisting);
+                && (old.failed || NeedsOcrRefresh(old.ocrMode, old.textProjection) || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null || additiveExisting);
             if (existing is { } e && e.size == info.Length && e.mtime == ticks && !e.previousIndexedVersion && !refreshParser)
             {
                 RecordProjectionProblems(file, e.diagnostic);
@@ -535,7 +537,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             }
 
             // Same bytes under another path: a rename if the old path is gone, a duplicate otherwise.
-            (long id, string path, string extractor, bool failed, bool oldArchiveProjection, bool previousIndexedVersion, ProjectionDiagnostic diagnostic)? twin = FindByHash(sourceId, hash, file);
+            (long id, string path, string extractor, bool failed, bool oldArchiveProjection, bool previousIndexedVersion, ProjectionDiagnostic diagnostic, bool ocrMode, bool textProjection)? twin = FindByHash(sourceId, hash, file);
             long? duplicateOf = null;
             string? twinRefreshTarget = VisibilityRefreshTarget(twin?.extractor, twin?.oldArchiveProjection == true);
             if (existing == null) withheldTarget = twinRefreshTarget;
@@ -548,7 +550,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 && !IsIncompleteObservation(candidate.path, unreadableDirectories, failedDirs, unclassifiedEntries)
                 && IsConfirmedAbsent(candidate.path);
             var movedAdditiveTwin = additiveTwin && confirmedTwinMove ? twin : null;
-            if (twin is { failed: false } t && twinRefreshTarget == null && !additiveTwin)
+            if (twin is { failed: false } t && twinRefreshTarget == null && !additiveTwin
+                && imageOcrPath == ImageOcrExtractor.IsImagePath(t.path)
+                && !NeedsOcrRefresh(t.ocrMode, t.textProjection))
             {
                 if (confirmedTwinMove)
                 {
@@ -815,7 +819,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         }
     }
 
-    private (long id, string path, string extractor, bool failed, bool oldArchiveProjection, bool previousIndexedVersion, ProjectionDiagnostic diagnostic)? FindByHash(string sourceId, string hash, string excludePath)
+    private (long id, string path, string extractor, bool failed, bool oldArchiveProjection, bool previousIndexedVersion, ProjectionDiagnostic diagnostic, bool ocrMode, bool textProjection)? FindByHash(string sourceId, string hash, string excludePath)
     {
         lock (_gate)
         {
@@ -826,7 +830,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             const string twinFormat = " AND (($odfExtension IS NULL AND (f.extractor IS NULL OR f.extractor NOT IN ($odfPrior,$odfCurrent)))"
                 + " OR ($odfExtension IS NOT NULL AND f.extractor IN ($odfPrior,$odfCurrent) AND LOWER(SUBSTR(f.name,-4))=$odfExtension))";
             cmd.CommandText = "SELECT id,path,extractor,tier, " + WithheldArchiveProjectionSql
-                + ",previous_indexed_version,note,projection_truncated,pdf_empty_pages FROM kn_files f WHERE source_id=$s AND hash=$h AND path<>$p" + twinFormat + " ORDER BY id LIMIT 1;";
+                + ",previous_indexed_version,note,projection_truncated,pdf_empty_pages,ocr_mode FROM kn_files f WHERE source_id=$s AND hash=$h AND path<>$p" + twinFormat + " ORDER BY id LIMIT 1;";
             cmd.Parameters.AddWithValue("$s", sourceId); cmd.Parameters.AddWithValue("$h", hash); cmd.Parameters.AddWithValue("$p", excludePath);
             cmd.Parameters.AddWithValue("$odfPrior", OpenDocumentExtractor.PriorName);
             cmd.Parameters.AddWithValue("$odfCurrent", OpenDocumentExtractor.CurrentName);
@@ -834,7 +838,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 ? Path.GetExtension(excludePath).ToLowerInvariant() : DBNull.Value);
             using SqliteDataReader r = cmd.ExecuteReader();
             return r.Read() ? (r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? string.Empty : r.GetString(2), r.GetString(3) == nameof(DocumentTier.Failed),
-                r.GetInt64(4) != 0, r.GetInt64(5) != 0, ReadProjectionDiagnostic(r, 2, 3, 6)) : null;
+                r.GetInt64(4) != 0, r.GetInt64(5) != 0, ReadProjectionDiagnostic(r, 2, 3, 6), r.GetInt32(9) != 0,
+                r.GetString(3) is nameof(DocumentTier.Structured) or nameof(DocumentTier.Text)) : null;
         }
     }
 

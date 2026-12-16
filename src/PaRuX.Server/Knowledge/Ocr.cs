@@ -267,7 +267,8 @@ internal sealed class ImageOcrExtractor : IDocumentExtractor
 {
     private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff" };
     public string Name => "image-ocr";
-    public bool CanHandle(string path) => Extensions.Contains(Path.GetExtension(path));
+    public bool CanHandle(string path) => IsImagePath(path);
+    internal static bool IsImagePath(string path) => Extensions.Contains(Path.GetExtension(path));
 
     public ExtractedDocument Extract(string path, ExtractionLimits limits, CancellationToken ct)
     {
