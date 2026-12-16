@@ -10,7 +10,10 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services
 {
-    public sealed record SpeechSynthesisArtifactResult(string FileName, double DurationSeconds, bool ArtifactRegistered, long? TtfaMilliseconds = null);
+    public sealed record SpeechSynthesisArtifactResult(string FileName, double DurationSeconds, bool ArtifactRegistered, long? TtfaMilliseconds = null)
+    {
+        internal SpeechPcmTimeline? Timeline { get; init; }
+    }
 
     public sealed class SpeechClient
     {
@@ -165,7 +168,7 @@ namespace PaRuX.Services
             // quota scan. The no-replace move within that folder adds no bytes.
             SpeechPcmWavStreamResult audio = await SpeechPcmWavStreamWriter.WriteAsync(
                 TrackFrames(StreamSynthesizeAsync(text, voice, ct), ct), managedPath, ct,
-                ensureCapacity: _ => StorageQuotaService.EnsureCapacity(0)).ConfigureAwait(false);
+                ensureCapacity: _ => StorageQuotaService.EnsureCapacity(0), captureTimeline: true).ConfigureAwait(false);
 
             ArtifactDto? artifact = null;
             try
@@ -192,7 +195,8 @@ namespace PaRuX.Services
                 Log.Write("Speech artifact registration skipped after successful synthesis: " + ex.Message);
             }
 
-            return new SpeechSynthesisArtifactResult("speech.wav", audio.DurationSeconds, artifact != null, observedTtfa);
+            return new SpeechSynthesisArtifactResult("speech.wav", audio.DurationSeconds, artifact != null, observedTtfa)
+            { Timeline = audio.Timeline };
         }
 
         private const string SynthesizePath = "/api/v1/speech/synthesize";

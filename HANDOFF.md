@@ -1,3 +1,5 @@
+- **Windows BIC-13 / Create speech timing:** The saved speech review shows bounded one-second PCM peak intervals from the existing validated write, with no playback, re-open or new save. Twenty-three linked writer and ownership checks passed. Both new Speech and interrupted-Video helpers are explicitly linked in the existing Server test project. Native WinUI, audio playback and the real voice runtime were NOT RUN.
+
 - **Windows PRX-AUTO-001/004 / whole-draft input preview:** Test placeholder substitution across all current draft steps before saving; the review shows counts or the first blocking step without storing the sample or running the workflow. Forty linked preflight and regression checks passed. Native WinUI and real save/run were NOT RUN.
 
 - **Windows BIC-10 / Rust module topology:** The existing index no longer decides between competing module files in the same search tier. Addition/removal updates untouched importers, while migrated indexes preserve identities and manual links. Sixty-one linked SQLite checks passed, with four new failures reproduced on the preceding implementation. Native Windows, LSP and Cargo behavior were NOT RUN.

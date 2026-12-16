@@ -20,8 +20,9 @@ public sealed class CreateSpeechOutputOwnershipTests
         int cancelled = method.IndexOf("ticket.Token.ThrowIfCancellationRequested();", StringComparison.Ordinal);
         int visit = method.IndexOf("if (!OwnsSpeechVisit()) return;", StringComparison.Ordinal);
         int report = method.IndexOf("_ttsStatus.Text = SpeechTimingPresenter.FormatTtfa", StringComparison.Ordinal);
+        int timeline = method.IndexOf("OfferSpeechTimeline(result.Timeline, visit);", StringComparison.Ordinal);
         int output = method.IndexOf("_lastOutput.Text =", StringComparison.Ordinal);
-        Assert.True(capture >= 0 && capture < call && call < cancelled && cancelled < visit && visit < report && report < output);
+        Assert.True(capture >= 0 && capture < call && call < cancelled && cancelled < visit && visit < report && report < timeline && timeline < output);
         Assert.Contains("bool OwnsSpeechVisit() => IsCurrentTranscriptionVisit(visit);", method);
         Assert.Contains("if (OwnsSpeechVisit()) _ttsStatus.Text = outcome;", method);
         Assert.Contains("finally { FinishOperation(ticket, OwnsSpeechVisit() ? outcome : null); }", method);

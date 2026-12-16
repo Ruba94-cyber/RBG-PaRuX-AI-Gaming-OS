@@ -142,6 +142,7 @@ namespace PaRuX.Views
                 ++_videoInputVisit;
                 ClearInterruptedVideoReview();
                 ++_sttVisit;
+                ClearSpeechTimeline();
                 ++_editVisit;
                 FinishInpaintStroke();
                 RetireInpaintComparison();
@@ -176,6 +177,7 @@ namespace PaRuX.Views
                 ++_videoInputVisit;
                 ClearInterruptedVideoReview();
                 ++_sttVisit;
+                ClearSpeechTimeline();
                 ++_editVisit;
                 FinishInpaintStroke();
                 RetireInpaintComparison();
@@ -784,6 +786,7 @@ namespace PaRuX.Views
             _runButtons.Add(run);
             panel.Children.Add(run);
             panel.Children.Add(_ttsStatus);
+            panel.Children.Add(BuildSpeechTimelineReview());
             return panel;
 
             void AddVoice(string preset, string label) =>
@@ -1321,6 +1324,7 @@ namespace PaRuX.Views
                 return;
             }
 
+            ClearSpeechTimeline();
             string? outcome = null;
             bool OwnsSpeechVisit() => IsCurrentTranscriptionVisit(visit);
             try
@@ -1333,6 +1337,7 @@ namespace PaRuX.Views
                 ticket.Token.ThrowIfCancellationRequested();
                 if (!OwnsSpeechVisit()) return;
                 _ttsStatus.Text = SpeechTimingPresenter.FormatTtfa(result.TtfaMilliseconds);
+                OfferSpeechTimeline(result.Timeline, visit);
                 outcome = result.ArtifactRegistered
                     ? T("Speech synthesis completed and registered in Artifact Workspace.", "Sintesi vocale completata e registrata nell'area di lavoro degli artefatti.")
                     : T("Speech synthesis completed and saved locally, but Artifact Workspace registration failed.", "Sintesi vocale completata e salvata in locale, ma la registrazione nell'area di lavoro degli artefatti non è riuscita.");

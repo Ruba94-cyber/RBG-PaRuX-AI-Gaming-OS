@@ -8,7 +8,7 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal readonly record struct SpeechPcmWavStreamResult(long DataBytes, long FileBytes, double DurationSeconds);
+internal readonly record struct SpeechPcmWavStreamResult(long DataBytes, long FileBytes, double DurationSeconds, SpeechPcmTimeline? Timeline = null);
 
 /// <summary>Incrementally persists validated PCM16 speech frames as a standard WAV artifact.</summary>
 internal static class SpeechPcmWavStreamWriter
@@ -21,7 +21,7 @@ internal static class SpeechPcmWavStreamWriter
         string destinationPath,
         CancellationToken cancellationToken,
         IProgress<long>? bytesWritten = null,
-        Action<long>? ensureCapacity = null)
+        Action<long>? ensureCapacity = null, bool captureTimeline = false)
     {
         ArgumentNullException.ThrowIfNull(frames);
         if (string.IsNullOrWhiteSpace(destinationPath)) throw new ArgumentException("A destination path is required.", nameof(destinationPath));
@@ -43,6 +43,7 @@ internal static class SpeechPcmWavStreamWriter
             int channels = 0;
             long dataBytes = 0;
             double durationSeconds = 0;
+            SpeechPcmTimeline.Collector? timeline = null;
 
             await using (var output = new FileStream(
                 partialPath,
@@ -65,6 +66,7 @@ internal static class SpeechPcmWavStreamWriter
                         ValidatePcmFormat(frame);
                         sampleRate = frame.SampleRate;
                         channels = frame.Channels;
+                        if (captureTimeline) timeline = new SpeechPcmTimeline.Collector(sampleRate);
                         sawStart = true;
                         continue;
                     }
@@ -87,6 +89,7 @@ internal static class SpeechPcmWavStreamWriter
                             throw new InvalidDataException("Speech WAV exceeds the RIFF size limit.");
 
                         await output.WriteAsync(pcm, cancellationToken).ConfigureAwait(false);
+                        timeline?.Observe(pcm);
                         sawAudio = true;
                         bytesWritten?.Report(dataBytes);
                         continue;
@@ -135,7 +138,7 @@ internal static class SpeechPcmWavStreamWriter
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(partialPath, fullPath, overwrite: false);
             completed = true;
-            return new SpeechPcmWavStreamResult(dataBytes, fileBytes, durationSeconds);
+            return new SpeechPcmWavStreamResult(dataBytes, fileBytes, durationSeconds, timeline?.Complete());
         }
         finally
         {

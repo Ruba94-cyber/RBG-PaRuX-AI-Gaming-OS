@@ -45,8 +45,58 @@ public sealed class SpeechPcmWavStreamWriterTests
             Assert.Equal(allPcm.Length, result.DataBytes);
             Assert.Equal(allPcm.Length + 44L, result.FileBytes);
             Assert.Equal(4d / 24_000, result.DurationSeconds);
+            Assert.Null(result.Timeline);
         }
         finally { DeleteTempDirectory(directory); }
+    }
+
+    [Fact]
+    public async Task Saved_timeline_tracks_exact_intervals_across_chunks_without_changing_written_pcm()
+    {
+        using var root = new OwnedFixture();
+        byte[] first = new byte[23_999 * 2];
+        byte[] next = new byte[(24_000 + 4) * 2];
+        BinaryPrimitives.WriteInt16LittleEndian(next, -8192); // Last sample in section 0.
+        BinaryPrimitives.WriteInt16LittleEndian(next.AsSpan(2), short.MinValue); // First in section 1.
+        int samples = first.Length / 2 + next.Length / 2;
+        var result = await SpeechPcmWavStreamWriter.WriteAsync(
+            Frames(Start(), Audio(first, first.Length / 2), Audio(next, next.Length / 2), Done(0, samples)),
+            root.Pathname, default, captureTimeline: true);
+        var timeline = Assert.IsType<SpeechPcmTimeline>(result.Timeline);
+        Assert.Equal(24_000, timeline.Rate);
+        Assert.Collection(timeline.Sections,
+            first => Assert.Equal(new SpeechPcmTimeline.Segment(0, 24_000, 8192), first),
+            second => Assert.Equal(new SpeechPcmTimeline.Segment(24_000, 48_000, 32768), second),
+            last =>
+            {
+                Assert.Equal(new SpeechPcmTimeline.Segment(48_000, samples, 0), last);
+                Assert.Null(last.PeakDbfs);
+            });
+        Assert.Equal(first.Concat(next).ToArray(), (await File.ReadAllBytesAsync(root.Pathname))[44..]);
+    }
+
+    [Fact]
+    public void Overlong_or_unknown_rate_timeline_refuses_to_present_a_prefix()
+    {
+        var longReview = new SpeechPcmTimeline.Collector(16_000);
+        byte[] sec = new byte[16_000 * 2];
+        for (int i = 0; i < SpeechPcmTimeline.MaximumSeconds; i++) longReview.Observe(sec);
+        Assert.Equal(SpeechPcmTimeline.MaximumSeconds, longReview.Complete()!.Sections.Count);
+        longReview.Observe(new byte[2]);
+        Assert.Null(longReview.Complete());
+        var unknown = new SpeechPcmTimeline.Collector(32_000);
+        unknown.Observe(sec);
+        Assert.Null(unknown.Complete());
+    }
+
+    [Fact]
+    public async Task Timeline_does_not_make_an_incomplete_stream_a_saved_output()
+    {
+        using var root = new OwnedFixture();
+        await Assert.ThrowsAsync<InvalidDataException>(() => SpeechPcmWavStreamWriter.WriteAsync(
+            Frames(Start(), Audio([0, 0], 1)), root.Pathname, default, captureTimeline: true));
+        Assert.False(File.Exists(root.Pathname));
+        Assert.Empty(Directory.GetFiles(root.DirectoryName));
     }
 
     [Theory]

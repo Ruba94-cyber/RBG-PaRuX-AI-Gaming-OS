@@ -545,6 +545,7 @@ namespace PaRuX.Views
             ++_videoInputVisit;
             ClearInterruptedVideoReview();
             ++_sttVisit;
+            ClearSpeechTimeline();
             ++_editVisit;
             FinishInpaintStroke();
             RetireInpaintComparison();
