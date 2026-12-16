@@ -22,6 +22,7 @@ internal static class TextStoryboardPlanning
         string content = command.Text;
         string? scope = before?.ScopeId;
         string? scene = null, parent = null, removalId = null;
+        StorySceneInsertionReceipt? insertion = null;
         string action;
         switch (command.Operation)
         {
@@ -41,6 +42,21 @@ internal static class TextStoryboardPlanning
                 break;
             case "scene" when before is { Scenes.Count: < MaximumScenes }:
                 action = StoryScene;
+                break;
+            case "duplicate" when before is { Scenes.Count: < MaximumScenes }
+                && NumberedScene(before, command.Number) is { } source:
+                // Start a new scene from the saved text, never from a media revision or receipt.
+                content = string.Join('|', source.Title, source.Still, source.Motion);
+                if (command.Destination == 0)
+                    action = StoryScene;
+                else if (NumberedScene(before, command.Destination) is { } anchor)
+                {
+                    action = StoryInsert;
+                    scene = anchor.Id;
+                    parent = before.ReopenedById ?? scope;
+                    insertion = new(command.Destination, anchor.RevisionId);
+                }
+                else return null;
                 break;
             case "edit" when before is not null && NumberedScene(before, command.Number) is { } editing:
                 action = StoryEdit;
@@ -71,14 +87,15 @@ internal static class TextStoryboardPlanning
         {
             MessageId = id, Role = "user", Content = content, CharacterReferenceAction = action,
             CharacterReferenceOwnerId = owner.Id, CharacterStoryScopeId = scope,
-            CharacterStorySceneId = scene, CharacterStoryLifecycleParentId = parent, CharacterStoryRemovalId = removalId
+            CharacterStorySceneId = scene, CharacterStoryLifecycleParentId = parent, CharacterStoryRemovalId = removalId,
+            CharacterStoryInsertion = insertion
         };
         var projected = new Conversation { Id = owner.Id, Messages = owner.Messages.Append(marker).ToList() };
         var (after, closedAfter) = ReadTextStoryboard(projected);
         if (Same(before, after) && closed == closedAfter) return null;
         if (command.Operation == TextStoryStartCommand && (after?.ScopeId != id || after.Scenes.Count != 0))
             return null;
-        if (command.Operation == "scene" && (after is null || after.Scenes.Count != before!.Scenes.Count + 1))
+        if ((command.Operation is "scene" or "duplicate") && (after is null || after.Scenes.Count != before!.Scenes.Count + 1))
             return null;
         return new(before, closed, marker, after, closedAfter);
     }
@@ -101,6 +118,7 @@ internal static class TextStoryboardPlanning
             || marker.CharacterStorySceneId != review.Marker.CharacterStorySceneId
             || marker.CharacterStoryLifecycleParentId != review.Marker.CharacterStoryLifecycleParentId
             || marker.CharacterStoryRemovalId != review.Marker.CharacterStoryRemovalId
+            || marker.CharacterStoryInsertion != review.Marker.CharacterStoryInsertion
             || candidate.Messages[^1] is not { Role: "assistant", Attachments.Count: 0, CharacterReferenceAction: StorySummary } notice
             || notice.CharacterReferenceOwnerId != candidate.Id
             || ReadStoryboard(candidate) is not null || PrepareStoryboardReopen(candidate) is not null)

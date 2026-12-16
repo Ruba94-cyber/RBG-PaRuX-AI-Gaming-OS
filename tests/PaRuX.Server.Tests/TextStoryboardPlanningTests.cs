@@ -75,6 +75,78 @@ public sealed class TextStoryboardPlanningTests
         Assert.Null(TextStoryboardPlanning.Prepare(owner, new("restore", ""), Id()));
     }
 
+    [Theory]
+    [InlineData("Duplicate storyboard scene 1", 3)]
+    [InlineData("Duplica la scena 1 dello storyboard", 3)]
+    [InlineData("Duplicate storyboard scene 1 before scene 2.", 2)]
+    [InlineData("Duplica la scena 1 dello storyboard prima della scena 1", 1)]
+    public void Text_only_duplicate_copies_only_saved_text_with_a_new_identity_at_the_requested_position(string prompt, int position)
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Pier|The old pier|Tracking left"));
+        Apply(owner, new("scene", "Light|Lighthouse at dawn|Static"));
+        Apply(owner, new("plan-close", ""));
+        Apply(owner, new("plan-reopen", ""));
+        var before = ReadTextStoryboard(owner).Active!;
+        var route = Parse(prompt, RouteKind.ChatNormal, hasTextStoryboard: true);
+        Assert.Equal(Story, route.Action);
+        Apply(owner, ParseStoryCommand(route.Prompt));
+        var reopened = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(owner))!;
+        var after = ReadTextStoryboard(reopened).Active!;
+        var copied = after.Scenes[position - 1];
+        Assert.Equal((before.Scenes[0].Title, before.Scenes[0].Still, before.Scenes[0].Motion),
+            (copied.Title, copied.Still, copied.Motion));
+        Assert.DoesNotContain(after.Scenes.Where(s => s != copied), s => s.Id == copied.Id || s.RevisionId == copied.RevisionId);
+        Assert.Null(copied.StillLineage);
+        Assert.Null(copied.StillAnchor);
+        Assert.Equal(before.Scenes, after.Scenes.Where((_, index) => index != position - 1));
+        Assert.Equal(before.ReopenedById, after.ReopenedById);
+        Assert.Equal(before.ScopeId, after.ScopeId);
+        Assert.Empty(owner.Messages[^2].Attachments);
+        Assert.Null(owner.Messages[^2].CharacterReferenceDigest);
+        Assert.Null(ReadStoryboard(owner));
+    }
+
+    [Fact]
+    public void Text_only_duplicate_refuses_missing_ordinals_full_plan_and_closed_plan()
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("duplicate", "", 1), Id()));
+        Apply(owner, new("scene", "Pier|Still|Move"));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("duplicate", "", 2), Id()));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("duplicate", "", 1, 2), Id()));
+        for (int i = 1; i < MaximumScenes; i++)
+            Apply(owner, new("scene", $"Scene {i}|Still|Move"));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("duplicate", "", 1), Id()));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("duplicate", "", 1, 1), Id()));
+        Apply(owner, new("plan-close", ""));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("duplicate", "", 1), Id()));
+    }
+
+    [Fact]
+    public void Text_only_duplicate_review_refuses_a_changed_predecessor_and_insert_anchor()
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Pier|Still|Move"));
+        Apply(owner, new("scene", "Light|Still|Move"));
+        var review = Assert.IsType<TextStoryboardPlanning.Mutation>(
+            TextStoryboardPlanning.Prepare(owner, new("duplicate", "", 1, 2), Id()));
+        Apply(owner, new("edit", "Pier|New still|Move", 1));
+        Assert.False(TextStoryboardPlanning.MatchesPredecessor(owner, review));
+        owner.Messages.RemoveRange(owner.Messages.Count - 2, 2);
+        Assert.True(TextStoryboardPlanning.MatchesPredecessor(owner, review));
+        owner.Messages.Add(review.Marker);
+        owner.Messages.Add(new ChatMessage { Role = "assistant", Content = "Text only.",
+            CharacterReferenceOwnerId = owner.Id, CharacterReferenceAction = StorySummary });
+        Assert.True(TextStoryboardPlanning.MatchesSuccessor(owner, review));
+        review.Marker.CharacterStoryInsertion = new(2, Id());
+        Assert.False(TextStoryboardPlanning.MatchesSuccessor(owner, review));
+    }
+
     [Fact]
     public void A_new_scene_edit_retires_the_previous_removed_scene_in_a_text_plan()
     {
