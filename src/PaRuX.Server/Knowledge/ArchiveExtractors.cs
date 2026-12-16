@@ -38,7 +38,8 @@ internal sealed class ArchiveExtractor : StreamExtractor
     internal const string PriorSafeExpandedLegacyName = "archive-visible-legacy-root-names-v11";
     internal const string PriorSafeUtf8LegacyName = "archive-visible-legacy-utf8-root-v12";
     internal const string PriorDosLegacyName = "archive-visible-legacy-dos-root-v13";
-    internal const string CurrentName = "archive-visible-word-runs-v14";
+    internal const string PriorWordRunsName = "archive-visible-word-runs-v14";
+    internal const string CurrentName = "archive-unique-open-document-root-v15";
     public override string Name => CurrentName;
     internal static bool IsArchivePath(string path) => Exts.Contains(Path.GetExtension(path));
 

@@ -288,16 +288,24 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         + ArchiveExtractor.TypedMembersName + "', '" + ArchiveExtractor.VisibleSlidesName + "', '" + ArchiveExtractor.VisibleShapesName + "', '"
         + ArchiveExtractor.PriorAttachmentName + "', '" + ArchiveExtractor.PriorMiniLegacySlidesName + "', '"
         + ArchiveExtractor.PriorRegularLegacySlidesName + "'";
-    // The v9-v13 writer always stored the canonical member-path JSON on
-    // typed Word body chunks. Only its final component can have supplied Word
-    // text. Pathless inventory and existing legacy slide chunks stay usable.
+    // v9–v14 attach the canonical JSON member path to every typed body.
+    // Only the terminal member can supply Word or OpenDocument text. Keep
+    // pathless listings and unrelated archives eligible under the old epoch.
     private const string PriorWordArchiveExtractorsSql =
         "'" + ArchiveExtractor.PriorSafeStoredLegacyName + "', '" + ArchiveExtractor.PriorSafeDeflatedLegacyName + "', '"
         + ArchiveExtractor.PriorSafeExpandedLegacyName + "', '" + ArchiveExtractor.PriorSafeUtf8LegacyName + "', '"
         + ArchiveExtractor.PriorDosLegacyName + "'";
-    private const string WithheldWordArchiveSql =
-        "CASE WHEN f.extractor IN (" + PriorWordArchiveExtractorsSql + ") THEN EXISTS("
-        + "SELECT 1 FROM kn_chunks wc WHERE wc.file_id=f.id AND LOWER(SUBSTR(wc.archive_member_path,-7))='.docx\"]') ELSE 0 END";
+    private const string ArchiveOpenDocumentTerminalSql =
+        "CASE WHEN json_valid(wc.archive_member_path)=1 THEN CASE WHEN json_type(wc.archive_member_path)='array'"
+        + " AND json_array_length(wc.archive_member_path) BETWEEN 1 AND 2"
+        + " AND json_type(wc.archive_member_path,'$[#-1]')='text'"
+        + " THEN LOWER(SUBSTR(json_extract(wc.archive_member_path,'$[#-1]'),-4))"
+        + " IN ('.odt','.ods','.odp','.ott','.ots','.otp') ELSE 0 END ELSE 0 END";
+    private const string WithheldArchiveProjectionSql =
+        "CASE WHEN f.extractor IN (" + PriorWordArchiveExtractorsSql + ", '" + ArchiveExtractor.PriorWordRunsName + "') THEN EXISTS("
+        + "SELECT 1 FROM kn_chunks wc WHERE wc.file_id=f.id AND ("
+        + "(f.extractor <> '" + ArchiveExtractor.PriorWordRunsName + "' AND LOWER(SUBSTR(wc.archive_member_path,-7))='.docx\"]')"
+        + " OR " + ArchiveOpenDocumentTerminalSql + ")) ELSE 0 END";
 
     private const string PriorPresentationExtractor = "pptx";
     private const string PriorEmlExtractor = "eml";
@@ -316,7 +324,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         "'" + OpenXmlSpreadsheetExtractor.PriorName + "', '" + OpenXmlSpreadsheetExtractor.SheetVisibilityOnlyName
         + "', '" + OpenXmlSpreadsheetExtractor.AnchoredCellsName + "'";
 
-    private static string? VisibilityRefreshTarget(string? extractor, bool oldArchiveWord) => oldArchiveWord
+    private static string? VisibilityRefreshTarget(string? extractor, bool oldArchiveProjection) => oldArchiveProjection
         ? ArchiveExtractor.CurrentName : extractor switch
     {
         PriorPresentationExtractor or PresentationExtractor.VisibilityOnlyName => PresentationExtractor.CurrentName,
@@ -338,7 +346,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         // Change retrieval eligibility, not stored content or source settings.
         const string sql = "CREATE VIEW kn_searchable_files AS SELECT f.* FROM kn_files f WHERE (f.extractor IS NULL OR f.extractor NOT IN ("
             + PriorArchiveExtractorsSql + ", " + PriorPresentationExtractorsSql + ", " + PriorWordExtractorsSql + ", " + PriorWorkbookExtractorsSql + "))"
-            + " AND NOT (" + WithheldWordArchiveSql + ")";
+            + " AND NOT (" + WithheldArchiveProjectionSql + ")";
         const string currentViewQuery = "SELECT sql FROM sqlite_master WHERE type='view' AND name='kn_searchable_files';";
         string? previous = Scalar(c, currentViewQuery) as string;
         if (string.Equals(previous, sql, StringComparison.Ordinal)) return;
@@ -473,13 +481,13 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             if (info.Length > admittedFileBytes) { skipped++; AddProblem(sourceId, Rel(root, file), "skipped", "Larger than the configured size limit."); continue; }
 
             long ticks = info.LastWriteTimeUtc.Ticks;
-            (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion, bool oldArchiveWord)? existing = Lookup(sourceId, file);
+            (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion, bool oldArchiveProjection)? existing = Lookup(sourceId, file);
             bool ocrMode = limits.Ocr != null
                 && (Path.GetExtension(file).Equals(".pdf", StringComparison.OrdinalIgnoreCase)
                     || Path.GetExtension(file).Equals(".png", StringComparison.OrdinalIgnoreCase)
                     || Path.GetExtension(file).Equals(".jpg", StringComparison.OrdinalIgnoreCase)
                     || Path.GetExtension(file).Equals(".tiff", StringComparison.OrdinalIgnoreCase));
-            string? withheldTarget = VisibilityRefreshTarget(existing?.extractor, existing?.oldArchiveWord == true);
+            string? withheldTarget = VisibilityRefreshTarget(existing?.extractor, existing?.oldArchiveProjection == true);
             bool additiveExisting = withheldTarget == null && existing is { failed: false } &&
                 ArchiveExtractor.NeedsAdditiveLegacyRefresh(existing?.extractor, file, info.Length, limits, ct);
             // A failed decode is an observation, not a successfully reusable projection.
@@ -499,9 +507,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             { Touch(same.id, info.Length, ticks); unchanged++; continue; }
 
             // Same bytes under another path: a rename if the old path is gone, a duplicate otherwise.
-            (long id, string path, string extractor, bool failed, bool oldArchiveWord)? twin = FindByHash(sourceId, hash, file);
+            (long id, string path, string extractor, bool failed, bool oldArchiveProjection)? twin = FindByHash(sourceId, hash, file);
             long? duplicateOf = null;
-            string? twinRefreshTarget = VisibilityRefreshTarget(twin?.extractor, twin?.oldArchiveWord == true);
+            string? twinRefreshTarget = VisibilityRefreshTarget(twin?.extractor, twin?.oldArchiveProjection == true);
             if (existing == null) withheldTarget = twinRefreshTarget;
             bool additiveTwin = existing == null && twinRefreshTarget == null && twin is { failed: false } &&
                 ArchiveExtractor.NeedsAdditiveLegacyRefresh(twin?.extractor, file, info.Length, limits, ct);
@@ -736,14 +744,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         lock (_gate) { using SqliteConnection c = Open(); Exec(c, "INSERT INTO kn_problems VALUES($s,$p,$k,$r);", ("$s", sourceId), ("$p", rel), ("$k", kind), ("$r", reason)); }
     }
 
-    private (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion, bool oldArchiveWord)? Lookup(string sourceId, string path)
+    private (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion, bool oldArchiveProjection)? Lookup(string sourceId, string path)
     {
         lock (_gate)
         {
             using SqliteConnection c = Open();
             using SqliteCommand cmd = c.CreateCommand();
             cmd.CommandText = "SELECT id,size,mtime_ticks,hash,ocr_mode,extractor,tier,previous_indexed_version, "
-                + WithheldWordArchiveSql + " FROM kn_files f WHERE source_id=$s AND path=$p;";
+                + WithheldArchiveProjectionSql + " FROM kn_files f WHERE source_id=$s AND path=$p;";
             cmd.Parameters.AddWithValue("$s", sourceId); cmd.Parameters.AddWithValue("$p", path);
             using SqliteDataReader r = cmd.ExecuteReader();
             return r.Read() ? (r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetString(3), r.GetInt32(4) != 0,
@@ -752,7 +760,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         }
     }
 
-    private (long id, string path, string extractor, bool failed, bool oldArchiveWord)? FindByHash(string sourceId, string hash, string excludePath)
+    private (long id, string path, string extractor, bool failed, bool oldArchiveProjection)? FindByHash(string sourceId, string hash, string excludePath)
     {
         lock (_gate)
         {
@@ -762,7 +770,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             // visibility. A ZIP or differently typed ODF cannot witness this projection.
             const string twinFormat = " AND (($odfExtension IS NULL AND (f.extractor IS NULL OR f.extractor NOT IN ($odfPrior,$odfCurrent)))"
                 + " OR ($odfExtension IS NOT NULL AND f.extractor IN ($odfPrior,$odfCurrent) AND LOWER(SUBSTR(f.name,-4))=$odfExtension))";
-            cmd.CommandText = "SELECT id,path,extractor,tier, " + WithheldWordArchiveSql
+            cmd.CommandText = "SELECT id,path,extractor,tier, " + WithheldArchiveProjectionSql
                 + " FROM kn_files f WHERE source_id=$s AND hash=$h AND path<>$p" + twinFormat + " ORDER BY id LIMIT 1;";
             cmd.Parameters.AddWithValue("$s", sourceId); cmd.Parameters.AddWithValue("$h", hash); cmd.Parameters.AddWithValue("$p", excludePath);
             cmd.Parameters.AddWithValue("$odfPrior", OpenDocumentExtractor.PriorName);
@@ -1051,7 +1059,7 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
         {
             using SqliteConnection c = Open();
             return Convert.ToInt64(Scalar(c, "SELECT EXISTS (SELECT 1 FROM kn_files f WHERE source_id=$source AND (f.extractor IN ("
-                + PriorArchiveExtractorsSql + ") OR " + WithheldWordArchiveSql + "));", ("$source", sourceId))) != 0;
+                + PriorArchiveExtractorsSql + ") OR " + WithheldArchiveProjectionSql + "));", ("$source", sourceId))) != 0;
         }
     }
 
