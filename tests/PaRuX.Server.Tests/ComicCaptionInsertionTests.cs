@@ -111,16 +111,137 @@ public sealed class ComicCaptionInsertionTests
             "Fog over the bow.", request.MessageId!, revision.MessageId!));
     }
 
+    [Theory]
+    [InlineData("Duplicate comic panel 2 after panel 1 with this visual change: Fog over the bow.", "Fog over the bow.")]
+    [InlineData("Duplica la vignetta 2 del fumetto dopo la vignetta 1 con questa modifica visiva: Nebbia a prua.", "Nebbia a prua.")]
+    public void Explicit_duplicate_keeps_the_two_source_fields_and_adds_only_the_visible_change(string input, string change)
+    {
+        var original = Draft();
+        var command = Assert.IsType<ComicStoryCommand>(ComicStoryChat.Parse(input));
+        Assert.True(command.Valid && command.DuplicatePanelWithVisualChange && command.EditsPanels);
+        Assert.False(command.RevisesText || command.Discuss);
+        var updated = Assert.IsType<ComicStoryDraft>(ComicCaptionInsertion.Prepare(original, command.Count,
+            command.InsertCopiedCaptionAfter!.Value, command.AppendImagePrompt, keepSourcePrompt: true));
+        Assert.Equal(original.Panels[0], updated.Panels[0]);
+        Assert.Equal(original.Panels[1] with { Number = 3 }, updated.Panels[2]);
+        Assert.Equal(new ComicStoryPanel(2, original.Panels[1].Caption, original.Panels[1].ImagePrompt + "; " + change), updated.Panels[1]);
+        Assert.Equal((original.Title, original.Narrative, original.Continuity), (updated.Title, updated.Narrative, updated.Continuity));
+        Assert.Equal(2, original.Panels.Length);
+    }
+
+    [Theory]
+    [InlineData("Duplicate comic panel 2 after panel 4.")]
+    [InlineData("Duplica la vignetta 2 del fumetto dopo la vignetta 4.")]
+    [InlineData("Duplicate comic panel 2 after panel 4 with this visual change:")]
+    [InlineData("Duplicate comic panel 2 after panel 4 with this visual change: Fog\nbehind it.")]
+    [InlineData("Duplicate comic panel 2 after panel 13 with this visual change: Fog.")]
+    public void Bare_or_malformed_duplicate_is_a_local_refusal_not_a_generation_request(string input)
+    {
+        var command = Assert.IsType<ComicStoryCommand>(ComicStoryChat.Parse(input));
+        Assert.True(command.EditsPanels && command.DuplicatePanelWithVisualChange);
+        Assert.False(command.Valid || command.RevisesText || command.Discuss);
+    }
+
+    [Fact]
+    public void Duplicate_respects_combined_length_and_does_not_copy_an_existing_prompt_into_the_new_position()
+    {
+        var original = Draft();
+        Assert.Null(ComicCaptionInsertion.Prepare(original, 2, 1, new string('x', 360), true));
+        Assert.Null(ComicCaptionInsertion.Prepare(original, 2, 1, "", true));
+        Assert.Null(ComicCaptionInsertion.Prepare(original, 2, 3, "Fog.", true));
+        var already = original with { Panels = [..original.Panels, new(3, "A line", "The boat turns.; FOG.")] };
+        Assert.Null(ComicCaptionInsertion.Prepare(already, 2, 1, "Fog.", true));
+        var full = original with { Panels = Enumerable.Range(1, 12)
+            .Select(i => new ComicStoryPanel(i, "Caption", "A view " + i)).ToArray() };
+        Assert.Null(ComicCaptionInsertion.Prepare(full, 2, 12, "Fog.", true));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Duplicate_suffix_checks_the_exact_durable_story_after_an_independent_source_edit(bool concurrentWrite)
+    {
+        var root = Directory.CreateTempSubdirectory("parux-comic-copy-");
+        try
+        {
+            string path = Path.Combine(root.FullName, "history.sqlite");
+            using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+            db.Open();
+            var saved = new Conversation { Id = Id() };
+            var parent = Marker(saved, Draft());
+            parent.Attachments.Add(new() { LocalPath = "original.png", SizeBytes = 19 });
+            saved.Messages.Add(parent);
+            using var create = db.CreateCommand();
+            create.CommandText = "CREATE TABLE history(document TEXT NOT NULL); INSERT INTO history VALUES($document);";
+            create.Parameters.AddWithValue("$document", JsonSerializer.Serialize(saved));
+            create.ExecuteNonQuery();
+            var staged = RoundTrip(saved);
+            var request = new ChatMessage { MessageId = Id(), Role = "user", CharacterReferenceOwnerId = saved.Id,
+                CharacterReferenceAction = ChatCharacterReferencePolicy.StoryComicDiscussion };
+            var revision = Marker(staged, ComicCaptionInsertion.Prepare(Draft(), 2, 1, "Fog.", true)!);
+            revision.CharacterStoryPromptEditId = parent.MessageId;
+            staged.Messages.Add(request);
+            staged.Messages.Add(revision);
+
+            if (concurrentWrite)
+            {
+                using var writer = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+                writer.Open();
+                parent.ComicStory = Draft().EditPanel(2, ComicPanelField.ImagePrompt, "Camera points toward the bridge.");
+                using var edit = writer.CreateCommand();
+                edit.CommandText = "UPDATE history SET document=$document;";
+                edit.Parameters.AddWithValue("$document", JsonSerializer.Serialize(saved));
+                Assert.Equal(1, edit.ExecuteNonQuery());
+            }
+
+            using var tx = db.BeginTransaction(deferred: false);
+            using var command = db.CreateCommand();
+            command.Transaction = tx;
+            command.CommandText = "SELECT document FROM history;";
+            string before = (string)command.ExecuteScalar()!;
+            var durable = JsonSerializer.Deserialize<Conversation>(before)!;
+            bool admit = ComicCaptionInsertion.MatchesSuffix(staged, durable, parent.MessageId!, 2, 1, "Fog.",
+                request.MessageId!, revision.MessageId!, keepSourcePrompt: true);
+            Assert.Equal(!concurrentWrite, admit);
+            if (admit)
+            {
+                command.CommandText = "UPDATE history SET document=$document;";
+                command.Parameters.AddWithValue("$document", JsonSerializer.Serialize(staged));
+                Assert.Equal(1, command.ExecuteNonQuery());
+                tx.Commit();
+            }
+            else tx.Rollback();
+            using var read = db.CreateCommand();
+            read.CommandText = "SELECT document FROM history;";
+            string stored = (string)read.ExecuteScalar()!;
+            if (concurrentWrite) Assert.Equal(before, stored);
+            var reopened = JsonSerializer.Deserialize<Conversation>(stored)!;
+            Assert.Equal(concurrentWrite ? 1 : 3, reopened.Messages.Count);
+            Assert.Equal("original.png", reopened.Messages[0].Attachments.Single().LocalPath);
+            if (!concurrentWrite)
+            {
+                Assert.Empty(reopened.Messages[2].Attachments);
+                Assert.Equal("The boat turns.; Fog.", reopened.Messages[2].ComicStory!.Panels[1].ImagePrompt);
+            }
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     [Fact]
     public void The_general_chat_handler_requires_a_durable_checkpoint_and_guarded_save()
     {
         var privateSource = AppSource("ChatSession.cs");
-        Assert.Contains("?? ComicStoryChat.ParseLiteralPanelPair(text) ?? ComicStoryChat.ParseCaptionInsertion(text)", privateSource);
+        Assert.Contains("?? ComicStoryChat.ParseLiteralPanelPair(text) ?? ComicStoryChat.ParseDuplicatePanel(text)", privateSource);
+        Assert.Contains("?? ComicStoryChat.ParseCaptionInsertion(text)", privateSource);
         string view = AppSource("ChatSession.ComicPanelEdit.cs");
         Assert.Contains("if (owner.IsIncognito || incompatibleInput || !command.Valid", view);
         Assert.Contains("HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true)", view);
         Assert.Contains("ComicCaptionInsertion.FromSaved(", view);
         Assert.Contains("HistoryStore.SaveComicCaptionInsertion", view);
+        Assert.Contains("ComicStoryChat.MatchesRequestDraft(parent.ComicStory, duplicateSnapshot)", view);
+        Assert.Contains("!duplicatePanel || OwnsDuplicateVisit()", view);
+        Assert.Contains("owner.Messages.Remove(revision);", view);
+        Assert.Contains("owner.Messages.Remove(request);", view);
         string history = AppSource("HistoryStore.cs");
         int a = history.IndexOf("internal static bool SaveComicCaptionInsertion", StringComparison.Ordinal);
         Assert.True(a >= 0);

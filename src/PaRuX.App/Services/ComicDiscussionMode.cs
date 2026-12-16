@@ -215,11 +215,11 @@ internal sealed record ComicDraftRouteReview(ChatModelRouteInfo Current, ChatMod
 internal static class ComicCaptionInsertion
 {
     internal static bool MatchesSuffix(Conversation candidate, Conversation durable, string draftId, int source, int after,
-        string? imagePrompt, string requestId, string revisionId) =>
+        string? imagePrompt, string requestId, string revisionId, bool keepSourcePrompt = false) =>
         !candidate.IsIncognito && candidate.Id == durable.Id
         && LocalStoryboardRenderArchive.IsCanonicalId(requestId) && LocalStoryboardRenderArchive.IsCanonicalId(revisionId)
         && requestId != revisionId && requestId != draftId && revisionId != draftId
-        && FromSaved(durable, draftId, source, after, imagePrompt) is { } updated
+        && FromSaved(durable, draftId, source, after, imagePrompt, keepSourcePrompt) is { } updated
         && candidate.Messages is { Count: >= 2 } messages
         && messages.Count(message => message.MessageId == requestId) == 1
         && messages.Count(message => message.MessageId == revisionId) == 1
@@ -233,7 +233,8 @@ internal static class ComicCaptionInsertion
         && revision.CharacterReferenceDigest == durable.Messages.Single(message => message.MessageId == draftId).CharacterReferenceDigest
         && ComicStoryChat.MatchesRequestDraft(revision.ComicStory, updated);
 
-    internal static ComicStoryDraft? FromSaved(Conversation saved, string markerId, int source, int after, string? imagePrompt)
+    internal static ComicStoryDraft? FromSaved(Conversation saved, string markerId, int source, int after, string? imagePrompt,
+        bool keepSourcePrompt = false)
     {
         if (saved.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(markerId)
             || saved.Messages.Count(message => message.MessageId == markerId) != 1
@@ -242,6 +243,17 @@ internal static class ComicCaptionInsertion
                 && ChatCharacterReferencePolicy.IsOwnedBy(saved, message)) is not { IsStreaming: false, IsError: false } marker
             || marker.MessageId != markerId)
             return null;
-        return marker.ComicStory?.InsertAfterWithCopiedCaption(source, after, imagePrompt);
+        return Prepare(marker.ComicStory, source, after, imagePrompt, keepSourcePrompt);
+    }
+
+    internal static ComicStoryDraft? Prepare(ComicStoryDraft? draft, int source, int after, string? imagePrompt, bool keepSourcePrompt)
+    {
+        if (!keepSourcePrompt) return draft?.InsertAfterWithCopiedCaption(source, after, imagePrompt);
+        if (draft?.Panels is not { } panels || !draft.IsValid(panels.Length) || source < 1 || source > panels.Length
+            || !ComicStoryDraft.ValidLine(imagePrompt, ComicStoryDraft.PanelFieldLimit(ComicPanelField.ImagePrompt))
+            || imagePrompt!.IndexOfAny(['\u2028', '\u2029']) >= 0) return null;
+        // Preserve the source prompt verbatim; only an explicit, visible change
+        // can make a distinct panel. Existing length and uniqueness rules still apply.
+        return draft.InsertAfterWithCopiedCaption(source, after, panels[source - 1].ImagePrompt + "; " + imagePrompt);
     }
 }
