@@ -321,6 +321,37 @@ internal static class StoryNarrationWav
         return new(result, witness.Frames, witness.Rate, witness.Channels);
     }
 
+    internal static async Task<Audio> ReadVerifiedDelayAsync(string managedRoot, Conversation owner,
+        ChatCharacterReferencePolicy.NarrationDelay selection, CancellationToken ct)
+    {
+        if (!ChatCharacterReferencePolicy.MatchesNarrationDelay(owner, selection, gaming: false)) throw Invalid();
+        byte[] bytes = await ReadEditSourceAsync(managedRoot, owner, selection.Target, selection.Replacement, ct).ConfigureAwait(false);
+        var delayed = DelayCanonical(bytes, selection.Milliseconds, ct);
+        if (!ChatCharacterReferencePolicy.MatchesNarrationDelay(owner, selection, gaming: false)) throw Invalid();
+        return delayed;
+    }
+
+    internal static Audio DelayCanonical(ReadOnlySpan<byte> original, int milliseconds, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (milliseconds is <= 0 or > MaximumSeconds * 1000 || !StoryCanonicalPcm.TryInspect(original, out var witness))
+            throw Invalid();
+
+        // Start on the first complete frame not earlier than the requested delay.
+        int padding = (int)(((long)milliseconds * witness.Rate + 999) / 1000);
+        int frames = checked(witness.Frames + padding);
+        if (frames > witness.Rate * MaximumSeconds) throw Invalid();
+        int alignment = witness.Channels * 2;
+        int pcmBytes = frames * alignment;
+        var result = new byte[44 + pcmBytes];
+        original[..44].CopyTo(result);
+        original[44..].CopyTo(result.AsSpan(44 + padding * alignment));
+        BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(4, 4), (uint)result.Length - 8);
+        BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(40, 4), (uint)pcmBytes);
+        ct.ThrowIfCancellationRequested();
+        return new(result, frames, witness.Rate, witness.Channels);
+    }
+
     private static Audio KeepFrames(ReadOnlySpan<byte> original, int first, int frames, int rate, int channels,
         CancellationToken ct)
     {

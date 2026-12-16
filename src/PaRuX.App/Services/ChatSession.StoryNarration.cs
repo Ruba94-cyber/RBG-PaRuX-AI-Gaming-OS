@@ -215,15 +215,33 @@ public sealed partial class ChatSession
             replacement: gain.Replacement, gain: gain);
     }
 
+    private async Task DelayStoryNarrationAsync(int scene, int milliseconds)
+    {
+        Conversation owner = Conversation;
+        if (IsBusy || _characterIntake) return;
+        if (GamingManager.Current.IsActive || ChatCharacterReferencePolicy.CaptureNarrationDelay(owner, scene, milliseconds) is not { } delay)
+        {
+            RecordStoryNotice(T("Choose a saved scene with current local narration, outside Gaming Mode and after other scene work stops.",
+                "Scegli una scena salvata con narrazione locale, fuori dalla modalità Gaming e dopo la fine degli altri lavori sulle scene."), error: true);
+            return;
+        }
+        long visit = ConversationRevision;
+        bool OwnsDelay() => visit == ConversationRevision && ReferenceEquals(owner, Conversation)
+            && ChatCharacterReferencePolicy.MatchesNarrationDelay(owner, delay, GamingManager.Current.IsActive);
+        await SaveStoryNarrationAsync(owner, delay.Target, generated: false, token =>
+            StoryNarrationWav.ReadVerifiedDelayAsync(StoryNarrationRoot, owner, delay, token),
+            replacement: delay.Replacement, ownsIntake: OwnsDelay, delayMilliseconds: milliseconds);
+    }
+
     private async Task SaveStoryNarrationAsync(Conversation owner,
         ChatCharacterReferencePolicy.NarrationTarget target, bool generated,
         Func<CancellationToken, Task<StoryNarrationWav.Audio>> intake, string? voice = null,
         ChatCharacterReferencePolicy.NarrationReplacement? replacement = null, ChatCharacterReferencePolicy.NarrationCopy? copy = null,
         bool trim = false, bool silence = false, ChatCharacterReferencePolicy.NarrationGain? gain = null,
-        Func<bool>? ownsIntake = null, CancellationToken pickerToken = default)
+        Func<bool>? ownsIntake = null, CancellationToken pickerToken = default, int? delayMilliseconds = null)
     {
         var gaming = GamingManager.Current;
-        bool rangeEdit = trim || silence;
+        bool rangeEdit = trim || silence || delayMilliseconds.HasValue;
         if (rangeEdit && replacement is null) return;
         bool editExistingPcm = rangeEdit || gain is not null;
         bool fenceReplacement = generated || editExistingPcm;
@@ -297,6 +315,9 @@ public sealed partial class ChatSession
             string notice = gain is not null
                 ? T($"Narration reduced to {gain.Percent}% of its previous level. Duration remains {duration} s. The previous WAV and scene clip are unchanged.",
                     $"Narrazione ridotta al {gain.Percent}% del livello precedente. La durata resta {duration} s. Il WAV precedente e la clip non cambiano.")
+                : delayMilliseconds is { } offset
+                ? T($"Narration delayed by {offset} ms ({duration} s total). The original WAV and scene clip are unchanged. The new duration must fit the scene for export.",
+                    $"Narrazione ritardata di {offset} ms ({duration} s totali). Il WAV originale e la clip non cambiano. Per l’esportazione la nuova durata deve rientrare nella scena.")
                 : silence
                 ? T($"Narration interval silenced. Duration remains {duration} s. The previous WAV and scene clip are unchanged.",
                     $"Intervallo di narrazione silenziato. La durata resta {duration} s. Il WAV precedente e la clip non cambiano.")
@@ -329,6 +350,7 @@ public sealed partial class ChatSession
             if (CanReport())
                 RecordStoryNotice(copy is not null ? T("Narration copy stopped.", "Copia della narrazione interrotta.")
                     : gain is not null ? T("Narration volume change stopped.", "Modifica del volume della narrazione interrotta.")
+                    : delayMilliseconds.HasValue ? T("Narration delay stopped.", "Ritardo della narrazione interrotto.")
                     : silence ? T("Narration silencing stopped.", "Silenziamento della narrazione interrotto.")
                     : trim ? T("Narration trim stopped.", "Taglio della narrazione interrotto.") : generated
                     ? T("Narration generation stopped.", "Generazione della narrazione interrotta.")
@@ -343,6 +365,9 @@ public sealed partial class ChatSession
                 RecordStoryNotice(gain is not null
                     ? T("Choose an unchanged, non-silent verified WAV. The previous narration was kept.",
                         "Scegli un WAV verificato, invariato e non silenzioso. La narrazione precedente è stata conservata.")
+                    : delayMilliseconds.HasValue
+                    ? T("The narration could not be delayed. Choose an unchanged verified WAV and a total duration of at most 20 seconds.",
+                        "Non è stato possibile ritardare la narrazione. Scegli un WAV verificato e invariato e una durata totale di massimo 20 secondi.")
                     : silence
                     ? T("Choose a non-silent interval within the unchanged verified narration. The current track was kept.",
                         "Scegli un intervallo non già silenzioso nella narrazione verificata e invariata. La traccia corrente è stata conservata.")

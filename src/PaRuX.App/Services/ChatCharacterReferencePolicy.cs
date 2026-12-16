@@ -135,6 +135,7 @@ internal static class ChatCharacterReferencePolicy
             return (Story, "invalid"); // The guarded direction handler consumes this before general dispatch.
         if (TryScenePromptCopyFollowUp(trimmed) is { } copyPrompt) return (Story, copyPrompt);
         if (TryNarrationGainFollowUp(trimmed) is { } gainNarration) return (Story, gainNarration);
+        if (TryNarrationDelayFollowUp(trimmed) is { } delayNarration) return (Story, delayNarration);
         if (TryNarrationTrimFollowUp(trimmed) is { } trimNarration) return (Story, trimNarration);
         if (TryNarrationRangeFollowUp(trimmed) is { } rangeNarration) return (Story, rangeNarration);
         if (TryStoryboardRenameFollowUp(trimmed) is { } rename) return (Story, rename);
@@ -526,6 +527,32 @@ internal static class ChatCharacterReferencePolicy
         return text.Length is 1 or 2 && text[0] is >= '1' and <= '9'
             && text.All(char.IsAsciiDigit) && int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out percent);
     }
+
+    internal const string NarrationDelayCommand = "narration-delay";
+
+    private static readonly Regex NarrationDelayFollowUp = new(
+        @"\A(?:delay narration for storyboard scene (?<scene>[0-9]{1,2}) by (?<ms>[0-9]{1,5}) ms|ritarda la narrazione della scena (?<scene>[0-9]{1,2}) dello storyboard di (?<ms>[0-9]{1,5}) ms)\.?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    internal static string? TryNarrationDelayFollowUp(string text)
+    {
+        const string english = "delay narration for storyboard scene";
+        const string italian = "ritarda la narrazione della scena";
+        bool targeted = text.Equals(english, StringComparison.OrdinalIgnoreCase)
+            || text.StartsWith(english + " ", StringComparison.OrdinalIgnoreCase)
+            || (text.StartsWith(italian + " ", StringComparison.OrdinalIgnoreCase)
+                && text.Contains(" dello storyboard", StringComparison.OrdinalIgnoreCase));
+        if (!targeted) return null;
+        if (text.Length > 120 || text.Any(char.IsControl)) return "invalid";
+        Match match = NarrationDelayFollowUp.Match(text);
+        return match.Success && TrySceneNumber(match.Groups["scene"].Value, out int scene)
+            && TryNarrationDelayMilliseconds(match.Groups["ms"].Value, out int ms)
+            ? FormattableString.Invariant($"{NarrationDelayCommand} {scene} {ms}") : "invalid";
+    }
+
+    private static bool TryNarrationDelayMilliseconds(string value, out int milliseconds) =>
+        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out milliseconds)
+        && milliseconds is > 0 and <= StoryNarrationWav.MaximumSeconds * 1000;
 
     private static readonly Regex NarrationTrimFollowUp = new(
         @"^(?:keep the first (?<seconds>[0-9.,]{1,8}) seconds of narration for storyboard scene (?<scene>[0-9]{1,2})|mantieni i primi (?<seconds>[0-9.,]{1,8}) secondi della narrazione della scena (?<scene>[0-9]{1,2}) dello storyboard)\.?\z",
@@ -1611,6 +1638,13 @@ internal static class ChatCharacterReferencePolicy
                 && TryNarrationGainPercent(exact[1], out int percent)
                 ? new(command, string.Empty, scene, GainPercent: percent) : new("invalid", string.Empty);
         }
+        if (command == NarrationDelayCommand)
+        {
+            string[] exact = value.Split(' ');
+            return !input.Any(char.IsControl) && exact.Length == 2 && TrySceneNumber(exact[0], out int scene)
+                && TryNarrationDelayMilliseconds(exact[1], out int milliseconds)
+                ? new(command, string.Empty, scene, Milliseconds: milliseconds) : new("invalid", string.Empty);
+        }
         if (command is "narration-range" or "narration-silence")
         {
             string[] exact = value.Split(' ');
@@ -2148,6 +2182,25 @@ internal static class ChatCharacterReferencePolicy
         && ReferenceEquals(LastPin(chat), gain.Pin) && gain.Pin.CharacterReferenceDigest == gain.Digest
         && IsDigest(gain.Digest) && MakeNarrationTarget(chat, gain.Number) == gain.Target
         && MayWriteGeneratedNarration(chat, gain.Target, gaming: false, gain.Replacement);
+
+    internal sealed record NarrationDelay(NarrationTarget Target, NarrationReplacement Replacement,
+        int Number, int Milliseconds, ChatMessage Pin, string Digest);
+
+    internal static NarrationDelay? CaptureNarrationDelay(Conversation chat, int number, int milliseconds)
+    {
+        if (milliseconds is <= 0 or > StoryNarrationWav.MaximumSeconds * 1000
+            || MakeNarrationTarget(chat, number) is not { } target
+            || LastPin(chat) is not { CharacterReferenceDigest: { } digest } pin || !IsDigest(digest)
+            || CaptureNarrationReplacement(chat, target) is not { } replacement) return null;
+        var delay = new NarrationDelay(target, replacement, number, milliseconds, pin, digest);
+        return MatchesNarrationDelay(chat, delay, gaming: false) ? delay : null;
+    }
+
+    internal static bool MatchesNarrationDelay(Conversation chat, NarrationDelay delay, bool gaming) =>
+        !gaming && delay.Milliseconds is > 0 and <= StoryNarrationWav.MaximumSeconds * 1000
+        && ReferenceEquals(LastPin(chat), delay.Pin) && delay.Pin.CharacterReferenceDigest == delay.Digest
+        && IsDigest(delay.Digest) && MakeNarrationTarget(chat, delay.Number) == delay.Target
+        && MayWriteGeneratedNarration(chat, delay.Target, gaming: false, delay.Replacement);
 
     internal static bool MayWriteGeneratedNarration(Conversation chat, NarrationTarget target, bool gaming,
         NarrationReplacement? replacement = null)

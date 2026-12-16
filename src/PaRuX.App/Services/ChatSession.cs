@@ -612,6 +612,24 @@ namespace PaRuX.Services
                     "Rivedi l’avanzamento nella chat salvata dello storyboard, senza allegati o skill per questo invio."), error: true, persist: false);
                 return Task.CompletedTask;
             }
+            const string narrationDelay = ChatCharacterReferencePolicy.NarrationDelayCommand;
+            bool explicitNarrationDelay = character.Action == ChatCharacterReferencePolicy.Story
+                && character.Prompt.StartsWith(narrationDelay, StringComparison.OrdinalIgnoreCase)
+                && (character.Prompt.Length == narrationDelay.Length || char.IsWhiteSpace(character.Prompt[narrationDelay.Length]));
+            if (character.Action == ChatCharacterReferencePolicy.Story
+                && (explicitNarrationDelay || ChatCharacterReferencePolicy.TryNarrationDelayFollowUp(text.Trim()) is not null))
+            {
+                if (Conversation.IsIncognito) return Task.CompletedTask;
+                var delay = ChatCharacterReferencePolicy.ParseStoryCommand(character.Prompt);
+                if (hasAttachments || !string.IsNullOrEmpty(oneShotSkillId) || delay.Operation != narrationDelay)
+                {
+                    RecordStoryNotice(T("Use “Delay narration for storyboard scene 2 by 250 ms” in the saved storyboard, without attachments or a one-time skill.",
+                        "Usa «Ritarda la narrazione della scena 2 dello storyboard di 250 ms» nello storyboard salvato, senza allegati o skill per questo invio."),
+                        error: true, persist: false);
+                    return Task.CompletedTask;
+                }
+                return DelayStoryNarrationAsync(delay.Number, delay.Milliseconds);
+            }
             const string narrationGain = "narration-gain";
             bool explicitNarrationGain = character.Action == ChatCharacterReferencePolicy.Story
                 && character.Prompt.StartsWith(narrationGain, StringComparison.OrdinalIgnoreCase)
