@@ -231,8 +231,8 @@ public sealed class ContextEngineService
             : null;
 
         bool documentMode = request.DocumentScope is { Enabled: true };
-        Task<List<RagChunkMatch>>? ragTask = request.IncludeRag && !documentMode
-            ? _rag.RetrieveAsync(request.Query, 4, cancellationToken)
+        Task<List<ContextCandidate>>? ragTask = request.IncludeRag && !documentMode
+            ? Task.Run(() => BuildRagCandidatesAsync(request.Query, cancellationToken), cancellationToken)
             : null;
 
         Task<List<ContextCandidate>>? graphTask = request.IncludeGraph
@@ -266,19 +266,7 @@ public sealed class ContextEngineService
                 FitPassagesToBudget(PaRuX.Server.Knowledge.DocumentChatPlanner.Search(request.Query, 6, request.DocumentScope!.SourceIds), maxCharacters);
             groups.Add(scoped.Select(BuildIndexedDocumentCandidate).ToList());
         }
-        if (ragTask != null)
-        {
-            List<RagChunkMatch> ragMatches = await ragTask.ConfigureAwait(false);
-            // The positioned knowledge index answers first (exact codes, page/sheet/slide citations); the classic store is the fallback.
-            IReadOnlyList<PaRuX.Server.Knowledge.KnowledgeHit>? known = PaRuX.Server.Knowledge.KnowledgeContextProvider.TrySearch(request.Query, 4);
-            if (known != null)
-                groups.Add(known.Select(BuildIndexedDocumentCandidate).ToList());
-            else
-            groups.Add(ragMatches
-                .Select(m => new ContextCandidate(
-                    RagKindFor(m.FilePath), "rag:" + m.FilePath, Path.GetFileName(m.FilePath), m.Content, Path.GetFileName(m.FilePath)))
-                .ToList());
-        }
+        if (ragTask != null) groups.Add(await ragTask.ConfigureAwait(false));
         cancellationToken.ThrowIfCancellationRequested();
 
         if (graphTask != null) groups.Add(await graphTask.ConfigureAwait(false));
@@ -296,6 +284,20 @@ public sealed class ContextEngineService
             groups.AddRange(BuildRepositoryCandidateGroups(request.RepositoryPath!, request.Query));
 
         return Assemble(groups, maxCharacters);
+    }
+
+    private async Task<List<ContextCandidate>> BuildRagCandidatesAsync(string query, CancellationToken cancellationToken)
+    {
+        // The position-bearing index has first refusal. A non-null empty result
+        // also owns the decision: Corporate cannot retrieve classic chunks to fill it.
+        var known = Knowledge.KnowledgeContextProvider.TrySearch(query, 4, cancellationToken: cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (known is not null) return known.Select(BuildIndexedDocumentCandidate).ToList();
+
+        List<RagChunkMatch> classic = await _rag.RetrieveAsync(query, 4, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return classic.Select(m => new ContextCandidate(RagKindFor(m.FilePath), "rag:" + m.FilePath,
+            Path.GetFileName(m.FilePath), m.Content, Path.GetFileName(m.FilePath))).ToList();
     }
 
     private List<ContextCandidate> BuildVirtualContextCandidates(string scope, string scopeId)

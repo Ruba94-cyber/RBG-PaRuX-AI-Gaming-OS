@@ -15,8 +15,10 @@ public static class KnowledgeContextProvider
     public static KnowledgeJobService? Current { get; set; }
 
     /// <summary>Position-bearing hits for chat, or null when nothing is indexed/found (the caller falls back to the classic store).</summary>
-    public static IReadOnlyList<KnowledgeHit>? TrySearch(string query, int topK, IReadOnlyCollection<string>? sourceIds = null)
+    public static IReadOnlyList<KnowledgeHit>? TrySearch(string query, int topK, IReadOnlyCollection<string>? sourceIds = null,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         try
         {
             KnowledgeJobService? service = Current;
@@ -26,11 +28,13 @@ public static class KnowledgeContextProvider
             if (service == null || !service.HasData)
                 return CorporateMode.IsActive ? Array.Empty<KnowledgeHit>() : null;
             IReadOnlyList<KnowledgeHit> hits = service.Index.Search(
-                query, KnowledgeSearchMode.Auto, topK, service.ScopedSourceIds(sourceIds));
+                query, KnowledgeSearchMode.Auto, topK, service.ScopedSourceIds(sourceIds), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             return hits.Count == 0 && !CorporateMode.IsActive ? null : hits;
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return CorporateMode.IsActive ? Array.Empty<KnowledgeHit>() : null;
         }
     }
