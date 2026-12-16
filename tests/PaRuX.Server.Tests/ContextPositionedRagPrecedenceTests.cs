@@ -96,7 +96,62 @@ public sealed class ContextPositionedRagPrecedenceTests : IDisposable
         Assert.True(stop.IsCancellationRequested);
     }
 
-    private async Task<(KnowledgeIndex Index, KnowledgeJobService Service)> BuildPositionedAsync(string text, Action? open = null)
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Explicit_keyword_chat_does_not_invoke_retrieval_models_even_on_classic_fallback(
+        bool corporate, bool positionedHit)
+    {
+        SetEdition(corporate);
+        var positionedModels = new ModelProbe();
+        var classicModels = new ModelProbe();
+        var fixture = await BuildPositionedAsync(positionedHit ? "The red lantern symbol." : "An unrelated note.",
+            models: positionedModels);
+        using var service = fixture.Service;
+        var settings = service.Settings.Get();
+        settings.WorkspaceRetrievalModes[KnowledgeRetrievalModes.WorkspaceKey(null)] = KnowledgeRetrievalModes.Keyword;
+        service.Settings.Save(settings);
+        KnowledgeContextProvider.Current = service;
+
+        var classic = new RagStore(classicModels, classicModels, Child("classic"));
+        string classicFolder = Child("classic-docs");
+        string file = Path.Combine(classicFolder, "classic.txt");
+        await File.WriteAllTextAsync(file, "The red lantern in older material.");
+        var registration = classic.AddSource(classicFolder);
+        Assert.True((await classic.IndexSourceAsync(registration.Id, classicFolder, null, CancellationToken.None)).chunks > 0);
+        positionedModels.Observe = classicModels.Observe = true;
+
+        var request = Request();
+        request.Query = "red lantern";
+        ContextItemDto result = Assert.Single((await Engine(classic).BuildAsync(request, CancellationToken.None)).Items);
+        Assert.Contains(positionedHit ? "positioned.txt#" : "classic.txt", result.Source, StringComparison.Ordinal);
+        Assert.Equal(0, positionedModels.Touches);
+        Assert.Equal(0, classicModels.Touches);
+    }
+
+    private sealed class ModelProbe : IRetrievalEmbeddingProvider, IRetrievalRerankerProvider
+    {
+        private int _touches;
+        internal bool Observe { get; set; }
+        internal int Touches => Volatile.Read(ref _touches);
+        private void Touch() { if (Observe) Interlocked.Increment(ref _touches); }
+        RetrievalEmbeddingIdentity IRetrievalEmbeddingProvider.Identity => new("fixture", "embed", "v1", 4);
+        RetrievalRerankerIdentity IRetrievalRerankerProvider.Identity => new("fixture", "rank", "v1");
+        public bool IsAvailable { get { Touch(); return true; } }
+        public float RelevanceThreshold => 0.1f;
+        public float[]? TryEmbed(string text) { Touch(); return [1, 0, 0, 0]; }
+        public IReadOnlyList<float[]?> TryEmbedBatch(IReadOnlyList<string> texts) =>
+            texts.Select(TryEmbed).ToArray();
+        public IReadOnlyList<float?> TryScoreBatch(string query, IReadOnlyList<string> documents)
+        {
+            Touch();
+            return documents.Select(_ => (float?)1).ToArray();
+        }
+    }
+
+    private async Task<(KnowledgeIndex Index, KnowledgeJobService Service)> BuildPositionedAsync(
+        string text, Action? open = null, ModelProbe? models = null)
     {
         var registered = new RagStore(Embeddings(), Child("registration"))
         {
@@ -106,10 +161,10 @@ public sealed class ContextPositionedRagPrecedenceTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(folder, "positioned.txt"), text);
         string source = registered.AddSource(folder).Id;
         var index = new KnowledgeIndex(Path.Combine(Child("positioned-state"), "index.db"),
-            new KnowledgeIndexOptions { ThrottleMilliseconds = 0 });
+            new KnowledgeIndexOptions { ThrottleMilliseconds = 0 }, models, models);
         Assert.True((await index.IndexFolderAsync(source, folder)).Indexed > 0);
         return (index, new KnowledgeJobService(registered, new KnowledgeSettingsStore(Path.Combine(_fixture.FullName, "settings.json")),
-            index: index, ocr: new UnavailableOcrEngine("fixture")));
+            index: index, ocr: new UnavailableOcrEngine("fixture"), embedder: models, reranker: models));
     }
 
     private static ContextBuildRequest Request() => new()

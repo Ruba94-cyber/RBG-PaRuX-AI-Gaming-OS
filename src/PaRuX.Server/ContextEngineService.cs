@@ -290,11 +290,13 @@ public sealed class ContextEngineService
     {
         // The position-bearing index has first refusal. A non-null empty result
         // also owns the decision: Corporate cannot retrieve classic chunks to fill it.
-        var known = Knowledge.KnowledgeContextProvider.TrySearch(query, 4, cancellationToken: cancellationToken);
+        var (known, keywordOnly) = Knowledge.KnowledgeContextProvider.SearchForChat(query, 4, cancellationToken: cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (known is not null) return known.Select(BuildIndexedDocumentCandidate).ToList();
 
-        List<RagChunkMatch> classic = await _rag.RetrieveAsync(query, 4, cancellationToken).ConfigureAwait(false);
+        List<RagChunkMatch> classic = keywordOnly
+            ? _rag.RetrieveKeywordOnly(query, 4, cancellationToken)
+            : await _rag.RetrieveAsync(query, 4, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         return classic.Select(m => new ContextCandidate(RagKindFor(m.FilePath), "rag:" + m.FilePath,
             Path.GetFileName(m.FilePath), m.Content, Path.GetFileName(m.FilePath))).ToList();

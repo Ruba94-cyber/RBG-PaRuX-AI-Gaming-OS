@@ -658,13 +658,20 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
         }
     }
 
-    internal List<RagChunkMatch> Retrieve(string queryText, int maxResults = 4)
+    internal List<RagChunkMatch> Retrieve(string queryText, int maxResults = 4) =>
+        RetrieveCore(queryText, maxResults, keywordOnly: false, CancellationToken.None);
+
+    internal List<RagChunkMatch> RetrieveKeywordOnly(string queryText, int maxResults, CancellationToken cancellationToken) =>
+        RetrieveCore(queryText, maxResults, keywordOnly: true, cancellationToken);
+
+    private List<RagChunkMatch> RetrieveCore(string queryText, int maxResults, bool keywordOnly, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(queryText)) return new List<RagChunkMatch>();
         maxResults = Math.Clamp(maxResults, 1, 64);
 
         string[] queryWords = Tokenize(queryText);
-        float[]? queryEmbedding = SafeQueryEmbedding(queryText);
+        float[]? queryEmbedding = keywordOnly ? null : SafeQueryEmbedding(queryText);
         List<Row> rows;
 
         if (queryEmbedding != null)
@@ -672,6 +679,7 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
         else
             rows = LoadEnabledRows(includeEmbeddings: false);
 
+        cancellationToken.ThrowIfCancellationRequested();
         // BM25 over the candidate set that is actually being ranked, replacing the "how many
         // distinct query words appear" count this used before. The count weighted every term
         // equally, so for "how do I configure the CUDA runtime" a chunk containing "configure" and
@@ -691,6 +699,7 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
             var keywordMatches = new List<(RagChunkMatch Match, double Relevance)>();
             for (int index = 0; index < rows.Count; index++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 double relevance = lexical.Score(index);
                 // Positive exactly when at least one query term is present - the same gate the
                 // overlap count gave, so nothing that used to match is dropped.
@@ -706,10 +715,11 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
             }
             List<RagChunkMatch> keywordRanked = keywordMatches
                 .OrderByDescending(item => item.Relevance)
-                .Take(maxResults * RerankOverfetchFactor)
+                .Take(keywordOnly ? maxResults : maxResults * RerankOverfetchFactor)
                 .Select(item => item.Match)
                 .ToList();
-            return ApplyRerankIfAvailable(queryText, keywordRanked, maxResults);
+            cancellationToken.ThrowIfCancellationRequested();
+            return keywordOnly ? keywordRanked : ApplyRerankIfAvailable(queryText, keywordRanked, maxResults);
         }
 
         // BM25 is unbounded and corpus-relative, so it is normalised against the best candidate in

@@ -14,28 +14,40 @@ public static class KnowledgeContextProvider
 {
     public static KnowledgeJobService? Current { get; set; }
 
-    /// <summary>Position-bearing hits for chat, or null when nothing is indexed/found (the caller falls back to the classic store).</summary>
+    /// <summary>Position-bearing hits for chat, or null when Standard may fall back to the classic store.</summary>
     public static IReadOnlyList<KnowledgeHit>? TrySearch(string query, int topK, IReadOnlyCollection<string>? sourceIds = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SearchForChat(query, topK, sourceIds, cancellationToken).Hits;
+
+    internal static (IReadOnlyList<KnowledgeHit>? Hits, bool KeywordOnly) SearchForChat(
+        string query, int topK, IReadOnlyCollection<string>? sourceIds = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        KnowledgeJobService? service = Current;
+        // Observe the default once so a Classic fallback cannot re-interpret
+        // a turn that began with the person's explicit keyword-only choice.
+        bool keywordOnly = (service?.Settings ?? KnowledgeSettingsStore.Shared).Get()
+            .EffectiveMode(null) == KnowledgeRetrievalModes.Keyword;
+        bool corporate = CorporateMode.IsActive;
+        IReadOnlyList<KnowledgeHit>? NoPositionedAnswer() => corporate ? Array.Empty<KnowledgeHit>() : null;
         try
         {
-            KnowledgeJobService? service = Current;
-            // Corporate's authoritative position-bearing index must never
-            // silently fall back to an out-of-date classic RAG chunk without
-            // reliable page/revision evidence, even when no hit is found.
+            // Corporate cannot fall back to classic chunks with no position/revision evidence.
             if (service == null || !service.HasData)
-                return CorporateMode.IsActive ? Array.Empty<KnowledgeHit>() : null;
-            IReadOnlyList<KnowledgeHit> hits = service.Index.Search(
-                query, KnowledgeSearchMode.Auto, topK, service.ScopedSourceIds(sourceIds), cancellationToken);
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return (NoPositionedAnswer(), keywordOnly);
+            }
+            IReadOnlyList<KnowledgeHit> hits = service.Index.Search(query,
+                keywordOnly ? KnowledgeSearchMode.Keyword : KnowledgeSearchMode.Auto,
+                topK, service.ScopedSourceIds(sourceIds), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            return hits.Count == 0 && !CorporateMode.IsActive ? null : hits;
+            return (hits.Count == 0 ? NoPositionedAnswer() : hits, keywordOnly);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return CorporateMode.IsActive ? Array.Empty<KnowledgeHit>() : null;
+            return (NoPositionedAnswer(), keywordOnly);
         }
     }
 }
