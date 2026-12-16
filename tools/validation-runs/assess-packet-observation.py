@@ -76,24 +76,32 @@ def assess(summary):
             or (workload["attributionComplete"] and workload["unattributedOutbound"] != 0)):
         raise ValueError("invalid observation")
 
+    def inconclusive(reason, **coverage):
+        # Keep a positive operator report actionable without treating it as
+        # scoped evidence. Loopback diagnostics never report egress counts.
+        if (summary["observation"] == "Egress" and workload["pathKind"] != "loopback"
+                and workload["attributedOutbound"] > 0):
+            coverage["operatorReportedAttributedOutbound"] = workload["attributedOutbound"]
+        return report("INCONCLUSIVE", reason, **coverage)
+
     # Whole-second observations that share a boundary second cannot show
     # that the control stopped before the workload began at this precision.
     if control["endSecond"] >= workload["startSecond"]:
-        return report("INCONCLUSIVE", "windows_not_ordered_and_separate")
+        return inconclusive("windows_not_ordered_and_separate")
     if (control["component"] != summary["component"] or workload["component"] != summary["component"]
             or not summary["samePathConfirmed"]
             or any(control[key] != workload[key] for key in ("family", "transport", "pathKind"))):
-        return report("INCONCLUSIVE", "coverage_mismatch")
+        return inconclusive("coverage_mismatch")
     if any(w[key] for w in (control, workload) for key in ("lost", "wrapped")):
-        return report("INCONCLUSIVE", "loss_or_wrap")
+        return inconclusive("loss_or_wrap")
     if not control["positiveObserved"]:
-        return report("INCONCLUSIVE", "positive_control_not_observed")
+        return inconclusive("positive_control_not_observed")
 
     coverage = {key: control[key] for key in ("family", "transport", "pathKind")}
     if summary["observation"] == "LoopbackControl" or control["pathKind"] == "loopback":
         return report("NOT RUN", "egress_not_observed_by_loopback_control", **coverage)
     if not summary["onlyIntendedActivity"]:
-        return report("INCONCLUSIVE", "workload_not_confirmed", **coverage)
+        return inconclusive("workload_not_confirmed", **coverage)
     known, unknown = workload["attributedOutbound"], workload["unattributedOutbound"]
     counts = dict(attributedOutbound=known, unattributedOutbound=unknown, **coverage)
     if known > 0:

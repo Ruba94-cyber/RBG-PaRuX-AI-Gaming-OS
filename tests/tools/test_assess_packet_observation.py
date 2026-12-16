@@ -86,6 +86,45 @@ class PacketObservationTests(unittest.TestCase):
         data["workload"]["attributionComplete"] = False
         self.assert_assessment(data, "INCONCLUSIVE", "attribution_incomplete")
 
+    def test_positive_operator_report_remains_actionable_without_certifying_coverage(self):
+        for scope, key, value, reason in (
+                ("control", "lost", True, "loss_or_wrap"),
+                ("workload", "wrapped", True, "loss_or_wrap"),
+                ("control", "positiveObserved", False, "positive_control_not_observed"),
+                ("workload", "family", "IPv6", "coverage_mismatch"),
+                ("workload", "startSecond", 10, "windows_not_ordered_and_separate"),
+                (None, "onlyIntendedActivity", False, "workload_not_confirmed")):
+            with self.subTest(reason=reason):
+                data = fixture()
+                data["workload"]["attributedOutbound"] = 3
+                (data if scope is None else data[scope])[key] = value
+                result = self.assert_assessment(data, "INCONCLUSIVE", reason)
+                self.assertEqual(3, result["operatorReportedAttributedOutbound"])
+                for field in ("attributedOutbound", "unattributedOutbound", "startSecond", "endSecond"):
+                    self.assertNotIn(field, result)
+                data["workload"]["attributedOutbound"] = 0
+                result = self.assert_assessment(data, "INCONCLUSIVE", reason)
+                self.assertNotIn("operatorReportedAttributedOutbound", result)
+
+    def test_invalid_inputs_and_loopback_diagnostics_never_preserve_egress_count(self):
+        for suffix in ("invalid", "loopback-kind", "loopback-observation"):
+            with self.subTest(suffix=suffix):
+                data = fixture()
+                data["workload"]["attributedOutbound"] = 3
+                if suffix == "invalid":
+                    data["workload"]["private-extra"] = "private-canary"
+                    verdict = ("INCONCLUSIVE", "invalid_operator_summary")
+                elif suffix == "loopback-kind":
+                    data["workload"]["pathKind"] = "loopback"
+                    verdict = ("INCONCLUSIVE", "coverage_mismatch")
+                else:
+                    data["observation"] = "LoopbackControl"
+                    data["control"]["lost"] = True
+                    verdict = ("INCONCLUSIVE", "loss_or_wrap")
+                result = self.assert_assessment(data, *verdict)
+                self.assertNotIn("operatorReportedAttributedOutbound", result)
+                self.assertNotIn("private-canary", json.dumps(result))
+
     def test_confirmed_egress_remains_visible_if_other_events_are_unattributed(self):
         data = fixture()
         data["workload"].update(attributedOutbound=3, unattributedOutbound=2, attributionComplete=False)

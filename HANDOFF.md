@@ -1,3 +1,5 @@
+- **Windows BIC-15 / offline packet evidence:** An inconclusive egress receipt can retain its positive operator-reported count without upgrading the verdict or certifying scope. Fifteen synthetic tests passed. No capture, traffic, packet data or native Windows was used.
+
 - **Windows BIC-08 / Chat sources:** Copy the exact final displayed source labels of an ordinary Chat reply without copying answer text, requerying or opening documents. The explicit action requests clipboard history and roaming off and has no ordinary fallback. Sixty-six focused checks and eight inert clipboard cases passed; native WinUI and Windows clipboard were NOT RUN.
 
 - **Windows Playnite / per-display TV settings:** A failed display-role or Forget save keeps the prior routing and restores the dropdown selection. Removed cards cannot mutate remembered choices. Nineteen linked and seven inert handler checks passed; native Settings, save failures and Playnite were NOT RUN.
