@@ -12,10 +12,10 @@
       "evidence": "validation/MANAGED_LINUX_BROAD_2026-12-03.md"
     },
     "criticalBranchCoverage": {
-      "commit": "9ccb52532c853718f8dba2b0aabafe3cd2190495",
-      "covered": 4013,
-      "total": 5213,
-      "evidence": "validation/BRANCH_COVERAGE_BASELINE_2026-12-02.md"
+      "commit": "834c899fa7c4bc10d5fcacf5c410a541c2262a6b",
+      "covered": 4476,
+      "total": 5211,
+      "evidence": "HANDOFF.md#2026-12-14---exercise-named-document-overview-against-real-sqlite"
     }
   },
   "checks": [
@@ -36,6 +36,7 @@
     {"id": "bic-12-office-formulas-and-preservation", "gate": "mandatory_tests", "status": "BLOCKED"},
     {"id": "bic-13-native-media-training-and-voice", "gate": "mandatory_tests", "status": "BLOCKED"},
     {"id": "bic-15-positive-control-local-traffic", "gate": "mandatory_tests", "status": "BLOCKED"},
+    {"id": "bic-16-native-model-cohort-and-loaded-identity", "gate": "mandatory_tests", "status": "BLOCKED"},
     {"id": "bic-17-native-gateway-and-restore", "gate": "mandatory_tests", "status": "BLOCKED"},
     {"id": "live-ai-regression", "gate": "ai", "status": "NOT RUN"},
     {"id": "playnite-and-real-controller", "gate": "gaming", "status": "BLOCKED"},

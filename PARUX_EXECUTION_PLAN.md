@@ -503,7 +503,7 @@ execution and measures no timing or memory. Keep recordings, references and tran
 
 Stop at the first failing gate; fix the root cause with a regression test and start again on the new commit.
 
-Use `tools/release-readiness-dashboard.py --explain` with the candidate ledger to list the exact failed, blocked and unexecuted check IDs by gate. It separates missing scope or candidate, empty gates and missing, blocked or failing critical branch evidence without granting release credit.
+Use `tools/release-readiness-dashboard.py --explain` with the candidate ledger to list the exact failed, blocked and unexecuted check IDs by gate. It separates missing scope or candidate, empty gates and missing, blocked or failing critical branch evidence without granting release credit. The draft checklist names native BIC-16 cohort and loaded-identity validation explicitly. Its 85.89% Linux critical observation is historical, below threshold, and cannot satisfy an unfrozen Windows candidate.
 
 1. One clean commit on `main`, version consistent in `Directory.Build.props` and the Android Gradle file.
 2. Gates on that commit: full server xUnit + AppContainer smoke; full FlaUI suite on a fresh Debug app; critical branch
