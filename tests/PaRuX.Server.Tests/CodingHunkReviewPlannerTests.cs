@@ -51,6 +51,60 @@ public sealed class CodingHunkReviewPlannerTests
         "@@ -1,2 +1,2 @@\n one\n-old\n+new\n" +
         "@@ -5 +5 @@\n-before\n+after\n";
 
+    [Fact]
+    public void Reconsidered_blocks_require_a_new_exact_candidate_and_keep_the_original_hunk_identity()
+    {
+        const string original = "one\nold\nthree\nfour\nbefore\n";
+        var hunks = CodingHunkReviewPlanner.Parse(Diff);
+        // Retained decisions can be bound by hunk ID rather than list position.
+        CodingReviewChoice[] retained = hunks.Reverse()
+            .Select(h => new CodingReviewChoice(h.Id, CodingHunkDecision.Accept)).ToArray();
+        var retainedPlan = CodingHunkReviewPlanner.Plan(hunks, retained);
+        Assert.True(retainedPlan.Ready);
+        Assert.Equal(hunks, retainedPlan.Accepted);
+        var both = CodingSelectiveHunkPreview.Create("src/demo.cs", original, hunks, retained);
+
+        CodingReviewChoice[] changed =
+        [
+            new(hunks[0].Id, CodingHunkDecision.Reject),
+            new(hunks[1].Id, CodingHunkDecision.Accept)
+        ];
+        var preview = CodingSelectiveHunkPreview.Create("src/demo.cs", original, hunks, changed);
+        Assert.True(both.Ready, both.Explanation);
+        Assert.True(preview.Ready, preview.Explanation);
+        Assert.Equal("one\nold\nthree\nfour\nafter\n", preview.CandidateText);
+        Assert.Equal(both.PreimageSha256, preview.PreimageSha256);
+        Assert.NotEqual(both.CandidateSha256, preview.CandidateSha256);
+        Assert.False(CodingHunkReviewPlanner.Plan(hunks, [changed[0], new("stale", CodingHunkDecision.Accept)]).Ready);
+        Assert.False(CodingHunkReviewPlanner.Plan(hunks,
+            hunks.Select(h => new CodingReviewChoice(h.Id, CodingHunkDecision.Reject)).ToArray()).Ready);
+    }
+
+    [Fact]
+    public void Returning_to_block_selection_cannot_reuse_confirmation_or_dispatch_apply()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.SelectiveHunkReview.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, relative)))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, relative));
+        int loop = view.IndexOf("CodingReviewChoice[]? retainedDecisions", StringComparison.Ordinal);
+        int checkboxes = view.IndexOf("retainedIds.Contains(fetched.Hunks[index].Id)", loop, StringComparison.Ordinal);
+        int preview = view.IndexOf("CodingSelectiveHunkApplyService.PreparePreview", checkboxes, StringComparison.Ordinal);
+        int back = view.IndexOf("if (action == ContentDialogResult.Secondary)", preview, StringComparison.Ordinal);
+        int confirm = view.IndexOf("if (action != ContentDialogResult.Primary) return;", back, StringComparison.Ordinal);
+        int recheck = view.IndexOf("GetFreshCodingTaskApplyApprovalAsync(taskId)", confirm, StringComparison.Ordinal);
+        int apply = view.IndexOf("CodingSelectiveHunkApplyService.Apply(", recheck, StringComparison.Ordinal);
+        Assert.True(loop >= 0 && checkboxes > loop && preview > checkboxes && back > preview
+            && confirm > back && recheck > confirm && apply > recheck);
+        Assert.Contains("retainedDecisions = decisions;", view[back..confirm]);
+        Assert.Contains("continue;", view[back..confirm]);
+        Assert.DoesNotContain("GetFreshCodingTaskApplyApprovalAsync", view[back..confirm]);
+        Assert.Contains("if (!IsCurrent()) return;", view[preview..back]);
+        Assert.Contains("freshCandidate.CandidateSha256", view[recheck..apply]);
+    }
+
     [Theory]
     [InlineData(" context\n-old\\s\n+new\\t\n context", "-old\\s\n+new\\t")]
     [InlineData(" \n-before\n\\ No newline at end of file\n+after\n\\ No newline at end of file\n", "-before\n\\ No newline at end of file\n+after\n\\ No newline at end of file")]

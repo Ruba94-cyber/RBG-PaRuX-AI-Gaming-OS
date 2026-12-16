@@ -210,133 +210,160 @@ namespace PaRuX.Views
                     return;
                 }
 
-                var hunkBoxes = new List<CheckBox>();
-                var hunkStack = new StackPanel { Spacing = 14, MaxWidth = 740 };
-                hunkStack.Children.Add(new TextBlock
+                CodingReviewChoice[]? retainedDecisions = null;
+                CodingReviewChoice[] decisions;
+                CodingHunkPreviewResult candidate;
+                while (true)
                 {
-                    Text = GameUi.T(
-                        "Check each block you want to apply; none are selected by default. This is a partial result and must be tested separately after applying.",
-                        "Seleziona ogni blocco da applicare; inizialmente non ne è selezionato nessuno. Il risultato parziale deve essere testato separatamente."),
-                    TextWrapping = TextWrapping.Wrap
-                });
-                hunkStack.Children.Add(new TextBlock
-                {
-                    Text = GameUi.T(
-                        @"Tabs: \t. Trailing spaces: \s. Escaped Unicode characters: \uXXXX / \UXXXXXXXX. Literal backslashes: \\. This notation is for display only.",
-                        @"Tabulazioni: \t. Spazi a fine riga: \s. Caratteri Unicode con escape: \uXXXX / \UXXXXXXXX. Barre inverse letterali: \\. Questa notazione vale solo per la visualizzazione."),
-                    TextWrapping = TextWrapping.Wrap
-                });
-                for (int index = 0; index < fetched.Hunks.Count; index++)
-                {
-                    var hunk = pickerText[index];
-                    var checkbox = new CheckBox
+                    if (!IsCurrent()) return;
+                    var retainedIds = new HashSet<string>(StringComparer.Ordinal);
+                    if (retainedDecisions is not null)
                     {
-                        IsChecked = false,
-                        Content = GameUi.T("Apply block ", "Applica blocco ") + (index + 1)
-                            + " · " + hunk.Header
-                    };
-                    AutomationProperties.SetAutomationId(checkbox, "Chat_CodingTask_Hunk_" + index);
-                    hunkBoxes.Add(checkbox);
-                    hunkStack.Children.Add(checkbox);
-                    var body = new TextBlock
+                        CodingHunkApplyPlan retained = CodingHunkReviewPlanner.Plan(fetched.Hunks, retainedDecisions);
+                        if (!retained.Ready) return;
+                        retainedIds.UnionWith(retained.Accepted.Select(h => h.Id));
+                    }
+
+                    var hunkBoxes = new List<CheckBox>();
+                    var hunkStack = new StackPanel { Spacing = 14, MaxWidth = 740 };
+                    hunkStack.Children.Add(new TextBlock
                     {
-                        Text = hunk.Body,
-                        FontFamily = new FontFamily("Consolas"),
-                        FontSize = 11,
-                        IsTextSelectionEnabled = true,
-                        TextWrapping = TextWrapping.NoWrap
-                    };
-                    hunkStack.Children.Add(new ScrollViewer
-                    {
-                        Content = body, MaxHeight = 190,
-                        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                        VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                        Text = GameUi.T(
+                            "Check each block you want to apply. Returning from the preview keeps your choices. The partial result must be tested separately after applying.",
+                            "Seleziona ogni blocco da applicare. Tornando dall’anteprima ritrovi le tue scelte. Il risultato parziale va testato separatamente dopo l’applicazione."),
+                        TextWrapping = TextWrapping.Wrap
                     });
-                }
-                var reviewDialog = new ContentDialog
-                {
-                    XamlRoot = anchor,
-                    Title = GameUi.T("Choose exact code blocks", "Scegli i blocchi di codice"),
-                    Content = new ScrollViewer
+                    hunkStack.Children.Add(new TextBlock
                     {
-                        Content = hunkStack, MaxHeight = 460,
-                        VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-                    },
-                    PrimaryButtonText = GameUi.T("Preview selected result", "Anteprima risultato"),
-                    CloseButtonText = GameUi.T("Cancel", "Annulla"),
-                    DefaultButton = ContentDialogButton.Close
-                };
-                AutomationProperties.SetAutomationId(reviewDialog, "Chat_CodingTask_HunkReviewDialog");
-                if (await reviewDialog.ShowAsync() != ContentDialogResult.Primary || !IsCurrent()) return;
-
-                CodingReviewChoice[] decisions = fetched.Hunks.Select((h, i) =>
-                    new CodingReviewChoice(h.Id,
-                        hunkBoxes[i].IsChecked == true
-                            ? CodingHunkDecision.Accept : CodingHunkDecision.Reject)).ToArray();
-                if (decisions.All(c => c.Decision != CodingHunkDecision.Accept))
-                {
-                    ShowTransientStatus(GameUi.T("No code blocks were accepted.",
-                        "Nessun blocco di codice è stato accettato."));
-                    return;
-                }
-                string? selectedChanges = CodingHunkReviewPlanner.FormatAcceptedChanges(fetched.Hunks, decisions);
-                if (selectedChanges is null)
-                {
-                    ShowTransientStatus(GameUi.T(
-                        "The selected changes cannot be displayed in full. Try selecting fewer blocks. Nothing was applied.",
-                        "Non è possibile mostrare tutte le modifiche selezionate. Prova a selezionare meno blocchi. Nessuna modifica applicata."));
-                    return;
-                }
-                CodingHunkPreviewResult candidate = await Task.Run(() =>
-                    CodingSelectiveHunkApplyService.PreparePreview(
-                        targetRoot, relativePath, fetched.Diff, decisions));
-                if (!IsCurrent()) return;
-                if (!candidate.Ready || candidate.CandidateSha256 is null)
-                {
-                    ShowTransientStatus(GameUi.T("Selective preview was refused: ",
-                        "Anteprima selettiva rifiutata: ") + candidate.Explanation);
-                    return;
-                }
-
-                var confirmation = new ContentDialog
-                {
-                    XamlRoot = anchor,
-                    Title = GameUi.T("Apply only these approved blocks?",
-                        "Applicare solo i blocchi approvati?"),
-                    Content = new ScrollViewer
+                        Text = GameUi.T(
+                            @"Tabs: \t. Trailing spaces: \s. Escaped Unicode characters: \uXXXX / \UXXXXXXXX. Literal backslashes: \\. This notation is for display only.",
+                            @"Tabulazioni: \t. Spazi a fine riga: \s. Caratteri Unicode con escape: \uXXXX / \UXXXXXXXX. Barre inverse letterali: \\. Questa notazione vale solo per la visualizzazione."),
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                    for (int index = 0; index < fetched.Hunks.Count; index++)
                     {
-                        MaxHeight = 420,
-                        Content = new TextBlock
+                        var hunk = pickerText[index];
+                        var checkbox = new CheckBox
                         {
-                            TextWrapping = TextWrapping.Wrap,
+                            IsChecked = retainedIds.Contains(fetched.Hunks[index].Id),
+                            Content = GameUi.T("Apply block ", "Applica blocco ") + (index + 1)
+                                + " · " + hunk.Header
+                        };
+                        AutomationProperties.SetAutomationId(checkbox, "Chat_CodingTask_Hunk_" + index);
+                        hunkBoxes.Add(checkbox);
+                        hunkStack.Children.Add(checkbox);
+                        var body = new TextBlock
+                        {
+                            Text = hunk.Body,
                             FontFamily = new FontFamily("Consolas"),
+                            FontSize = 11,
                             IsTextSelectionEnabled = true,
-                            Text = GameUi.T(
-                                "One file: ", "Un solo file: ") + displayPath
-                                + "\n" + GameUi.T("Accepted blocks: ", "Blocchi accettati: ")
-                                + decisions.Count(c => c.Decision == CodingHunkDecision.Accept)
-                                + "/" + decisions.Length
-                                + "\nSHA-256 before: " + candidate.PreimageSha256
-                                + "\nSHA-256 after:  " + candidate.CandidateSha256
-                                + "\n\n" + GameUi.T("All selected added (+) and removed (-) lines (unchanged context not shown):",
-                                    "Tutte le righe aggiunte (+) e rimosse (-) nei blocchi selezionati (contesto invariato non mostrato):")
-                                + "\n" + GameUi.T("The + ranges show positions in the selected result, not the full task.",
-                                    "Gli intervalli con + indicano le posizioni nel risultato selezionato, non nel task completo.")
-                                + "\n" + GameUi.T(
-                                    @"Preview marks tabs as \t, trailing spaces as \s, escaped Unicode characters as \uXXXX / \UXXXXXXXX, and literal backslashes as \\. The file is not escaped.",
-                                    @"L'anteprima mostra le tabulazioni come \t, gli spazi a fine riga come \s, i caratteri Unicode resi visibili come \uXXXX / \UXXXXXXXX e le barre inverse letterali come \\. Il file non viene alterato da questa notazione.")
-                                + "\n" + selectedChanges
-                                + "\n\n" + GameUi.T(
-                                    "This subset is different from the fully tested task. PaRuX will apply it as uncommitted local changes using a recovery journal. Re-run your tests afterward. No commit or push will happen.",
-                                    "Questa selezione differisce dal task verificato nel suo insieme. PaRuX applicherà le modifiche locali senza commit, usando un journal di recupero. Riesegui i test dopo l'applicazione. Non verranno eseguiti commit o push.")
-                        }
-                    },
-                    PrimaryButtonText = GameUi.T("Approve and apply", "Approva e applica"),
-                    CloseButtonText = GameUi.T("Cancel", "Annulla"),
-                    DefaultButton = ContentDialogButton.Close
-                };
-                AutomationProperties.SetAutomationId(confirmation, "Chat_CodingTask_HunkConfirmDialog");
-                if (await confirmation.ShowAsync() != ContentDialogResult.Primary || !IsCurrent()) return;
+                            TextWrapping = TextWrapping.NoWrap
+                        };
+                        hunkStack.Children.Add(new ScrollViewer
+                        {
+                            Content = body, MaxHeight = 190,
+                            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                        });
+                    }
+                    var reviewDialog = new ContentDialog
+                    {
+                        XamlRoot = anchor,
+                        Title = GameUi.T("Choose exact code blocks", "Scegli i blocchi di codice"),
+                        Content = new ScrollViewer
+                        {
+                            Content = hunkStack, MaxHeight = 460,
+                            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                        },
+                        PrimaryButtonText = GameUi.T("Preview selected result", "Anteprima risultato"),
+                        CloseButtonText = GameUi.T("Cancel", "Annulla"),
+                        DefaultButton = ContentDialogButton.Close
+                    };
+                    AutomationProperties.SetAutomationId(reviewDialog, "Chat_CodingTask_HunkReviewDialog");
+                    if (await reviewDialog.ShowAsync() != ContentDialogResult.Primary || !IsCurrent()) return;
+
+                    decisions = fetched.Hunks.Select((h, i) =>
+                        new CodingReviewChoice(h.Id,
+                            hunkBoxes[i].IsChecked == true
+                                ? CodingHunkDecision.Accept : CodingHunkDecision.Reject)).ToArray();
+                    if (decisions.All(c => c.Decision != CodingHunkDecision.Accept))
+                    {
+                        ShowTransientStatus(GameUi.T("No code blocks were accepted.",
+                            "Nessun blocco di codice è stato accettato."));
+                        return;
+                    }
+                    string? selectedChanges = CodingHunkReviewPlanner.FormatAcceptedChanges(fetched.Hunks, decisions);
+                    if (selectedChanges is null)
+                    {
+                        ShowTransientStatus(GameUi.T(
+                            "The selected changes cannot be displayed in full. Try selecting fewer blocks. Nothing was applied.",
+                            "Non è possibile mostrare tutte le modifiche selezionate. Prova a selezionare meno blocchi. Nessuna modifica applicata."));
+                        return;
+                    }
+                    candidate = await Task.Run(() =>
+                        CodingSelectiveHunkApplyService.PreparePreview(
+                            targetRoot, relativePath, fetched.Diff, decisions));
+                    if (!IsCurrent()) return;
+                    if (!candidate.Ready || candidate.CandidateSha256 is null)
+                    {
+                        ShowTransientStatus(GameUi.T("Selective preview was refused: ",
+                            "Anteprima selettiva rifiutata: ") + candidate.Explanation);
+                        return;
+                    }
+
+                    var confirmation = new ContentDialog
+                    {
+                        XamlRoot = anchor,
+                        Title = GameUi.T("Apply only these approved blocks?",
+                            "Applicare solo i blocchi approvati?"),
+                        Content = new ScrollViewer
+                        {
+                            MaxHeight = 420,
+                            Content = new TextBlock
+                            {
+                                TextWrapping = TextWrapping.Wrap,
+                                FontFamily = new FontFamily("Consolas"),
+                                IsTextSelectionEnabled = true,
+                                Text = GameUi.T(
+                                    "One file: ", "Un solo file: ") + displayPath
+                                    + "\n" + GameUi.T("Accepted blocks: ", "Blocchi accettati: ")
+                                    + decisions.Count(c => c.Decision == CodingHunkDecision.Accept)
+                                    + "/" + decisions.Length
+                                    + "\nSHA-256 before: " + candidate.PreimageSha256
+                                    + "\nSHA-256 after:  " + candidate.CandidateSha256
+                                    + "\n\n" + GameUi.T("All selected added (+) and removed (-) lines (unchanged context not shown):",
+                                        "Tutte le righe aggiunte (+) e rimosse (-) nei blocchi selezionati (contesto invariato non mostrato):")
+                                    + "\n" + GameUi.T("The + ranges show positions in the selected result, not the full task.",
+                                        "Gli intervalli con + indicano le posizioni nel risultato selezionato, non nel task completo.")
+                                    + "\n" + GameUi.T(
+                                        @"Preview marks tabs as \t, trailing spaces as \s, escaped Unicode characters as \uXXXX / \UXXXXXXXX, and literal backslashes as \\. The file is not escaped.",
+                                        @"L'anteprima mostra le tabulazioni come \t, gli spazi a fine riga come \s, i caratteri Unicode resi visibili come \uXXXX / \UXXXXXXXX e le barre inverse letterali come \\. Il file non viene alterato da questa notazione.")
+                                    + "\n" + selectedChanges
+                                    + "\n\n" + GameUi.T(
+                                        "This subset is different from the fully tested task. PaRuX will apply it as uncommitted local changes using a recovery journal. Re-run your tests afterward. No commit or push will happen.",
+                                        "Questa selezione differisce dal task verificato nel suo insieme. PaRuX applicherà le modifiche locali senza commit, usando un journal di recupero. Riesegui i test dopo l'applicazione. Non verranno eseguiti commit o push.")
+                            }
+                        },
+                        PrimaryButtonText = GameUi.T("Approve and apply", "Approva e applica"),
+                        SecondaryButtonText = GameUi.T("Change selected blocks", "Modifica la selezione"),
+                        CloseButtonText = GameUi.T("Cancel", "Annulla"),
+                        DefaultButton = ContentDialogButton.Close
+                    };
+                    AutomationProperties.SetAutomationId(confirmation, "Chat_CodingTask_HunkConfirmDialog");
+                    ContentDialogResult action = await confirmation.ShowAsync();
+                    if (!IsCurrent()) return;
+                    if (action == ContentDialogResult.Secondary)
+                    {
+                        // Preserve only check states bound to this fetched diff. The next
+                        // iteration always creates a new candidate and confirmation.
+                        retainedDecisions = decisions;
+                        await Task.Yield(); // Let the previous WinUI dialog finish closing.
+                        continue;
+                    }
+                    if (action != ContentDialogResult.Primary) return;
+                    break;
+                }
 
                 // No GUI-stored receipt or stale card may authorize a write.
                 (bool nowApproved, string? nowVerified) =
