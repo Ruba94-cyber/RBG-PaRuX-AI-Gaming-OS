@@ -128,6 +128,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private val historyPersistence = ChatHistoryPersistence()
     // A client can be rebuilt for the same paired device during a route change.
     private var conversationDeviceToken = container.client.value?.deviceToken
+    private val privatePairedVisit = ChatPrivatePairedVisit(container.client.value)
 
     private var streamClient: ChatStreamClient? = null
     private var voiceSpeechStreamClient: SpeechStreamClient? = null
@@ -159,8 +160,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     _state.value = _state.value.copy(mediaHistoryRetry = null, mediaHistoryRetryPending = false)
                 }
                 val token = client?.deviceToken
-                if (token != null && conversationDeviceToken != token) {
-                    conversationDeviceToken = token
+                val retiredPrivateVisit = privatePairedVisit.observe(client) && _state.value.incognito
+                if (retiredPrivateVisit || token != null && conversationDeviceToken != token) {
+                    if (token != null) conversationDeviceToken = token
                     historyOpenJob?.cancel()
                     stopGeneration()
                     _state.value = _state.value.copy(current = UiConversation(), attachmentComposerVisit = Any(), isStreaming = false,
@@ -752,7 +754,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
         val client = container.client.value
         if (regeneration != null && regeneration.currentPrompt(admitted, currentPairedRoutingClient()) == null) return false
-        if (client == null || client.deviceToken != conversationDeviceToken) {
+        if (client == null || client.deviceToken != conversationDeviceToken
+            || admitted.incognito && (!privatePairedVisit.admits(client) || currentPairedRoutingClient() !== client)) {
             _state.value = _state.value.copy(errorMessage = container.appContext.getString(R.string.chatvm_not_connected))
             return false
         }
@@ -945,7 +948,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val previous = if (regeneration == null) before.current
             else before.current.copy(messages = before.current.messages.dropLast(2))
         val incognito = before.incognito
-        if (incognito && image != null) return null
+        if (incognito && (image != null || !privatePairedVisit.admits(client) || currentPairedRoutingClient() !== client))
+            return null
         val userMessage = UiMessage(role = "user", content = text, route = RouterService.label(route), imageAttachment = image)
         val assistantMessage = UiMessage(role = "assistant", content = "", isStreaming = true)
         val conversation = previous.copy(messages = previous.messages + userMessage + assistantMessage, updatedUtc = Instant.now().toString())
@@ -972,8 +976,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         var settled = false
         var confirmedAnswer: String? = null
 
-        // A disconnected or same-owner route may retain a local draft. A replacement owner may not.
-        fun stillOwnsVisibleTurn(): Boolean = conversationDeviceToken == client.deviceToken &&
+        // The ordinary transcript keeps its existing token-based recovery. Private
+        // text has no retention across a forgotten or replaced paired client.
+        fun stillOwnsVisibleTurn(): Boolean = if (incognito)
+            privatePairedVisit.admits(client) && container.client.value === client
+        else conversationDeviceToken == client.deviceToken &&
             (container.client.value?.deviceToken?.let { it == client.deviceToken } ?: true)
 
         fun keepUnconfirmedTurn(notice: String, showError: Boolean = true) {
@@ -1055,7 +1062,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         val canEnqueue = if (regeneration != null) canEnqueueRegeneration()
                             else _state.value.hasExactPendingTextTurn(conversation.id, incognito,
                                 userMessage.id, assistantMessage.id)
-                        if (!canEnqueue || !voiceIsCurrent()) false
+                        if (!canEnqueue || !voiceIsCurrent() || incognito && !privatePairedVisit.admits(client)) false
                         else {
                             turnContext.ensureActive()
                             // From the enqueue handoff onward a failure is not proof of no send.
