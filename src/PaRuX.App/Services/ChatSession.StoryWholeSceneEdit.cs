@@ -220,7 +220,8 @@ public sealed partial class ChatSession
         bool error = true;
         bool namedStillEdit = command.Operation == NamedSceneStillEdit;
         bool namedTitleEdit = command.Operation == NamedSceneTitleEdit;
-        bool namedEdit = command.Operation == NamedSceneEdit || namedStillEdit || namedTitleEdit;
+        bool namedMotionEdit = command.Operation == NamedSceneMotionEdit;
+        bool namedEdit = command.Operation == NamedSceneEdit || namedStillEdit || namedTitleEdit || namedMotionEdit;
         bool titleOnly = command.Operation == "rename-scene" || namedTitleEdit, notifySharedSave = false;
         string? ownerId = null;
         lock (_persistGate)
@@ -249,6 +250,14 @@ public sealed partial class ChatSession
                     else
                         text = T("The exact scene still prompt could not be changed. Nothing was changed.",
                             "Impossibile modificare la descrizione dell’immagine di quella scena. Nessuna modifica effettuata.");
+                }
+                else if (namedMotionEdit)
+                {
+                    if (BindNamedStoryboardMotionEdit(board, command, matches[0]) is { } bound)
+                        command = bound;
+                    else
+                        text = T("The exact scene motion prompt could not be changed. Nothing was changed.",
+                            "Impossibile modificare la descrizione del movimento di quella scena. Nessuna modifica effettuata.");
                 }
                 else if (namedTitleEdit)
                 {
@@ -314,6 +323,9 @@ public sealed partial class ChatSession
                         string success = namedStillEdit
                             ? T("Image description updated. The title and movement were kept. The new revision needs its own media; none was generated.",
                                 "Descrizione dell’immagine aggiornata. Titolo e movimento invariati. La nuova revisione richiede propri media: non è stato generato nulla.")
+                            : namedMotionEdit
+                            ? T("Movement description updated. The title and image description were kept. The new revision needs its own media; none was generated.",
+                                "Descrizione del movimento aggiornata. Titolo e descrizione dell’immagine invariati. La nuova revisione richiede propri media: non è stato generato nulla.")
                             : promptsChanged
                             ? T("Scene updated. The new revision needs its own media. Nothing was generated.",
                                 "Scena aggiornata. La nuova revisione richiede propri media. Non è stato generato nulla.")

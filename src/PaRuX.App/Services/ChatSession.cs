@@ -1034,7 +1034,7 @@ namespace PaRuX.Services
             }
 
             if (command.Operation is ChatCharacterReferencePolicy.NamedSceneEdit or ChatCharacterReferencePolicy.NamedSceneStillEdit
-                or ChatCharacterReferencePolicy.NamedSceneTitleEdit)
+                or ChatCharacterReferencePolicy.NamedSceneTitleEdit or ChatCharacterReferencePolicy.NamedSceneMotionEdit)
             {
                 if (board is null)
                     RecordStoryNotice(T("Open the saved storyboard with the named scene first. Nothing was changed.",

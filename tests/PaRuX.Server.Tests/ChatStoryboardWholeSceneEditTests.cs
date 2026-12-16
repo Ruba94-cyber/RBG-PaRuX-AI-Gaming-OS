@@ -117,6 +117,86 @@ public sealed class ChatStoryboardWholeSceneEditTests
         Assert.Equal("invalid", ParseStoryCommand(local).Operation);
     }
 
+    [Theory]
+    [InlineData("Change the motion prompt for storyboard scene named \"Porch: dusk\": Push in slowly", "Porch: dusk")]
+    [InlineData("Cambia la descrizione del movimento della scena dello storyboard intitolata «L’alba 🌅»: Push in slowly", "L’alba 🌅")]
+    [InlineData("/character story edit-named-motion “Porch”: Push in slowly", "Porch")]
+    public void Named_motion_edit_routes_locally_and_carries_only_the_literal_prompt(string input, string target)
+    {
+        foreach (bool hasPin in new[] { false, true })
+        {
+            var (action, local) = Parse(input, RouteKind.Video, hasPin);
+            Assert.Equal(Story, action);
+            Assert.True(IsNamedStoryboardSceneEditCommand(local));
+            Assert.Equal(new StoryCommand(NamedSceneMotionEdit, "Push in slowly", TargetTitle: target),
+                ParseStoryCommand(local));
+        }
+    }
+
+    [Theory]
+    [InlineData("Change the motion prompt for storyboard scene named \"Porch: Push in slowly")]
+    [InlineData("Change the motion prompt for storyboard scene named \"Porch\" and \"Roof\": Push in slowly")]
+    [InlineData("Change the motion prompt for storyboard scene named \"Porch\": Other title | Morning | Pan")]
+    [InlineData("/character story edit-named-motion \"Porch\": Pan\nthrough the window")]
+    public void Malformed_named_motion_edit_never_falls_through_to_media_dispatch(string input)
+    {
+        var (action, local) = Parse(input, RouteKind.Video, false);
+        Assert.Equal(Story, action);
+        Assert.True(IsNamedStoryboardSceneEditCommand(local));
+        Assert.Equal("invalid", ParseStoryCommand(local).Operation);
+    }
+
+    [Fact]
+    public void Named_motion_edit_preserves_the_title_still_prompt_and_unaffected_scene()
+    {
+        var chat = Fixture();
+        chat.Messages[2].Content = "Caffè | Dawn | Pan";
+        var board = ReadStoryboard(chat)!;
+        var (pin, digest) = ChooseEditSource(chat, null, 1024);
+        var edit = new StoryCommand(NamedSceneMotionEdit, "Push in slowly", TargetTitle: "CAFFE\u0300");
+        var duplicate = board with { Scenes = [board.Scenes[0], board.Scenes[1] with { Title = "CAFFE\u0300" }] };
+        Assert.Null(BindNamedStoryboardMotionEdit(duplicate, edit, 1));
+        Assert.Null(BindNamedStoryboardMotionEdit(board, edit, 2));
+        Assert.Null(BindNamedStoryboardMotionEdit(board, edit with { TargetTitle = "Caffe" }, 1));
+        var numbered = Assert.IsType<StoryCommand>(BindNamedStoryboardMotionEdit(board, edit, 1));
+        Assert.Equal("Caffè|Dawn|Push in slowly", numbered.Text);
+        var (admission, proposal) = PrepareWholeSceneEdit(chat, board, numbered, pin, digest, null);
+        Assert.Equal(SceneDuplicateAdmission.Allowed, admission);
+        Assert.Equal(("Caffè", "Dawn", "Push in slowly"), (proposal!.Title, proposal.Still, proposal.Motion));
+        var marker = Add(chat, StoryEdit, numbered.Text, board.ScopeId);
+        marker.CharacterStorySceneId = board.Scenes[0].Id;
+        var updated = ReadStoryboard(chat)!;
+        Assert.Equal(board.Scenes[0].Id, updated.Scenes[0].Id);
+        Assert.NotEqual(board.Scenes[0].RevisionId, updated.Scenes[0].RevisionId);
+        Assert.Equal(board.Scenes[1], updated.Scenes[1]);
+        var comparison = CompareCurrentStoryPromptEdit(chat, updated);
+        Assert.NotNull(comparison);
+        Assert.Equal(new StoryPromptDifference(StoryPromptField.Motion, "Pan", "Push in slowly"), Assert.Single(comparison.Changes));
+        Assert.Equal("Caffè | Dawn | Pan", chat.Messages[2].Content);
+    }
+
+    [Fact]
+    public void Named_motion_uses_the_same_checkpoint_and_publishes_only_after_save()
+    {
+        const string relative = "src/PaRuX.App/Services/ChatSession.StoryWholeSceneEdit.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int commit = source.IndexOf("private void CommitWholeStoryboardSceneEdit", StringComparison.Ordinal);
+        int bind = source.IndexOf("BindNamedStoryboardMotionEdit(board, command, matches[0])", commit, StringComparison.Ordinal);
+        int save = source.IndexOf("HistoryStore.SaveNamedStoryboardSceneEdit(owner, board, checkpoint!)", bind, StringComparison.Ordinal);
+        int undo = source.IndexOf("owner.Messages.Remove(edit)", save, StringComparison.Ordinal);
+        int publish = source.IndexOf("PublishWholeSceneEditRow(new(owner", undo, StringComparison.Ordinal);
+        Assert.True(commit >= 0 && bind > commit && save > bind && undo > save && publish > undo);
+        Assert.Contains("MatchesNamedStoryboardEditableHistory(owner, checkpoint)", source[commit..bind]);
+        Assert.DoesNotContain("StoryMediaClient", source[commit..]);
+        Assert.DoesNotContain("RunTurnAsync", source[commit..]);
+        string session = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.cs"));
+        Assert.Contains("IsNamedStoryboardSceneEditCommand(character.Prompt)", session);
+        Assert.Contains("or ChatCharacterReferencePolicy.NamedSceneMotionEdit", session);
+    }
+
     [Fact]
     public void Named_still_edit_replaces_one_prompt_preserving_the_prior_revision_and_other_scenes()
     {
@@ -259,7 +339,7 @@ public sealed class ChatStoryboardWholeSceneEditTests
         Assert.NotNull(root);
         string source = File.ReadAllText(Path.Combine(root.FullName, relative));
         int commit = source.IndexOf("private void CommitWholeStoryboardSceneEdit", StringComparison.Ordinal);
-        int named = source.IndexOf("bool namedEdit = command.Operation == NamedSceneEdit || namedStillEdit || namedTitleEdit;", commit, StringComparison.Ordinal);
+        int named = source.IndexOf("bool namedEdit = command.Operation == NamedSceneEdit || namedStillEdit || namedTitleEdit || namedMotionEdit;", commit, StringComparison.Ordinal);
         int bind = source.IndexOf("BindNamedStoryboardTitleEdit(board, command, matches[0])", named, StringComparison.Ordinal);
         int save = source.IndexOf("HistoryStore.SaveNamedStoryboardSceneEdit(owner, board, checkpoint!)", bind, StringComparison.Ordinal);
         Assert.True(commit >= 0 && named > commit && bind > named && save > bind);
