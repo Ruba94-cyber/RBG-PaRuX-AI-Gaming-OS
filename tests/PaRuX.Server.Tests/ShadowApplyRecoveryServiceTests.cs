@@ -382,76 +382,39 @@ public sealed class ShadowApplyRecoveryServiceTests : IDisposable
         Assert.True(Directory.Exists(journal));
     }
 
-    [Fact]
-    public void Restore_removes_the_staging_leftovers_of_a_crashed_apply_and_keeps_look_alike_user_files()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Recovery_preserves_unbound_siblings_even_when_their_names_match_staging(bool apply)
     {
-        File.WriteAllText(Path.Combine(Target, "a.txt"), "original");
-        File.WriteAllText(Path.Combine(Source, "a.txt"), "approved");
-        string journal = InterruptedApply(int.MaxValue, new ShadowApplyTransaction.Mutation("Modified", "a.txt"));
-        string[] leftovers = PlantStagingLeftovers();
-        string[] lookAlikes = PlantLookAlikeUserFiles();
-
-        ShadowApplyRecoveryService.RestoreOutcome outcome = ShadowApplyRecoveryService.Restore(journal, Target);
-
-        Assert.True(outcome.Success, outcome.Message);
-        Assert.Equal(ShadowApplyRecoveryInspector.RecoveryStatus.PaRuXVersionPresent, outcome.Status);
-        Assert.Equal("original", File.ReadAllText(Path.Combine(Target, "a.txt")));
-        AssertLeftoversGoneAndLookAlikesKept(leftovers, lookAlikes);
-        Assert.False(Directory.Exists(journal));
-    }
-
-    [Fact]
-    public void Discarding_an_intact_original_removes_the_staging_leftovers_and_keeps_look_alike_user_files()
-    {
-        File.WriteAllText(Path.Combine(Target, "a.txt"), "original");
-        File.WriteAllText(Path.Combine(Source, "a.txt"), "approved");
-        string journal = CaptureJournal(new ShadowApplyTransaction.Mutation("Modified", "a.txt"));
-        string[] leftovers = PlantStagingLeftovers();
-        string[] lookAlikes = PlantLookAlikeUserFiles();
-
-        ShadowApplyRecoveryService.RestoreOutcome outcome = ShadowApplyRecoveryService.Restore(journal, Target);
-
-        Assert.True(outcome.Success, outcome.Message);
-        Assert.Equal(ShadowApplyRecoveryInspector.RecoveryStatus.OriginalIntact, outcome.Status);
-        Assert.Equal("original", File.ReadAllText(Path.Combine(Target, "a.txt")));
-        AssertLeftoversGoneAndLookAlikesKept(leftovers, lookAlikes);
-        Assert.False(Directory.Exists(journal));
-    }
-
-    /// <summary>
-    /// The three temporary names PaRuX generates, planted beside a.txt as a crashed apply or restore leaves them: a staged
-    /// write, a restore copy and a rollback copy.
-    /// </summary>
-    private string[] PlantStagingLeftovers()
-    {
-        string[] leftovers =
+        ShadowApplyScenario.Seed(Target, Source);
+        var mutations = ShadowApplyScenario.Mutations();
+        string journal = apply ? InterruptedApply(int.MaxValue, mutations) : CaptureJournal(mutations);
+        string[] siblings =
         {
             Path.Combine(Target, ".parux-" + Guid.NewGuid().ToString("N") + ".tmp"),
             Path.Combine(Target, ".parux-restore-" + Guid.NewGuid().ToString("N") + ".tmp"),
-            Path.Combine(Target, "a.txt.parux-restore-" + Guid.NewGuid().ToString("N"))
-        };
-        foreach (string leftover in leftovers) File.WriteAllText(leftover, "partial copy");
-        return leftovers;
-    }
-
-    /// <summary>User files whose names resemble PaRuX's generated names without matching them, so they must survive.</summary>
-    private string[] PlantLookAlikeUserFiles()
-    {
-        string[] lookAlikes =
-        {
+            Path.Combine(Target, "a.txt.parux-restore-" + Guid.NewGuid().ToString("N")),
             Path.Combine(Target, ".parux-keep-me.tmp"),
             Path.Combine(Target, "a.txt.parux-restore-keep-me")
         };
-        foreach (string lookAlike in lookAlikes) File.WriteAllText(lookAlike, "user bytes");
-        return lookAlikes;
-    }
+        // These files are unrelated to the transaction. A matching name is not
+        // recorded ownership, regardless of the bytes or the current verdict.
+        for (int i = 0; i < siblings.Length; i++)
+            File.WriteAllText(siblings[i], "unrelated bytes " + i);
+        Assert.Equal(apply, Directory.Exists(Path.Combine(Target, "sub")));
 
-    private static void AssertLeftoversGoneAndLookAlikesKept(string[] leftovers, string[] lookAlikes)
-    {
-        foreach (string leftover in leftovers)
-            Assert.False(File.Exists(leftover), "A PaRuX staging leftover was kept: " + leftover);
-        foreach (string lookAlike in lookAlikes)
-            Assert.Equal("user bytes", File.ReadAllText(lookAlike));
+        ShadowApplyRecoveryService.RestoreOutcome outcome = ShadowApplyRecoveryService.Restore(journal, Target);
+
+        Assert.True(outcome.Success, outcome.Message);
+        Assert.Equal(apply ? ShadowApplyRecoveryInspector.RecoveryStatus.PaRuXVersionPresent
+            : ShadowApplyRecoveryInspector.RecoveryStatus.OriginalIntact, outcome.Status);
+        Assert.Equal(ShadowApplyScenario.BeforeA, File.ReadAllText(Path.Combine(Target, "a.txt")));
+        Assert.Equal(ShadowApplyScenario.BeforeB, File.ReadAllText(Path.Combine(Target, "b.txt")));
+        Assert.False(Directory.Exists(Path.Combine(Target, "sub")));
+        for (int i = 0; i < siblings.Length; i++)
+            Assert.Equal("unrelated bytes " + i, File.ReadAllText(siblings[i]));
+        Assert.False(Directory.Exists(journal));
     }
 
     /// <summary>

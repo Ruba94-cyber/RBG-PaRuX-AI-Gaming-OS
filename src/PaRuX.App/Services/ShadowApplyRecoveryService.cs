@@ -197,7 +197,7 @@ namespace PaRuX.Services
         {
             try
             {
-                RemoveLeftovers(root, assessment);
+                RemoveCreatedEmptyDirectories(root, assessment);
                 Directory.Delete(journalDirectory, recursive: true);
                 return new RestoreOutcome(true,
                     "The original contents are already in place. The recovery journal was discarded; the project was not written.",
@@ -236,7 +236,7 @@ namespace PaRuX.Services
             if (assessment.Files.Any(file => !MatchesOriginal(root, file)))
                 return StoppedRestore(restored, pending, "Some files do not match their originals after restore. ");
 
-            RemoveLeftovers(root, assessment);
+            RemoveCreatedEmptyDirectories(root, assessment);
             try
             {
                 Directory.Delete(journalDirectory, recursive: true);
@@ -295,40 +295,12 @@ namespace PaRuX.Services
             return MatchesOriginal(root, file);
         }
 
-        // The exact temporary names PaRuX generates: ".parux-<guid>.tmp" for a staged write, ".parux-restore-<guid>.tmp"
-        // for a restore copy, and "<name>.parux-restore-<guid>" for a rollback copy that a crash left behind.
-        private static readonly System.Text.RegularExpressions.Regex StagingLeftover = new(
-            @"^(\.parux-(restore-)?[0-9a-f]{32}\.tmp|.+\.parux-restore-[0-9a-f]{32})$",
-            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-
-        /// <summary>
-        /// Removes what a crashed apply left in the project folder: the folders it created, while they are still empty,
-        /// and PaRuX's own staging copies, matched by their exact generated names. Nothing else is touched.
-        /// </summary>
-        private static void RemoveLeftovers(string root, ShadowApplyRecoveryInspector.RecoveryAssessment assessment)
-        {
-            var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (ShadowApplyRecoveryInspector.FileAssessment file in assessment.Files)
-            {
-                string? folder = Path.GetDirectoryName(Path.Combine(root, file.RelativePath));
-                if (folder != null) folders.Add(folder);
-            }
-            foreach (string folder in folders)
-            {
-                try
-                {
-                    if (!Directory.Exists(folder)) continue;
-                    foreach (string path in Directory.EnumerateFiles(folder))
-                    {
-                        if (!StagingLeftover.IsMatch(Path.GetFileName(path))) continue;
-                        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
-                        File.Delete(path);
-                    }
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            }
+        // A crash journal does not name sibling staging files. A temporary-looking
+        // filename cannot prove that PaRuX owns it. Leave those files for explicit
+        // owner review, and only prune empty directories recorded by this journal.
+        private static void RemoveCreatedEmptyDirectories(string root,
+            ShadowApplyRecoveryInspector.RecoveryAssessment assessment) =>
             ShadowApplyTransaction.RemoveEmptyDirectories(root, assessment.CreatedDirectories ?? Array.Empty<string>());
-        }
 
         private static bool MatchesOriginal(string root, ShadowApplyRecoveryInspector.FileAssessment file)
         {
