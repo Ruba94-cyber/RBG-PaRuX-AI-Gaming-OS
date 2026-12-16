@@ -10,11 +10,11 @@ public readonly record struct PrintableReferenceRequest(PrintableReferenceKind K
 
 public static partial class PrintableReferencePhrasing
 {
-    [GeneratedRegex(@"^(?:create a cable clip for a (?<diameter>[0-9]{1,2}(?:[.,][0-9])?) mm cable|(?<it>crea una clip per un cavo da) (?<diameter>[0-9]{1,2}(?:[.,][0-9])?) mm)$",
+    [GeneratedRegex(@"^(?:create (?:an STL for a|a) cable clip for a (?<diameter>[0-9]{1,2}(?:[.,][0-9])?) mm cable|(?<it>crea (?:un file STL per una|una) clip per un cavo da) (?<diameter>[0-9]{1,2}(?:[.,][0-9])?) mm)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ClipInstruction();
 
-    [GeneratedRegex(@"^(?:create a tilted phone stand for a phone (?<width>[0-9]{1,3}(?:[.,][0-9])?) mm wide and (?<thickness>[0-9]{1,2}(?:[.,][0-9])?) mm thick|(?<it>crea un supporto inclinato per un telefono largo) (?<width>[0-9]{1,3}(?:[.,][0-9])?) mm e spesso (?<thickness>[0-9]{1,2}(?:[.,][0-9])?) mm)$",
+    [GeneratedRegex(@"^(?:create (?:an STL for a|a) tilted phone stand for a phone (?<width>[0-9]{1,3}(?:[.,][0-9])?) mm wide and (?<thickness>[0-9]{1,2}(?:[.,][0-9])?) mm thick|(?<it>crea (?:un file STL per un|un) supporto inclinato per un telefono largo) (?<width>[0-9]{1,3}(?:[.,][0-9])?) mm e spesso (?<thickness>[0-9]{1,2}(?:[.,][0-9])?) mm)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StandInstruction();
 

@@ -15,6 +15,8 @@ public sealed class PrintableChatRoutingTests
     [InlineData("Make me an STL of a wall hook")]
     [InlineData("Crea una clip per un cavo da 5 mm")]
     [InlineData("Create a tilted phone stand for a phone 72 mm wide and 8 mm thick")]
+    [InlineData("Create an STL for a cable clip for a 5 mm cable")]
+    [InlineData("Crea un file STL per un supporto inclinato per un telefono largo 72,5 mm e spesso 8,5 mm")]
     public void A_request_for_a_printable_object_goes_to_the_3d_route(string text) =>
         Assert.Equal(RouteKind.PrintableModel, RouterService.Classify(text));
 
