@@ -164,13 +164,25 @@ internal static class StoryNarrationWav
     internal static async Task<Audio> ReadVerifiedCopyAsync(string managedRoot, Conversation owner,
         ChatCharacterReferencePolicy.NarrationCopy selection, CancellationToken ct)
     {
+        return Parse(await ReadCopySourceAsync(managedRoot, owner, selection, ct).ConfigureAwait(false));
+    }
+
+    internal static async Task VerifyCopySourceAsync(string managedRoot, Conversation owner,
+        ChatCharacterReferencePolicy.NarrationCopy selection, CancellationToken ct)
+    {
+        _ = await ReadCopySourceAsync(managedRoot, owner, selection, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<byte[]> ReadCopySourceAsync(string managedRoot, Conversation owner,
+        ChatCharacterReferencePolicy.NarrationCopy selection, CancellationToken ct)
+    {
         ct.ThrowIfCancellationRequested();
         if (!ChatCharacterReferencePolicy.MatchesNarrationCopy(owner, selection)) throw Invalid();
         string source = ScopedDirectory(managedRoot, selection.Source);
         byte[] bytes = await ReadVerifiedAsync(source, selection.Receipt, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (!ChatCharacterReferencePolicy.MatchesNarrationCopy(owner, selection)) throw Invalid();
-        return Parse(bytes);
+        return bytes;
     }
 
     internal static async Task<Audio> ReadVerifiedTrimAsync(string managedRoot, Conversation owner,

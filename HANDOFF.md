@@ -1,3 +1,5 @@
+- **Windows BIC-13 / narration copy:** An existing verified source is rechecked before linking a staged copy, and a retired chat visit or Gaming Mode cancels that admission. The 105 linked offline checks and three source parses passed. Native Chat, WAV copy and narrated export were NOT RUN.
+
 - **Windows BIC-13 / Chat image editing:** Undo and Redo restore exact pending adjustments, including after Reset, without changing the original. The existing separate copy review and save approval still apply. Sixty-eight focused linked checks passed; native WinUI, WIC and actual save were NOT RUN.
 
 - **Windows PRX-AUTO / scheduled draft review:** Each saved proposal now has its own numbered card with exact text, uncertainty, route evidence and citations. Saved-at-opening and checked-run cards stay separate and read-only. The 118 linked checks and seven inert rendering scenarios passed. Native WinUI and live schedules were NOT RUN.

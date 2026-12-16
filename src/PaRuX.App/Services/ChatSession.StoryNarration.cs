@@ -167,10 +167,10 @@ public sealed partial class ChatSession
         Conversation owner = Conversation;
         if (IsBusy || _characterIntake) return;
         var copy = ChatCharacterReferencePolicy.CaptureNarrationCopy(owner, from, to);
-        if (copy is null)
+        if (copy is null || GamingManager.Current.IsActive)
         {
-            RecordStoryNotice(T("Choose a scene with verified narration and a different scene without narration in this saved storyboard.",
-                "Scegli una scena con narrazione verificata e un’altra senza narrazione nello storyboard salvato."), error: true);
+            RecordStoryNotice(T("Choose a scene with verified narration and a different scene without narration in this saved storyboard, outside Gaming Mode.",
+                "Scegli una scena con narrazione verificata e un’altra senza narrazione nello storyboard salvato, fuori dalla modalità Gaming."), error: true);
             return;
         }
         await SaveStoryNarrationAsync(owner, copy.Destination, generated: false, token =>
@@ -220,10 +220,16 @@ public sealed partial class ChatSession
         if (rangeEdit && replacement is null) return;
         bool editExistingPcm = rangeEdit || gain is not null;
         bool fenceReplacement = generated || editExistingPcm;
+        bool watchGaming = fenceReplacement || copy is not null;
+        bool watchConversation = editExistingPcm || copy is not null;
+        long visit = ConversationRevision;
         bool StillOwnsIntake() => ownsIntake is null || (!pickerToken.IsCancellationRequested && ownsIntake());
+        bool CanReport() => ReferenceEquals(owner, Conversation) && StillOwnsIntake()
+            && (copy is null || visit == ConversationRevision);
         bool StillOwnsScene() => ReferenceEquals(owner, Conversation) && StillOwnsIntake()
             && ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)
-            && (copy is null || (copy.Destination == target && ChatCharacterReferencePolicy.MatchesNarrationCopy(owner, copy)))
+            && (copy is null || (copy.Destination == target && visit == ConversationRevision && !gaming.IsActive
+                && ChatCharacterReferencePolicy.MatchesNarrationCopy(owner, copy)))
             && (gain is null || (gain.Target == target && ChatCharacterReferencePolicy.MatchesNarrationGain(owner, gain, gaming.IsActive)))
             && (!fenceReplacement || ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, gaming.IsActive, replacement));
         if (IsBusy || _characterIntake || !StillOwnsScene()) return;
@@ -243,8 +249,8 @@ public sealed partial class ChatSession
             catch (ObjectDisposedException) { }
             catch (AggregateException) { } // A retired owner must not block other chat-change handlers.
         }
-        if (fenceReplacement) gaming.StateChanged += StopForGaming;
-        if (editExistingPcm) ConversationChanged += StopForRetiredEdit;
+        if (watchGaming) gaming.StateChanged += StopForGaming;
+        if (watchConversation) ConversationChanged += StopForRetiredEdit;
         try
         {
             RaiseState();
@@ -263,7 +269,12 @@ public sealed partial class ChatSession
             pendingPath = saved.FullPath;
             if (replacement is not null || copy is not null)
                 await StoryNarrationWav.ReadVerifiedAsync(directory, saved.Receipt, cts.Token);
-            if (gain is not null)
+            if (copy is not null)
+            {
+                if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
+                await StoryNarrationWav.VerifyCopySourceAsync(StoryNarrationRoot, owner, copy, cts.Token);
+            }
+            else if (gain is not null)
             {
                 if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
                 await StoryNarrationWav.VerifyGainSourceAsync(StoryNarrationRoot, owner, gain, cts.Token);
@@ -297,9 +308,9 @@ public sealed partial class ChatSession
                 : T($"Local narration attached ({duration} s). Play it here or use /character story assemble-narrated to include it in the export.",
                     $"Narrazione locale associata ({duration} s). Puoi ascoltarla qui o includerla nel filmato con /character story assemble-narrated.");
             if (voice != null) notice += T($" Voice preset: {voice}.", $" Preset voce: {voice}.");
-            if (!PersistStoryNarrationMarker(owner, target, saved.Receipt, notice, fenceReplacement, replacement, cts, copy, gain: gain, ownsIntake: ownsIntake is null ? null : StillOwnsIntake))
+            if (!PersistStoryNarrationMarker(owner, target, saved.Receipt, notice, fenceReplacement, replacement, cts, copy, gain: gain, ownsIntake: copy is not null ? StillOwnsScene : ownsIntake is null ? null : StillOwnsIntake))
             {
-                if (StillOwnsIntake())
+                if (CanReport())
                     RecordStoryNotice(T("The narration could not be linked to this scene. The new copy was not kept.",
                         "Non è stato possibile associare la narrazione a questa scena. La nuova copia non è stata conservata."), error: true);
                 return;
@@ -308,8 +319,9 @@ public sealed partial class ChatSession
         }
         catch (OperationCanceledException)
         {
-            if (ReferenceEquals(owner, Conversation) && StillOwnsIntake())
-                RecordStoryNotice(gain is not null ? T("Narration volume change stopped.", "Modifica del volume della narrazione interrotta.")
+            if (CanReport())
+                RecordStoryNotice(copy is not null ? T("Narration copy stopped.", "Copia della narrazione interrotta.")
+                    : gain is not null ? T("Narration volume change stopped.", "Modifica del volume della narrazione interrotta.")
                     : silence ? T("Narration silencing stopped.", "Silenziamento della narrazione interrotto.")
                     : trim ? T("Narration trim stopped.", "Taglio della narrazione interrotto.") : generated
                     ? T("Narration generation stopped.", "Generazione della narrazione interrotta.")
@@ -320,7 +332,7 @@ public sealed partial class ChatSession
             or FormatException or System.Net.Http.HttpRequestException
             || (gain is not null && ex is InvalidOperationException))
         {
-            if (ReferenceEquals(owner, Conversation) && StillOwnsIntake())
+            if (CanReport())
                 RecordStoryNotice(gain is not null
                     ? T("Choose an unchanged, non-silent verified WAV. The previous narration was kept.",
                         "Scegli un WAV verificato, invariato e non silenzioso. La narrazione precedente è stata conservata.")
@@ -330,6 +342,9 @@ public sealed partial class ChatSession
                     : trim
                     ? T("Choose a strictly shorter duration and an unchanged verified narration. The current track was kept.",
                         "Scegli una durata più breve e una narrazione verificata invariata. La traccia corrente è stata conservata.")
+                    : copy is not null
+                    ? T("The narration could not be copied. Choose an unchanged verified source and an empty destination.",
+                        "Non è stato possibile copiare la narrazione. Scegli una sorgente verificata e invariata e una destinazione vuota.")
                     : generated
                     ? T("Could not produce a local narration of at most 20 seconds. Check the offline voice is installed, or try a shorter line.",
                         "Non è stato possibile generare una narrazione locale di massimo 20 secondi. Verifica che la voce offline sia installata o prova un testo più breve.")
@@ -338,8 +353,8 @@ public sealed partial class ChatSession
         }
         finally
         {
-            if (editExistingPcm) ConversationChanged -= StopForRetiredEdit;
-            if (fenceReplacement) gaming.StateChanged -= StopForGaming;
+            if (watchConversation) ConversationChanged -= StopForRetiredEdit;
+            if (watchGaming) gaming.StateChanged -= StopForGaming;
             if (pendingPath != null) { try { File.Delete(pendingPath); } catch { } }
             if (ReferenceEquals(_cts, cts))
             {

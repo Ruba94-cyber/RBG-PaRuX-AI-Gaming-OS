@@ -73,6 +73,37 @@ public sealed class ChatStoryNarrationCopyTests
         Assert.False(Directory.Exists(StoryNarrationWav.ScopedDirectory(root.Root, plan.Destination)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reverify_source_after_staging_rejects_missing_or_replaced_bytes(bool remove)
+    {
+        using var root = new Fixture();
+        var chat = NewBoard();
+        var target = ChatCharacterReferencePolicy.MakeNarrationTarget(chat, 1)!;
+        var source = await StoryNarrationWav.SaveAsync(StoryNarrationWav.ScopedDirectory(root.Root, target),
+            StoryNarrationWav.Parse(Wave()), default);
+        Attach(chat, target, source.Receipt);
+        var plan = ChatCharacterReferencePolicy.CaptureNarrationCopy(chat, 1, 2)!;
+        var audio = await StoryNarrationWav.ReadVerifiedCopyAsync(root.Root, chat, plan, default);
+        var staged = await StoryNarrationWav.SaveAsync(StoryNarrationWav.ScopedDirectory(root.Root, plan.Destination),
+            audio, default);
+        await StoryNarrationWav.VerifyCopySourceAsync(root.Root, chat, plan, default);
+
+        if (remove) File.Delete(source.FullPath);
+        else
+        {
+            byte[] replacement = Wave();
+            replacement[^2] = 4;
+            File.WriteAllBytes(source.FullPath, replacement);
+        }
+        Assert.True(ChatCharacterReferencePolicy.MatchesNarrationCopy(chat, plan));
+        var error = await Record.ExceptionAsync(() => StoryNarrationWav.VerifyCopySourceAsync(root.Root, chat, plan, default));
+        Assert.True(error is IOException or InvalidDataException);
+        Assert.Null(ChatCharacterReferencePolicy.ActiveNarration(chat, plan.Destination));
+        Assert.Equal(Wave(), File.ReadAllBytes(staged.FullPath));
+    }
+
     [Fact]
     public void New_target_revision_or_malformed_existing_narration_refuses_copy_and_forks_inherit_nothing()
     {
