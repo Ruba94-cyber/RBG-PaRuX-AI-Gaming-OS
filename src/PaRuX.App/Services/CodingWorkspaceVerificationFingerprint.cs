@@ -20,6 +20,7 @@ namespace PaRuX.Services
     {
         private const int MaximumDiffCharacters = 4_000_000;
         private const int MaximumRepositories = 16;
+        internal const int MaximumInlineReviewCharacters = 12_000;
 
         internal static string? FingerprintDiff(string? diff)
         {
@@ -38,7 +39,30 @@ namespace PaRuX.Services
                 SHA256.HashData(Encoding.UTF8.GetBytes(diff))).ToLowerInvariant();
         }
 
-        public static async Task<string?> CaptureAsync(string workspace, CancellationToken ct)
+        internal sealed record Snapshot(string Fingerprint, string? SingleRepositoryHead, string? SingleRepositoryDiff);
+        internal sealed record InlineDiffProof(int Version, string Head, string DiffSha256);
+
+        // Only the bytes already used to calculate the accepted workspace fingerprint can
+        // be attached as proof. Do not bind a separate read of the working tree.
+        internal static InlineDiffProof? ProveInlineDiff(Snapshot? snapshot, string presentedDiff, int maximumCharacters)
+        {
+            if (snapshot is not { SingleRepositoryHead: { } head, SingleRepositoryDiff: { } diff }
+                || maximumCharacters <= 0 || string.IsNullOrWhiteSpace(diff) || diff.Length > maximumCharacters
+                || !string.Equals(diff, presentedDiff, StringComparison.Ordinal)
+                || head.Length is not (40 or 64) || head.Any(ch => ch is not (>= '0' and <= '9') and not (>= 'a' and <= 'f'))
+                || FingerprintDiff(diff) is not { } digest
+                || !string.Equals(snapshot.Fingerprint, HashPieces(new[] { ".:" + head + ":" + digest }), StringComparison.Ordinal))
+                return null;
+            return new(1, head, digest);
+        }
+
+        private static string HashPieces(IEnumerable<string> pieces) => Convert.ToHexString(SHA256.HashData(
+            Encoding.UTF8.GetBytes(string.Join("\n", pieces)))).ToLowerInvariant();
+
+        public static async Task<string?> CaptureAsync(string workspace, CancellationToken ct) =>
+            (await CaptureSnapshotAsync(workspace, ct).ConfigureAwait(false))?.Fingerprint;
+
+        internal static async Task<Snapshot?> CaptureSnapshotAsync(string workspace, CancellationToken ct)
         {
             if (string.IsNullOrWhiteSpace(workspace) || !Directory.Exists(workspace))
                 return null;
@@ -51,6 +75,7 @@ namespace PaRuX.Services
                     return null;
 
                 var pieces = new List<string>(repositories.Count);
+                string? singleHead = null, singleDiff = null;
                 foreach ((string alias, string path) in repositories
                     .OrderBy(x => x.Alias, StringComparer.Ordinal))
                 {
@@ -91,14 +116,13 @@ namespace PaRuX.Services
                         path, ct).ConfigureAwait(false);
                     string? fingerprint = FingerprintDiff(diff);
                     if (fingerprint == null) return null;
-                    pieces.Add(alias + ":" + head.ToLowerInvariant()
-                        + ":" + fingerprint);
+                    head = head.ToLowerInvariant();
+                    pieces.Add(alias + ":" + head + ":" + fingerprint);
+                    if (repositories.Count == 1 && alias == ".") (singleHead, singleDiff) = (head, diff);
                 }
 
                 if (pieces.Count == 0) return null;
-                return Convert.ToHexString(SHA256.HashData(
-                    Encoding.UTF8.GetBytes(string.Join("\n", pieces))))
-                    .ToLowerInvariant();
+                return new(HashPieces(pieces), singleHead, singleDiff);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Text.Json;
 using PaRuX.Contracts;
 
@@ -59,6 +60,51 @@ namespace PaRuX.Services
             if (!CanApply(task, expectedTaskId)) return null;
             using JsonDocument document = JsonDocument.Parse(task!.ResultJson!);
             return document.RootElement.GetProperty("verifiedWorkspaceFingerprint").GetString();
+        }
+
+        // This reader never consults the live worktree. A completed task's
+        // historical diff must rederive the exact fingerprint Core accepted.
+        internal static string? TryGetSavedInlineDiff(AgentTaskDto? task, string? expectedTaskId)
+        {
+            try
+            {
+                if (!CanApply(task, expectedTaskId)) return null;
+                using var document = JsonDocument.Parse(task!.ResultJson!,
+                    new JsonDocumentOptions { AllowDuplicateProperties = false });
+                var root = document.RootElement;
+                if (!ExactFields(root, "workspaceMode", "verifiedInlineDiff", "verifiedWorkspaceFingerprint", "diff",
+                    "goalReported", "verifiedByCommand", "verificationPending", "browserPostconditionPending", "checkpointSessionId")
+                    || !TryText(root, "workspaceMode", out var mode) || mode != "single-repository"
+                    || !TryText(root, "diff", out var diff) || !TryText(root, "verifiedWorkspaceFingerprint", out var fingerprint)
+                    || !root.TryGetProperty("verifiedInlineDiff", out var proof) || proof.ValueKind != JsonValueKind.Object
+                    || !ExactFields(proof, "version", "head", "diffSha256") || !proof.TryGetProperty("version", out var version)
+                    || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out int v) || v != 1
+                    || !TryText(proof, "head", out var head) || !TryText(proof, "diffSha256", out var digest))
+                    return null;
+
+                const int Bound = CodingWorkspaceVerificationFingerprint.MaximumInlineReviewCharacters;
+                if (diff.Length > Bound || diff.Any(ch => (char.IsControl(ch) && ch is not ('\n' or '\r' or '\t'))
+                    || char.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.Format))
+                    return null;
+
+                var reconstructed = new CodingWorkspaceVerificationFingerprint.Snapshot(fingerprint, head, diff);
+                return CodingWorkspaceVerificationFingerprint.ProveInlineDiff(reconstructed, diff, Bound) is { } exact
+                    && string.Equals(exact.DiffSha256, digest, StringComparison.Ordinal) ? diff : null;
+            }
+            catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException)
+            { return null; }
+
+            static bool TryText(JsonElement obj, string key, out string text)
+            {
+                text = string.Empty;
+                if (!obj.TryGetProperty(key, out var value) || value.ValueKind != JsonValueKind.String) return false;
+                text = value.GetString() ?? string.Empty;
+                return text.Length > 0;
+            }
+
+            static bool ExactFields(JsonElement obj, params string[] names) => obj.EnumerateObject().All(property =>
+                !names.Any(name => !property.NameEquals(name)
+                    && string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase)));
         }
 
         internal static bool MatchesVerifiedWorkspace(string? coreFingerprint, string? observedFingerprint) =>

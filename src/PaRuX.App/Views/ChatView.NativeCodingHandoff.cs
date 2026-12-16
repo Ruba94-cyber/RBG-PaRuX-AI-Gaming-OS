@@ -679,6 +679,18 @@ namespace PaRuX.Views
                 panel.Children.Add(steerActions);
             }
 
+            // The saved proof can be inspected without running Git or opening the editor.
+            if (task?.ResultJson is { } observedResult
+                && CodingTaskApplyAdmissionPolicy.TryGetSavedInlineDiff(task, message.CodeTaskId) is { } savedDiff)
+            {
+                var savedReview = AutoId(new Button
+                {
+                    Content = T("View saved verified diff", "Mostra il diff verificato salvato")
+                }, "Chat_CodingTask_SavedDiff_Button");
+                savedReview.Click += async (_, _) => await ViewSavedCodingDiffAsync(message, savedReview, observedResult, savedDiff);
+                panel.Children.Add(savedReview);
+            }
+
             // 5. Completed Review & Apply Section
             if (string.Equals(statusStr, AgentTaskStatus.Completed, StringComparison.OrdinalIgnoreCase)
                 && !CodingTaskApplyAdmissionPolicy.CanApply(task, message.CodeTaskId))
@@ -890,6 +902,94 @@ namespace PaRuX.Views
             var reviewRegion = new StackPanel { Spacing = 8, Tag = reviewState };
             UpdateCodingPublishedReviewRegion(reviewRegion, reviewState, message, task);
             panel.Children.Add(reviewRegion);
+        }
+
+        private async Task ViewSavedCodingDiffAsync(ChatMessage message, Button trigger, string expectedResult, string expectedDiff)
+        {
+            ChatSession session = ChatSession.Current;
+            if (session.Conversation.IsIncognito || message.CodeTaskId is not string taskId
+                || CurrentAnchor() is not XamlRoot anchor) return;
+            var ownership = new CodingSelectiveHunkReviewOwnership(session.Conversation, message, taskId, anchor);
+            XamlRoot? CurrentAnchor() => IsLoaded && trigger.IsLoaded && ReferenceEquals(XamlRoot, trigger.XamlRoot)
+                ? trigger.XamlRoot : null;
+            bool Current() => ownership.Matches(session.Conversation, CurrentAnchor()) && !session.Conversation.IsIncognito;
+            using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            ContentDialog? dialog = null;
+            void Retire()
+            {
+                ownership.Invalidate();
+                try { lifetime.Cancel(); }
+                catch (Exception error) when (error is ObjectDisposedException or AggregateException) { }
+                void Hide()
+                {
+                    try { dialog?.Hide(); }
+                    catch (InvalidOperationException) { }
+                }
+                if (DispatcherQueue.HasThreadAccess) Hide();
+                else DispatcherQueue.TryEnqueue(Hide);
+            }
+            void Unload(object sender, RoutedEventArgs args) => Retire();
+            session.ConversationChanged += Retire;
+            trigger.Unloaded += Unload;
+            Unloaded += Unload;
+            try
+            {
+                if (!Current()) return;
+                trigger.IsEnabled = false;
+                if (PaRuXServerController.TryReadReviewedCoreIdentity() is not { } peer)
+                    throw new LocalAiException("The saved diff's local Core is not available.");
+                AgentTaskDto fresh = await AgentOrchestratorClient.ReadReviewedDispatchTaskAsync(peer, taskId, lifetime.Token);
+                if (!Current()) return;
+                if (lifetime.IsCancellationRequested || PaRuXServerController.TryReadReviewedCoreIdentity() != peer
+                    || !string.Equals(expectedResult, fresh.ResultJson, StringComparison.Ordinal)
+                    || CodingTaskApplyAdmissionPolicy.TryGetSavedInlineDiff(fresh, taskId) is not { } exact
+                    || !string.Equals(expectedDiff, exact, StringComparison.Ordinal))
+                {
+                    ShowTransientStatus(T("The saved diff is no longer confirmed for this task.",
+                        "Il diff salvato non è più confermato per questo task."));
+                    return;
+                }
+                var readOnly = AutoId(new TextBox
+                {
+                    Text = exact, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+                    MaxHeight = 380, FontFamily = new FontFamily("Consolas, Cascadia Code, Courier New")
+                }, "Chat_CodingTask_SavedDiff_Text");
+                AutomationProperties.SetName(readOnly, T("Saved verification diff", "Diff salvato della verifica"));
+                dialog = new ContentDialog
+                {
+                    XamlRoot = anchor, Title = T("Saved verified diff", "Diff verificato salvato"),
+                    CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close,
+                    Content = new StackPanel
+                    {
+                        Spacing = 8,
+                        Children =
+                        {
+                            new TextBlock
+                            {
+                                Text = T("This is the saved snapshot used for the task verification, not the current working tree. Nothing will be applied.",
+                                    "Questo è il diff salvato con la verifica del task, non la copia di lavoro attuale. Non verrà applicato nulla."),
+                                TextWrapping = TextWrapping.Wrap
+                            },
+                            readOnly
+                        }
+                    }
+                };
+                if (Current() && !lifetime.IsCancellationRequested
+                    && PaRuXServerController.TryReadReviewedCoreIdentity() == peer) await dialog.ShowAsync();
+            }
+            catch (Exception error) when (error is OperationCanceledException or System.Net.Http.HttpRequestException
+                or LocalAiException or InvalidOperationException or System.Text.Json.JsonException)
+            {
+                if (Current()) ShowTransientStatus(T("The saved diff could not be reviewed.",
+                    "Non è stato possibile rivedere il diff salvato."));
+            }
+            finally
+            {
+                session.ConversationChanged -= Retire;
+                trigger.Unloaded -= Unload;
+                Unloaded -= Unload;
+                if (Current()) trigger.IsEnabled = true;
+            }
         }
 
         private sealed class CodingPublishedReviewRegion(string taskId)

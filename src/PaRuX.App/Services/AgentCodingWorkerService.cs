@@ -536,6 +536,7 @@ namespace PaRuX.Services
                 }
 
                 string? verifiedWorkspaceFingerprint = null;
+                CodingWorkspaceVerificationFingerprint.Snapshot? verifiedWorkspaceSnapshot = null;
                 if (result.VerifiedByCommand)
                 {
                     // Between the model's last step and the independent
@@ -543,9 +544,10 @@ namespace PaRuX.Services
                     // changed the worktree. Re-check the same task-owned
                     // checkpoint and full Git-state fingerprint now.
                     CodingAgentCheckpoint checkpoint = handoffCheckpoint;
-                    string? currentFingerprint =
-                        await CodingWorkspaceVerificationFingerprint.CaptureAsync(
+                    verifiedWorkspaceSnapshot =
+                        await CodingWorkspaceVerificationFingerprint.CaptureSnapshotAsync(
                             workspace, tracked.Cts.Token).ConfigureAwait(false);
+                    string? currentFingerprint = verifiedWorkspaceSnapshot?.Fingerprint;
                     if (checkpoint == null
                         || string.IsNullOrWhiteSpace(checkpoint.VerifiedWorkspaceFingerprint)
                         || !string.Equals(checkpoint.VerifiedWorkspaceFingerprint,
@@ -579,13 +581,14 @@ namespace PaRuX.Services
                 }
                 else
                 {
-                    fullDiff = await CodingAgentTools.WorkingTreeDiffWithUntrackedAsync(workspace, CancellationToken.None).ConfigureAwait(false);
+                    fullDiff = verifiedWorkspaceSnapshot?.SingleRepositoryDiff
+                        ?? await CodingAgentTools.WorkingTreeDiffWithUntrackedAsync(workspace, CancellationToken.None).ConfigureAwait(false);
                     branch = tracked.SingleBranch;
                     repositorySummary = new[] { new { alias = tracked.Authorities.Repositories.Single().Alias, branch = tracked.SingleBranch } };
                 }
 
                 string? diffArtifactId = null;
-                const int maxResultDiffChars = 12_000;
+                const int maxResultDiffChars = CodingWorkspaceVerificationFingerprint.MaximumInlineReviewCharacters;
                 if (fullDiff.Length > maxResultDiffChars)
                 {
                     CodingAgentArtifactStore.ArtifactMetadata artifact = CodingAgentArtifactStore.SaveText(
@@ -612,6 +615,8 @@ namespace PaRuX.Services
                     verificationAvailable = CodingVerificationDiscovery.Discover(workspace).Count > 0,
                     agentElapsedSeconds = Math.Round(agentClock.Elapsed.TotalSeconds, 1),
                     workspaceMode = tracked.IsMulti ? "multi-repository" : "single-repository",
+                    verifiedInlineDiff = tracked.IsMulti ? null : CodingWorkspaceVerificationFingerprint.ProveInlineDiff(
+                        verifiedWorkspaceSnapshot, boundedDiff, maxResultDiffChars),
                     branch,
                     repositories = repositorySummary,
                     diff = boundedDiff,

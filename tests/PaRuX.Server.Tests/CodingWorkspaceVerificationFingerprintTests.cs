@@ -2,6 +2,9 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using PaRuX.Contracts;
 using PaRuX.Services;
 using Xunit;
 
@@ -125,6 +128,122 @@ public sealed class CodingWorkspaceVerificationFingerprintTests : IDisposable
         Assert.Null(CodingWorkspaceVerificationFingerprint.FingerprintDiff(
             new string('x', 4_000_001)));
         Assert.Null(CodingWorkspaceVerificationFingerprint.FingerprintDiff(null));
+    }
+
+    [Fact]
+    public async Task Inline_review_uses_the_old_verified_bytes_even_after_the_file_changes()
+    {
+        string root = CreateRepository(Path.Combine(_root, "primary"));
+        string file = Path.Combine(root, "program.cs");
+        File.WriteAllText(file, "public class VerifiedView {}");
+        var saved = Assert.IsType<CodingWorkspaceVerificationFingerprint.Snapshot>(
+            await CodingWorkspaceVerificationFingerprint.CaptureSnapshotAsync(root, CancellationToken.None));
+        Assert.Equal(saved.Fingerprint, await CodingWorkspaceVerificationFingerprint.CaptureAsync(root, CancellationToken.None));
+        string verifiedDiff = Assert.IsType<string>(saved.SingleRepositoryDiff);
+        Assert.Contains("VerifiedView", verifiedDiff);
+        var proof = Assert.IsType<CodingWorkspaceVerificationFingerprint.InlineDiffProof>(
+            CodingWorkspaceVerificationFingerprint.ProveInlineDiff(saved, verifiedDiff, 12_000));
+        Assert.Equal(1, proof.Version);
+        Assert.Equal(saved.SingleRepositoryHead, proof.Head);
+        Assert.Equal(CodingWorkspaceVerificationFingerprint.FingerprintDiff(verifiedDiff), proof.DiffSha256);
+
+        File.WriteAllText(file, "public class NewUnverifiedState {}");
+        var newer = Assert.IsType<CodingWorkspaceVerificationFingerprint.Snapshot>(
+            await CodingWorkspaceVerificationFingerprint.CaptureSnapshotAsync(root, CancellationToken.None));
+        Assert.NotEqual(saved.Fingerprint, newer.Fingerprint);
+        Assert.Contains("NewUnverifiedState", newer.SingleRepositoryDiff);
+        Assert.Null(CodingWorkspaceVerificationFingerprint.ProveInlineDiff(saved, newer.SingleRepositoryDiff!, 12_000));
+        Assert.Null(CodingWorkspaceVerificationFingerprint.ProveInlineDiff(saved, verifiedDiff[..^1], 12_000));
+        Assert.Null(CodingWorkspaceVerificationFingerprint.ProveInlineDiff(saved, verifiedDiff, verifiedDiff.Length - 1));
+        Assert.Null(CodingWorkspaceVerificationFingerprint.ProveInlineDiff(
+            saved with { Fingerprint = newer.Fingerprint }, verifiedDiff, 12_000));
+        Assert.Null(CodingWorkspaceVerificationFingerprint.ProveInlineDiff(
+            saved with { SingleRepositoryHead = new string('b', proof.Head.Length) }, verifiedDiff, 12_000));
+        Assert.Equal(proof, CodingWorkspaceVerificationFingerprint.ProveInlineDiff(saved, verifiedDiff, 12_000));
+    }
+
+    [Fact]
+    public async Task Empty_and_aggregate_snapshots_do_not_advertise_one_inline_review()
+    {
+        string primary = CreateRepository(Path.Combine(_root, "primary"));
+        var empty = Assert.IsType<CodingWorkspaceVerificationFingerprint.Snapshot>(
+            await CodingWorkspaceVerificationFingerprint.CaptureSnapshotAsync(primary, CancellationToken.None));
+        Assert.Equal(string.Empty, empty.SingleRepositoryDiff);
+        Assert.Null(CodingWorkspaceVerificationFingerprint.ProveInlineDiff(empty, string.Empty, 12_000));
+        CreateRepository(Path.Combine(_root, "secondary"));
+        var aggregate = Assert.IsType<CodingWorkspaceVerificationFingerprint.Snapshot>(
+            await CodingWorkspaceVerificationFingerprint.CaptureSnapshotAsync(_root, CancellationToken.None));
+        Assert.Null(aggregate.SingleRepositoryHead);
+        Assert.Null(aggregate.SingleRepositoryDiff);
+        Assert.Null(CodingWorkspaceVerificationFingerprint.ProveInlineDiff(aggregate, "anything", 12_000));
+    }
+
+    [Fact]
+    public async Task A_saved_task_can_review_its_bound_diff_without_opening_the_workspace()
+    {
+        string root = CreateRepository(Path.Combine(_root, "primary"));
+        File.WriteAllText(Path.Combine(root, "program.cs"), "public class VerifiedView {}");
+        var captured = (await CodingWorkspaceVerificationFingerprint.CaptureSnapshotAsync(root, CancellationToken.None))!;
+        string diff = captured.SingleRepositoryDiff!;
+        var proof = CodingWorkspaceVerificationFingerprint.ProveInlineDiff(captured, diff, 12_000)!;
+        var task = new AgentTaskDto
+        {
+            Id = "fixture-task", Goal = "Review fixture", Role = "coding", Status = AgentTaskStatus.Completed, VerificationStatus = "pass",
+            CreatedUtc = DateTime.UnixEpoch, UpdatedUtc = DateTime.UnixEpoch,
+            ResultJson = JsonSerializer.Serialize(new
+            {
+                goalReported = true, verifiedByCommand = true, verificationPending = false, browserPostconditionPending = false,
+                checkpointSessionId = "fixture-task", verifiedWorkspaceFingerprint = captured.Fingerprint,
+                workspaceMode = "single-repository", diff, verifiedInlineDiff = new { version = proof.Version, head = proof.Head, diffSha256 = proof.DiffSha256 }
+            })
+        };
+        Directory.Delete(root, recursive: true);
+        Assert.Equal(diff, CodingTaskApplyAdmissionPolicy.TryGetSavedInlineDiff(task, "fixture-task"));
+        Assert.Null(CodingTaskApplyAdmissionPolicy.TryGetSavedInlineDiff(task, "other-task"));
+        string original = task.ResultJson;
+        foreach (string field in new[] { "diff", "verifiedWorkspaceFingerprint", "verifiedInlineDiff", "workspaceMode" })
+        {
+            var row = JsonNode.Parse(original)!.AsObject();
+            row[field.ToUpperInvariant()] = row[field]?.DeepClone();
+            task.ResultJson = row.ToJsonString();
+            Assert.Null(CodingTaskApplyAdmissionPolicy.TryGetSavedInlineDiff(task, "fixture-task"));
+        }
+        foreach (string field in new[] { "head", "diffSha256", "version" })
+        {
+            var row = JsonNode.Parse(original)!.AsObject();
+            row["verifiedInlineDiff"]![field] = "unbound";
+            task.ResultJson = row.ToJsonString();
+            Assert.Null(CodingTaskApplyAdmissionPolicy.TryGetSavedInlineDiff(task, "fixture-task"));
+        }
+        task.ResultJson = original.Replace("\"diff\":", "\"diff\":\"other\",\"diff\":", StringComparison.Ordinal);
+        Assert.Null(CodingTaskApplyAdmissionPolicy.TryGetSavedInlineDiff(task, "fixture-task"));
+        task.ResultJson = original;
+        task.VerificationStatus = "fail";
+        Assert.Null(CodingTaskApplyAdmissionPolicy.TryGetSavedInlineDiff(task, "fixture-task"));
+    }
+
+    [Fact]
+    public void Saved_diff_view_only_reads_an_already_running_core_and_cannot_apply_or_run_git()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.NativeCodingHandoff.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = view.IndexOf("private async Task ViewSavedCodingDiffAsync", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string action = view[start..view.IndexOf("private sealed class CodingPublishedReviewRegion", start, StringComparison.Ordinal)];
+        Assert.Contains("ReadReviewedDispatchTaskAsync(peer, taskId, lifetime.Token)", action);
+        Assert.Contains("string.Equals(expectedResult, fresh.ResultJson, StringComparison.Ordinal)", action);
+        Assert.Contains("string.Equals(expectedDiff, exact, StringComparison.Ordinal)", action);
+        Assert.Contains("Text = exact, IsReadOnly = true", action);
+        Assert.Contains("not the current working tree", action);
+        Assert.Contains("session.ConversationChanged += Retire", action);
+        Assert.DoesNotContain("EnsureRunningAsync", action);
+        Assert.DoesNotContain("RunGit", action);
+        Assert.DoesNotContain("ResolveTaskWorktree", action);
+        Assert.DoesNotContain("ApplyReviewed", action);
+        Assert.DoesNotContain("Process.Start", action);
     }
 
     [Fact]
