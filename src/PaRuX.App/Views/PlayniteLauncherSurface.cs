@@ -64,7 +64,7 @@ namespace PaRuX.Views
         private readonly PlayniteLauncherTvObservation _tvObservation = new();
         private int _tick;
         private int _focusEpoch;
-        private int _settingsSaveRevision;
+        private bool _savingPreferences;
         private long _refreshRevision;
         private int _refreshesInFlight;
         private PlayniteReviewedPreferences? _reviewedPreferences;
@@ -295,6 +295,7 @@ namespace PaRuX.Views
             _settingsPage.Children.Add(_controllerObservation);
             _shortcutsEntry = Plain("Shortcuts", T("Shortcuts and taskbar menu (optional)...", "Collegamenti e menu della barra (facoltativo)..."), () => { Show(Page.Shortcuts); return Task.CompletedTask; });
             _settingsPage.Children.Add(_shortcutsEntry);
+            UpdatePreferenceControlAvailability();
         }
 
         private async Task CheckXInputAsync()
@@ -358,7 +359,10 @@ namespace PaRuX.Views
         {
             if (_disposed) return;
             if (_page == Page.Settings && page != Page.Settings)
+            {
                 _controllerObservation.Text = string.Empty;
+                if (_savingPreferences && _message.Text == SavingPreferenceMessage()) SetMessage(string.Empty);
+            }
             var anchor = PlayniteLauncherFocusPolicy.ForTransition(_page, page);
             _page = page;
             _focusEpoch++;
@@ -368,6 +372,7 @@ namespace PaRuX.Views
             _rows.Visibility = page == Page.Home ? Visibility.Visible : Visibility.Collapsed;
             _titleBack(IsOnSubPage);
             if (page == Page.Shortcuts) _ = PreviewShortcutsAsync();
+            if (page == Page.Settings && _savingPreferences) SetMessage(SavingPreferenceMessage());
             QueueFocus(anchor);
             if (page == Page.Home) _ = RefreshAsync();
         }
@@ -442,12 +447,12 @@ namespace PaRuX.Views
         // ---- status -----------------------------------------------------------------------------------------------------------
         private void PollStatus()
         {
-            if (!_busy && _refreshesInFlight == 0) _ = RefreshAsync();
+            if (!_busy && !_savingPreferences && _refreshesInFlight == 0) _ = RefreshAsync();
         }
 
-        private async Task RefreshAsync()
+        private async Task RefreshAsync(bool preferenceReadback = false)
         {
-            if (_disposed) return;
+            if (_disposed || (_savingPreferences && !preferenceReadback)) return;
             long revision = ++_refreshRevision;
             bool IsCurrent() => !_disposed && revision == _refreshRevision;
             _refreshesInFlight++;
@@ -498,7 +503,8 @@ namespace PaRuX.Views
                 // refresh must not overwrite a newer Detect/action readback.
                 _status = status.Value;
                 _streamingState = streamingState;
-                Render();
+                if (preferenceReadback) Render(preferenceReadback: true);
+                else Render();
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) { Log.Write("Playnite launcher refresh failed: " + ex.GetType().Name); }
@@ -520,7 +526,7 @@ namespace PaRuX.Views
                 _tick = 0;
                 _queue.TryEnqueue(() =>
                 {
-                    if (!_disposed && _status is not null) Render();
+                    if (!_disposed && _status is not null) Render(preferenceReadback: false, publishPreferences: false);
                 });
             }
             if (_queue.HasThreadAccess) Observe();
@@ -561,7 +567,9 @@ namespace PaRuX.Views
             _rows.Children.Add(row);
         }
 
-        private void Render()
+        private void Render() => Render(preferenceReadback: false);
+
+        private void Render(bool preferenceReadback, bool publishPreferences = true)
         {
             PlayniteStatusDto st = _status!;
             PlayniteComponentDto c = st.Component;
@@ -620,6 +628,9 @@ namespace PaRuX.Views
             if (lostFocus)
                 QueueFocus(PlayniteLauncherFocusAnchor.FirstFocusable, rescueOnly: true);
 
+            // A TV repaint uses cached status, not a new preference observation.
+            // While saving, only the exact post-save status can publish preferences.
+            if (!publishPreferences || (_savingPreferences && !preferenceReadback)) return;
             _applying = true;
             try
             {
@@ -633,6 +644,14 @@ namespace PaRuX.Views
                 _reviewedPreferences = PlayniteReviewedPreferences.Capture(st.Settings);
             }
             finally { _applying = false; }
+            UpdatePreferenceControlAvailability();
+        }
+
+        private void UpdatePreferenceControlAvailability()
+        {
+            bool enabled = !_disposed && !_savingPreferences && _reviewedPreferences is not null;
+            foreach (Control control in new Control[] { _yield, _onlyTv, _return, _startup, _startMode, _fallback })
+                control.IsEnabled = enabled;
         }
 
         private static void Select(ComboBox box, string tag)
@@ -665,7 +684,7 @@ namespace PaRuX.Views
                 if (!observed.Succeeded ||
                     observed.Value is not { Component: not null, Session: not null, Settings: not null } status)
                     return null;
-                if (!_disposed && !_busy)
+                if (!_disposed && !_busy && !_savingPreferences)
                 {
                     _status = status;
                     Render();
@@ -874,9 +893,12 @@ namespace PaRuX.Views
             await RefreshAsync();
         }
 
+        private static string SavingPreferenceMessage() =>
+            T("Saving Playnite preferences…", "Salvataggio delle preferenze Playnite…");
+
         private async Task SaveAsync()
         {
-            if (_applying || _disposed || _reviewedPreferences is not { } expected
+            if (_applying || _disposed || _savingPreferences || _reviewedPreferences is not { } expected
                 || _startMode is null || _page != Page.Settings) return;
             var desired = expected with
             {
@@ -888,21 +910,56 @@ namespace PaRuX.Views
                 LaunchAtStartup = _startup.IsOn
                 // ConsoleStartsPlaynite is set in Settings > Console mode; do not edit it here.
             };
-            int revision = ++_settingsSaveRevision;
+            if (desired == expected) return;
             int pageEpoch = _focusEpoch;
-            bool IsCurrent() => revision == _settingsSaveRevision && pageEpoch == _focusEpoch
-                && !_disposed && _page == Page.Settings;
+            bool IsCurrent() => pageEpoch == _focusEpoch && !_disposed && _page == Page.Settings;
+
+            // Reserve the entire set of controls: two whole-snapshot saves from the
+            // same baseline cannot both succeed, even when they edit different fields.
+            _savingPreferences = true;
+            _refreshRevision++; // A poll that sampled before this save cannot repaint it.
+            UpdatePreferenceControlAvailability();
+            SetMessage(SavingPreferenceMessage());
+            bool acknowledged = false;
             try
             {
                 var saved = await PlayniteClient.Current.SaveReviewedSettingsAsync(new(expected, desired), _lifetime.Token);
-                if (!IsCurrent()) return;
-                await RefreshAsync();
-                if (IsCurrent())
-                    SetMessage(saved.Succeeded && saved.Value == desired ? T("Saved.", "Salvato.") :
-                        T("Save not confirmed. Check the current Playnite preferences before editing again.",
-                            "Salvataggio non confermato. Controlla le preferenze Playnite attuali prima di riprovare."));
+                acknowledged = saved.Succeeded && saved.Value == desired;
             }
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Log.Write("Playnite launcher preference save failed: " + ex.GetType().Name);
+            }
+            finally
+            {
+                try
+                {
+                    if (!_disposed)
+                    {
+                        // Require a new readback even if the request was refused or its
+                        // response was lost. Never reopen on the previous optimistic draft.
+                        _reviewedPreferences = null;
+                        await RefreshAsync(preferenceReadback: true);
+                        if (IsCurrent())
+                        {
+                            SetMessage(acknowledged && _reviewedPreferences == desired ? T("Saved.", "Salvato.") :
+                                T("Save not confirmed. Check the current Playnite preferences before editing again.",
+                                    "Salvataggio non confermato. Controlla le preferenze Playnite attuali prima di riprovare."));
+                        }
+                    }
+                }
+                finally
+                {
+                    _savingPreferences = false;
+                    if (!_disposed)
+                    {
+                        UpdatePreferenceControlAvailability();
+                        if (IsCurrent()) QueueFocus(PlayniteLauncherFocusAnchor.FirstFocusable, rescueOnly: true);
+                        else if (_message.Text == SavingPreferenceMessage()) SetMessage(string.Empty);
+                    }
+                }
+            }
         }
 
         // ---- shortcuts --------------------------------------------------------------------------------------------------------

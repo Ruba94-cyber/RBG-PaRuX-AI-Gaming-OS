@@ -95,7 +95,7 @@ public sealed class PlayniteLauncherOpenReviewWiringTests
         while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root.FullName, relative));
-        string method = view[view.IndexOf("private async Task RefreshAsync()", StringComparison.Ordinal)
+        string method = view[view.IndexOf("private async Task RefreshAsync(", StringComparison.Ordinal)
             ..view.IndexOf("private static PlayniteLauncherTvObservation.Selection CurrentTvSelection()", StringComparison.Ordinal)];
         int read = method.IndexOf("GetDisplayTopologyAsync(_lifetime.Token)", StringComparison.Ordinal);
         int failure = method.IndexOf("catch (Exception ex) when (!_lifetime.IsCancellationRequested", StringComparison.Ordinal);
@@ -113,8 +113,8 @@ public sealed class PlayniteLauncherOpenReviewWiringTests
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root.FullName, relative));
         Assert.Contains("_timer.Tick += (_, _) => PollStatus();", view);
-        Assert.Contains("if (!_busy && _refreshesInFlight == 0) _ = RefreshAsync();", view);
-        int start = view.IndexOf("private async Task RefreshAsync()", StringComparison.Ordinal);
+        Assert.Contains("_refreshesInFlight == 0) _ = RefreshAsync();", view);
+        int start = view.IndexOf("private async Task RefreshAsync(", StringComparison.Ordinal);
         int end = view.IndexOf("private static PlayniteLauncherTvObservation.Selection CurrentTvSelection()", start, StringComparison.Ordinal);
         string method = view[start..end];
         Assert.Contains("revision == _refreshRevision", method);
@@ -125,4 +125,59 @@ public sealed class PlayniteLauncherOpenReviewWiringTests
         int publish = method.IndexOf("Render();", StringComparison.Ordinal);
         Assert.True(lastGuard >= 0 && lastGuard < status && status < streaming && streaming < publish);
     }
+    [Fact]
+    public void Preference_save_has_one_in_flight_snapshot_and_requires_a_new_readback()
+    {
+        const string relative = "src/PaRuX.App/Views/PlayniteLauncherSurface.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string method = view[view.IndexOf("private async Task SaveAsync()", StringComparison.Ordinal)
+            ..view.IndexOf("// ---- shortcuts", view.IndexOf("private async Task SaveAsync()", StringComparison.Ordinal), StringComparison.Ordinal)];
+        Assert.Contains("_disposed || _savingPreferences", method);
+        Assert.Contains("if (!_busy && !_savingPreferences && _refreshesInFlight == 0) _ = RefreshAsync();", view);
+        Assert.Contains("if (_disposed || (_savingPreferences && !preferenceReadback)) return;", view);
+        Assert.Contains("!_disposed && !_busy && !_savingPreferences", view);
+        Assert.Contains("_yield, _onlyTv, _return, _startup, _startMode, _fallback", view);
+        Assert.Contains("!_disposed && !_savingPreferences && _reviewedPreferences is not null", view);
+        int acquire = method.IndexOf("_savingPreferences = true;", StringComparison.Ordinal);
+        int retirePoll = method.IndexOf("_refreshRevision++;", StringComparison.Ordinal);
+        int disable = method.IndexOf("UpdatePreferenceControlAvailability();", StringComparison.Ordinal);
+        int send = method.IndexOf("await PlayniteClient.Current.SaveReviewedSettingsAsync", StringComparison.Ordinal);
+        int clear = method.IndexOf("_reviewedPreferences = null;", StringComparison.Ordinal);
+        int readback = method.IndexOf("await RefreshAsync(preferenceReadback: true);", StringComparison.Ordinal);
+        int verify = method.IndexOf("acknowledged && _reviewedPreferences == desired", StringComparison.Ordinal);
+        int release = method.IndexOf("_savingPreferences = false;", StringComparison.Ordinal);
+        Assert.True(acquire >= 0 && acquire < retirePoll && retirePoll < disable && disable < send
+            && send < clear && clear < readback && readback < verify && verify < release);
+    }
+
+    [Fact]
+    public void A_tv_repaint_never_publishes_cached_preferences()
+    {
+        const string relative = "src/PaRuX.App/Views/PlayniteLauncherSurface.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int render = view.IndexOf("private void Render(", StringComparison.Ordinal);
+        Assert.True(render >= 0);
+        int end = view.IndexOf("private static void Select(", render, StringComparison.Ordinal);
+        Assert.True(end > render);
+        string body = view[render..end];
+        int tvRow = body.IndexOf("Row(\"Tv\",", StringComparison.Ordinal);
+        int gate = body.IndexOf("if (!publishPreferences || (_savingPreferences && !preferenceReadback)) return;", StringComparison.Ordinal);
+        int controls = body.IndexOf("_yield.IsOn = st.Settings.AiYieldEnabled;", StringComparison.Ordinal);
+        int publish = body.IndexOf("_reviewedPreferences = PlayniteReviewedPreferences.Capture(st.Settings);", StringComparison.Ordinal);
+        Assert.True(tvRow >= 0 && tvRow < gate && gate < controls && controls < publish);
+        int tvCallback = view.IndexOf("private void OnTvSettingsChanged(", StringComparison.Ordinal);
+        Assert.True(tvCallback >= 0);
+        string callback = view[tvCallback..view.IndexOf("private void Row(", tvCallback, StringComparison.Ordinal)];
+        Assert.Contains("Render(preferenceReadback: false, publishPreferences: false);", callback);
+        Assert.DoesNotContain("Render();", callback);
+        Assert.Contains("if (preferenceReadback) Render(preferenceReadback: true);", view);
+        Assert.Equal(1, view.Split("Render(preferenceReadback: true)", StringSplitOptions.None).Length - 1);
+    }
+
 }
