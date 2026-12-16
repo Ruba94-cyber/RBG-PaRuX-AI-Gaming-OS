@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using PaRuX.Contracts;
 using Xunit;
@@ -83,6 +84,88 @@ public sealed class PrintableRemoveBoreTests
         Assert.False(PrintableHoleRevision.IsRemoveLatestBore(Remove + " and resize the STL"));
         Assert.False(PrintableHoleRevision.IsRemoveLatestBore(Remove + "\n"));
         Assert.False(PrintableHoleRevision.TryParse(Remove, out _));
+    }
+
+    [Theory]
+    [InlineData("Resize the last added through hole to 6 mm", 6)]
+    [InlineData("Ridimensiona l’ultimo foro passante aggiunto a 4,5 mm.", 4.5)]
+    public async Task Resize_replaces_only_the_latest_cutter_on_a_raised_two_hole_stand(string command, double diameter)
+    {
+        var service = Local();
+        var raised = Reference(Stand) with { HeightScale = 1.10 };
+        var first = await service.ReviseAsync("Add a 5 mm through hole at X=-16 Y=-25 mm", raised.Serialize(), default);
+        Assert.True(first.ErrorCode == "", first.Error);
+        var source = await service.ReviseAsync("Add a 5 mm through hole at X=16 Y=-25 mm", first.RecipeJson!, default);
+        Assert.True(source.ErrorCode == "", source.Error);
+        string sourceBytes = source.StlBase64;
+        var expected = await service.ReviseAsync(FormattableString.Invariant(
+            $"Add a {diameter:0.#} mm through hole at X=16 Y=-25 mm"), first.RecipeJson!, default);
+        Assert.True(expected.ErrorCode == "", expected.Error);
+        var resized = await service.ReviseBoundAsync(command, source.RecipeJson!, Digest(source), default);
+        Assert.True(resized.ErrorCode == "", resized.Error);
+        Assert.Equal(expected.StlBase64, resized.StlBase64);
+        Assert.Equal(expected.RecipeJson, resized.RecipeJson);
+        Assert.Equal(sourceBytes, source.StlBase64);
+        Assert.Equal(0f, GroundZ(resized.StlBase64));
+        Assert.Equal(0f, GroundZ(source.StlBase64));
+        Assert.Equal((source.WidthMm, source.DepthMm, source.HeightMm), (resized.WidthMm, resized.DepthMm, resized.HeightMm));
+        var prior = PrintableRecipe.Read(source.RecipeJson!)!;
+        var after = PrintableRecipe.Read(resized.RecipeJson!)!;
+        Assert.Equal(prior.HeightScale, after.HeightScale);
+        Assert.Equal(prior.Parts[..^1], after.Parts[..^1]);
+        Assert.Equal((prior.Parts[^1].X, prior.Parts[^1].Y, diameter), (after.Parts[^1].X, after.Parts[^1].Y, after.Parts[^1].Width));
+        // The response rounds volume for display; a small physical increase may display identically.
+        Assert.True(diameter < 5 ? resized.VolumeCm3 >= source.VolumeCm3 : resized.VolumeCm3 <= source.VolumeCm3);
+        var restored = await service.ReviseAsync(Remove, resized.RecipeJson!, default, Digest(resized));
+        Assert.True(restored.ErrorCode == "", restored.Error);
+        Assert.Equal(first.StlBase64, restored.StlBase64);
+    }
+
+    [Fact]
+    public async Task Resize_never_accepts_unknown_source_unchanged_hole_or_invalid_diameter()
+    {
+        const string resize = "Resize the last added through hole to 6 mm";
+        var service = Local();
+        var stand = Reference(Stand);
+        Assert.Equal("revision_target_required", (await service.DesignAsync(resize, default)).ErrorCode);
+        var bare = await service.DesignAsync(Stand, default);
+        Assert.Equal("hole_resize_unavailable", (await service.ReviseBoundAsync(resize, bare.RecipeJson!, Digest(bare), default)).ErrorCode);
+        var source = await service.ReviseAsync("Add a 5 mm through hole at X=16 Y=-25 mm", stand.Serialize(), default);
+        Assert.True(source.ErrorCode == "", source.Error);
+        foreach (var (command, digest, error) in new[]
+        {
+            (resize, (string?)null, "revision_receipt_required"),
+            (resize, Digest(bare), "revision_receipt_changed"),
+            ("Resize the last added through hole to 5 mm", Digest(source), "hole_resize_unchanged"),
+            ("Resize the last added through hole to 30 mm", Digest(source), "hole_resize_invalid_diameter"),
+            ("Resize the last added through hole to 6.25 mm", Digest(source), "hole_resize_invalid_diameter"),
+            ("Resize the last added through hole to -1 mm", Digest(source), "hole_resize_invalid_diameter"),
+            ("Ridimensiona l’ultimo foro passante aggiunto a 6,250 mm", Digest(source), "hole_resize_invalid_diameter")
+        })
+        {
+            var refusal = await service.ReviseAsync(command, source.RecipeJson!, default, digest);
+            Assert.Equal(error, refusal.ErrorCode);
+            Assert.Empty(refusal.StlBase64);
+        }
+        Assert.True(PrintableHoleRevision.IsLatestBoreResizeIntent("Resize the last added through hole to 30 mm"));
+        Assert.True(PrintableHoleRevision.IsLatestBoreResizeIntent("Resize the last added through hole to -1 mm"));
+        Assert.True(PrintableHoleRevision.IsLatestBoreResizeIntent("Ridimensiona l’ultimo foro passante aggiunto a 6,250 mm"));
+        Assert.False(PrintableHoleRevision.IsLatestBoreResizeIntent(resize + " and add a hole"));
+        Assert.False(PrintableHoleRevision.IsLatestBoreResizeIntent(resize + "\n"));
+        Assert.True(PrintableHoleRevision.IsSupportedRevision(resize));
+        Assert.False(PrintableHoleRevision.TryParse(resize, out _));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.ReviseBoundAsync(resize, source.RecipeJson!, Digest(source), new CancellationToken(true)));
+    }
+
+    private static float GroundZ(string stlBase64)
+    {
+        byte[] stl = Convert.FromBase64String(stlBase64);
+        float ground = float.PositiveInfinity;
+        for (int face = 84; face < stl.Length; face += 50)
+            for (int vertex = 0; vertex < 3; vertex++)
+                ground = Math.Min(ground, BinaryPrimitives.ReadSingleLittleEndian(stl.AsSpan(face + 20 + vertex * 12)));
+        return ground;
     }
 
     private static string Digest(PrintableModelResponse result) =>

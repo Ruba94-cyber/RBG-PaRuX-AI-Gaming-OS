@@ -71,8 +71,8 @@ public sealed partial class ChatView
         content.Children.Add(new TextBlock
         {
             Text = hole
-                ? T("Choose a vertical hole of 4–20 mm. For an offset from the STL bounding box center, try: Add a 5 mm through hole at X=-6 Y=3 mm. The cut is refused if clearance cannot be proved. ‘Remove the last added through hole’ makes a separate copy only when the last added hole can be verified on the reference shape.",
-                    "Scegli un foro verticale da 4 a 20 mm. Per spostarlo rispetto al centro dell’ingombro dello STL, prova: Aggiungi un foro passante da 5 mm a X=-6 Y=3 mm. Il foro viene rifiutato se non c’è spazio verificabile. «Rimuovi l’ultimo foro passante aggiunto» crea una copia separata solo se è possibile verificare l’ultimo foro aggiunto al modello di riferimento.")
+                ? T("Choose a vertical hole of 4–20 mm. For an offset from the STL bounding box center, try: Add a 5 mm through hole at X=-6 Y=3 mm. The cut is refused if clearance cannot be proved. To change only the diameter of the last added hole, try: Resize the last added through hole to 6 mm. Remove the last added through hole closes it in a separate copy. Both require a verified reference shape.",
+                    "Scegli un foro verticale da 4 a 20 mm. Per spostarlo rispetto al centro dell’ingombro dello STL, prova: Aggiungi un foro passante da 5 mm a X=-6 Y=3 mm. Il foro viene rifiutato se non c’è spazio verificabile. Per cambiare solo il diametro dell’ultimo foro, prova: Ridimensiona l’ultimo foro passante aggiunto a 6 mm. Rimuovi l’ultimo foro passante aggiunto lo chiude in una copia separata. Entrambe le modifiche richiedono un modello di riferimento verificato.")
                 : T("‘Make it taller’ adds 10%. For a target, try ‘Set height to 42 mm’. For a previously enlarged reference cable clip or phone stand, try ‘Make it 2 mm shorter’. Use ‘Restore the original height’ to keep the current shape and remove its height scaling. The original file stays unchanged.",
                     "«Fallo più alto» aggiunge il 10%. Per una misura precisa, prova «Imposta l’altezza a 42 mm». Per una clip per cavi o un supporto per telefono di riferimento già alzati, prova «Abbassalo di 2 mm». Usa «Ripristina l’altezza iniziale» per mantenere la forma corrente ed eliminare la modifica in altezza. Il file originale non cambia."),
             TextWrapping = TextWrapping.Wrap
@@ -90,6 +90,7 @@ public sealed partial class ChatView
         };
         bool Supported(string text) => hole
             ? PrintableHoleRevision.TryParse(text, out _) || PrintableHoleRevision.IsRemoveLatestBore(text)
+                || PrintableHoleRevision.TryResizeLatestBore(text, out _)
             : PrintableHeightRevision.IsSupported(text);
         void RefreshValidation()
         {
@@ -97,8 +98,8 @@ public sealed partial class ChatView
             dialog.IsPrimaryButtonEnabled = valid;
             validation.Visibility = valid ? Visibility.Collapsed : Visibility.Visible;
             validation.Text = valid ? string.Empty : hole
-                ? T("Specify a centered through hole or an exact X/Y offset, with a diameter of 4–20 mm, or use ‘Remove the last added through hole’.",
-                    "Specifica un foro passante centrato oppure coordinate X/Y esatte, con diametro da 4 a 20 mm, oppure usa «Rimuovi l’ultimo foro passante aggiunto».")
+                ? T("Specify a centered through hole or an exact X/Y offset, with a diameter of 4–20 mm, or resize or remove the last added through hole.",
+                    "Specifica un foro passante centrato oppure coordinate X/Y esatte, con diametro da 4 a 20 mm, oppure ridimensiona o rimuovi l’ultimo foro passante aggiunto.")
                 : T("Change the height in millimetres or use ‘Restore the original height’.", "Modifica l’altezza in millimetri oppure usa «Ripristina l’altezza iniziale».");
         }
 

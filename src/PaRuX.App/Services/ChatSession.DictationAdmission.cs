@@ -68,6 +68,7 @@ public sealed partial class ChatSession
                 || ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal).Action is not null
                 || ModalityIntent.Classify(text) is not null
                 || PrintableHoleRevision.IsRemoveLatestBore(text)
+                || PrintableHoleRevision.IsLatestBoreResizeIntent(text)
                 || ChatPrintableRevisionPolicy.InspectFollowUp(owner, text).Target is not null) return false;
 
             request = new ChatMessage { Role = "user", Content = text, Route = RouterService.Label(route) };

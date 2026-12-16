@@ -152,6 +152,9 @@ internal static class ChatPrintableRevisionPolicy
 
     internal static string DescribeCompletedRevision(string instruction, Func<string, string, string> translate)
     {
+        if (PrintableHoleRevision.TryResizeLatestBore(instruction, out double resized))
+            return translate($"The last added through hole was resized to {resized:g} mm at the same position in this copy.",
+                $"L’ultimo foro passante aggiunto è stato ridimensionato a {resized:g} mm nella stessa posizione di questa copia.");
         if (PrintableHoleRevision.IsRemoveLatestBore(instruction))
             return translate("The last added through hole was removed from this copy.",
                 "L’ultimo foro passante aggiunto è stato rimosso da questa copia.");

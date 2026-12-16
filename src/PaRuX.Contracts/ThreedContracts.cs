@@ -246,8 +246,30 @@ public static partial class PrintableHoleRevision
             or "rimuovi l’ultimo foro passante aggiunto" or "rimuovi l'ultimo foro passante aggiunto";
     }
 
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"^(?:resize the last added through[- ]hole to|ridimensiona l['’]ultimo foro passante aggiunto a) (?<mm>[+-]?[0-9]+(?:[.,][0-9]+)?) mm$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex ResizeLatestInstruction();
+
+    public static bool IsLatestBoreResizeIntent(string? instruction) =>
+        instruction is { Length: > 0 and <= 80 } && !instruction.Any(char.IsControl)
+        && ResizeLatestInstruction().IsMatch(instruction.Trim().TrimEnd('.', '!').Trim());
+
+    public static bool TryResizeLatestBore(string? instruction, out double diameter)
+    {
+        diameter = 0;
+        if (!IsLatestBoreResizeIntent(instruction)) return false;
+        var amount = ResizeLatestInstruction().Match(instruction!.Trim().TrimEnd('.', '!').Trim()).Groups["mm"].Value;
+        int point = amount.IndexOfAny(['.', ',']);
+        if (amount[0] is '+' or '-' || (point < 0 ? amount.Length : point) > 2
+            || (point >= 0 && amount.Length - point - 1 > 1)) return false;
+        if (!TryNumber(amount, out double parsed) || parsed is < 4 or > 20) return false;
+        diameter = parsed;
+        return true;
+    }
+
     public static bool IsSupportedRevision(string? instruction) =>
-        PrintableHeightRevision.IsSupported(instruction) || IsRemoveLatestBore(instruction) || TryParse(instruction, out _);
+        PrintableHeightRevision.IsSupported(instruction) || IsRemoveLatestBore(instruction) || TryResizeLatestBore(instruction, out _) || TryParse(instruction, out _);
 }
 
 public sealed class ThreedExportResponse

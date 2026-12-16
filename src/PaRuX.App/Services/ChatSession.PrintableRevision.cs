@@ -15,13 +15,17 @@ public sealed partial class ChatSession
         var (target, needsPosition, resolvedInstruction) = ChatPrintableRevisionPolicy.InspectFollowUp(owner, text);
         if (target == null)
         {
-            if (!PrintableHoleRevision.IsRemoveLatestBore(text)) return null;
+            bool resize = PrintableHoleRevision.IsLatestBoreResizeIntent(text);
+            if (!resize && !PrintableHoleRevision.IsRemoveLatestBore(text)) return null;
             // This exact edit never falls back to a model or to a different historical STL.
             var command = new ChatMessage { Role = "user", Content = text.Trim(), Route = RouterService.Label(RouteKind.PrintableModel) };
             var notice = new ChatMessage
             {
                 Role = "assistant", IsError = true,
-                Content = T("No editable STL is the immediate result in this chat. Select its STL edit action to remove its last added through hole. No change was made.",
+                Content = resize
+                    ? T("To resize the last added through hole, use the immediate editable STL and a diameter from 4 to 20 mm with at most one decimal place. No change was made.",
+                        "Per ridimensionare l’ultimo foro passante aggiunto, usa l’ultimo STL modificabile e un diametro da 4 a 20 mm con al massimo una cifra decimale. Non ho modificato nulla.")
+                    : T("No editable STL is the immediate result in this chat. Select its STL edit action to remove its last added through hole. No change was made.",
                     "Non c’è uno STL modificabile come ultimo risultato di questa chat. Seleziona la sua azione di modifica STL per rimuovere l’ultimo foro passante aggiunto. Non ho modificato nulla.")
             };
             LastRoute = RouteKind.PrintableModel;
