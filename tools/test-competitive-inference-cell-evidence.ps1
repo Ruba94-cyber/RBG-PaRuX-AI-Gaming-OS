@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 $tokens = $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Source, [ref]$tokens, [ref]$errors)
 if ($errors.Count -ne 0) { throw ('Benchmark source parse failed: ' + $errors[0].Message) }
-$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','Test-PairedCellEvidence','Test-ComparableCellRow','New-ContextPrompt','Get-ReferenceSequenceLength')
+$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','Test-PairedCellEvidence','Test-ComparableCellRow','New-ContextPrompt','Get-ReferenceSequenceLength','Write-CompetitiveEvidenceFile')
 foreach ($fn in $ast.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $names
@@ -213,6 +213,7 @@ if ($null -eq $sequencePolicy) {
 
 $start = $text.IndexOf('$cells=New-Object', [StringComparison]::Ordinal)
 $end = $text.IndexOf('# The per-request rows are the evidence', $start, [StringComparison]::Ordinal)
+if ($end -lt 0) { $end = $text.IndexOf('$losses=@(', $start, [StringComparison]::Ordinal) }
 if ($start -lt 0 -or $end -le $start) { throw 'Cell summary block not found.' }
 $build = [scriptblock]::Create($text.Substring($start, $end - $start) + "`n" + '$cells.ToArray()')
 
@@ -479,7 +480,8 @@ $passed += 3
 # Evaluate the actual report accounting and final gate without running the
 # benchmark entrypoint, writing outputs or issuing any requests.
 $reportStart = $text.IndexOf('$losses=@(', [StringComparison]::Ordinal)
-$reportEnd = $text.IndexOf('$stamp=Get-Date', $reportStart, [StringComparison]::Ordinal)
+$reportEnd = $text.IndexOf('$json=Join-Path', $reportStart, [StringComparison]::Ordinal)
+if ($reportEnd -lt 0) { $reportEnd = $text.IndexOf('$stamp=Get-Date', $reportStart, [StringComparison]::Ordinal) }
 if ($reportStart -lt 0 -or $reportEnd -le $reportStart) { throw 'Report accounting block not found.' }
 $reportBuilder = [scriptblock]::Create($text.Substring($reportStart, $reportEnd - $reportStart) + [Environment]::NewLine + '$summary')
 $gateStart = $text.IndexOf('if($FailIfPaRuXLosesMandatoryCell -and', [StringComparison]::Ordinal)
@@ -494,8 +496,15 @@ function Check-Report($case, [object[]]$observedCells, [int]$wins, [int]$losses,
         $PauseBetweenStacks = $false; $ContextTargets = @(8192); $Concurrency = @(1)
         $MaxOutputTokens = 128; $RunsPerCell = 2; $WarmupRuns = 0
         $PaRuXAuthHeader = 'fixture'; $CompetitorAuthHeader = 'fixture'
+        $evidenceRunId = '20261216T011400Z-0123456789abcdef0123456789abcdef'
+        $rawCsvName = "competitive-inference-requests-$evidenceRunId.csv"
+        $rawCsvSha256 = ('a' * 64)
         $summary = & $reportBuilder
         $wire = $summary | ConvertTo-Json -Depth 8 | ConvertFrom-Json
+        if ($wire.schemaVersion -ge 11 -and ($wire.evidenceRunId -cne $evidenceRunId -or
+             $wire.requestEvidence.fileName -cne $rawCsvName -or $wire.requestEvidence.sha256 -cne $rawCsvSha256)) {
+            throw 'The summary has no exact private sibling receipt binding.'
+        }
         $actualTies = if ($null -ne $wire.PSObject.Properties['tiedCells']) { $wire.tiedCells } else { 0 }
         if ($wire.mandatoryCells -ne $observedCells.Count -or $wire.paRuXWins -ne $wins -or
             $wire.paRuXLosses -ne $losses -or $actualTies -ne $ties -or $wire.inconclusiveCells -ne $unknown -or
@@ -533,5 +542,60 @@ Check-Report 'complete conclusive loss data stays a loss' @($lost) 0 1 0 $false
 Check-Report 'all conclusive wins pass the mandatory gate' @($won,$won) 2 0 0 $true
 Check-Report 'an empty matrix is never proof' @() 0 0 0 $false
 
+# Execute the exact writer and invocation stem blocks over inert rows only.
+$rawStart = $text.IndexOf('$evidenceRunId = $started.', [StringComparison]::Ordinal)
+if ($rawStart -lt 0 -or $rawStart -ge $start) { throw 'Raw evidence must be admitted before pairing and report assembly.' }
+$rawEnd = $text.IndexOf('# Mandatory cells are paired', $rawStart, [StringComparison]::Ordinal)
+if ($rawEnd -le $rawStart) { throw 'The independently identifiable CSV admission block is missing.' }
+$reportWriteEnd = $text.IndexOf("Write-Host ''", $reportEnd, [StringComparison]::Ordinal)
+$writeReport = [scriptblock]::Create($text.Substring($reportEnd, $reportWriteEnd - $reportEnd))
+$writeRaw = [scriptblock]::Create($text.Substring($rawStart, $rawEnd - $rawStart) +
+    [Environment]::NewLine + '[pscustomobject]@{id=$evidenceRunId; path=$csv; hash=$rawCsvSha256}')
+$testDirectory = Join-Path ([System.IO.Path]::GetTempPath()) ('px-competitive-receipt-' + [Guid]::NewGuid().ToString('N'))
+[void][System.IO.Directory]::CreateDirectory($testDirectory)
+try {
+    $OutputDirectory = $testDirectory
+    $started = [DateTime]::new(2026, 12, 16, 1, 14, 0, [DateTimeKind]::Utc)
+    $all = @([pscustomobject]@{run=1; caption='Accento è, and a comma'})
+    $first = & $writeRaw
+    $all = @([pscustomobject]@{run=2; caption='Independent'})
+    $second = & $writeRaw
+    if ($first.id -ceq $second.id -or $first.path -ceq $second.path -or
+         $first.hash -ceq $second.hash -or $first.id -cnotmatch '^20261216T011400Z-[0-9a-f]{32}$') {
+        throw 'Same-second fixture invocations did not keep independent evidence.'
+    }
+    $firstRows = @(Import-Csv -LiteralPath $first.path)
+    if ($firstRows.Count -ne 1 -or $firstRows[0].caption -cne 'Accento è, and a comma' -or
+         $first.hash -cne (Get-FileHash -LiteralPath $first.path).Hash.ToLowerInvariant()) {
+        throw 'The first CSV bytes, decoding or receipt hash changed.'
+    }
+    $refused = $false
+    try { Write-CompetitiveEvidenceFile $first.path { 'Do not replace' } }
+    catch [System.IO.IOException] { $refused = $true }
+    if (-not $refused -or $first.hash -cne (Get-FileHash -LiteralPath $first.path).Hash.ToLowerInvariant()) {
+        throw 'A conflicting evidence write replaced or changed the first file.'
+    }
+    $evidenceRunId = $first.id
+    $rawCsvName = [IO.Path]::GetFileName($first.path)
+    $rawCsvSha256 = $first.hash
+    $cells = [System.Collections.Generic.List[object]]::new()
+    $PauseBetweenStacks = $false; $ContextTargets = @(8192); $Concurrency = @(1)
+    $MaxOutputTokens = 128; $RunsPerCell = 2; $WarmupRuns = 0
+    $PaRuXAuthHeader = 'fixture'; $CompetitorAuthHeader = 'fixture'
+    $summary = & $reportBuilder
+    & $writeReport
+    $summaryPath = Join-Path $OutputDirectory "competitive-inference-$($first.id).json"
+    $bound = Get-Content -Raw -LiteralPath $summaryPath | ConvertFrom-Json
+    if ($bound.bestInClassRuntimeGatePassed -or $bound.requestEvidence.fileName -cne $rawCsvName -or
+        $bound.requestEvidence.sha256 -cne (Get-FileHash -LiteralPath $first.path).Hash.ToLowerInvariant() -or
+        [System.IO.Directory]::GetFiles($testDirectory).Count -ne 3) {
+        throw 'The standalone report did not bind the exact raw CSV, or produced extra evidence.'
+    }
+    Write-Host 'PASS independent same-second raw receipts and no-clobber writes'
+    $passed++
+}
+finally {
+    [System.IO.Directory]::Delete($testDirectory, $true)
+}
 Write-Host "$passed/$($passed + $failed)"
 if ($failed) { exit 1 }

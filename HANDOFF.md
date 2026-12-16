@@ -1,3 +1,5 @@
+- **Windows BIC-03 / comparative inference:** Each campaign retains one no-replace raw request CSV linked by exact name and SHA-256 in the v11 JSON summary. Winner rules are unchanged. One hundred thirty-five offline comparisons and file-fixture checks passed. No provider, real benchmark or native Windows run was performed.
+
 - **Windows BIC-07 / packaging evidence:** The offline collector can gate explicitly requested report lanes while keeping full collection and release status separate. An additional supplied inconsistency prevents scoped success. Sixty-eight synthetic checks passed, including fail-closed default behavior. No installer, native Windows or signing ran.
 
 - **Windows BIC-10 / Saved Symbols:** Go to the previous or next indexed declaration range in the exact reviewed file, without typing line numbers or opening source. Ninety-nine linked offline checks and four source parses passed; native WinUI, transport and LSP acceptance were NOT RUN.

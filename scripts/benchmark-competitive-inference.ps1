@@ -730,6 +730,33 @@ if($PauseBetweenStacks){
 }
 $all += Invoke-StackMatrixChecked 'Competitor' $competitor $CompetitorAuthHeader $CompetitorToken $CompetitorModel
 
+# Reserve output names without replacement. Hash the exact stream bytes where
+# requested, not another path read that could identify a different file.
+function Write-CompetitiveEvidenceFile([string]$path, [scriptblock]$lines, [switch]$Hash) {
+    $stream = [System.IO.File]::Open($path, [System.IO.FileMode]::CreateNew,
+        [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::Read)
+    try {
+        $writer = [System.IO.StreamWriter]::new($stream, [System.Text.UTF8Encoding]::new($false), 4096, $true)
+        try { & $lines | ForEach-Object { $writer.WriteLine([string]$_) } }
+        finally { $writer.Dispose() }
+
+        if ($Hash) {
+            $stream.Position = 0
+            return (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+    }
+    finally { $stream.Dispose() }
+}
+
+# Persist the measured rows once, before pairing and report assembly. Separate
+# same-second invocations remain independent, and a later error leaves the CSV.
+$evidenceRunId = $started.ToString("yyyyMMdd'T'HHmmss'Z'", [System.Globalization.CultureInfo]::InvariantCulture) +
+    '-' + [Guid]::NewGuid().ToString('N')
+$rawCsvName = "competitive-inference-requests-$evidenceRunId.csv"
+$csv = Join-Path $OutputDirectory $rawCsvName
+$rawCsvSha256 = Write-CompetitiveEvidenceFile $csv { $all | ConvertTo-Csv -NoTypeInformation } -Hash
+Write-Host "Per-request evidence: $csv"
+
 # Mandatory cells are paired by their own exact scheduled round/request slots.
 # Keep diagnostics for incomplete cells, but never award a win from a favorable subset.
 function Test-PositiveFiniteMetric($value) {
@@ -846,18 +873,13 @@ foreach($context in $ContextTargets){
     }
 }
 
-# The per-request rows are the evidence; write them even if the summary cannot be assembled, so a
-# run that ends inconclusive still leaves behind what it measured instead of nothing at all.
-$rawStamp=Get-Date -Format 'yyyyMMdd-HHmmss'
-$rawCsv=Join-Path $OutputDirectory "competitive-inference-requests-$rawStamp.csv"
-$all|Export-Csv $rawCsv -NoTypeInformation -Encoding UTF8
-Write-Host "Per-request evidence: $rawCsv"
-
 $losses=@($cells|Where-Object{-not $_.inconclusive -and -not $_.paRuXWin -and -not $_.tied})
 $ties=@($cells|Where-Object{$_.tied})
 $inconclusive=@($cells|Where-Object{$_.inconclusive})
 $summary=[pscustomobject]@{
-    schemaVersion=10; benchmark='external-openai-compatible-same-hardware-v10';
+    schemaVersion=11; benchmark='external-openai-compatible-same-hardware-v11';
+    evidenceRunId=$evidenceRunId;
+    requestEvidence=[pscustomobject]@{fileName=$rawCsvName;sha256=$rawCsvSha256};
     startedUtc=$started.ToString('o');completedUtc=[DateTime]::UtcNow.ToString('o');
     fairness=[pscustomobject]@{
         samePromptBytes=$true;sequentialStacks=$true;manualGpuResidencyHandoff=$PauseBetweenStacks;
@@ -874,11 +896,8 @@ $summary=[pscustomobject]@{
     cells=$cells.ToArray()
 }
 
-$stamp=Get-Date -Format 'yyyyMMdd-HHmmss'
-$json=Join-Path $OutputDirectory "competitive-inference-$stamp.json"
-$csv=Join-Path $OutputDirectory "competitive-inference-requests-$stamp.csv"
-$summary|ConvertTo-Json -Depth 16|Set-Content $json -Encoding UTF8
-$all|Export-Csv $csv -NoTypeInformation -Encoding UTF8
+$json=Join-Path $OutputDirectory "competitive-inference-$evidenceRunId.json"
+Write-CompetitiveEvidenceFile $json { $summary | ConvertTo-Json -Depth 16 }
 Write-Host ''
 Write-Host ("PaRuX won {0}/{1} mandatory runtime cells; {2} measured loss(es), {3} tied, {4} inconclusive." -f $summary.paRuXWins,$summary.mandatoryCells,$summary.paRuXLosses,$summary.tiedCells,$summary.inconclusiveCells)
 Write-Host "JSON: $json"
