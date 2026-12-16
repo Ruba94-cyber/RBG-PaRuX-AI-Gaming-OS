@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.Numerics;
+using PaRuX.Services;
 using System.Text;
 using Xunit;
 
@@ -59,18 +61,84 @@ public sealed class GlbVisiblePartInspectionTests
         Assert.Empty(inspected.PreviewParts);
     }
 
+    [Fact]
+    public void Read_only_part_dimensions_use_transformed_referenced_triangles_in_scene_axes()
+    {
+        const string nodes = """
+            "nodes":[{"mesh":0,"translation":[-4,9,20],"scale":[2,3,4]},
+            {"mesh":0,"translation":[7,-3,13],"scale":[1,2,3]},{"mesh":1}],
+            """;
+        byte[] source = MakeGlb(Scene, nodes, Meshes), original = source.ToArray();
+        var (_, parts) = LocalGlbPreview.ReadWithParts(source, default);
+        Assert.Equal(4, parts.Length);
+        Assert.Equal(new GlbPreviewPart(1, 0, 0, 0, 1), parts[0].Descriptor);
+        Assert.Equal(new GlbPreviewPart(1, 0, 2, 1, 1), parts[1].Descriptor);
+        Assert.Equal(new Vector3(7, -3, 13), parts[0].MinMetres);
+        Assert.Equal(new Vector3(8, 1, 22), parts[0].MaxMetres);
+        Assert.Equal((1000d, 4000d, 9000d), parts[0].SizeMillimetres);
+        Assert.Equal(parts[0].SizeMillimetres, parts[1].SizeMillimetres);
+        Assert.Equal(new Vector3(-4, 9, 20), parts[2].MinMetres);
+        Assert.Equal(new Vector3(-2, 15, 32), parts[2].MaxMetres);
+        Assert.Equal((2000d, 6000d, 12000d), parts[2].SizeMillimetres);
+        Assert.Equal(original, source);
+    }
+
+    [Fact]
+    public void Inspection_does_not_estimate_a_part_when_inventory_cannot_be_proven()
+    {
+        byte[] source = MakeGlb(Scene, Nodes, Meshes.Replace("\"material\":1", "\"material\":9"));
+        var (view, parts) = LocalGlbPreview.ReadWithParts(source, default);
+        Assert.NotNull(view);
+        Assert.Empty(parts);
+    }
+
+    [Fact]
+    public void Cancelled_review_does_not_parse_the_source()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.Throws<OperationCanceledException>(() => LocalGlbPreview.ReadWithParts(Array.Empty<byte>(), cts.Token));
+    }
+
+    [Fact]
+    public void Chat_displays_read_only_measurements_for_the_exact_selected_original_part()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.Glb.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = source.IndexOf("partChoice.SelectionChanged +=", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string handler = source[start..source.IndexOf("content.Children.Add(partChoice);", start, StringComparison.Ordinal)];
+        Assert.Contains("if (!StillHere()) return;", handler);
+        Assert.Contains("partInfo.Text = string.Empty;", handler);
+        Assert.Contains("var inspected = parts[partChoice.SelectedIndex];", handler);
+        Assert.Contains("inspected.SizeMillimetres", handler);
+        Assert.Contains("inspected.MinMetres", handler);
+        Assert.Contains("inspected.MaxMetres", handler);
+        Assert.DoesNotContain("SaveTransformedGlbCopyAsync", handler);
+        Assert.DoesNotContain("IsPrimaryButtonEnabled", handler);
+        int colorStart = source.IndexOf("GlbPreviewPart? SelectedColorPart()", StringComparison.Ordinal);
+        Assert.True(colorStart > start);
+        string colorSelection = source[colorStart..source.IndexOf("void UpdateColorControls()", colorStart, StringComparison.Ordinal)];
+        Assert.Contains("parts[partChoice.SelectedIndex].Descriptor", colorSelection);
+        Assert.Contains("item.Descriptor.MaterialIndex == material", colorSelection);
+        Assert.Contains("uses == 1 ? part : null", colorSelection);
+    }
+
     private static byte[] MakeGlb(string scenes, string nodes, string meshes)
     {
         byte[] json = Encoding.UTF8.GetBytes($$"""
             {"asset":{"version":"2.0"},{{scenes}}{{nodes}}
             {{meshes}}
-            "buffers":[{"byteLength":44}],"bufferViews":[{"buffer":0,"byteLength":36},
-            {"buffer":0,"byteOffset":36,"byteLength":6}],
-            "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+            "buffers":[{"byteLength":56}],"bufferViews":[{"buffer":0,"byteLength":48},
+            {"buffer":0,"byteOffset":48,"byteLength":6}],
+            "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3"},
             {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]}
             """);
         int jsonLength = (json.Length + 3) & ~3;
-        byte[] result = new byte[28 + jsonLength + 44];
+        byte[] result = new byte[28 + jsonLength + 56];
         void Word(int at, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(at), value);
         Word(0, GlbMeshConverter.GlbMagic);
         Word(4, 2);
@@ -80,13 +148,16 @@ public sealed class GlbVisiblePartInspectionTests
         result.AsSpan(20, jsonLength).Fill(0x20);
         json.CopyTo(result.AsSpan(20));
         int bin = 20 + jsonLength;
-        Word(bin, 44);
+        Word(bin, 56);
         Word(bin + 4, GlbMeshConverter.ChunkTypeBin);
         int start = bin + 8;
         BinaryPrimitives.WriteSingleLittleEndian(result.AsSpan(start + 12), 1f);
-        BinaryPrimitives.WriteSingleLittleEndian(result.AsSpan(start + 28), 1f);
-        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(start + 38), 1);
-        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(start + 40), 2);
+        BinaryPrimitives.WriteSingleLittleEndian(result.AsSpan(start + 28), 2f);
+        BinaryPrimitives.WriteSingleLittleEndian(result.AsSpan(start + 32), 3f);
+        // This extreme, unused vertex must not contribute to any part size.
+        BinaryPrimitives.WriteSingleLittleEndian(result.AsSpan(start + 36), 5000f);
+        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(start + 50), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(start + 52), 2);
         return result;
     }
 }

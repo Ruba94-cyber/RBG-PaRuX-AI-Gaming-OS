@@ -103,10 +103,10 @@ public sealed partial class ChatView
         Func<bool> StillHere, Action<ContentDialog?> setShowing, CancellationToken ct)
     {
         if (!StillHere()) return;
-        (byte[] source, PrintableStlViewport original, GlbPreviewPart[] parts, byte[] originalDigest) = await Task.Run(() =>
+        (byte[] source, PrintableStlViewport original, LocalGlbPreview.InspectedPart[] parts, byte[] originalDigest) = await Task.Run(() =>
         {
             byte[] bytes = ReadLocalGlb(path, ct);
-            var (view, projectedParts) = LocalGlbPreview.ReadWithParts(bytes);
+            var (view, projectedParts) = LocalGlbPreview.ReadWithParts(bytes, ct);
             return (bytes, view, projectedParts, ComputeGlbDigest(bytes, ct));
         }, ct);
         if (!StillHere()) return;
@@ -126,14 +126,21 @@ public sealed partial class ChatView
             for (int i = 0; i < parts.Length; i++)
                 partChoice.Items.Add(T($"Part {i + 1}", $"Parte {i + 1}"));
             var partInfo = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(partInfo, "Chat_GLB_OriginalPart_Dimensions");
             partChoice.SelectionChanged += (_, _) =>
             {
-                if (!StillHere() || (uint)partChoice.SelectedIndex >= (uint)parts.Length) return;
-                var part = parts[partChoice.SelectedIndex];
+                if (!StillHere()) return;
+                if ((uint)partChoice.SelectedIndex >= (uint)parts.Length)
+                {
+                    partInfo.Text = string.Empty;
+                    return;
+                }
+                var inspected = parts[partChoice.SelectedIndex];
+                var part = inspected.Descriptor;
                 int uses = 0;
                 if (part.MaterialIndex is int material)
                     foreach (var row in parts)
-                        if (row.MaterialIndex == material) uses++;
+                        if (row.Descriptor.MaterialIndex == material) uses++;
                 string node = part.NodeIndex is int n ? T($"Node index: {n}. ", $"Indice nodo: {n}. ") : "";
                 string materialInfo = part.MaterialIndex is int m
                     ? T($"Material index: {m} ({uses} parts in the original preview).",
@@ -141,6 +148,13 @@ public sealed partial class ChatView
                     : T("No explicit material.", "Nessun materiale esplicito.");
                 partInfo.Text = node + T($"Mesh index: {part.MeshIndex}. Primitive index: {part.PrimitiveIndex}. Triangles: {part.TriangleCount}. ",
                     $"Indice mesh: {part.MeshIndex}. Indice primitiva: {part.PrimitiveIndex}. Triangoli: {part.TriangleCount}. ") + materialInfo;
+                var (x, y, z) = inspected.SizeMillimetres;
+                partInfo.Text += "\n" + T("Original part size (X × Y × Z): ", "Ingombro parte originale (X × Y × Z): ")
+                    + $"{x:G6} × {y:G6} × {z:G6} mm";
+                var min = inspected.MinMetres;
+                var max = inspected.MaxMetres;
+                partInfo.Text += "\n" + T("Scene bounds (X, Y, Z in metres): ", "Limiti nella scena (X, Y, Z in metri): ")
+                    + $"({min.X:G9}; {min.Y:G9}; {min.Z:G9}) → ({max.X:G9}; {max.Y:G9}; {max.Z:G9})";
             };
             content.Children.Add(partChoice);
             content.Children.Add(partInfo);
@@ -425,11 +439,11 @@ public sealed partial class ChatView
             GlbPreviewPart? SelectedColorPart()
             {
                 if (partChoice is null || (uint)partChoice.SelectedIndex >= (uint)parts.Length) return null;
-                var part = parts[partChoice.SelectedIndex];
+                var part = parts[partChoice.SelectedIndex].Descriptor;
                 if (part.NodeIndex is null || part.MaterialIndex is not int material) return null;
                 int uses = 0;
                 foreach (var item in parts)
-                    if (item.MaterialIndex == material) uses++;
+                    if (item.Descriptor.MaterialIndex == material) uses++;
                 return uses == 1 ? part : null;
             }
 

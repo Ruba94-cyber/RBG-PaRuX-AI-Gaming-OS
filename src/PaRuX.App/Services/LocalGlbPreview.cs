@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Numerics;
 using System.Text.Json;
+using System.Threading;
 using PaRuX.Contracts;
 using PaRuX.Server;
 
@@ -22,10 +23,50 @@ internal static class LocalGlbPreview
         return PrintableStlViewport.FromGlbMesh(mesh.Positions, mesh.TriangleIndices, mesh.PreviewColorRuns);
     }
 
-    internal static (PrintableStlViewport View, GlbPreviewPart[] Parts) ReadWithParts(byte[] bytes)
+    internal readonly record struct InspectedPart(GlbPreviewPart Descriptor, Vector3 MinMetres, Vector3 MaxMetres)
     {
+        internal (double X, double Y, double Z) SizeMillimetres =>
+            (((double)MaxMetres.X - MinMetres.X) * 1000, ((double)MaxMetres.Y - MinMetres.Y) * 1000,
+                ((double)MaxMetres.Z - MinMetres.Z) * 1000);
+    }
+
+    internal static (PrintableStlViewport View, InspectedPart[] Parts) ReadWithParts(byte[] bytes, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
         GlbMeshData mesh = ReadMesh(bytes, readPreviewColors: true, inspectParts: true);
-        return (PrintableStlViewport.FromGlbMesh(mesh.Positions, mesh.TriangleIndices, mesh.PreviewColorRuns), mesh.PreviewParts);
+        var parts = MeasureParts(mesh, ct);
+        return (PrintableStlViewport.FromGlbMesh(mesh.Positions, mesh.TriangleIndices, mesh.PreviewColorRuns), parts);
+    }
+
+    private static InspectedPart[] MeasureParts(GlbMeshData mesh, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (mesh.PreviewParts.Length == 0) return Array.Empty<InspectedPart>();
+
+        // The GLB parser emits a complete inventory in index order, or no
+        // inventory. Measure emitted triangles in GLB X/Y/Z, not unused
+        // accessor vertices, the whole scene or the viewport's Z-up axes.
+        var parts = new InspectedPart[mesh.PreviewParts.Length];
+        int start = 0;
+        for (int p = 0; p < parts.Length; p++)
+        {
+            ct.ThrowIfCancellationRequested();
+            GlbPreviewPart descriptor = mesh.PreviewParts[p];
+            if (descriptor.TriangleCount < 1 || descriptor.TriangleCount > (mesh.TriangleIndices.Length - start) / 3)
+                return Array.Empty<InspectedPart>();
+            int end = start + 3 * descriptor.TriangleCount;
+            Vector3 min = mesh.Positions[mesh.TriangleIndices[start]], max = min;
+            for (int i = start + 1; i < end; i++)
+            {
+                if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
+                Vector3 position = mesh.Positions[mesh.TriangleIndices[i]];
+                min = Vector3.Min(min, position);
+                max = Vector3.Max(max, position);
+            }
+            parts[p] = new(descriptor, min, max);
+            start = end;
+        }
+        return start == mesh.TriangleIndices.Length ? parts : Array.Empty<InspectedPart>();
     }
 
     internal static Vector3 ModelBoundsMetres(PrintableStlViewport preview)
