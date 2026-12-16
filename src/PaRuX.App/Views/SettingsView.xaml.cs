@@ -103,6 +103,7 @@ namespace PaRuX.Views
                 _diagnosticRefresh?.Cancel();
                 _diagTimer.Stop();
                 _backupRestoreViewRevision++;
+                RetireCorporateBackupExport();
                 _consoleCurrentMonitorRevision++;
                 RetireBenchmarkTargetDisplay();
                 UnsubscribeFromTvConnectionObservation();
@@ -354,6 +355,7 @@ namespace PaRuX.Views
                 _benchmarkReviewVisit++;
                 RetireBenchmarkTargetDisplay();
             }
+            if (_selectedSettingsCategory == "Data" && category != "Data") RetireCorporateBackupExport();
             _selectedSettingsCategory = category;
             if (category != "Advanced")
                 _diagnosticRefresh?.Cancel();
@@ -1338,6 +1340,7 @@ namespace PaRuX.Views
 
         private async void ClearSafetySnapshots_Click(object sender, RoutedEventArgs e)
         {
+            RetireCorporateBackupExport();
             try
             {
                 var confirm = BackupRestoreDecisionPresenter.ConfirmClearSafetySnapshots();
@@ -1365,6 +1368,11 @@ namespace PaRuX.Views
 
         private async void ExportBackup_Click(object sender, RoutedEventArgs e)
         {
+            if (CorporateMode.IsActive)
+            {
+                await ExportCorporateBackupCopyAsync();
+                return;
+            }
             try
             {
                 var picker = new FileSavePicker
@@ -1389,8 +1397,87 @@ namespace PaRuX.Views
             }
         }
 
+        private CancellationTokenSource? _corporateBackupExport;
+
+        private void RetireCorporateBackupExport()
+        {
+            var pending = _corporateBackupExport;
+            _corporateBackupExport = null;
+            if (pending is null) return;
+            try { pending.Cancel(); }
+            catch (AggregateException) { /* The retired export cannot publish. */ }
+            if (BackupStatus != null) BackupStatus.Text = string.Empty;
+        }
+
+        private async Task ExportCorporateBackupCopyAsync()
+        {
+            if (!IsLoaded || Visibility != Visibility.Visible || _selectedSettingsCategory != "Data"
+                || _corporateBackupExport is not null || XamlRoot is not { } root) return;
+            using var lifetime = new CancellationTokenSource();
+            _corporateBackupExport = lifetime;
+            long visibility = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible && ReferenceEquals(_corporateBackupExport, lifetime))
+                    RetireCorporateBackupExport();
+            });
+            bool OwnsVisit() => ReferenceEquals(_corporateBackupExport, lifetime) && !lifetime.IsCancellationRequested
+                && IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root) && _selectedSettingsCategory == "Data";
+            try
+            {
+                ShowBackupStatus(T("Choose a local folder that is not shared or synced for a new backup ZIP. Existing files are never replaced.",
+                    "Scegli una cartella locale non condivisa né sincronizzata per un nuovo ZIP di backup. I file esistenti non vengono sostituiti."));
+                var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+                picker.FileTypeFilter.Add("*");
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
+                Windows.Storage.StorageFolder? folder = await picker.PickSingleFolderAsync();
+                if (!OwnsVisit()) return;
+                if (folder == null)
+                {
+                    ShowBackupStatus(T("Backup cancelled. No ZIP was prepared.", "Backup annullato. Nessuno ZIP preparato."));
+                    return;
+                }
+
+                string path = folder.Path;
+                var destination = await Task.Run(() => CorporateBackupExportCopy.ObserveFolder(path), lifetime.Token);
+                if (!OwnsVisit()) return;
+                if (destination is null)
+                {
+                    ShowBackupStatus(T("Choose an available folder on a local NTFS or ReFS disk, not a redirected folder. No ZIP was prepared.",
+                        "Scegli una cartella disponibile su un disco locale NTFS o ReFS, non una cartella reindirizzata. Nessuno ZIP preparato."));
+                    return;
+                }
+
+                ShowBackupStatus(T("Preparing a new local backup copy…", "Preparazione di una nuova copia di backup locale…"));
+                string? published = await CorporateBackupExportCopy.PrepareAndSaveAsync(
+                    destination, BackupClient.Current.ExportAsync, DateTime.UtcNow, Guid.NewGuid(), OwnsVisit, lifetime.Token);
+                if (!OwnsVisit()) return;
+                if (published is null)
+                {
+                    ShowBackupStatus(T("No backup ZIP was saved. Check that the selected folder is still available.",
+                        "Non è stato salvato alcuno ZIP. Verifica che la cartella selezionata sia ancora disponibile."));
+                    return;
+                }
+
+                ShowBackupStatus(T($"Saved {published} in the folder you selected. This does not verify a restore.",
+                    $"Salvato {published} nella cartella selezionata. Il ripristino non è stato verificato."));
+            }
+            catch (Exception ex)
+            {
+                if (!OwnsVisit()) return;
+                Log.Write("Corporate backup export failed: " + ex.GetType().Name);
+                ShowBackupStatus(T("Could not confirm a new backup ZIP. Check the selected folder before trying again; no existing ZIP was replaced.",
+                    "Impossibile confermare un nuovo ZIP di backup. Controlla la cartella prima di riprovare: nessuno ZIP esistente è stato sostituito."));
+            }
+            finally
+            {
+                UnregisterPropertyChangedCallback(VisibilityProperty, visibility);
+                if (ReferenceEquals(_corporateBackupExport, lifetime)) _corporateBackupExport = null;
+            }
+        }
+
         private async void ExportAllChats_Click(object sender, RoutedEventArgs e)
         {
+            RetireCorporateBackupExport();
             try
             {
                 var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
@@ -1422,6 +1509,7 @@ namespace PaRuX.Views
 
         private async void ImportBackup_Click(object sender, RoutedEventArgs e)
         {
+            RetireCorporateBackupExport();
             XamlRoot? origin = XamlRoot;
             int revision = _backupRestoreViewRevision;
             bool IsCurrent() => origin != null && IsLoaded && ReferenceEquals(XamlRoot, origin)

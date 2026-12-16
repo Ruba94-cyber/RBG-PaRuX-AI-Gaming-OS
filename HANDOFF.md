@@ -1,3 +1,5 @@
+- **Windows Corporate / backup export:** Choose an ordinary local folder before preparing a new backup ZIP. A restricted staging file and non-replacing publication avoid overwriting an earlier backup; leaving the view retires the export. Thirty-one linked temporary-filesystem and inert-transport checks passed. Native picker, Windows ACL, external sync behavior and restore were NOT RUN.
+
 - **Windows BIC-13 / STL height continuity evidence:** A read-only checker verifies the exact pre-edit synthetic STL and compares all ordered XY and scaled Z vertices on the raised copy. Six Python fixtures passed; a managed 5,496-triangle stand fixture preserved XY and rose 2.25 mm with maximum deviation under 0.001 mm. Bore diameter, topology, native Chat, slicer and printing were NOT RUN by this checker.
 
 - **Windows BIC-04 / Diagnostics refresh:** Hidden settings no longer read Diagnostics, and timer/manual reads share one cancellable slot. Retired results do not publish on reopen; Agents keeps its existing cadence. Three repository contracts and three extracted inert scenarios passed. Native WinUI, GPU timing and physical driver tests were NOT RUN.
