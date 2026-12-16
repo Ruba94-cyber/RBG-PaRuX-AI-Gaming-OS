@@ -7,6 +7,7 @@ means the plan was invalid. This checks neither artifact format nor the truth of
 Use --rehash-artifacts for a full second read before handoff; even that is not an atomic snapshot.
 Use --compare-rebuild with a second plan to check matching bytes from distinct local inputs
 claiming the same source commit; it does not prove that the inputs came from independent builds.
+Use --expected-source-commit to require the exact declared commit reviewed separately.
 """
 from __future__ import annotations
 
@@ -31,6 +32,10 @@ UNVERIFIED = "NOT VERIFIED"
 
 
 class InvalidInput(ValueError):
+    pass
+
+
+class SourceCommitMismatch(InvalidInput):
     pass
 
 
@@ -206,12 +211,19 @@ def _reobserve_inventory(witness, distributions, *, stage="collection", rehash_s
     return changed
 
 
-def inventory(plan_path, *, rehash_artifacts=False):
-    result, _ = _inventory_with_observations(plan_path, rehash_small_inputs=True, rehash_artifacts=rehash_artifacts)
+def inventory(plan_path, *, rehash_artifacts=False, expected_source_commit=None):
+    result, _ = _inventory_with_observations(plan_path, rehash_small_inputs=True,
+        rehash_artifacts=rehash_artifacts, expected_source_commit=expected_source_commit)
+    if expected_source_commit is not None:
+        result["expectedSourceCommit"] = expected_source_commit
     return result
 
 
-def _inventory_with_observations(plan_path, *, rehash_small_inputs=False, rehash_artifacts=False):
+def _inventory_with_observations(plan_path, *, rehash_small_inputs=False, rehash_artifacts=False,
+                                expected_source_commit=None):
+    require(expected_source_commit is None or
+            isinstance(expected_source_commit, str) and HEX40.fullmatch(expected_source_commit),
+            "expected source commit must be a lowercase 40-hex commit")
     require(not linked(plan_path.lstat()), "linked input plan is not allowed")
     path = plan_path.resolve(strict=True)
     _, plan_digest, plan_stamp, data = measure(path, MAX_JSON, collect=True)
@@ -222,6 +234,8 @@ def _inventory_with_observations(plan_path, *, rehash_small_inputs=False, rehash
     require(isinstance(revision, str) and HEX40.fullmatch(revision), "expected a lowercase 40-hex source commit")
     inputs = plan["artifacts"]
     require(isinstance(inputs, dict) and inputs.keys() <= KINDS.keys(), "unsupported distribution in plan")
+    if expected_source_commit is not None and revision != expected_source_commit:
+        raise SourceCommitMismatch("a declared source commit does not match the reviewed commit")
     path_claims = {}
     file_claims = {plan_stamp[:2]: {None}}
     artifact_claims = {}
@@ -325,10 +339,10 @@ def _inventory_with_observations(plan_path, *, rehash_small_inputs=False, rehash
     return report, witness
 
 
-def compare_rebuilds(candidate_plan, rebuild_plan, *, rehash_artifacts=False):
+def compare_rebuilds(candidate_plan, rebuild_plan, *, rehash_artifacts=False, expected_source_commit=None):
     """Compare two valid input inventories without running either build or a package."""
-    candidate, first = _inventory_with_observations(candidate_plan)
-    rebuild, second = _inventory_with_observations(rebuild_plan)
+    candidate, first = _inventory_with_observations(candidate_plan, expected_source_commit=expected_source_commit)
+    rebuild, second = _inventory_with_observations(rebuild_plan, expected_source_commit=expected_source_commit)
     require(first.canonical_plan != second.canonical_plan and first.plan_stamp[:2] != second.plan_stamp[:2],
             "rebuild comparison requires two physically distinct plan files")
 
@@ -387,7 +401,8 @@ def compare_rebuilds(candidate_plan, rebuild_plan, *, rehash_artifacts=False):
             "scope": "exact lengths and SHA-256 from supplied local inputs and receipts; not an atomic snapshot",
             "artifactRecheck": "CONTENT HASH" if rehash_artifacts else "METADATA ONLY",
             "independentBuildOrigin": UNVERIFIED, "signatures": UNVERIFIED, "artifactFormats": UNVERIFIED,
-            "nativeAcceptance": UNVERIFIED, "releaseReadiness": UNVERIFIED, "artifacts": entries}
+            "nativeAcceptance": UNVERIFIED, "releaseReadiness": UNVERIFIED, "artifacts": entries} | (
+                {"expectedSourceCommit": expected_source_commit} if expected_source_commit is not None else {})
 
 
 def main():
@@ -397,12 +412,20 @@ def main():
                         help="compare a second supplied candidate plan without building or signing")
     parser.add_argument("--rehash-artifacts", action="store_true",
                         help="read candidate artifact bytes again at the end (slower, not atomic)")
+    parser.add_argument("--expected-source-commit",
+                        help="require an independently reviewed lowercase 40-hex commit in every supplied plan")
     args = parser.parse_args()
+    key = "comparisonStatus" if args.compare_rebuild is not None else "inventoryStatus"
     try:
-        report = (compare_rebuilds(args.plan, args.compare_rebuild, rehash_artifacts=args.rehash_artifacts)
-                  if args.compare_rebuild is not None else inventory(args.plan, rehash_artifacts=args.rehash_artifacts))
+        options = {"rehash_artifacts": args.rehash_artifacts, "expected_source_commit": args.expected_source_commit}
+        report = (compare_rebuilds(args.plan, args.compare_rebuild, **options)
+                  if args.compare_rebuild is not None else inventory(args.plan, **options))
+    except SourceCommitMismatch as error:
+        print(json.dumps({key: "BLOCKED", "error": str(error),
+                          "expectedSourceCommit": args.expected_source_commit, "releaseReadiness": UNVERIFIED},
+                         sort_keys=True))
+        return 1
     except (OSError, ValueError, RuntimeError) as error:
-        key = "comparisonStatus" if args.compare_rebuild is not None else "inventoryStatus"
         print(json.dumps({key: "INVALID", "error": str(error) if isinstance(error, InvalidInput)
                           else "plan missing, unreadable or malformed"}, sort_keys=True))
         return 2

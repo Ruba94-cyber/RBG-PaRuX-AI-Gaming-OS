@@ -1,3 +1,5 @@
+- **Windows BIC-07 / pre-signing:** Inventory and rebuild comparison can require the exact separately reviewed commit. Mismatching declarations block reading the affected plan's artifacts; declarations are not provenance. Twenty-eight focused and sixty-eight collector regression checks passed offline. No actual artifact, build, native Windows or signing ran.
+
 - **Windows / paired Incognito acceptance:** The metadata-only checker now requires private follow-up, absence on the originating device after restart, and explicit refusal without ordinary fallback on both paired clients. Ten synthetic checks passed. Physical device acceptance, pairing and history inspection were NOT RUN.
 
 - **Windows BIC-16 / Simple Start:** Dated saved discovery and initial offline examples are informational, without live fit labels or new download actions. Only a current reviewed discovery can offer a new download; existing reviewed transfers are unchanged. The 134 linked tests and six syntax parses passed. WinUI, live publisher and transfers were NOT RUN.

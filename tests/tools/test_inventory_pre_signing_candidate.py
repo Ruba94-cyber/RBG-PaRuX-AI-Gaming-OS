@@ -41,11 +41,13 @@ class PreSigningInventoryTests(unittest.TestCase):
                                signature="unsigned", pairedDeviceAcceptance="NOT RUN")
             (self.root / receipt_path).write_text(json.dumps(receipt), encoding="utf-8")
 
-    def invoke(self, plan_text=None, *, rehash_artifacts=False):
+    def invoke(self, plan_text=None, *, rehash_artifacts=False, expected_source_commit=None):
         self.plan_path.write_text(json.dumps(self.plan) if plan_text is None else plan_text, encoding="utf-8")
         arguments = [sys.executable, "-B", str(SCRIPT), str(self.plan_path)]
         if rehash_artifacts:
             arguments.append("--rehash-artifacts")
+        if expected_source_commit is not None:
+            arguments.extend(("--expected-source-commit", expected_source_commit))
         run = subprocess.run(arguments, capture_output=True, text=True, timeout=10)
         self.assertEqual("", run.stderr)
         return run.returncode, json.loads(run.stdout), run.stdout
@@ -81,6 +83,56 @@ class PreSigningInventoryTests(unittest.TestCase):
                              capture_output=True, text=True, timeout=10)
         self.assertEqual("", run.stderr)
         return run.returncode, json.loads(run.stdout), run.stdout
+
+    def test_inventory_matches_a_reviewed_commit_without_attesting_build_origin(self):
+        code, result, _ = self.invoke(expected_source_commit=REVISION)
+        self.assertEqual(0, code)
+        self.assertEqual(REVISION, result["expectedSourceCommit"])
+        self.assertEqual("RECEIPTS MATCHED", result["inventoryStatus"])
+        self.assertEqual("NOT VERIFIED", result["releaseReadiness"])
+
+        code, result, raw = self.invoke(expected_source_commit="b" * 40)
+        self.assertEqual(1, code)
+        self.assertEqual("BLOCKED", result["inventoryStatus"])
+        self.assertNotIn("artifacts", result)
+        self.assertNotIn(str(self.root), raw)
+        self.assertNotIn(REVISION, raw)
+
+        code, result, _ = self.invoke(expected_source_commit="A" * 40)
+        self.assertEqual(2, code)
+        self.assertEqual("INVALID", result["inventoryStatus"])
+
+    def test_matching_assets_from_the_wrong_source_do_not_pass_reviewed_comparison(self):
+        other = self.rebuild_fixture()
+        code, result, _ = self.compare_cli(other / "plan.json", "--expected-source-commit", "b" * 40)
+        self.assertEqual(1, code)
+        self.assertEqual("BLOCKED", result["comparisonStatus"])
+        self.assertNotIn("artifacts", result)
+        code, result, _ = self.compare_cli(other / "plan.json", "--expected-source-commit", REVISION)
+        self.assertEqual(0, code)
+        self.assertEqual(REVISION, result["expectedSourceCommit"])
+        self.assertEqual("MATCHED BYTES", result["comparisonStatus"])
+        self.assertEqual("NOT VERIFIED", result["independentBuildOrigin"])
+
+    def test_wrong_rebuild_source_is_refused_before_reading_any_rebuild_artifact(self):
+        other = self.rebuild_fixture()
+        rebuild_plan = other / "plan.json"
+        rebuild_plan.write_text(json.dumps(self.plan | {"sourceCommit": "b" * 40}), encoding="utf-8")
+        spec = importlib.util.spec_from_file_location("pre_signing_inventory", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        measure = module.measure
+        touched = []
+
+        def observe(path, *args, **kwargs):
+            if other in path.parents:
+                touched.append(path)
+            return measure(path, *args, **kwargs)
+
+        with patch.object(module, "measure", side_effect=observe):
+            with self.assertRaises(module.SourceCommitMismatch):
+                module.compare_rebuilds(self.plan_path, rebuild_plan, expected_source_commit=REVISION)
+        self.assertEqual([rebuild_plan], touched)
 
     def test_compare_matches_exact_bytes_not_build_origin_or_native_acceptance(self):
         other = self.rebuild_fixture()
