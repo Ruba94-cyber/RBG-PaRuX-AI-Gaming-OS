@@ -127,6 +127,7 @@ public sealed class NavigationLayoutReachabilityTests
             CheckNativeDpi(app, nativeCell, expectedDpi, width, height, "after initial resize");
             bool nativeInput = expectedDpi.HasValue;
             SetNavigationPane(app, open: false);
+            AssertCtrlFReopensChatSearchWithoutChangingDraft(app);
             AssertAllReachable(app, AdvancedWorkspaces, "collapsed-pane", nativeInput);
             SetNavigationPane(app, open: true);
             AssertAllReachable(app, AdvancedWorkspaces, "reopened-pane", nativeInput);
@@ -170,6 +171,49 @@ public sealed class NavigationLayoutReachabilityTests
         }
         UiWait.For(() => IsPaneOpen(app) == open, open
             ? "navigation pane open with chat search visible" : "navigation pane collapsed with chat search hidden");
+    }
+
+    private static void AssertCtrlFReopensChatSearchWithoutChangingDraft(UiTestApplication app)
+    {
+        const string searchId = "MainWindow_ChatSearch_TextBox";
+        const string query = "0007";
+        const string draft = "Unsent synthetic keyboard matrix draft";
+        AutomationElement? FindSearchEdit() => app.MainWindow.FindFirstDescendant(cf => cf.ByAutomationId(searchId))
+            ?.FindFirstDescendant(cf => cf.ByControlType(ControlType.Edit));
+
+        // Set up only isolated fixture state, then exercise the actual key chord from the composer.
+        SetNavigationPane(app, open: true);
+        UiWait.For(() => FindSearchEdit() is { } edit && !edit.Properties.IsOffscreen.ValueOrDefault,
+            "history search editor visible before shortcut fixture setup");
+        FindSearchEdit()!.AsTextBox().Text = query;
+        var chat = new ChatPage(app.MainWindow);
+        chat.EnterPrompt(draft);
+        SetNavigationPane(app, open: false);
+        var prompt = chat.Prompt;
+        app.MainWindow.SetForeground();
+        prompt.Focus();
+        UiWait.ForStable(() => !IsPaneOpen(app) && prompt.Properties.HasKeyboardFocus.ValueOrDefault,
+            "collapsed history pane and focused unsent Chat composer");
+
+        // No UIA invocation or focus fallback can satisfy this keyboard assertion.
+        bool SearchHasFocus() => FindSearchEdit() is { } edit && !edit.Properties.IsOffscreen.ValueOrDefault
+            && edit.Properties.HasKeyboardFocus.ValueOrDefault;
+        UiWait.InputUntil(() => Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_F),
+            SearchHasFocus, "Ctrl+F opens the pane and focuses its existing history search");
+        UiWait.ForStable(SearchHasFocus, "history search keyboard focus after Ctrl+F");
+        var search = FindSearchEdit()!.AsTextBox();
+        Assert.Equal(query, search.Text);
+        var window = app.MainWindow.Properties.BoundingRectangle.ValueOrDefault;
+        var bounds = search.Properties.BoundingRectangle.ValueOrDefault;
+        Assert.True(bounds.Width > 0 && bounds.Height > 0 && bounds.Left >= window.Left
+            && bounds.Right <= window.Right && bounds.Top >= window.Top && bounds.Bottom <= window.Bottom,
+            "Focused history search must fit inside the owned window.");
+
+        search.Text = string.Empty;
+        SetNavigationPane(app, open: false);
+        AssertWorkspaceLanding(app, ChatWorkspace, "after Ctrl+F");
+        Assert.Equal(draft, chat.Prompt.Text);
+        chat.EnterPrompt(string.Empty);
     }
 
     private static void EnableAdvancedFromNavigation(UiTestApplication app, MainWindowPage main)

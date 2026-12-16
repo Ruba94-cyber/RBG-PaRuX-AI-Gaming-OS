@@ -112,6 +112,30 @@ namespace PaRuX.Server.Tests
         }
 
         [Fact]
+        public void Collapsed_pane_matrix_requires_real_history_shortcut_and_preserves_chat_draft()
+        {
+            string root = FindRepositoryRoot();
+            string ui = File.ReadAllText(Path.Combine(root, "tests", "PaRuX.UITests", "Tests", "NavigationLayoutReachabilityTests.cs"));
+            int collapsed = ui.IndexOf("public void Collapsed_navigation_pane_keeps_every_workspace_reachable_and_can_be_reopened", StringComparison.Ordinal);
+            Assert.True(collapsed >= 0);
+            int call = ui.IndexOf("AssertCtrlFReopensChatSearchWithoutChangingDraft(app);", collapsed, StringComparison.Ordinal);
+            Assert.True(call > collapsed);
+            int phase = ui.IndexOf("CheckNativeDpi(app, nativeCell, expectedDpi, width, height, \"after reopening pane\");", call, StringComparison.Ordinal);
+            Assert.True(phase > call);
+            int method = ui.IndexOf("private static void AssertCtrlFReopensChatSearchWithoutChangingDraft(", phase, StringComparison.Ordinal);
+            Assert.True(method > phase);
+            int next = ui.IndexOf("private static void EnableAdvancedFromNavigation(", method, StringComparison.Ordinal);
+            Assert.True(next > method);
+            string body = ui[method..next];
+            Assert.Contains("Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_F)", body);
+            Assert.Contains("edit.Properties.HasKeyboardFocus.ValueOrDefault", body);
+            Assert.Contains("Assert.Equal(query, search.Text);", body);
+            Assert.Contains("Assert.Equal(draft, chat.Prompt.Text);", body);
+            Assert.DoesNotContain("search.Focus()", body);
+            Assert.DoesNotContain(".Invoke(", body);
+        }
+
+        [Fact]
         public void CanonicalOrder_Equals_NavigationViewItem_Order_In_MainWindowXaml()
         {
             // Acceptance (1): the canonical order equals the NavigationViewItem order in MainWindow.xaml
