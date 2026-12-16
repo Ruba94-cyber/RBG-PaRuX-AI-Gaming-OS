@@ -203,14 +203,81 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         Assert.True(run.TryStageCollection(new([page], 1, 0, 0, 0)));
         Assert.True(run.TryParkForAvailability());
         Schedules.ReconcileInterruptedRun(revision, globalStopObservedUtc: due.AddTicks(-1));
+        Assert.Null(Schedules.Read(revision)!.StopRequestedRunId);
         Assert.Throws<IOException>(() => Schedules.ReconcileInterruptedRun(revision, globalStopObservedUtc: due));
         Assert.Equal(run.Claim, Schedules.Read(revision)!.ActiveRun);
+        Assert.Equal(run.Claim.RunId, Schedules.Read(revision)!.StopRequestedRunId);
+        Assert.True(run.MustStop);
         run.Dispose();
         Schedules.ReconcileInterruptedRun(revision, globalStopObservedUtc: due.AddTicks(-1));
         Assert.Equal(run.Claim, Schedules.Read(revision)!.ActiveRun);
         Schedules.ReconcileInterruptedRun(revision, globalStopObservedUtc: due);
         Assert.Equal(run.Claim, Schedules.Read(revision)!.LastSettledRun);
         Assert.Equal(GoalResearchRunOutcome.Interrupted, Schedules.Read(revision)!.LastOutcome);
+
+        _clock.Now = due.AddHours(1);
+        using var later = Schedules.TryClaim(revision, allowLocalDraft: true)!;
+        Assert.NotEqual(run.Claim.RunId, later.Claim.RunId);
+        Schedules.ReconcileInterruptedRun(revision, globalStopObservedUtc: due);
+        Assert.Equal(later.Claim, Schedules.Read(revision)!.ActiveRun);
+        Assert.Null(Schedules.Read(revision)!.StopRequestedRunId);
+        Assert.False(later.MustStop);
+    }
+
+    [Fact]
+    public async Task Universal_stop_survives_a_busy_execution_lease_and_the_next_host_without_replaying_the_draft()
+    {
+        string revision = ApproveDraft();
+        _clock.Now = _clock.Now.AddHours(1);
+        GoalResearchRunClaim previous;
+        const string priorPhrase = "A private synthetic prior observation.";
+        using (var complete = Schedules.TryClaim(revision, allowLocalDraft: true)!)
+        {
+            previous = complete.Claim;
+            var priorSource = new GoalResearchPage("https://one.example.com/article", "Source", priorPhrase, false,
+                _clock.Now, new("2026-12-05", "date"));
+            var priorDraft = new GoalResearchDraft([new(1, priorPhrase)], [new("Prior private draft", "Unknown", [1])],
+                "fixture.gguf", "fixture.gguf", false, false);
+            Assert.True(complete.TrySaveDraft(new([priorSource], 1, 0, 0, 0),
+                new(GoalResearchDraftOutcome.Ready, priorDraft), default));
+        }
+        _clock.Now = _clock.Now.AddHours(1);
+        using var held = Schedules.TryClaim(revision, allowLocalDraft: true)!;
+        var staged = new GoalResearchPage("https://one.example.com/article", "Source", "Private current observation",
+            false, _clock.Now, new("2026-12-05", "date"));
+        Assert.True(held.TryStageCollection(new([staged], 1, 0, 0, 0)));
+        Assert.True(held.TryParkForAvailability());
+        int calls = 0;
+        var pipeline = new GoalResearchDraftPipeline((_, _, _, _, _) =>
+        {
+            calls++;
+            return Task.FromResult<GoalResearchStageOutput?>(null);
+        });
+        GoalResearchHostedService Build() => Host((_, _, _) => { calls++; return Task.FromResult(Leads()); },
+            (request, ct) => { calls++; return Page(request, ct); }, drafts: pipeline);
+        _pause.IsPaused = true;
+        using (var firstHost = Build())
+            await firstHost.TickAsync(default); // The still-held lease refuses settlement, not STOP intent.
+        var stopped = Schedules.Read(revision)!;
+        Assert.Equal(held.Claim, stopped.ActiveRun);
+        Assert.Equal(previous, stopped.LastCollection!.Run);
+        Assert.Equal(0, calls);
+        _pause.IsPaused = false;
+        held.Dispose(); // Simulate the other Core releasing the exact abandoned claim.
+        using (var secondHost = Build())
+            await secondHost.TickAsync(default);
+
+        var final = Schedules.Read(revision)!;
+        Assert.Equal(0, calls);
+        Assert.Equal(held.Claim.RunId, stopped.StopRequestedRunId);
+        Assert.Null(final.ActiveRun);
+        Assert.Null(final.StopRequestedRunId);
+        Assert.Null(final.StagedCollection);
+        Assert.False(final.ParkedForAvailability);
+        Assert.Equal(held.Claim, final.LastSettledRun);
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, final.LastOutcome);
+        Assert.Equal(previous, final.LastCollection!.Run);
+        Assert.Equal("Prior private draft", final.LastCollection.DraftResult!.Draft!.Ideas.Single().Idea);
     }
 
     [Theory]
