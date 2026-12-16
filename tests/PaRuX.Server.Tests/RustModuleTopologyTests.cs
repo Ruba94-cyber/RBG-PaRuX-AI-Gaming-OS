@@ -158,6 +158,36 @@ public sealed class RustModuleTopologyTests : IDisposable
         Assert.Equal(2L, sql.ExecuteScalar());
     }
 
+    [Theory]
+    [InlineData("/* outer\n/* inner */\npub fn fake() {}\n*/")]
+    [InlineData("const SAMPLE: &str = r###\"\npub fn fake() {}\n\"# not a terminator\npub fn fake() {}\n\"###;")]
+    [InlineData("const SAMPLE: &[u8] = br\"\npub fn fake() {}\n\";")]
+    [InlineData("const SAMPLE: &str = \"\npub fn fake() {}\n\";")]
+    [InlineData("// ordinary source with no embedded declaration")]
+    public void Saved_Rust_symbols_ignore_examples_and_keep_physical_lines_after_doc_comments(string fixture)
+    {
+        const string body = "\n/// An example with an open parenthesis (\npub async fn actual(\n    value: i32,\n) {}\nmod real;";
+        int actualLine = fixture.Count(ch => ch == '\n') + 3;
+        Write(Importer, fixture + body);
+        Write("src/real.rs", "pub fn confirmed() {}");
+        Sync();
+
+        string key = SavedRepoSymbolSearchPolicy.RepositoryKey(_root)!;
+        Assert.Empty(_graph.BrowseSavedSymbols(key, "fake", CancellationToken.None).Symbols);
+        var symbol = Assert.Single(_graph.BrowseSavedSymbols(key, "actual", CancellationToken.None).Symbols);
+        Assert.Equal(Importer, symbol.RelativePath);
+        Assert.Equal(actualLine, symbol.IndexedLine);
+        Assert.Contains("value: i32", Assert.Single(_graph.ListEntities("symbol"), item => item.Name == "actual").MetadataJson);
+        Assert.Equal(FileRow("src/real.rs").Id, Assert.Single(Imports()).ToEntityId);
+
+        Write(Importer, "pub fn replaced() {}\n" + fixture + body);
+        Assert.False(Sync().FullRebuild);
+        Assert.Empty(_graph.BrowseSavedSymbols(key, "fake", CancellationToken.None).Symbols);
+        Assert.Equal(actualLine + 1,
+            Assert.Single(_graph.BrowseSavedSymbols(key, "actual", CancellationToken.None).Symbols).IndexedLine);
+        Assert.Single(_graph.BrowseSavedSymbols(key, "replaced", CancellationToken.None).Symbols);
+    }
+
     private SemanticRepositorySyncResult Sync() => Assert.Single(_service.Sync(_request).Repositories);
     private ContextEntityDto FileRow(string path) => Assert.Single(_graph.ListEntities("file"), row => row.Name == path);
     private IReadOnlyList<ContextRelationDto> Imports() =>

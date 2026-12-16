@@ -1427,14 +1427,14 @@ public sealed class RepoIndexService
         }
     }
 
-    // Restrict the existing one-line module heuristic to Rust source, not
-    // examples in nested comments, cooked strings or hash-delimited raw strings.
-    private sealed class RustModuleLexicalState
+    // Restrict the one-line Rust import and declaration heuristics to source,
+    // not examples in nested comments, cooked strings or hash-delimited raw strings.
+    private sealed class RustLexicalState
     {
         private int _commentDepth;
         private int _rawHashes = -1;
         private bool _quoted;
-        internal bool CanReadModule => _commentDepth == 0 && _rawHashes < 0 && !_quoted;
+        internal bool StartsInCode => _commentDepth == 0 && _rawHashes < 0 && !_quoted;
 
         internal void Observe(ReadOnlySpan<char> line, CancellationToken ct)
         {
@@ -1505,7 +1505,7 @@ public sealed class RepoIndexService
         var specs = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         JvmImportLexicalState? jvm = extension is ".java" or ".kt" ? new(extension == ".kt") : null;
-        RustModuleLexicalState? rust = extension == ".rs" ? new() : null;
+        RustLexicalState? rust = extension == ".rs" ? new() : null;
         foreach (string line in lines.Take(20_000))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -1517,7 +1517,7 @@ public sealed class RepoIndexService
             }
             if (rust is not null)
             {
-                bool canReadModule = rust.CanReadModule;
+                bool canReadModule = rust.StartsInCode;
                 rust.Observe(line, cancellationToken);
                 if (!canReadModule) continue;
             }
@@ -1962,16 +1962,39 @@ public sealed class RepoIndexService
         };
 
         var results = new List<(string Name, string Signature, int LineNumber)>();
-        foreach ((string text, int lineNumber) in JoinContinuationLines(lines, cancellationToken))
+        bool rust = extension == ".rs";
+        IEnumerable<(string Text, int LineNumber)> sourceLines = rust
+            ? RustDeclarationLines(lines, cancellationToken) : JoinContinuationLines(lines, cancellationToken);
+        foreach ((string text, int lineNumber) in sourceLines)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Match match = matcher(text);
             if (!match.Success) continue;
             string? name = match.Groups.Cast<Group>().Skip(1).FirstOrDefault(group => group.Success)?.Value;
             if (string.IsNullOrWhiteSpace(name)) continue;
-            results.Add((name, Truncate(text.Trim(), 300), lineNumber));
+            // Preserve a bounded multi-line signature for a recognized Rust
+            // declaration without advancing the independent lexical observation.
+            int first = lineNumber - 1;
+            string signature = rust ? ReadContinuation(lines, ref first) : text;
+            results.Add((name, Truncate(signature.Trim(), 300), lineNumber));
         }
         return results;
+    }
+
+    private static IEnumerable<(string Text, int LineNumber)> RustDeclarationLines(
+        string[] lines, CancellationToken cancellationToken)
+    {
+        // Classify each physical line before matching. Parentheses in a doc
+        // comment or string must not consume the next real declaration line.
+        var lexical = new RustLexicalState();
+        for (int i = 0; i < lines.Length; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string line = lines[i];
+            bool startsInCode = lexical.StartsInCode;
+            lexical.Observe(line, cancellationToken);
+            if (startsInCode) yield return (line, i + 1);
+        }
     }
 
     private static Match SafeMatchCSharp(string line)
@@ -2010,27 +2033,32 @@ public sealed class RepoIndexService
 
     private static List<(string Text, int LineNumber)> JoinContinuationLines(string[] lines, CancellationToken cancellationToken)
     {
-        const int maxContinuationLines = 8;
         var merged = new List<(string, int)>();
         int i = 0;
         while (i < lines.Length)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            string text = lines[i];
             int lineNumber = i + 1;
-            int balance = CountChar(text, '(') - CountChar(text, ')');
-            int continuations = 0;
-            while (balance > 0 && i + 1 < lines.Length && continuations < maxContinuationLines)
-            {
-                i++;
-                text += " " + lines[i].Trim();
-                balance += CountChar(lines[i], '(') - CountChar(lines[i], ')');
-                continuations++;
-            }
-            merged.Add((text, lineNumber));
+            merged.Add((ReadContinuation(lines, ref i), lineNumber));
             i++;
         }
         return merged;
+    }
+
+    private static string ReadContinuation(string[] lines, ref int i)
+    {
+        const int maxContinuationLines = 8;
+        string text = lines[i];
+        int balance = CountChar(text, '(') - CountChar(text, ')');
+        int continuations = 0;
+        while (balance > 0 && i + 1 < lines.Length && continuations < maxContinuationLines)
+        {
+            i++;
+            text += " " + lines[i].Trim();
+            balance += CountChar(lines[i], '(') - CountChar(lines[i], ')');
+            continuations++;
+        }
+        return text;
     }
 
     private static int CountChar(string text, char value)
