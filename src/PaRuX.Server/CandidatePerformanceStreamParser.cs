@@ -21,8 +21,8 @@ internal static class PerformanceStreamException
 /// <summary>Strict parser for the bounded OpenAI-compatible SSE stream used by the Candidate workload.</summary>
 internal sealed class CandidatePerformanceStreamParser
 {
-    private static readonly string[] FrameFields = ["error", "model", "choices", "timings", "usage", "system_fingerprint"];
-    private static readonly string[] ChoiceFields = ["index", "delta"];
+    private static readonly string[] FrameFields = ["error", "model", "object", "choices", "timings", "usage", "system_fingerprint"];
+    private static readonly string[] ChoiceFields = ["index", "delta", "message", "text"];
     private static readonly string[] UsageFields = ["prompt_tokens", "completion_tokens", "total_tokens", "prompt_tokens_details"];
     private static readonly string[] TimingFields = ["prompt_n", "prompt_ms", "predicted_n", "predicted_ms", "cache_n"];
 
@@ -148,6 +148,13 @@ internal sealed class CandidatePerformanceStreamParser
             throw PerformanceStreamException.Create("stream_provider_error", "Local performance stream reported a provider error.");
         if (HasCaseAlias(root, FrameFields)) throw AmbiguousMeasurement();
         if (_sawUsageOnlyFrame) throw new InvalidDataException("Data followed the terminal usage frame.");
+
+        // A declared object type can distinguish a streaming chat choice from a
+        // buffered or legacy completion. Omission remains transport-bound.
+        if (HasNonNull(root, "object", out JsonElement objectType)
+            && (objectType.ValueKind != JsonValueKind.String
+                || !objectType.ValueEquals("chat.completion.chunk")))
+            throw BadAssistantOutput();
         if (root.TryGetProperty("system_fingerprint", out JsonElement fingerprint)
             && fingerprint.ValueKind != JsonValueKind.Null)
         {
@@ -210,6 +217,11 @@ internal sealed class CandidatePerformanceStreamParser
                     || index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out int ix) || ix != 0)
                     throw new InvalidDataException("Invalid local performance stream index.");
                 if (HasCaseAlias(choice, ChoiceFields)) throw AmbiguousMeasurement();
+
+                // A buffered chat message or legacy text alongside a delta is
+                // another output shape, not supplemental timing metadata.
+                if (HasNonNull(choice, "message", out _) || HasNonNull(choice, "text", out _))
+                    throw BadAssistantOutput();
                 if (choice.TryGetProperty("delta", out JsonElement delta) && delta.ValueKind != JsonValueKind.Null)
                 {
                     if (delta.ValueKind != JsonValueKind.Object)
@@ -384,6 +396,9 @@ internal sealed class CandidatePerformanceStreamParser
     private static InvalidDataException BadCompletionIdentity() =>
         PerformanceStreamException.Create("stream_completion_identity_invalid",
             "Local performance events did not identify one completion.");
+
+    private static bool HasNonNull(JsonElement owner, string name, out JsonElement value) =>
+        owner.TryGetProperty(name, out value) && value.ValueKind != JsonValueKind.Null;
 
     private static bool Positive(double value) => double.IsFinite(value) && value > 0;
     private static bool PositiveInt(JsonElement value, string name, out int number)

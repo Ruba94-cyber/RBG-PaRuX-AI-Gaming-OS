@@ -497,6 +497,78 @@ public sealed class CandidatePerformanceEventFramingTests
         Assert.Equal(failure, PerformanceStreamException.CodeOf(error));
     }
 
+    [Theory]
+    [InlineData(Stop)]
+    [InlineData(Length)]
+    public void Mixed_buffered_or_legacy_output_cannot_certify_a_candidate_speed_sample(string file)
+    {
+        string captured = Capture(file);
+        string reason = file == Stop ? "stop" : "length";
+        string finish = "\"finish_reason\":\"" + reason + "\",";
+        Assert.Contains(finish, captured);
+        foreach (string field in new[]
+        {
+            """ "message":{"role":"assistant","content":"private fixture"}, """,
+            """ "text":"private fixture", """,
+            """ "Message":null, """,
+            """ "TEXT":{"content":"private fixture"}, """
+        })
+        {
+            string mixed = captured.Replace(finish, finish + field, StringComparison.Ordinal);
+            var ex = Assert.Throws<InvalidDataException>(() => Parse(mixed));
+            Assert.Equal("stream_invalid", PerformanceStreamException.CodeOf(ex));
+            Assert.DoesNotContain("private fixture", ex.Message);
+        }
+    }
+
+    [Fact]
+    public async Task Same_completion_choice_after_finish_cannot_hide_a_buffered_reply_before_usage()
+    {
+        string captured = Capture(Stop);
+        using var first = System.Text.Json.JsonDocument.Parse(captured["data: ".Length..captured.IndexOf('\n')]);
+        string identity = first.RootElement.GetProperty("id").GetRawText();
+        const string terminal = """data: {"choices":[],""";
+        Assert.Contains(terminal, captured);
+        string extra = "data: {\"id\":" + identity + ","
+            + """ "choices":[{"index":0,"message":{"role":"assistant","content":"private fixture"}}]}""" + "\n\n";
+        string mixed = captured.Replace(terminal, extra + terminal, StringComparison.Ordinal);
+
+        using var wire = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(mixed), writable: false);
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            LlamaTextQualitySession.ReadPerformanceResponseAsync(wire, Alias,
+                System.Diagnostics.Stopwatch.StartNew(), default));
+        Assert.Equal("stream_invalid", PerformanceStreamException.CodeOf(ex));
+        Assert.DoesNotContain("private fixture", ex.Message);
+    }
+
+    [Fact]
+    public void An_explicit_non_stream_object_type_cannot_certify_candidate_timing()
+    {
+        string captured = Capture(Stop);
+        const string expected = """ "object":"chat.completion.chunk" """;
+        Assert.Contains(expected.Trim(), captured);
+        foreach (string alternative in new[]
+        {
+            """ "object":"chat.completion" """, """ "object":"text_completion" """,
+            """ "Object":"chat.completion.chunk" """, """ "object":1 """
+        })
+        {
+            string mixed = captured.Replace(expected.Trim(), alternative.Trim(), StringComparison.Ordinal);
+            Assert.Equal("stream_invalid", PerformanceStreamException.CodeOf(
+                Assert.Throws<InvalidDataException>(() => Parse(mixed))));
+        }
+    }
+
+    [Fact]
+    public void Legacy_absent_type_and_null_alternate_payloads_keep_valid_delta_evidence()
+    {
+        string captured = Capture(Stop)
+            .Replace(",\"object\":\"chat.completion.chunk\"", "", StringComparison.Ordinal)
+            .Replace("\"finish_reason\":\"stop\",", "\"finish_reason\":\"stop\",\"message\":null,\"text\":null,",
+                StringComparison.Ordinal);
+        Assert.Equal(49, Parse(captured).GeneratedTokens);
+    }
+
     private static void AcceptVisibleFixture(CandidatePerformanceStreamParser parser, string text, double elapsed)
     {
         string payload = System.Text.Json.JsonSerializer.Serialize(new
