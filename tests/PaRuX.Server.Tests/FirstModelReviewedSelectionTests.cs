@@ -95,6 +95,60 @@ public sealed class FirstModelReviewedSelectionTests
         Assert.Equal((null, false), FirstModelRecommendationPresenter.ResolveReviewedSelection(advice, reviewed));
     }
 
+    [Theory]
+    [InlineData("same", true)]
+    [InlineData("fit", false)]
+    [InlineData("fit-tier", false)]
+    [InlineData("licence", false)]
+    [InlineData("declared-licence", false)]
+    [InlineData("stale-publisher", false)]
+    [InlineData("later-clock", false)]
+    [InlineData("gated", false)]
+    [InlineData("another-repo", false)]
+    [InlineData("replaced-display", false)]
+    public void Online_handoff_cannot_substitute_or_act_on_retired_display_evidence(string change, bool allowed)
+    {
+        DateTime now = new(2026, 12, 16, 10, 0, 0, DateTimeKind.Utc);
+        var candidate = Published();
+        candidate.LicenseStatus = "permissive";
+        candidate.DeclaredLicense = "mit";
+        candidate.Model.PublicUngatedVerified = true;
+        candidate.Model.RequiredBackend = "text";
+        candidate.Model.ProviderObservedUtc = now.AddMinutes(-1);
+        var advice = new FirstModelAdvice { CatalogFreshness = "live", DiscoveryLastSuccessUtc = now, Candidates = [candidate] };
+        var handoff = new FirstModelRecommendationPresenter.DisplayedHandoff(advice, candidate, false, now);
+        Assert.Equal(FirstModelRecommendationPresenter.FirstModelHandoff.ReviewedCatalogueFile, handoff.Action);
+
+        switch (change)
+        {
+            case "fit": candidate.Suitability = "TooLarge"; break;
+            case "fit-tier": candidate.Suitability = "CpuOnly"; break;
+            case "licence": candidate.LicenseStatus = "review_required"; break;
+            case "declared-licence": candidate.DeclaredLicense = "apache-2.0"; break;
+            case "stale-publisher": candidate.Model.ProviderObservedUtc = now.AddDays(-2); break;
+            case "later-clock": now = now.AddDays(2); break;
+            case "gated": candidate.Model.IsGated = true; break;
+            case "another-repo": candidate.Model.HuggingFaceRepoId = "fixture/alternate"; break;
+            case "replaced-display": advice = new() { CatalogFreshness = "live", DiscoveryLastSuccessUtc = now, Candidates = [candidate] }; break;
+        }
+        Assert.Equal(allowed, handoff.Matches(advice, candidate, false, now));
+    }
+
+    [Fact]
+    public void Offline_and_unconfirmed_advice_does_not_make_a_specific_online_handoff()
+    {
+        DateTime now = new(2026, 12, 16, 10, 0, 0, DateTimeKind.Utc);
+        FirstModelCandidate candidate = Published();
+        var offline = new FirstModelAdvice { OfflineMode = true, Candidates = [candidate] };
+        Assert.Equal(FirstModelRecommendationPresenter.FirstModelHandoff.LocalPicker,
+            new FirstModelRecommendationPresenter.DisplayedHandoff(offline, candidate, false, now).Action);
+        offline.OfflineMode = false;
+        Assert.Equal(FirstModelRecommendationPresenter.FirstModelHandoff.Browse,
+            new FirstModelRecommendationPresenter.DisplayedHandoff(offline, candidate, false, now).Action);
+        Assert.Equal(FirstModelRecommendationPresenter.FirstModelHandoff.Browse,
+            new FirstModelRecommendationPresenter.DisplayedHandoff(null, null, false, now).Action);
+    }
+
     private static FirstModelCandidate Published() => new()
     {
         Suitability = "FitsOnGpu", Rank = 100,

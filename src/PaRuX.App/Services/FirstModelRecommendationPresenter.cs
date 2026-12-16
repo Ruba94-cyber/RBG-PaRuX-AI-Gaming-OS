@@ -37,18 +37,21 @@ namespace PaRuX.Services
             private readonly FirstModelCandidate _from;
             private readonly ModelChoice _choice;
             private readonly Part?[] _files;
+            private readonly FitDecision _fit;
 
             internal ReviewedSelection(FirstModelCandidate candidate)
             {
                 _from = candidate;
                 _choice = Describe(candidate);
+                _fit = DescribeFit(candidate);
                 _files = candidate.Model.ProviderFiles?.Select(DescribePart).ToArray() ?? [];
             }
 
             internal string Id => _choice.Id;
 
-            internal bool Matches(FirstModelCandidate candidate)
+            internal bool Matches(FirstModelCandidate candidate, bool requireSameFitDecision = false)
             {
+                if (requireSameFitDecision && _fit != DescribeFit(candidate)) return false;
                 if (_choice != Describe(candidate) || !_files.SequenceEqual(
                         candidate.Model.ProviderFiles?.Select(DescribePart) ?? Enumerable.Empty<Part?>()))
                     return false;
@@ -69,12 +72,18 @@ namespace PaRuX.Services
                     model.ProviderRevision, model.InstalledObservationWriteUtc);
             }
 
+            private static FitDecision DescribeFit(FirstModelCandidate candidate) =>
+                new(candidate.Suitability, candidate.RuntimeRequirementState, candidate.BackendAvailability,
+                    candidate.DiskStatus, candidate.LicenseStatus, candidate.DeclaredLicense, candidate.Model.DeclaredLicense);
+
             private static Part? DescribePart(RecommendedModelPublisherFile? file) =>
                 file is null ? null : new(file.Path, file.SizeBytes, file.Sha256);
 
             private sealed record ModelChoice(string Id, string SourceKind, bool Installed, string RepoId,
                 string Lane, string? Backend, string Quantization, long Bytes, string? Revision, DateTime? InstalledWriteUtc);
             private sealed record Part(string Path, long Bytes, string Sha256);
+            private sealed record FitDecision(string Fit, string? Runtime, string Availability, string Disk,
+                string License, string? DeclaredLicense, string? ModelLicense);
         }
 
         internal static (FirstModelCandidate? Candidate, bool IsExplicit) ResolveReviewedSelection(
@@ -87,6 +96,50 @@ namespace PaRuX.Services
                     return (rows[0], true);
             }
             return (PickRecommended(advice), false);
+        }
+
+        internal enum FirstModelHandoff { Browse, LocalPicker, ReviewedCatalogueFile }
+
+        internal sealed class DisplayedHandoff
+        {
+            private readonly FirstModelAdvice? _advice;
+            private readonly ReviewedSelection? _file;
+            private readonly bool _corporate;
+
+            internal DisplayedHandoff(FirstModelAdvice? advice, FirstModelCandidate? candidate, bool corporate, DateTime nowUtc)
+            {
+                _advice = advice;
+                _corporate = corporate;
+                Action = ResolveHandoff(advice, candidate, corporate, nowUtc);
+                _file = Action == FirstModelHandoff.ReviewedCatalogueFile ? new ReviewedSelection(candidate!) : null;
+            }
+
+            internal FirstModelHandoff Action { get; }
+
+            internal bool Matches(FirstModelAdvice? advice, FirstModelCandidate? candidate, bool corporate, DateTime nowUtc)
+            {
+                if (!ReferenceEquals(advice, _advice) || corporate != _corporate
+                    || Action != ResolveHandoff(advice, candidate, corporate, nowUtc)) return false;
+                return _file is null || candidate is not null && _file.Matches(candidate, requireSameFitDecision: true);
+            }
+        }
+
+        private static FirstModelHandoff ResolveHandoff(FirstModelAdvice? advice, FirstModelCandidate? candidate,
+            bool corporate, DateTime nowUtc)
+        {
+            if (UseLocalChatPicker(advice, candidate, corporate)) return FirstModelHandoff.LocalPicker;
+            return !corporate && nowUtc.Kind == DateTimeKind.Utc
+                && advice is { OfflineMode: false, CatalogFreshness: "live" }
+                && candidate is { IsInstalled: false, LicenseStatus: "permissive",
+                    Suitability: "FitsOnGpu" or "SplitWithRam" or "CpuOnly",
+                    BackendAvailability: "ready" or "installable" }
+                && candidate.RuntimeRequirementState is not ("NeedsRuntimeUpdate" or "NeedsUserAction")
+                && candidate.DiskStatus is not ("not_enough_space" or "quota_exceeded")
+                && candidate.Model is { ContentProfileId: ModelContentProfileIds.Standard, RequiredBackend: "text" } model
+                && model.CapabilityIds?.Contains(ModelCapabilityIds.GeneralChat, StringComparer.Ordinal) == true
+                && !string.IsNullOrWhiteSpace(model.HuggingFaceRepoId)
+                && AutoSetupModelPicker.HasCurrentPublisherOffer(model, advice.DiscoveryLastSuccessUtc, new DateTimeOffset(nowUtc))
+                ? FirstModelHandoff.ReviewedCatalogueFile : FirstModelHandoff.Browse;
         }
 
         /// <summary>Pick download hints from the Core's existing on-device fit ranking.

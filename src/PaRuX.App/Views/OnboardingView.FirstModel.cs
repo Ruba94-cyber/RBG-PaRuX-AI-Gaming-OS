@@ -20,6 +20,7 @@ namespace PaRuX.Views
         private FirstModelAdvice? _modelAdvice;
         private AiStorageBudgetStatus? _modelBudget;
         private FirstModelRecommendationPresenter.ReviewedSelection? _explicitlySelectedFirstModel;
+        private FirstModelRecommendationPresenter.DisplayedHandoff? _displayedFirstModelHandoff;
         private int _firstModelAdviceEpoch;
         private bool _localChatAssignmentOpen;
         private CancellationTokenSource? _firstModelDiscoveryCts;
@@ -41,6 +42,7 @@ namespace PaRuX.Views
             if (storageFixture is "1" or "zero" or "selection")
             {
                 const long gb = 1024L * 1024 * 1024;
+                DateTime fixtureObservation = DateTime.UtcNow;
                 var model = new RecommendedModel
                 {
                     Id = "storage-fixture",
@@ -49,6 +51,9 @@ namespace PaRuX.Views
                     ApproxParams = "7B",
                     QuantHint = "Q4_K_M",
                     EstimatedSizeBytes = 5 * gb,
+                    SourceKind = "discovered", RequiredBackend = "text", PublicUngatedVerified = true,
+                    ProviderObservedUtc = fixtureObservation, ProviderRevision = new string('a', 40),
+                    ProviderFiles = [new() { Path = "fixture-Q4_K_M.gguf", SizeBytes = 5 * gb, Sha256 = new string('b', 64) }],
                     CapabilityIds = new List<string> { ModelCapabilityIds.GeneralChat }
                 };
                 RecommendedModel codingModel = new()
@@ -79,7 +84,7 @@ namespace PaRuX.Views
                     Model = model,
                     Suitability = "FitsOnGpu",
                     Reason = "UI test hardware fit only.",
-                    Rank = 3
+                    Rank = 3, LicenseStatus = "permissive"
                 };
                 var codingCandidate = new FirstModelCandidate
                 {
@@ -121,6 +126,7 @@ namespace PaRuX.Views
                     HardwareSummary = "UI test hardware fixture",
                     Headline = "UI test general-chat starter candidate",
                     RecommendedId = model.Id,
+                    CatalogFreshness = "live", DiscoveryLastSuccessUtc = fixtureObservation,
                     Candidates = candidates,
                     CapabilityGroups = CreateFirstModelCapabilityFixture(generalCandidate, codingCandidate,
                         uncensoredCandidate, largerGeneralCandidate)
@@ -183,6 +189,7 @@ namespace PaRuX.Views
         private void ResetFirstModelAdvicePresentation()
         {
             _modelAdvice = null;
+            _displayedFirstModelHandoff = new(null, null, CorporateMode.IsActive, DateTime.UtcNow);
             _modelBudget = null;
             FirstModelHeadlineText.Visibility = Visibility.Collapsed;
             FirstModelDetailText.Visibility = Visibility.Collapsed;
@@ -211,6 +218,7 @@ namespace PaRuX.Views
                 FirstModelDiscoveryText.Text = DiscoverySummary(advice);
             if (HasBundledStandardPortableStarter(advice))
             {
+                _displayedFirstModelHandoff = null;
                 // This is a presence check, NOT an assertion that inference works.
                 // The normal local-Chat verification still has to produce a real answer.
                 FirstModelHeadlineText.Text =
@@ -230,7 +238,9 @@ namespace PaRuX.Views
             var (selected, isExplicit) = FirstModelRecommendationPresenter.ResolveReviewedSelection(advice, _explicitlySelectedFirstModel);
             if (!isExplicit) _explicitlySelectedFirstModel = null;
             bool selectedIsRecommended = selected != null && !isExplicit;
-            bool localPicker = FirstModelRecommendationPresenter.UseLocalChatPicker(advice, selected, CorporateMode.IsActive);
+            var handoff = new FirstModelRecommendationPresenter.DisplayedHandoff(advice, selected, CorporateMode.IsActive, DateTime.UtcNow);
+            _displayedFirstModelHandoff = handoff;
+            bool localPicker = handoff.Action == FirstModelRecommendationPresenter.FirstModelHandoff.LocalPicker;
             FirstModelHeadlineText.Text = selected == null
                 ? localPicker
                     ? T("Browse models stored on this PC.", "Sfoglia i modelli presenti su questo PC.")
@@ -258,15 +268,18 @@ namespace PaRuX.Views
                 }.Where(part => !string.IsNullOrWhiteSpace(part)));
                 if (selected.IsInstalled)
                     FirstModelDetailText.Text += "\n" + FirstModelRecommendationPresenter.InstalledChatGuidance(UiText.IsItalian);
+                else if (!advice.OfflineMode && handoff.Action == FirstModelRecommendationPresenter.FirstModelHandoff.Browse)
+                    FirstModelDetailText.Text += "\n" + T("Setup cannot confirm this file as a current fit with a permissive licence. Open Model Hub to browse without a preselected file.",
+                        "La configurazione non può confermare che questo file sia adatto e abbia una licenza permissiva. Apri il Centro modelli senza un file preselezionato.");
                 FirstModelDetailText.Visibility = Visibility.Visible;
                 if (FirstModelInstallButton != null)
                     FirstModelInstallButton.Content = localPicker
                         ? T("Choose a local Chat model", "Scegli un modello locale per Chat")
-                        : advice.OfflineMode
-                            ? T("Browse models in Model Hub", "Sfoglia i modelli nel Model Hub")
-                            : selectedIsRecommended
-                                ? T("Get the recommended model", "Scarica il modello consigliato")
-                                : T("Open selected model in Model Hub", "Apri il modello selezionato nel Model Hub");
+                        : handoff.Action == FirstModelRecommendationPresenter.FirstModelHandoff.ReviewedCatalogueFile
+                            ? selectedIsRecommended
+                                ? T("Review the recommended model in Model Hub", "Esamina il modello consigliato nel Model Hub")
+                                : T("Open selected model in Model Hub", "Apri il modello selezionato nel Model Hub")
+                            : T("Browse models in Model Hub", "Sfoglia i modelli nel Model Hub");
             }
             else
             {
@@ -446,9 +459,23 @@ namespace PaRuX.Views
 
         private async void FirstModelInstall_Click(object sender, RoutedEventArgs e)
         {
+            if (!IsLoaded || !_modelDownloadViewLoaded || XamlRoot is null) return;
             FirstModelCandidate? best =
                 FirstModelRecommendationPresenter.ResolveReviewedSelection(_modelAdvice, _explicitlySelectedFirstModel).Candidate;
-            if (FirstModelRecommendationPresenter.UseLocalChatPicker(_modelAdvice, best, CorporateMode.IsActive))
+            if (_displayedFirstModelHandoff is not { } shown
+                || !shown.Matches(_modelAdvice, best, CorporateMode.IsActive, DateTime.UtcNow))
+            {
+                SuggestedQuantHintForHandoff = null;
+                if (_modelAdvice is { } current) ApplyFirstModelAdvice(current);
+                if (FirstModelStatusText != null)
+                {
+                    FirstModelStatusText.Text = T("The displayed choice changed or expired. Review the current options before continuing.",
+                        "La scelta mostrata è cambiata o scaduta. Rivedi le opzioni attuali prima di continuare.");
+                    FirstModelStatusText.Visibility = Visibility.Visible;
+                }
+                return;
+            }
+            if (shown.Action == FirstModelRecommendationPresenter.FirstModelHandoff.LocalPicker)
             {
                 // An offline hint never identifies a file to assign or a provider to open.
                 SuggestedQuantHintForHandoff = null;
@@ -456,7 +483,7 @@ namespace PaRuX.Views
                 return;
             }
 
-            if (best == null || _modelAdvice?.OfflineMode == true)
+            if (shown.Action != FirstModelRecommendationPresenter.FirstModelHandoff.ReviewedCatalogueFile || best is null)
             {
                 SuggestedQuantHintForHandoff = null;
                 FindModelRequested?.Invoke(string.Empty);

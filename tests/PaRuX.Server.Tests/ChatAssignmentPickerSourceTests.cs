@@ -41,7 +41,7 @@ public sealed class ChatAssignmentPickerSourceTests
         Assert.DoesNotContain("TryHandoffToModelHub", picker, StringComparison.Ordinal);
         Assert.DoesNotContain("VerifyChatCore", picker, StringComparison.Ordinal);
         string click = source[source.IndexOf("private async void FirstModelInstall_Click", StringComparison.Ordinal)..];
-        Assert.Contains("UseLocalChatPicker(_modelAdvice, best, CorporateMode.IsActive)", click, StringComparison.Ordinal);
+        Assert.Contains("shown.Action == FirstModelRecommendationPresenter.FirstModelHandoff.LocalPicker", click, StringComparison.Ordinal);
         Assert.Contains("await ShowLocalChatAssignmentAsync();", click, StringComparison.Ordinal);
 
     }
@@ -60,7 +60,8 @@ public sealed class ChatAssignmentPickerSourceTests
         Assert.DoesNotContain("FindModelRequested", offline);
         Assert.Contains("ReferenceEquals(_modelAdvice, advice)", picker);
         string click = Between(source, "private async void FirstModelInstall_Click", "private async void FirstModelOther_Click");
-        string localAction = Between(click, "UseLocalChatPicker(_modelAdvice", "if (best == null");
+        string localAction = Between(click, "shown.Action == FirstModelRecommendationPresenter.FirstModelHandoff.LocalPicker",
+            "shown.Action != FirstModelRecommendationPresenter.FirstModelHandoff.ReviewedCatalogueFile");
         Assert.Contains("await ShowLocalChatAssignmentAsync();", localAction);
         Assert.DoesNotContain("FindModelRequested", localAction);
         Assert.Contains("Saved catalogue option (not installed): ", source);
