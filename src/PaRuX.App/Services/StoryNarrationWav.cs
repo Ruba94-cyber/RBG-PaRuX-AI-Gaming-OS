@@ -323,6 +323,28 @@ internal static class StoryNarrationWav
         return new(trimmed, frames, rate, channels);
     }
 
+    internal readonly record struct SamplePeak(int PeakMagnitude, int FullScaleSampleCount)
+    {
+        internal double? PeakDbfs => PeakMagnitude == 0 ? null : 20 * Math.Log10(PeakMagnitude / 32768d);
+    }
+
+    /// <summary>Inspect all channels without playback or modifying the canonical PCM bytes.</summary>
+    internal static SamplePeak InspectSamplePeak(ReadOnlySpan<byte> original, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!StoryCanonicalPcm.TryInspect(original, out _)) throw Invalid();
+        int peak = 0, extrema = 0;
+        for (int offset = 44; offset < original.Length; offset += 2)
+        {
+            if (((offset - 44) & 0x7fff) == 0) ct.ThrowIfCancellationRequested();
+            int sample = BinaryPrimitives.ReadInt16LittleEndian(original.Slice(offset, 2));
+            peak = Math.Max(peak, Math.Abs(sample));
+            if (sample is short.MinValue or short.MaxValue) extrema++;
+        }
+        ct.ThrowIfCancellationRequested();
+        return new(peak, extrema);
+    }
+
     internal static async Task<byte[]> ReadVerifiedAsync(string managedRoot, StoryNarrationReceipt receipt, CancellationToken ct)
     {
         if (!IsReceipt(receipt)) throw Invalid();

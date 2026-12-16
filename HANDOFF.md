@@ -1,3 +1,5 @@
+- **Windows BIC-13 / Chat narration:** The existing local verification now reports sample peak or digital silence and full-scale sample count from its exact already verified bytes. It does not play or modify audio. The 101 linked offline checks passed; native WinUI, playback and fit to video were NOT RUN.
+
 - **Windows PRX-AUTO / stage review:** The saved draft shows whether extraction and synthesis reported the same model-file SHA-256, different values or incomparable evidence. It does not expose a new digest field or attest which weights ran. Thirty-nine linked offline checks passed; native WinUI and model use were NOT RUN.
 
 - **Windows PRX-AUTO / queue review:** Filter the latest checked run to just steps needing attention, retaining the original numbers and a count of unreached steps. No extra reads, retries or dispatch. Thirty-three linked offline checks and seven inert rendering assertions passed. Native WinUI, queue and Stop were NOT RUN.

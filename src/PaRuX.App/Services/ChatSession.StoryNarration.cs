@@ -125,11 +125,18 @@ public sealed partial class ChatSession
             RaiseState();
             if (!OwnsCheck()) return;
             string folder = StoryNarrationWav.ScopedDirectory(StoryNarrationRoot, selection.Target);
-            _ = await StoryNarrationWav.ReadVerifiedAsync(folder, receipt, cts.Token);
+            byte[] verified = await StoryNarrationWav.ReadVerifiedAsync(folder, receipt, cts.Token);
             if (!OwnsCheck()) return;
-            string seconds = ((double)receipt.Frames / receipt.SampleRate).ToString("0.00", System.Globalization.CultureInfo.CurrentCulture);
-            RecordStoryNotice(T($"Scene {scene}: the saved WAV matches its SHA-256 and PCM format ({seconds} s). The clip and audio fit were not checked.",
-                $"Scena {scene}: il WAV salvato corrisponde allo SHA-256 e al formato PCM ({seconds} s). La clip e la durata rispetto al video non sono state verificate."),
+            var peak = await Task.Run(() => StoryNarrationWav.InspectSamplePeak(verified, cts.Token), cts.Token);
+            if (!OwnsCheck()) return;
+            var culture = System.Globalization.CultureInfo.CurrentCulture;
+            string seconds = ((double)receipt.Frames / receipt.SampleRate).ToString("0.00", culture);
+            string level = peak.PeakDbfs is double dbfs
+                ? dbfs.ToString("0.0", culture) + " dBFS"
+                : T("digital silence", "silenzio digitale");
+            string extrema = peak.FullScaleSampleCount.ToString("N0", culture);
+            RecordStoryNotice(T($"Scene {scene}: the saved WAV matches its SHA-256 and PCM format ({seconds} s). Sample peak: {level}; full-scale samples: {extrema}. No loudness, clipping or fit to video was evaluated.",
+                $"Scena {scene}: il WAV salvato corrisponde allo SHA-256 e al formato PCM ({seconds} s). Picco dei campioni: {level}; campioni a fondo scala: {extrema}. Loudness, clipping e corrispondenza col video non sono stati valutati."),
                 persist: false);
         }
         catch (OperationCanceledException) { }
