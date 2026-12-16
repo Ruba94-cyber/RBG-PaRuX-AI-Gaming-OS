@@ -376,7 +376,7 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
         if (action != "resume")
         {
             if (action == "global-stop")
-                Assert.True(reopened.ReconcileRetiredGlobalStopClaim(exact));
+                Assert.True(reopened.ReconcileRetiredConsentClaim(exact));
             else
             {
                 Assert.True(reopened.RequestRunStop(revision, exact.RunId, null, default));

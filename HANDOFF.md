@@ -1,3 +1,5 @@
+- **Windows PRX-AUTO / parked local drafts:** A same-host draft parked by Gaming keeps the original Internet and Stop generations. A retired or replaced generation cannot be revived even while its exact lease is held. The 119 linked temporary-file and inert-port checks passed. Native Windows and successor-Core recovery were NOT RUN.
+
 - **Windows BIC-13 / narration copy:** An existing verified source is rechecked before linking a staged copy, and a retired chat visit or Gaming Mode cancels that admission. The 105 linked offline checks and three source parses passed. Native Chat, WAV copy and narrated export were NOT RUN.
 
 - **Windows BIC-13 / Chat image editing:** Undo and Redo restore exact pending adjustments, including after Reset, without changing the original. The existing separate copy review and save approval still apply. Sixty-eight focused linked checks passed; native WinUI, WIC and actual save were NOT RUN.

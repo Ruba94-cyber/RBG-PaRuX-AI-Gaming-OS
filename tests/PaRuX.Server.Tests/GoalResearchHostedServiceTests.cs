@@ -214,13 +214,20 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_fast_global_stop_and_resume_cannot_revive_this_hosts_parked_draft(bool holdLease)
+    [InlineData("stop-pause", false)]
+    [InlineData("stop-pause", true)]
+    [InlineData("stop-replaced", false)]
+    [InlineData("stop-replaced", true)]
+    [InlineData("internet-replaced", false)]
+    [InlineData("internet-replaced", true)]
+    public async Task A_retired_consent_epoch_cannot_revive_this_hosts_parked_draft(string gate, bool holdLease)
     {
         string revision = ApproveDraft();
         _clock.Now = _clock.Now.AddHours(1);
         using var gaming = new CancellationTokenSource();
+        using var previous = new CancellationTokenSource();
+        using var replacement = new CancellationTokenSource();
+        CancellationToken epoch = previous.Token;
         CancellationToken gamingToken = gaming.Token;
         bool shouldPark = true;
         int reads = 0;
@@ -228,7 +235,8 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         {
             if (shouldPark && Schedules.Read(revision)?.StagedCollection is not null) gaming.Cancel();
             return !gamingToken.IsCancellationRequested && !_pause.IsPaused;
-        }, () => (gamingToken, CancellationToken.None, _pause.Token),
+        }, () => (gamingToken, gate == "internet-replaced" ? epoch : default,
+            gate == "stop-replaced" ? epoch : _pause.Token),
             (_, _, _) => shouldPark ? Task.FromResult(Leads()) : throw new Exception("No search replay."),
             (source, _) =>
             {
@@ -245,8 +253,16 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
 
         using var holder = holdLease ? Schedules.TryClaim(revision, allowLocalDraft: true) : null;
         if (holdLease) Assert.Equal(parked.ActiveRun, holder!.Claim);
-        _pause.IsPaused = true;
-        _pause.IsPaused = false;  // There is no host tick while Stop is visibly closed.
+        if (gate == "stop-pause")
+        {
+            _pause.IsPaused = true;
+            _pause.IsPaused = false; // No host tick while Stop is visibly closed.
+        }
+        else
+        {
+            // The replacement is visible before cancellation of the old source.
+            epoch = replacement.Token;
+        }
         shouldPark = false;
         gamingToken = CancellationToken.None;
         await host.TickAsync(default);
@@ -256,6 +272,8 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
             Assert.Equal(parked.ActiveRun, stillHeld.ActiveRun);
             Assert.Null(stillHeld.LastSettledRun);
             holder.Dispose();
+            // A failed exact settlement does not re-open the old parked admission.
+            epoch = previous.Token;
             await host.TickAsync(default);
         }
 
@@ -266,6 +284,7 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         Assert.Null(retired.ActiveRun);
         Assert.Null(retired.StagedCollection);
         Assert.Equal(1, reads);
+        Assert.False(previous.IsCancellationRequested);
     }
 
     [Fact]
@@ -278,15 +297,15 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         var page = new GoalResearchPage("https://one.example.com/article", "Source", "Synthetic local observation", false, _clock.Now);
         Assert.True(original.TryStageCollection(new([page], 1, 0, 0, 0)));
         Assert.True(original.TryParkForAvailability());
-        Assert.Throws<IOException>(() => store.ReconcileRetiredGlobalStopClaim(original.Claim));
+        Assert.Throws<IOException>(() => store.ReconcileRetiredConsentClaim(original.Claim));
         Assert.Equal(original.Claim, store.Read(revision)!.ActiveRun);
         original.Dispose();
-        Assert.True(store.ReconcileRetiredGlobalStopClaim(original.Claim));
+        Assert.True(store.ReconcileRetiredConsentClaim(original.Claim));
         Assert.Equal(original.Claim, store.Read(revision)!.LastSettledRun);
 
         _clock.Now = _clock.Now.AddHours(1);
         using var replacement = store.TryClaim(revision, allowLocalDraft: true)!;
-        Assert.True(store.ReconcileRetiredGlobalStopClaim(original.Claim));
+        Assert.True(store.ReconcileRetiredConsentClaim(original.Claim));
         Assert.NotEqual(original.Claim, replacement.Claim);
         Assert.Equal(replacement.Claim, store.Read(revision)!.ActiveRun);
     }
@@ -979,7 +998,7 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         // A closed Gaming/Internet epoch cannot dispatch the parked task.
         if (interrupt != "shutdown") await host.TickAsync(default);
         Assert.Equal(1, designCalls);
-        gamingGate = internetGate = CancellationToken.None;
+        gamingGate = CancellationToken.None; // Gaming resume does not replace the Internet consent generation.
         await host.TickAsync(default);
 
         var final = Schedules.Read(revision)!;
