@@ -9,6 +9,11 @@ namespace PaRuX.Services;
 internal sealed class CreateVideoJobReview
 {
     internal sealed record StatusResponse(string? Id, string? Type, string? Status);
+    internal enum StopResult { NotSent, Unconfirmed, Requested }
+    private int _stopAttempted;
+    internal bool StopAttempted => Volatile.Read(ref _stopAttempted) != 0;
+
+    internal static bool IsStoppable(string? status) => status is "queued" or "running";
 
     private CreateVideoJobReview(WorkflowQueueIdentity core, string id) => (Core, Id) = (core, id);
     internal WorkflowQueueIdentity Core { get; }
@@ -25,10 +30,28 @@ internal sealed class CreateVideoJobReview
         Func<WorkflowQueueIdentity, string, CancellationToken, Task<StatusResponse?>> get, CancellationToken ct)
     {
         if (ct.IsCancellationRequested || !ownsVisit() || readIdentity() != Core) return null;
-        StatusResponse? receipt = await get(Core, Id, ct).ConfigureAwait(false);
+        // The ownership callback may read the initiating UI visit.
+        StatusResponse? receipt = await get(Core, Id, ct);
         if (ct.IsCancellationRequested || !ownsVisit() || readIdentity() != Core
             || receipt is not { Type: "video" } || receipt.Id != Id) return null;
         return receipt.Status is "queued" or "running" or "cancelling" or "completed" or "failed" or "cancelled"
             ? receipt.Status : null;
+    }
+    internal async Task<StopResult> StopAsync(Func<bool> ownsVisit, Func<WorkflowQueueIdentity?> readIdentity,
+        Func<WorkflowQueueIdentity, string, CancellationToken, Task<StatusResponse?>> get,
+        Func<WorkflowQueueIdentity, string, CancellationToken, Task<bool>> stop, CancellationToken ct)
+    {
+        // Claim the explicit attempt before rereading. A doubtful response
+        // never gives this receipt another cancellation POST.
+        if (ct.IsCancellationRequested || !ownsVisit() || readIdentity() != Core
+            || Interlocked.CompareExchange(ref _stopAttempted, 1, 0) != 0) return StopResult.NotSent;
+
+        string? status = await ReadAsync(ownsVisit, readIdentity, get, ct);
+        if (!IsStoppable(status) || ct.IsCancellationRequested || !ownsVisit() || readIdentity() != Core)
+            return StopResult.NotSent;
+
+        bool accepted = await stop(Core, Id, ct);
+        return accepted && !ct.IsCancellationRequested && ownsVisit() && readIdentity() == Core
+            ? StopResult.Requested : StopResult.Unconfirmed;
     }
 }

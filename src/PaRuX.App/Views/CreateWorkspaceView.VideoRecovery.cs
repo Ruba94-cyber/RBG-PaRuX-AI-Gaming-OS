@@ -15,6 +15,7 @@ public sealed partial class CreateWorkspaceView
 {
     private readonly StackPanel _videoJobReviewPanel = new() { Visibility = Visibility.Collapsed, Spacing = 4 };
     private readonly Button _videoJobReviewButton = new();
+    private readonly Button _videoJobStopButton = new() { Visibility = Visibility.Collapsed };
     private readonly TextBlock _videoJobReviewText = new() { TextWrapping = TextWrapping.Wrap };
     private CreateVideoJobReview? _interruptedVideoJob;
     private CancellationTokenSource? _videoJobReviewRead;
@@ -28,7 +29,13 @@ public sealed partial class CreateWorkspaceView
             "Controlla solo l’ultimo job accettato. Non avvia nulla e non salva file."));
         AutomationProperties.SetLiveSetting(_videoJobReviewText, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
         _videoJobReviewButton.Click += async (_, _) => await CheckInterruptedVideoAsync();
+        _videoJobStopButton.Content = new TextBlock { Text = T("Stop this video job", "Ferma questo job video"), TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetAutomationId(_videoJobStopButton, "Create_Video_StopInterruptedJob");
+        AutomationProperties.SetHelpText(_videoJobStopButton, T("Request cancellation of this exact original video. It does not start another job.",
+            "Richiedi l’annullamento di questo esatto video originale. Non avvia un altro job."));
+        _videoJobStopButton.Click += async (_, _) => await StopInterruptedVideoAsync();
         _videoJobReviewPanel.Children.Add(_videoJobReviewButton);
+        _videoJobReviewPanel.Children.Add(_videoJobStopButton);
         _videoJobReviewPanel.Children.Add(_videoJobReviewText);
         return _videoJobReviewPanel;
     }
@@ -44,6 +51,7 @@ public sealed partial class CreateWorkspaceView
         try { pending?.Cancel(); }
         catch (Exception ex) when (ex is ObjectDisposedException or AggregateException) { }
         _videoJobReviewText.Text = string.Empty;
+        _videoJobStopButton.Visibility = Visibility.Collapsed;
         _videoJobReviewPanel.Visibility = Visibility.Collapsed;
     }
 
@@ -51,6 +59,7 @@ public sealed partial class CreateWorkspaceView
     {
         if (!OwnsInterruptedVideoVisit(visit)) return;
         _interruptedVideoJob = review;
+        _videoJobStopButton.Visibility = Visibility.Collapsed;
         _videoJobReviewText.Text = T("This job was accepted. Check its state before starting another video.",
             "Il job è stato accettato. Controlla il suo stato prima di avviare un altro video.");
         _videoJobReviewButton.IsEnabled = true;
@@ -65,6 +74,7 @@ public sealed partial class CreateWorkspaceView
         using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(6));
         _videoJobReviewRead = lifetime;
         _videoJobReviewButton.IsEnabled = false;
+        _videoJobStopButton.Visibility = Visibility.Collapsed;
         bool OwnsReview() => OwnsInterruptedVideoVisit(visit) && !_operations.IsBusy
             && ReferenceEquals(_interruptedVideoJob, review) && ReferenceEquals(_videoJobReviewRead, lifetime);
         _videoJobReviewText.Text = T("Checking the original local job…", "Controllo del job locale originale…");
@@ -91,8 +101,52 @@ public sealed partial class CreateWorkspaceView
                     _ => T("The original job could not be confirmed on the same local Core. No new job was started.", "Non è stato possibile confermare il job originale sullo stesso Core locale. Nessun nuovo job è stato avviato.")
                 };
                 _videoJobReviewButton.IsEnabled = true;
+                _videoJobStopButton.Visibility = !review.StopAttempted && CreateVideoJobReview.IsStoppable(status)
+                    ? Visibility.Visible : Visibility.Collapsed;
             }
             if (ReferenceEquals(_videoJobReviewRead, lifetime)) _videoJobReviewRead = null;
         }
     }
+
+    private async Task StopInterruptedVideoAsync()
+    {
+        if (_videoJobStopButton.Visibility != Visibility.Visible || _interruptedVideoJob is not { } review
+            || review.StopAttempted || _videoJobReviewRead is not null || _operations.IsBusy) return;
+        long visit = _videoInputVisit;
+        if (!OwnsInterruptedVideoVisit(visit)) return;
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        _videoJobReviewRead = lifetime;
+        _videoJobReviewButton.IsEnabled = false;
+        _videoJobStopButton.Visibility = Visibility.Collapsed;
+        bool OwnsReview() => OwnsInterruptedVideoVisit(visit) && !_operations.IsBusy
+            && ReferenceEquals(_interruptedVideoJob, review) && ReferenceEquals(_videoJobReviewRead, lifetime);
+        _videoJobReviewText.Text = T("Rechecking the original video before requesting cancellation…",
+            "Verifica del video originale prima di richiedere l’annullamento…");
+        var result = CreateVideoJobReview.StopResult.Unconfirmed;
+        try
+        {
+            result = await review.StopAsync(OwnsReview, PaRuXServerController.TryReadReviewedCoreIdentity,
+                MediaJobClient.ReadReviewedVideoJobAsync, MediaJobClient.StopReviewedVideoJobAsync, lifetime.Token);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException
+            or IOException or InvalidOperationException or LocalAiException or UnauthorizedAccessException) { }
+        finally
+        {
+            if (OwnsReview())
+            {
+                _videoJobReviewText.Text = result switch
+                {
+                    CreateVideoJobReview.StopResult.Requested => T("Cancellation was requested. Check this job to confirm whether it stopped.",
+                        "Annullamento richiesto. Controlla questo job per verificare se si è fermato."),
+                    CreateVideoJobReview.StopResult.NotSent => T("No cancellation request was sent. Check the original job's current state.",
+                        "Non è stata inviata alcuna richiesta di annullamento. Controlla lo stato attuale del job originale."),
+                    _ => T("The cancellation request could not be confirmed. Check the original job before assuming it stopped.",
+                        "Non è stato possibile confermare la richiesta di annullamento. Controlla il job originale prima di considerarlo fermo.")
+                };
+                _videoJobReviewButton.IsEnabled = true;
+            }
+            if (ReferenceEquals(_videoJobReviewRead, lifetime)) _videoJobReviewRead = null;
+        }
+    }
+
 }

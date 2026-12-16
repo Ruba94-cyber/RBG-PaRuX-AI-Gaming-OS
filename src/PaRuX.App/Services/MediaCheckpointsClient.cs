@@ -126,14 +126,7 @@ namespace PaRuX.Services
             int maximumResponseBytes = 8192, TimeSpan? timeout = null,
             Func<System.Net.HttpStatusCode, T?>? knownFailure = null) where T : class
         {
-            var peer = new ExpectedPeerIdentity(identity.ProcessId, identity.ProcessStartUtcTicks, identity.ImagePath);
-            using var client = new HttpClient(AttestedLoopbackHttp.CreateHandler(
-                endpoint => endpoint.Port == identity.Endpoint.Port ? new[] { peer } : Array.Empty<ExpectedPeerIdentity>(),
-                allowUnattestedWhenPlatformUnsupported: false))
-            {
-                Timeout = timeout ?? TimeSpan.FromMinutes(5),
-                MaxResponseContentBufferSize = maximumResponseBytes
-            };
+            using var client = CreateReviewedClient(identity, maximumResponseBytes, timeout ?? TimeSpan.FromMinutes(5));
             using var request = new HttpRequestMessage(method ?? HttpMethod.Post, new Uri(identity.Endpoint, route));
             if (body != null) request.Content = JsonContent.Create(body);
             request.Headers.Add("X-PaRuX-Token", identity.OwnerToken);
@@ -143,6 +136,30 @@ namespace PaRuX.Services
                     ?? throw new LocalAiException("Core did not confirm the requested checkpoint action.");
             return await response.Content.ReadFromJsonAsync<T>(cancellationToken: ct).ConfigureAwait(false)
                 ?? throw new LocalAiException("Core returned no checkpoint action receipt.");
+        }
+
+        // Some existing reviewed mutations acknowledge with headers and no body.
+        internal static async Task<System.Net.HttpStatusCode> SendReviewedStatusAsync(WorkflowQueueIdentity identity,
+            string route, CancellationToken ct, TimeSpan timeout)
+        {
+            using var client = CreateReviewedClient(identity, 8192, timeout);
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(identity.Endpoint, route));
+            request.Headers.Add("X-PaRuX-Token", identity.OwnerToken);
+            using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+                .ConfigureAwait(false);
+            return response.StatusCode;
+        }
+
+        private static HttpClient CreateReviewedClient(WorkflowQueueIdentity identity, int responseLimit, TimeSpan timeout)
+        {
+            var peer = new ExpectedPeerIdentity(identity.ProcessId, identity.ProcessStartUtcTicks, identity.ImagePath);
+            return new HttpClient(AttestedLoopbackHttp.CreateHandler(
+                endpoint => endpoint.Port == identity.Endpoint.Port ? new[] { peer } : Array.Empty<ExpectedPeerIdentity>(),
+                allowUnattestedWhenPlatformUnsupported: false))
+            {
+                Timeout = timeout,
+                MaxResponseContentBufferSize = responseLimit
+            };
         }
 
         private static async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct, HttpClient? client = null)

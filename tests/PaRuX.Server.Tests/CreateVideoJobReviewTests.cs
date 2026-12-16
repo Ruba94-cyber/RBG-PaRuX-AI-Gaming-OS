@@ -146,6 +146,83 @@ public sealed class CreateVideoJobReviewTests
         Assert.Equal(0, content.ReadAttempts);
     }
 
+    [Theory]
+    [InlineData("queued", true)]
+    [InlineData("running", true)]
+    [InlineData("cancelling", false)]
+    [InlineData("completed", false)]
+    [InlineData("failed", false)]
+    [InlineData("cancelled", false)]
+    [InlineData("unknown", false)]
+    public async Task Explicit_stop_dispatches_only_for_the_exact_fresh_active_receipt(string status, bool sends)
+    {
+        var review = Assert.IsType<CreateVideoJobReview>(CreateVideoJobReview.Capture(Bootstrap(), Core, Core, Accepted()));
+        int reads = 0, stops = 0;
+        var result = await review.StopAsync(() => true, () => Core, (core, id, _) =>
+        {
+            Assert.Same(Core, core);
+            Assert.Equal(Id, id);
+            reads++;
+            return Task.FromResult<CreateVideoJobReview.StatusResponse?>(new(id, "video", status));
+        }, (core, id, _) =>
+        {
+            Assert.Equal(1, reads);
+            Assert.Same(Core, core);
+            Assert.Equal(Id, id);
+            stops++;
+            return Task.FromResult(true);
+        }, default);
+        Assert.Equal(sends ? CreateVideoJobReview.StopResult.Requested : CreateVideoJobReview.StopResult.NotSent, result);
+        Assert.Equal(sends ? 1 : 0, stops);
+        Assert.True(review.StopAttempted);
+        Assert.Equal(CreateVideoJobReview.StopResult.NotSent, await review.StopAsync(() => true, () => Core,
+            (_, _, _) => throw new InvalidOperationException("Do not retry"), (_, _, _) => throw new InvalidOperationException(), default));
+    }
+
+    [Theory]
+    [InlineData("changed Core")]
+    [InlineData("retired visit")]
+    [InlineData("cancelled visit")]
+    [InlineData("wrong id")]
+    [InlineData("wrong type")]
+    public async Task Stale_or_unrelated_active_status_never_reaches_the_cancellation_transport(string scenario)
+    {
+        var review = Assert.IsType<CreateVideoJobReview>(CreateVideoJobReview.Capture(Bootstrap(), Core, Core, Accepted()));
+        WorkflowQueueIdentity current = Core;
+        bool owns = true;
+        using var cts = new CancellationTokenSource();
+        var result = await review.StopAsync(() => owns, () => current, async (_, _, _) =>
+        {
+            await Task.Yield();
+            if (scenario == "changed Core") current = Core with { ProcessStartUtcTicks = 99 };
+            if (scenario == "retired visit") owns = false;
+            if (scenario == "cancelled visit") cts.Cancel();
+            return new(scenario == "wrong id" ? "123456789012345678901234567890cd" : Id,
+                scenario == "wrong type" ? "image" : "video", "running");
+        }, (_, _, _) => throw new InvalidOperationException("Stale receipt can never stop a job"), cts.Token);
+        Assert.Equal(CreateVideoJobReview.StopResult.NotSent, result);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Double_click_or_unconfirmed_reply_never_sends_another_cancellation(bool replacedAfterDispatch)
+    {
+        var review = Assert.IsType<CreateVideoJobReview>(CreateVideoJobReview.Capture(Bootstrap(), Core, Core, Accepted()));
+        WorkflowQueueIdentity current = Core;
+        TaskCompletionSource<bool> response = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int stops = 0;
+        Task<CreateVideoJobReview.StopResult> first = review.StopAsync(() => true, () => current,
+            (_, _, _) => Task.FromResult<CreateVideoJobReview.StatusResponse?>(new(Id, "video", "running")),
+            (core, id, _) => { Assert.Same(Core, core); Assert.Equal(Id, id); stops++; return response.Task; }, default);
+        Assert.Equal(CreateVideoJobReview.StopResult.NotSent, await review.StopAsync(() => true, () => current,
+            (_, _, _) => throw new InvalidOperationException(), (_, _, _) => throw new InvalidOperationException(), default));
+        if (replacedAfterDispatch) current = Core with { ProcessStartUtcTicks = 99 };
+        response.SetResult(replacedAfterDispatch);
+        Assert.Equal(CreateVideoJobReview.StopResult.Unconfirmed, await first);
+        Assert.Equal(1, stops);
+    }
+
     private sealed class CancelResponseHandler(HttpContent content) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
@@ -209,7 +286,7 @@ public sealed class CreateVideoJobReviewTests
 
         string client = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/MediaJobClient.cs"));
         int a = client.IndexOf("ReadReviewedVideoJobAsync", StringComparison.Ordinal);
-        int b = client.IndexOf("TryGetStatusAsync", a, StringComparison.Ordinal);
+        int b = client.IndexOf("StopReviewedVideoJobAsync", a, StringComparison.Ordinal);
         Assert.True(a >= 0 && b > a);
         var read = client[a..b];
         Assert.Contains("SendReviewedAsync", read);
@@ -219,4 +296,36 @@ public sealed class CreateVideoJobReviewTests
         Assert.DoesNotContain("EnsureRunning", read);
         Assert.Contains("boundedCreateVideo: expectedType == \"video\" && acceptedVideo is not null", client);
     }
+    [Fact]
+    public void Stop_card_uses_exact_reviewed_owner_transport_and_reports_requests_not_terminal_status()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/CreateWorkspaceView.VideoRecovery.cs"));
+        Assert.Contains("!review.StopAttempted && CreateVideoJobReview.IsStoppable(status)", view);
+        string stopView = view.Split("private async Task StopInterruptedVideoAsync()", StringSplitOptions.None)[1];
+        Assert.Contains("review.StopAsync(OwnsReview, PaRuXServerController.TryReadReviewedCoreIdentity", stopView);
+        Assert.Contains("MediaJobClient.ReadReviewedVideoJobAsync, MediaJobClient.StopReviewedVideoJobAsync, lifetime.Token", stopView);
+        Assert.Contains("Cancellation was requested. Check this job to confirm whether it stopped.", stopView);
+        Assert.DoesNotContain("Core confirmed cancellation", stopView);
+        string client = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/MediaJobClient.cs"));
+        string stopClient = client.Split("internal static async Task<bool> StopReviewedVideoJobAsync", StringSplitOptions.None)[1]
+            .Split("public async Task<(MediaJobStatus? Job, bool Reachable)>", StringSplitOptions.None)[0];
+        Assert.Contains("TryReadReviewedCoreIdentity() != core", stopClient);
+        Assert.Contains("SendReviewedStatusAsync(core, \"/api/v1/jobs/\" + id + \"/cancel\"", stopClient);
+        Assert.Contains("HttpStatusCode.Accepted", stopClient);
+        Assert.DoesNotContain("EnsureRunning", stopClient);
+
+        string reviewed = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/MediaCheckpointsClient.cs"));
+        string transport = reviewed.Split("SendReviewedStatusAsync(", StringSplitOptions.None)[1]
+            .Split("private static async Task<T> SendAsync", StringSplitOptions.None)[0];
+        Assert.Contains("HttpMethod.Post, new Uri(identity.Endpoint, route)", transport);
+        Assert.Contains("identity.OwnerToken", transport);
+        Assert.Contains("HttpCompletionOption.ResponseHeadersRead", transport);
+        Assert.Contains("ExpectedPeerIdentity(identity.ProcessId, identity.ProcessStartUtcTicks, identity.ImagePath)", transport);
+        Assert.Contains("endpoint.Port == identity.Endpoint.Port ? new[] { peer } : Array.Empty<ExpectedPeerIdentity>()", transport);
+        Assert.Contains("allowUnattestedWhenPlatformUnsupported: false", transport);
+    }
+
 }

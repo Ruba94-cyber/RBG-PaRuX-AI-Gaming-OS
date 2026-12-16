@@ -35,6 +35,14 @@ namespace PaRuX.Services
                 maximumResponseBytes: 32 * 1024, timeout: TimeSpan.FromSeconds(5)).ConfigureAwait(false);
         }
 
+        internal static async Task<bool> StopReviewedVideoJobAsync(WorkflowQueueIdentity core, string id, CancellationToken ct)
+        {
+            if (!MediaJobReceiptPolicy.IsJobId(id) || ct.IsCancellationRequested
+                || PaRuXServerController.TryReadReviewedCoreIdentity() != core) return false;
+            return await MediaCheckpointsClient.SendReviewedStatusAsync(core, "/api/v1/jobs/" + id + "/cancel",
+                ct, timeout: TimeSpan.FromSeconds(2)).ConfigureAwait(false) == System.Net.HttpStatusCode.Accepted;
+        }
+
         /// <summary>Asks the server about one job. Job is null when the server answered 404; Reachable is false when it could not be asked.</summary>
         public async Task<(MediaJobStatus? Job, bool Reachable)> TryGetStatusAsync(string jobId, CancellationToken ct)
         {
