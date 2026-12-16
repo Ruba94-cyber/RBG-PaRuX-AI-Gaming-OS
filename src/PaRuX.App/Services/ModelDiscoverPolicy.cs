@@ -532,8 +532,14 @@ public static class ModelDiscoverPolicy
         MeasuredShortlistText(response, new[] { new CandidateUtilityComparisonRequest(challengerKey, string.Empty) }, now, italian);
 
     public static string MeasuredShortlistText(CandidateMeasuredShortlistRead response,
-        IReadOnlyList<CandidateUtilityComparisonRequest> challengers, DateTimeOffset now, bool italian)
+        IReadOnlyList<CandidateUtilityComparisonRequest> challengers, DateTimeOffset now, bool italian) =>
+        MeasuredShortlistText(response, challengers, now, italian, out _);
+
+    internal static string MeasuredShortlistText(CandidateMeasuredShortlistRead response,
+        IReadOnlyList<CandidateUtilityComparisonRequest> challengers, DateTimeOffset now, bool italian,
+        out string? reviewCandidateKey)
     {
+        reviewCandidateKey = null;
         string Text(string en, string it) => italian ? it : en;
         string noWinner = Text("No winner.", "Nessun vincitore.");
         string noChange = Text(" No activation, recommendation or routing change.", " Nessuna attivazione, raccomandazione o modifica dell'instradamento.");
@@ -652,6 +658,9 @@ public static class ModelDiscoverPolicy
         if (reviewable != hasReviewLeader || response.ReasonCode != expectedReason
             || response.ReviewCandidateKey != (hasReviewLeader ? rows[0].CandidateKey : null))
             return noWinner + unavailable + noChange;
+
+        // Offer a handoff for review only after admitting the exact measured rows and their pins.
+        reviewCandidateKey = reviewable ? rows[0].CandidateKey : null;
 
         // Interpret only the already verified ordered rows. Empty or contradictory
         // receipts must never acquire a diagnosis from a row that was not admitted.

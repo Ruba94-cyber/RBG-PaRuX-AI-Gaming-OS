@@ -1,3 +1,5 @@
+- **Windows BIC-16 / Simple:** A valid measured batch leader now hands its exact completed file to the existing manual review, not to promotion. Two hundred fifty-six linked offline checks passed; no run, download, routing change or AUTO enablement is added. Real measured model evaluation, WinUI and confirmed promotion remain NOT RUN.
+
 - **Windows Incognito / Quick Chat:** The bubble accepts and shows only exact ordinary visits, with a neutral private state and no private completion notifications. An ordinary draft remains memory-only across a private visit. Three offline production-state/source tests and Roslyn syntax passed. Native WinUI, clipboard and paired-device acceptance remain NOT RUN.
 
 - **Windows Incognito:** The main Chat renderer and message editors keep their exact private owner and visit. Ordinary Markdown stays interactive; private formatting remains but exposes no native text selection, link or Canvas action. Nine focused xUnit source contracts and three Roslyn syntax parses passed. Quick Chat, native WinUI/clipboard and physical paired-device acceptance remain NOT RUN.

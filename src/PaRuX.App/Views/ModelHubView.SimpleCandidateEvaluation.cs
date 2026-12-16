@@ -57,8 +57,7 @@ public sealed partial class ModelHubView
         _simpleEvaluationComparison = comparison;
         if (_simpleEvaluationCompare is not null)
             _simpleEvaluationCompare.Visibility = comparison is null ? Visibility.Collapsed : Visibility.Visible;
-        if (_simpleManualAdoption is not null)
-            _simpleManualAdoption.Visibility = comparison is null ? Visibility.Collapsed : Visibility.Visible;
+        RenderSimpleManualAdoption();
     }
 
     private void RetireSimpleEvaluation()

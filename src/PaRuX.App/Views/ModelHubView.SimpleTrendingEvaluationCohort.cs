@@ -67,6 +67,7 @@ public sealed partial class ModelHubView
         Show(_simpleCohortCheck, _simpleCohort?.Waiting == true);
         Show(_simpleCohortCompare, _simpleCohort?.CanCompare == true);
         Show(_simpleCohortLeave, _simpleCohort is not null);
+        RenderSimpleManualAdoption();
     }
 
     private async Task SetUpSimpleCohortAsync(Button source)
@@ -192,6 +193,9 @@ public sealed partial class ModelHubView
 
                 message = await batch.ReadMeasurementsAsync(true, ports, Owns, StartItalian, operation.Token)
                     ?? DescribeSimpleCohortResult(batch.CanCompare ? "comparison_can_retry" : "comparison_unavailable");
+                if (Owns() && batch.RecommendationReview is not null)
+                    message += "\n" + T("You can now review this exact model for Chat. This requires a separate confirmation.",
+                        "Ora puoi esaminare questo modello esatto per la chat. Serve una conferma separata.");
             }
             else return;
             if (CanShow()) result.Text = message;

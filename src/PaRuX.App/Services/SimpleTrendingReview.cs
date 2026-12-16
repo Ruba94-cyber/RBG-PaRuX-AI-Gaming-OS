@@ -93,7 +93,7 @@ internal sealed class SimpleTrendingReview
 
     internal async Task<string?> CompareAsync(bool confirmed, Func<bool> ownsReview,
         Func<IReadOnlyList<CandidateUtilityComparisonRequest>, CancellationToken, Task<CandidateMeasuredShortlistRead>> read,
-        bool italian, CancellationToken ct)
+        bool italian, CancellationToken ct, Action<string>? reviewCandidate = null)
     {
         if (!confirmed || !ownsReview() || ct.IsCancellationRequested || Interlocked.Exchange(ref _consumed, 1) != 0)
             return null;
@@ -111,6 +111,10 @@ internal sealed class SimpleTrendingReview
             or "comparison_identity_changed")
             return italian ? "Confronto non disponibile: dati cambiati o non più verificabili."
                 : "Comparison unavailable: evidence changed or could no longer be verified.";
-        return ModelDiscoverPolicy.MeasuredShortlistText(response, requests, DateTimeOffset.UtcNow, italian);
+        string summary = ModelDiscoverPolicy.MeasuredShortlistText(
+            response, requests, DateTimeOffset.UtcNow, italian, out string? admittedCandidate);
+        if (admittedCandidate is not null && ownsReview() && !ct.IsCancellationRequested)
+            reviewCandidate?.Invoke(admittedCandidate);
+        return summary;
     }
 }

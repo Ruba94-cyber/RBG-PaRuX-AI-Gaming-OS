@@ -26,10 +26,20 @@ public sealed partial class ModelHubView
         return _simpleManualAdoption = button;
     }
 
+    private SimpleEvaluationComparison? CurrentSimpleManualAdoption() =>
+        _simpleCohort is { } batch ? batch.RecommendationReview
+        : _simpleEvaluationComparison is { } single && single.Receipt == _simpleEvaluationReceipt ? single : null;
+
+    private void RenderSimpleManualAdoption()
+    {
+        if (_simpleManualAdoption is not null)
+            _simpleManualAdoption.Visibility = CurrentSimpleManualAdoption() is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     private async Task ReviewSimpleManualAdoptionAsync(Button source)
     {
         if (_simpleEvaluationOperation is not null || _simpleTrendingOperation is not null
-            || _recommendationTransitionInFlight || _simpleEvaluationComparison is not { } completed
+            || _recommendationTransitionInFlight || CurrentSimpleManualAdoption() is not { } completed
             || XamlRoot is not { } root || _simpleTrendingResult is not { } result || !OwnsSimpleEvaluation(source, root))
             return;
 
@@ -44,8 +54,10 @@ public sealed partial class ModelHubView
         bool CanShow() => ReferenceEquals(operation, _simpleEvaluationOperation) && OwnsSimpleEvaluation(source, root);
         bool Current() => CanShow() && !_refreshBusy && !_catalogStale && visit == _refreshGeneration
             && (!_recommendationTransitionInFlight || ownsDispatch)
-            && ReferenceEquals(completed, _simpleEvaluationComparison) && completed.Receipt == _simpleEvaluationReceipt
+            && ReferenceEquals(completed, CurrentSimpleManualAdoption())
             && TryGetShortlistInventoryPeer() == completed.Receipt.Peer
+            && (_simpleCohort is not { } batch || batch.Review.Peer == completed.Receipt.Peer
+                && batch.Review.Matches(_discoveryCatalog, DateTime.UtcNow, GetCandidateManualChatReview))
             && SimpleTrendingReview.CaptureEvaluatedFile(_discoveryCatalog, DateTime.UtcNow, completed.Receipt.Peer,
                 completed.File, GetCandidateManualChatReview) is not null;
 

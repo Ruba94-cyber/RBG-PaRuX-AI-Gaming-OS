@@ -24,6 +24,7 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
     private int _busy;
     internal SimpleTrendingReview Review { get; } = review;
     internal bool UnknownStart { get; private set; }
+    internal SimpleEvaluationComparison? RecommendationReview { get; private set; }
     internal bool Waiting => _pending is not null && !_blocked;
     internal GeneralChatCandidateReview? Next => _blocked || Waiting ? null : Review.ReviewedAt(_completed.Count);
     internal bool CanCompare => !_blocked && !_comparisonDelivered && _comparisonReads < MaximumComparisonReads
@@ -110,15 +111,23 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
             if (Review.Select(_completed.Count == 1 ? [0] : [0, 1]) is not { } readReview)
                 return null;
             bool timedOut = false;
+            string? candidateKey = null;
             string? summary = await readReview.CompareAsync(true, () => Current(ports, owns, ct),
                 async (requests, token) =>
                 {
                     var response = await ports.Compare(Review.Peer, requests, token);
                     timedOut = response.ReasonCode == "shortlist_time_budget_exceeded";
                     return response;
-                }, italian, ct);
-            if (timedOut) return null;
-            if (summary is not null) _comparisonDelivered = true;
+                }, italian, ct, key => candidateKey = key);
+            if (timedOut || !Current(ports, owns, ct)) return null;
+            if (summary is not null)
+            {
+                _comparisonDelivered = true;
+                // This receipt only opens the existing independent manual proof
+                // review. It does not choose, schedule or promote anything.
+                if (candidateKey is not null)
+                    RecommendationReview = _completed.Find(job => job.File.File.CandidateKey == candidateKey);
+            }
             return summary;
         }
         catch (Exception) { return null; }

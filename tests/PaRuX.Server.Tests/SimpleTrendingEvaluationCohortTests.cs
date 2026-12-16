@@ -21,6 +21,8 @@ public sealed class SimpleTrendingEvaluationCohortTests
         internal string? Refusal;
         internal IReadOnlyList<CandidateUtilityComparisonRequest>? Compared;
         internal int Checks, CompareCount;
+        internal CandidateMeasuredShortlistRead? Comparison;
+        internal bool RetireDuringComparison;
 
         internal Fixture(params int[] selected)
         {
@@ -82,6 +84,8 @@ public sealed class SimpleTrendingEvaluationCohortTests
                 Assert.Equal(Peer, peer);
                 Compared = requests;
                 if (DropComparison) throw new InvalidOperationException("inert lost comparison response");
+                if (RetireDuringComparison) Owned = false;
+                if (Comparison is not null) return Task.FromResult(Comparison);
                 return Task.FromResult(new CandidateMeasuredShortlistRead("NoWinner",
                     TimeBudget ? "shortlist_time_budget_exceeded" : "quality_insufficient_runs",
                     [], null, null, null, null));
@@ -130,6 +134,56 @@ public sealed class SimpleTrendingEvaluationCohortTests
         Assert.Equal(new[] { "a.gguf", "b.gguf" }, f.Compared!.Select(r => r.ManagedFileName));
         Assert.Null(await f.Compare());
         Assert.Equal(1, f.CompareCount);
+    }
+
+    [Theory]
+    [InlineData("qualified")]
+    [InlineData("tie")]
+    [InlineData("outside")]
+    [InlineData("changed digest")]
+    [InlineData("malformed")]
+    [InlineData("receipt changed")]
+    [InlineData("retired")]
+    public async Task Only_a_valid_same_batch_review_leader_can_open_existing_manual_review(string outcome)
+    {
+        var f = new Fixture(0, 1);
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("next_ready", await f.Check());
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("batch_complete", await f.Check());
+        Assert.Null(f.Batch.RecommendationReview);
+
+        string first = new('a', 64), second = new('b', 64), reference = new('c', 64);
+        var verified = new DateTimeOffset(Now.AddMinutes(1));
+        var leader = new CandidateMeasuredShortlistRow(second, false, 32, verified, true)
+        {
+            ReviewedPublisherPin = new(outcome == "changed digest" ? new string('d', 64) : second, 1024)
+        };
+        var baseline = new CandidateMeasuredShortlistRow(reference, true, outcome == "tie" ? 32 : 20, verified, false);
+        var other = new CandidateMeasuredShortlistRow(first, false, 12, verified, false)
+        {
+            ReviewedPublisherPin = new(first, 1024), UnmetLatencyMargin = "completion"
+        };
+        f.Comparison = new(outcome == "tie" ? "NoWinner" : "ReviewOnly",
+            outcome == "tie" ? "measured_throughput_tied" : "one_meets_policy_for_review",
+            outcome == "malformed" ? [leader, other] : [leader, baseline, other],
+            verified, CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion,
+            outcome == "tie" ? null : outcome == "outside" ? new string('e', 64) : second);
+        f.ReplacePrevious = outcome == "receipt changed";
+        f.RetireDuringComparison = outcome == "retired";
+
+        _ = await f.Compare();
+        if (outcome == "qualified")
+        {
+            var review = Assert.IsType<SimpleEvaluationComparison>(f.Batch.RecommendationReview);
+            Assert.Equal("b.gguf", review.File.File.LocalFile.FileName);
+            Assert.Equal(f.Jobs.Values.Last().JobId, review.Receipt.JobId);
+        }
+        else Assert.Null(f.Batch.RecommendationReview);
+        Assert.Equal(2, f.Starts.Count); // The handoff neither runs nor retries an evaluation.
     }
 
     [Fact]
