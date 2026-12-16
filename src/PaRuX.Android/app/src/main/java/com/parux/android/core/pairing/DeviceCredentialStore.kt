@@ -33,18 +33,34 @@ class DeviceCredentialStore(context: Context) {
         val certificateFingerprint: String,
         val deviceName: String,
         /** Public https address of the optional Internet tunnel, empty when the PC never offered one. */
-        val tunnelEndpoint: String = ""
-    )
+        val tunnelEndpoint: String = "",
+        internal val pairingEpoch: String? = null,
+    ) {
+        override fun toString(): String = "[local PaRuX pairing credential]"
+    }
 
-    fun save(credential: Credential) = synchronized(accessMonitor) { saveLocked(credential) }
+    /** Both successful explicit pairing routes mint a new identity, even for identical returned values. */
+    fun save(credential: Credential) = synchronized(accessMonitor) {
+        check(saveLocked(credential.copy(pairingEpoch = PairingEpoch.fresh().encoded))) {
+            "Could not save the PaRuX pairing on this device."
+        }
+    }
 
-    private fun saveLocked(credential: Credential) {
+    /** A currently authenticated client can update its tunnel address, not its pairing identity. */
+    internal fun saveTunnelRefresh(credential: Credential) = synchronized(accessMonitor) {
+        val current = loadLocked()
+        check(current != null && current.copy(tunnelEndpoint = credential.tunnelEndpoint) == credential
+            && saveLocked(credential)) { "Could not save the PaRuX connection update." }
+    }
+
+    private fun saveLocked(credential: Credential): Boolean {
         val plaintext = JSONObject()
             .put(KEY_ENDPOINT, credential.endpoint)
             .put(KEY_TOKEN, credential.deviceToken)
             .put(KEY_FINGERPRINT, credential.certificateFingerprint)
             .put(KEY_DEVICE_NAME, credential.deviceName)
             .put(KEY_TUNNEL, credential.tunnelEndpoint)
+            .apply { credential.pairingEpoch?.let { put(KEY_PAIRING_EPOCH, it) } }
             .toString()
             .toByteArray(StandardCharsets.UTF_8)
 
@@ -59,14 +75,23 @@ class DeviceCredentialStore(context: Context) {
             append(':')
             append(Base64.encodeToString(ciphertext, Base64.NO_WRAP))
         }
-        prefs.edit().putString(KEY_BLOB, encoded).apply()
+        return confirmedBlob.tryReplace(encoded, { prefs.getString(KEY_BLOB, null) }) { value ->
+            val editor = prefs.edit()
+            if (value == null) editor.remove(KEY_BLOB) else editor.putString(KEY_BLOB, value)
+            editor.commit()
+        }
     }
 
     fun load(): Credential? = synchronized(accessMonitor) { loadLocked() }
 
-    private fun loadLocked(): Credential? {
-        val encoded = prefs.getString(KEY_BLOB, null) ?: return null
-        return try {
+    internal fun backfillPairingEpoch() = synchronized(accessMonitor) {
+        loadLocked(backfillEpoch = true)
+        Unit
+    }
+
+    private fun loadLocked(backfillEpoch: Boolean = false): Credential? {
+        val encoded = confirmedBlob.read { prefs.getString(KEY_BLOB, null) } ?: return null
+        val decoded = try {
             val parts = encoded.split(':', limit = 3)
             if (parts.size != 3 || parts[0] != BLOB_VERSION) return clearCorruptBlob()
 
@@ -89,19 +114,31 @@ class DeviceCredentialStore(context: Context) {
             if (endpoint.isBlank() && tunnel.isBlank()) return clearCorruptBlob()
             if (endpoint.isNotBlank() && fingerprint.isBlank()) return clearCorruptBlob()
 
-            Credential(
+            val credential = Credential(
                 endpoint = endpoint,
                 deviceToken = token,
                 certificateFingerprint = fingerprint,
                 deviceName = json.optString(KEY_DEVICE_NAME, ""),
-                tunnelEndpoint = tunnel
+                tunnelEndpoint = tunnel,
+                pairingEpoch = (json.opt(KEY_PAIRING_EPOCH) as? String)?.takeIf { it.length == 36 }
+                    ?: "".takeIf { json.has(KEY_PAIRING_EPOCH) },
             )
+            credential to json.has(KEY_PAIRING_EPOCH)
         } catch (_: GeneralSecurityException) {
             clearCorruptBlob()
         } catch (_: IllegalArgumentException) {
             clearCorruptBlob()
         } catch (_: RuntimeException) {
             clearCorruptBlob()
+        } ?: return null
+        val (credential, hasEpochField) = decoded
+        if (hasEpochField || !backfillEpoch) return credential
+
+        // Backfill only the authenticated legacy record, under the same
+        // monitor used for pairing, refresh and publication. Encryption or
+        // persistence failure is not evidence of a corrupt existing pairing.
+        return PairingEpoch.backfill(credential, { record, epoch -> record.copy(pairingEpoch = epoch.encoded) }) {
+            try { saveLocked(it) } catch (_: GeneralSecurityException) { false } catch (_: RuntimeException) { false }
         }
     }
 
@@ -114,6 +151,7 @@ class DeviceCredentialStore(context: Context) {
     fun clear() = synchronized(accessMonitor) { clearLocked() }
 
     private fun clearLocked() {
+        confirmedBlob.reset()
         prefs.edit().clear().apply()
         try {
             val keyStore = openKeyStore()
@@ -150,6 +188,7 @@ class DeviceCredentialStore(context: Context) {
     private fun openKeyStore(): KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
 
     private fun <T> clearCorruptBlob(): T? {
+        confirmedBlob.reset()
         prefs.edit().remove(KEY_BLOB).apply()
         return null
     }
@@ -163,6 +202,7 @@ class DeviceCredentialStore(context: Context) {
         // All instances use these same preference and Keystore identities in this process.
         // Also shared with AppContainer's compound compare/write/client publication.
         val accessMonitor = Any()
+        private val confirmedBlob = ConfirmedPairingBlob()
 
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "parux.android.pairing.aes-gcm.v1"
@@ -178,6 +218,7 @@ class DeviceCredentialStore(context: Context) {
         const val KEY_FINGERPRINT = "certificate_fingerprint"
         const val KEY_DEVICE_NAME = "device_name"
         const val KEY_TUNNEL = "tunnel_endpoint"
+        const val KEY_PAIRING_EPOCH = "pairing_epoch"
         val AAD: ByteArray = "PaRuX.Android.DeviceCredential.v1".toByteArray(StandardCharsets.UTF_8)
     }
 }

@@ -3,6 +3,7 @@ package com.parux.android.core
 import android.content.Context
 import com.parux.android.core.network.PaRuXHttpClient
 import com.parux.android.core.pairing.DeviceCredentialStore
+import com.parux.android.core.pairing.PairingEpoch
 import com.parux.android.core.pairing.PairedClientOwner
 import com.parux.android.core.pairing.PairingRepository
 import com.parux.android.core.pairing.TunnelAddressRefresh
@@ -33,7 +34,7 @@ class AppContainer(context: Context) {
     private val clientOwner = PairedClientOwner(
         storeMonitor = DeviceCredentialStore.accessMonitor,
         load = credentialStore::load,
-        save = credentialStore::save,
+        save = credentialStore::saveTunnelRefresh,
         build = { PaRuXHttpClient.buildAuthenticated(credentialStore) },
         publish = { _client.value = it },
     )
@@ -79,6 +80,11 @@ class AppContainer(context: Context) {
         try { clientOwner.isCurrent(candidate) }
         catch (_: RuntimeException) { false }
 
+    /** No continuity proof is reported for an unpersisted legacy epoch or retired client. */
+    internal fun currentPairingEpoch(candidate: PaRuXHttpClient.AuthenticatedClient): PairingEpoch? =
+        try { clientOwner.pairingEpoch(candidate) { PairingEpoch.parse(it.pairingEpoch) } }
+        catch (_: RuntimeException) { null }
+
     /** Serialize only the nonblocking enqueue handoff with credential changes and publication. */
     internal fun enqueueForCurrentClient(
         candidate: PaRuXHttpClient.AuthenticatedClient,
@@ -88,7 +94,12 @@ class AppContainer(context: Context) {
     }
 
     fun refreshClient() {
-        clientOwner.rebuild()
+        synchronized(DeviceCredentialStore.accessMonitor) {
+            // Backfill before publishing, never during an ownership check for
+            // a client built from legacy credentials.
+            credentialStore.backfillPairingEpoch()
+            clientOwner.rebuild()
+        }
         probeRoute()
     }
 
