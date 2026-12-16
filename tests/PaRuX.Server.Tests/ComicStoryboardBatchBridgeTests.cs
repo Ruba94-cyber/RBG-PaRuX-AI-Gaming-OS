@@ -92,6 +92,71 @@ public sealed class ComicStoryboardBatchBridgeTests
     }
 
     [Fact]
+    public void Explicit_continuity_uses_the_exact_same_notes_in_each_reviewed_and_reopened_scene()
+    {
+        var (durable, board, fixture, range) = Fixture();
+        var draft = fixture with { Continuity = "Same lantern, green coat, no hat." };
+        (string, string)[] inputs = [("One", "Move right"), ("Two", "Hold")];
+        var reviewed = Assert.IsType<ComicStoryboardBridge.BatchAppendReview>(
+            ComicStoryboardBridge.SelectBatchAppendWithOptions(draft, board, range, inputs, includeContinuity: true));
+        Assert.Equal(draft.Continuity, reviewed.Continuity);
+        Assert.Equal("A distant hill [Comic continuity: Same lantern, green coat, no hat.]", reviewed.Entries[0].Still);
+        Assert.Equal("A bright window [Comic continuity: Same lantern, green coat, no hat.]", reviewed.Entries[1].Still);
+        Assert.Equal(new[] { "Move right", "Hold" }, reviewed.Entries.Select(entry => entry.Motion));
+        Assert.Equal(new[] { 2, 3 }, reviewed.Entries.Select(entry => entry.Position));
+        Assert.Equal(new[] { "A distant hill", "A bright window" }, reviewed.Entries.Select(entry => entry.Panel.ImagePrompt));
+        Assert.True(ComicStoryboardBridge.MatchesBatchReview(draft, board, reviewed));
+        Assert.False(ComicStoryboardBridge.MatchesBatchReview(draft with { Continuity = "Wrong notes." }, board, reviewed));
+        Assert.False(ComicStoryboardBridge.MatchesBatchReview(draft, board, reviewed with { Continuity = null }));
+        var off = ComicStoryboardBridge.SelectBatchAppendWithOptions(draft, board, range, inputs, includeContinuity: false);
+        Assert.NotNull(off);
+        Assert.Null(off.Continuity);
+        Assert.Equal(ComicStoryboardBridge.SelectBatchAppend(draft, board, range, inputs)!.Entries, off.Entries);
+        Assert.Equal("One|A distant hill|Move right", off.Entries[0].Fields);
+
+        var candidate = new Conversation { Id = durable.Id, Messages = durable.Messages.ToList() };
+        string[] ids = [Id(), Id()];
+        candidate.Messages.AddRange(reviewed.Entries.Select((entry, index) => new ChatMessage
+        {
+            Role = "user", MessageId = ids[index], CharacterReferenceAction = StoryScene,
+            CharacterReferenceOwnerId = candidate.Id, CharacterStoryScopeId = board.ScopeId, Content = entry.Fields
+        }));
+        candidate.Messages.Add(new ChatMessage
+        {
+            Role = "assistant", CharacterReferenceAction = StorySummary, CharacterReferenceOwnerId = candidate.Id
+        });
+        Assert.True(ComicStoryboardBridge.MatchesBatchSuffix(candidate, durable, board, reviewed, ids));
+        Assert.False(ComicStoryboardBridge.MatchesBatchSuffix(candidate, durable, board, off, ids));
+        string exact = candidate.Messages[^2].Content;
+        candidate.Messages[^2].Content = off.Entries[1].Fields;
+        Assert.False(ComicStoryboardBridge.MatchesBatchSuffix(candidate, durable, board, reviewed, ids));
+        candidate.Messages[^2].Content = exact;
+        var reopened = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(candidate))!;
+        Assert.True(ComicStoryboardBridge.MatchesBoard(ComicStoryboardBridge.ExpectedAfterBatchAppend(board, reviewed, ids),
+            ReadStoryboard(reopened)));
+        Assert.Equal(durable.Messages[0].MessageId, reopened.Messages[0].MessageId);
+        Assert.Equal(durable.Messages[0].CharacterReferenceDigest, reopened.Messages[0].CharacterReferenceDigest);
+        Assert.Empty(reopened.Messages[^2].Attachments);
+        Assert.Single(ReadStoryboard(durable)!.Scenes);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Invalid | delimiter")]
+    [InlineData("Two\u2028lines")]
+    [InlineData("Whitespace at end ")]
+    public void Unrepresentable_continuity_cannot_produce_a_partial_batch_or_change_default_review(string notes)
+    {
+        var (owner, board, fixture, range) = Fixture();
+        var draft = fixture with { Continuity = notes };
+        (string, string)[] inputs = [("One", "Move right"), ("Two", "Hold")];
+        Assert.Null(ComicStoryboardBridge.SelectBatchAppendWithOptions(draft, board, range, inputs, includeContinuity: true));
+        Assert.NotNull(ComicStoryboardBridge.SelectBatchAppend(draft, board, range, inputs));
+        Assert.Single(ReadStoryboard(owner)!.Scenes);
+    }
+
+    [Fact]
     public void Confirmation_and_SQLite_checkpoint_are_single_batch_and_never_infer()
     {
         string session = Source("Services", "ChatSession.ComicStoryboardBridge.cs");
@@ -103,6 +168,11 @@ public sealed class ComicStoryboardBatchBridgeTests
         Assert.Contains("ComicStoryboardBridge.MatchesBatchSuffix(candidate, durable, reviewed, batch, ids)", store);
         string dialog = Source("Views", "ChatView.ComicStoryboardBridge.cs");
         Assert.Contains("!ReferenceEquals(confirmed, shown)", dialog);
+        Assert.Contains("if (!textOnly)", dialog);
+        Assert.Contains("IsChecked = false", dialog);
+        Assert.Contains("continuity.Checked += (_, _) => Refresh();", dialog);
+        Assert.Contains("pair.Preview.Text = imageDescription(pair.Number, includeContinuity)", dialog);
+        Assert.Contains("MatchesBatchReview(draft, selection.Board, review)", session);
         Assert.Contains("session.SaveComicStoryboardBatchAppend(selection, confirmed, OwnsReview)", dialog);
         Assert.Contains("ComicStoryboardBridge.AppendPanelsFromComposer(text) is not null", Source("Services", "ChatSession.cs"));
     }
@@ -116,7 +186,7 @@ public sealed class ComicStoryboardBatchBridgeTests
         return File.ReadAllText(Path.Combine(root.FullName, relative));
     }
 
-    private static (Conversation, Storyboard, ComicStoryDraft, object) Fixture()
+    private static (Conversation, Storyboard, ComicStoryDraft, ComicStoryboardBridge.PanelRange) Fixture()
     {
         var owner = new Conversation();
         Add(Pin, "Reference", null).CharacterReferenceDigest = new string('a', 64);
@@ -125,7 +195,8 @@ public sealed class ComicStoryboardBatchBridgeTests
         var board = Assert.IsType<Storyboard>(ReadStoryboard(owner));
         var draft = new ComicStoryDraft("Comic", "Script", "Continuity",
             [new(1, "First", "A silhouetted tree"), new(2, "Next", "A distant hill"), new(3, "Ending", "A bright window")]);
-        object range = Assert.IsAssignableFrom<object>(Call("AppendPanelsFromComposer", "Add comic panels 2 to 3 as storyboard scenes"));
+        var range = Assert.IsType<ComicStoryboardBridge.PanelRange>(
+            ComicStoryboardBridge.AppendPanelsFromComposer("Add comic panels 2 to 3 as storyboard scenes"));
         return (owner, board, draft, range);
 
         ChatMessage Add(string action, string content, string? scope)

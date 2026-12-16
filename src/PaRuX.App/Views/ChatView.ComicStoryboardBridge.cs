@@ -178,22 +178,23 @@ public sealed partial class ChatView
         if (!range.Fits(selection.Draft, selection.Board)) return Task.CompletedTask;
         var session = ChatSession.Current;
         return ShowComicStoryboardBatchReviewAsync<ComicStoryboardBridge.BatchAppendReview>(selection.Owner, range, composerText,
-            number => selection.Draft.Panels[number - 1].ImagePrompt,
-            inputs => ComicStoryboardBridge.SelectBatchAppend(selection.Draft, selection.Board, range, inputs),
+            (number, includeContinuity) => ComicStoryboardBridge.BatchStillText(selection.Draft, number, includeContinuity),
+            (inputs, includeContinuity) => ComicStoryboardBridge.SelectBatchAppendWithOptions(
+                selection.Draft, selection.Board, range, inputs, includeContinuity),
             (confirmed, OwnsReview) => session.SaveComicStoryboardBatchAppend(selection, confirmed, OwnsReview),
             textOnly: false);
     }
 
     private Task ShowTextComicStoryboardBatchAppendAsync(ChatSession.TextComicBatchContext context, string composerText) =>
         ShowComicStoryboardBatchReviewAsync<TextComicBatchSelection>(context.Owner, context.Range, composerText,
-            number => context.Panels[number - context.Range.First].ImagePrompt,
-            context.Review,
+            (number, _) => context.Panels[number - context.Range.First].ImagePrompt,
+            (inputs, _) => context.Review(inputs),
             (confirmed, ownsReview) => ChatSession.Current.SaveTextComicStoryboardBatchAppend(context, confirmed, ownsReview),
             textOnly: true);
 
     private async Task ShowComicStoryboardBatchReviewAsync<TReview>(Conversation owner,
-        ComicStoryboardBridge.PanelRange range, string composerText, Func<int, string> imageDescription,
-        Func<(string Title, string Motion)[], TReview?> prepare, Func<TReview, Func<bool>, bool> save, bool textOnly)
+        ComicStoryboardBridge.PanelRange range, string composerText, Func<int, bool, string?> imageDescription,
+        Func<(string Title, string Motion)[], bool, TReview?> prepare, Func<TReview, Func<bool>, bool> save, bool textOnly)
         where TReview : class
     {
         var session = ChatSession.Current;
@@ -207,6 +208,18 @@ public sealed partial class ChatView
                 "Ogni vignetta conserva la descrizione esatta dell’immagine. Inserisci il movimento per ogni scena. Verrà aggiunto solo testo."),
             TextWrapping = TextWrapping.Wrap
         });
+        CheckBox? continuity = null;
+        if (!textOnly)
+        {
+            continuity = new CheckBox
+            {
+                IsChecked = false,
+                Content = new TextBlock { Text = T("Include comic continuity notes in every scene",
+                    "Includi le note di continuità del fumetto in ogni scena"), TextWrapping = TextWrapping.Wrap }
+            };
+            AutomationProperties.SetAutomationId(continuity, "Chat_ComicStoryboard_BatchContinuity");
+            fields.Children.Add(continuity);
+        }
         var inputs = Enumerable.Range(range.First, range.Last - range.First + 1).Select(number =>
         {
             var title = new TextBox { Header = T($"Scene title for panel {number}", $"Titolo scena per la vignetta {number}"),
@@ -214,10 +227,10 @@ public sealed partial class ChatView
             var motion = new TextBox { Header = T($"Motion for panel {number}", $"Movimento per la vignetta {number}"),
                 MaxLength = 1000, TextWrapping = TextWrapping.Wrap };
             fields.Children.Add(title);
-            fields.Children.Add(new TextBlock { Text = imageDescription(number),
-                TextWrapping = TextWrapping.Wrap });
+            var preview = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            fields.Children.Add(preview);
             fields.Children.Add(motion);
-            return (Title: title, Motion: motion);
+            return (Number: number, Title: title, Motion: motion, Preview: preview);
         }).ToArray();
         var dialog = new ContentDialog
         {
@@ -248,8 +261,20 @@ public sealed partial class ChatView
         TReview? shown = null, confirmed = null;
         void Refresh()
         {
-            shown = OwnsReview() ? prepare(inputs.Select(pair => (pair.Title.Text, pair.Motion.Text)).ToArray()) : null;
+            bool includeContinuity = continuity?.IsChecked == true;
+            confirmed = null;
+            foreach (var pair in inputs)
+                pair.Preview.Text = imageDescription(pair.Number, includeContinuity)
+                    ?? T("These notes or this description cannot be copied exactly. No scene will be added.",
+                        "Queste note o questa descrizione non si possono copiare esattamente. Non verrà aggiunta alcuna scena.");
+            shown = OwnsReview()
+                ? prepare(inputs.Select(pair => (pair.Title.Text, pair.Motion.Text)).ToArray(), includeContinuity) : null;
             dialog.IsPrimaryButtonEnabled = shown is not null;
+        }
+        if (continuity is not null)
+        {
+            continuity.Checked += (_, _) => Refresh();
+            continuity.Unchecked += (_, _) => Refresh();
         }
         foreach (var pair in inputs)
         {

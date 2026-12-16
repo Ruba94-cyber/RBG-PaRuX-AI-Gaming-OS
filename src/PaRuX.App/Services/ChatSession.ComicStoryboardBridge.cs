@@ -124,9 +124,7 @@ public sealed partial class ChatSession
             if (!Current() || !ReferenceEquals(selection.DraftMessage, LatestComicDraft(owner))
                 || CaptureComicDraft(selection.DraftMessage, selection.Comic) is null
                 || selection.DraftMessage.ComicStory is not { } draft
-                || ComicStoryboardBridge.SelectBatchAppend(draft, selection.Board, review.Range,
-                    review.Entries.Select(entry => (entry.Title, entry.Motion)).ToArray()) is not { } actual
-                || !actual.Entries.SequenceEqual(review.Entries)
+                || !ComicStoryboardBridge.MatchesBatchReview(draft, selection.Board, review)
                 || !ComicStoryboardBridge.MatchesBoard(selection.Board, ReadStoryboard(owner))
                 || !ReferenceEquals(selection.PinEvent, CurrentComicPin(owner))
                 || selection.PinEvent.MessageId != selection.PinEventId

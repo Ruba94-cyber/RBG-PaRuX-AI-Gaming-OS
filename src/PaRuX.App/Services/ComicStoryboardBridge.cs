@@ -13,7 +13,7 @@ internal static class ComicStoryboardBridge
 {
     internal sealed record Review(int PanelNumber, int SceneNumber, ComicStoryPanel Panel, Scene Scene, string BoardTitle);
 
-    internal sealed record AppendReview(ComicStoryPanel Panel, string BoardTitle, string Title, string Motion, string Fields, int Position);
+    internal sealed record AppendReview(ComicStoryPanel Panel, string BoardTitle, string Title, string Still, string Motion, string Fields, int Position);
 
     // null is ordinary Chat; 0 is an exact local review shape without a supported panel number.
     internal static int? AppendPanelFromComposer(string? text)
@@ -48,7 +48,7 @@ internal static class ComicStoryboardBridge
             && board.Scenes.Count + (Last - First + 1) <= MaximumScenes;
     }
 
-    internal sealed record BatchAppendReview(PanelRange Range, IReadOnlyList<AppendReview> Entries);
+    internal sealed record BatchAppendReview(PanelRange Range, IReadOnlyList<AppendReview> Entries, string? Continuity);
 
     private static readonly Regex BatchAppendCommand = new(
         @"\A(?:add comic panels (?<first>[1-9][0-9]?) to (?<last>[1-9][0-9]?) as storyboard scenes|aggiungi le vignette dalla (?<first>[1-9][0-9]?) alla (?<last>[1-9][0-9]?) come scene dello storyboard)\z",
@@ -72,22 +72,47 @@ internal static class ComicStoryboardBridge
     }
 
     internal static BatchAppendReview? SelectBatchAppend(ComicStoryDraft draft, Storyboard board, PanelRange range,
-        IReadOnlyList<(string Title, string Motion)> inputs)
+        IReadOnlyList<(string Title, string Motion)> inputs) =>
+        SelectBatchAppendWithOptions(draft, board, range, inputs, includeContinuity: false);
+
+    internal static BatchAppendReview? SelectBatchAppendWithOptions(ComicStoryDraft draft, Storyboard board, PanelRange range,
+        IReadOnlyList<(string Title, string Motion)> inputs, bool includeContinuity)
     {
         if (!range.Fits(draft, board) || inputs.Count != range.Last - range.First + 1) return null;
         var reviewed = new List<AppendReview>(inputs.Count);
         for (int i = 0; i < inputs.Count; i++)
         {
-            if (SelectAppend(draft, board, range.First + i, inputs[i].Title, inputs[i].Motion) is not { } entry)
+            int number = range.First + i;
+            if (BatchStillText(draft, number, includeContinuity) is not { } still
+                || SelectAppendCore(draft, board, number, inputs[i].Title, still, inputs[i].Motion) is not { } entry)
                 return null;
             reviewed.Add(entry with { Position = board.Scenes.Count + i + 1 });
         }
-        return new(range, reviewed.AsReadOnly());
+        return new(range, reviewed.AsReadOnly(), includeContinuity ? draft.Continuity : null);
+    }
+
+    internal static bool MatchesBatchReview(ComicStoryDraft draft, Storyboard board, BatchAppendReview review) =>
+        SelectBatchAppendWithOptions(draft, board, review.Range,
+            review.Entries.Select(entry => (entry.Title, entry.Motion)).ToArray(),
+            includeContinuity: review.Continuity is not null) is { } current
+        && current.Continuity == review.Continuity && current.Entries.SequenceEqual(review.Entries);
+
+    internal static string? BatchStillText(ComicStoryDraft draft, int number, bool includeContinuity)
+    {
+        if (draft.Panels is not { } panels || number < 1 || number > panels.Length
+            || panels[number - 1] is not { } panel || panel.Number != number
+            || !ComicStoryDraft.ValidLine(panel.ImagePrompt, ComicStoryDraft.PanelFieldLimit(ComicPanelField.ImagePrompt)))
+            return null;
+        if (!includeContinuity) return panel.ImagePrompt;
+        if (!ComicStoryDraft.ValidReplacementContinuity(draft.Continuity)
+            || draft.Continuity.Contains('|')) return null;
+        string still = panel.ImagePrompt + " [Comic continuity: " + draft.Continuity + "]";
+        return ExactStoryboardSceneFields("pending", "Review", still, "Review") is not null ? still : null;
     }
 
     internal static Storyboard ExpectedAfterBatchAppend(Storyboard original, BatchAppendReview review, IReadOnlyList<string> ids) =>
         original with { Scenes = original.Scenes.Concat(review.Entries.Select((entry, index) =>
-            new Scene(ids[index], ids[index], entry.Title, entry.Panel.ImagePrompt, entry.Motion))).ToArray() };
+            new Scene(ids[index], ids[index], entry.Title, entry.Still, entry.Motion))).ToArray() };
 
     internal static bool MatchesBatchSuffix(Conversation candidate, Conversation durable, Storyboard board,
         BatchAppendReview review, IReadOnlyList<string> ids)
@@ -112,18 +137,21 @@ internal static class ComicStoryboardBridge
             && MatchesBoard(ExpectedAfterBatchAppend(board, review, ids), ReadStoryboard(candidate));
     }
 
-    internal static AppendReview? SelectAppend(ComicStoryDraft draft, Storyboard board, int panelNumber, string? title, string? motion)
+    internal static AppendReview? SelectAppend(ComicStoryDraft draft, Storyboard board, int panelNumber, string? title, string? motion) =>
+        SelectAppendCore(draft, board, panelNumber, title, BatchStillText(draft, panelNumber, includeContinuity: false), motion);
+
+    private static AppendReview? SelectAppendCore(ComicStoryDraft draft, Storyboard board, int panelNumber,
+        string? title, string? still, string? motion)
     {
         if (draft.Panels is not { } panels || panelNumber < 1 || panelNumber > panels.Length
             || board.Scenes.Count >= MaximumScenes || panels[panelNumber - 1] is not { } panel || panel.Number != panelNumber
-            || title is null || motion is null
-            || !ComicStoryDraft.ValidLine(panel.ImagePrompt, ComicStoryDraft.PanelFieldLimit(ComicPanelField.ImagePrompt))
-            || ExactStoryboardSceneFields("pending", title, panel.ImagePrompt, motion) is not { } fields) return null;
-        return new(panel, board.Title, title, motion, fields, board.Scenes.Count + 1);
+            || title is null || still is null || motion is null
+            || ExactStoryboardSceneFields("pending", title, still, motion) is not { } fields) return null;
+        return new(panel, board.Title, title, still, motion, fields, board.Scenes.Count + 1);
     }
 
     internal static Storyboard ExpectedAfterAppend(Storyboard original, AppendReview review, string id) =>
-        original with { Scenes = original.Scenes.Append(new Scene(id, id, review.Title, review.Panel.ImagePrompt, review.Motion)).ToArray() };
+        original with { Scenes = original.Scenes.Append(new Scene(id, id, review.Title, review.Still, review.Motion)).ToArray() };
 
     internal static Review? Select(ComicStoryDraft draft, Storyboard board, int panelNumber, int sceneNumber)
     {
