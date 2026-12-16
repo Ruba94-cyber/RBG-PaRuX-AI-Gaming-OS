@@ -29,6 +29,37 @@ public sealed class TextComicStoryboardComposerWiringTests
             < session.IndexOf("owner.Messages.AddRange(saved.Rows);", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void Single_comic_to_storyboard_review_has_one_named_keyboard_scroll_region_for_fields_and_preview()
+    {
+        string helper = Read("Views/ChatView.ComicBrief.cs").Split(
+            "private async Task ShowPreviousComicPanelComparisonAsync", StringSplitOptions.None)[0];
+        Assert.Contains("IsTabStop = true", helper);
+        Assert.Contains("VerticalScrollMode = ScrollMode.Enabled", helper);
+        Assert.Contains("VerticalScrollBarVisibility = ScrollBarVisibility.Auto", helper);
+        Assert.Contains("HorizontalScrollMode = ScrollMode.Disabled", helper);
+        Assert.Contains("HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled", helper);
+        Assert.Contains("AutomationProperties.SetAutomationId(scroll, automationId)", helper);
+        Assert.Contains("AutomationProperties.SetName(scroll, label)", helper);
+
+        string single = Read("Views/ChatView.ComicStoryboardBridge.cs").Split(
+            "private Task ShowComicStoryboardBatchAppendAsync", StringSplitOptions.None)[0];
+        string dialog = single.Split("var dialog = new ContentDialog", StringSplitOptions.None)[1]
+            .Split("int retired = 0;", StringSplitOptions.None)[0];
+        Assert.Contains("Content = CreateComicTextReviewScroll(new StackPanel", dialog);
+        Assert.Contains("Children = { panel, scene, title, motion, preview }", dialog);
+        Assert.Contains("T(\"Comic to storyboard review\", \"Riepilogo da fumetto a storyboard\")", dialog);
+        Assert.Contains("Chat_ComicStoryboard_ReviewScroll", dialog);
+        Assert.Contains("Chat_ComicStoryboard_Dialog", dialog);
+        Assert.DoesNotContain("new ScrollViewer", single);
+        Assert.DoesNotContain(".Focus(", single);
+        Assert.Contains("TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = false", single);
+        Assert.Contains("!gaming.IsActive && OwnsComposerVisit(owner, visit)", single);
+        Assert.Contains("result != ContentDialogResult.Primary || !OwnsReview()", single);
+        Assert.Contains("SaveComicStoryboardAppend(selection, appendConfirmed, OwnsReview)", single);
+        Assert.Contains("SaveComicStoryboardCopy(selection, confirmed, OwnsReview)", single);
+    }
+
     private static string Read(string file)
     {
         string relative = Path.Combine("src", "PaRuX.App", file);

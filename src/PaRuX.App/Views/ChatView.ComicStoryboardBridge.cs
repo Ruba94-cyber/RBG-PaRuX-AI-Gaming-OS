@@ -62,11 +62,11 @@ public sealed partial class ChatView
             CloseButtonText = T("Cancel", "Annulla"),
             DefaultButton = ContentDialogButton.Close,
             IsPrimaryButtonEnabled = false,
-            Content = new StackPanel
+            Content = CreateComicTextReviewScroll(new StackPanel
             {
                 Spacing = 8,
-                Children = { panel, scene, title, motion, new ScrollViewer { MaxHeight = 260, Content = preview } }
-            }
+                Children = { panel, scene, title, motion, preview }
+            }, T("Comic to storyboard review", "Riepilogo da fumetto a storyboard"), "Chat_ComicStoryboard_ReviewScroll")
         };
         AutomationProperties.SetAutomationId(dialog, "Chat_ComicStoryboard_Dialog");
         int retired = 0;
