@@ -22,7 +22,10 @@ namespace PaRuX.Services
         public const int MaximumFiles = 100;
         private const int MaximumDiffLength = 2_000_000;
 
-        internal sealed record ChangedPathReview(IReadOnlyList<string> Paths, int FullFileOnlyCount);
+        internal sealed record ChangedPathReview(IReadOnlyList<string> Paths, IReadOnlyList<string> OrdinarySpacedPaths)
+        {
+            internal int FullFileOnlyCount => OrdinarySpacedPaths.Count;
+        }
 
         public static IReadOnlyList<string>? ParsePathList(string? nameOnlyZ) =>
             InspectPathList(nameOnlyZ)?.Paths;
@@ -31,7 +34,7 @@ namespace PaRuX.Services
         {
             if (nameOnlyZ is null || nameOnlyZ.Length > 65536)
                 return null;
-            if (nameOnlyZ.Length == 0) return new(Array.Empty<string>(), 0);
+            if (nameOnlyZ.Length == 0) return new(Array.Empty<string>(), Array.Empty<string>());
             if (nameOnlyZ[^1] != '\0') return null;
             // Validate the entire manifest before offering any subsets. An empty
             // record or a collision across even omitted rows makes it ambiguous.
@@ -39,14 +42,14 @@ namespace PaRuX.Services
             if (paths.Length > MaximumFiles || paths.Distinct(StringComparer.OrdinalIgnoreCase).Count() != paths.Length)
                 return null;
             var eligible = new List<string>(paths.Length);
-            int fullFileOnly = 0;
+            var spaced = new List<string>();
             foreach (string path in paths)
             {
                 if (SafePath(path)) eligible.Add(path);
-                else if (IsOrdinarySpacedPath(path)) fullFileOnly++;
+                else if (IsOrdinarySpacedPath(path)) spaced.Add(path);
                 else return null;
             }
-            return new(eligible.AsReadOnly(), fullFileOnly);
+            return new(eligible.AsReadOnly(), spaced.AsReadOnly());
         }
 
         // Do not admit a spaced name for selective review/apply. Merely recognize
@@ -74,16 +77,25 @@ namespace PaRuX.Services
             return exit == 0 ? InspectPathList(listing) : null;
         }
 
-        public static async Task<CodingHunkDiffRead> ReadAsync(
-            string worktree, string relativePath, CancellationToken ct)
+        public static Task<CodingHunkDiffRead> ReadAsync(
+            string worktree, string relativePath, CancellationToken ct) =>
+            ReadTrackedFileAsync(worktree, relativePath, allowReadOnlySpacedPath: false, ct);
+
+        internal static Task<CodingHunkDiffRead> ReadPublishedFindingAsync(
+            string worktree, string relativePath, CancellationToken ct) =>
+            ReadTrackedFileAsync(worktree, relativePath, allowReadOnlySpacedPath: true, ct);
+
+        private static async Task<CodingHunkDiffRead> ReadTrackedFileAsync(
+            string worktree, string relativePath, bool allowReadOnlySpacedPath, CancellationToken ct)
         {
             CodingHunkDiffRead Refuse(string why) =>
                 new(false, why, null, Array.Empty<CodingReviewHunk>());
-            string[]? arguments = ExactFileDiffArguments(relativePath);
+            bool spaced = allowReadOnlySpacedPath && IsOrdinarySpacedPath(relativePath);
+            string[]? arguments = spaced ? ExactLiteralDiffArguments(relativePath) : ExactFileDiffArguments(relativePath);
             if (arguments is null)
                 return Refuse("Select one safe, tracked file in the coding task worktree.");
-            IReadOnlyList<string>? changed = await ChangedPathsAsync(worktree, ct)
-                .ConfigureAwait(false);
+            ChangedPathReview? manifest = await InspectChangedPathsAsync(worktree, ct).ConfigureAwait(false);
+            IReadOnlyList<string>? changed = spaced ? manifest?.OrdinarySpacedPaths : manifest?.Paths;
             if (changed is null)
                 return Refuse("Could not obtain a complete bounded list of changed tracked files.");
             if (!changed.Contains(relativePath, StringComparer.Ordinal))
@@ -95,7 +107,9 @@ namespace PaRuX.Services
                 return Refuse("The selected file has no bounded text diff.");
             try
             {
-                IReadOnlyList<CodingReviewHunk> hunks = CodingHunkReviewPlanner.Parse(diff);
+                IReadOnlyList<CodingReviewHunk> hunks = spaced
+                    ? CodingHunkReviewPlanner.ParseExactSpacedFileForReadOnlyReview(diff, relativePath)
+                    : CodingHunkReviewPlanner.Parse(diff);
                 if (hunks.Count == 0 || hunks.Any(h => !string.Equals(h.RelativePath,
                     relativePath, StringComparison.Ordinal)))
                     return Refuse("The Git diff contains unsupported changes or another file.");
@@ -108,11 +122,12 @@ namespace PaRuX.Services
         }
 
         internal static string[]? ExactFileDiffArguments(string relativePath) =>
-            SafePath(relativePath)
-                // "--" ends options but does not disable Git pathspec patterns.
-                // Keep brackets in ordinary tracked names literal and anchor to this worktree.
-                ? ["--no-renames", "--unified=3", "HEAD", "--", ":(top,literal)" + relativePath]
-                : null;
+            SafePath(relativePath) ? ExactLiteralDiffArguments(relativePath) : null;
+
+        // "--" ends options but does not disable Git pathspec patterns. Keep the
+        // admitted path literal (including spaces/brackets) and worktree-relative.
+        private static string[] ExactLiteralDiffArguments(string relativePath) =>
+            ["--no-renames", "--unified=3", "HEAD", "--", ":(top,literal)" + relativePath];
 
         public static bool SafePath(string? path)
         {

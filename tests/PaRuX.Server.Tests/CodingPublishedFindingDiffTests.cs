@@ -65,6 +65,64 @@ public sealed class CodingPublishedFindingDiffTests
         Assert.Null(target.ExactChangedPath([FileName, FileName]));
     }
 
+    private const string SpacedFileName = "My Project/notes [1].cs";
+
+    // Git emits a delimiter tab after each spaced ---/+++ path, not in the path.
+    private const string SpacedDiff = "diff --git a/" + SpacedFileName + " b/" + SpacedFileName + "\n"
+        + "index 30306bd..41e3f15 100644\n"
+        + "--- a/" + SpacedFileName + "\t\n"
+        + "+++ b/" + SpacedFileName + "\t\n"
+        + "@@ -1,2 +1,2 @@\n context\n-old\n+new\n";
+
+    [Fact]
+    public void Published_finding_can_review_the_only_spaced_file_without_selective_apply_eligibility()
+    {
+        var manifest = Assert.IsType<CodingHunkReviewDiffReader.ChangedPathReview>(
+            CodingHunkReviewDiffReader.InspectPathList(SpacedFileName + "\0"));
+        Assert.Empty(manifest.Paths);
+        Assert.Null(CodingHunkReviewDiffReader.ExactFileDiffArguments(SpacedFileName));
+        Assert.Throws<FormatException>(() => CodingHunkReviewPlanner.Parse(SpacedDiff));
+
+        var row = Finding();
+        row.File = SpacedFileName;
+        row.StartLine = row.EndLine = 2;
+        var target = Target(row);
+        Assert.Equal(SpacedFileName, target.DisplayPath);
+        Assert.Equal(SpacedFileName, target.ExactChangedPath(manifest.OrdinarySpacedPaths));
+        Assert.Null(target.ExactChangedPath(["My Project/notes 1.cs"]));
+        Assert.Null(target.ExactChangedPath(["my Project/notes [1].cs"]));
+        Assert.Null(CodingHunkReviewDiffReader.InspectPathList(SpacedFileName + "\0my Project/notes [1].cs\0"));
+
+        var observed = ReadSpaced(SpacedDiff);
+        var hunks = Assert.Single(target.ReadOnlyPreview(observed, ReadSpaced(SpacedDiff), Fingerprint, Fingerprint)!);
+        Assert.Equal(" context\n-old\n+new", hunks.Body);
+        Assert.True(target.CoversReportedLines(Assert.Single(observed.Hunks)));
+        Assert.Null(target.ReadOnlyPreview(observed, ReadSpaced(SpacedDiff), Fingerprint, OtherFingerprint));
+        Assert.Null(target.ReadOnlyPreview(observed,
+            ReadSpaced(SpacedDiff.Replace("+new", "+different", StringComparison.Ordinal)), Fingerprint, Fingerprint));
+    }
+
+    [Theory]
+    [InlineData("other-file-header")]
+    [InlineData("other-original-marker")]
+    [InlineData("extra-destination-marker-content")]
+    [InlineData("second-file-section")]
+    public void Read_only_spaced_diff_rejects_a_nonexact_file_record(string scenario)
+    {
+        string diff = scenario switch
+        {
+            "other-file-header" => SpacedDiff.Replace(" b/" + SpacedFileName, " b/My Project/notes 1.cs"),
+            "other-original-marker" => SpacedDiff.Replace("--- a/" + SpacedFileName, "--- a/My Project/notes 1.cs"),
+            "extra-destination-marker-content" => SpacedDiff.Replace("+++ b/" + SpacedFileName + "\t",
+                "+++ b/" + SpacedFileName + "\tother"),
+            _ => SpacedDiff + SpacedDiff,
+        };
+        Assert.Throws<FormatException>(() => CodingHunkReviewPlanner.ParseExactSpacedFileForReadOnlyReview(diff, SpacedFileName));
+    }
+
+    private static CodingHunkDiffRead ReadSpaced(string diff) =>
+        new(true, "", diff, CodingHunkReviewPlanner.ParseExactSpacedFileForReadOnlyReview(diff, SpacedFileName));
+
     [Theory]
     [InlineData("fixed", "src/Worker.cs", 9, 10, null)]
     [InlineData("rejected", "src/Worker.cs", 9, 10, null)]

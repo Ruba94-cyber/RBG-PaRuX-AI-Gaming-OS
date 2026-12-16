@@ -42,7 +42,17 @@ namespace PaRuX.Services
 
         internal const string NoFinalNewline = @"\ No newline at end of file";
 
-        public static IReadOnlyList<CodingReviewHunk> Parse(string? unifiedDiff)
+        public static IReadOnlyList<CodingReviewHunk> Parse(string? unifiedDiff) => ParseCore(unifiedDiff, null);
+
+        internal static IReadOnlyList<CodingReviewHunk> ParseExactSpacedFileForReadOnlyReview(
+            string unifiedDiff, string path)
+        {
+            if (!CodingHunkReviewDiffReader.IsOrdinarySpacedPath(path))
+                throw new FormatException("The exact filename is not eligible for this read-only diff.");
+            return ParseCore(unifiedDiff, path);
+        }
+
+        private static IReadOnlyList<CodingReviewHunk> ParseCore(string? unifiedDiff, string? exactSpacedPath)
         {
             if (string.IsNullOrWhiteSpace(unifiedDiff)) return Array.Empty<CodingReviewHunk>();
             if (unifiedDiff.Length > 2_000_000)
@@ -71,6 +81,8 @@ namespace PaRuX.Services
                 string line = DisplayLine(i);
                 if (line.StartsWith("diff --git ", StringComparison.Ordinal))
                 {
+                    if (insideDiff && exactSpacedPath is not null)
+                        throw new FormatException("Only the exact requested Git file is allowed.");
                     if (insideDiff && !priorDiffHasHunk)
                         throw new FormatException("A changed file has no reviewable text hunks.");
                     priorDiffHasHunk = false;
@@ -81,6 +93,15 @@ namespace PaRuX.Services
                     path = string.Empty;
                     oldPath = string.Empty;
                     expectedPath = string.Empty; // Never carry identity into the next file.
+                    if (exactSpacedPath is not null)
+                    {
+                        if (!string.Equals(line, "diff --git a/" + exactSpacedPath + " b/" + exactSpacedPath, StringComparison.Ordinal))
+                            throw new FormatException("The Git diff does not identify the exact requested file.");
+                        expectedPath = exactSpacedPath;
+                        insideDiff = true;
+                        continue;
+                    }
+
                     string spec = line.Substring("diff --git ".Length);
                     int separator = spec.IndexOf(" b/", StringComparison.Ordinal);
                     if (!spec.StartsWith("a/", StringComparison.Ordinal) || separator <= 2)
@@ -98,7 +119,7 @@ namespace PaRuX.Services
                 }
                 if (line.StartsWith("--- a/", StringComparison.Ordinal))
                 {
-                    string candidate = line.Substring(6);
+                    string candidate = ReadFileMarker(line, exactSpacedPath);
                     if (!insideDiff || !string.Equals(candidate, expectedPath, StringComparison.Ordinal)
                         || oldPath.Length > 0 || path.Length > 0)
                         throw new FormatException("Unexpected or mismatched original Git file header.");
@@ -107,7 +128,7 @@ namespace PaRuX.Services
                 }
                 if (line.StartsWith("+++ b/", StringComparison.Ordinal))
                 {
-                    string candidate = line.Substring(6);
+                    string candidate = ReadFileMarker(line, exactSpacedPath);
                     if (!insideDiff || !string.Equals(candidate, expectedPath, StringComparison.Ordinal)
                         || !string.Equals(candidate, oldPath, StringComparison.Ordinal)
                         || path.Length > 0)
@@ -683,6 +704,16 @@ namespace PaRuX.Services
                 if (body.Length >= MaximumPreviewCharacters) return false;
             }
             return true;
+        }
+
+        private static string ReadFileMarker(string line, string? exactSpacedPath)
+        {
+            if (exactSpacedPath is null) return line.Substring(6);
+            // Git disambiguates the end of an unquoted spaced filename with
+            // a single tab on its ---/+++ marker. Match the entire record.
+            if (!line.AsSpan(6).SequenceEqual((exactSpacedPath + "\t").AsSpan()))
+                throw new FormatException("The Git file marker does not identify the exact requested file.");
+            return exactSpacedPath;
         }
 
         private static bool IsSafeRelativePath(string value)

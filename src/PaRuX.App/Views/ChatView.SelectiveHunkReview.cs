@@ -107,7 +107,7 @@ namespace PaRuX.Views
                 var changedReview = await CodingHunkReviewDiffReader
                     .InspectChangedPathsAsync(worktree, CancellationToken.None);
                 if (!IsCurrent()) return;
-                if (changedReview is null || changedReview.Paths.Count == 0)
+                if (changedReview is null || (finding is null && changedReview.Paths.Count == 0))
                 {
                     ShowTransientStatus(changedReview is { FullFileOnlyCount: > 0 }
                         ? GameUi.T("These tracked filenames require full-file review. No file is available for selective review.",
@@ -120,7 +120,9 @@ namespace PaRuX.Views
 
                 if (finding is not null)
                 {
-                    if (observedReview is null || finding.ExactChangedPath(changed) is not { } findingPath)
+                    IReadOnlyList<string> findingPaths = CodingHunkReviewDiffReader.IsOrdinarySpacedPath(finding.RelativePath)
+                        ? changedReview.OrdinarySpacedPaths : changed;
+                    if (observedReview is null || finding.ExactChangedPath(findingPaths) is not { } findingPath)
                     {
                         ShowTransientStatus(GameUi.T(
                             "The finding does not match an exact current tracked change. No other file was opened.",
@@ -462,7 +464,7 @@ namespace PaRuX.Views
                 "The finding or verified diff changed. Reopen the current review before previewing it.",
                 "Il risultato o il diff verificato è cambiato. Riapri la revisione attuale prima di visualizzarlo."));
 
-            CodingHunkDiffRead first = await CodingHunkReviewDiffReader.ReadAsync(worktree, path, CancellationToken.None);
+            CodingHunkDiffRead first = await CodingHunkReviewDiffReader.ReadPublishedFindingAsync(worktree, path, CancellationToken.None);
             if (!isCurrent()) return;
             if (!first.Ready)
             {
@@ -478,7 +480,7 @@ namespace PaRuX.Views
                 return;
             }
 
-            CodingHunkDiffRead repeated = await CodingHunkReviewDiffReader.ReadAsync(worktree, path, CancellationToken.None);
+            CodingHunkDiffRead repeated = await CodingHunkReviewDiffReader.ReadPublishedFindingAsync(worktree, path, CancellationToken.None);
             if (!isCurrent()) return;
             string? finalFingerprint = await FingerprintReviewedTaskDiffAsync(
                 authority, worktree, false, CancellationToken.None);

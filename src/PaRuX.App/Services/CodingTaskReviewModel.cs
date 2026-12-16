@@ -122,7 +122,7 @@ namespace PaRuX.Services
         {
             if (finding.Id is null || !uniqueIds.Contains(finding.Id) || finding.State is not ("open" or "accepted")
                 || !string.IsNullOrEmpty(finding.OutdatedReason) || finding.StartLine < 1 || finding.EndLine < finding.StartLine
-                || CodingHunkReviewPlanner.FormatPickerPath(finding.File) is not { } display)
+                || CodingReviewFindingPages.DisplayExactFileGroup(finding.File) is not { } display)
                 return null;
             return new(finding.File, display, finding.StartLine, finding.EndLine);
         }
