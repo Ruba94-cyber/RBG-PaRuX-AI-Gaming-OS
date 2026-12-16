@@ -147,6 +147,43 @@ $env:PROCESSOR_ARCHITEW6432 = 'AMD64'
             throw 'Unsupported SDK policy was presented as positively understood.'
         }
 
+        # Compatible files are present, but only the supported typed pin earns
+        # the positive observation. The synthetic host must still never start.
+        $manifest = Join-Path $temp 'global.json'
+        $validPin = '{"sdk":{"version":"10.0.302","rollForward":"latestPatch","allowPrerelease":false}}'
+        [IO.File]::WriteAllText($manifest, $validPin)
+        $explicitStable = Invoke-Projection | ConvertFrom-Json
+        if ($explicitStable.dotnetSdk.requiredVersion -cne '10.0.302' -or
+            $explicitStable.dotnetSdk.observation -cne 'COMPATIBLE SDK FILES OBSERVED' -or
+            $explicitStable.dotnetSdk.resolver -cne 'NOT RUN') { throw 'A Boolean stable pin was not observed.' }
+        $invalidPins = [ordered]@{
+            'wrapped-root' = "[$validPin]"
+            'wrapped-sdk' = '{"sdk":[{"version":"10.0.302","rollForward":"latestPatch"}]}'
+            'aliased-sdk' = '{"SDK":{"version":"10.0.302","rollForward":"latestPatch"}}'
+            'aliased-version' = '{"sdk":{"Version":"10.0.302","rollForward":"latestPatch"}}'
+            'newline-version' = '{"sdk":{"version":"10.0.302\n","rollForward":"latestPatch"}}'
+            'numeric-prerelease' = $validPin.Replace('false', '0')
+            'string-prerelease' = $validPin.Replace('false', '"false"')
+            'null-prerelease' = $validPin.Replace('false', 'null')
+            'true-prerelease' = $validPin.Replace('false', 'true')
+            'aliased-prerelease' = $validPin.Replace('allowPrerelease', 'AllowPrerelease')
+            'null-custom-paths' = $validPin.Replace('"allowPrerelease":false', '"paths":null')
+        }
+        $invalidAccepted = @()
+        foreach ($case in $invalidPins.GetEnumerator()) {
+            [IO.File]::WriteAllText($manifest, $case.Value)
+            $refused = Invoke-Projection | ConvertFrom-Json
+            if ($null -ne $refused.dotnetSdk.requiredVersion -or
+                $refused.dotnetSdk.observation -cne 'PIN UNAVAILABLE OR UNSUPPORTED' -or
+                $refused.dotnetSdk.resolver -cne 'NOT RUN' -or $refused.nativeTests -cne 'NOT RUN') {
+                $invalidAccepted += $case.Key
+            }
+        }
+        if ($invalidAccepted.Count -gt 0) {
+            throw ('Incompatible SDK pin earned a positive observation: ' + ($invalidAccepted -join ', '))
+        }
+        [IO.File]::WriteAllText($manifest, $validPin)
+
         # Independent installations must never be combined into a dual-mode candidate.
         $other = [IO.Directory]::CreateDirectory((Join-Path $temp 'roaming/Playnite')).FullName
         [IO.File]::WriteAllText((Join-Path $other 'Playnite.DesktopApp.exe'), 'inert')

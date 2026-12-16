@@ -287,7 +287,7 @@ is authorized. Revisit this scope with the owner only after Windows meets the ap
 
 - The unified Windows verifier rejects enumerated separate owner-pilot environment inputs before restore, file output, native checks or child startup. It reports names only, does not alter the calling environment, and leaves standalone owner pilots intact. This is not a network-isolation guarantee; configured restore feeds still apply.
 
-- The read-only `get-acceptance-prerequisites.ps1` report distinguishes a PATH host from local stable SDK files compatible with the pinned `global.json` feature band and patch. It does not execute the selected host; actual SDK resolution and native acceptance remain NOT RUN.
+- The read-only `get-acceptance-prerequisites.ps1` report distinguishes a PATH host from local stable SDK files compatible with the pinned `global.json` feature band and patch. A wrapped manifest, coerced prerelease value or unsupported pin field cannot count as a compatible observation. It does not execute the selected host; actual SDK resolution and native acceptance remain NOT RUN.
 
 - The Media Gallery source contract verifies localized Preview text through the responsive button helper and checks exact item activation. Native preview remains NOT RUN.
 

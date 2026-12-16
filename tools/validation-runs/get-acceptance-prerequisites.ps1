@@ -129,11 +129,23 @@ function Get-SdkRequirement([string]$ManifestFolder) {
         $item = Get-Item -LiteralPath $manifest -Force -ErrorAction Stop
         if ($item.PSIsContainer -or -not (Test-AvailableLocalMetadata $item.Attributes) -or
             $item.Length -le 0 -or $item.Length -gt 4096) { return $null }
-        $sdk = (Get-Content -LiteralPath $manifest -Raw -ErrorAction Stop | ConvertFrom-Json).sdk
-        if ($sdk.rollForward -cne 'latestPatch' -or $sdk.version -cnotmatch '^([0-9]{1,2})\.([0-9]{1,2})\.([1-9][0-9]{2})$' -or
-            ($null -ne $sdk.allowPrerelease -and $sdk.allowPrerelease -ne $false) -or
-            $null -ne $sdk.paths -or $null -ne $sdk.errorMessage) { return $null }
-        return [Version]::new([string]$sdk.version)
+        $json = Get-Content -LiteralPath $manifest -Raw -ErrorAction Stop
+        # PowerShell can unwrap a root array and coerce numeric/string values
+        # when comparing them to a Boolean. This is only metadata for the exact
+        # supported pin shape, not an emulation of hostfxr's resolver.
+        if (-not $json.TrimStart().StartsWith('{', [StringComparison]::Ordinal)) { return $null }
+        $pin = ConvertFrom-Json -InputObject $json -ErrorAction Stop
+        if ($pin -isnot [pscustomobject] -or $pin.PSObject.Properties.Name -cnotcontains 'sdk') { return $null }
+        $sdk = $pin.sdk
+        if ($sdk -isnot [pscustomobject]) { return $null }
+        $fields = @($sdk.PSObject.Properties.Name)
+        if ($fields -cnotcontains 'rollForward' -or $fields -cnotcontains 'version' -or
+            $sdk.rollForward -isnot [string] -or $sdk.rollForward -cne 'latestPatch' -or
+            $sdk.version -isnot [string] -or $sdk.version -cnotmatch '\A[0-9]{1,2}\.[0-9]{1,2}\.[1-9][0-9]{2}\z' -or
+            $fields -contains 'paths' -or $fields -contains 'errorMessage') { return $null }
+        if ($fields -contains 'allowPrerelease' -and ($fields -cnotcontains 'allowPrerelease' -or
+            $sdk.allowPrerelease -isnot [bool] -or $sdk.allowPrerelease)) { return $null }
+        return [Version]::new($sdk.version)
     } catch { return $null }
 }
 

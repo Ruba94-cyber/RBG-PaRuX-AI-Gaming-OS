@@ -1,3 +1,5 @@
+- **Windows prerequisites / SDK inventory:** A bounded `global.json` must supply the supported typed stable pin before local file metadata counts as compatible. The isolated PowerShell projection passed, including eleven negative pin fixtures (ten false positives on the parent). The real Windows resolver and native acceptance were NOT RUN.
+
 - **Windows BIC-11 / explicit provider cost audit:** A different or invalid reported model or ambiguous accounting no longer supplies actual cost or counts for the granted model. Valid reply text and the approved estimate survive; compatible omission is unchanged. One hundred forty linked inert-HTTP checks passed (128 passed and twelve failed on the parent with the new cases). Live providers and Windows were NOT RUN.
 
 - **Windows BIC-13 / saved narration lifetime:** Leaving the cached Chat stops an active saved narration or cancels its pending WAV read. A quick return cannot resume it; ordinary reply read-aloud is unchanged. Thirty-nine linked tests and six extracted-handler scenarios passed; the new contract failed on the parent. Native WinUI and playback were NOT RUN.
