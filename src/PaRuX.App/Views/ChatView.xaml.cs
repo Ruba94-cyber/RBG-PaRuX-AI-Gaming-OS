@@ -2203,6 +2203,10 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(pinCharacter, "Chat_ImageViewer_PinCharacter");
             ToolTipService.SetToolTip(pinCharacter, T("Use this image as the reference only in this chat",
                 "Usa questa immagine come riferimento solo in questa chat"));
+            Button appendCharacter = new Button { Content = T("Add second reference", "Aggiungi secondo riferimento") };
+            AutomationProperties.SetAutomationId(appendCharacter, "Chat_ImageViewer_AppendCharacter");
+            ToolTipService.SetToolTip(appendCharacter, T("Keep the first reference active and add this image only to this chat",
+                "Mantieni attivo il primo riferimento e aggiungi questa immagine solo a questa chat"));
             var crop = new Button { Content = T("Crop copy…", "Ritaglia copia…") };
             AutomationProperties.SetAutomationId(crop, "Chat_ImageViewer_CropCopy");
             toolbar.Children.Add(ArrangeImageViewerCommands(layout.NavigationColumns, previous, next, fit, actual));
@@ -2214,7 +2218,7 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(canvas, "Chat_ImageViewer_FitCanvasCopy");
             var resize = new Button { Content = T("Resize copy…", "Ridimensiona copia…") };
             AutomationProperties.SetAutomationId(resize, "Chat_ImageViewer_ResizeCopy");
-            toolbar.Children.Add(ArrangeImageViewerCommands(layout.FileColumns, save, external, folder, pinCharacter, crop, rotate, cover, canvas, resize));
+            toolbar.Children.Add(ArrangeImageViewerCommands(layout.FileColumns, save, external, folder, pinCharacter, appendCharacter, crop, rotate, cover, canvas, resize));
 
             var content = new StackPanel { MaxWidth = 500, HorizontalAlignment = HorizontalAlignment.Stretch };
             content.Children.Add(toolbar);
@@ -2235,6 +2239,8 @@ namespace PaRuX.Views
                 viewerImage.Stretch = Stretch.Uniform;
                 scroll.ChangeView(null, null, 1.0f, true);
                 caption.Text = current.FileName + "   ·   " + (index + 1) + " / " + images.Count;
+                appendCharacter.Visibility = ChatCharacterReferencePolicy.CaptureViewerAppend(cropOwner, current,
+                    ChatCharacterReferencePolicy.MaximumBytes) is not null ? Visibility.Visible : Visibility.Collapsed;
                 crop.IsEnabled = IsChatCropSource(current) && ChatSession.Current.CanEditChatMedia(cropOwner, current);
                 rotate.IsEnabled = cover.IsEnabled = canvas.IsEnabled = resize.IsEnabled = crop.IsEnabled && !GamingManager.Current.IsActive;
                 previous.IsEnabled = index > 0;
@@ -2280,27 +2286,32 @@ namespace PaRuX.Views
             };
             dialog.Closing += (_, _) => viewerClosed = true;
             void RetireViewerOnUnload(object sender, RoutedEventArgs args) => viewerClosed = true;
-            pinCharacter.Click += async (s, e) =>
+            pinCharacter.Click += async (_, _) => await PinViewerCharacterAsync(append: false);
+            appendCharacter.Click += async (_, _) => await PinViewerCharacterAsync(append: true);
+            async Task PinViewerCharacterAsync(bool append)
             {
                 ChatAttachment selected = images[index];
                 long selectedVersion = viewerSelection;
-                bool OwnsSelection() => !viewerClosed && IsLoaded && ReferenceEquals(XamlRoot, root)
+                bool OwnsSelection() => !viewerClosed && !viewerRetired && IsLoaded && ReferenceEquals(XamlRoot, root)
                     && selectedVersion == viewerSelection && ReferenceEquals(images[index], selected)
                     && ReferenceEquals(cropOwner, ChatSession.Current.Conversation);
                 if (!OwnsSelection()) return;
-                pinCharacter.IsEnabled = false;
+                pinCharacter.IsEnabled = appendCharacter.IsEnabled = false;
                 try
                 {
-                    if (await ChatSession.Current.TryPinCharacterImageAsync(cropOwner, selected, OwnsSelection))
+                    if (await ChatSession.Current.TryPinCharacterImageAsync(cropOwner, selected, OwnsSelection, append))
                     {
                         if (OwnsSelection()) dialog.Hide();
                     }
                     else if (OwnsSelection())
-                        ShowTransientStatus(T("This image could not be verified and pinned in this chat. The previous reference was kept.",
-                            "Impossibile verificare e fissare questa immagine nella chat. Il riferimento precedente non è cambiato."));
+                        ShowTransientStatus(append
+                            ? T("The second reference could not be added. The first was kept.",
+                                "Impossibile aggiungere il secondo riferimento. Il primo è rimasto invariato.")
+                            : T("This image could not be verified and pinned in this chat. The previous reference was kept.",
+                                "Impossibile verificare e fissare questa immagine nella chat. Il riferimento precedente non è cambiato."));
                 }
-                finally { pinCharacter.IsEnabled = true; }
-            };
+                finally { pinCharacter.IsEnabled = appendCharacter.IsEnabled = true; }
+            }
             crop.Click += (_, _) =>
             {
                 ChatAttachment current = images[index];

@@ -8,14 +8,19 @@ namespace PaRuX.Services;
 
 public sealed partial class ChatSession
 {
-    internal async Task<bool> TryPinCharacterImageAsync(Conversation owner, ChatAttachment attachment, Func<bool> ownsView)
+    internal async Task<bool> TryPinCharacterImageAsync(Conversation owner, ChatAttachment attachment, Func<bool> ownsView, bool append = false)
     {
         var gaming = GamingManager.Current;
+        long visit = ConversationRevision;
+        long imageLimit = CharacterImageLimit;
         if (IsBusy || _characterIntake || gaming.IsActive || !ReferenceEquals(owner, Conversation) || !ownsView()
-            || ChatCharacterReferencePolicy.CaptureViewerPin(owner, attachment, CharacterImageLimit) is not { } review)
+            || ChatCharacterReferencePolicy.CaptureViewerPin(owner, attachment, imageLimit) is not { } review)
             return false;
+        var addition = append ? ChatCharacterReferencePolicy.CaptureViewerAppend(owner, attachment, imageLimit) : null;
+        if (append && (addition is null || addition.Viewer != review)) return false;
         ChatAttachment source = review.CopySource();
-        if (!IsManagedCharacterImage(source)) return false;
+        ChatAttachment? primary = addition?.CopyPrimary();
+        if (!IsManagedCharacterImage(source) || (primary is not null && !IsManagedCharacterImage(primary))) return false;
 
         using var lifetime = new CancellationTokenSource();
         void Retire()
@@ -25,8 +30,9 @@ public sealed partial class ChatSession
         }
         void RetireForGaming(object? sender, EventArgs e) { if (gaming.IsActive) Retire(); }
         bool Current() => !lifetime.IsCancellationRequested && !gaming.IsActive && !IsBusy
-            && ReferenceEquals(owner, Conversation) && ownsView()
-            && review == ChatCharacterReferencePolicy.CaptureViewerPin(owner, attachment, CharacterImageLimit);
+            && ReferenceEquals(owner, Conversation) && ConversationRevision == visit && CharacterImageLimit == imageLimit && ownsView()
+            && review == ChatCharacterReferencePolicy.CaptureViewerPin(owner, attachment, imageLimit)
+            && (!append || addition == ChatCharacterReferencePolicy.CaptureViewerAppend(owner, attachment, imageLimit));
 
         _characterIntake = true;
         ConversationChanged += Retire;
@@ -34,39 +40,66 @@ public sealed partial class ChatSession
         try
         {
             if (!Current()) return false;
-            string digest = await ChatCharacterReferencePolicy.CaptureDigestAsync(source, CharacterImageLimit, lifetime.Token);
+            using FileStream sourceLease = ChatCharacterReferencePolicy.OpenViewerPinSource(source, imageLimit);
+            using FileStream? primaryLease = primary is null ? null
+                : ChatCharacterReferencePolicy.OpenViewerPinSource(primary, imageLimit);
+            string digest = await ChatCharacterReferencePolicy.CaptureViewerPinDigestAsync(
+                sourceLease, source, imageLimit, lifetime.Token);
             if (!review.ConfirmsDigest(digest) || !Current() || !IsManagedCharacterImage(source)) return false;
+            if (primary is not null && primaryLease is not null)
+            {
+                string primaryDigest = await ChatCharacterReferencePolicy.CaptureViewerPinDigestAsync(
+                    primaryLease, primary, imageLimit, lifetime.Token);
+                if (addition is null || !addition.ConfirmsDigests(primaryDigest, digest) || !Current()
+                    || !IsManagedCharacterImage(source) || !IsManagedCharacterImage(primary)) return false;
+            }
 
             var pin = new ChatMessage
             {
-                Role = "user", Content = "/character pin", Attachments = [source],
+                Role = "user", Content = append ? "/character references" : "/character pin",
+                Attachments = primary is null ? [source] : [primary, source],
                 CharacterReferenceOwnerId = review.OwnerId, CharacterReferenceAction = ChatCharacterReferencePolicy.Pin,
-                CharacterReferenceDigest = digest
+                CharacterReferenceDigest = addition?.PrimaryDigest ?? digest,
+                CharacterReferenceIndex = append ? 1 : null,
+                CharacterReferenceDigests = addition is null ? null : [addition.PrimaryDigest, digest]
             };
             ConversationBranching.EnsureMessageId(pin);
             var notice = new ChatMessage
             {
                 Role = "assistant", CharacterReferenceOwnerId = review.OwnerId,
                 CharacterReferenceAction = ChatCharacterReferencePolicy.Notice,
-                Content = T("Character reference pinned for this chat. Say Edit the pinned character reference: followed by a change, or Animate the pinned character reference: followed by a movement.",
+                Content = append
+                    ? T("Second reference saved in this chat. The first remains active. Say Show character references to choose either.",
+                        "Secondo riferimento salvato in questa chat. Il primo resta attivo. Scrivi Mostra i riferimenti del personaggio per scegliere l’uno o l’altro.")
+                    : T("Character reference pinned for this chat. Say Edit the pinned character reference: followed by a change, or Animate the pinned character reference: followed by a movement.",
                     "Riferimento fissato per questa chat. Scrivi Modifica il riferimento fissato del personaggio: seguito dalla modifica, oppure Anima il riferimento fissato del personaggio: seguito dal movimento.")
             };
+            bool localCheckpoint;
             lock (_persistGate)
             {
-                if (!Current()) return false;
+                if (!Current() || !IsManagedCharacterImage(source)
+                    || (primary is not null && !IsManagedCharacterImage(primary))) return false;
+                localCheckpoint = owner.Messages.Exists(m => m.IsStreaming && m.TextGenerationId != null);
                 owner.Messages.Add(pin);
                 owner.Messages.Add(notice);
                 bool saved = false;
-                try { saved = HistoryStore.Save(owner); }
+                try { saved = HistoryStore.Save(owner, localCheckpoint); }
                 finally
                 {
                     if (!saved) { owner.Messages.Remove(notice); owner.Messages.Remove(pin); }
                 }
                 if (!saved) return false;
             }
-            if (ReferenceEquals(owner, Conversation))
+            bool Publishable() => ReferenceEquals(owner, Conversation) && ConversationRevision == visit
+                && !lifetime.IsCancellationRequested && ownsView() && owner.Messages.Contains(pin) && owner.Messages.Contains(notice);
+            if (Publishable())
             {
-                try { MessageAdded?.Invoke(pin); MessageAdded?.Invoke(notice); ConversationPersisted?.Invoke(); }
+                try
+                {
+                    MessageAdded?.Invoke(pin);
+                    if (Publishable()) MessageAdded?.Invoke(notice);
+                    if (!localCheckpoint && Publishable()) ConversationPersisted?.Invoke();
+                }
                 catch (Exception) { } // A view observer cannot undo the committed pin.
             }
             return true;

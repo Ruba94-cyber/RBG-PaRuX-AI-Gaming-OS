@@ -3535,6 +3535,46 @@ internal static class ChatCharacterReferencePolicy
             pinEvent?.CharacterReferenceIndex, request, request?.MessageId, historicalPin, parent, inputDigest, expected);
     }
 
+    internal sealed record ViewerReferenceAppend(ViewerPinSelection Viewer, ChatAttachment Primary,
+        string PrimaryId, string PrimaryName, string PrimaryPath, string PrimaryType, long PrimarySize,
+        string? PrimaryJobId, string PrimaryDigest)
+    {
+        internal ChatAttachment CopyPrimary() => new()
+        {
+            Id = PrimaryId, FileName = PrimaryName, LocalPath = PrimaryPath,
+            MediaType = PrimaryType, SizeBytes = PrimarySize, MediaJobId = PrimaryJobId
+        };
+
+        internal bool ConfirmsDigests(string primary, string added) =>
+            string.Equals(primary, PrimaryDigest, StringComparison.OrdinalIgnoreCase)
+            && Viewer.ConfirmsDigest(added) && !string.Equals(primary, added, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static ViewerReferenceAppend? CaptureViewerAppend(Conversation owner, ChatAttachment image, long limit)
+    {
+        if (CaptureViewerPin(owner, image, limit) is not { PinEvent: { } pin } viewer
+            || pin.CharacterReferenceAction != Pin || pin.CharacterReferenceIndex is not null
+            || pin.CharacterReferenceDigests is not null || !IsDigest(viewer.PinDigest)
+            || !LocalStoryboardRenderArchive.IsCanonicalId(pin.MessageId)
+            || owner.Messages.Count(row => row.MessageId == pin.MessageId) != 1
+            || pin.Attachments is not [var primary] || SingleImage([primary], limit) is null
+            || string.IsNullOrEmpty(primary.Id) || primary.Id == viewer.Id
+            || string.Equals(primary.LocalPath, viewer.Path, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        // Adding to a set creates a new Pin event. Even if the active image stays
+        // unchanged, do not retire an open/closed board, a comic, or render lineage.
+        // Conservatively reject history carrying lineage markers, including invalid
+        // or differently linked receipts that cannot establish an independent branch.
+        if (owner.Messages.Any(row => row.ComicStory is not null || row.CharacterStoryScopeId is not null
+            || row.CharacterStorySceneId is not null || row.CharacterStoryLifecycleParentId is not null
+            || row.CharacterReferenceAction is not (null or Pin or Clear or Notice or ShowReferences)))
+            return null;
+
+        return new(viewer, primary, primary.Id, primary.FileName, primary.LocalPath, primary.MediaType,
+            primary.SizeBytes, primary.MediaJobId, viewer.PinDigest!);
+    }
+
     internal static bool IsDigest(string? value) =>
         value is { Length: 64 } && System.Linq.Enumerable.All(value, char.IsAsciiHexDigit);
 
@@ -3588,11 +3628,33 @@ internal static class ChatCharacterReferencePolicy
 
     private static async Task<byte[]> ReadBytesAsync(ChatAttachment image, long limit, CancellationToken ct)
     {
-        long size = image.SizeBytes;
-        if (size <= 0 || size > Math.Min(limit, MaximumBytes) || !IsSupportedType(image.MediaType))
-            throw new IOException("The character reference is not a supported image within the size limit.");
-        await using var input = new FileStream(image.LocalPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+        await using var input = OpenViewerPinSource(image, limit);
+        return await ReadBytesAsync(input, image, limit, ct).ConfigureAwait(false);
+    }
+
+    // The viewer may hold two such handles through its checkpoint. On Windows,
+    // FileShare.Read denies a new writer or delete/rename access while held.
+    internal static FileStream OpenViewerPinSource(ChatAttachment image, long limit)
+    {
+        RequireReadableImage(image, limit);
+        return new FileStream(image.LocalPath, FileMode.Open, FileAccess.Read, FileShare.Read,
             64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+    }
+
+    internal static async Task<string> CaptureViewerPinDigestAsync(FileStream input, ChatAttachment image,
+        long limit, CancellationToken ct) =>
+        Convert.ToHexString(SHA256.HashData(await ReadBytesAsync(input, image, limit, ct).ConfigureAwait(false)));
+
+    private static void RequireReadableImage(ChatAttachment image, long limit)
+    {
+        if (image.SizeBytes <= 0 || image.SizeBytes > Math.Min(limit, MaximumBytes) || !IsSupportedType(image.MediaType))
+            throw new IOException("The character reference is not a supported image within the size limit.");
+    }
+
+    private static async Task<byte[]> ReadBytesAsync(FileStream input, ChatAttachment image, long limit, CancellationToken ct)
+    {
+        RequireReadableImage(image, limit);
+        long size = image.SizeBytes;
         if (input.Length != size) throw new IOException("The character reference size changed.");
         var bytes = new byte[(int)size];
         await input.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
