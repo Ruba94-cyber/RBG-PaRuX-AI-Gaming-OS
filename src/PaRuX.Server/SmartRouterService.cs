@@ -638,6 +638,8 @@ public sealed class SmartRouterService : IRoleRouter
             recommendationSkip = memoRecommendationSkip;
         }
 
+        string? capabilityContentProfile = null;
+
         async Task<RuntimeLoadResult> ResolveAutomaticallyAsync()
         {
             if (memoHit is not null)
@@ -650,7 +652,8 @@ public sealed class SmartRouterService : IRoleRouter
             RuntimeLoadResult? recommended = null;
             // Corporate AUTO must never bypass the same live CPU admission ranking with
             // a performance-recommendation whose evidence could predate this RAM sample.
-            if (minimumAutomaticCandidateBytes == 0 && !CorporateMode.IsActive && _recommendation is not null
+            if (capabilityContentProfile is null && minimumAutomaticCandidateBytes == 0
+                && !CorporateMode.IsActive && _recommendation is not null
                 && mode == RouteMode.Auto && string.IsNullOrWhiteSpace(request.Role)
                 && normalizedTextRole == "standard" && autoProfile == AutoIntelligenceProfile.Balanced)
             {
@@ -696,7 +699,7 @@ public sealed class SmartRouterService : IRoleRouter
                 requestedRole, normalizedTextRole, requestedRole, candidates, mode,
                 request.PromptText ?? request.TaskType, autoProfile, autoTuning, ct,
                 evidence => selectedEvidence = evidence, note => escalationNote = note,
-                minimumAutomaticCandidateBytes, markStageSizeRefusal);
+                minimumAutomaticCandidateBytes, markStageSizeRefusal, capabilityContentProfile);
         }
 
         // Per-capability Automatic / Prefer / Force (stored). Explicit locks, scoped overrides and manual roles win.
@@ -741,8 +744,8 @@ public sealed class SmartRouterService : IRoleRouter
                 bool gaming = (await _runtimeManager.GetTextResidencyAsync(ct, probeHealth: false).ConfigureAwait(false)).GamingActive;
                 string profile = normalizedTextRole == "uncensored"
                     ? ModelContentProfileIds.Uncensored : ModelContentProfileIds.Standard;
-                var facts = pool.Select(c => new CapabilityRouteCandidate(c.FileName, new[] { capabilityId },
-                    profile, c.HardwareCompatible != false, c.IntelligenceScore ?? 0)).ToList();
+                capabilityContentProfile = profile;
+                var facts = pool.Select(c => LocalCapabilityRoutingFact(c, capabilityId)).ToList();
                 CapabilityRouteOutcome proposed = CapabilityRouteResolver.Resolve(new CapabilityRouteContext(capabilityId, profile,
                     gaming, LocalOnly: true, CloudConsent: false,
                     new InstalledRuntime(null, ComponentOwnership.SYSTEM_DETECTED)), capOverride, facts);
@@ -864,7 +867,8 @@ public sealed class SmartRouterService : IRoleRouter
         List<CandidateEvidenceDto>? fallbackEvidence = null;
         CandidateEvidenceDto? fallbackRankedCandidate = null;
         bool wasTextRoleRequest = normalizedTextRole != null;
-        if (ShouldFallBackToStandard(exactForced || capOverride?.Mode == ScopedRouteMode.Force, scopedPrefer,
+        if (capabilityContentProfile != ModelContentProfileIds.Uncensored
+            && ShouldFallBackToStandard(exactForced || capOverride?.Mode == ScopedRouteMode.Force, scopedPrefer,
                 scopedPreferenceFallbackReason is not null, result.Success, wasTextRoleRequest, result.Role))
         {
             fellBack = true;
@@ -880,7 +884,7 @@ public sealed class SmartRouterService : IRoleRouter
                 "standard", "standard", requestedRole, fallbackEvidence, mode,
                 request.PromptText ?? request.TaskType, autoProfile, autoTuning, ct,
                 evidence => selectedEvidence = fallbackRankedCandidate = evidence, note => escalationNote = note,
-                minimumAutomaticCandidateBytes, markStageSizeRefusal);
+                minimumAutomaticCandidateBytes, markStageSizeRefusal, capabilityContentProfile);
         }
 
         // A selected proposal is not evidence that the operation loaded it.
@@ -1011,6 +1015,20 @@ public sealed class SmartRouterService : IRoleRouter
 
     // A scheduled stage's private size floor is an admission constraint, not
     // a change to the registered override, its authority, or general routing.
+    // A named local-file lane marker can reject a cross-lane choice. Its
+    // absence preserves existing Standard model behavior without asserting
+    // publisher provenance or inferring the lane from the requested role.
+    internal static string LocalCapabilityRoutingLane(CandidateEvidenceDto candidate) =>
+        ModelLaneClassifier.Assign(null, Path.GetFileName(candidate.FilePath), null).Lane;
+
+    internal static CapabilityRouteCandidate LocalCapabilityRoutingFact(CandidateEvidenceDto candidate, string capabilityId) =>
+        new(candidate.FileName, new[] { capabilityId }, LocalCapabilityRoutingLane(candidate),
+            candidate.HardwareCompatible != false, candidate.IntelligenceScore ?? 0);
+
+    internal static IReadOnlyList<CandidateEvidenceDto> FilterLocalCapabilityRoutingLane(
+        IReadOnlyList<CandidateEvidenceDto> candidates, string requiredProfile) =>
+        candidates.Where(candidate => LocalCapabilityRoutingLane(candidate) == requiredProfile).ToArray();
+
     internal static (CapabilityRouteOutcome? Gate, CandidateEvidenceDto? Selected) ConstrainLocalCapabilityOverride(
         CapabilityRouteOutcome gate, CandidateEvidenceDto? selected, long minimumBytes, List<string> trace)
     {
@@ -1181,9 +1199,20 @@ public sealed class SmartRouterService : IRoleRouter
         Action<CandidateEvidenceDto?> capture,
         Action<string?>? explainEscalation = null,
         long minimumAutomaticCandidateBytes = 0,
-        Action? noteMissingStageCandidate = null)
+        Action? noteMissingStageCandidate = null,
+        string? requiredCapabilityProfile = null)
     {
         bool automaticMode = CandidatePoolRanker.IsAutomaticallyRanked(mode);
+        if (requiredCapabilityProfile is not null)
+        {
+            candidates = FilterLocalCapabilityRoutingLane(candidates, requiredCapabilityProfile);
+            if (candidates.Count == 0)
+            {
+                capture(null);
+                return Failure(normalizedTextRole ?? roleToLoad,
+                    "No installed fallback matches the capability's content profile; no default model was started.");
+            }
+        }
         bool requireQualifiedCandidate = automaticMode && normalizedTextRole is not null && minimumAutomaticCandidateBytes > 0;
         if (requireQualifiedCandidate)
         {
@@ -1251,8 +1280,8 @@ public sealed class SmartRouterService : IRoleRouter
         }
 
         capture(null);
-        if (requireQualifiedCandidate)
-            return Failure(normalizedTextRole!, "No qualified candidate could be selected; the default model was not started.");
+        if (requireQualifiedCandidate || requiredCapabilityProfile is not null)
+            return Failure(normalizedTextRole ?? roleToLoad, "No qualified candidate could be selected; the default model was not started.");
         return await _runtimeManager.EnsureRoleLoadedAsync(roleToLoad, ct);
     }
 

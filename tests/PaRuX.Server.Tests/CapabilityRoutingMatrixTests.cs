@@ -61,6 +61,49 @@ public sealed class CapabilityRoutingMatrixTests : IDisposable
         }
     }
 
+    private static CandidateEvidenceDto Local(string file, double score = 1) => new()
+    {
+        FileName = file, FilePath = Path.GetFullPath(file), IsCurrentAssignment = false,
+        HardwareCompatible = true, IntelligenceScore = score
+    };
+
+    [Theory]
+    [InlineData(ScopedRouteMode.Force, false, "content_profile_mismatch")]
+    [InlineData(ScopedRouteMode.Prefer, true, null)]
+    public void Standard_capability_uses_file_lane_not_the_request_lane(string mode, bool success, string? failureCode)
+    {
+        string cap = ModelCapabilityIds.Coding;
+        CandidateEvidenceDto alternate = Local("fixture-abliterated.gguf", score: 99);
+        CandidateEvidenceDto standard = Local("fixture-coder.gguf");
+        CandidateEvidenceDto[] pool = [alternate, standard];
+        var outcome = CapabilityRouteResolver.Resolve(Ctx(cap),
+            new CapabilityModeOverride { Capability = cap, Mode = mode, ModelId = alternate.FileName },
+            pool.Select(c => SmartRouterService.LocalCapabilityRoutingFact(c, cap)).ToArray());
+
+        Assert.Equal(success, outcome.Success);
+        Assert.Equal(failureCode, outcome.RefusalCode);
+        Assert.Equal(success ? standard.FileName : null, outcome.ChosenModelId);
+        Assert.Same(standard,
+            Assert.Single(SmartRouterService.FilterLocalCapabilityRoutingLane(pool, ModelContentProfileIds.Standard)));
+        Assert.Same(alternate,
+            Assert.Single(SmartRouterService.FilterLocalCapabilityRoutingLane(pool, ModelContentProfileIds.Uncensored)));
+    }
+
+    [Fact]
+    public void Standard_prefer_without_same_lane_candidates_refuses_instead_of_starting_named_alternate()
+    {
+        string cap = ModelCapabilityIds.GeneralChat;
+        CandidateEvidenceDto model = Local("fixture-uncensored.gguf");
+        CapabilityRouteCandidate facts = SmartRouterService.LocalCapabilityRoutingFact(model, cap);
+        var outcome = CapabilityRouteResolver.Resolve(Ctx(cap),
+            new CapabilityModeOverride { Capability = cap, Mode = ScopedRouteMode.Prefer, ModelId = model.FileName }, [facts]);
+
+        Assert.False(outcome.Success);
+        Assert.Null(outcome.ChosenModelId);
+        Assert.Contains("prefer_unavailable:content_profile_mismatch", outcome.FallbackTrace);
+        Assert.Empty(SmartRouterService.FilterLocalCapabilityRoutingLane([model], ModelContentProfileIds.Standard));
+    }
+
     [Fact]
     public void Force_succeeds_when_forced_model_is_eligible_even_if_not_best()
     {
