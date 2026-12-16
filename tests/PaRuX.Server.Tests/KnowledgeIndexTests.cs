@@ -31,6 +31,35 @@ public sealed class KnowledgeIndexTests : IDisposable
     private Task<IndexProgress> Index(IndexControl? control = null, CancellationToken ct = default) => _index.IndexFolderAsync("s1", _docs, null, control, ct);
 
     [Fact]
+    public async Task Truncation_stays_with_its_projection_and_not_an_excluded_rename_or_repair()
+    {
+        string path = W("bounded.txt", new string('a', 128));
+        using var index = new KnowledgeIndex(Path.Combine(_root, "bounded.db"), new KnowledgeIndexOptions
+        {
+            Limits = ExtractionLimits.Default with { MaxCharacters = 64 },
+            EmbedChunks = false
+        });
+        await index.IndexFolderAsync("s1", _docs);
+        var warning = Assert.Single(index.Problems("s1"));
+        Assert.Equal("truncated", warning.Kind);
+        Assert.Equal(1, (await index.IndexFolderAsync("s1", _docs)).Unchanged);
+        Assert.Equal(warning, Assert.Single(index.Problems("s1")));
+
+        var excluded = Directory.CreateDirectory(Path.Combine(_docs, "node_modules"));
+        string excludedPath = Path.Combine(excluded.FullName, "private.txt");
+        File.Move(path, excludedPath);
+        Assert.Equal(1, (await index.IndexFolderAsync("s1", _docs)).Removed);
+        Assert.Empty(index.Problems("s1"));
+
+        File.Move(excludedPath, path);
+        Assert.Equal(1, (await index.IndexFolderAsync("s1", _docs)).Indexed);
+        Assert.Equal(warning, Assert.Single(index.Problems("s1")));
+        W("bounded.txt", "repaired and within the configured limit");
+        Assert.Equal(1, (await index.IndexFolderAsync("s1", _docs)).Indexed);
+        Assert.Empty(index.Problems("s1"));
+    }
+
+    [Fact]
     public async Task File_lookup_scopes_before_the_sql_limit_and_ranks_older_exact_names_first()
     {
         const string selectedId = "selected 'physical' folder";

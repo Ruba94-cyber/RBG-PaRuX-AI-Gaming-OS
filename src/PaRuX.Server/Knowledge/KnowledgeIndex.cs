@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Diagnostics;
+using System.Globalization;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Runtime.InteropServices;
@@ -231,7 +232,7 @@ CREATE TABLE IF NOT EXISTS kn_files (
     id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT NOT NULL, path TEXT NOT NULL, name TEXT NOT NULL,
     size INTEGER NOT NULL, mtime_ticks INTEGER NOT NULL, hash TEXT NOT NULL, tier TEXT NOT NULL, extractor TEXT,
     note TEXT, duplicate_of INTEGER, indexed_utc TEXT NOT NULL, ocr_mode INTEGER NOT NULL DEFAULT 0,
-    previous_indexed_version INTEGER NOT NULL DEFAULT 0,
+    previous_indexed_version INTEGER NOT NULL DEFAULT 0, projection_truncated INTEGER, pdf_empty_pages INTEGER,
     UNIQUE(source_id, path));
 CREATE INDEX IF NOT EXISTS ix_kn_files_hash ON kn_files(source_id, hash);
 CREATE TABLE IF NOT EXISTS kn_chunks (
@@ -267,6 +268,10 @@ CREATE INDEX IF NOT EXISTS ix_kn_pdf_stage_source ON kn_pdf_staging(source_id,pa
             try { Exec(c, "ALTER TABLE kn_pdf_progress ADD COLUMN ocr_mode INTEGER NOT NULL DEFAULT 0;"); }
             catch (SqliteException ex) when (ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase)) { }
             try { Exec(c, "ALTER TABLE kn_files ADD COLUMN previous_indexed_version INTEGER NOT NULL DEFAULT 0;"); }
+            catch (SqliteException ex) when (ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase)) { }
+            try { Exec(c, "ALTER TABLE kn_files ADD COLUMN projection_truncated INTEGER;"); }
+            catch (SqliteException ex) when (ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase)) { }
+            try { Exec(c, "ALTER TABLE kn_files ADD COLUMN pdf_empty_pages INTEGER;"); }
             catch (SqliteException ex) when (ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase)) { }
             EnsurePdfCheckpointRecipeColumn(c);
             try
@@ -447,6 +452,17 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         // snapshot with only the files reached so far. Document checkpoints are independent.
         var problems = new List<IndexFileProblem>();
         void AddProblem(string rel, string kind, string reason) => problems.Add(new(rel, kind, reason));
+        void RecordProjectionProblems(string file, ProjectionDiagnostic projection)
+        {
+            string rel = Rel(root, file);
+            if (projection.PagedPdf)
+            {
+                if (projection.EmptyPdfPages > 0) AddProblem(rel, "partial", PdfPartialWarning(projection.EmptyPdfPages));
+                return;
+            }
+            if (projection.Note is { } note) AddProblem(rel, projection.MetadataOnly ? "metadata-only" : "partial", note);
+            if (projection.Truncated) AddProblem(rel, "truncated", ProjectionTruncatedWarning);
+        }
         foreach (string dir in failedDirs) AddProblem(Rel(root, dir), "folder", "Folder is not accessible; its files were left as they were.");
         // Entry names have not passed the hidden/sensitive policy. Keep them private
         // to this scan and report at most one source-level problem for each class.
@@ -484,7 +500,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             if (info.Length > admittedFileBytes) { skipped++; AddProblem(Rel(root, file), "skipped", "Larger than the configured size limit."); continue; }
 
             long ticks = info.LastWriteTimeUtc.Ticks;
-            (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion, bool oldArchiveProjection)? existing = Lookup(sourceId, file);
+            (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion, bool oldArchiveProjection, ProjectionDiagnostic diagnostic)? existing = Lookup(sourceId, file);
             bool ocrMode = limits.Ocr != null
                 && (Path.GetExtension(file).Equals(".pdf", StringComparison.OrdinalIgnoreCase)
                     || Path.GetExtension(file).Equals(".png", StringComparison.OrdinalIgnoreCase)
@@ -498,7 +514,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             bool refreshParser = existing is { } old
                 && (old.failed || ocrMode != old.ocrMode || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null || additiveExisting);
             if (existing is { } e && e.size == info.Length && e.mtime == ticks && !e.previousIndexedVersion && !refreshParser)
-            { unchanged++; continue; }
+            {
+                RecordProjectionProblems(file, e.diagnostic);
+                unchanged++;
+                continue;
+            }
 
             string hash;
             try { hash = await HashAsync(file, ct, control == null ? null : Checkpoint, InitialHashReadForTests).ConfigureAwait(false); }
@@ -507,10 +527,15 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
 
             await Checkpoint().ConfigureAwait(false);
             if (existing is { } same && same.hash == hash && !refreshParser)
-            { Touch(same.id, info.Length, ticks); unchanged++; continue; }
+            {
+                Touch(same.id, info.Length, ticks);
+                RecordProjectionProblems(file, same.diagnostic);
+                unchanged++;
+                continue;
+            }
 
             // Same bytes under another path: a rename if the old path is gone, a duplicate otherwise.
-            (long id, string path, string extractor, bool failed, bool oldArchiveProjection)? twin = FindByHash(sourceId, hash, file);
+            (long id, string path, string extractor, bool failed, bool oldArchiveProjection, bool previousIndexedVersion, ProjectionDiagnostic diagnostic)? twin = FindByHash(sourceId, hash, file);
             long? duplicateOf = null;
             string? twinRefreshTarget = VisibilityRefreshTarget(twin?.extractor, twin?.oldArchiveProjection == true);
             if (existing == null) withheldTarget = twinRefreshTarget;
@@ -528,6 +553,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 if (confirmedTwinMove)
                 {
                     Rename(t.id, file, info.Length, ticks);
+                    if (!t.previousIndexedVersion) RecordProjectionProblems(file, t.diagnostic);
                     renamed++;
                     continue;
                 }
@@ -544,9 +570,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                             control, progress, Snap, limits, ocrMode, ct), priority, ct).ConfigureAwait(false);
                     indexed++;
                     if (result.EmptyPages > 0)
-                        AddProblem(Rel(root, file), "partial",
-                            result.EmptyPages + " PDF page(s) have no extracted or successfully recognised OCR text."
-                            + " They are NOT searchable; review OCR configuration and source scans.");
+                        AddProblem(Rel(root, file), "partial", PdfPartialWarning(result.EmptyPages));
                 }
                 catch (OperationCanceledException) { throw; }
                 // A full index volume is a job-level failure, not a bad document.
@@ -615,9 +639,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                     continue;
                 }
             }
-            else if (doc.Tier == DocumentTier.MetadataOnly) { metaOnly++; if (doc.Note != null) AddProblem(Rel(root, file), "metadata-only", doc.Note); }
-            else { indexed++; if (doc.Note != null) AddProblem(Rel(root, file), "partial", doc.Note); }
-            if (doc.Truncated) AddProblem(Rel(root, file), "truncated", "Read up to the configured limit; the rest is not indexed.");
+            else
+            {
+                if (doc.Tier == DocumentTier.MetadataOnly) metaOnly++; else indexed++;
+                RecordProjectionProblems(file, new(doc.Note, doc.Tier == DocumentTier.MetadataOnly, doc.Truncated, false, 0));
+            }
 
             Store(sourceId, file, info, ticks, hash, doc, duplicateOf, existing?.id ?? movedAdditiveTwin?.id, ocrMode,
                 withheldTarget != null || additiveExisting || additiveTwin ? ct : CancellationToken.None);
@@ -772,23 +798,24 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         }
     }
 
-    private (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion, bool oldArchiveProjection)? Lookup(string sourceId, string path)
+    private (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion, bool oldArchiveProjection, ProjectionDiagnostic diagnostic)? Lookup(string sourceId, string path)
     {
         lock (_gate)
         {
             using SqliteConnection c = Open();
             using SqliteCommand cmd = c.CreateCommand();
             cmd.CommandText = "SELECT id,size,mtime_ticks,hash,ocr_mode,extractor,tier,previous_indexed_version, "
-                + WithheldArchiveProjectionSql + " FROM kn_files f WHERE source_id=$s AND path=$p;";
+                + WithheldArchiveProjectionSql + ",note,projection_truncated,pdf_empty_pages FROM kn_files f WHERE source_id=$s AND path=$p;";
             cmd.Parameters.AddWithValue("$s", sourceId); cmd.Parameters.AddWithValue("$p", path);
             using SqliteDataReader r = cmd.ExecuteReader();
             return r.Read() ? (r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetString(3), r.GetInt32(4) != 0,
                 r.IsDBNull(5) ? string.Empty : r.GetString(5), r.GetString(6) == nameof(DocumentTier.Failed),
-                r.GetString(6) is nameof(DocumentTier.Structured) or nameof(DocumentTier.Text), r.GetInt64(7) != 0, r.GetInt64(8) != 0) : null;
+                r.GetString(6) is nameof(DocumentTier.Structured) or nameof(DocumentTier.Text), r.GetInt64(7) != 0, r.GetInt64(8) != 0,
+                ReadProjectionDiagnostic(r, 5, 6, 9)) : null;
         }
     }
 
-    private (long id, string path, string extractor, bool failed, bool oldArchiveProjection)? FindByHash(string sourceId, string hash, string excludePath)
+    private (long id, string path, string extractor, bool failed, bool oldArchiveProjection, bool previousIndexedVersion, ProjectionDiagnostic diagnostic)? FindByHash(string sourceId, string hash, string excludePath)
     {
         lock (_gate)
         {
@@ -799,15 +826,63 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             const string twinFormat = " AND (($odfExtension IS NULL AND (f.extractor IS NULL OR f.extractor NOT IN ($odfPrior,$odfCurrent)))"
                 + " OR ($odfExtension IS NOT NULL AND f.extractor IN ($odfPrior,$odfCurrent) AND LOWER(SUBSTR(f.name,-4))=$odfExtension))";
             cmd.CommandText = "SELECT id,path,extractor,tier, " + WithheldArchiveProjectionSql
-                + " FROM kn_files f WHERE source_id=$s AND hash=$h AND path<>$p" + twinFormat + " ORDER BY id LIMIT 1;";
+                + ",previous_indexed_version,note,projection_truncated,pdf_empty_pages FROM kn_files f WHERE source_id=$s AND hash=$h AND path<>$p" + twinFormat + " ORDER BY id LIMIT 1;";
             cmd.Parameters.AddWithValue("$s", sourceId); cmd.Parameters.AddWithValue("$h", hash); cmd.Parameters.AddWithValue("$p", excludePath);
             cmd.Parameters.AddWithValue("$odfPrior", OpenDocumentExtractor.PriorName);
             cmd.Parameters.AddWithValue("$odfCurrent", OpenDocumentExtractor.CurrentName);
             cmd.Parameters.AddWithValue("$odfExtension", OpenDocumentExtractor.IsPath(excludePath)
                 ? Path.GetExtension(excludePath).ToLowerInvariant() : DBNull.Value);
             using SqliteDataReader r = cmd.ExecuteReader();
-            return r.Read() ? (r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? string.Empty : r.GetString(2), r.GetString(3) == nameof(DocumentTier.Failed), r.GetInt64(4) != 0) : null;
+            return r.Read() ? (r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? string.Empty : r.GetString(2), r.GetString(3) == nameof(DocumentTier.Failed),
+                r.GetInt64(4) != 0, r.GetInt64(5) != 0, ReadProjectionDiagnostic(r, 2, 3, 6)) : null;
         }
+    }
+
+    private const string ProjectionTruncatedWarning = "Read up to the configured limit; the rest is not indexed.";
+    private const string LegacyPdfNotePrefix = "PDF indexed across ";
+    private const string LegacyPdfNoteMiddle = " pages, but ";
+    private const string LegacyPdfNoteSuffix = " page(s) have no readable text even after available opt-in OCR."
+        + " Those pages are NOT searchable; no technical conclusion is inferred from them.";
+
+    private readonly record struct ProjectionDiagnostic(string? Note, bool MetadataOnly, bool Truncated, bool PagedPdf, int EmptyPdfPages);
+
+    private static string PdfPartialWarning(int emptyPages) =>
+        emptyPages.ToString(CultureInfo.InvariantCulture) + " PDF page(s) have no extracted or successfully recognised OCR text."
+        + " They are NOT searchable; review OCR configuration and source scans.";
+
+    private static ProjectionDiagnostic ReadProjectionDiagnostic(SqliteDataReader row, int extractorColumn, int tierColumn, int noteColumn)
+    {
+        if (row.GetString(tierColumn) == nameof(DocumentTier.Failed)) return default;
+        string? note = row.IsDBNull(noteColumn) ? null : row.GetString(noteColumn);
+        if (!row.IsDBNull(extractorColumn) && row.GetString(extractorColumn) == "pdf-paged")
+        {
+            long count = row.IsDBNull(noteColumn + 2) ? ReadLegacyPdfEmptyPages(note) : row.GetInt64(noteColumn + 2);
+            return new(null, false, false, true, count is > 0 and <= int.MaxValue ? (int)count : 0);
+        }
+        // Old rows did not record truncation. A note or an old scan's warning alone cannot prove it.
+        bool truncated = !row.IsDBNull(noteColumn + 1) && row.GetInt64(noteColumn + 1) == 1;
+        return new(note, row.GetString(tierColumn) == nameof(DocumentTier.MetadataOnly), truncated, false, 0);
+    }
+
+    private static int ReadLegacyPdfEmptyPages(string? note)
+    {
+        // Only this exact historical producer format can recover a pre-upgrade count.
+        if (note is null || note.Length > 256
+            || note.Length <= LegacyPdfNotePrefix.Length + LegacyPdfNoteMiddle.Length + LegacyPdfNoteSuffix.Length
+            || !note.StartsWith(LegacyPdfNotePrefix, StringComparison.Ordinal)
+            || !note.EndsWith(LegacyPdfNoteSuffix, StringComparison.Ordinal)) return 0;
+        ReadOnlySpan<char> counts = note.AsSpan(LegacyPdfNotePrefix.Length,
+            note.Length - LegacyPdfNotePrefix.Length - LegacyPdfNoteSuffix.Length);
+        int middle = counts.IndexOf(LegacyPdfNoteMiddle, StringComparison.Ordinal);
+        if (middle <= 0) return 0;
+        ReadOnlySpan<char> totalText = counts[..middle];
+        ReadOnlySpan<char> emptyText = counts[(middle + LegacyPdfNoteMiddle.Length)..];
+        if (!int.TryParse(totalText, NumberStyles.None, CultureInfo.InvariantCulture, out int total)
+            || !int.TryParse(emptyText, NumberStyles.None, CultureInfo.InvariantCulture, out int empty)
+            || empty <= 0 || empty > total
+            || !totalText.SequenceEqual(total.ToString(CultureInfo.InvariantCulture))
+            || !emptyText.SequenceEqual(empty.ToString(CultureInfo.InvariantCulture))) return 0;
+        return empty;
     }
 
     private void MarkPreviousIndexedVersion(long id)
@@ -973,14 +1048,15 @@ WHERE file_id=$f AND id>$after ORDER BY id LIMIT 256;";
             using (SqliteCommand ins = c.CreateCommand())
             {
                 ins.Transaction = tx;
-                ins.CommandText = @"INSERT INTO kn_files(source_id,path,name,size,mtime_ticks,hash,tier,extractor,note,duplicate_of,indexed_utc,ocr_mode)
-VALUES($s,$p,$n,$z,$m,$h,$t,$e,$o,$d,$u,$ocr); SELECT last_insert_rowid();";
+                ins.CommandText = @"INSERT INTO kn_files(source_id,path,name,size,mtime_ticks,hash,tier,extractor,note,duplicate_of,indexed_utc,ocr_mode,projection_truncated)
+VALUES($s,$p,$n,$z,$m,$h,$t,$e,$o,$d,$u,$ocr,$truncated); SELECT last_insert_rowid();";
                 ins.Parameters.AddWithValue("$s", sourceId); ins.Parameters.AddWithValue("$p", path); ins.Parameters.AddWithValue("$n", Path.GetFileName(path));
                 ins.Parameters.AddWithValue("$z", info.Length); ins.Parameters.AddWithValue("$m", ticks); ins.Parameters.AddWithValue("$h", hash);
                 ins.Parameters.AddWithValue("$t", doc.Tier.ToString()); ins.Parameters.AddWithValue("$e", (object?)doc.Extractor ?? DBNull.Value);
                 ins.Parameters.AddWithValue("$o", (object?)doc.Note ?? DBNull.Value); ins.Parameters.AddWithValue("$d", (object?)duplicateOf ?? DBNull.Value);
                 ins.Parameters.AddWithValue("$u", DateTime.UtcNow.ToString("O"));
                 ins.Parameters.AddWithValue("$ocr", ocrMode ? 1 : 0);
+                ins.Parameters.AddWithValue("$truncated", doc.Truncated ? 1 : 0);
                 fileId = (long)ins.ExecuteScalar()!;
             }
             // File name is searchable even for metadata-only files: it is stored as its own first chunk.

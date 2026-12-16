@@ -329,8 +329,8 @@ WHERE source_id=$s AND path=$p;";
             using SqliteCommand insertFile = db.CreateCommand();
             insertFile.Transaction = tx;
             insertFile.CommandText = @"INSERT INTO kn_files
-(source_id,path,name,size,mtime_ticks,hash,tier,extractor,note,duplicate_of,indexed_utc,ocr_mode)
-VALUES($s,$p,$n,$z,$m,$h,$t,'pdf-paged',$o,$d,$u,$ocr);
+(source_id,path,name,size,mtime_ticks,hash,tier,extractor,note,duplicate_of,indexed_utc,ocr_mode,pdf_empty_pages)
+VALUES($s,$p,$n,$z,$m,$h,$t,'pdf-paged',$o,$d,$u,$ocr,$empty);
 SELECT last_insert_rowid();";
             insertFile.Parameters.AddWithValue("$s", sourceId);
             insertFile.Parameters.AddWithValue("$p", path);
@@ -343,6 +343,7 @@ SELECT last_insert_rowid();";
             insertFile.Parameters.AddWithValue("$d", (object?)duplicateOf ?? DBNull.Value);
             insertFile.Parameters.AddWithValue("$u", DateTime.UtcNow.ToString("O"));
             insertFile.Parameters.AddWithValue("$ocr", ocrMode ? 1 : 0);
+            insertFile.Parameters.AddWithValue("$empty", state.EmptyPages);
             long fileId = (long)insertFile.ExecuteScalar()!;
             int ord = 0;
             InsertPdfIndexedChunk(db, tx, fileId, ord++, "File: " + Path.GetFileName(path),

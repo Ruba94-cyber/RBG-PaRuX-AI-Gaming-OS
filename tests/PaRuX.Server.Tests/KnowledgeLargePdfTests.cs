@@ -272,6 +272,56 @@ public sealed class KnowledgeLargePdfTests : IDisposable
         Assert.True(File.Exists(path));
     }
 
+    [Fact]
+    public async Task Paged_projection_keeps_the_exact_warning_on_reuse_touch_and_rename()
+    {
+        string path = MakePdf("mixed.pdf", 12, "PROJECTED_PDF", blankPage: 7);
+        MakePdf("complete.pdf", 12, "COMPLETE_PDF");
+        using KnowledgeIndex index = Index();
+        await index.IndexFolderAsync("corporate", Docs);
+        var original = Assert.Single(index.Problems("corporate"));
+        var file = Assert.Single(index.FindFiles("mixed.pdf", ["corporate"]));
+        Assert.Equal("partial", original.Kind);
+        Assert.Equal(2, (await index.IndexFolderAsync("corporate", Docs)).Unchanged);
+        Assert.Equal(original, Assert.Single(index.Problems("corporate")));
+
+        File.SetLastWriteTimeUtc(path, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        Assert.Equal(2, (await index.IndexFolderAsync("corporate", Docs)).Unchanged);
+        Assert.Equal(original, Assert.Single(index.Problems("corporate")));
+
+        File.Move(path, Path.Combine(Docs, "renamed.pdf"));
+        Assert.Equal(1, (await index.IndexFolderAsync("corporate", Docs)).Renamed);
+        Assert.Equal(original with { RelativePath = "renamed.pdf" }, Assert.Single(index.Problems("corporate")));
+        Assert.Equal(file.Id, Assert.Single(index.FindFiles("renamed.pdf", ["corporate"])).Id);
+    }
+
+    [Theory]
+    [InlineData("12", "1", true)]
+    [InlineData("12", "13", false)]
+    [InlineData("12", "01", false)]
+    [InlineData("12", "-1", false)]
+    public async Task Legacy_paged_projection_requires_the_exact_prior_warning_format(string total, string empty, bool expected)
+    {
+        MakePdf("legacy.pdf", 12, "LEGACY_PROJECTION", blankPage: 7);
+        using KnowledgeIndex index = Index();
+        await index.IndexFolderAsync("corporate", Docs);
+        using var db = new SqliteConnection("Data Source=" + Database);
+        db.Open();
+        using SqliteCommand cmd = db.CreateCommand();
+        // Keep the fixture executable on the comparison commit, before the optional column existed.
+        cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('kn_files') WHERE name='pdf_empty_pages';";
+        bool hasTypedCount = Convert.ToInt32(cmd.ExecuteScalar()) == 1;
+        cmd.CommandText = "UPDATE kn_files SET note=$note" + (hasTypedCount ? ",pdf_empty_pages=NULL;" : ";");
+        cmd.Parameters.AddWithValue("$note", "PDF indexed across " + total + " pages, but " + empty
+            + " page(s) have no readable text even after available opt-in OCR."
+            + " Those pages are NOT searchable; no technical conclusion is inferred from them.");
+        cmd.ExecuteNonQuery();
+
+        Assert.Equal(1, (await index.IndexFolderAsync("corporate", Docs)).Unchanged);
+        if (expected) Assert.Contains("1 PDF page(s)", Assert.Single(index.Problems("corporate")).Reason);
+        else Assert.Empty(index.Problems("corporate"));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
