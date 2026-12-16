@@ -13,7 +13,7 @@ internal static class VllmRenderedPromptCount
             using JsonDocument document = JsonDocument.Parse(response,
                 new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             JsonElement root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object
+            if (root.ValueKind != JsonValueKind.Object || HasCaseAliasedEvidence(root)
                 || (root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null))
                 return null;
 
@@ -32,9 +32,25 @@ internal static class VllmRenderedPromptCount
             }
             return ids.GetArrayLength();
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
+            // An escaped, undecodable model label must not break plain chat
+            // merely because its optional rendering receipt is unusable.
+            ct.ThrowIfCancellationRequested();
             return null;
         }
+    }
+
+    private static bool HasCaseAliasedEvidence(JsonElement root)
+    {
+        foreach (JsonProperty property in root.EnumerateObject())
+        {
+            if (IsCaseAlias(property, "token_ids") || IsCaseAlias(property, "model") || IsCaseAlias(property, "error"))
+                return true;
+        }
+        return false;
+
+        static bool IsCaseAlias(JsonProperty property, string canonical) =>
+            !property.NameEquals(canonical) && string.Equals(property.Name, canonical, StringComparison.OrdinalIgnoreCase);
     }
 }
