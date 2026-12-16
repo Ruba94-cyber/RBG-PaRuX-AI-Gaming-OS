@@ -746,6 +746,9 @@ public sealed class ProtectedComicPanelArchiveTests : IDisposable
     [InlineData("wrong durable job", false, false)]
     [InlineData("newer marker during decrypt", false, true)]
     [InlineData("replaced pin", false, false)]
+    [InlineData("pin cleared", false, false)]
+    [InlineData("pin replaced during decrypt", false, true)]
+    [InlineData("pin replaced after adoption", true, true)]
     [InlineData("deleted", false, false)]
     [InlineData("lost visit", false, false)]
     public void Read_only_saved_attempt_can_adopt_only_its_exact_staged_private_payload(
@@ -757,7 +760,7 @@ public sealed class ProtectedComicPanelArchiveTests : IDisposable
         var draft = new ComicStoryDraft("Railway", "The light returns.", "The same lighthouse.",
             [new(1, "The light returns.", "Lighthouse on the coast.")]);
         var reference = new ComicPanelReference(scope.ChatId, Id(), Hash("reference"u8.ToArray()));
-        void Persist(SqliteConnection writer, string marker, ComicPanelReference pin)
+        void Persist(SqliteConnection writer, string marker, ComicPanelReference pin, bool clear = false)
         {
             using var command = writer.CreateCommand();
             command.CommandText = "INSERT OR REPLACE INTO conversations(id,document_json) VALUES($id,$doc);";
@@ -765,9 +768,15 @@ public sealed class ProtectedComicPanelArchiveTests : IDisposable
             command.Parameters.AddWithValue("$doc", JsonSerializer.Serialize(new
             {
                 Id = scope.ChatId, IsIncognito = false,
-                Messages = new[]{new { Role = "assistant", MessageId = marker,
-                    CharacterReferenceAction = "story-comic-draft", CharacterReferenceOwnerId = scope.ChatId,
-                    CharacterStoryLifecycleParentId = pin.AttachmentId, CharacterReferenceDigest = pin.Sha256, ComicStory = draft }}
+                Messages = new object[]
+                {
+                    new { Role = "user", MessageId = Id(), CharacterReferenceAction = clear ? "clear" : "pin",
+                        CharacterReferenceOwnerId = scope.ChatId, CharacterReferenceDigest = pin.Sha256,
+                        Attachments = new[] { new { Id = pin.AttachmentId } } },
+                    new { Role = "assistant", MessageId = marker, CharacterReferenceAction = "story-comic-draft",
+                        CharacterReferenceOwnerId = scope.ChatId, CharacterStoryLifecycleParentId = reference.AttachmentId,
+                        CharacterReferenceDigest = reference.Sha256, ComicStory = draft }
+                }
             }));
             command.ExecuteNonQuery();
         }
@@ -799,6 +808,7 @@ public sealed class ProtectedComicPanelArchiveTests : IDisposable
             }
             if (scenario == "wrong durable job") expected = expected with { JobId = Id() };
             if (scenario == "replaced pin") Persist(history, revision, reference with { AttachmentId = Id() });
+            if (scenario == "pin cleared") Persist(history, revision, reference, clear: true);
             if (scenario == "deleted") Execute(history, "DELETE FROM conversations;");
         }
 
@@ -815,6 +825,11 @@ public sealed class ProtectedComicPanelArchiveTests : IDisposable
                     using var writer = Open(JournalPath);
                     Persist(writer, Id(), reference);
                 }
+                if (scenario == "pin replaced during decrypt")
+                {
+                    using var writer = Open(JournalPath);
+                    Persist(writer, revision, reference with { AttachmentId = Id() });
+                }
             }
             return decoded;
         });
@@ -827,11 +842,18 @@ public sealed class ProtectedComicPanelArchiveTests : IDisposable
             {
                 Assert.Equal(state, ComicPanelJournal.Open(history, scope, draft, reference, false)!.Items.Single().State);
                 Assert.True(ComicPanelJournal.VerifyAdoptedPrivate(history, scope, draft, reference, 1, () => Archive(), () => true, default));
+                if (scenario == "pin replaced after adoption")
+                {
+                    using var writer = Open(JournalPath);
+                    Persist(writer, revision, reference with { AttachmentId = Id() });
+                    Assert.False(ComicPanelJournal.VerifyAdoptedPrivate(history, scope, draft, reference, 1,
+                        () => throw new InvalidOperationException("A replaced durable pin must not open the archive"), () => true, default));
+                }
             }
         }
         Assert.Equal(opensArchive ? 1 : 0, archiveOpens);
         if (pixels is not null) Assert.All(pixels, pixel => Assert.Equal(0, pixel));
-        Assert.Equal(scenario != "newer marker during decrypt", historyBefore.AsSpan().SequenceEqual(File.ReadAllBytes(JournalPath)));
+        Assert.Equal(scenario is not ("newer marker during decrypt" or "pin replaced during decrypt" or "pin replaced after adoption"), historyBefore.AsSpan().SequenceEqual(File.ReadAllBytes(JournalPath)));
         Assert.Equal(adopted ? 1 : 0, File.Exists(ArchivePath) ? AdoptionCount() : 0);
     }
 
@@ -1045,7 +1067,8 @@ public sealed class ProtectedComicPanelArchiveTests : IDisposable
         int next = history.IndexOf("internal static NamedStoryboardCheckpoint?", open, StringComparison.Ordinal);
         Assert.True(next > open);
         var readonlyOpen = history[open..next];
-        Assert.Contains("Mode = SqliteOpenMode.ReadOnly", readonlyOpen);
+        Assert.Contains("OpenHistoryInspection() => OpenExistingHistory(SqliteOpenMode.ReadOnly)", readonlyOpen);
+        Assert.Contains("DataSource = AppPaths.DatabaseFile, Mode = mode", readonlyOpen);
         Assert.DoesNotContain("EnsureSchema", readonlyOpen);
         Assert.DoesNotContain("CreateDailyBackup", readonlyOpen);
     }

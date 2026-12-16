@@ -168,13 +168,19 @@ internal static class ComicPanelJournal
         if (!CanonicalFields(root, RootFields) || Text(root, "Id") != scope.ChatId || !root.TryGetProperty("IsIncognito", out var incognito) ||
             incognito.ValueKind != JsonValueKind.False || !root.TryGetProperty("Messages", out var messages) ||
             messages.ValueKind != JsonValueKind.Array) return false;
-        JsonElement active = default;
+        JsonElement active = default, activePin = default;
         int matches = 0;
         foreach (var message in messages.EnumerateArray())
         {
             if (!CanonicalFields(message, MarkerFields)) return false;
             if (Text(message, "MessageId") == scope.RevisionId) matches++;
-            if (Text(message, "CharacterReferenceAction") == DraftAction) active = message;
+            string? action = Text(message, "CharacterReferenceAction");
+            if (action == DraftAction) active = message;
+            if (action is "pin" or "clear" && Text(message, "CharacterReferenceOwnerId") == scope.ChatId)
+            {
+                if (Text(message, "Role") != "user" || !CanonicalFields(message, PinFields)) return false;
+                activePin = action == "pin" ? message : default;
+            }
         }
         if (matches != 1 || Text(active, "Role") != "assistant" || Text(active, "MessageId") != scope.RevisionId ||
             Text(active, "CharacterReferenceOwnerId") != scope.ChatId || !active.TryGetProperty("ComicStory", out var draft))
@@ -186,11 +192,48 @@ internal static class ComicPanelJournal
             reference.ChatId != scope.ChatId || !Id(reference.AttachmentId) || pin != reference.AttachmentId ||
             !Hash(reference.Sha256) || !string.Equals(fingerprint, reference.Sha256, StringComparison.OrdinalIgnoreCase))
             return false;
+        if (!MatchesDurablePin(activePin, reference)) return false;
         if (draft.Deserialize<ComicStoryDraft>(Strict) is not { } persisted || !persisted.IsValid(expectedPanels.Length)) return false;
         byte[] expectedJson = JsonSerializer.SerializeToUtf8Bytes(expected, Strict);
         if (!expectedJson.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(persisted, Strict))) return false;
         digest = Convert.ToHexString(SHA256.HashData(expectedJson)).ToLowerInvariant();
         return true;
+    }
+
+    private static bool MatchesDurablePin(JsonElement pin, ComicPanelReference? reference)
+    {
+        if (reference is null) return pin.ValueKind == JsonValueKind.Undefined;
+        if (pin.ValueKind != JsonValueKind.Object
+            || !string.Equals(Text(pin, "CharacterReferenceDigest"), reference.Sha256, StringComparison.OrdinalIgnoreCase)
+            || !pin.TryGetProperty("Attachments", out var attachments) || attachments.ValueKind != JsonValueKind.Array)
+            return false;
+
+        int count = attachments.GetArrayLength(), selected = 1;
+        bool hasIndex = pin.TryGetProperty("CharacterReferenceIndex", out var index) && index.ValueKind != JsonValueKind.Null;
+        bool hasDigests = pin.TryGetProperty("CharacterReferenceDigests", out var digests) && digests.ValueKind != JsonValueKind.Null;
+        if (hasIndex || hasDigests)
+        {
+            if (count is < 2 or > 3 || !hasIndex || index.ValueKind != JsonValueKind.Number
+                || !index.TryGetInt32(out selected) || selected < 1 || selected > count
+                || !hasDigests || digests.ValueKind != JsonValueKind.Array || digests.GetArrayLength() != count)
+                return false;
+            var seenDigests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var element in digests.EnumerateArray())
+            {
+                if (element.ValueKind != JsonValueKind.String || element.GetString() is not { Length: 64 } value
+                    || !value.All(char.IsAsciiHexDigit) || !seenDigests.Add(value)) return false;
+            }
+            if (!string.Equals(digests[selected - 1].GetString(), reference.Sha256, StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        else if (count != 1) return false;
+
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var attachment in attachments.EnumerateArray())
+        {
+            string? id = Text(attachment, "Id");
+            if (!CanonicalFields(attachment, AttachmentFields) || !Id(id) || !seenIds.Add(id!)) return false;
+        }
+        return Text(attachments[selected - 1], "Id") == reference.AttachmentId;
     }
 
     private static byte[]? ReadJournal(SqliteConnection connection, SqliteTransaction tx, ComicPanelScope scope)
@@ -264,6 +307,9 @@ internal static class ComicPanelJournal
     private static readonly string[] RootFields = ["Id", "IsIncognito", "Messages"];
     private static readonly string[] MarkerFields = ["Role", "MessageId", "CharacterReferenceAction", "CharacterReferenceOwnerId",
         "CharacterStoryLifecycleParentId", "CharacterReferenceDigest", "ComicStory"];
+
+    private static readonly string[] PinFields = ["Attachments", "CharacterReferenceIndex", "CharacterReferenceDigests"];
+    private static readonly string[] AttachmentFields = ["Id"];
 
     private static bool CanonicalFields(JsonElement element, string[] fields)
     {

@@ -112,13 +112,94 @@ public sealed class ComicPanelJournalTests : IDisposable
     {
         using var c = Open();
         var reference = new ComicPanelReference(_scope.ChatId, Guid.NewGuid().ToString("N"), new string('a', 64));
-        Put(c, Marker(_scope) with { CharacterStoryLifecycleParentId = reference.AttachmentId,
-            CharacterReferenceDigest = reference.Sha256.ToUpperInvariant() });
+        var draftMarker = Marker(_scope) with { CharacterStoryLifecycleParentId = reference.AttachmentId,
+            CharacterReferenceDigest = reference.Sha256.ToUpperInvariant() };
+        Put(c, draftMarker);
+        Assert.Null(ComicPanelJournal.Open(c, _scope, Draft, reference, true));
+        Put(c, Pin(reference), draftMarker);
         Assert.Null(ComicPanelJournal.Open(c, _scope, Draft, null, true));
         Assert.Null(ComicPanelJournal.Open(c, _scope, Draft with { Narrative = "A different story." }, reference, true));
         Assert.Null(ComicPanelJournal.Open(c, _scope, Draft, reference with { Sha256 = new string('b', 64) }, true));
         Assert.NotNull(ComicPanelJournal.Open(c, _scope, Draft, reference, true));
     }
+
+    [Theory]
+    [InlineData("single", true)]
+    [InlineData("selected alternate", true)]
+    [InlineData("later foreign pin", true)]
+    [InlineData("later owned clear", false)]
+    [InlineData("later other active attachment", false)]
+    [InlineData("digest differs", false)]
+    [InlineData("other ordinal selected", false)]
+    [InlineData("duplicate attachments", false)]
+    [InlineData("format alias", false)]
+    public void Durable_pin_must_still_bind_the_exact_selected_image_in_the_saved_draft(string scenario, bool available)
+    {
+        using var c = Open();
+        var reference = new ComicPanelReference(_scope.ChatId, Guid.NewGuid().ToString("N"), new string('a', 64));
+        var draftMarker = Marker(_scope) with { CharacterStoryLifecycleParentId = reference.AttachmentId,
+            CharacterReferenceDigest = reference.Sha256 };
+        object currentPin = Pin(reference);
+        object? later = null;
+        if (scenario is "selected alternate" or "other ordinal selected" or "duplicate attachments")
+            currentPin = new
+            {
+                Role = "user", MessageId = Guid.NewGuid().ToString("N"), CharacterReferenceAction = "pin",
+                CharacterReferenceOwnerId = _scope.ChatId, CharacterReferenceDigest = reference.Sha256,
+                CharacterReferenceIndex = scenario == "other ordinal selected" ? 1 : 2,
+                CharacterReferenceDigests = new[] { new string('b', 64), reference.Sha256 },
+                Attachments = new[] {
+                    new { Id = scenario == "duplicate attachments" ? reference.AttachmentId : Guid.NewGuid().ToString("N") },
+                    new { Id = reference.AttachmentId }
+                }
+            };
+        if (scenario == "later foreign pin") later = Pin(reference with { ChatId = Guid.NewGuid().ToString("N") });
+        if (scenario == "later owned clear") later = new
+        {
+            Role = "user", MessageId = Guid.NewGuid().ToString("N"), CharacterReferenceAction = "clear",
+            CharacterReferenceOwnerId = _scope.ChatId
+        };
+        if (scenario == "later other active attachment") later = Pin(reference with { AttachmentId = Guid.NewGuid().ToString("N") });
+        if (scenario == "digest differs") currentPin = Pin(reference with { Sha256 = new string('b', 64) });
+        if (scenario == "format alias") currentPin = new
+        {
+            Role = "user", MessageId = Guid.NewGuid().ToString("N"), CharacterReferenceAction = "pin",
+            CharacterReferenceOwnerId = _scope.ChatId, CharacterReferenceDigest = reference.Sha256,
+            attachments = new[] { new { Id = reference.AttachmentId } }
+        };
+
+        // Admission must be bound to the durable active pin, not the matching
+        // string markers on this already saved draft alone.
+        Put(c, Pin(reference), draftMarker);
+        var saved = ComicPanelJournal.Open(c, _scope, Draft, reference, true)!;
+        if (later is null) Put(c, currentPin, draftMarker);
+        else Put(c, currentPin, draftMarker, later);
+        Assert.Equal(available, ComicPanelJournal.Open(c, _scope, Draft, reference, false) is not null);
+        Put(c, Pin(reference), draftMarker);
+        Assert.Equal(saved.Items[0].Panel.PanelId, ComicPanelJournal.Open(c, _scope, Draft, reference, false)!.Items[0].Panel.PanelId);
+    }
+
+    [Fact]
+    public void Draft_without_a_reference_cannot_admit_a_durable_pin_selected_after_it_but_can_follow_a_clear()
+    {
+        using var c = Open();
+        var reference = new ComicPanelReference(_scope.ChatId, Guid.NewGuid().ToString("N"), new string('a', 64));
+        Put(c, Marker(_scope), Pin(reference));
+        Assert.Null(ComicPanelJournal.Open(c, _scope, Draft, null, true));
+        Put(c, Pin(reference), new
+        {
+            Role = "user", MessageId = Guid.NewGuid().ToString("N"), CharacterReferenceAction = "clear",
+            CharacterReferenceOwnerId = _scope.ChatId
+        }, Marker(_scope));
+        Assert.NotNull(ComicPanelJournal.Open(c, _scope, Draft, null, true));
+    }
+
+    private static object Pin(ComicPanelReference reference) => new
+    {
+        Role = "user", MessageId = Guid.NewGuid().ToString("N"), CharacterReferenceAction = "pin",
+        CharacterReferenceOwnerId = reference.ChatId, CharacterReferenceDigest = reference.Sha256,
+        Attachments = new[] { new { Id = reference.AttachmentId } }
+    };
 
     private SqliteConnection Open()
     {
@@ -136,7 +217,7 @@ public sealed class ComicPanelJournalTests : IDisposable
         string CharacterReferenceOwnerId, ComicStoryDraft ComicStory,
         string? CharacterStoryLifecycleParentId = null, string? CharacterReferenceDigest = null);
     private static DraftMarker Marker(ComicPanelScope s) => new("assistant", s.RevisionId, "story-comic-draft", s.ChatId, Draft);
-    private void Put(SqliteConnection c, params DraftMarker[] markers)
+    private void Put(SqliteConnection c, params object[] markers)
     {
         using var cmd = c.CreateCommand();
         cmd.CommandText = "INSERT INTO conversations(id,document_json) VALUES($id,$json) ON CONFLICT(id) DO UPDATE SET document_json=excluded.document_json;";
