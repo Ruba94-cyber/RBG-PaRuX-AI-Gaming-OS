@@ -15,6 +15,11 @@ internal sealed class CandidateEvaluationJobStore
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
+        // A saved status is later used as exact receipt evidence. The canonical
+        // writer emits one field spelling and JSON numbers, never ambiguous aliases.
+        AllowDuplicateProperties = false,
+        PropertyNameCaseInsensitive = false,
+        NumberHandling = JsonNumberHandling.Strict,
         MaxDepth = 16,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };

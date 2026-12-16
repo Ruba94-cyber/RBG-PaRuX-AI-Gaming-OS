@@ -1,3 +1,5 @@
+- **Windows BIC-16 / saved evaluation receipts:** Contradictory duplicate, case-aliased or noncanonical numeric fields are refused without rewriting the existing history. Eight exact temporary-file tests passed; native model execution and measured qualification were NOT RUN.
+
 - **Windows BIC-13 / isolated image-to-video:** The prepared image profile can be verified read-only against its exact staged input bytes, canonical graph and saved receipt. Seventy-three synthetic graph and receipt checks passed and the isolated CLI compiled. Native Windows, model assets and rendering were NOT RUN.
 
 - **Windows BIC-06 / Chat transcript:** Load earlier keeps keyboard navigation on the transcript and only accepts the exact current chat visit. It does not change history persistence or sync. Eleven linked checks and eight inert pager scenarios passed. Native WinUI and keyboard tests were NOT RUN.
