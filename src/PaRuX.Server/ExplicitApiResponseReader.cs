@@ -72,10 +72,14 @@ public static class ExplicitApiResponseReader
                 content.ValueKind != JsonValueKind.String)
                 throw new InvalidDataException("Remote API response has no text completion.");
 
+            string text = content.GetString() ?? string.Empty;
             Usage? usage = null;
             try
             {
-                if (TryReadUsage(root, expectedModel, out long promptTokens, out long completionTokens))
+                // A delivered completion cannot be represented by zero output tokens.
+                // Keep the text, but do not use contradictory usage to calculate actual cost.
+                if (TryReadUsage(root, expectedModel, out long promptTokens, out long completionTokens)
+                    && (completionTokens > 0 || text.Length == 0))
                     usage = new Usage(promptTokens, completionTokens);
             }
             catch (InvalidOperationException)
@@ -83,7 +87,7 @@ public static class ExplicitApiResponseReader
                 // A lazily decoded malformed property or model string cannot
                 // certify accounting, but is independent of valid reply text.
             }
-            return new Completion(content.GetString() ?? string.Empty, usage);
+            return new Completion(text, usage);
         }
     }
 

@@ -48,11 +48,24 @@ public sealed class ExplicitApiResponseReaderTests
         Assert.Null(completion.Usage);
     }
 
-    private static async Task<ExplicitApiResponseReader.Completion> ParseCompletionAsync(string usageMember)
+    [Theory]
+    [InlineData("retained", false)]
+    [InlineData(" \t", false)]
+    [InlineData("", true)]
+    public async Task ZeroCompletionCountIsExactOnlyForEmptyText(string text, bool admitsUsage)
+    {
+        var completion = await ParseCompletionAsync(
+            "\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":0,\"total_tokens\":4}", text);
+        Assert.Equal(text, completion.Text);
+        Assert.Equal(admitsUsage ? new ExplicitApiResponseReader.Usage(4, 0) : null, completion.Usage);
+    }
+
+    private static async Task<ExplicitApiResponseReader.Completion> ParseCompletionAsync(string usageMember, string text = "retained")
     {
         using var response = new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StringContent("{\"choices\":[{\"message\":{\"content\":\"retained\"}}]," + usageMember + "}")
+            Content = new StringContent("{\"choices\":[{\"message\":{\"content\":"
+                + System.Text.Json.JsonSerializer.Serialize(text) + "}}]," + usageMember + "}")
         };
         return await ExplicitApiResponseReader.ReadCompletionAsync(response, CancellationToken.None);
     }

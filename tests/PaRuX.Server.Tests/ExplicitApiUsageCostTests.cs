@@ -126,6 +126,9 @@ public sealed class ExplicitApiUsageCostTests
     [InlineData("", """{"prompt_tokens":12,"Prompt_Tokens":20,"completion_tokens":8}""")]
     [InlineData("", """{"prompt_tokens":12,"completion_tokens":8,"Completion_Tokens":1}""")]
     [InlineData("", """{"prompt_tokens":12,"completion_tokens":8,"Total_Tokens":1}""")]
+    [InlineData("", """{"prompt_tokens":12,"completion_tokens":0,"total_tokens":12}""")]
+    [InlineData("", """{"prompt_tokens":12,"completion_tokens":0}""")]
+    [InlineData("", """{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}""")]
     public async Task AmbiguousProviderCountsDoNotBecomeActualCost(string rootFields, string usageJson)
     {
         const decimal pricePerToken = 0.01m;
