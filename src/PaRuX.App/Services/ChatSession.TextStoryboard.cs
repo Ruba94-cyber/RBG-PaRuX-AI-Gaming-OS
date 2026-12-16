@@ -63,7 +63,7 @@ public sealed partial class ChatSession
         }
 
         if (!TextStoryboardPlanning.IsFieldEdit(command.Operation)
-            && command.Operation is not (TextStoryStartCommand or TextStoryReopenCommand or "plan-close" or "close" or "scene" or "duplicate" or "edit" or "move" or "remove" or "restore"))
+            && command.Operation is not (TextStoryStartCommand or TextStoryReopenCommand or "plan-close" or "close" or "scene" or "duplicate" or "edit" or "move" or "swap" or "undo-move" or "remove" or "restore"))
         {
             RecordStoryNotice(T("This storyboard is text only. Add, duplicate, edit, move, remove, restore or show scenes, or close the storyboard. It does not run any media jobs.",
                 "Questo storyboard è testuale. Puoi aggiungere, duplicare, modificare, spostare, rimuovere, ripristinare o mostrare le scene, oppure chiudere lo storyboard. Non avvia lavori multimediali."),
@@ -99,6 +99,10 @@ public sealed partial class ChatSession
                         "Storyboard testuale chiuso. Scrivi Riapri lo storyboard testuale per continuare la bozza salvata."),
                     "duplicate" => T("Scene text duplicated. No media or character reference was copied.",
                         "Testo della scena duplicato. Nessun media o riferimento al personaggio è stato copiato."),
+                    "swap" => T("Scene positions swapped. Say Undo the last storyboard move before your next scene edit to reverse it.",
+                        "Posizioni delle scene scambiate. Scrivi Annulla l’ultimo spostamento dello storyboard prima di modificare un’altra scena."),
+                    "undo-move" => T("The previous scene order was restored. The scene text is unchanged.",
+                        "Ordine precedente delle scene ripristinato. Il testo delle scene resta invariato."),
                     "remove" => T("Scene removed from the text-only storyboard. Say Restore the last removed storyboard scene to put it back.",
                         "Scena rimossa dallo storyboard testuale. Scrivi Ripristina l’ultima scena rimossa dallo storyboard per rimetterla al suo posto."),
                     "restore" => T("The last removed scene was restored to its original position. No media was changed.",

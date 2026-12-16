@@ -110,6 +110,93 @@ public sealed class TextStoryboardPlanningTests
     }
 
     [Theory]
+    [InlineData("Swap storyboard scenes 1 and 3", "Undo the last storyboard move")]
+    [InlineData("Scambia le scene 3 e 1 dello storyboard", "Annulla l’ultimo spostamento dello storyboard")]
+    public void Text_only_swap_and_undo_survive_serialization_and_preserve_every_scene(string swap, string undo)
+    {
+        var owner = ArrangementFixture();
+        var before = ReadTextStoryboard(owner).Active!;
+        var swapRoute = Parse(swap, RouteKind.ChatNormal, hasTextStoryboard: true);
+        Assert.Equal(Story, swapRoute.Action);
+        Apply(owner, ParseStoryCommand(swapRoute.Prompt));
+        owner = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(owner))!;
+        var swapped = ReadTextStoryboard(owner).Active!;
+        Assert.Equal(new[] { before.Scenes[2], before.Scenes[1], before.Scenes[0] }, swapped.Scenes);
+        Assert.NotNull(swapped.UndoMove?.SwapPartner);
+        Assert.Empty(owner.Messages[^2].Attachments);
+        Assert.Null(owner.Messages[^2].CharacterReferenceDigest);
+        var undoRoute = Parse(undo, RouteKind.ChatNormal, hasTextStoryboard: true);
+        Assert.Equal(Story, undoRoute.Action);
+        Apply(owner, ParseStoryCommand(undoRoute.Prompt));
+        var restored = ReadTextStoryboard(owner).Active!;
+        Assert.Equal(before.Scenes, restored.Scenes);
+        Assert.Equal(before.ScopeId, restored.ScopeId);
+        Assert.Null(restored.UndoMove);
+        Assert.Null(ReadStoryboard(owner));
+    }
+
+    [Fact]
+    public void Text_only_undo_can_restore_an_existing_move_but_not_after_a_scene_edit()
+    {
+        var owner = ArrangementFixture();
+        var before = ReadTextStoryboard(owner).Active!.Scenes;
+        Apply(owner, new("move", "", 1, 3));
+        Apply(owner, new("undo-move", ""));
+        Assert.Equal(before, ReadTextStoryboard(owner).Active!.Scenes);
+        Apply(owner, new("swap", "", 1, 3));
+        Apply(owner, new("edit-motion", "A different motion", 1));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("undo-move", ""), Id()));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("swap", "", 1, 1), Id()));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("swap", "", 1, 4), Id()));
+    }
+
+    [Fact]
+    public void Text_only_undo_cannot_bind_a_different_move_that_produced_the_same_order()
+    {
+        var owner = ArrangementFixture();
+        Apply(owner, new("move", "", 1, 2));
+        var undo = Assert.IsType<TextStoryboardPlanning.Mutation>(
+            TextStoryboardPlanning.Prepare(owner, new("undo-move", ""), Id()));
+        owner.Messages.RemoveRange(owner.Messages.Count - 2, 2);
+        // Same scene IDs and order, but a different predecessor operation.
+        Apply(owner, new("move", "", 2, 1));
+        Assert.Equal(undo.Before!.Scenes, ReadTextStoryboard(owner).Active!.Scenes);
+        Assert.False(TextStoryboardPlanning.MatchesPredecessor(owner, undo));
+        owner.Messages.Add(undo.Marker);
+        Assert.Equal(undo.Before.Scenes, ReadTextStoryboard(owner).Active!.Scenes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Text_only_swap_or_undo_marker_from_prior_activation_does_not_apply(bool undo)
+    {
+        var owner = ArrangementFixture();
+        if (undo) Apply(owner, new("swap", "", 1, 3));
+        var operation = undo ? new StoryCommand("undo-move", "") : new StoryCommand("swap", "", 1, 3);
+        var prepared = Assert.IsType<TextStoryboardPlanning.Mutation>(TextStoryboardPlanning.Prepare(owner, operation, Id()));
+        Apply(owner, new("plan-close", ""));
+        Apply(owner, new("plan-reopen", ""));
+        Assert.False(TextStoryboardPlanning.MatchesPredecessor(owner, prepared));
+        owner.Messages.Add(prepared.Marker);
+        Assert.Equal(prepared.Before!.Scenes, ReadTextStoryboard(owner).Active!.Scenes);
+        // A newly reviewed operation in this activation still works.
+        Apply(owner, operation);
+        Assert.Equal(prepared.After!.Scenes, ReadTextStoryboard(owner).Active!.Scenes);
+    }
+
+    private static Conversation ArrangementFixture()
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Pier|Old pier|Track left"));
+        Apply(owner, new("scene", "Light|Sunrise|Static"));
+        Apply(owner, new("scene", "Home|Warm window|Pull away"));
+        return owner;
+    }
+
+    [Theory]
     [InlineData("Rename storyboard scene 2: At dawn", "At dawn", "Sunrise", "Static")]
     [InlineData("Rinomina la scena 2 dello storyboard: All’alba", "All’alba", "Sunrise", "Static")]
     [InlineData("Change storyboard scene 2 still: Fog over water", "Light", "Fog over water", "Static")]
@@ -283,6 +370,7 @@ public sealed class TextStoryboardPlanningTests
         Assert.Contains("Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)", session[..media]);
         string plan = Source("ChatSession.TextStoryboard.cs");
         Assert.Contains("HistoryStore.SaveTextStoryboardPlan(owner, checkpoint, review)", plan);
+        Assert.Contains("or \"swap\" or \"undo-move\"", plan);
         Assert.DoesNotContain("RunTurnAsync", plan);
         Assert.DoesNotContain("StartAsync", plan);
         Assert.DoesNotContain("MediaClient", plan);

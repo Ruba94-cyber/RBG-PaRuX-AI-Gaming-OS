@@ -996,10 +996,13 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
         var fourth = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "Fourth | Coast | Orbit");
         ChatAttachment ready = CreateImage(), clipStart = CreateImage();
         AddStoryRender(chat, pin, digest, second.MessageId!, ready, "fixture-still-2");
+        chat.Messages[^2].Content = "Water";
         chat.Messages[^1].CharacterStoryScopeId = chat.Messages[^2].CharacterStoryScopeId = start.MessageId;
         AddStoryRender(chat, pin, digest, third.MessageId!, clipStart, "fixture-still-3");
+        chat.Messages[^2].Content = "Boat";
         chat.Messages[^1].CharacterStoryScopeId = chat.Messages[^2].CharacterStoryScopeId = start.MessageId;
         var clip = AddStoryClip(chat, third.MessageId!, clipStart, digest, suffix: 3);
+        chat.Messages[^2].Content = "Zoom";
         chat.Messages[^2].CharacterStoryScopeId = clip.Reply.CharacterStoryScopeId = start.MessageId;
         var unresolved = Action(chat, ChatCharacterReferencePolicy.Edit, pin, digest);
         unresolved.CharacterStoryScopeId = start.MessageId;
@@ -1022,6 +1025,14 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
         Assert.Equal([3], progress.VerifyClip);
         Assert.Equal([4], progress.ReviewAttempt);
         Assert.Equal(json, System.Text.Json.JsonSerializer.Serialize(chat));
+
+        var wrongMotion = Assert.IsType<Conversation>(System.Text.Json.JsonSerializer.Deserialize<Conversation>(json));
+        var videoRequest = Assert.Single(wrongMotion.Messages, m => m.CharacterReferenceAction == ChatCharacterReferencePolicy.Video);
+        videoRequest.Content = "zoom";
+        var wrongMotionProgress = Assert.IsType<ChatCharacterReferencePolicy.StoryboardProgress>(
+            ChatCharacterReferencePolicy.ReadSavedStoryboardProgress(wrongMotion, wrongMotion, board, Limit));
+        Assert.Empty(wrongMotionProgress.VerifyClip);
+        Assert.Equal([3, 4], wrongMotionProgress.ReviewAttempt);
 
         var exactSelection = Assert.IsType<StoryRenderResumeTicket>(
             ChatCharacterReferencePolicy.SelectStoryRenderResume(chat, board, pin, digest, 1, true, Limit));
@@ -1103,6 +1114,7 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
         var second = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "Second | Water | Row");
         var third = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "Third | Boat | Zoom");
         AddStoryRender(chat, pin, digest, second.MessageId!, CreateImage(), "fixture-video-source");
+        chat.Messages[^2].Content = "Water";
         chat.Messages[^1].CharacterStoryScopeId = start.MessageId;
         chat.Messages[^2].CharacterStoryScopeId = start.MessageId;
         var unresolved = Action(chat, ChatCharacterReferencePolicy.Edit, pin, digest);
@@ -1120,6 +1132,15 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
             new ChatCharacterReferencePolicy.SceneChecklistItem(3, "Third", ChatCharacterReferencePolicy.SceneRenderStage.Ambiguous)
         }, rows);
         Assert.Equal(before, chat.Messages.ToArray());
+
+        var wrongStill = Assert.IsType<Conversation>(System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(chat)));
+        var editRequest = Assert.Single(wrongStill.Messages, m => m.CharacterReferenceAction == ChatCharacterReferencePolicy.Edit
+            && m.CharacterStorySceneId == second.MessageId);
+        editRequest.Content = "water";
+        var wrongRows = ChatCharacterReferencePolicy.ReadStoryboardChecklist(wrongStill, board, Limit);
+        Assert.NotNull(wrongRows);
+        Assert.Equal(ChatCharacterReferencePolicy.SceneRenderStage.Ambiguous, wrongRows[1].Next);
 
         var close = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryClose, "close");
         close.CharacterStoryScopeId = start.MessageId;

@@ -56,8 +56,9 @@ internal static class TextStoryboardPlanning
         }
         string content = command.Text;
         string? scope = before?.ScopeId;
-        string? scene = null, parent = null, removalId = null;
+        string? scene = null, parent = null, removalId = null, moveId = null;
         StorySceneInsertionReceipt? insertion = null;
+        StorySceneSwapReceipt? swap = null;
         string action;
         switch (command.Operation)
         {
@@ -103,6 +104,21 @@ internal static class TextStoryboardPlanning
                 scene = moving.Id;
                 content = command.Destination.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 break;
+            case "swap" when before is not null && NumberedScene(before, command.Number) is { } first
+                && MakeSceneSwapReceipt(before, command.Number, command.Destination) is { } receipt:
+                action = StoryMove;
+                scene = first.Id;
+                parent = before.ReopenedById ?? scope;
+                swap = receipt;
+                content = FormattableString.Invariant($"Swap storyboard scenes {command.Number} and {command.Destination}");
+                break;
+            case "undo-move" when before is { UndoMove: { } priorMove }:
+                action = StoryUndoMove;
+                scene = priorMove.Scene.Id;
+                parent = before.ReopenedById ?? scope;
+                moveId = priorMove.MoveId;
+                content = "Undo the last storyboard move";
+                break;
             case "remove" when before is not null && NumberedScene(before, command.Number) is { } removing:
                 action = StoryRemove;
                 scene = removing.Id;
@@ -123,7 +139,7 @@ internal static class TextStoryboardPlanning
             MessageId = id, Role = "user", Content = content, CharacterReferenceAction = action,
             CharacterReferenceOwnerId = owner.Id, CharacterStoryScopeId = scope,
             CharacterStorySceneId = scene, CharacterStoryLifecycleParentId = parent, CharacterStoryRemovalId = removalId,
-            CharacterStoryInsertion = insertion
+            CharacterStoryInsertion = insertion, CharacterStorySwap = swap, CharacterStoryMoveId = moveId
         };
         var projected = new Conversation { Id = owner.Id, Messages = owner.Messages.Append(marker).ToList() };
         var (after, closedAfter) = ReadTextStoryboard(projected);
@@ -154,6 +170,8 @@ internal static class TextStoryboardPlanning
             || marker.CharacterStoryLifecycleParentId != review.Marker.CharacterStoryLifecycleParentId
             || marker.CharacterStoryRemovalId != review.Marker.CharacterStoryRemovalId
             || marker.CharacterStoryInsertion != review.Marker.CharacterStoryInsertion
+            || marker.CharacterStorySwap != review.Marker.CharacterStorySwap
+            || marker.CharacterStoryMoveId != review.Marker.CharacterStoryMoveId
             || candidate.Messages[^1] is not { Role: "assistant", Attachments.Count: 0, CharacterReferenceAction: StorySummary } notice
             || notice.CharacterReferenceOwnerId != candidate.Id
             || ReadStoryboard(candidate) is not null || PrepareStoryboardReopen(candidate) is not null)
@@ -164,6 +182,6 @@ internal static class TextStoryboardPlanning
 
     private static bool Same(Storyboard? left, Storyboard? right) =>
         left is null ? right is null : right is not null && left.Title == right.Title && left.ScopeId == right.ScopeId
-            && left.ReopenedById == right.ReopenedById && left.UndoRemoval == right.UndoRemoval
+            && left.ReopenedById == right.ReopenedById && left.UndoRemoval == right.UndoRemoval && left.UndoMove == right.UndoMove
             && left.Scenes.SequenceEqual(right.Scenes);
 }

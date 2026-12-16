@@ -1735,12 +1735,17 @@ internal static class ChatCharacterReferencePolicy
             ChatMessage message = chat.Messages[i];
             if (message.Role != "user" || !IsOwnedBy(chat, message)) continue;
             if (textOnly && (message.CharacterReferenceAction is not (StoryTextStart or StoryClose or StoryReopen
-                    or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryRemove or StoryRestore)
+                    or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryUndoMove or StoryRemove or StoryRestore)
                 || (message.CharacterReferenceAction == StoryRestore && message.Content != "restore")
                 || message.CharacterReferenceOwnerId != chat.Id || message.CharacterReferenceDigest is not null
                 || message.Attachments is not { Count: 0 }
                 || message.CharacterStoryStillParentRevisionId is not null || message.CharacterStoryStillReuseReceipt is not null
-                || message.CharacterStorySwap is not null || !LocalStoryboardRenderArchive.IsCanonicalId(message.MessageId)
+                || (message.CharacterStorySwap is not null && message.CharacterReferenceAction != StoryMove)
+                || (message.CharacterStoryMoveId is not null && message.CharacterReferenceAction != StoryUndoMove)
+                || ((message.CharacterStorySwap is not null || message.CharacterReferenceAction == StoryUndoMove)
+                    && (message.CharacterStoryLifecycleParentId != (reopenedBy ?? scopeId)
+                        || lifecycleIds.Contains(message.MessageId!)))
+                || !LocalStoryboardRenderArchive.IsCanonicalId(message.MessageId)
                 || (message.CharacterReferenceAction != StoryTextStart && (scopeId is null || message.CharacterStoryScopeId != scopeId))
                 || (message.CharacterReferenceAction == StoryTextStart && (title is not null || message.CharacterStoryScopeId is not null))))
                 continue;
@@ -1989,7 +1994,7 @@ internal static class ChatCharacterReferencePolicy
         return (admission, admission == StoryboardChangeAdmission.Allowed ? MakeSceneSwapReceipt(board, first, second) : null);
     }
 
-    private static StorySceneSwapReceipt? MakeSceneSwapReceipt(Storyboard board, int first, int second)
+    internal static StorySceneSwapReceipt? MakeSceneSwapReceipt(Storyboard board, int first, int second)
     {
         if (first == second || NumberedScene(board, first) is not { } a || NumberedScene(board, second) is not { } b
             || !LocalStoryboardRenderArchive.IsCanonicalId(a.Id) || !LocalStoryboardRenderArchive.IsCanonicalId(a.RevisionId)
