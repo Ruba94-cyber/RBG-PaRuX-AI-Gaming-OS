@@ -858,7 +858,7 @@ namespace PaRuX.Services
                 || ChatCharacterReferencePolicy.HasActiveStoryJobs(Conversation))) return;
             if (command.Operation == "invalid" || input is { Count: > 0 })
             {
-                RecordStoryNotice(StoryHelp(), error: true);
+                RecordStoryNotice(StoryHelp(), error: true, persist: !ChatCharacterReferencePolicy.IsStoryboardScenePairCommand(prompt));
                 return;
             }
 
@@ -871,9 +871,10 @@ namespace PaRuX.Services
             long boardVisit = ConversationRevision;
             Conversation boardOwner = Conversation;
             var board = ChatCharacterReferencePolicy.ReadStoryboard(boardOwner);
-            if (command.Operation == ChatCharacterReferencePolicy.CompareStoryboardScenes)
+            if (command.Operation is ChatCharacterReferencePolicy.CompareStoryboardScenes
+                or ChatCharacterReferencePolicy.CompareNamedStoryboardScenes)
             {
-                ReviewSavedStoryboardScenePair(boardOwner, boardVisit, board, command.Number, command.Destination);
+                ReviewSavedStoryboardScenePair(boardOwner, boardVisit, board, command);
                 return;
             }
             if (command.Operation == ChatCharacterReferencePolicy.ShowStoryboardProgress)
@@ -2445,6 +2446,9 @@ namespace PaRuX.Services
             "Questo storyboard ha una generazione interrotta salvata. Riprendi la generazione dello storyboard oppure scrivi Scarta la generazione salvata dello storyboard prima di proseguire.");
 
         private static string StoryHelp() => StoryHelpBase() + "\n\n" + T(
+            "Say Compare storyboard scene named “Arrival” with scene named “Departure” to compare two saved scenes without opening their media.",
+            "Scrivi Confronta la scena dello storyboard intitolata «Arrivo» con la scena intitolata «Partenza» per confrontare due scene salvate senza aprire i media.")
+            + "\n\n" + T(
             "Say Duplicate storyboard scene 2 before scene 4 to insert only the title and prompts before that scene. Say Rename storyboard scene named “The pier”: Moonlit pier to change only the title. Say Change the still prompt for storyboard scene named “The pier”: Moonlight on the water to change only the image description. Say Compare storyboard scenes 1 and 3 to see only differences in their saved text. Say Show storyboard progress for a saved overview by next step. Say Preview the clip for storyboard scene named “The pier” to open the recorded local clip.",
             "Scrivi Duplica la scena 2 dello storyboard prima della scena 4 per inserire solo il titolo e le descrizioni prima di quella scena. Scrivi Rinomina la scena dello storyboard intitolata «Il molo»: Molo al chiaro di luna per cambiare solo il titolo. Scrivi Cambia la descrizione dell’immagine della scena dello storyboard intitolata «Il molo»: Luna sull’acqua per modificare soltanto la descrizione dell’immagine. Scrivi Confronta le scene 1 e 3 dello storyboard per vedere solo le differenze del testo salvato. Scrivi Mostra l’avanzamento dello storyboard per vedere un riepilogo salvato per prossimo passaggio. Scrivi Mostra l’anteprima della clip della scena intitolata «Il molo» per aprire la clip locale registrata.");
 
@@ -2453,10 +2457,22 @@ namespace PaRuX.Services
             "Dopo aver fissato il personaggio usa /character story new <titolo>, /character story scene <titolo> | <descrizione immagine> | <movimento>, /character story show, /character story image N e /character story video N. Usa /character story render per generare fino a tre scene mancanti, oppure scrivi Genera la prossima scena dello storyboard per farne una sola. Scrivi Genera tutte le scene dello storyboard per completare lo storyboard corrente in un unico lavoro, senza montaggio. Dopo un’interruzione o un riavvio, scrivi Riprendi la generazione dello storyboard nella stessa chat salvata per continuare solo le scene già selezionate. Scrivi Scarta la generazione salvata dello storyboard per eliminare solo la selezione salvata. Scrivi Controlla la scena N dello storyboard per verificare solo una clip locale e la ricevuta del Core, oppure usa /character story check per verificare le clip nell’ordine previsto o /character story assemble per esportare un MP4 senza audio. Usa /character story narration N per associare un WAV locale, oppure Narra la scena N dello storyboard: <testo> (oppure aggiungi con la voce if_sara prima dei due punti per usare quel preset installato) per usare la voce offline installata. Scrivi Sostituisci la narrazione della scena N dello storyboard: <testo> per conservare la traccia corrente fino al salvataggio della nuova. Scrivi Copia la narrazione dalla scena 1 alla scena 2 dello storyboard per riutilizzare una traccia verificata in una scena senza narrazione. Scrivi Mantieni i primi 1,5 secondi della narrazione della scena N dello storyboard per tagliarla senza modificare il WAV precedente o il video. Scrivi Mantieni la narrazione da 0,5 a 2 secondi della scena N dello storyboard per conservare solo quell’intervallo. Scrivi Silenzia la narrazione da 0,5 a 2 secondi della scena N dello storyboard per silenziare solo quell’intervallo senza cambiarne la durata. Scrivi Riduci la narrazione della scena N dello storyboard al 60% per abbassare il WAV locale senza modificarne la durata. Scrivi Ripristina la narrazione della scena N dello storyboard per associare di nuovo l’ultimo WAV verificato scollegato dalla stessa revisione. Usa /character story assemble-narrated per esportare con le tracce allegate, oppure scrivi Esporta lo storyboard con narrazione tranne la scena 2 per omettere solo quella traccia senza scollegarla. Usa /character story edit N con gli stessi tre campi o /character story move N M per spostare la scena, oppure /character story remove N per rimuoverla senza cancellare i file. Scrivi Ripristina l’ultima scena rimossa dallo storyboard prima della prossima modifica per annullare la rimozione. Nella chat normale, usa Inizia uno storyboard del personaggio: <titolo> per creare uno storyboard quando non ce n’è uno attivo. Poi usa Aggiungi una scena allo storyboard: <titolo> | <descrizione immagine> | <movimento>, oppure “Sposta la scena 2 dello storyboard in posizione 1.” Scrivi Inserisci prima della scena 2 dello storyboard: seguito dagli stessi tre campi per aggiungere una scena in quella posizione. Scrivi Scambia le scene 1 e 3 dello storyboard per scambiare solo quelle posizioni. Scrivi Annulla l’ultimo spostamento dello storyboard prima di un’altra modifica alle scene. Per modificare una scena, usa Modifica la scena 1 dello storyboard: o Modifica la scena dello storyboard intitolata «Il molo»: seguito dagli stessi tre campi. Scrivi Cambia movimento della scena N dello storyboard: <descrizione> o Cambia immagine della scena N dello storyboard: <descrizione> per sostituire una sola descrizione. Scrivi Copia il movimento dalla scena 1 alla scena 2 dello storyboard per riutilizzare solo il suo movimento, oppure Copia la descrizione dell’immagine dalla scena 1 alla scena 2 dello storyboard per copiare il testo senza copiare l’immagine. Scrivi Copia la regia visiva dalla scena 1 alla scena 2 dello storyboard per copiare entrambe le descrizioni senza copiare i media. Scrivi Confronta l’ultima modifica dei prompt dello storyboard per rivedere solo le differenze, oppure Annulla l’ultima modifica dei prompt dello storyboard per ripristinare il testo precedente come nuova revisione prima di un’altra modifica allo storyboard. Scrivi Mostra la scena N dello storyboard per leggere solo quella scena, Mostra le scene dalla 2 alla 4 dello storyboard per un intervallo esatto, Mostra la scena dello storyboard intitolata «Il molo» per trovarla per titolo, o Mostra la checklist dello storyboard per vedere i prossimi passaggi, senza avviare una generazione. Scrivi Genera l’immagine per la scena 1 dello storyboard, poi Anima la scena 1 dello storyboard, oppure Esporta lo storyboard senza narrazione. Scrivi Rinomina la scena N dello storyboard: <titolo> per cambiare solo il titolo della scena, oppure Duplica la scena N dello storyboard per copiarne il titolo e le descrizioni senza copiare i media. Scrivi Rinomina lo storyboard del personaggio: <titolo> per cambiare il titolo senza modificare le scene. Scrivi Chiudi lo storyboard del personaggio per terminare quello attivo senza cancellarne i file. Scrivi Riapri lo storyboard del personaggio prima di iniziarne un altro.");
 
         private void ReviewSavedStoryboardScenePair(Conversation owner, long visit,
-            ChatCharacterReferencePolicy.Storyboard? board, int first, int second)
+            ChatCharacterReferencePolicy.Storyboard? board, ChatCharacterReferencePolicy.StoryCommand command)
         {
             bool OwnsVisit() => !owner.IsIncognito && ReferenceEquals(owner, Conversation) && visit == ConversationRevision;
             if (!OwnsVisit()) return;
+            bool named = command.Operation == ChatCharacterReferencePolicy.CompareNamedStoryboardScenes;
+            (int First, int Second)? selection = named
+                ? (board is null ? null : ChatCharacterReferencePolicy.BindNamedStoryboardScenePair(board, command))
+                : (command.Number, command.Destination);
+            if (selection is not { } pair)
+            {
+                RecordStoryNotice(T("Choose two distinct scenes by their exact, unique titles, or use their scene numbers. No comparison was shown.",
+                    "Scegli due scene distinte con titoli esatti e univoci, oppure usa i numeri delle scene. Nessun confronto mostrato."),
+                    error: true, persist: false);
+                return;
+            }
+            var (first, second) = pair;
             var checkpoint = board is null ? null : HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true);
             if (!OwnsVisit()) return;
             var comparison = board is null || checkpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)

@@ -1,3 +1,5 @@
+- **Windows BIC-13 / Chat storyboard:** Compare two distinct saved scenes by exact unique quoted titles in Italian or English, preserving the existing ordinal path. This is read-only text, with no media open or model invocation. The 110 linked offline checks passed; native WinUI, actual history and rendering were NOT RUN.
+
 - **Windows BIC-16 / saved model update review:** Update Manager now separates the installed inventory's exact revision, byte count and SHA-256 from the proposed publisher pin. This is read-only saved evidence, not current byte verification or consent. Twenty-nine linked offline checks passed; native WinUI and live Core were NOT RUN.
 
 - **Windows Streaming display consent:** A failed settings write restores the previous confirmed tuple rather than retaining unsaved consent. A failed explicit revocation still stays off for this process and reports it was not saved. Seventeen focused offline checks passed; native Settings, Core and display transitions were NOT RUN.

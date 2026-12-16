@@ -146,7 +146,7 @@ internal static class ChatCharacterReferencePolicy
         if (IsStoryboardPromptComparisonFollowUp(trimmed)) return (Story, ComparePromptEdit);
         if (TryNamedStoryboardSceneEditFollowUp(trimmed) is { } namedEdit) return (Story, namedEdit);
         if (TryNamedStoryboardSceneFollowUp(trimmed) is { } namedInspection) return (Story, namedInspection);
-        if (TryStoryboardScenePairFollowUp(trimmed) is { } pairInspection) return (Story, pairInspection);
+        if ((TryNamedStoryboardScenePairFollowUp(trimmed) ?? TryStoryboardScenePairFollowUp(trimmed)) is { } pairInspection) return (Story, pairInspection);
         if (TryStoryboardSceneRangeFollowUp(trimmed) is { } inspection) return (Story, inspection);
         if (IsStoryboardChecklistFollowUp(trimmed)) return (Story, "checklist");
         if (IsStoryboardProgressFollowUp(trimmed)) return (Story, ShowStoryboardProgress);
@@ -919,9 +919,49 @@ internal static class ChatCharacterReferencePolicy
 
     internal const string CompareStoryboardScenes = "compare-scenes";
 
+    internal const string CompareNamedStoryboardScenes = "compare-scenes-named";
+    private const string CompareNamedStoryboardScenesEnglish = "compare storyboard scene named ";
+    private const string CompareNamedStoryboardScenesItalian = "confronta la scena dello storyboard intitolata ";
+
     internal static bool IsStoryboardScenePairCommand(string command) =>
-        command.StartsWith(CompareStoryboardScenes, StringComparison.OrdinalIgnoreCase)
-        && (command.Length == CompareStoryboardScenes.Length || char.IsWhiteSpace(command[CompareStoryboardScenes.Length]));
+        HasCommandPrefix(command, CompareStoryboardScenes) || HasCommandPrefix(command, CompareNamedStoryboardScenes);
+
+    private static bool HasCommandPrefix(string text, string prefix) =>
+        text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+        && (text.Length == prefix.Length || char.IsWhiteSpace(text[prefix.Length]));
+
+    private static string? TryNamedStoryboardScenePairFollowUp(string text)
+    {
+        int prefix = PrefixLength(text, CompareNamedStoryboardScenesEnglish, CompareNamedStoryboardScenesItalian);
+        if (prefix == 0 || text.Length == prefix || text.EndsWith('?') || MatchingSceneQuote(text[prefix]) == default)
+            return null;
+        return IsBoundedLine(text, 320) ? CompareNamedStoryboardScenes + " " + text : CompareNamedStoryboardScenes;
+    }
+
+    private static StoryCommand ParseNamedStoryboardScenePair(string text)
+    {
+        var invalid = new StoryCommand("invalid", string.Empty);
+        int prefix = PrefixLength(text, CompareNamedStoryboardScenesEnglish, CompareNamedStoryboardScenesItalian);
+        if (prefix == 0 || text.Length == prefix || !IsBoundedLine(text, 320)) return invalid;
+        var rest = text.AsSpan(prefix);
+        char end = MatchingSceneQuote(rest[0]);
+        if (end == default) return invalid;
+        int close = rest[1..].IndexOf(end) + 1;
+        string separator = prefix == CompareNamedStoryboardScenesEnglish.Length
+            ? " with scene named " : " con la scena intitolata ";
+        if (close < 2 || !TryReadQuotedSceneTitle(rest[..(close + 1)], out string first)
+            || !rest[(close + 1)..].StartsWith(separator, StringComparison.OrdinalIgnoreCase)) return invalid;
+        var tail = rest[(close + 1 + separator.Length)..];
+        if (!tail.IsEmpty && tail[^1] == '.') tail = tail[..^1];
+        return TryReadQuotedSceneTitle(tail, out string second)
+            ? new(CompareNamedStoryboardScenes, first, TargetTitle: second) : invalid;
+    }
+
+    internal static (int First, int Second)? BindNamedStoryboardScenePair(Storyboard board, StoryCommand command) =>
+        command.Operation == CompareNamedStoryboardScenes && command.TargetTitle is { } title
+        && NamedSceneOrdinals(board, command.Text) is [int first]
+        && NamedSceneOrdinals(board, title) is [int second] && first != second
+            ? (first, second) : null;
 
     private static string? TryStoryboardScenePairFollowUp(string text)
     {
@@ -1494,6 +1534,8 @@ internal static class ChatCharacterReferencePolicy
         if (fields.Length == 0) return new("show", string.Empty);
         string command = fields[0].ToLowerInvariant();
         string value = fields.Length == 2 ? fields[1].Trim() : string.Empty;
+        if (command == CompareNamedStoryboardScenes)
+            return !input.Any(char.IsControl) ? ParseNamedStoryboardScenePair(value) : new("invalid", string.Empty);
         if (command == CompareStoryboardScenes)
         {
             string[] ordinals = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);

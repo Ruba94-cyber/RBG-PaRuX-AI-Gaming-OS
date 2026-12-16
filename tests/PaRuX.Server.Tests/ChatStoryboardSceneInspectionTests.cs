@@ -211,6 +211,67 @@ public sealed class ChatStoryboardSceneInspectionTests
         Assert.Equal(durableBefore, System.Text.Json.JsonSerializer.Serialize(durable));
     }
 
+    [Theory]
+    [InlineData("Compare storyboard scene named \"First\" with scene named \"Second\".", "First", "Second")]
+    [InlineData("Confronta la scena dello storyboard intitolata «L’alba 🌅» con la scena intitolata «Ritorno»", "L’alba 🌅", "Ritorno")]
+    [InlineData("Compare storyboard scene named “First” with scene named “Second", "", null)]
+    [InlineData("Compare storyboard scene named “First” with scene named “Second” now", "", null)]
+    [InlineData("Compare storyboard scene named “First” con la scena intitolata «Second»", "", null)]
+    public void Named_pair_uses_exact_quoted_titles_and_the_local_pair_gate(string text, string first, string? second)
+    {
+        foreach (bool hasPin in new[] { false, true })
+        {
+            var (action, prompt) = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, hasPin);
+            Assert.Equal(ChatCharacterReferencePolicy.Story, action);
+            Assert.True(ChatCharacterReferencePolicy.IsStoryboardScenePairCommand(prompt));
+            var parsed = ChatCharacterReferencePolicy.ParseStoryCommand(prompt);
+            Assert.Equal(second is null ? "invalid" : ChatCharacterReferencePolicy.CompareNamedStoryboardScenes, parsed.Operation);
+            Assert.Equal((first, second), (parsed.Text, parsed.TargetTitle));
+        }
+    }
+
+    [Theory]
+    [InlineData("unique reordered", true)]
+    [InlineData("duplicate canonical title", false)]
+    [InlineData("same resolved scene", false)]
+    [InlineData("substring", false)]
+    [InlineData("changed durable prompt", false)]
+    public void Named_pair_does_not_guess_positions_and_uses_the_durable_saved_board(string scenario, bool allowed)
+    {
+        var owner = new Conversation();
+        void Add(string action, string content) =>
+            owner.Messages.Add(new ChatMessage { Role = "user", Content = content, MessageId = Guid.NewGuid().ToString("N"),
+                CharacterReferenceOwnerId = owner.Id, CharacterReferenceAction = action,
+                CharacterReferenceDigest = action == ChatCharacterReferencePolicy.Pin ? new string('a', 64) : null });
+        Add(ChatCharacterReferencePolicy.Pin, "Pin");
+        Add(ChatCharacterReferencePolicy.StoryStart, "Local storyboard");
+        Add(ChatCharacterReferencePolicy.StoryScene, "Départ | Noon | Run");
+        Add(ChatCharacterReferencePolicy.StoryScene, "Arrivée | Dawn | Walk");
+        if (scenario == "duplicate canonical title") Add(ChatCharacterReferencePolicy.StoryScene, "ARRIVE\u0301E | Night | Stay");
+        var durable = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(owner))!;
+        var board = ChatCharacterReferencePolicy.ReadStoryboard(owner)!;
+        if (scenario == "changed durable prompt") durable.Messages[^1].Content = "Arrivée | Dusk | Walk";
+        string before = System.Text.Json.JsonSerializer.Serialize(owner);
+        string target = scenario switch { "same resolved scene" => "Arrivée", "substring" => "Dépar", _ => "Départ" };
+        var (_, prompt) = ChatCharacterReferencePolicy.Parse(
+            $"Compare storyboard scene named “arrive\u0301e” with scene named “{target}”", RouteKind.ChatNormal, true);
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(prompt);
+        var selection = ChatCharacterReferencePolicy.BindNamedStoryboardScenePair(board, command);
+        var comparison = selection is { } pair
+            ? ChatCharacterReferencePolicy.CompareSavedScenePair(owner, durable, board, pair.First, pair.Second)
+            : null;
+        Assert.Equal(allowed, comparison is not null);
+        if (allowed)
+        {
+            Assert.NotNull(comparison);
+            Assert.Equal((2, 1, "Arrivée", "Départ"), (comparison.First, comparison.Second, comparison.FirstTitle, comparison.SecondTitle));
+        }
+        else if (scenario != "changed durable prompt") Assert.Null(selection);
+        else Assert.NotNull(selection);
+        Assert.Equal(before, System.Text.Json.JsonSerializer.Serialize(owner));
+    }
+
     [Fact]
     public void Scene_pair_projection_reads_exact_history_twice_and_never_opens_media_or_enters_a_turn()
     {
@@ -226,6 +287,7 @@ public sealed class ChatStoryboardSceneInspectionTests
         string body = source[start..end];
         Assert.Equal(2, body.Split("CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true)", StringSplitOptions.None).Length - 1);
         Assert.Contains("?.Identity != checkpoint.Identity", body);
+        Assert.Contains("BindNamedStoryboardScenePair(board, command)", body);
         Assert.Contains("visit == ConversationRevision", body);
         Assert.Contains("persist: false", body);
         Assert.DoesNotContain("Persist(", body);
