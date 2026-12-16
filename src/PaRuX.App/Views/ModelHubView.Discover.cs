@@ -677,19 +677,52 @@ namespace PaRuX.Views
 
         private void RenderDiscoverFilters(IReadOnlyList<DiscoverGroup> available)
         {
-            _discoverFilters.Children.Clear();
             if (_discoverFilter is DiscoverTask current && available.All(g => g.Task != current)) _discoverFilter = null;
-            AddFilterButton(null, T("All", "Tutti"), "ModelHub_Discover_Filter_All");
-            foreach (DiscoverGroup group in available)
-                AddFilterButton(group.Task, ModelDiscoverPolicy.TaskTitle(group.Task, StartItalian), ModelDiscoverPolicy.TaskAutomationId(group.Task));
-
-            void AddFilterButton(DiscoverTask? task, string label, string automationId)
+            var filters = new List<(DiscoverTask? Task, string Label, string Id)>(available.Count + 1)
             {
-                var button = new ToggleButton { Content = label, IsChecked = _discoverFilter == task, MinHeight = 36 };
-                AutomationProperties.SetAutomationId(button, automationId);
-                AutomationProperties.SetName(button, T("Show ", "Mostra ") + label);
-                button.Click += (_, _) => { _discoverFilter = task; RenderDiscover(retainVisibleSpeed: true); };
+                (null, T("All", "Tutti"), "ModelHub_Discover_Filter_All")
+            };
+            foreach (DiscoverGroup group in available)
+                filters.Add((group.Task, ModelDiscoverPolicy.TaskTitle(group.Task, StartItalian),
+                    ModelDiscoverPolicy.TaskAutomationId(group.Task)));
+
+            // Changing the selected task rebuilds the results, not the filter strip.
+            // Keep the focused control and the horizontal scroll position in compact layouts.
+            if (_discoverFilters.Children.Count == filters.Count
+                && filters.Select((filter, index) => _discoverFilters.Children[index] is ToggleButton button
+                    && AutomationProperties.GetAutomationId(button) == filter.Id).All(matches => matches))
+            {
+                for (int index = 0; index < filters.Count; index++)
+                    UpdateFilterButton((ToggleButton)_discoverFilters.Children[index], filters[index].Task, filters[index].Label);
+                return;
+            }
+
+            _discoverFilters.Children.Clear();
+            foreach (var (task, label, id) in filters)
+            {
+                var button = new ToggleButton { MinHeight = 36 };
+                AutomationProperties.SetAutomationId(button, id);
+                UpdateFilterButton(button, task, label);
+                button.Click += (_, _) =>
+                {
+                    if (!OwnsDiscoverOnlineView() || !_discoverFilters.Children.Contains(button)) return;
+                    if (_discoverFilter == task)
+                    {
+                        // This is a mutually exclusive filter, not an on/off switch.
+                        button.IsChecked = true;
+                        return;
+                    }
+                    _discoverFilter = task;
+                    RenderDiscover(retainVisibleSpeed: true);
+                };
                 _discoverFilters.Children.Add(button);
+            }
+
+            void UpdateFilterButton(ToggleButton button, DiscoverTask? task, string label)
+            {
+                button.Content = label;
+                AutomationProperties.SetName(button, T("Show ", "Mostra ") + label);
+                button.IsChecked = _discoverFilter == task;
             }
         }
 

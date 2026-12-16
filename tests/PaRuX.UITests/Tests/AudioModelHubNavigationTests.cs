@@ -1,5 +1,6 @@
 using System;
 using FlaUI.Core.Definitions;
+using FlaUI.Core.WindowsAPI;
 using PaRuX.UITests.Infrastructure;
 using PaRuX.UITests.PageObjects;
 using Xunit;
@@ -16,6 +17,33 @@ public sealed class AudioModelHubNavigationTests
         try { action(app); }
         catch (Exception ex) { app.CaptureFailure(step, ex); throw; }
     }
+
+    [Fact, Trait("Category", "Regression"), Trait("Category", "FlaUI"), Trait("Category", "Accessibility")]
+    public void Discover_task_selection_keeps_keyboard_focus_and_does_not_uncheck_the_selected_task()
+        => Run(nameof(Discover_task_selection_keeps_keyboard_focus_and_does_not_uncheck_the_selected_task), app =>
+        {
+            var main = new MainWindowPage(app.MainWindow);
+            main.OpenModelHub();
+            main.SelectModelHubTab("ModelHub_Tab_Discover");
+            const string filterId = "ModelHub_Discover_Filter_Audio";
+            var filter = UiWait.ById(app.MainWindow, filterId, ControlType.Button);
+            filter.Patterns.ScrollItem.PatternOrDefault?.ScrollIntoView();
+            filter.Focus();
+
+            var keys = new KeyboardTraversalPage(app.MainWindow, app);
+            UiWait.ForStable(() => keys.GetFocusedElementSafe()?.Properties.AutomationId.ValueOrDefault == filterId,
+                "audio filter initially focused");
+            Assert.Equal(ToggleState.Off, filter.Patterns.Toggle.Pattern.ToggleState.Value);
+            keys.Tap(VirtualKeyShort.SPACE);
+            VerifySelectionAndFocus();
+            keys.Tap(VirtualKeyShort.SPACE);
+            VerifySelectionAndFocus();
+
+            void VerifySelectionAndFocus() => UiWait.ForStable(() =>
+                keys.GetFocusedElementSafe()?.Properties.AutomationId.ValueOrDefault == filterId
+                && filter.Patterns.Toggle.Pattern.ToggleState.Value == ToggleState.On,
+                "same audio filter selected and keyboard focused");
+        });
 
     [Fact, Trait("Category", "Regression"), Trait("Category", "FlaUI"), Trait("Category", "Models")]
     public void Music_card_opens_create_music()

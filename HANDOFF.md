@@ -1,3 +1,5 @@
+- **Windows BIC-06 / Discover:** Task filters retain their control identity during selection and ignore redundant selection. Eight exact handler checks passed with inert controls. A native keyboard regression was added; WinUI, FlaUI and DPI were NOT RUN.
+
 - **Windows BIC-03 / workflow benchmark coverage:** Reports expose the result for each exact scenario and provider and explain missing, shared, reused or excluded evidence without revealing receipt metadata. Twenty-four offline fixture tests passed. Native and provider runs were NOT RUN.
 
 - **Windows BIC-13 / Chat storyboard:** Compare two distinct saved scenes by exact unique quoted titles in Italian or English, preserving the existing ordinal path. This is read-only text, with no media open or model invocation. The 110 linked offline checks passed; native WinUI, actual history and rendering were NOT RUN.
