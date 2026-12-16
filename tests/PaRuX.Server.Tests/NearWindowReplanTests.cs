@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
@@ -78,11 +79,11 @@ public sealed class NearWindowReplanTests
     private const string IdentityB = "managed|model=B|backend=text-cuda;build=x;pid=200;start=2";
 
     [Fact]
-    public async Task Prompt_that_fits_by_the_character_bound_but_not_once_rendered_is_replanned_until_the_exact_count_fits()
+    public async Task Prompt_that_appears_to_fit_but_exceeds_the_window_when_rendered_is_replanned_until_exact_count_fits()
     {
         var handler = new FakeTokenizerHandler();
         var counter = new RuntimeTokenCounter(new HttpClient(handler));
-        // 2,640 characters: provably under the 2,976 limit by the character bound, over it once the
+        // 2,640 ASCII characters: under the 2,976-token input budget before exact rendering, over it once the
         // runtime renders the template. The planner's own estimator prices this at ~900 tokens, so
         // only calibration to the exact count can make a re-plan converge.
         ChatCompletionRequest request = Conversation(500, 540, 500, 560, 540);
@@ -282,6 +283,53 @@ public sealed class NearWindowReplanTests
         if (fits) Assert.NotNull(await Fit());
         else await Assert.ThrowsAsync<PromptExceedsContextException>(Fit);
         Assert.True(exactCalls > 0);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Direct_engine_counts_multibyte_prompt_near_window_before_accepting(bool compactTokenizer)
+    {
+        ChatCompletionRequest request = Conversation(1);
+        string unicode = new('界', 1_000);
+        request.Messages[0].Content = unicode;
+        const int template = RuntimeTokenCounter.PerMessageTemplateOverheadTokens;
+        Assert.True(unicode.Length + template < MaxPrompt - 512);
+        Assert.True(Encoding.UTF8.GetByteCount(unicode) + template > MaxPrompt);
+        int calls = 0;
+        int RenderedCount() => request.Messages.Sum(message => template + (compactTokenizer
+            ? (message.Content?.Length ?? 0)
+            : Encoding.UTF8.GetByteCount(message.Content ?? string.Empty)));
+        Task<ConversationWindowPlanner.WindowPlan?> Fit() => ChatProxyService.FitConversationWindowCoreAsync(
+            request, [], null, Window, directEngine: true,
+            (_, _) => throw new InvalidOperationException("A direct engine does not use per-message tokenization."),
+            _ => { calls++; return Task.FromResult<int?>(RenderedCount()); }, CancellationToken.None);
+
+        if (compactTokenizer)
+        {
+            var plan = Assert.IsType<ConversationWindowPlanner.WindowPlan>(await Fit());
+            Assert.False(plan.Compacted);
+            Assert.Equal(unicode, Assert.Single(request.Messages).Content);
+            Assert.Equal(1, calls);
+        }
+        else
+        {
+            Assert.True(RenderedCount() > MaxPrompt);
+            var plan = Assert.IsType<ConversationWindowPlanner.WindowPlan>(await Fit());
+            Assert.True(plan.Compacted);
+            Assert.True(calls >= 2, "Verify the prompt again after re-planning.");
+            Assert.True(RenderedCount() <= MaxPrompt, "The final rendered prompt must fit.");
+        }
+    }
+
+    [Fact]
+    public async Task Short_ascii_direct_request_does_not_request_exact_rendering()
+    {
+        ChatCompletionRequest request = Conversation(12);
+        Assert.NotNull(await ChatProxyService.FitConversationWindowCoreAsync(
+            request, [], null, Window, directEngine: true,
+            (_, _) => throw new InvalidOperationException("No per-message pricing expected."),
+            _ => throw new InvalidOperationException("No rendered price expected."), CancellationToken.None));
     }
 
     [Theory]

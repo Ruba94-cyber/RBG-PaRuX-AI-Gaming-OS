@@ -686,14 +686,16 @@ public sealed class ChatProxyService
             .Where(text => !string.IsNullOrEmpty(text))
             .ToArray();
 
-        int certainCeiling = turns.Sum(turn => turn.Content?.Length ?? 0)
-            + (turns.Count * RuntimeTokenCounter.PerMessageTemplateOverheadTokens)
-            + fixedPromptFragments.Sum(fragment => fragment.Length);
+        // Use UTF-8 byte proximity so multibyte input can trigger exact verification.
+        // This is a heuristic, not a token limit or a guarantee about any template.
+        long byteProximity = turns.Sum(turn => (long)Encoding.UTF8.GetByteCount(turn.Content ?? string.Empty))
+            + ((long)turns.Count * RuntimeTokenCounter.PerMessageTemplateOverheadTokens)
+            + fixedPromptFragments.Sum(fragment => (long)Encoding.UTF8.GetByteCount(fragment));
 
         Func<string, int>? count = null;
         RuntimeTokenCounter.CountBasis countBasis = RuntimeTokenCounter.CountBasis.Estimated;
         if (!directEngine
-            && (fixedPromptFragments.Count > 0 || certainCeiling > contextTokens - replyReserveTokens))
+            && (fixedPromptFragments.Count > 0 || byteProximity > maximumRenderedPromptTokens))
         {
             RuntimeTokenCounter.PreparedCounter prepared = await prepareCounter(pricingCorpus, cancellationToken)
                 .ConfigureAwait(false);
@@ -745,7 +747,7 @@ public sealed class ChatProxyService
         bool verifyExact = pricedOverBudget
             || fixedPromptFragments.Count > 0
             || plan.Compacted
-            || certainCeiling >= Math.Max(1, maximumRenderedPromptTokens - 512);
+            || byteProximity >= Math.Max(1, maximumRenderedPromptTokens - 512);
         if (!verifyExact) return plan;
 
         bool estimatorPriced = count == null;
@@ -767,8 +769,8 @@ public sealed class ChatProxyService
                 plan,
                 fixedPromptTokens,
                 pricedOverBudget);
-            // An estimator-priced plan (no tokenizer count: direct engine, or a prompt the char bound
-            // proved small) can under-price the runtime's rendering by a large factor, in which case
+            // An estimator-priced plan (no per-message tokenizer count) can under-price
+            // the runtime's rendering by a large factor, in which case
             // shaving a few tokens off the budget never changes the plan. Calibrate the estimator
             // to the runtime's exact count so each re-plan actually converges.
             if (estimatorPriced)
