@@ -62,17 +62,19 @@ public sealed partial class ChatSession
 
     internal Task<bool> SaveTransformedImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
         byte[] png, int width, int height, bool rotated, bool mirrored, bool grayscale, int brightnessPercent,
-        int saturationPercent, int contrastPercent, int midtonesPercent, CancellationToken ct)
+        int saturationPercent, int contrastPercent, int midtonesPercent, int warmthPercent, CancellationToken ct)
     {
         bool adjustedBrightness = brightnessPercent != ChatImageQuarterTurn.NeutralBrightness;
         bool adjustedSaturation = !grayscale && saturationPercent != ChatImageQuarterTurn.NeutralSaturation;
         bool adjustedContrast = contrastPercent != ChatImageQuarterTurn.NeutralContrast;
         bool adjustedMidtones = midtonesPercent != ChatImageQuarterTurn.NeutralMidtones;
+        bool adjustedWarmth = ChatImageQuarterTurn.UsesColorWarmth(grayscale, saturationPercent, warmthPercent);
         if (!ChatImageQuarterTurn.IsSupportedBrightness(brightnessPercent)
             || !ChatImageQuarterTurn.IsSupportedSaturation(saturationPercent)
             || !ChatImageQuarterTurn.IsSupportedContrast(contrastPercent)
             || !ChatImageQuarterTurn.IsSupportedMidtones(midtonesPercent)
-            || (!rotated && !mirrored && !grayscale && !adjustedBrightness && !adjustedSaturation && !adjustedContrast && !adjustedMidtones)) return Task.FromResult(false);
+            || !ChatImageQuarterTurn.IsSupportedWarmth(warmthPercent)
+            || (!rotated && !mirrored && !grayscale && !adjustedBrightness && !adjustedSaturation && !adjustedContrast && !adjustedMidtones && !adjustedWarmth)) return Task.FromResult(false);
         string kind = (rotated, mirrored) switch
         {
             (true, true) => T("Rotated and mirrored copy", "Copia ruotata e specchiata"),
@@ -86,7 +88,10 @@ public sealed partial class ChatSession
         if (adjustedSaturation) kind += T($" with saturation at {saturationPercent}%", $" con saturazione al {saturationPercent}%");
         if (adjustedContrast) kind += T($" with contrast at {contrastPercent}%", $" con contrasto al {contrastPercent}%");
         if (adjustedMidtones) kind += T($" with midtones at {midtonesPercent}%", $" con mezzitoni al {midtonesPercent}%");
-        string prefix = adjustedMidtones ? "midtones-" : adjustedContrast ? "contrast-" : adjustedSaturation ? "saturation-" : adjustedBrightness ? "brightness-" :
+        if (adjustedWarmth) kind += warmthPercent > 0
+            ? T($" with warmer tones (+{warmthPercent}%)", $" con toni più caldi (+{warmthPercent}%)")
+            : T($" with cooler tones ({warmthPercent}%)", $" con toni più freddi ({warmthPercent}%)");
+        string prefix = adjustedWarmth ? "warmth-" : adjustedMidtones ? "midtones-" : adjustedContrast ? "contrast-" : adjustedSaturation ? "saturation-" : adjustedBrightness ? "brightness-" :
             grayscale ? "grayscale-" : mirrored ? "mirror-" : "rotate-";
         return SaveChatImageCopyAsync(owner, source, selectedPath, png, prefix,
             T($"{kind}: {width} × {height} px. The original is unchanged.",

@@ -6,6 +6,62 @@ namespace PaRuX.Server.Tests;
 public sealed class ChatImageQuarterTurnTests
 {
     [Theory]
+    [InlineData(-20, 80, 36)]
+    [InlineData(0, 70, 45)]
+    [InlineData(20, 56, 54)]
+    public void Color_warmth_is_exact_in_preview_and_full_copy_without_changing_green_alpha_or_source(
+        int warmth, int blue, int red)
+    {
+        byte[] source = [70, 30, 45, 80, 2, 4, 95, 100, 0, 0, 0, 0];
+        byte[] original = (byte[])source.Clone();
+        var choice = new ChatImageQuarterTurn.Choice(0, false, false, false, 100, Warmth: warmth);
+        var full = ChatImageQuarterTurn.CopyBgra(source, 3, 1, choice);
+        var preview = ChatImageQuarterTurn.PreviewBgra(source, 3, 1, choice);
+        Assert.Equal(full.Pixels, preview.Pixels);
+        Assert.Equal(new byte[] { (byte)blue, 30, (byte)red, 80 }, full.Pixels[..4]);
+        Assert.Equal(warmth switch { -20 => (byte)76, 20 => (byte)100, _ => (byte)95 }, full.Pixels[6]);
+        Assert.Equal((byte)100, full.Pixels[7]);
+        Assert.Equal(new byte[4], full.Pixels[8..]);
+        Assert.Equal(original, source);
+    }
+
+    [Theory]
+    [InlineData(true, 150)]
+    [InlineData(false, 0)]
+    public void No_color_override_suppresses_temperature_without_losing_the_pending_value(bool grayscale, int saturation)
+    {
+        byte[] source = [70, 30, 45, 80];
+        var settings = new ChatImageQuarterTurn.Choice(0, false, false, grayscale, 100, saturation, Warmth: 20);
+        Assert.Equal(ChatImageQuarterTurn.CopyBgra(source, 1, 1, settings with { Warmth = 0 }).Pixels,
+            ChatImageQuarterTurn.CopyBgra(source, 1, 1, settings).Pixels);
+        Assert.Equal(20, settings.Warmth);
+    }
+
+    [Fact]
+    public void Approval_and_history_bind_the_exact_temperature_and_reject_out_of_range_values()
+    {
+        var neutral = new ChatImageQuarterTurn.Choice(0, false, false, false, 100);
+        var warm = neutral with { Warmth = 15 };
+        var cool = neutral with { Warmth = -15 };
+        var history = new ChatImageQuarterTurn.EditHistory();
+        history.Record(warm);
+        history.Record(cool);
+        history.Record(neutral with { Warmth = 21 });
+        Assert.Equal(warm, history.Undo());
+        Assert.Equal(cool, history.Redo());
+        Assert.Throws<ArgumentException>(() => ChatImageQuarterTurn.CopyBgra(new byte[4], 1, 1, neutral with { Warmth = -21 }));
+
+        var review = new ChatImageQuarterTurn.Review();
+        Assert.True(review.BeginPreview());
+        review.MarkRendered(warm);
+        Assert.False(review.TryConfirm(cool));
+        Assert.True(review.TryConfirm(warm));
+        Assert.False(review.CanSave(cool));
+        Assert.True(review.CanSave(warm));
+        Assert.True(neutral.IsIdentity);
+    }
+
+    [Theory]
     [InlineData(0, true, false)]
     [InlineData(0, false, true)]
     [InlineData(1, false, false)]

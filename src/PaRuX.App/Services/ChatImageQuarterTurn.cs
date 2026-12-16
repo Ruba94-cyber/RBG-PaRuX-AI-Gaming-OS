@@ -23,6 +23,11 @@ internal static class ChatImageQuarterTurn
     internal const int MinimumContrast = 50;
     internal const int MaximumContrast = 150;
 
+    internal const int MaximumWarmth = 20;
+    internal static bool IsSupportedWarmth(int percent) => percent is >= -MaximumWarmth and <= MaximumWarmth;
+    internal static bool UsesColorWarmth(bool grayscale, int saturationPercent, int warmthPercent) =>
+        !grayscale && saturationPercent != 0 && warmthPercent != 0;
+
     internal static bool IsSupportedContrast(int percent) => percent is >= MinimumContrast and <= MaximumContrast;
 
     internal static bool IsSupportedSaturation(int percent) => percent is >= 0 and <= MaximumSaturation;
@@ -35,12 +40,12 @@ internal static class ChatImageQuarterTurn
         || (clockwiseTurns == 2 && mirrorHorizontally && mirrorVertically);
 
     internal readonly record struct Choice(int Turns, bool Mirror, bool VerticalMirror, bool Grayscale, int Brightness,
-        int Saturation = NeutralSaturation, int Contrast = NeutralContrast, int Midtones = NeutralMidtones)
+        int Saturation = NeutralSaturation, int Contrast = NeutralContrast, int Midtones = NeutralMidtones, int Warmth = 0)
     {
         internal bool IsIdentity => HasIdenticalGeometry && !Grayscale
-            && Brightness == NeutralBrightness && Saturation == NeutralSaturation && Contrast == NeutralContrast && Midtones == NeutralMidtones;
+            && Brightness == NeutralBrightness && Saturation == NeutralSaturation && Contrast == NeutralContrast && Midtones == NeutralMidtones && Warmth == 0;
         internal bool HasIdenticalGeometry => ChatImageQuarterTurn.IsIdentity(Turns, Mirror, VerticalMirror);
-        internal bool IsValid => Turns is >= 0 and <= 3 && IsSupportedBrightness(Brightness) && IsSupportedSaturation(Saturation) && IsSupportedContrast(Contrast) && IsSupportedMidtones(Midtones);
+        internal bool IsValid => Turns is >= 0 and <= 3 && IsSupportedBrightness(Brightness) && IsSupportedSaturation(Saturation) && IsSupportedContrast(Contrast) && IsSupportedMidtones(Midtones) && IsSupportedWarmth(Warmth);
     }
 
     /// <summary>Bounded settings-only history for one open edit preview.</summary>
@@ -94,15 +99,15 @@ internal static class ChatImageQuarterTurn
 
     internal static (byte[] Pixels, int Width, int Height) CopyBgra(
         byte[] source, int width, int height, Choice choice, CancellationToken ct = default) =>
-        CopyBgra(source, width, height, choice.Turns, ct, choice.Mirror, choice.VerticalMirror, choice.Grayscale, choice.Brightness, choice.Saturation, choice.Contrast, choice.Midtones);
+        CopyBgra(source, width, height, choice.Turns, ct, choice.Mirror, choice.VerticalMirror, choice.Grayscale, choice.Brightness, choice.Saturation, choice.Contrast, choice.Midtones, choice.Warmth);
 
     internal static (byte[] Pixels, int Width, int Height) CopyBgra(
         byte[] source, int width, int height, int clockwiseTurns, CancellationToken ct = default,
         bool mirrorHorizontally = false, bool mirrorVertically = false, bool grayscale = false,
         int brightnessPercent = NeutralBrightness, int saturationPercent = NeutralSaturation, int contrastPercent = NeutralContrast,
-        int midtonesPercent = NeutralMidtones) =>
+        int midtonesPercent = NeutralMidtones, int warmthPercent = 0) =>
         CopyOutputSample(source, width, height, new(clockwiseTurns, mirrorHorizontally, mirrorVertically,
-            grayscale, brightnessPercent, saturationPercent, contrastPercent, midtonesPercent), null, ct);
+            grayscale, brightnessPercent, saturationPercent, contrastPercent, midtonesPercent, warmthPercent), null, ct);
 
     // Sample the transformed output grid, not a pre-scaled source. Sampling and
     // reflection do not commute, so scaling first can show the wrong edge pixels.
@@ -113,12 +118,12 @@ internal static class ChatImageQuarterTurn
         Choice choice, int? previewEdge, CancellationToken ct)
     {
         var (clockwiseTurns, mirrorHorizontally, mirrorVertically, grayscale,
-            brightnessPercent, saturationPercent, contrastPercent, midtonesPercent) = choice;
+            brightnessPercent, saturationPercent, contrastPercent, midtonesPercent, warmthPercent) = choice;
         ct.ThrowIfCancellationRequested();
         if (!ChatImageCropGeometry.IsSupportedSize(width, height)
             || source.Length != width * height * 4 || clockwiseTurns is < 0 or > 3
             || !IsSupportedBrightness(brightnessPercent) || !IsSupportedSaturation(saturationPercent)
-            || !IsSupportedContrast(contrastPercent) || !IsSupportedMidtones(midtonesPercent))
+            || !IsSupportedContrast(contrastPercent) || !IsSupportedMidtones(midtonesPercent) || !IsSupportedWarmth(warmthPercent))
             throw new ArgumentException("The image buffer or rotation is invalid.");
         int destinationWidth = (clockwiseTurns & 1) == 0 ? width : height;
         int destinationHeight = (clockwiseTurns & 1) == 0 ? height : width;
@@ -149,8 +154,9 @@ internal static class ChatImageQuarterTurn
                 output[offset + x] = input[from];
             }
         }
+        bool warmOrCool = UsesColorWarmth(grayscale, saturationPercent, warmthPercent);
         if (grayscale || saturationPercent != NeutralSaturation || brightnessPercent != NeutralBrightness
-            || contrastPercent != NeutralContrast || midtonesPercent != NeutralMidtones)
+            || contrastPercent != NeutralContrast || midtonesPercent != NeutralMidtones || warmOrCool)
         {
             // Operate on owned, premultiplied sRGB bytes. Clamp every adjusted
             // channel to the original alpha, including transparent pixels.
@@ -168,6 +174,12 @@ internal static class ChatImageQuarterTurn
                         int amount = grayscale ? 0 : saturationPercent;
                         for (int channel = i; channel < i + 3; channel++)
                             rotated[channel] = (byte)Math.Clamp((100 * y + (rotated[channel] - y) * amount + 50) / 100, 0, alpha);
+                    }
+                    if (warmOrCool)
+                    {
+                        // Bounded red/blue balance in premultiplied sRGB; green and alpha are unchanged at this step.
+                        rotated[i] = (byte)Math.Min(alpha, (rotated[i] * (100 - warmthPercent) + 50) / 100);
+                        rotated[i + 2] = (byte)Math.Min(alpha, (rotated[i + 2] * (100 + warmthPercent) + 50) / 100);
                     }
                     if (contrastPercent != NeutralContrast)
                     {

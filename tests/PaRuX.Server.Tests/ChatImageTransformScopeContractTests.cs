@@ -17,7 +17,7 @@ public sealed class ChatImageTransformScopeContractTests
         Assert.Contains("review.Accepted is not { } accepted || !StillReviewed()", source);
         Assert.Contains("ChatImageQuarterTurn.CopyBgra(original, width, height, accepted, ct)", source);
         Assert.Contains("geometryChanged && (accepted.Mirror || accepted.VerticalMirror), accepted.Grayscale, accepted.Brightness,", source);
-        Assert.Contains("accepted.Saturation, accepted.Contrast, accepted.Midtones, ct) && StillReviewed()", source);
+        Assert.Contains("accepted.Saturation, accepted.Contrast, accepted.Midtones, accepted.Warmth, ct) && StillReviewed()", source);
         Assert.Contains("session.ConversationChanged += Revoke;", source);
         Assert.Contains("view.Unloaded += OnUnloaded;", source);
         Assert.Contains("_gaming.StateChanged += OnGamingChanged;", source);
@@ -99,7 +99,7 @@ public sealed class ChatImageTransformScopeContractTests
         Assert.Contains("(int)Math.Round(contrast.Value)", view);
         Assert.Contains("contrast.ValueChanged += (_, _) => RefreshFromControl();", view);
         Assert.Contains("contrast.Value = ChatImageQuarterTurn.NeutralContrast;", view);
-        Assert.Contains("accepted.Saturation, accepted.Contrast, accepted.Midtones, ct) && StillReviewed()", view);
+        Assert.Contains("accepted.Saturation, accepted.Contrast, accepted.Midtones, accepted.Warmth, ct) && StillReviewed()", view);
         Assert.Contains("!ChatImageQuarterTurn.IsSupportedContrast(contrastPercent)", session);
         Assert.Contains("!adjustedSaturation && !adjustedContrast", session);
         Assert.Contains("adjustedContrast ? \"contrast-\"", session);
@@ -114,10 +114,24 @@ public sealed class ChatImageTransformScopeContractTests
         Assert.Contains("(int)Math.Round(midtones.Value)", view);
         Assert.Contains("midtones.ValueChanged += (_, _) => RefreshFromControl();", view);
         Assert.Contains("midtones.Value = ChatImageQuarterTurn.NeutralMidtones;", view);
-        Assert.Contains("accepted.Saturation, accepted.Contrast, accepted.Midtones, ct) && StillReviewed()", view);
+        Assert.Contains("accepted.Saturation, accepted.Contrast, accepted.Midtones, accepted.Warmth, ct) && StillReviewed()", view);
         Assert.Contains("!ChatImageQuarterTurn.IsSupportedMidtones(midtonesPercent)", session);
         Assert.Contains("!adjustedContrast && !adjustedMidtones", session);
         Assert.Contains("adjustedMidtones ? \"midtones-\"", session);
+    }
+
+    [Fact]
+    public void Warmth_is_bound_to_the_same_review_and_only_announced_when_color_is_preserved()
+    {
+        string view = ReadSource("src", "PaRuX.App", "Views", "ChatView.ImageRotation.cs");
+        string session = ReadSource("src", "PaRuX.App", "Services", "ChatSession.ImageCrop.cs");
+        Assert.Contains("Chat_ImageRotation_Warmth", view);
+        Assert.Contains("warmth.Value = settings.Warmth;", view);
+        Assert.Contains("warmth.Value = 0;", view);
+        Assert.Contains("warmth.IsEnabled = !next.Grayscale && next.Saturation != 0;", view);
+        Assert.Contains("accepted.Warmth, ct) && StillReviewed()", view);
+        Assert.Contains("UsesColorWarmth(grayscale, saturationPercent, warmthPercent)", session);
+        Assert.Contains("!ChatImageQuarterTurn.IsSupportedWarmth(warmthPercent)", session);
     }
 
     private static string ReadSource(params string[] relative)
