@@ -269,15 +269,9 @@ public sealed class ExLlamaV3LocalInferenceEngine : ILocalInferenceEngine, ILoca
             string? line = await output.ReadLineAsync(cancellationToken).ConfigureAwait(false);
             if (line == null)
                 throw new InvalidOperationException("ExLlamaV3 worker exited while counting the rendered prompt.");
-            ExLlamaWorkerEvent evt = ParseWorkerEvent(line);
-            if (!string.Equals(evt.Id, requestId, StringComparison.Ordinal))
-                throw new InvalidDataException("ExLlamaV3 prompt counter returned an event for a different request id.");
-            if (evt.Type == "error")
-                throw new InvalidOperationException(evt.Error ?? "ExLlamaV3 prompt counting failed.");
-            if (!string.Equals(evt.Type, "prompt_count", StringComparison.Ordinal) || evt.PromptTokens <= 0)
-                throw new InvalidDataException("ExLlamaV3 worker did not return a valid prompt_count terminal.");
+            int tokens = ReadRequestedPromptCount(line, requestId);
             protocolClean = true;
-            return evt.PromptTokens;
+            return tokens;
         }
         finally
         {
@@ -429,6 +423,49 @@ public sealed class ExLlamaV3LocalInferenceEngine : ILocalInferenceEngine, ILoca
             return text.Length <= 2000 ? text : text[^2000..];
         }
         catch { return string.Empty; }
+    }
+
+    internal static int ReadRequestedPromptCount(string line, string requestId)
+    {
+        // Worker error text is capped at 2,000 Python characters, including JSON escapes.
+        if (line.Length > 16 * 1024)
+            throw new InvalidDataException("ExLlamaV3 prompt_count terminal exceeds its protocol limit.");
+
+        JsonDocument document;
+        try { document = JsonDocument.Parse(line, new JsonDocumentOptions { AllowDuplicateProperties = false }); }
+        catch (JsonException ex) { throw new InvalidDataException("ExLlamaV3 worker returned invalid prompt-count JSON.", ex); }
+        using (document)
+        {
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("apiVersion", out JsonElement version)
+                || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out int api) || api != WorkerApiVersion
+                || !root.TryGetProperty("id", out JsonElement id) || id.ValueKind != JsonValueKind.String
+                || string.IsNullOrEmpty(requestId) || !string.Equals(id.GetString(), requestId, StringComparison.Ordinal)
+                || !root.TryGetProperty("type", out JsonElement type) || type.ValueKind != JsonValueKind.String)
+                throw new InvalidDataException("ExLlamaV3 worker did not return a prompt-count event for the exact request.");
+
+            // Legacy generation events keep their existing Web JSON parser. Only the
+            // pre-dispatch budget proof requires unambiguous canonical fields.
+            foreach (JsonProperty property in root.EnumerateObject())
+            {
+                string name = property.Name;
+                if (!property.NameEquals("apiVersion") && name.Equals("apiVersion", StringComparison.OrdinalIgnoreCase)
+                    || !property.NameEquals("id") && name.Equals("id", StringComparison.OrdinalIgnoreCase)
+                    || !property.NameEquals("type") && name.Equals("type", StringComparison.OrdinalIgnoreCase)
+                    || !property.NameEquals("promptTokens") && name.Equals("promptTokens", StringComparison.OrdinalIgnoreCase)
+                    || !property.NameEquals("error") && name.Equals("error", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("ExLlamaV3 worker returned ambiguous prompt-count fields.");
+            }
+            if (type.GetString() == "error")
+                throw new InvalidOperationException(root.TryGetProperty("error", out JsonElement error)
+                    && error.ValueKind == JsonValueKind.String ? error.GetString() : "ExLlamaV3 prompt counting failed.");
+            if (type.GetString() != "prompt_count" || root.TryGetProperty("error", out _)
+                || !root.TryGetProperty("promptTokens", out JsonElement tokens) || tokens.ValueKind != JsonValueKind.Number
+                || !tokens.TryGetInt32(out int count) || count <= 0)
+                throw new InvalidDataException("ExLlamaV3 worker did not return a valid prompt_count terminal.");
+            return count;
+        }
     }
 
     internal static ExLlamaWorkerEvent ParseWorkerEvent(string line)
