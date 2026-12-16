@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 $tokens = $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Source, [ref]$tokens, [ref]$errors)
 if ($errors.Count -ne 0) { throw ('Benchmark source parse failed: ' + $errors[0].Message) }
-$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','New-PairingEvidenceIssue','Get-PairedCellEvidenceIssue','Test-ComparableCellRow','New-ContextPrompt','Get-ReferenceSequenceLength','Write-CompetitiveEvidenceFile')
+$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','New-PairingEvidenceIssue','Get-PairedCellEvidenceIssue','Get-EndpointPairingCode','Normalize-Endpoint','Test-ComparableCellRow','New-ContextPrompt','Get-ReferenceSequenceLength','Write-CompetitiveEvidenceFile')
 foreach ($fn in $ast.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $names
@@ -508,7 +508,9 @@ $gateStart = $text.IndexOf('if($FailIfPaRuXLosesMandatoryCell -and', [StringComp
 if ($gateStart -lt 0) { throw 'Mandatory runtime gate not found.' }
 $checkRuntimeGate = [scriptblock]::Create($text.Substring($gateStart))
 
-function Check-Report($case, [object[]]$observedCells, [int]$wins, [int]$losses, [int]$unknown, [bool]$gate, [int]$ties = 0) {
+function Check-Report($case, [object[]]$observedCells, [int]$wins, [int]$losses, [int]$unknown, [bool]$gate, [int]$ties = 0,
+    [string]$left = 'http://localhost:9001', [string]$right = 'http://localhost:9002',
+    [string]$pairingCode = '') {
     try {
         $cells = [System.Collections.Generic.List[object]]::new()
         foreach ($cell in $observedCells) { $cells.Add($cell) }
@@ -519,11 +521,20 @@ function Check-Report($case, [object[]]$observedCells, [int]$wins, [int]$losses,
         $evidenceRunId = '20261216T011400Z-0123456789abcdef0123456789abcdef'
         $rawCsvName = "competitive-inference-requests-$evidenceRunId.csv"
         $rawCsvSha256 = ('a' * 64)
+        $normalizer = Get-Command Normalize-Endpoint -ErrorAction SilentlyContinue
+        $parux = if ($null -ne $normalizer) { Normalize-Endpoint $left } else { $left }
+        $competitor = if ($null -ne $normalizer) { Normalize-Endpoint $right } else { $right }
         $summary = & $reportBuilder
         $wire = $summary | ConvertTo-Json -Depth 8 | ConvertFrom-Json
         if ($wire.schemaVersion -ge 11 -and ($wire.evidenceRunId -cne $evidenceRunId -or
              $wire.requestEvidence.fileName -cne $rawCsvName -or $wire.requestEvidence.sha256 -cne $rawCsvSha256)) {
             throw 'The summary has no exact private sibling receipt binding.'
+        }
+        if ($pairingCode) {
+            $observedPairing = $wire.fairness.PSObject.Properties['endpointPairingCode']
+            if ($null -eq $observedPairing -or $observedPairing.Value -cne $pairingCode) {
+                throw 'Expected exact endpoint pairing code was unavailable.'
+            }
         }
         $actualTies = if ($null -ne $wire.PSObject.Properties['tiedCells']) { $wire.tiedCells } else { 0 }
         if ($wire.mandatoryCells -ne $observedCells.Count -or $wire.paRuXWins -ne $wins -or
@@ -560,6 +571,16 @@ Check-Report 'inconclusive-only report has no measured loss but fails mandatory 
 Check-Report 'one win cannot compensate for an inconclusive cell' @($won,$unknown) 1 0 1 $false
 Check-Report 'complete conclusive loss data stays a loss' @($lost) 0 1 0 $false
 Check-Report 'all conclusive wins pass the mandatory gate' @($won,$won) 2 0 0 $true
+Check-Report 'same completion target retains diagnostic wins without proving the campaign' @($won) 1 0 0 $false `
+    -left 'http://localhost:9001' -right 'http://localhost:9001' -pairingCode 'same_endpoint'
+Check-Report 'loopback spelling, trailing slash and explicit default port cannot certify independence' @($won) 1 0 0 $false `
+    -left 'HTTP://LOCALHOST/' -right 'http://127.0.0.1:80/V1/CHAT/COMPLETIONS' -pairingCode 'same_endpoint'
+Check-Report 'IPv4-mapped loopback cannot certify a second endpoint' @($won) 1 0 0 $false `
+    -left 'http://[::ffff:127.0.0.1]:9001' -right 'http://localhost:9001/v1/chat/completions/' -pairingCode 'same_endpoint'
+Check-Report 'an ambiguous query does not certify target independence' @($won) 1 0 0 $false `
+    -left 'http://localhost:9001' -right 'http://localhost:9002?mode=fixture' -pairingCode 'endpoint_identity_unverified'
+Check-Report 'separately routed paths remain comparable by the ordinary gate' @($won) 1 0 0 $true `
+    -left 'http://localhost:9001/left' -right 'http://localhost:9001/right' -pairingCode 'distinct_endpoints_not_runtime_attestation'
 Check-Report 'an empty matrix is never proof' @() 0 0 0 $false
 
 # Execute the exact writer and invocation stem blocks over inert rows only.
@@ -602,6 +623,8 @@ try {
     $PauseBetweenStacks = $false; $ContextTargets = @(8192); $Concurrency = @(1)
     $MaxOutputTokens = 128; $RunsPerCell = 2; $WarmupRuns = 0
     $PaRuXAuthHeader = 'fixture'; $CompetitorAuthHeader = 'fixture'
+    $parux = 'http://localhost:9001/v1/chat/completions'
+    $competitor = 'http://localhost:9002/v1/chat/completions'
     $summary = & $reportBuilder
     & $writeReport
     $summaryPath = Join-Path $OutputDirectory "competitive-inference-$($first.id).json"

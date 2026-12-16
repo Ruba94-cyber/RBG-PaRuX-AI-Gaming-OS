@@ -527,6 +527,34 @@ function Normalize-Endpoint([string]$value) {
     return $trimmed + '/v1/chat/completions'
 }
 
+# This is a conservative request-target comparison, never a proof of
+# independent processes, residency or physical hardware.
+function Get-EndpointPairingCode([string]$left, [string]$right) {
+    $identities = [System.Collections.Generic.List[string]]::new()
+    foreach ($endpoint in @($left, $right)) {
+        $uri = $null
+        if (-not [Uri]::TryCreate($endpoint, [UriKind]::Absolute, [ref]$uri) -or
+            $uri.Scheme -notin @('http','https') -or -not $uri.IdnHost -or
+            $uri.UserInfo -or $uri.Query -or $uri.Fragment) { return 'endpoint_identity_unverified' }
+
+        $hostName = $uri.IdnHost.TrimEnd('.').ToLowerInvariant()
+        $ip = $null
+        if ([Net.IPAddress]::TryParse($hostName, [ref]$ip)) {
+            if ($ip.IsIPv4MappedToIPv6) { $ip = $ip.MapToIPv4() }
+            $hostName = if ([Net.IPAddress]::IsLoopback($ip)) { 'localhost' } else { $ip.ToString() }
+        }
+        # The script already recognizes the fixed chat suffix case-insensitively.
+        # Keep any preceding routing path case-sensitive.
+        $path = $uri.AbsolutePath
+        $suffix = '/v1/chat/completions'
+        if (-not $path.EndsWith($suffix, [StringComparison]::OrdinalIgnoreCase)) { return 'endpoint_identity_unverified' }
+        $path = $path.Substring(0, $path.Length - $suffix.Length) + $suffix
+        $identities.Add(($uri.Scheme, $hostName, $uri.Port, $path -join '|'))
+    }
+    if ($identities[0] -ceq $identities[1]) { return 'same_endpoint' }
+    return 'distinct_endpoints_not_runtime_attestation'
+}
+
 # Leave a substantial margin for different tokenizers and a natural stop.
 # The stop/usage/workload gates are the same; a small cap is not a request
 # to keep generating until the server cuts the answer.
@@ -920,6 +948,7 @@ foreach($context in $ContextTargets){
 $losses=@($cells|Where-Object{-not $_.inconclusive -and -not $_.paRuXWin -and -not $_.tied})
 $ties=@($cells|Where-Object{$_.tied})
 $inconclusive=@($cells|Where-Object{$_.inconclusive})
+$endpointPairingCode = Get-EndpointPairingCode $parux $competitor
 $summary=[pscustomobject]@{
     schemaVersion=12; benchmark='external-openai-compatible-same-hardware-v12';
     evidenceRunId=$evidenceRunId;
@@ -927,15 +956,17 @@ $summary=[pscustomobject]@{
     startedUtc=$started.ToString('o');completedUtc=[DateTime]::UtcNow.ToString('o');
     fairness=[pscustomobject]@{
         samePromptBytes=$true;sequentialStacks=$true;manualGpuResidencyHandoff=$PauseBetweenStacks;
+        endpointPairingCode=$endpointPairingCode;
         contextTargets=$ContextTargets;concurrency=$Concurrency;maxOutputTokens=$MaxOutputTokens;
         runsPerCell=$RunsPerCell;warmupRuns=$WarmupRuns; measuresColdStart=$false; promptCacheEvidence='matched_exact_usage_subset';
         workload='finite-integer-sequence-v1';referenceSequenceLength=(Get-ReferenceSequenceLength $MaxOutputTokens);
         paRuXAuthHeader=$PaRuXAuthHeader;competitorAuthHeader=$CompetitorAuthHeader;
-        note='Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Requested warmup slots must separately satisfy the same matched evidence gate and never enter measured scores. Zero requested warmups means unconditioned, not a verified cold start; no physical cache state is certified. Effective prompt tok/s is client-observed total exact prompt usage, including any reported cached tokens, divided by visible TTFT, not a server-kernel-only timing. Wrong or incomplete visible lists, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, the exact requested API model ID reported in evidence from its response, matching prompt, cached-prompt and completion token counts within the requested limits from one exact standard-dispatched usage object on or after a standard stop, and positive finite latency and throughput evidence. Missing or contradictory cached-prompt usage is inconclusive, not a known zero. Matching cache counts do not certify physical cache residency. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. An EOF or usage trailer is not a visible frame. A win must be at least as good on all three reported gate metrics and strictly better on at least one. Ties require full comparable evidence and equality on all three; ties, measured losses and inconclusive cells all block the mandatory gate.'
+        note='Distinct request targets are required for an independent-stack campaign but do not attest independent runtimes. Shared or unverified targets retain diagnostic cell metrics only. Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Requested warmup slots must separately satisfy the same matched evidence gate and never enter measured scores. Zero requested warmups means unconditioned, not a verified cold start; no physical cache state is certified. Effective prompt tok/s is client-observed total exact prompt usage, including any reported cached tokens, divided by visible TTFT, not a server-kernel-only timing. Wrong or incomplete visible lists, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, the exact requested API model ID reported in evidence from its response, matching prompt, cached-prompt and completion token counts within the requested limits from one exact standard-dispatched usage object on or after a standard stop, and positive finite latency and throughput evidence. Missing or contradictory cached-prompt usage is inconclusive, not a known zero. Matching cache counts do not certify physical cache residency. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. An EOF or usage trailer is not a visible frame. A win must be at least as good on all three reported gate metrics and strictly better on at least one. Ties require full comparable evidence and equality on all three; ties, measured losses and inconclusive cells all block the mandatory gate.'
     };
     mandatoryCells=$cells.Count;paRuXWins=@($cells|Where-Object{$_.paRuXWin}).Count;paRuXLosses=$losses.Count;
     tiedCells=$ties.Count;inconclusiveCells=$inconclusive.Count;
-    bestInClassRuntimeGatePassed=($cells.Count -gt 0 -and $losses.Count -eq 0 -and $ties.Count -eq 0 -and $inconclusive.Count -eq 0);
+    bestInClassRuntimeGatePassed=($endpointPairingCode -ceq 'distinct_endpoints_not_runtime_attestation' -and
+        $cells.Count -gt 0 -and $losses.Count -eq 0 -and $ties.Count -eq 0 -and $inconclusive.Count -eq 0);
     pairingEvidenceMeaning='The first fixed pairing issue per phase, with the schedule location when known. A matched measurement does not override an invalid warmup or certify a physical environment.';
     caveat='Runtime speed alone never proves overall product best-in-class; agent task completion and quality gates are independent mandatory gates.';
     cells=$cells.ToArray()
@@ -944,10 +975,14 @@ $summary=[pscustomobject]@{
 $json=Join-Path $OutputDirectory "competitive-inference-$evidenceRunId.json"
 Write-CompetitiveEvidenceFile $json { $summary | ConvertTo-Json -Depth 16 }
 Write-Host ''
-Write-Host ("PaRuX won {0}/{1} mandatory runtime cells; {2} measured loss(es), {3} tied, {4} inconclusive." -f $summary.paRuXWins,$summary.mandatoryCells,$summary.paRuXLosses,$summary.tiedCells,$summary.inconclusiveCells)
+$resultLabel = if ($endpointPairingCode -ceq 'distinct_endpoints_not_runtime_attestation') { 'Mandatory runtime cells' } else { 'Diagnostic cells only' }
+Write-Host ("{0}: PaRuX won {1}/{2}; {3} measured loss(es), {4} tied, {5} inconclusive." -f $resultLabel,$summary.paRuXWins,$summary.mandatoryCells,$summary.paRuXLosses,$summary.tiedCells,$summary.inconclusiveCells)
 Write-Host "JSON: $json"
 Write-Host "CSV : $csv"
 if($summary.paRuXLosses -gt 0){Write-Warning("PaRuX lost {0} conclusive mandatory cell(s). Do not claim runtime best-in-class from this run." -f $summary.paRuXLosses)}
 if($summary.tiedCells -gt 0){Write-Warning("{0} mandatory cell(s) tied. The runtime gate requires a win in every cell." -f $summary.tiedCells)}
 if($summary.inconclusiveCells -gt 0){Write-Warning("{0} mandatory cell(s) lack comparable evidence. The runtime gate did not pass. See pairingEvidence for each cell in the JSON report." -f $summary.inconclusiveCells)}
+if($endpointPairingCode -cne 'distinct_endpoints_not_runtime_attestation'){
+    Write-Warning 'The two request targets are not independently distinguishable. Cell results are diagnostic only and cannot pass the mandatory runtime gate.'
+}
 if($FailIfPaRuXLosesMandatoryCell -and -not $summary.bestInClassRuntimeGatePassed){throw 'Competitive runtime gate failed or was inconclusive: PaRuX did not beat the competitor with valid evidence in every mandatory context/concurrency cell.'}
