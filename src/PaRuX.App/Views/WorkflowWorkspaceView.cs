@@ -38,6 +38,9 @@ namespace PaRuX.Views
         private Action? _retireDraftRevision;
         private Action? _retireVersionComparison;
         private Action? _retireVersionInspection;
+        private sealed record KeptEditorDraft(WorkflowKeptDraft Snapshot, XamlRoot Root);
+        private KeptEditorDraft? _keptEditorDraft;
+        private readonly StackPanel _keptDraftActions = new() { Visibility = Visibility.Collapsed, Spacing = 6 };
         // The exact receipt request can contain workflow input. Keep only the most
         // recent ticket in this visible workspace; never persist or display its input.
         private sealed record RetainedRunReview(WorkflowDto Workflow, XamlRoot Root,
@@ -134,6 +137,41 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(create, "Workflows_New_Button");
             create.Click += async (_, _) => await CreateOrReviseAsync(null);
             body.Children.Add(create);
+            var resumeDraft = new Button { Content = T("Resume unsaved draft…", "Riprendi la bozza non salvata…") };
+            AutomationProperties.SetAutomationId(resumeDraft, "Workflows_ResumeKeptDraft_Button");
+            resumeDraft.Click += async (_, _) =>
+            {
+                if (_keptEditorDraft is not { } kept || !IsLoaded || Visibility != Visibility.Visible) return;
+                if (!ReferenceEquals(XamlRoot, kept.Root)
+                    || !kept.Snapshot.TryResolve(PaRuXServerController.TryReadReviewedCoreIdentity(), _workflowHistory, out var previous))
+                {
+                    _status.Text = T("The kept draft no longer matches the reviewed Core or workflow version. Nothing was saved.",
+                        "La bozza conservata non corrisponde più al Core o alla versione verificati. Non è stato salvato nulla.");
+                    return;
+                }
+                await CreateOrReviseAsync(previous, resume: kept);
+            };
+            var discardDraft = new Button { Content = T("Discard kept draft…", "Elimina la bozza conservata…") };
+            AutomationProperties.SetAutomationId(discardDraft, "Workflows_DiscardKeptDraft_Button");
+            discardDraft.Click += async (_, _) =>
+            {
+                if (_keptEditorDraft is not { } kept || XamlRoot is not { } root) return;
+                var confirm = new ContentDialog
+                {
+                    Title = T("Discard the unsaved draft?", "Eliminare la bozza non salvata?"),
+                    Content = T("The kept text will be lost. Saved workflows are not changed.",
+                        "Il testo conservato andrà perso. I workflow salvati non cambiano."),
+                    PrimaryButtonText = T("Discard draft", "Elimina bozza"),
+                    CloseButtonText = T("Cancel", "Annulla"),
+                    DefaultButton = ContentDialogButton.Close, XamlRoot = root
+                };
+                if (await confirm.ShowAsync() == ContentDialogResult.Primary && IsLoaded
+                    && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root) && ReferenceEquals(_keptEditorDraft, kept))
+                    SetKeptEditorDraft(null);
+            };
+            _keptDraftActions.Children.Add(resumeDraft);
+            _keptDraftActions.Children.Add(discardDraft);
+            body.Children.Add(_keptDraftActions);
             var paste = new Button { Content = T("Review pasted template…", "Rivedi modello incollato…") };
             AutomationProperties.SetAutomationId(paste, "Workflows_PasteTemplate_Button");
             paste.Click += async (_, _) => await ImportTemplateTextAsync();
@@ -1910,10 +1948,21 @@ namespace PaRuX.Views
                 + "  {\"name\":\"Report\",\"goal\":\"Report the security findings for {{input}}\",\"role\":\"documentation\",\"dependsOnStepIndexes\":[0]}\n]")
         };
 
+        private void SetKeptEditorDraft(KeptEditorDraft? kept)
+        {
+            _keptEditorDraft = kept;
+            _keptDraftActions.Visibility = kept is null ? Visibility.Collapsed : Visibility.Visible;
+        }
+
         private async Task CreateOrReviseAsync(WorkflowDto? previous, WorkflowDto? copyFrom = null,
-            CreateWorkflowRequest? imported = null, WorkflowDto? restoreStepsFrom = null)
+            CreateWorkflowRequest? imported = null, WorkflowDto? restoreStepsFrom = null, KeptEditorDraft? resume = null)
         {
             if (!IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } editorRoot) return;
+            bool ResumeMatchesCurrent() => resume is null || (ReferenceEquals(resume.Root, editorRoot)
+                && resume.Snapshot.TryResolve(PaRuXServerController.TryReadReviewedCoreIdentity(), _workflowHistory, out var exact)
+                && ReferenceEquals(previous, exact));
+            if (resume is not null && (!ReferenceEquals(_keptEditorDraft, resume) || copyFrom is not null
+                || imported is not null || restoreStepsFrom is not null || !ResumeMatchesCurrent())) return;
             bool EditorWorkspaceCurrent() => IsLoaded && Visibility == Visibility.Visible
                 && ReferenceEquals(XamlRoot, editorRoot);
             WorkflowQueueIdentity? editorPeer;
@@ -1949,10 +1998,11 @@ namespace PaRuX.Views
             string? sourceId = copyFrom?.Id;
             var name = new TextBox
             {
-                Text = copyFrom is not null ? T("Copy of ", "Copia di ") + copyFrom.Name : imported?.Name ?? previous?.Name ?? string.Empty,
+                Text = resume?.Snapshot.Name
+                    ?? (copyFrom is not null ? T("Copy of ", "Copia di ") + copyFrom.Name : imported?.Name ?? previous?.Name ?? string.Empty),
                 Header = T("Workflow name", "Nome del workflow")
             };
-            var description = new TextBox { Text = imported?.Description ?? (copyFrom ?? previous)?.Description ?? string.Empty, Header = T("Optional description", "Descrizione (facoltativa)") };
+            var description = new TextBox { Text = resume?.Snapshot.Description ?? imported?.Description ?? (copyFrom ?? previous)?.Description ?? string.Empty, Header = T("Optional description", "Descrizione (facoltativa)") };
             AutomationProperties.SetAutomationId(name, "Workflows_Name_TextBox");
             AutomationProperties.SetAutomationId(description, "Workflows_Description_TextBox");
 
@@ -1964,8 +2014,8 @@ namespace PaRuX.Views
                 return;
             }
 
-            var steps = restoreStepsFrom is not null ? WorkflowStepEditor.Copy(restoreStepsFrom.Steps)
-                : imported?.Steps ?? importedSteps ?? (previous == null ? new List<WorkflowStepTemplate> { new() } : WorkflowStepEditor.Copy(previous.Steps));
+            var steps = resume?.Snapshot.OpenSteps() ?? (restoreStepsFrom is not null ? WorkflowStepEditor.Copy(restoreStepsFrom.Steps)
+                : imported?.Steps ?? importedSteps ?? (previous == null ? new List<WorkflowStepTemplate> { new() } : WorkflowStepEditor.Copy(previous.Steps)));
             var cards = new StackPanel { Spacing = 16 };
             var error = new TextBlock { TextWrapping = TextWrapping.Wrap };
             AutomationProperties.SetAutomationId(error, "Workflows_EditorError_Text");
@@ -3401,7 +3451,12 @@ namespace PaRuX.Views
                 Content = submittedCopy, Visibility = Visibility.Collapsed
             };
             using var saveVisit = new CancellationTokenSource();
-            bool OwnsSaveVisit() => !saveVisit.IsCancellationRequested && ReconnectVisitCurrent();
+            bool resumeAdmitted = resume is null;
+            bool OwnsSaveVisit() => resumeAdmitted && !saveVisit.IsCancellationRequested && ReconnectVisitCurrent();
+            bool canKeep = copyFrom is null && imported is null && restoreStepsFrom is null
+                && (_keptEditorDraft is null || ReferenceEquals(_keptEditorDraft, resume));
+            KeptEditorDraft? keepOnReturn = null;
+            bool submitted = false;
             var dialog = new ContentDialog
             {
                 Title = imported is not null ? T("Review imported template", "Rivedi modello importato")
@@ -3410,6 +3465,7 @@ namespace PaRuX.Views
                     : T("Revise workflow · current v", "Rivedi il workflow · attuale v") + previous.VersionNumber,
                 Content = new StackPanel { Spacing = 10, Children = { scroll, error, saveStatus, recovery } },
                 PrimaryButtonText = previous == null ? T("Create", "Crea") : T("Save new version", "Salva la nuova versione"),
+                SecondaryButtonText = canKeep ? T("Keep for this session", "Tieni per questa sessione") : string.Empty,
                 CloseButtonText = T("Cancel", "Annulla"),
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = XamlRoot
@@ -3418,7 +3474,17 @@ namespace PaRuX.Views
             dialog.Opened += (_, _) =>
             {
                 reconnectEditorOpen = true;
-                if (!SameAuthoringCore()) RefuseUnavailableCore();
+                if (!SameAuthoringCore() || !ResumeMatchesCurrent()
+                    || (resume is not null && !ReferenceEquals(_keptEditorDraft, resume)))
+                {
+                    RefuseUnavailableCore();
+                    dialog.IsSecondaryButtonEnabled = false;
+                }
+                else if (resume is not null)
+                {
+                    resumeAdmitted = true;
+                    SetKeptEditorDraft(null);
+                }
             };
             dialog.Closed += (_, _) => reconnectEditorOpen = false;
             WorkflowDto? created = null;
@@ -3433,10 +3499,24 @@ namespace PaRuX.Views
             {
                 if (saving) args.Cancel = true;
             };
+            dialog.SecondaryButtonClick += (_, args) =>
+            {
+                if (!canKeep || saving || submitted || refreshRequired || _keptEditorDraft is not null
+                    || !OwnsSaveVisit() || !SameAuthoringCore() || !ResumeMatchesCurrent()
+                    || WorkflowKeptDraft.Capture(editorPeer!, previous, name.Text, description.Text, steps) is not { } draft
+                    || !draft.TryResolve(editorPeer, _workflowHistory, out _))
+                {
+                    args.Cancel = true;
+                    error.Text = T("This draft cannot be kept here. A kept draft is limited to one current, unsent workflow.",
+                        "Non è possibile conservare questa bozza. Puoi tenere un solo workflow attuale e non inviato.");
+                    return;
+                }
+                keepOnReturn = new(draft, editorRoot);
+            };
             dialog.PrimaryButtonClick += async (_, args) =>
             {
                 if (saving || refreshRequired) { args.Cancel = true; return; }
-                if (!RestoreIsCurrent())
+                if (!RestoreIsCurrent() || !ResumeMatchesCurrent())
                 {
                     error.Text = T("The workflow history changed. Close this draft and open it again; nothing was saved.",
                         "La cronologia è cambiata. Chiudi e riapri la bozza; non è stato salvato nulla.");
@@ -3484,6 +3564,8 @@ namespace PaRuX.Views
                     error.Text = T("Saving…", "Salvataggio…");
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(saveVisit.Token);
                     timeout.CancelAfter(TimeSpan.FromSeconds(30));
+                    submitted = true;
+                    dialog.IsSecondaryButtonEnabled = false;
                     WorkflowDto receipt = await WorkflowClient.Current.SaveAuthoringDraftAsync(editorPeer!, request, timeout.Token);
                     if (!OwnsSaveVisit() || !SameAuthoringCore())
                         throw new OperationCanceledException(saveVisit.Token);
@@ -3556,6 +3638,14 @@ namespace PaRuX.Views
                 }
             }
             if (!ownsReturn) return;
+            if (result == ContentDialogResult.Secondary && keepOnReturn is { } kept && !submitted
+                && _keptEditorDraft is null && kept.Snapshot.TryResolve(editorPeer, _workflowHistory, out _))
+            {
+                SetKeptEditorDraft(kept);
+                _status.Text = T("Draft kept in this workspace for this session. Nothing was saved or run.",
+                    "Bozza conservata in quest’area per questa sessione. Non è stato salvato né eseguito nulla.");
+                return;
+            }
             if (result != ContentDialogResult.Primary || created is null)
             {
                 if (refreshRequired) await RefreshAsync(editorPeer);
