@@ -714,64 +714,155 @@ namespace PaRuX.Views
                         Content = T("Check this run status", "Controlla lo stato di questa esecuzione")
                     };
                     AutomationProperties.SetAutomationId(checkRun, "Workflows_ResearchSchedules_CheckRun");
-                    checkRun.Click += async (_, _) =>
+                    var watchRun = new Button
                     {
-                        if (!OwnsReview() || !checkRun.IsEnabled) return;
-                        checkRun.IsEnabled = false;
-                        if (stopControl != null) stopControl.IsEnabled = false;
-                        GoalResearchScheduleOverview? latest = null;
-                        GoalResearchScheduleDetails? exactDetails = null;
-                        try
-                        {
-                            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(reviewLifetime.Token);
-                            deadline.CancelAfter(TimeSpan.FromSeconds(15));
-                            var observed = await WorkflowClient.Current.GetGoalResearchScheduleReviewedAsync(reviewPeer, revision, deadline.Token);
-                            deadline.Token.ThrowIfCancellationRequested();
-                            latest = observed.Overview;
-                            exactDetails = observed;
-                        }
-                        catch (Exception)
-                        {
-                            // A read failure never confirms the state of this run.
-                        }
-                        if (!OwnsReview()) return;
-                        stopAttempted = GoalResearchSavedCollectionPresenter.RetainStopEvidence(stopAttempted, revision, runId, latest);
-                        endedObserved = GoalResearchSavedCollectionPresenter.RetainEndedEvidence(endedObserved, revision, runId, latest);
-                        var exactResult = GoalResearchSavedCollectionPresenter.PresentExactRunResult(approval, runId, exactDetails, italian);
-                        if (exactResult is { Historical: true })
-                        {
-                            // The exact earlier collection remains available, but a
-                            // stale active response must never re-enable its Stop.
-                            endedObserved = true;
-                            ShowObservation(T("The saved evidence below is from the earlier run you were reviewing.",
-                                "Le evidenze salvate sotto appartengono all’esecuzione precedente che stavi rivedendo."));
-                        }
-                        else
-                            ShowObservation(GoalResearchSavedCollectionPresenter.PresentRunObservation(
-                                revision, runId, latest, italian, afterStop: stopAttempted, exactResultShown: exactResult is not null,
-                                previouslyEnded: endedObserved));
-                        if (exactResult is { } result)
-                        {
-                            resultPanel.Children.Clear();
-                            AddSavedResultLine(resultPanel, result.Summary);
-                            if (result.Collection is { } collection) RenderResultContent(collection, result.Draft, resultPanel);
-                            resultPanel.Visibility = Visibility.Visible;
-                            resultPanel.StartBringIntoView();
-                        }
-                        else
-                        {
-                            // Retire only the exact-run panel. The separate opening observation
-                            // is historical and never treated as this run’s result.
-                            resultPanel.Children.Clear();
-                            resultPanel.Visibility = Visibility.Collapsed;
-                        }
+                        Content = T("Watch this run briefly", "Segui brevemente questa esecuzione")
+                    };
+                    AutomationProperties.SetAutomationId(watchRun, "Workflows_ResearchSchedules_WatchRun");
+                    Action? cancelStatusWatch = null;
+                    GoalResearchScheduleOverview? latest = overview;
+                    long statusGeneration = 0;
+                    bool DetachStatusWatch()
+                    {
+                        if (cancelStatusWatch is not { } cancel) return false;
+                        // Retire the view's read intent before signalling the transport.
+                        statusGeneration++;
+                        cancelStatusWatch = null;
+                        cancel();
+                        return true;
+                    }
+                    void RestoreStatusControls()
+                    {
+                        watchRun.Content = T("Watch this run briefly", "Segui brevemente questa esecuzione");
+                        watchRun.IsEnabled = !endedObserved;
                         checkRun.IsEnabled = true;
                         if (stopControl != null)
                             stopControl.IsEnabled = !stopAttempted
                                 && GoalResearchSavedCollectionPresenter.MayRequestStop(revision, runId, latest, previouslyEnded: endedObserved);
+                    }
+                    checkRun.Click += async (_, _) => await ReadRunStatusAsync(follow: false);
+                    watchRun.Click += async (_, _) =>
+                    {
+                        if (!OwnsReview() || !watchRun.IsEnabled) return;
+                        if (DetachStatusWatch())
+                        {
+                            RestoreStatusControls();
+                            ShowObservation(T("Watch cancelled. Cancelling a status watch does not send Stop.",
+                                "Controllo annullato. Annullare il controllo non invia lo stop."));
+                            return;
+                        }
+                        await ReadRunStatusAsync(follow: true);
                     };
+                    async Task ReadRunStatusAsync(bool follow)
+                    {
+                        if (!OwnsReview() || !checkRun.IsEnabled || (follow && endedObserved)) return;
+                        long generation = ++statusGeneration;
+                        bool OwnsStatusRead() => generation == statusGeneration && OwnsReview();
+                        bool published = false;
+                        checkRun.IsEnabled = false;
+                        using var statusLifetime = CancellationTokenSource.CreateLinkedTokenSource(reviewLifetime.Token);
+                        statusLifetime.CancelAfter(follow ? GoalResearchSavedCollectionPresenter.WatchBudget : TimeSpan.FromSeconds(15));
+                        Task? cancellationNotifications = null;
+                        if (follow)
+                        {
+                            cancelStatusWatch = () => cancellationNotifications = statusLifetime.CancelAsync();
+                            watchRun.Content = T("Stop watching (keep the run)", "Smetti di seguire (non ferma l’esecuzione)");
+                            ShowObservation(T("Watching only this run…", "Controllo solo questa esecuzione…"));
+                        }
+                        else
+                        {
+                            latest = null;
+                            watchRun.IsEnabled = false;
+                            if (stopControl != null) stopControl.IsEnabled = false;
+                        }
+                        try
+                        {
+                            await GoalResearchSavedCollectionPresenter.ReadExactRunStatusAsync(
+                                approval, runId, follow, ReadStatusAsync, ShowRunStatus, OwnsStatusRead,
+                                ct => Task.Delay(GoalResearchSavedCollectionPresenter.WatchCadence, ct), statusLifetime.Token);
+                        }
+                        finally
+                        {
+                            if (OwnsStatusRead())
+                            {
+                                cancelStatusWatch = null;
+                                if (!published)
+                                {
+                                    latest = null;
+                                    ShowObservation(GoalResearchSavedCollectionPresenter.PresentRunObservation(
+                                        revision, runId, latest, italian, afterStop: stopAttempted, previouslyEnded: endedObserved));
+                                }
+                                RestoreStatusControls();
+                            }
+                            // The old watch owns CTS cleanup. Stop and Cancel Watch do not
+                            // wait on a transport cancellation callback before returning.
+                            if (cancellationNotifications is { } notifications)
+                            {
+                                try { await notifications; }
+                                catch (Exception) { /* The retired watch cannot publish. */ }
+                            }
+                        }
+
+                        async Task<GoalResearchScheduleDetails?> ReadStatusAsync(CancellationToken ct)
+                        {
+                            try
+                            {
+                                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                                deadline.CancelAfter(follow ? TimeSpan.FromSeconds(5) : TimeSpan.FromSeconds(15));
+                                var observed = await WorkflowClient.Current.GetGoalResearchScheduleReviewedAsync(reviewPeer, revision, deadline.Token);
+                                deadline.Token.ThrowIfCancellationRequested();
+                                return observed;
+                            }
+                            catch (Exception)
+                            {
+                                // A read failure never confirms the state of this run.
+                                return null;
+                            }
+                        }
+
+                        bool ShowRunStatus(GoalResearchScheduleDetails? exactDetails)
+                        {
+                            published = true;
+                            latest = exactDetails?.Overview;
+                            stopAttempted = GoalResearchSavedCollectionPresenter.RetainStopEvidence(stopAttempted, revision, runId, latest);
+                            endedObserved = GoalResearchSavedCollectionPresenter.RetainEndedEvidence(endedObserved, revision, runId, latest);
+                            var exactResult = GoalResearchSavedCollectionPresenter.PresentExactRunResult(approval, runId, exactDetails, italian);
+                            if (exactResult is { Historical: true })
+                            {
+                                // The exact earlier collection remains available, but a
+                                // stale active response must never re-enable its Stop.
+                                endedObserved = true;
+                                ShowObservation(T("The saved evidence below is from the earlier run you were reviewing.",
+                                    "Le evidenze salvate sotto appartengono all’esecuzione precedente che stavi rivedendo."));
+                            }
+                            else
+                                ShowObservation(GoalResearchSavedCollectionPresenter.PresentRunObservation(
+                                    revision, runId, latest, italian, afterStop: stopAttempted, exactResultShown: exactResult is not null,
+                                    previouslyEnded: endedObserved));
+                            if (exactResult is { } result)
+                            {
+                                resultPanel.Children.Clear();
+                                AddSavedResultLine(resultPanel, result.Summary);
+                                if (result.Collection is { } collection) RenderResultContent(collection, result.Draft, resultPanel);
+                                resultPanel.Visibility = Visibility.Visible;
+                                resultPanel.StartBringIntoView();
+                            }
+                            else
+                            {
+                                // Retire only the exact-run panel. The separate opening observation
+                                // is historical and never treated as this run’s result.
+                                resultPanel.Children.Clear();
+                                resultPanel.Visibility = Visibility.Collapsed;
+                            }
+                            if (follow && OwnsStatusRead() && stopControl != null)
+                                stopControl.IsEnabled = !stopAttempted
+                                    && GoalResearchSavedCollectionPresenter.MayRequestStop(revision, runId, latest, previouslyEnded: endedObserved);
+                            return !endedObserved;
+                        }
+                    }
                     panel.Children.Insert(4, runObservation);
                     panel.Children.Insert(5, checkRun);
+                    panel.Children.Insert(6, watchRun);
 
                     if (stopAttempted)
                         ShowObservation(GoalResearchSavedCollectionPresenter.PresentStopObservation(revision, runId, overview, italian));
@@ -784,10 +875,13 @@ namespace PaRuX.Views
                         panel.Children.Insert(4, stop);
                         stop.Click += async (_, _) =>
                         {
-                            if (!OwnsReview() || !stop.IsEnabled || !checkRun.IsEnabled || stopAttempted || endedObserved) return;
+                            if (!OwnsReview() || !stop.IsEnabled || (!checkRun.IsEnabled && cancelStatusWatch is null)
+                                || stopAttempted || endedObserved) return;
+                            DetachStatusWatch(); // Explicit Stop takes priority over a read in flight.
                             stopAttempted = true;
                             stop.IsEnabled = false;
                             checkRun.IsEnabled = false;
+                            watchRun.IsEnabled = false;
                             review.IsPrimaryButtonEnabled = false;
                             review.IsSecondaryButtonEnabled = false;
                             if (revise != null) revise.IsEnabled = false;
@@ -812,7 +906,7 @@ namespace PaRuX.Views
                             {
                                 _status.Text = message;
                                 ShowObservation(message);
-                                checkRun.IsEnabled = true;
+                                RestoreStatusControls();
                             }
                         };
                     }

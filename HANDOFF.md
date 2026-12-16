@@ -1,3 +1,5 @@
+- **Windows PRX-AUTO-003 / watch an exact run:** An owner may briefly watch one already reviewed run using the existing owner-bound read, at most five reads in 20 seconds. Cancel Watch never stops research, and explicit Stop retires the watch before dispatch. The 75 linked checks and four parses passed. Native WinUI, loopback scheduling, Gaming and physical recovery were NOT RUN.
+
 - **Windows BIC-09 / exact finding path:** Review findings for one exact reported path without opening a file or changing Apply. Existing filters remain in effect, and a vanished path's group stays empty instead of broadening. The 250 linked and extracted inert-handler checks passed. Native WinUI, VS Code and real Apply were NOT RUN.
 
 - **Windows BIC-13 / image color balance:** The normal Chat image editor adds reversible warm/cool settings while preserving alpha, the original and explicit reviewed-copy save. Grayscale and zero saturation suppress warmth without losing the draft setting. Seventy-five linked synthetic pixel and approval checks passed. Native WIC, WinUI and actual save were NOT RUN.

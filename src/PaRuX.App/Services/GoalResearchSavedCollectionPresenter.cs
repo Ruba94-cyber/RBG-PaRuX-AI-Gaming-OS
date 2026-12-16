@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services;
@@ -16,6 +18,45 @@ internal static class GoalResearchSavedCollectionPresenter
     internal static bool MatchesAvailableRevision(string revision, GoalResearchScheduleOverview? observed) =>
         !string.IsNullOrEmpty(revision) && observed is { StateUnavailable: false, Approval: { } approval }
         && string.Equals(approval.Revision, revision, StringComparison.Ordinal);
+
+    private static bool MatchesReviewedApproval(GoalResearchScopeApproval reviewed, GoalResearchScheduleOverview? observed) =>
+        observed is { Approval: { Scope: { ApprovedHosts: { } returnedHosts } current } approval }
+        && MatchesAvailableRevision(reviewed.Revision, observed)
+        && reviewed.Scope is { ApprovedHosts: { } hosts } scope
+        && approval.IntervalMinutes == reviewed.IntervalMinutes && approval.ApprovedUtc == reviewed.ApprovedUtc
+        && current.SearchPhrase == scope.SearchPhrase && current.MaxPages == scope.MaxPages
+        && returnedHosts.SequenceEqual(hosts, StringComparer.Ordinal);
+
+    internal const int MaximumWatchReads = 5;
+    internal static readonly TimeSpan WatchCadence = TimeSpan.FromSeconds(3);
+    internal static readonly TimeSpan WatchBudget = TimeSpan.FromSeconds(20);
+
+    // Every read is the caller's existing owner-bound capability for exactly this
+    // approval. Never adopt another run or poll indefinitely after a lost read.
+    internal static async Task ReadExactRunStatusAsync(GoalResearchScopeApproval reviewed, Guid runId, bool follow,
+        Func<CancellationToken, Task<GoalResearchScheduleDetails?>> read,
+        Func<GoalResearchScheduleDetails?, bool> publish,
+        Func<bool> ownsReview, Func<CancellationToken, Task> wait, CancellationToken ct)
+    {
+        if (runId == Guid.Empty) return;
+        int maximum = follow ? MaximumWatchReads : 1;
+        try
+        {
+            for (int i = 0; i < maximum; i++)
+            {
+                if (ct.IsCancellationRequested || !ownsReview()) return;
+                var observed = await read(ct);
+                if (ct.IsCancellationRequested || !ownsReview()) return;
+                if (!MatchesReviewedApproval(reviewed, observed?.Overview)) observed = null;
+                if (!publish(observed) || i + 1 == maximum || ct.IsCancellationRequested || !ownsReview()) return;
+                if (ObserveRun(reviewed.Revision, runId, observed?.Overview)
+                    is not (RunObservation.Active or RunObservation.Parked or RunObservation.ParkedWhilePaused or RunObservation.StopPending))
+                    return;
+                await wait(ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
 
     private static RunObservation ObserveRun(string revision, Guid runId, GoalResearchScheduleOverview? observed)
     {
@@ -139,14 +180,9 @@ internal static class GoalResearchSavedCollectionPresenter
         GoalResearchScheduleDetails? observed, bool italian)
     {
         string Text(string en, string it) => italian ? it : en;
-        if (observed?.Overview is not { Approval: { Scope: { } current } approval } overview ||
-            !MatchesAvailableRevision(reviewed.Revision, overview) || runId == Guid.Empty ||
-            reviewed.Scope is not { ApprovedHosts: { } hosts } scope ||
-            current.ApprovedHosts is not { } returnedHosts ||
-            approval.IntervalMinutes != reviewed.IntervalMinutes || approval.ApprovedUtc != reviewed.ApprovedUtc ||
-            current.SearchPhrase != scope.SearchPhrase || current.MaxPages != scope.MaxPages ||
-            !returnedHosts.SequenceEqual(hosts, StringComparer.Ordinal))
-            return null;
+        if (observed?.Overview is not { } overview || !MatchesReviewedApproval(reviewed, overview)
+            || runId == Guid.Empty) return null;
+        GoalResearchScope scope = reviewed.Scope;
 
         // A new claim clears LastSettledRun and LastOutcome but keeps the
         // previous saved collection. That durable receipt names only the

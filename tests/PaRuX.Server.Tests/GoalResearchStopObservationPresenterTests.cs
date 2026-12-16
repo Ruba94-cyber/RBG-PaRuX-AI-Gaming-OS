@@ -162,8 +162,8 @@ public sealed class GoalResearchStopObservationPresenterTests
         Assert.Contains("PresentParkedSchedule(overview,", view);
         int poll = view.IndexOf("checkRun.Click +=", StringComparison.Ordinal);
         int retain = view.IndexOf("RetainStopEvidence(stopAttempted, revision, runId, latest)", poll, StringComparison.Ordinal);
-        int render = view.IndexOf("afterStop: stopAttempted", poll, StringComparison.Ordinal);
-        int enable = view.IndexOf("stopControl.IsEnabled = !stopAttempted", poll, StringComparison.Ordinal);
+        int render = view.IndexOf("afterStop: stopAttempted", retain, StringComparison.Ordinal);
+        int enable = view.IndexOf("stopControl.IsEnabled = !stopAttempted", render, StringComparison.Ordinal);
         Assert.True(poll >= 0 && retain > poll && render > retain && enable > render);
     }
 
@@ -472,9 +472,11 @@ public sealed class GoalResearchStopObservationPresenterTests
         Assert.True(begin >= 0);
         int end = view.IndexOf("stop.Click +=", begin, StringComparison.Ordinal);
         Assert.True(end > begin);
-        string check = view[begin..end];
+        int controls = view.LastIndexOf("Action? cancelStatusWatch", begin, StringComparison.Ordinal);
+        Assert.True(controls >= 0);
+        string check = view[controls..end];
         Assert.Contains("GetGoalResearchScheduleReviewedAsync(reviewPeer, revision, deadline.Token)", check);
-        Assert.Contains("latest = observed.Overview;", check);
+        Assert.Contains("latest = exactDetails?.Overview;", check);
         Assert.Contains("deadline.Token.ThrowIfCancellationRequested();", check);
         Assert.Contains("PresentExactRunResult(approval, runId, exactDetails, italian)", check);
         Assert.Contains("resultPanel.Children.Clear();", check);
@@ -484,13 +486,18 @@ public sealed class GoalResearchStopObservationPresenterTests
         Assert.True(freeze > historical);
 
         Assert.Contains("revision, runId, latest, italian, afterStop: stopAttempted", check);
-        Assert.Contains("if (!OwnsReview()) return;", check);
+        Assert.Contains("approval, runId, follow, ReadStatusAsync, ShowRunStatus, OwnsStatusRead,", check);
         Assert.Contains("stopControl.IsEnabled = !stopAttempted", check);
         int retainEnd = check.IndexOf("RetainEndedEvidence(endedObserved, revision, runId, latest)", StringComparison.Ordinal);
-        int updateLabel = check.IndexOf("previouslyEnded: endedObserved", StringComparison.Ordinal);
+        int updateLabel = check.IndexOf("previouslyEnded: endedObserved", retainEnd, StringComparison.Ordinal);
         Assert.True(retainEnd >= 0 && updateLabel > retainEnd);
         Assert.Contains("MayRequestStop(revision, runId, latest, previouslyEnded: endedObserved)", check);
         Assert.Contains("stopAttempted || endedObserved) return;", view[end..]);
+        Assert.Contains("DetachStatusWatch(); // Explicit Stop takes priority", view[end..]);
+        Assert.Contains("statusGeneration++;\n                        cancelStatusWatch = null;", check);
+        Assert.Contains("statusLifetime.CancelAsync()", check);
+        Assert.Contains("if (OwnsStatusRead())", check);
+        Assert.Contains("if (follow && OwnsStatusRead() && stopControl != null)", check);
 
         Assert.DoesNotContain("Visibility = overview.StopRequested", view[..begin]);
         int method = view.IndexOf("private async Task ManageGoalSchedulesAsync()", StringComparison.Ordinal);
