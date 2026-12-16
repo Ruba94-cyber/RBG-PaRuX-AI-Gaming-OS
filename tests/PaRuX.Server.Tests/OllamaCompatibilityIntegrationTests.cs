@@ -1068,6 +1068,54 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     }
 
     [Theory]
+    [InlineData("/api/chat", true, 0)]
+    [InlineData("/api/chat", false, 128)]
+    [InlineData("/api/generate", true, 131072)]
+    [InlineData("/api/generate", false, null)]
+    public async Task Native_repeat_window_reaches_the_provider_without_changing_other_options(
+        string route, bool stream, int? window)
+    {
+        const string sse = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+        const string json = """{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}""";
+        using var provider = new RecordingProviderHandler(stream ? sse : json, stream ? "text/event-stream" : "application/json");
+        using var providerHttp = new HttpClient(provider);
+        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
+        using HttpClient client = CreateAuthenticatedClient(appFactory);
+        string content = route == "/api/chat" ? ChatMsg : "\"prompt\":\"test\"";
+        string options = JsonSerializer.Serialize(new { repeat_last_n = window, repeat_penalty = 1.15, num_predict = 4 });
+        string request = $$"""{"model":"parux-main",{{content}},"stream":{{(stream ? "true" : "false")}},"options":{{options}} }""";
+        using HttpResponseMessage response = await client.PostAsync(route, JsonBody(request));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        string[] lines = (await response.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        using JsonDocument terminal = JsonDocument.Parse(lines[^1]);
+        Assert.True(terminal.RootElement.GetProperty("done").GetBoolean());
+        using JsonDocument forwarded = JsonDocument.Parse(Assert.IsType<string>(provider.LastRequestBody));
+        Assert.Equal(window.HasValue, forwarded.RootElement.TryGetProperty("repeat_last_n", out var value));
+        if (window.HasValue) Assert.Equal(window.Value, value.GetInt32());
+        Assert.Equal(1.15, forwarded.RootElement.GetProperty("repeat_penalty").GetDouble());
+        Assert.Equal(4, forwarded.RootElement.GetProperty("max_tokens").GetInt32());
+        Assert.Equal(stream, forwarded.RootElement.GetProperty("stream").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("/api/chat", "-1")]
+    [InlineData("/api/generate", "131073")]
+    [InlineData("/api/chat", "1.25")]
+    [InlineData("/api/generate", "\"64\"")]
+    public async Task Unsupported_repeat_window_returns_400_before_provider_dispatch(string route, string window)
+    {
+        string content = route == "/api/chat" ? ChatMsg : "\"prompt\":\"test\"";
+        string request = $$"""{"model":"parux-main",{{content}},"options":{"repeat_last_n":{{window}} } }""";
+        int callsBefore = _rejected.ProviderCalls;
+        using HttpResponseMessage response = await _rejected.PostAsync(route, request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using JsonDocument reply = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Contains("options.repeat_last_n must be an integer from 0 to 131072",
+            reply.RootElement.GetProperty("error").GetString());
+        Assert.Equal(callsBefore, _rejected.ProviderCalls);
+    }
+
+    [Theory]
     [InlineData("/api/chat", false, "-0.001")]
     [InlineData("/api/chat", true, "1.001")]
     [InlineData("/api/generate", false, "1.001")]

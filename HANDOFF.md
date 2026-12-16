@@ -1,3 +1,5 @@
+- **Windows BIC-05 / repetition history:** Native Ollama Chat and Generate now forward bounded explicit `repeat_last_n` windows, including zero, without changing defaults or residency. The unsupported full-context sentinel and invalid values are rejected before backend dispatch. Eight linked in-memory HTTP and 102 sampler checks passed; the full application factory suite, real SDKs, local inference and native Windows were NOT RUN.
+
 - **Windows PRX-AUTO-001/004 / draft step finder:** Search the current draft by title or explicit #number and go to the exact existing step without rebuilding its controls or discarding edits. The 136 linked checks and three source parses passed. Native WinUI, keyboard focus, durable save and runtime execution were NOT RUN.
 
 - **Windows BIC-13 / GLB part isolation:** Preview just the exact selected original part as a read-only wireframe with independent framing. Hiding or changing selection retires the preview and leaves the original and any reviewed copy unchanged. Thirty-nine linked checks passed; native WinUI, touch and slicer acceptance were NOT RUN.

@@ -17,10 +17,11 @@ public static class OllamaCompatibilityEndpoints
 {
     private const int CompatibilitySchemaVersion = 1;
     private const int MaximumImagesPerMessage = 4;
+    private const int MaximumRepeatWindowTokens = 131_072;
     private const int MaximumImageBase64Characters = 16 * 1024 * 1024;
     private static readonly IReadOnlyList<string> SupportedSamplingOptions = Array.AsReadOnly(
         new[] { "temperature", "top_p", "top_k", "min_p", "seed", "stop", "num_predict", "frequency_penalty",
-            "presence_penalty", "repeat_penalty" });
+            "presence_penalty", "repeat_penalty", "repeat_last_n" });
 
     public static void MapOllamaCompatibilityEndpoints(this WebApplication app)
     {
@@ -1080,6 +1081,16 @@ public static class OllamaCompatibilityEndpoints
                 || !double.IsFinite(factor) || factor is < 0.01 or > 100)
                 throw new OllamaCompatibilityException("options.repeat_penalty must be a finite number from 0.01 to 100");
             request["repeat_penalty"] = factor;
+        }
+        // The bundled llama-server samplers accept only explicit nonnegative
+        // windows, not Ollama's -1 (full context). Cap history allocated by
+        // a request; do not silently substitute a window or change residency.
+        if (options["repeat_last_n"] is JsonNode windowNode)
+        {
+            if (windowNode is not JsonValue windowValue || !windowValue.TryGetValue(out int window)
+                || window is < 0 or > MaximumRepeatWindowTokens)
+                throw new OllamaCompatibilityException("options.repeat_last_n must be an integer from 0 to 131072; the full-context sentinel (-1) is not supported");
+            request["repeat_last_n"] = window;
         }
         // Ollama and llama-server both use -1 for a random seed. Keep it
         // explicit instead of relying on the provider's configured seed default.

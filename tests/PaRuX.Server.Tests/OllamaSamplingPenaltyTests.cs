@@ -57,9 +57,40 @@ public sealed class OllamaSamplingPenaltyTests
         Assert.Contains("top_k", options);
         Assert.Contains("min_p", options);
         Assert.Contains("repeat_penalty", options);
-        Assert.DoesNotContain("repeat_last_n", options);
+        Assert.Contains("repeat_last_n", options);
         Assert.DoesNotContain("num_ctx", options);
         Assert.False(capability.GetProperty("chat").GetProperty("keep_alive").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 64)]
+    [InlineData(false, 131072)]
+    [InlineData(true, null)]
+    public void Repeat_window_is_exact_and_independent_of_other_penalties(bool generate, int? window)
+    {
+        string body = Body(JsonSerializer.Serialize(new { repeat_last_n = window, repeat_penalty = 1.15,
+            frequency_penalty = 0.25 }), generate);
+        using var request = JsonDocument.Parse(OllamaCompatibilityEndpoints.ToOpenAiRequest(body, "local-model", generate));
+        Assert.Equal(window.HasValue, request.RootElement.TryGetProperty("repeat_last_n", out var returned));
+        if (window.HasValue) Assert.Equal(window.Value, returned.GetInt32());
+        Assert.Equal(1.15, request.RootElement.GetProperty("repeat_penalty").GetDouble());
+        Assert.Equal(0.25, request.RootElement.GetProperty("frequency_penalty").GetDouble());
+    }
+
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("-2")]
+    [InlineData("131073")]
+    [InlineData("2147483648")]
+    [InlineData("1.5")]
+    [InlineData("\"64\"")]
+    [InlineData("true")]
+    public void Unsupported_repeat_windows_do_not_translate(string window)
+    {
+        var error = Assert.ThrowsAny<Exception>(() => OllamaCompatibilityEndpoints.ToOpenAiRequest(
+            Body($$"""{"repeat_last_n":{{window}}}""", generate: false), "local-model", generate: false));
+        Assert.Contains("options.repeat_last_n must be an integer from 0 to 131072", error.Message);
     }
 
     [Theory]
