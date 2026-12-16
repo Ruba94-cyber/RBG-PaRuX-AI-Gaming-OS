@@ -272,6 +272,65 @@ public sealed class KnowledgeLargePdfTests : IDisposable
         Assert.True(File.Exists(path));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Interrupted_folder_update_keeps_the_last_diagnostic_snapshot(bool cancel)
+    {
+        MakePdf("alpha.pdf", 4, "ALPHA_SOURCE", blankPage: 2);
+        MakePdf("beta.pdf", 4, "BETA_SOURCE", blankPage: 3);
+        using KnowledgeIndex index = Index();
+        await index.IndexFolderAsync("corporate", Docs);
+        await index.IndexFolderAsync("independent", Docs);
+        var previous = index.Problems("corporate").OrderBy(p => p.RelativePath).ToArray();
+        Assert.Equal(2, previous.Length);
+        Assert.All(previous, p => Assert.Equal("partial", p.Kind));
+
+        MakePdf("alpha.pdf", 5, "REPAIRED_ALPHA");
+        MakePdf("beta.pdf", 5, "REPAIRED_BETA");
+        using var cts = new CancellationTokenSource();
+        var interrupt = new ImmediateProgress(p =>
+        {
+            if (p.State != "running" || p.FilesSeen != 2) return;
+            if (cancel) cts.Cancel();
+            else throw new SqliteException("synthetic full volume", 13);
+        });
+        if (cancel)
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => index.IndexFolderAsync("corporate", Docs, interrupt, ct: cts.Token));
+        else
+            Assert.True(KnowledgeIndex.IsIndexDiskFull(await Assert.ThrowsAsync<SqliteException>(
+                () => index.IndexFolderAsync("corporate", Docs, interrupt, ct: cts.Token))));
+
+        using KnowledgeIndex reopened = Index();
+        Assert.Equal(previous, reopened.Problems("corporate").OrderBy(p => p.RelativePath).ToArray());
+        Assert.Equal(1, (await reopened.IndexFolderAsync("corporate", Docs)).Unchanged);
+        Assert.Empty(reopened.Problems("corporate"));
+        Assert.Equal(previous, reopened.Problems("independent").OrderBy(p => p.RelativePath).ToArray());
+    }
+
+    [Fact]
+    public async Task Failed_diagnostic_publication_rolls_back_the_source_replacement()
+    {
+        MakePdf("partial.pdf", 4, "BEFORE_REPAIR", blankPage: 2);
+        using KnowledgeIndex index = Index();
+        await index.IndexFolderAsync("corporate", Docs);
+        var previous = Assert.Single(index.Problems("corporate"));
+        MakePdf("partial.pdf", 5, "AFTER_REPAIR", blankPage: 2, secondBlankPage: 3);
+        using var db = new SqliteConnection("Data Source=" + Database);
+        db.Open();
+        using SqliteCommand cmd = db.CreateCommand();
+        cmd.CommandText = @"CREATE TRIGGER reject_second_snapshot BEFORE INSERT ON kn_problems
+WHEN NEW.reason LIKE '2 PDF page(s)%'
+BEGIN SELECT RAISE(ABORT, 'synthetic write refusal'); END;";
+        cmd.ExecuteNonQuery();
+
+        await Assert.ThrowsAsync<SqliteException>(() => index.IndexFolderAsync("corporate", Docs));
+        using KnowledgeIndex reopened = Index();
+        Assert.Equal(previous, Assert.Single(reopened.Problems("corporate")));
+        Assert.NotEmpty(reopened.Search("AFTER_REPAIR_PAGE_0004", KnowledgeSearchMode.Exact));
+    }
+
     private sealed class AmbiguousPageOcr : IOcrEngine
     {
         public string Name => "synthetic-ambiguous-page-ocr";

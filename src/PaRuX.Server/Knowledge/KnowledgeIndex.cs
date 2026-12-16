@@ -443,8 +443,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             StringComparer.OrdinalIgnoreCase);
 
         await Checkpoint().ConfigureAwait(false);
-        lock (_gate) { using SqliteConnection c = Open(); Exec(c, "DELETE FROM kn_problems WHERE source_id=$s;", ("$s", sourceId)); }
-        foreach (string dir in failedDirs) AddProblem(sourceId, Rel(root, dir), "folder", "Folder is not accessible; its files were left as they were.");
+        // A stopped or interrupted traversal must not replace the previous diagnostic
+        // snapshot with only the files reached so far. Document checkpoints are independent.
+        var problems = new List<IndexFileProblem>();
+        void AddProblem(string rel, string kind, string reason) => problems.Add(new(rel, kind, reason));
+        foreach (string dir in failedDirs) AddProblem(Rel(root, dir), "folder", "Folder is not accessible; its files were left as they were.");
         // Entry names have not passed the hidden/sensitive policy. Keep them private
         // to this scan and report at most one source-level problem for each class.
         int unavailable = 0, denied = 0;
@@ -455,10 +458,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         }
         failed += denied + unavailable;
         if (denied > 0)
-            AddProblem(sourceId, ".", "access", "Access to some entry metadata was denied; affected previous index entries were left unchanged.");
+            AddProblem(".", "access", "Access to some entry metadata was denied; affected previous index entries were left unchanged.");
         if (unavailable > 0)
-            AddProblem(sourceId, ".", "io", "Some entry metadata could not be read; affected previous index entries were left unchanged.");
-        foreach ((string rel, string reason) in skippedByPolicy) { skipped++; AddProblem(sourceId, rel, "skipped(policy)", reason); }
+            AddProblem(".", "io", "Some entry metadata could not be read; affected previous index entries were left unchanged.");
+        foreach ((string rel, string reason) in skippedByPolicy) { skipped++; AddProblem(rel, "skipped(policy)", reason); }
 
         foreach (string file in files)
         {
@@ -473,12 +476,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
 
             FileInfo info;
             try { info = new FileInfo(file); if (!info.Exists) { skipped++; continue; } }
-            catch (Exception) { failed++; AddProblem(sourceId, Rel(root, file), "access", "File is not accessible."); continue; }
+            catch (Exception) { failed++; AddProblem(Rel(root, file), "access", "File is not accessible."); continue; }
             // Large text-layer PDFs use bounded page staging even under the Eco
             // profile. The 2 GiB hard cap still prevents unbounded structured input.
             bool largePdf = IsLargePdf(file, info, _options.LargePdfPageThreshold);
             long admittedFileBytes = largePdf ? Math.Max(maxFileBytes, 2L << 30) : maxFileBytes;
-            if (info.Length > admittedFileBytes) { skipped++; AddProblem(sourceId, Rel(root, file), "skipped", "Larger than the configured size limit."); continue; }
+            if (info.Length > admittedFileBytes) { skipped++; AddProblem(Rel(root, file), "skipped", "Larger than the configured size limit."); continue; }
 
             long ticks = info.LastWriteTimeUtc.Ticks;
             (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion, bool oldArchiveProjection)? existing = Lookup(sourceId, file);
@@ -500,7 +503,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             string hash;
             try { hash = await HashAsync(file, ct, control == null ? null : Checkpoint, InitialHashReadForTests).ConfigureAwait(false); }
             catch (OperationCanceledException) { throw; }
-            catch (Exception) { failed++; AddProblem(sourceId, Rel(root, file), "access", "File could not be read (in use or no permission)."); continue; }
+            catch (Exception) { failed++; AddProblem(Rel(root, file), "access", "File could not be read (in use or no permission)."); continue; }
 
             await Checkpoint().ConfigureAwait(false);
             if (existing is { } same && same.hash == hash && !refreshParser)
@@ -541,7 +544,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                             control, progress, Snap, limits, ocrMode, ct), priority, ct).ConfigureAwait(false);
                     indexed++;
                     if (result.EmptyPages > 0)
-                        AddProblem(sourceId, Rel(root, file), "partial",
+                        AddProblem(Rel(root, file), "partial",
                             result.EmptyPages + " PDF page(s) have no extracted or successfully recognised OCR text."
                             + " They are NOT searchable; review OCR configuration and source scans.");
                 }
@@ -551,7 +554,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 catch (Exception ex) when (!IsIndexDiskFull(ex))
                 {
                     failed++;
-                    AddProblem(sourceId, Rel(root, file), "failed",
+                    AddProblem(Rel(root, file), "failed",
                         "Large PDF indexing failed: " + ex.GetType().Name
                         + ". The last checkpoint is retained; retry this source to resume.");
                 }
@@ -566,7 +569,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             if (doc.ProvenSnapshotSha256 is { } snapshot && !string.Equals(snapshot, hash, StringComparison.OrdinalIgnoreCase))
             {
                 failed++;
-                AddProblem(sourceId, Rel(root, file), "changed", "Document changed while being indexed; retry this source.");
+                AddProblem(Rel(root, file), "changed", "Document changed while being indexed; retry this source.");
                 // Preserve either a private retry row or a previously safe row when a digest twin moved.
                 if (existing == null && (withheldTarget != null || movedAdditiveTwin != null) && twin is { } changedTwin)
                     onDisk.Add(changedTwin.path);
@@ -577,7 +580,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             {
                 // An additive rescan cannot delete an older safe row when refreshing it fails.
                 failed++;
-                AddProblem(sourceId, Rel(root, file), "failed", doc.Note ?? "Could not refresh the archive.");
+                AddProblem(Rel(root, file), "failed", doc.Note ?? "Could not refresh the archive.");
                 if (movedAdditiveTwin is { } prior) onDisk.Add(prior.path);
                 continue;
             }
@@ -599,11 +602,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                     // Leave the last successful projection and its original metadata intact.
                     // Comparing against that metadata also makes the next update retry a failed replacement.
                     MarkPreviousIndexedVersion(existing.Value.id);
-                    AddProblem(sourceId, Rel(root, file), "failed",
+                    AddProblem(Rel(root, file), "failed",
                         (doc.Note ?? "Could not be read.") + " Any searchable text is from the last successful version, not this update. Retry this source.");
                     continue;
                 }
-                AddProblem(sourceId, Rel(root, file), "failed", doc.Note ?? "Could not be read.");
+                AddProblem(Rel(root, file), "failed", doc.Note ?? "Could not be read.");
                 // A failed or unversioned rescan cannot replace a withheld row or lose its refresh marker.
                 if (withheldTarget != null)
                 {
@@ -612,9 +615,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                     continue;
                 }
             }
-            else if (doc.Tier == DocumentTier.MetadataOnly) { metaOnly++; if (doc.Note != null) AddProblem(sourceId, Rel(root, file), "metadata-only", doc.Note); }
-            else { indexed++; if (doc.Note != null) AddProblem(sourceId, Rel(root, file), "partial", doc.Note); }
-            if (doc.Truncated) AddProblem(sourceId, Rel(root, file), "truncated", "Read up to the configured limit; the rest is not indexed.");
+            else if (doc.Tier == DocumentTier.MetadataOnly) { metaOnly++; if (doc.Note != null) AddProblem(Rel(root, file), "metadata-only", doc.Note); }
+            else { indexed++; if (doc.Note != null) AddProblem(Rel(root, file), "partial", doc.Note); }
+            if (doc.Truncated) AddProblem(Rel(root, file), "truncated", "Read up to the configured limit; the rest is not indexed.");
 
             Store(sourceId, file, info, ticks, hash, doc, duplicateOf, existing?.id ?? movedAdditiveTwin?.id, ocrMode,
                 withheldTarget != null || additiveExisting || additiveTwin ? ct : CancellationToken.None);
@@ -629,7 +632,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         // Deleted files are removed after the walk so a rename is recognised first; an incomplete observation is not a deletion.
         await Checkpoint().ConfigureAwait(false);
         removed += RemoveMissing(sourceId, onDisk, unreadableDirectories, failedDirs, unclassifiedEntries);
-        IndexProgress final = Snap(ct.IsCancellationRequested ? "cancelled" : "done");
+        PublishProblems(sourceId, problems, ct);
+        IndexProgress final = Snap("done");
         progress?.Report(final);
         return final;
     }
@@ -739,9 +743,33 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         }
     }
 
-    private void AddProblem(string sourceId, string rel, string kind, string reason)
+    private void PublishProblems(string sourceId, IReadOnlyList<IndexFileProblem> problems, CancellationToken ct)
     {
-        lock (_gate) { using SqliteConnection c = Open(); Exec(c, "INSERT INTO kn_problems VALUES($s,$p,$k,$r);", ("$s", sourceId), ("$p", rel), ("$k", kind), ("$r", reason)); }
+        lock (_gate)
+        {
+            ct.ThrowIfCancellationRequested();
+            using SqliteConnection c = Open();
+            using SqliteTransaction tx = c.BeginTransaction();
+            using SqliteCommand cmd = c.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "DELETE FROM kn_problems WHERE source_id=$s;";
+            cmd.Parameters.AddWithValue("$s", sourceId);
+            cmd.ExecuteNonQuery();
+            cmd.CommandText = "INSERT INTO kn_problems(source_id,rel_path,kind,reason) VALUES($s,$p,$k,$r);";
+            SqliteParameter path = cmd.Parameters.Add("$p", SqliteType.Text);
+            SqliteParameter kind = cmd.Parameters.Add("$k", SqliteType.Text);
+            SqliteParameter reason = cmd.Parameters.Add("$r", SqliteType.Text);
+            foreach (IndexFileProblem problem in problems)
+            {
+                ct.ThrowIfCancellationRequested();
+                path.Value = problem.RelativePath;
+                kind.Value = problem.Kind;
+                reason.Value = problem.Reason;
+                cmd.ExecuteNonQuery();
+            }
+            ct.ThrowIfCancellationRequested();
+            tx.Commit();
+        }
     }
 
     private (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion, bool oldArchiveProjection)? Lookup(string sourceId, string path)
