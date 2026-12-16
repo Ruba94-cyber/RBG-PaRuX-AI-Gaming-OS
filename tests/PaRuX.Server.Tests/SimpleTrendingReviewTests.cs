@@ -59,6 +59,46 @@ public sealed class SimpleTrendingReviewTests
         Assert.Equal(1, calls);
     }
 
+    [Fact]
+    public async Task Batch_options_admit_only_selected_files_and_keep_the_requested_order()
+    {
+        var (catalog, rows) = Fixture();
+        foreach (char entry in "def")
+        {
+            var candidate = Candidate(entry, entry);
+            catalog.Candidates.Add(candidate);
+            rows.Add(candidate.Key, Row(candidate));
+        }
+        var extra = Candidate('0', 0);
+        catalog.Candidates.Add(extra);
+        rows.Add(extra.Key, Row(extra));
+
+        var options = Assert.IsType<SimpleTrendingReview>(
+            SimpleTrendingReview.CaptureBatchOptions(catalog, Now, Peer, rows.GetValueOrDefault));
+        Assert.Equal(new[] { "f", "e", "d", "c", "b", "a" }.Select(c => $"fixture/model-{c} · {c}.gguf"),
+            options.Labels);
+        Assert.Null(options.Select([5, 5]));
+        Assert.Null(options.Select([0, 1, 5]));
+        Assert.Null(options.Select([6]));
+        int reads = 0;
+        Task<CandidateMeasuredShortlistRead> Read(IReadOnlyList<CandidateUtilityComparisonRequest> requests, CancellationToken _)
+        {
+            reads++;
+            Assert.Equal(new[] { "a.gguf", "d.gguf" }, requests.Select(row => row.ManagedFileName));
+            Assert.All(requests, row => Assert.Equal(row.CandidateKey, row.ReviewedPublisherSha256));
+            return Task.FromResult(new CandidateMeasuredShortlistRead("NoWinner", "quality_insufficient_runs",
+                [], null, null, null, null));
+        }
+
+        Assert.Null(await options.CompareAsync(true, () => true, Read, false, default));
+        Assert.Equal(0, reads);
+        var selected = Assert.IsType<SimpleTrendingReview>(options.Select([5, 2]));
+        bool Owns() => selected.Matches(catalog, Now, rows.GetValueOrDefault);
+        catalog.Candidates.Single(c => c.Key == new string('f', 64)).IgnoredUtc = Now;
+        Assert.Contains("No winner", await selected.CompareAsync(true, Owns, Read, false, default));
+        Assert.Equal(1, reads);
+    }
+
     [Theory]
     [InlineData("expired")]
     [InlineData("failed")]

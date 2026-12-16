@@ -36,7 +36,7 @@ public sealed partial class ModelHubView
             button => UseSimpleCohortAsync(button, "check"));
         _simpleCohortStop = Add("Stop this evaluation…", "Interrompi questa valutazione…", "Stop",
             button => UseSimpleCohortAsync(button, "stop"));
-        _simpleCohortCompare = Add("Compare saved batch measurements…", "Confronta le misure salvate del gruppo…", "Compare",
+        _simpleCohortCompare = Add("Compare saved evidence for these files…", "Confronta le evidenze salvate per questi file…", "Compare",
             button => UseSimpleCohortAsync(button, "compare"));
         _simpleCohortLeave = Add("Leave batch review", "Lascia il gruppo", "Leave", _ =>
         {
@@ -88,7 +88,7 @@ public sealed partial class ModelHubView
         }
         if (_refreshBusy || _catalogStale || TryGetShortlistInventoryPeer() is not { } peer
             || PaRuXServerController.TryReadReviewedCoreIdentity() != peer
-            || SimpleTrendingReview.Capture(_discoveryCatalog, DateTime.UtcNow, peer, GetCandidateManualChatReview) is not { } offered)
+            || SimpleTrendingReview.CaptureBatchOptions(_discoveryCatalog, DateTime.UtcNow, peer, GetCandidateManualChatReview) is not { } offered)
         {
             result.Text = T("No current installed Standard batch is available from Trending.",
                 "Nessun gruppo Standard installato disponibile dalle Tendenze correnti.");
@@ -113,8 +113,22 @@ public sealed partial class ModelHubView
                 Content = T("Plan five separate runs per selected file", "Pianifica cinque prove separate per file selezionato")
             };
             content.Children.Add(repeat);
-            var boxes = offered.Labels.Select(label => new CheckBox { Content = label }).ToArray();
-            foreach (var box in boxes) content.Children.Add(box);
+            string[] labels = offered.Labels.ToArray();
+            var first = new ComboBox
+            {
+                Header = T("First file", "Primo file"), ItemsSource = labels,
+                MaxDropDownHeight = 220, HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            var second = new ComboBox
+            {
+                Header = T("Second file (optional)", "Secondo file (facoltativo)"),
+                ItemsSource = new[] { T("No second file", "Nessun secondo file") }.Concat(labels).ToArray(),
+                SelectedIndex = 0, MaxDropDownHeight = 220, HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            AutomationProperties.SetAutomationId(first, "ModelHub_Start_CohortFirstFile");
+            AutomationProperties.SetAutomationId(second, "ModelHub_Start_CohortSecondFile");
+            content.Children.Add(first);
+            if (labels.Length > 1) content.Children.Add(second);
             var dialog = new ContentDialog
             {
                 XamlRoot = root, Title = T("Choose the local comparison batch", "Scegli il gruppo di confronto locale"),
@@ -122,14 +136,14 @@ public sealed partial class ModelHubView
                 CloseButtonText = T("Cancel", "Annulla"), IsPrimaryButtonEnabled = false,
                 DefaultButton = ContentDialogButton.Close
             };
-            foreach (var box in boxes)
-            {
-                box.Checked += (_, _) => dialog.IsPrimaryButtonEnabled = true;
-                box.Unchecked += (_, _) => dialog.IsPrimaryButtonEnabled = boxes.Any(row => row.IsChecked == true);
-            }
+            bool ValidSelection() => first.SelectedIndex >= 0
+                && second.SelectedIndex >= 0 && first.SelectedIndex != second.SelectedIndex - 1;
+            first.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = ValidSelection();
+            second.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = ValidSelection();
             AutomationProperties.SetAutomationId(dialog, "ModelHub_Start_CohortSelection");
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary || !CanShow()) return;
-            int[] selected = Enumerable.Range(0, boxes.Length).Where(i => boxes[i].IsChecked == true).ToArray();
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary || !CanShow() || !ValidSelection()) return;
+            int[] selected = second.SelectedIndex == 0 ? [first.SelectedIndex]
+                : [first.SelectedIndex, second.SelectedIndex - 1];
             if (offered.Select(selected) is not { } batch || generation != _refreshGeneration || _refreshBusy || _catalogStale
                 || TryGetShortlistInventoryPeer() != peer || PaRuXServerController.TryReadReviewedCoreIdentity() != peer
                 || !batch.Matches(_discoveryCatalog, DateTime.UtcNow, GetCandidateManualChatReview))
@@ -211,8 +225,8 @@ public sealed partial class ModelHubView
             else if (action == "compare" && batch.CanCompare)
             {
                 if (!await ConfirmSimpleCohortAsync(root, "Compare these exact files?", "Confrontare questi file esatti?",
-                    batch.DescribeProgress(StartItalian) + "\n\n" + T("Compare saved measurements against the verified active reference. Completing the planned runs does not qualify a model or change your recommendation.",
-                        "Confronta le misure salvate con il riferimento attivo verificato. Completare le prove pianificate non qualifica un modello né modifica la raccomandazione."),
+                    batch.DescribeProgress(StartItalian) + "\n\n" + T("Core compares eligible saved measurements for these exact files against the verified active reference. This can include earlier runs outside this batch. Completing the planned runs does not qualify a model or change your recommendation.",
+                        "Il Core confronta le misure salvate idonee per questi file con il riferimento attivo verificato. Può includere prove precedenti esterne a questo gruppo. Completare le prove pianificate non qualifica un modello né modifica la raccomandazione."),
                     "Compare", "Confronta")) return;
 
                 message = await batch.ReadMeasurementsAsync(true, ports, Owns, StartItalian, operation.Token)

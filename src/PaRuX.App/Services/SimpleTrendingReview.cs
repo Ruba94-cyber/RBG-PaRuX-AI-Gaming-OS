@@ -44,10 +44,20 @@ internal sealed class SimpleTrendingReview
     }
 
     internal static SimpleTrendingReview? Capture(ModelDiscoveryCatalog? catalog, DateTime nowUtc,
-        WorkflowQueueIdentity peer, Func<string, GeneralChatCandidateReview?> read)
+        WorkflowQueueIdentity peer, Func<string, GeneralChatCandidateReview?> read) =>
+        CaptureOptions(catalog, nowUtc, peer, read, 2);
+
+    // Batch setup may offer more exact files to the owner, but every reviewed
+    // batch and comparison still accepts at most two explicitly selected files.
+    internal static SimpleTrendingReview? CaptureBatchOptions(ModelDiscoveryCatalog? catalog, DateTime nowUtc,
+        WorkflowQueueIdentity peer, Func<string, GeneralChatCandidateReview?> read) =>
+        CaptureOptions(catalog, nowUtc, peer, read, 6);
+
+    private static SimpleTrendingReview? CaptureOptions(ModelDiscoveryCatalog? catalog, DateTime nowUtc,
+        WorkflowQueueIdentity peer, Func<string, GeneralChatCandidateReview?> read, int limit)
     {
         if (CurrentObservation(catalog, nowUtc) is not { } observation) return null;
-        var rows = new List<GeneralChatCandidateReview>(2);
+        var rows = new List<GeneralChatCandidateReview>(limit);
         var uniqueRows = catalog!.Candidates.GroupBy(c => c.Key, StringComparer.Ordinal)
             .Where(group => group.Count() == 1).Select(group => group.Single());
         foreach (var candidate in uniqueRows.OrderByDescending(c => c.PublisherDownloads)
@@ -58,7 +68,7 @@ internal sealed class SimpleTrendingReview
                     StringComparison.OrdinalIgnoreCase) || old.File.Sha256 == row.File.Sha256))
                 continue;
             rows.Add(row);
-            if (rows.Count == 2) break;
+            if (rows.Count == limit) break;
         }
         return rows.Count == 0 ? null : new(observation, peer, rows.ToArray());
     }
@@ -95,7 +105,8 @@ internal sealed class SimpleTrendingReview
         Func<IReadOnlyList<CandidateUtilityComparisonRequest>, CancellationToken, Task<CandidateMeasuredShortlistRead>> read,
         bool italian, CancellationToken ct, Action<string>? reviewCandidate = null)
     {
-        if (!confirmed || !ownsReview() || ct.IsCancellationRequested || Interlocked.Exchange(ref _consumed, 1) != 0)
+        if (_rows.Length is < 1 or > 2 || !confirmed || !ownsReview() || ct.IsCancellationRequested
+            || Interlocked.Exchange(ref _consumed, 1) != 0)
             return null;
         var requests = _rows.Select(row => new CandidateUtilityComparisonRequest(row.File.CandidateKey,
             row.File.LocalFile.FileName)
