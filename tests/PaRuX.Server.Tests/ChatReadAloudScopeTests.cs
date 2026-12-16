@@ -304,6 +304,24 @@ public sealed class ChatReadAloudScopeTests
         Assert.Contains("ct.ThrowIfCancellationRequested();", player[(nativePlay + "player.Play();".Length)..catchAfter]);
     }
 
+    [Fact]
+    public void Cached_chat_hide_stops_only_narration_and_new_playback_requires_the_visible_source()
+    {
+        const string viewPath = "src/PaRuX.App/Views/ChatView.xaml.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, viewPath))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, viewPath));
+        string narration = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/ChatView.StoryNarration.cs"));
+        Assert.Contains("RegisterPropertyChangedCallback(VisibilityProperty", view);
+        Assert.Contains("if (Visibility != Visibility.Visible) StopHiddenStoryNarration();", view);
+        Assert.Contains("if (_activeNarrationPlayback is not null) StopReadAloud();", narration);
+        Assert.Contains("if (XamlRoot is not { } root || !OwnsStoryNarrationPlaybackView(button, root)) return;", narration);
+        Assert.Contains("bool Owns() => OwnsStoryNarrationPlaybackView(button, root) && OwnsReadAloud(attempt, root);", narration);
+        Assert.Contains("IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root)", narration);
+        Assert.Contains("&& button.IsLoaded && ReferenceEquals(button.XamlRoot, root);", narration);
+    }
+
     private static TaskCompletionSource Gate() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static (Conversation, ChatMessage) Chat()
     {

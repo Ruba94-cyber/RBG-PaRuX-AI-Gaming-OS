@@ -1,3 +1,5 @@
+- **Windows BIC-13 / saved narration lifetime:** Leaving the cached Chat stops an active saved narration or cancels its pending WAV read. A quick return cannot resume it; ordinary reply read-aloud is unchanged. Thirty-nine linked tests and six extracted-handler scenarios passed; the new contract failed on the parent. Native WinUI and playback were NOT RUN.
+
 - **Windows BIC-16 / discovery availability:** An empty-looking cohort no longer counts failed or unusable repository details as observed absence. Explicitly gated or valid empty details remain empty; independently admitted candidates keep their cohort labels. Twenty-eight linked offline tests passed (22 passed and six failed on the parent with the new cases). Live publisher and Windows Model Hub were NOT RUN; AUTO and downloads are unchanged.
 
 - **Windows BIC-10 / full JVM topology:** Reuse one lazy leaf map for exact Java and Kotlin imports during a full topology pass, preserving ambiguity and existing incremental reads. Sixty-three linked SQLite/resolver tests passed. A 1,005-path fixture confirmed one enumeration, not a timing result. Native 50,000-file Windows and LSP acceptance were NOT RUN.

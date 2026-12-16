@@ -125,8 +125,8 @@ public sealed partial class ChatView
 
     private async Task ToggleStoryNarrationAsync(Button button, Conversation owner, ChatMessage marker)
     {
+        if (XamlRoot is not { } root || !OwnsStoryNarrationPlaybackView(button, root)) return;
         if (ReferenceEquals(_readAloudButton, button)) { StopReadAloud(); return; }
-        if (!IsLoaded || XamlRoot is not { } root) return;
         if (GamingManager.Current.IsActive)
         {
             ShowTransientStatus(T("Local narration preview is paused during Gaming Mode.", "L’ascolto della narrazione è in pausa durante Gaming."));
@@ -146,7 +146,7 @@ public sealed partial class ChatView
         _readAloudButton = button;
         _activeNarrationPlayback = marker;
         SetStoryNarrationButtonState(button, active: true);
-        bool Owns() => OwnsReadAloud(attempt, root);
+        bool Owns() => OwnsStoryNarrationPlaybackView(button, root) && OwnsReadAloud(attempt, root);
         bool ExactScene() => Owns() && ChatCharacterReferencePolicy.TargetForNarrationMessage(owner, marker) is not null;
 
         try
@@ -183,6 +183,17 @@ public sealed partial class ChatView
         void ShowStaleNarration() => ShowTransientStatus(T(
             "This narration is no longer linked to the active scene revision in this chat.",
             "Questa narrazione non è più associata alla revisione corrente della scena in questa chat."));
+    }
+
+    private bool OwnsStoryNarrationPlaybackView(Button button, XamlRoot root) =>
+        IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root)
+        && button.IsLoaded && ReferenceEquals(button.XamlRoot, root);
+
+    private void StopHiddenStoryNarration()
+    {
+        // This page is cached: collapsing it does not raise Unloaded.
+        // Stop synchronously so even a fast hide/show cannot revive the old read.
+        if (_activeNarrationPlayback is not null) StopReadAloud();
     }
 
     private static void SetStoryNarrationButtonState(Button button, bool active)

@@ -169,6 +169,10 @@ namespace PaRuX.Views
 
             Loaded += OnLoaded;
             Unloaded += (_, _) => StopReadAloud();
+            RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible) StopHiddenStoryNarration();
+            });
             SizeChanged += OnChatViewSizeChanged;
         }
 
