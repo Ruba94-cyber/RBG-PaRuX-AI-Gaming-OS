@@ -274,6 +274,9 @@
         <Border x:Name="ChatBackgroundScrim" Grid.Row="1" Visibility="Collapsed" IsHitTestVisible="False" />
         <ScrollViewer
             x:Name="MessagesScroll"
+            AutomationProperties.AutomationId="Chat_Transcript_ScrollViewer"
+            AutomationProperties.Name="Chat transcript" loc:Loc.ItName="Messaggi della chat"
+            IsTabStop="True"
             Grid.Row="1"
             Padding="24,0,24,0"
             VerticalScrollBarVisibility="Auto"

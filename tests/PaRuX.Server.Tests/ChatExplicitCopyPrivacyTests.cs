@@ -7,6 +7,24 @@ namespace PaRuX.Server.Tests;
 public sealed class ChatExplicitCopyPrivacyTests
 {
     [Fact]
+    public void Earlier_message_paging_keeps_exact_chat_visit_and_keyboard_focus()
+    {
+        string render = ReadView(".RenderWindow.cs");
+        Assert.Contains("BuildLoadEarlierMessagesButton(hidden, owner, visit)", render);
+        string pager = render[render.IndexOf("private Button BuildLoadEarlierMessagesButton(", StringComparison.Ordinal)..];
+        InOrder(pager, "ReferenceEquals(button.XamlRoot, root)", "OwnsComposerVisit(owner, visit)",
+            "MessagesPanel.Children.Contains(button)", "if (!OwnsPager()) return;",
+            "button.FocusState == FocusState.Keyboard", "FocusManager.GetFocusedElement(root), button",
+            "MessagesScroll.Focus(FocusState.Keyboard)", "if (!OwnsPager()) return;",
+            "GrowBudget(owner.Messages.Count, _renderedMessageBudget)",
+            "preserveViewport: true, owner: owner");
+        Assert.DoesNotContain("ChatSession.Current", pager);
+        Assert.DoesNotContain("remains saved", pager);
+        string xaml = ReadView(".xaml");
+        InOrder(xaml, "x:Name=\"MessagesScroll\"", "Chat_Transcript_ScrollViewer", "IsTabStop=\"True\"");
+    }
+
+    [Fact]
     public void Privacy_badge_updates_on_an_exact_local_visit_without_Core_status()
     {
         string view = ReadView();

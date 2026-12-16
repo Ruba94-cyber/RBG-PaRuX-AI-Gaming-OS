@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Input;
 using PaRuX.Models;
 using PaRuX.Services;
 
@@ -99,7 +101,7 @@ namespace PaRuX.Views
                 : ChatRenderWindowPolicy.ClampBudget(messages.Count, _renderedMessageBudget);
 
             int hidden = ChatRenderWindowPolicy.HiddenCount(messages.Count, _renderedMessageBudget);
-            if (hidden > 0) MessagesPanel.Children.Add(BuildLoadEarlierMessagesButton(hidden));
+            if (hidden > 0) MessagesPanel.Children.Add(BuildLoadEarlierMessagesButton(hidden, owner, visit));
 
             int start = ChatRenderWindowPolicy.StartIndex(messages.Count, _renderedMessageBudget);
             for (int index = start; index < messages.Count; index++)
@@ -135,7 +137,7 @@ namespace PaRuX.Views
             }
         }
 
-        private Button BuildLoadEarlierMessagesButton(int hiddenCount)
+        private Button BuildLoadEarlierMessagesButton(int hiddenCount, Conversation owner, ComposerAttachmentVisit? visit)
         {
             int nextCount = Math.Min(ChatRenderWindowPolicy.HistoryPageSize, hiddenCount);
             var button = new Button
@@ -145,15 +147,29 @@ namespace PaRuX.Views
                 Margin = new Thickness(0, 0, 0, 8),
                 Padding = new Thickness(12, 6, 12, 6)
             };
-            ToolTipService.SetToolTip(button,
-                T("Only the chat visual tree is paged. The complete conversation remains saved and available to PaRuX.", "Solo l'albero visivo della chat è paginato. L'intera conversazione resta salvata e disponibile per PaRuX."));
-            button.Click += (s, e) =>
+            AutomationProperties.SetAutomationId(button, "Chat_LoadEarlierMessages_Button");
+            ToolTipService.SetToolTip(button, T(
+                "Shows older messages from this conversation. This does not save or sync anything.",
+                "Mostra i messaggi precedenti di questa conversazione, senza salvare o sincronizzare nulla."));
+            button.Click += (_, _) =>
             {
-                List<ChatMessage> messages = ChatSession.Current.Conversation.Messages;
-                _renderedMessageBudget = ChatRenderWindowPolicy.GrowBudget(
-                    messages.Count,
-                    _renderedMessageBudget);
-                RebuildMessagesWindowed(resetBudget: false, preserveViewport: true);
+                if (XamlRoot is not { } root) return;
+                bool OwnsPager() => IsLoaded && Visibility == Visibility.Visible
+                    && button.IsLoaded && button.Visibility == Visibility.Visible && button.IsEnabled
+                    && ReferenceEquals(XamlRoot, root) && ReferenceEquals(button.XamlRoot, root)
+                    && OwnsComposerVisit(owner, visit) && MessagesPanel.Children.Contains(button);
+                if (!OwnsPager()) return;
+
+                // Focus the existing scroll surface before removing the focused pager.
+                // This keeps keyboard scrolling available even on the final older page.
+                if (button.FocusState == FocusState.Keyboard
+                    && ReferenceEquals(FocusManager.GetFocusedElement(root), button)
+                    && MessagesScroll.IsLoaded && ReferenceEquals(MessagesScroll.XamlRoot, root))
+                    MessagesScroll.Focus(FocusState.Keyboard);
+                if (!OwnsPager()) return;
+
+                _renderedMessageBudget = ChatRenderWindowPolicy.GrowBudget(owner.Messages.Count, _renderedMessageBudget);
+                RebuildMessagesWindowed(resetBudget: false, preserveViewport: true, owner: owner);
             };
             return button;
         }
