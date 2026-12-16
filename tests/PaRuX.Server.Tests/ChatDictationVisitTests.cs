@@ -13,7 +13,7 @@ public sealed class ChatDictationVisitTests
         string view = ReadView();
         InOrder(Member(view, "private void OnConversationChanged()", "private void OnMessageAdded("),
             "Interlocked.Increment(ref _dictationVisualRevision)", "ObserveComposerVisit(ChatSession.Current.Conversation)", "RetireDictationForHistoryChange();",
-            "_dispatcher.TryEnqueue(", "_composerOwner = current;", "_boundAttachmentVisit = visit;");
+            "_dispatcher.TryEnqueue(", "if (changedVisit && !TryBindComposerEditor(current, visit)) return;");
         InOrder(Member(view, "private void RetireDictationForHistoryChange(", "private readonly WavPlayer"),
             "Volatile.Read(ref _dictationAttempt) is not { } attempt", "attempt.Retire();",
             "Volatile.Read(ref _dictationSequence) == attempt.Sequence", "_ptt.OnStartFailed();",
@@ -87,7 +87,7 @@ public sealed class ChatDictationVisitTests
         Assert.Contains("DictationRowAdded += OnDictationRowAdded;", view, StringComparison.Ordinal);
         Assert.DoesNotContain("ConversationChanged -= OnConversationChanged", windowed, StringComparison.Ordinal);
         InOrder(Member(view, "private void OnConversationChanged()", "private void OnMessageAdded("),
-            "_boundAttachmentVisit = visit;", "RebuildMessagesWindowed(resetBudget: true, preserveViewport: false, owner: current)");
+            "if (changedVisit && !TryBindComposerEditor(current, visit)) return;", "RebuildMessagesWindowed(resetBudget: true, preserveViewport: false, owner: current)");
         InOrder(Member(view, "private void OnDictationRowAdded(", "private void PaintMessageAdded("),
             "Interlocked.Read(ref _dictationVisualRevision)", "Volatile.Read(ref _observedAttachmentVisit)",
             "session.OwnsDictationRow(row)", "_dispatcher.TryEnqueue", "IsLoaded && visualRevision ==",

@@ -32,7 +32,7 @@ public sealed class ChatExplicitCopyPrivacyTests
             "_observedAttachmentVisit = _boundAttachmentVisit", "RefreshConversationPrivacyBadge(_composerOwner, _boundAttachmentVisit);");
         InOrder(Member(view, "private void OnConversationChanged()", "private void OnMessageAdded("),
             "ReferenceEquals(visit, Volatile.Read(ref _observedAttachmentVisit))", "ReferenceEquals(visit.Owner, current)",
-            "_composerOwner = current;", "_boundAttachmentVisit = visit;", "RefreshConversationPrivacyBadge(current, visit);");
+            "if (changedVisit && !TryBindComposerEditor(current, visit)) return;", "RefreshConversationPrivacyBadge(current, visit);");
         InOrder(Member(view, "private void RefreshConversationPrivacyBadge(", "private void RefreshLocalMediaTools("),
             "if (!OwnsComposerVisit(owner, visit)) return;",
             "IncognitoBadge.Visibility = owner.IsIncognito ? Visibility.Visible : Visibility.Collapsed;");
@@ -104,15 +104,30 @@ public sealed class ChatExplicitCopyPrivacyTests
     public void Private_composer_latch_outlives_the_previous_text_and_its_undo_stack()
     {
         string view = ReadView();
-        string change = Member(view, "private void OnConversationChanged()", "private void OnMessageAdded(");
-        InOrder(change, "bool replacePrivateEditorState = _composerDraftWasPrivate || _composerOwner?.IsIncognito == true || current.IsIncognito;",
-            "_composerDraftWasPrivate = replacePrivateEditorState;", "_composerOwner = current;", "if (changedVisit && InputBox != null)",
-            "InputBox.Text = draft;", "if (replacePrivateEditorState)", "InputBox.ClearUndoRedoHistory();",
-            "_composerDraftWasPrivate = current.IsIncognito;");
+        string bind = Member(view, "private bool TryBindComposerEditor(", "private bool OwnsComposerVisit(");
+        InOrder(bind, "bool replacePrivateEditorState = _composerDraftWasPrivate || _composerOwner?.IsIncognito == true || current.IsIncognito;",
+            "_composerDraftWasPrivate = replacePrivateEditorState;", "InputBox.Text = draft;",
+            "if (replacePrivateEditorState)", "InputBox.ClearUndoRedoHistory();", "if (!StillObserved()) return false;",
+            "_composerDraftWasPrivate = current.IsIncognito;", "_composerOwner = current;", "_boundAttachmentVisit = visit;");
         Assert.Contains("_composerDraftWasPrivate = _composerOwner.IsIncognito;", view);
 
         string text = Member(view, "private void InputBox_TextChanged(", "private void InputBox_GotFocus(");
-        InOrder(text, "!current.IsIncognito", "ChatDraftCoordinator.Current.SaveDraft(current.Id, InputBox.Text);");
+        InOrder(text, "!OwnsComposerVisit(current, _boundAttachmentVisit)) return;",
+            "!current.IsIncognito && !_composerDraftWasPrivate", "ChatDraftCoordinator.Current.SaveDraft(current.Id, InputBox.Text);");
+    }
+
+    [Fact]
+    public void Composer_send_draft_and_activation_do_not_consume_the_editor_until_its_exact_visit_is_bound()
+    {
+        string view = ReadView();
+        InOrder(Member(view, "private bool OwnsComposerVisit(", "private void RefreshConversationPrivacyBadge("),
+            "ReferenceEquals(_boundAttachmentVisit, visit)", "ReferenceEquals(Volatile.Read(ref _observedAttachmentVisit), visit)",
+            "ReferenceEquals(ChatSession.Current.Conversation, owner)");
+        InOrder(Member(view, "private void Send()", "private void HideStatus()"),
+            "if (!OwnsComposerVisit(owner, _boundAttachmentVisit)) return;", "string text = InputBox.Text");
+        InOrder(Member(view, "private bool CanRestoreWorkspaceComposerDraft(", "public void ShowTransientStatus("),
+            "OwnsComposerVisit(current, _boundAttachmentVisit)", "ChatDraftCoordinator.Current.HasDraft(current.Id)",
+            "if (CanRestoreWorkspaceComposerDraft(current))", "InputBox.Text = ChatDraftCoordinator.Current.GetDraft(current.Id);");
     }
 
     [Fact]

@@ -64,7 +64,8 @@ public sealed class DesktopChatWireHistoryTests
     {
         string view = ReadSource("Views", "ChatView.xaml.cs");
         Assert.Contains("if (!ReferenceEquals(_composerOwner, owner)) return;", view);
-        Assert.Contains("if (ReferenceEquals(_composerOwner, current) && !current.IsIncognito)", view);
+        Assert.Contains("|| !OwnsComposerVisit(current, _boundAttachmentVisit)) return;", view);
+        Assert.Contains("if (!current.IsIncognito && !_composerDraftWasPrivate)", view);
         Assert.Contains("string draft = current.IsIncognito ? string.Empty :", view);
         string client = ReadSource("Services", "ChatClient.cs");
         Assert.Contains("DesktopChatWireHistory.CompletionPath(incognito)", client);
@@ -89,7 +90,7 @@ public sealed class DesktopChatWireHistoryTests
             "|| !ReferenceEquals(visit.Owner, current)) return;",
             "bool changedVisit = !ReferenceEquals(_boundAttachmentVisit, visit);",
             "if (changedVisit)", "_pendingAttachments.Clear();", "_audioDurations.Clear();",
-            "RefreshAttachmentPanel();", "}", "_composerOwner = current;", "_boundAttachmentVisit = visit;",
+            "RefreshAttachmentPanel();", "}", "if (changedVisit && !TryBindComposerEditor(current, visit)) return;",
             "if (_boundedChatRenderingInitialized)",
             "RebuildMessagesWindowed(resetBudget: true, preserveViewport: false, owner: current)");
         Assert.Equal(1, rebind.Split("_pendingAttachments.Clear();", StringSplitOptions.None).Length - 1);
@@ -118,12 +119,15 @@ public sealed class DesktopChatWireHistoryTests
         Assert.Contains("!owner.IsIncognito && OwnsComposerVisit(owner, visit)", view);
         int audio = view.IndexOf("private async void AttachAudio_Click", StringComparison.Ordinal);
         Assert.True(audio >= 0);
-        int copied = view.IndexOf("StorageFile stored = await file.CopyAsync(", audio, StringComparison.Ordinal);
-        Assert.True(copied > audio);
-        int guarded = view.IndexOf("if (!CanAttachToComposer(owner, visit)) return;", copied, StringComparison.Ordinal);
-        int adopted = view.IndexOf("_pendingAttachments.Add(attachment);", copied, StringComparison.Ordinal);
-        Assert.True(guarded > copied && adopted > guarded);
+        InOrder(view[audio..], "if (!CanAttachToComposer(owner, visit)) return;",
+            "if (!await CopyToExactComposerAsync(owner, visit, destination, extensionName, attachment,",
+            "await file.CopyAsync(stage, name, NameCollisionOption.FailIfExists)", "RefreshAttachmentPanel();");
         string drop = ReadSource("Views", "ChatView.Drop.cs");
+        int exactCopy = drop.IndexOf("private async Task<bool> CopyToExactComposerAsync(", StringComparison.Ordinal);
+        Assert.True(exactCopy >= 0);
+        InOrder(drop[exactCopy..], "string copiedPath = await copy(stage, payloadName);",
+            "if (!CanAttachToComposer(owner, visit)) return false;",
+            "File.Move(stagedFile, final, overwrite: false);", "_pendingAttachments.Add(attachment);");
         Assert.Contains("AttachStorageItemsAsync(owner, visit, await e.DataView.GetStorageItemsAsync())", drop);
         Assert.Contains("AttachStorageItemsAsync(owner, visit, await view.GetStorageItemsAsync())", drop);
         Assert.Contains("if (!OwnsComposerVisit(owner, visit)) return;", drop);

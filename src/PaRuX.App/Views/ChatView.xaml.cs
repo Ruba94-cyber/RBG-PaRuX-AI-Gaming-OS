@@ -496,26 +496,11 @@ namespace PaRuX.Views
                 {
                     _voiceConversation?.Stop();
                 }
-                bool replacePrivateEditorState = _composerDraftWasPrivate || _composerOwner?.IsIncognito == true || current.IsIncognito;
-                _composerDraftWasPrivate = replacePrivateEditorState;
-                _composerOwner = current;
-                _boundAttachmentVisit = visit;
+                if (changedVisit && !TryBindComposerEditor(current, visit)) return;
                 RefreshConversationPrivacyBadge(current, visit);
                 RefreshLocalMediaTools(current);
-                string? currentId = current.Id;
-                RefreshDocumentScopeForConversation(currentId);
-                string draft = current.IsIncognito ? string.Empty : ChatDraftCoordinator.Current.GetDraft(currentId);
-                if (changedVisit && InputBox != null)
-                {
-                    if (InputBox.Text != draft)
-                    {
-                        InputBox.Text = draft;
-                        InputBox.SelectionStart = draft.Length;
-                    }
-                    if (replacePrivateEditorState)
-                        InputBox.ClearUndoRedoHistory();
-                    _composerDraftWasPrivate = current.IsIncognito;
-                }
+                RefreshDocumentScopeForConversation(current.Id);
+                if (changedVisit) UpdateRouteLabel();
                 if (_boundedChatRenderingInitialized)
                     RebuildMessagesWindowed(resetBudget: true, preserveViewport: false, owner: current);
                 else
@@ -2702,6 +2687,36 @@ namespace PaRuX.Views
         // Composer
         // ------------------------------------------------------------------
 
+        private bool TryBindComposerEditor(Conversation current, ComposerAttachmentVisit visit)
+        {
+            if (InputBox is null || !StillObserved()) return false;
+            bool replacePrivateEditorState = _composerDraftWasPrivate || _composerOwner?.IsIncognito == true || current.IsIncognito;
+            _composerDraftWasPrivate = replacePrivateEditorState;
+            string draft = current.IsIncognito ? string.Empty : ChatDraftCoordinator.Current.GetDraft(current.Id);
+
+            // The previous view retains editor ownership until the text and any
+            // private undo history have been replaced. Reentrant text/send events
+            // see an unbound visit, never the old text under the new owner.
+            if (InputBox.Text != draft)
+            {
+                InputBox.Text = draft;
+                if (!StillObserved()) return false;
+                InputBox.SelectionStart = draft.Length;
+            }
+            if (!StillObserved()) return false;
+            if (replacePrivateEditorState)
+                InputBox.ClearUndoRedoHistory();
+            if (!StillObserved()) return false;
+            _composerDraftWasPrivate = current.IsIncognito;
+            _composerOwner = current;
+            _boundAttachmentVisit = visit;
+            return true;
+
+            bool StillObserved() => ReferenceEquals(visit.Owner, current)
+                && ReferenceEquals(Volatile.Read(ref _observedAttachmentVisit), visit)
+                && ReferenceEquals(ChatSession.Current.Conversation, current);
+        }
+
         private bool OwnsComposerVisit(Conversation owner, ComposerAttachmentVisit? visit) =>
             visit is not null && ReferenceEquals(visit.Owner, owner)
             && ReferenceEquals(_boundAttachmentVisit, visit)
@@ -3746,7 +3761,9 @@ namespace PaRuX.Views
         private void InputBox_TextChanged(object sender, TextChangedEventArgs e)
         {
             Conversation current = ChatSession.Current.Conversation;
-            if (ReferenceEquals(_composerOwner, current) && !current.IsIncognito)
+            if (!ReferenceEquals(sender, InputBox) || !ReferenceEquals(_composerOwner, current)
+                || !OwnsComposerVisit(current, _boundAttachmentVisit)) return;
+            if (!current.IsIncognito && !_composerDraftWasPrivate)
                 ChatDraftCoordinator.Current.SaveDraft(current.Id, InputBox.Text);
             UpdateRouteLabel();
         }
@@ -4168,17 +4185,20 @@ namespace PaRuX.Views
             StatusRing.IsActive = false;
         }
 
-        /// <summary>Shows a short-lived note (tray action result, copy confirmation, ...).</summary>
+        private bool CanRestoreWorkspaceComposerDraft(Conversation current) =>
+            !current.IsIncognito && !_composerDraftWasPrivate && ReferenceEquals(_composerOwner, current)
+            && OwnsComposerVisit(current, _boundAttachmentVisit) && ChatDraftCoordinator.Current.HasDraft(current.Id)
+            && InputBox != null && string.IsNullOrEmpty(InputBox.Text);
+
+        /// <summary>Restores the current composer on workspace activation.</summary>
         public void OnWorkspaceActivated()
         {
             try
             {
-                string? currentId = ChatSession.Current.Conversation?.Id;
-                if (ReferenceEquals(_composerOwner, ChatSession.Current.Conversation)
-                    && _composerOwner?.IsIncognito == false && ChatDraftCoordinator.Current.HasDraft(currentId)
-                    && InputBox != null && string.IsNullOrEmpty(InputBox.Text))
+                Conversation current = ChatSession.Current.Conversation;
+                if (CanRestoreWorkspaceComposerDraft(current))
                 {
-                    InputBox.Text = ChatDraftCoordinator.Current.GetDraft(currentId);
+                    InputBox.Text = ChatDraftCoordinator.Current.GetDraft(current.Id);
                 }
                 InputBox?.Focus(FocusState.Programmatic);
                 if (InputBox != null && !string.IsNullOrEmpty(InputBox.Text))
