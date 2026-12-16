@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using PaRuX.Services;
 using Xunit;
 
@@ -29,8 +31,30 @@ public sealed class CorporateBackupExportCopyTests : IDisposable
         using var archived = ZipFile.OpenRead(published);
         using var member = new StreamReader(Assert.Single(archived.Entries).Open());
         Assert.Equal("this is a synthetic manifest", await member.ReadToEndAsync());
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
+        {
+            // Inspect the final name after the move, not just the temporary file
+            // or the intended ACL. Never emit account SIDs if this fails.
+            FileSecurity acl = new FileInfo(published).GetAccessControl(AccessControlSections.Access);
+            Assert.True(acl.AreAccessRulesProtected, "The published ZIP permits inherited access.");
+            using var identity = WindowsIdentity.GetCurrent();
+            SecurityIdentifier user = identity.User ?? throw new InvalidOperationException("No current-user SID.");
+            var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            FileSystemAccessRule[] rules = acl.GetAccessRules(includeExplicit: true, includeInherited: true,
+                targetType: typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().ToArray();
+            Assert.True(rules.All(rule => !rule.IsInherited
+                && rule.AccessControlType == AccessControlType.Allow
+                && rule.FileSystemRights == FileSystemRights.FullControl
+                && (rule.IdentityReference.Equals(user) || rule.IdentityReference.Equals(system))),
+                "The published ZIP contains an unexpected access rule.");
+            Assert.True(rules.Any(rule => rule.IdentityReference.Equals(user))
+                && rules.Any(rule => rule.IdentityReference.Equals(system)),
+                "The published ZIP lacks an expected explicit access grant.");
+        }
+        else
+        {
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(published));
+        }
     }
 
     [Fact]

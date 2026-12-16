@@ -43,6 +43,14 @@ if (-not $wrapper.Contains("'run-server-tests-throttled.ps1') -Configuration Rel
     throw 'The combined runner no longer delegates full server work to the checked Release/x64 throttle.'
 }
 
+# The local focused runner must exercise publication of an inert ZIP on Windows,
+# but that evidence must not remove the independent Corporate machine requirement.
+if ([regex]::Matches($wrapper, "'CorporateBackupExportCopyTests'").Count -ne 1 -or
+    -not $wrapper.Contains('-RequiredClasses $focusedClasses') -or
+    -not $wrapper.Contains("'Corporate clean PC'")) {
+    throw 'The combined runner must exercise backup copy regressions without certifying a Corporate clean PC.'
+}
+
 # The filtered UI lane is a closed set of exact, positively reviewed Facts.
 # Inspect but do not execute the native runner, its restore, or its tests.
 $uiAst = [System.Management.Automation.Language.Parser]::ParseFile($invocations[0].Path, [ref]$null, [ref]$null)

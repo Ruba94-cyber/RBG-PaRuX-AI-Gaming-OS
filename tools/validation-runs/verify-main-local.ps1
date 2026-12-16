@@ -146,6 +146,8 @@ try {
         'PlayniteReturnWatchPolicyTests', 'McpToolCallAdmissionTests', 'StreamingMcpToolLoopTests',
         'ChatTokenUsageTests', 'ChatTokenUsageSourceContractTests',
         'TemporaryGameModServiceTests', 'MultilingualEmbeddingTests', 'CorporateCpuMemoryPlannerTests',
+        # Synthetic temporary ZIP and native-file ACL on Windows, not Corporate clean-PC acceptance.
+        'CorporateBackupExportCopyTests',
         'ConsoleSupportAppLifecycleTests', 'SupportAppTests', 'GameDownloadManagerTests',
         'PortableGameInstallServiceTests', 'KnowledgeIndexTests', 'KnowledgeLargePdfTests',
         'GenericExtractorTests', 'ModelHubRefreshRequestTests', 'ModelHubSearchRequestTests',

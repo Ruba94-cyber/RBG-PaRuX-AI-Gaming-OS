@@ -1,3 +1,5 @@
+- **Windows Corporate / backup ACL test preparation:** The focused local validation now selects the synthetic backup-copy cases. On Windows the success fixture inspects the actual published ZIP's protected access list without emitting account identifiers. Eleven portable linked tests and the static architecture/filter checks passed; Windows ACL and Corporate clean-PC acceptance were NOT RUN.
+
 - **Windows BIC-13 / Create speech timing:** The saved speech review shows bounded one-second PCM peak intervals from the existing validated write, with no playback, re-open or new save. Twenty-three linked writer and ownership checks passed. Both new Speech and interrupted-Video helpers are explicitly linked in the existing Server test project. Native WinUI, audio playback and the real voice runtime were NOT RUN.
 
 - **Windows PRX-AUTO-001/004 / whole-draft input preview:** Test placeholder substitution across all current draft steps before saving; the review shows counts or the first blocking step without storing the sample or running the workflow. Forty linked preflight and regression checks passed. Native WinUI and real save/run were NOT RUN.
