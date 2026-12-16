@@ -124,7 +124,8 @@ internal sealed class UiTestApplication : IDisposable
         bool enableRuntimeActionRefusalFixture = false,
         bool enableAudioModelHubFixture = false,
         string? uiLanguage = null,
-        bool seedComicComparisonHistory = false)
+        bool seedComicComparisonHistory = false,
+        bool seedChatImageHistory = false)
     {
         string isolatedRoot = Path.Combine(Repository.Root, ".ai", "artifacts", "ui-data");
         // Keep Git object/worktree paths below the Windows legacy path limit; the artifact
@@ -198,8 +199,9 @@ internal sealed class UiTestApplication : IDisposable
             initialSettings["AgentCodingWorkspaceRoot"] = initialAgentCodingWorkspaceRoot;
         if (restartDataRoot == null)
             File.WriteAllText(SettingsPath, JsonSerializer.Serialize(initialSettings));
-        if (restartDataRoot == null && (seedConversationHistoryCount > 0 || seedComicComparisonHistory))
-            SeedConversationHistory(Path.Combine(_testRoot, "parux.db"), seedConversationHistoryCount, seedComicComparisonHistory);
+        if (restartDataRoot == null && (seedConversationHistoryCount > 0 || seedComicComparisonHistory || seedChatImageHistory))
+            SeedConversationHistory(Path.Combine(_testRoot, "parux.db"), seedConversationHistoryCount,
+                seedComicComparisonHistory, seedChatImageHistory);
 
         // The previous test's Core needs a moment to exit after its window closes. Only 3 of the ~64 test classes waited for
         // this themselves; wait here for every test so a lingering Core is never racing the new one for its port and state.
@@ -599,7 +601,8 @@ internal sealed class UiTestApplication : IDisposable
         return children;
     }
 
-    private static void SeedConversationHistory(string databasePath, int count, bool seedComicComparisonHistory)
+    private static void SeedConversationHistory(string databasePath, int count, bool seedComicComparisonHistory,
+        bool seedChatImageHistory)
     {
         using var connection = new SqliteConnection("Data Source=" + databasePath + ";Mode=ReadWriteCreate");
         connection.Open();
@@ -678,6 +681,16 @@ VALUES($id, $title, $created, $updated, $document);";
             created.Value = now.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
             updated.Value = created.Value;
             document.Value = SyntheticComicComparisonHistory.Document(now);
+            insert.ExecuteNonQuery();
+        }
+
+        if (seedChatImageHistory)
+        {
+            id.Value = SyntheticChatImageHistory.Id;
+            title.Value = SyntheticChatImageHistory.Title;
+            created.Value = now.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+            updated.Value = created.Value;
+            document.Value = SyntheticChatImageHistory.Document(Path.GetDirectoryName(databasePath)!, now);
             insert.ExecuteNonQuery();
         }
 
