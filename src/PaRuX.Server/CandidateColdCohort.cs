@@ -224,20 +224,31 @@ internal sealed class CandidateColdCohort
         if (!Current(witness, nowUtc) || Reference.Phase != ColdCohortPhase.Observed
             || Challenger.Phase != ColdCohortPhase.Observed || nowUtc > DeadlineUtc
             || nowUtc < Challenger.TerminalUtc || witness!.ObservedUtc < Challenger.TerminalUtc
-            || snapshot.Count > CandidateColdReceiptStore.MaximumReceipts
-            || snapshot.Any(row => row is null) || snapshot.Select(row => row.AttemptId).Distinct().Count() != snapshot.Count)
+            || !ValidSnapshot(snapshot))
             return false;
-        return MatchesRetained(Reference, AdmittedWitness.Reference) && MatchesRetained(Challenger, AdmittedWitness.Challenger);
+        return MatchesRetained(snapshot, Reference, AdmittedWitness.Reference)
+            && MatchesRetained(snapshot, Challenger, AdmittedWitness.Challenger);
+    }
 
-        bool MatchesRetained(ColdCohortSlot slot, ColdCohortPlan plan)
-        {
-            var receipt = snapshot.SingleOrDefault(row => row.AttemptId == slot.AttemptId);
-            if (!IsObserved(receipt, slot, plan, slot.TerminalUtc!.Value) || Digest(receipt!) != slot.ReceiptSha256) return false;
-            // Do not resurrect an older success over a newer (or time-tied) matching identity,
-            // including failure or unknown evidence with no usable launch environment.
-            return !snapshot.Any(row => row.AttemptId != slot.AttemptId && plan.File.Matches(row.Identity)
-                && (!Utc(row.RecordedUtc) || row.RecordedUtc >= receipt!.RecordedUtc));
-        }
+    internal bool HasRetainedReference(IReadOnlyList<CandidateColdReceipt> snapshot) =>
+        Reference.Phase == ColdCohortPhase.Observed && ValidSnapshot(snapshot)
+        && MatchesRetained(snapshot, Reference, AdmittedWitness.Reference);
+
+    internal static bool SameReceipt(CandidateColdReceipt? a, CandidateColdReceipt? b) =>
+        a is not null && b is not null && a.AttemptId == b.AttemptId && Digest(a) == Digest(b);
+
+    private static bool ValidSnapshot(IReadOnlyList<CandidateColdReceipt> snapshot) =>
+        snapshot.Count <= CandidateColdReceiptStore.MaximumReceipts && snapshot.All(row => row is not null)
+        && snapshot.Select(row => row.AttemptId).Distinct().Count() == snapshot.Count;
+
+    private bool MatchesRetained(IReadOnlyList<CandidateColdReceipt> snapshot, ColdCohortSlot slot, ColdCohortPlan plan)
+    {
+        var receipt = snapshot.SingleOrDefault(row => row.AttemptId == slot.AttemptId);
+        if (!IsObserved(receipt, slot, plan, slot.TerminalUtc!.Value) || Digest(receipt!) != slot.ReceiptSha256) return false;
+        // Do not resurrect an older success over a newer (or time-tied) matching identity,
+        // including failure or unknown evidence with no usable launch environment.
+        return !snapshot.Any(row => row.AttemptId != slot.AttemptId && plan.File.Matches(row.Identity)
+            && (!Utc(row.RecordedUtc) || row.RecordedUtc >= receipt!.RecordedUtc));
     }
 
     private CandidateColdCohort Terminal(ColdCohortSide side, ColdCohortSlot slot, DateTime now,
