@@ -2,6 +2,12 @@ using System;
 
 namespace PaRuX.Contracts;
 
+/// <summary>Compressed byte limit shared by the Desktop uploader and Core admission.</summary>
+public static class BackupTransferLimits
+{
+    public const long MaximumCompressedImportBytes = 8L * 1024 * 1024 * 1024;
+}
+
 /// <summary>
 /// Describes what a PaRuX backup archive contains and which format version produced it, so a
 /// future PaRuX version can detect an older (or newer) backup and either handle it or refuse it

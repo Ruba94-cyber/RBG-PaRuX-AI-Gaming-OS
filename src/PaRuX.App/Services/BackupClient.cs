@@ -47,14 +47,22 @@ namespace PaRuX.Services
         public async Task<BackupImportResult> ImportAsync(byte[] zipBytes, CancellationToken ct, bool allowIncompleteRollbackSnapshot = false) =>
             (await ImportWithReceiptAsync(zipBytes, ct, allowIncompleteRollbackSnapshot).ConfigureAwait(false)).Result;
 
-        internal async Task<BackupImportResponsePolicy.RestoreSuccessEvidence> ImportWithReceiptAsync(
-            byte[] zipBytes, CancellationToken ct, bool allowIncompleteRollbackSnapshot = false)
+        internal Task<BackupImportResponsePolicy.RestoreSuccessEvidence> ImportWithReceiptAsync(
+            byte[] zipBytes, CancellationToken ct, bool allowIncompleteRollbackSnapshot = false) =>
+            ImportWithReceiptAsync(() => new ByteArrayContent(zipBytes), ct, allowIncompleteRollbackSnapshot);
+
+        internal Task<BackupImportResponsePolicy.RestoreSuccessEvidence> ImportWithReceiptAsync(
+            BackupRestoreUpload archive, CancellationToken ct, bool allowIncompleteRollbackSnapshot = false) =>
+            ImportWithReceiptAsync(archive.CreateContent, ct, allowIncompleteRollbackSnapshot);
+
+        private async Task<BackupImportResponsePolicy.RestoreSuccessEvidence> ImportWithReceiptAsync(
+            Func<HttpContent> createContent, CancellationToken ct, bool allowIncompleteRollbackSnapshot)
         {
             ServerBootstrap bootstrap = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
             using var request = new HttpRequestMessage(HttpMethod.Post, bootstrap.Endpoint.TrimEnd('/') + "/api/v2/backup/import"
                 + (allowIncompleteRollbackSnapshot ? "?allowIncompleteRollbackSnapshot=true" : string.Empty));
             request.Headers.Add("X-PaRuX-Token", bootstrap.Token);
-            request.Content = new ByteArrayContent(zipBytes);
+            request.Content = createContent();
             request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/zip");
             return await SendImportForReceiptAsync(Http, request, ct).ConfigureAwait(false);
         }

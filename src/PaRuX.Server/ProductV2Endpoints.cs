@@ -62,8 +62,10 @@ public static class ProductV2Endpoints
             if (!IsDesktopOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
             try
             {
+                if (BackupImportGuardMiddleware.GetAdmittedBody(context) is not { } archive)
+                    return Results.BadRequest(new { error = "A verified backup ZIP is required." });
                 BackupImportResult result = await new ExecutionProfileBackupService(backups, ExecutionProfileStore.Current)
-                    .ImportAsync(context.Request.Body, ct, AllowIncompleteRollbackSnapshot(context)).ConfigureAwait(false);
+                    .ImportAdmittedAsync(archive, ct, AllowIncompleteRollbackSnapshot(context)).ConfigureAwait(false);
                 return Results.Ok(result);
             }
             catch (BackupService.IncompleteRollbackSnapshotException ex) { return RefusalResult(ex); }

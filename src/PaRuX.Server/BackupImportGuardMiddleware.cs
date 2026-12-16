@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
@@ -17,14 +18,20 @@ public sealed class BackupImportGuardMiddleware
     // graph of 1+ GB (live test: 270 MB archive, 1.4 GB context-graph.db), which the previous
     // 64 MiB / 512 MiB bounds made impossible to restore. The zip-bomb defence is the real
     // decompression count below plus a free-disk-space budget, not an unrealistically small cap.
-    internal const long MaximumCompressedBytes = 8L * 1024 * 1024 * 1024;
+    internal const long MaximumCompressedBytes = BackupTransferLimits.MaximumCompressedImportBytes;
     internal const long MaximumExpandedBytes = 32L * 1024 * 1024 * 1024;
     internal const long MaximumSingleEntryBytes = 16L * 1024 * 1024 * 1024;
     internal const int MaximumEntries = 64;
     /// <summary>Space always left free on the restore volume while validating and restoring.</summary>
     internal const long DiskHeadroomBytes = 2L * 1024 * 1024 * 1024;
 
+    private static readonly object AdmittedBodyKey = new();
     private readonly RequestDelegate _next;
+
+    /// <summary>Only the exact private, validated spool may be reused without a new snapshot.</summary>
+    internal static Stream? GetAdmittedBody(HttpContext context) =>
+        context.Items.TryGetValue(AdmittedBodyKey, out object? admitted) && ReferenceEquals(admitted, context.Request.Body)
+            && context.Request.Body is { CanSeek: true, Position: 0 } stream ? stream : null;
 
     public BackupImportGuardMiddleware(RequestDelegate next) => _next = next;
 
@@ -60,9 +67,10 @@ public sealed class BackupImportGuardMiddleware
         if (bodyLimit is { IsReadOnly: false }) bodyLimit.MaxRequestBodySize = MaximumCompressedBytes;
 
         // Spooled to a delete-on-close temp file: buffering hundreds of MB in RAM is not acceptable.
-        Stream buffered = new FileStream(
-            Path.Combine(Path.GetTempPath(), "parux-backup-upload-" + Guid.NewGuid().ToString("N") + ".zip"),
-            FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1024 * 1024,
+        string stagingRoot = CorporateTempFiles.Root;
+        using Stream buffered = new FileStream(
+            Path.Combine(stagingRoot, "parux-backup-upload-" + Guid.NewGuid().ToString("N") + ".zip"),
+            FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 64 * 1024,
             FileOptions.DeleteOnClose | FileOptions.Asynchronous | FileOptions.SequentialScan);
         try
         {
@@ -70,19 +78,21 @@ public sealed class BackupImportGuardMiddleware
             if (buffered.Length == 0) throw new InvalidDataException("A backup .zip file is required.");
 
             buffered.Position = 0;
-            ValidateArchive(buffered, context.RequestAborted);
+            ValidateArchive(buffered, AvailableRestoreBytes(stagingRoot), context.RequestAborted);
             buffered.Position = 0;
 
             Stream original = context.Request.Body;
             long? originalLength = context.Request.ContentLength;
             context.Request.Body = buffered;
             context.Request.ContentLength = buffered.Length;
+            context.Items[AdmittedBodyKey] = buffered;
             try
             {
                 await _next(context);
             }
             finally
             {
+                context.Items.Remove(AdmittedBodyKey);
                 context.Request.Body = original;
                 context.Request.ContentLength = originalLength;
             }
@@ -98,10 +108,6 @@ public sealed class BackupImportGuardMiddleware
                 context.Response.StatusCode = StatusCodes.Status400BadRequest;
                 await context.Response.WriteAsJsonAsync(new { error = exception.Message }, context.RequestAborted);
             }
-        }
-        finally
-        {
-            buffered.Dispose();
         }
     }
 
@@ -139,11 +145,11 @@ public sealed class BackupImportGuardMiddleware
     }
 
     /// <summary>Free space on the volume restores are unpacked to, less a safety headroom.</summary>
-    internal static long AvailableRestoreBytes()
+    internal static long AvailableRestoreBytes(string? stagingRoot = null)
     {
         try
         {
-            string? root = Path.GetPathRoot(Path.GetTempPath());
+            string? root = Path.GetPathRoot(stagingRoot ?? Path.GetTempPath());
             return root == null ? long.MaxValue : Math.Max(0, new DriveInfo(root).AvailableFreeSpace - DiskHeadroomBytes);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)

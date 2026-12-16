@@ -38,22 +38,32 @@ public sealed class ExecutionProfileBackupService
         return AddProfiles(archive, _profiles.ExportForBackup());
     }
 
-    public async Task<BackupImportResult> ImportAsync(
+    internal async Task<BackupImportResult> ImportAdmittedAsync(
         Stream zipContent, CancellationToken ct, bool allowIncompleteRollbackSnapshot = false)
     {
-        ArgumentNullException.ThrowIfNull(zipContent);
-        using var buffered = new MemoryStream();
-        await zipContent.CopyToAsync(buffered, ct).ConfigureAwait(false);
-        if (buffered.Length == 0) throw new InvalidDataException("A backup .zip file is required.");
-
-        byte[] bytes = buffered.ToArray();
-        ExecutionProfileStatus? profiles = ReadAndValidateProfiles(bytes);
-
-        using var legacyStream = new MemoryStream(bytes, writable: false);
-        BackupImportResult result = await _backups.ImportAsync(legacyStream, ct, allowIncompleteRollbackSnapshot).ConfigureAwait(false);
+        ExecutionProfileStatus? profiles = InspectAdmittedArchive(zipContent, ct);
+        BackupImportResult result = await _backups.ImportAsync(zipContent, ct, allowIncompleteRollbackSnapshot).ConfigureAwait(false);
         if (result.Success && profiles != null)
             _profiles.ImportForBackup(profiles);
         return result;
+    }
+
+    /// <summary>Inspects the exact seekable spool already owned by the import guard;
+    /// never read the whole ZIP into memory or substitute a different stream.</summary>
+    internal static ExecutionProfileStatus? InspectAdmittedArchive(Stream zipContent, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(zipContent);
+        ct.ThrowIfCancellationRequested();
+        if (!zipContent.CanRead || !zipContent.CanSeek || zipContent.Position != 0
+            || zipContent.Length <= 0 || zipContent.Length > BackupTransferLimits.MaximumCompressedImportBytes)
+            throw new InvalidDataException("A verified, seekable backup ZIP is required.");
+        try
+        {
+            ExecutionProfileStatus? profiles = ReadAndValidateProfiles(zipContent);
+            ct.ThrowIfCancellationRequested();
+            return profiles;
+        }
+        finally { zipContent.Position = 0; }
     }
 
     internal static byte[] AddProfiles(byte[] legacyArchive, ExecutionProfileStatus profiles)
@@ -89,7 +99,12 @@ public sealed class ExecutionProfileBackupService
     {
         ArgumentNullException.ThrowIfNull(archiveBytes);
         using var stream = new MemoryStream(archiveBytes, writable: false);
-        using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: false);
+        return ReadAndValidateProfiles(stream);
+    }
+
+    private static ExecutionProfileStatus? ReadAndValidateProfiles(Stream stream)
+    {
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
         BackupManifest manifest = ReadManifest(archive);
         if (!manifest.Contents.ExecutionProfilesIncluded) return null;
 

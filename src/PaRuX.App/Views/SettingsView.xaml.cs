@@ -1506,14 +1506,23 @@ namespace PaRuX.Views
         }
 
         private int _backupRestoreViewRevision;
+        private bool _backupRestoreInProgress;
 
         private async void ImportBackup_Click(object sender, RoutedEventArgs e)
+        {
+            if (_backupRestoreInProgress) return;
+            _backupRestoreInProgress = true;
+            try { await RestoreSelectedBackupAsync(); }
+            finally { _backupRestoreInProgress = false; }
+        }
+
+        private async Task RestoreSelectedBackupAsync()
         {
             RetireCorporateBackupExport();
             XamlRoot? origin = XamlRoot;
             int revision = _backupRestoreViewRevision;
-            bool IsCurrent() => origin != null && IsLoaded && ReferenceEquals(XamlRoot, origin)
-                && revision == _backupRestoreViewRevision;
+            bool IsCurrent() => origin != null && IsLoaded && Visibility == Visibility.Visible
+                && ReferenceEquals(XamlRoot, origin) && revision == _backupRestoreViewRevision;
             BackupImportResponsePolicy.RestoreSuccessEvidence result;
             try
             {
@@ -1521,13 +1530,13 @@ namespace PaRuX.Views
                 picker.FileTypeFilter.Add(".zip");
                 WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
                 Windows.Storage.StorageFile file = await picker.PickSingleFileAsync();
-                if (file == null) return;
+                if (file == null || !IsCurrent()) return;
 
+                using var zip = BackupRestoreUpload.Open(file.Path);
                 var confirm = BackupRestoreDecisionPresenter.ConfirmRestore(file.Name);
-                if (await ShowBackupDialogAsync(confirm) != ContentDialogResult.Primary) return;
+                if (await ShowBackupDialogAsync(confirm) != ContentDialogResult.Primary || !IsCurrent()) return;
 
                 ShowBackupStatus("Restoring…");
-                byte[] zip = (await Windows.Storage.FileIO.ReadBufferAsync(file)).ToArray();
                 try
                 {
                     result = await BackupClient.Current.ImportWithReceiptAsync(zip, CancellationToken.None);
@@ -1536,8 +1545,11 @@ namespace PaRuX.Views
                 {
                     // Nothing was changed. Some live stores are missing or corrupt, so a failed restore could
                     // not return them to their previous state. Proceed only on explicit confirmation.
+                    if (!IsCurrent()) return;
                     var risk = BackupRestoreDecisionPresenter.RestoreRefusedIncompleteSnapshot(refusal.UnsnapshottableStores);
-                    if (await ShowBackupDialogAsync(risk) != ContentDialogResult.Primary)
+                    ContentDialogResult retry = await ShowBackupDialogAsync(risk);
+                    if (!IsCurrent()) return;
+                    if (retry != ContentDialogResult.Primary)
                     {
                         ShowBackupStatus("Restore cancelled. Nothing was changed.");
                         return;
@@ -1560,8 +1572,10 @@ namespace PaRuX.Views
             }
             catch (Exception ex)
             {
-                Log.Write("ImportBackup failed: " + ex.Message);
-                var failOutcome = BackupRestoreDecisionPresenter.ForRestoreFailure(ex.Message);
+                Log.Write("ImportBackup failed: " + ex.GetType().Name);
+                if (!IsCurrent()) return;
+                var failOutcome = BackupRestoreDecisionPresenter.ForRestoreFailure(ex is InvalidDataException
+                    ? ex.Message : "Could not read the selected backup or start the restore.");
                 ShowBackupStatus(failOutcome.Body);
                 await ShowBackupDialogAsync(failOutcome);
                 return;
