@@ -513,6 +513,19 @@ namespace PaRuX.Views
             AutomationProperties.SetHelpText(sideFilter, GameUi.T(
                 "Filters whole blocks without hiding their other lines or changing the review.",
                 "Filtra blocchi interi senza nascondere le altre righe o modificare la revisione."));
+            var compositionFilter = new ComboBox
+            {
+                Header = GameUi.T("Changes in each diff block", "Modifiche in ogni blocco del diff")
+            };
+            compositionFilter.Items.Add(GameUi.T("Any block", "Qualsiasi blocco"));
+            compositionFilter.Items.Add(GameUi.T("Additions without removals", "Aggiunte senza rimozioni"));
+            compositionFilter.Items.Add(GameUi.T("Removals without additions", "Rimozioni senza aggiunte"));
+            compositionFilter.Items.Add(GameUi.T("Both added and removed lines", "Righe aggiunte e rimosse"));
+            compositionFilter.SelectedIndex = 0;
+            AutomationProperties.SetAutomationId(compositionFilter, "Chat_CodingTask_FindingDiffComposition");
+            AutomationProperties.SetHelpText(compositionFilter, GameUi.T(
+                "Filters complete snapshot blocks by their changes, independently of text matches. Other lines remain in the block.",
+                "Filtra i blocchi completi dell’istantanea in base alle modifiche, indipendentemente dal testo cercato. Le altre righe restano nel blocco."));
             var lineFilter = new CheckBox
             {
                 Content = new TextBlock
@@ -577,6 +590,7 @@ namespace PaRuX.Views
             text.Children.Add(filter);
             text.Children.Add(literalFilter);
             text.Children.Add(sideFilter);
+            text.Children.Add(compositionFilter);
             text.Children.Add(lineFilter);
             text.Children.Add(compactView);
             text.Children.Add(compactNotice);
@@ -698,6 +712,7 @@ namespace PaRuX.Views
                 // The admitted snapshot formats each hunk in the same order.
                 rows.Add((hunk, block, finding.CoversReportedLines(repeated.Hunks[i])));
             }
+            var compositions = rows.Select(row => CodingHunkReviewPlanner.ClassifySnapshotBlock(row.Hunk)).ToArray();
             var matchingRows = Enumerable.Range(0, rows.Count).ToList();
             int? selectedBlock = null;
             void ClearLocatedLine()
@@ -800,18 +815,26 @@ namespace PaRuX.Views
                     2 => CodingHunkReviewPlanner.ChangedSide.Removals,
                     _ => CodingHunkReviewPlanner.ChangedSide.Both
                 };
+                CodingHunkReviewPlanner.SnapshotBlockComposition? composition = compositionFilter.SelectedIndex switch
+                {
+                    1 => CodingHunkReviewPlanner.SnapshotBlockComposition.AdditionsOnly,
+                    2 => CodingHunkReviewPlanner.SnapshotBlockComposition.RemovalsOnly,
+                    3 => CodingHunkReviewPlanner.SnapshotBlockComposition.Mixed,
+                    _ => null
+                };
                 bool literal = literalFilter.IsChecked == true;
                 string query = filter.Text;
                 for (int i = 0; i < rows.Count; i++)
                 {
                     var (hunk, _, coversReportedLines) = rows[i];
-                    bool visible = (!onlyReportedLines || coversReportedLines)
+                    bool visible = (composition is null || compositions[i] == composition)
+                        && (!onlyReportedLines || coversReportedLines)
                         && (literal ? CodingHunkReviewPlanner.MatchesLiteralChangedText(repeated.Hunks[i], query, side)
                             : CodingHunkReviewPlanner.MatchesChangedText(hunk, filter.Text, side));
                     if (visible) matchingRows.Add(i);
                 }
                 RenderFindingDiffSelection(0);
-                clearFilter.IsEnabled = onlyReportedLines || literal || query.Length != 0
+                clearFilter.IsEnabled = composition is not null || onlyReportedLines || literal || query.Length != 0
                     || side != CodingHunkReviewPlanner.ChangedSide.Both;
                 filterStatus.Visibility = clearFilter.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
                 filterStatus.Text = matchingRows.Count == 0
@@ -843,6 +866,7 @@ namespace PaRuX.Views
             literalFilter.Checked += (_, _) => ApplyFindingDiffFilters();
             literalFilter.Unchecked += (_, _) => ApplyFindingDiffFilters();
             sideFilter.SelectionChanged += (_, _) => ApplyFindingDiffFilters();
+            compositionFilter.SelectionChanged += (_, _) => ApplyFindingDiffFilters();
             lineFilter.Checked += (_, _) => ApplyFindingDiffFilters();
             lineFilter.Unchecked += (_, _) => ApplyFindingDiffFilters();
             clearFilter.Click += (_, _) =>
@@ -851,6 +875,7 @@ namespace PaRuX.Views
                 lineFilter.IsChecked = false;
                 literalFilter.IsChecked = false;
                 sideFilter.SelectedIndex = 0;
+                compositionFilter.SelectedIndex = 0;
                 filter.Text = string.Empty;
                 filter.Focus(FocusState.Programmatic);
             };

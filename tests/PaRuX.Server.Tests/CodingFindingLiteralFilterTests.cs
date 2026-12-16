@@ -11,6 +11,38 @@ public sealed class CodingFindingLiteralFilterTests
         + "@@ -8,3 +8,3 @@ HeaderOnly\n context value\n"
         + "-saved\\notes\\draft\n+Saved\\notes\\draft\t  \n footer value\n"));
 
+    [Theory]
+    [InlineData(" context + not a change\n+blank or text", 1)]
+    [InlineData(" - context only\n-removal", 2)]
+    [InlineData("-old\n+new", 3)]
+    [InlineData(" unchanged + text\n unchanged - text", 0)]
+    public void Composition_uses_only_admitted_change_markers(string body, int expected)
+    {
+        Assert.Equal(expected, (int)ClassifySnapshotBlock(new PickerHunkText("@@ added - removed", body)));
+    }
+
+    [Fact]
+    public void Composition_refines_the_same_read_only_snapshot_without_replacing_other_filters()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.SelectiveHunkReview.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int filter = view.IndexOf("void ApplyFindingDiffFilters()", StringComparison.Ordinal);
+        int toggle = view.IndexOf("void ToggleContext()", filter, StringComparison.Ordinal);
+        Assert.True(filter >= 0 && toggle > filter);
+        string scope = view[filter..toggle];
+        Assert.Contains("if (!isCurrent()) return;", scope);
+        Assert.Contains("composition is null || compositions[i] == composition", scope);
+        Assert.Contains("!onlyReportedLines || coversReportedLines", scope);
+        Assert.Contains("MatchesLiteralChangedText", scope);
+        Assert.Contains("MatchesChangedText", scope);
+        Assert.Contains("RenderFindingDiffSelection(0)", scope);
+        Assert.DoesNotContain("await ", scope);
+        Assert.Contains("compositionFilter.SelectedIndex = 0;", view);
+    }
+
     [Fact]
     public void Literal_filter_finds_source_characters_without_interpreting_display_escapes()
     {

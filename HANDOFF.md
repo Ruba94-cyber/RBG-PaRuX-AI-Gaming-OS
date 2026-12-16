@@ -1,3 +1,5 @@
+- **Windows BIC-09 / finding diff:** The read-only review filters complete snapshot blocks by additions only, removals only or mixed changes alongside the existing text and line filters. Context and write authority do not change. The 145 focused linked checks passed; native WinUI and live Git integration were NOT RUN.
+
 - **Windows UAI-07 / Command Center:** Explicit action-signature verification stays on one already-running attested Core and requires refresh if it changes. No dispatch or signing change was made; this does not verify operating-system effects. One hundred twenty-five offline checks and seven inert transport scenarios passed. Native WinUI/transport/CNG remain NOT RUN.
 
 - **Windows BIC-13 / Chat MP4 review:** A marked frame can replace only the clip's start or end. The opposite mark and calculated Undo stay available; nothing seeks, encodes or saves. The 245 linked offline checks passed; native WinUI, decoder and export were NOT RUN.

@@ -524,6 +524,22 @@ namespace PaRuX.Services
 
         internal enum ChangedSide { Both, Additions, Removals }
 
+        internal enum SnapshotBlockComposition { NoChanges, AdditionsOnly, RemovalsOnly, Mixed }
+
+        /// <summary>Classify only the exact admitted snapshot rows, not their displayed headers or filenames.</summary>
+        internal static SnapshotBlockComposition ClassifySnapshotBlock(PickerHunkText hunk)
+        {
+            bool added = MatchesChangedText(hunk, null, ChangedSide.Additions);
+            bool removed = MatchesChangedText(hunk, null, ChangedSide.Removals);
+            return (added, removed) switch
+            {
+                (true, true) => SnapshotBlockComposition.Mixed,
+                (true, false) => SnapshotBlockComposition.AdditionsOnly,
+                (false, true) => SnapshotBlockComposition.RemovalsOnly,
+                _ => SnapshotBlockComposition.NoChanges
+            };
+        }
+
         /// <summary>Search only the requested visible changed lines, never header or context.</summary>
         internal static bool MatchesChangedText(PickerHunkText hunk, string? query, ChangedSide side = ChangedSide.Both)
             => MatchesSnapshotChangedText(hunk.Body, query, side, literalSource: false);
