@@ -1381,7 +1381,7 @@ public sealed class SmartRouterService : IRoleRouter
             RouteMode.Quality => "QUALITY selected by " + quality + "; speed is only a tie-break (" + speed + ").",
             RouteMode.Performance => verifiedSpeed.HasValue
                 ? "PERFORMANCE selected by verified throughput (" + speed + "); capability remains separate (" + quality + ")."
-                : "PERFORMANCE has no verified speed for these files and launch configurations; it used capability among eligible candidates (" + quality + ").",
+                : "PERFORMANCE has no verified speed for this selection. Its fallback favors smaller observed files among eligible candidates, with capability as a tie-break. File size is not a speed measurement.",
             RouteMode.LowVram => "LOW_VRAM selected the smallest hardware-compatible candidate; " + quality + ".",
             RouteMode.Smart => "SMART used role-aware weights for " + (role ?? "standard") + ": " + quality + ", " + speed + ", hardware fit and swap cost.",
             _ => "Using the configured manual role assignment."

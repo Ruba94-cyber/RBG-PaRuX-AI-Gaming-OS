@@ -119,6 +119,38 @@ public sealed class CandidatePoolRankerTests
     }
 
     [Fact]
+    public void Performance_without_current_speed_prefers_observed_footprint_within_confirmed_fit()
+    {
+        var large = Candidate("large.gguf", benchmark: 900, intelligence: 1.0,
+            sizeBytes: 9_000_000_000, isCurrentlyLoaded: true, isCurrentAssignment: true);
+        large.BenchmarkIsHistorical = true;
+        var small = Candidate("small.gguf", intelligence: 0.4, sizeBytes: 3_000_000_000);
+        var unreadable = Candidate("unreadable.gguf", intelligence: 0.95, sizeBytes: 0);
+        var unknownFit = Candidate("unknown-fit.gguf", benchmark: 150, intelligence: 0.9,
+            sizeBytes: 1_000_000_000, hardwareCompatible: null);
+
+        Assert.Same(small, CandidatePoolRanker.Rank(new[] { large, unknownFit, unreadable, small }, RouteMode.Performance));
+    }
+
+    [Fact]
+    public void Performance_keeps_measured_speed_authoritative_over_observed_size()
+    {
+        var measured = Candidate("large-measured.gguf", benchmark: 30, sizeBytes: 8_000_000_000);
+        var small = Candidate("small.gguf", benchmark: double.NaN, intelligence: 0.99, sizeBytes: 1_000_000_000);
+
+        Assert.Same(measured, CandidatePoolRanker.Rank(new[] { small, measured }, RouteMode.Performance));
+    }
+
+    [Fact]
+    public void Performance_without_any_observed_footprint_keeps_the_existing_capability_tie_break()
+    {
+        var weak = Candidate("weak.gguf", intelligence: 0.3, sizeBytes: 0);
+        var strong = Candidate("strong.gguf", intelligence: 0.9, sizeBytes: -1);
+
+        Assert.Same(strong, CandidatePoolRanker.Rank(new[] { weak, strong }, RouteMode.Performance));
+    }
+
+    [Fact]
     public void Historical_path_averages_and_invalid_values_do_not_win_performance_routing()
     {
         CandidateEvidenceDto historical = Candidate("old.gguf", benchmark: 900, intelligence: 0.99);

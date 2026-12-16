@@ -70,6 +70,18 @@ public static class CandidatePoolRanker
         // unknown cohort to normal scoring and the live loader gate.
         var confirmed = eligible.Where(c => c.HardwareCompatible == true).ToArray();
         IReadOnlyList<CandidateEvidenceDto> pool = confirmed.Length > 0 ? confirmed : eligible;
+        if (!pool.Any(candidate => RoutingSpeed(candidate).HasValue))
+        {
+            // Artifact size is an observed footprint, not proof of load time or throughput.
+            // A path reported as loaded is not an owned runtime observation.
+            return pool
+                .OrderByDescending(candidate => candidate.SizeBytes > 0)
+                .ThenBy(candidate => candidate.SizeBytes > 0 ? candidate.SizeBytes : 0L)
+                .ThenByDescending(candidate => candidate.IntelligenceScore ?? candidate.CapabilityScore ?? 0)
+                .ThenBy(candidate => candidate.FileName, StringComparer.OrdinalIgnoreCase)
+                .First();
+        }
+
         return pool
             .OrderByDescending(c => RoutingSpeed(c).HasValue)
             .ThenByDescending(c => RoutingSpeed(c) ?? 0)
