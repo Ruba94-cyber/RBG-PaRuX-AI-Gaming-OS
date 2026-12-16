@@ -32,11 +32,11 @@ public sealed class ChatImageDownsizeTests
         byte[] original = source.ToArray();
         var plan = ChatImageDownsize.Plan(2, 2, "1")!.Value;
         byte[] copy = ChatImageDownsize.CopyBgra(source, 2, 2, plan, default);
-        Assert.Equal(new byte[] { 51, 0, 204, 160 }, copy);
+        Assert.Equal(new byte[] { 124, 0, 231, 160 }, copy);
         Assert.Equal(original, source);
         var preview = ChatImageDownsize.Preview(copy, plan, default);
-        Assert.Equal(new byte[] { 32, 0, 128, 160 }, preview.Pixels);
-        Assert.Equal(new byte[] { 51, 0, 204, 160 }, copy);
+        Assert.Equal(new byte[] { 78, 0, 145, 160 }, preview.Pixels);
+        Assert.Equal(new byte[] { 124, 0, 231, 160 }, copy);
 
         byte[] transparent = [250, 10, 80, 0, 0, 200, 40, 0, 9, 7, 3, 0, 2, 51, 74, 0];
         Assert.Equal(new byte[4], ChatImageDownsize.CopyBgra(transparent, 2, 2, plan, default));
@@ -48,8 +48,30 @@ public sealed class ChatImageDownsizeTests
         byte[] row = [0, 0, 0, 255, 90, 90, 90, 255, 240, 240, 240, 255];
         byte[] source = [.. row, .. row];
         var plan = ChatImageDownsize.Plan(3, 2, "2")!.Value;
-        Assert.Equal(new byte[] { 30, 30, 30, 255, 190, 190, 190, 255 },
+        Assert.Equal(new byte[] { 52, 52, 52, 255, 206, 206, 206, 255 },
             ChatImageDownsize.CopyBgra(source, 3, 2, plan, default));
+    }
+
+    [Fact]
+    public void Equal_opaque_black_and_white_average_to_srgb_188_without_changing_the_source()
+    {
+        byte[] source = [0, 0, 0, 255, 255, 255, 255, 255];
+        byte[] original = source.ToArray();
+        var plan = ChatImageDownsize.Plan(2, 1, "1")!.Value;
+        Assert.Equal(new byte[] { 188, 188, 188, 255 }, ChatImageDownsize.CopyBgra(source, 2, 1, plan, default));
+        Assert.Equal(original, source);
+    }
+
+    [Fact]
+    public void Every_flat_color_byte_round_trips_even_when_alpha_varies_and_hidden_pixels_differ()
+    {
+        var plan = ChatImageDownsize.Plan(3, 1, "1")!.Value;
+        for (int code = 0; code <= byte.MaxValue; code++)
+        {
+            byte blue = (byte)code, green = (byte)(255 - code), red = (byte)((code + 91) % 256);
+            byte[] source = [blue, green, red, 16, blue, green, red, 207, 255, 0, 255, 0];
+            Assert.Equal(new byte[] { blue, green, red, 74 }, ChatImageDownsize.CopyBgra(source, 3, 1, plan, default));
+        }
     }
 
     [Fact]

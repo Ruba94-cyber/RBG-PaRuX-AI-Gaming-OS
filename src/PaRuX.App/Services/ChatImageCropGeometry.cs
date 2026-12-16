@@ -457,6 +457,48 @@ internal static class ChatImageCanvasFit
 /// <summary>Bounded area downsampling of straight-alpha BGRA, without changing source pixels.</summary>
 internal static class ChatImageDownsize
 {
+    private const int LinearMaximum = ushort.MaxValue;
+
+    // The decoder hands us straight-alpha sRGB. Look up linear-light sample
+    // values before area averaging, then encode straight-alpha sRGB again.
+    // Use bounded fixed-point weights and one small lookup per output channel.
+    private static class Srgb
+    {
+        internal static readonly ushort[] ToLinear = BuildToLinear();
+        internal static readonly byte[] FromLinear = BuildFromLinear();
+
+        private static ushort[] BuildToLinear()
+        {
+            var values = new ushort[256];
+            for (int i = 0; i < values.Length; i++)
+            {
+                double encoded = i / 255d;
+                double linear = encoded <= 0.04045 ? encoded / 12.92 : Math.Pow((encoded + 0.055) / 1.055, 2.4);
+                values[i] = (ushort)Math.Round(linear * LinearMaximum, MidpointRounding.AwayFromZero);
+            }
+            return values;
+        }
+
+        private static byte[] BuildFromLinear()
+        {
+            var values = new byte[LinearMaximum + 1];
+            // Invert at the 255 half-byte boundaries instead of evaluating
+            // powers for every table entry. Round the blended fixed-point
+            // linear sample before indexing this table.
+            int begin = 0;
+            for (int code = 0; code < byte.MaxValue; code++)
+            {
+                double encoded = (code + 0.5) / 255d;
+                double linear = encoded <= 0.04045 ? encoded / 12.92 : Math.Pow((encoded + 0.055) / 1.055, 2.4);
+                int next = (int)Math.Ceiling(linear * LinearMaximum);
+                values.AsSpan(begin, next - begin).Fill((byte)code);
+                begin = next;
+            }
+            values.AsSpan(begin).Fill(byte.MaxValue);
+            return values;
+        }
+    }
+
     internal readonly record struct Layout(int Width, int Height)
     {
         internal int LongEdge => Math.Max(Width, Height);
@@ -489,6 +531,8 @@ internal static class ChatImageDownsize
         int columns = layout.Width, rows = layout.Height;
         long totalWeight = (long)width * height;
         var output = new byte[columns * rows * 4];
+        ushort[] toLinear = Srgb.ToLinear;
+        byte[] fromLinear = Srgb.FromLinear;
         for (int y = 0; y < rows; y++)
         {
             ct.ThrowIfCancellationRequested();
@@ -509,18 +553,18 @@ internal static class ChatImageDownsize
                         int from = (sy * width + sx) * 4;
                         long weightedAlpha = source[from + 3] * weight;
                         alpha += weightedAlpha;
-                        blue += source[from] * weightedAlpha;
-                        green += source[from + 1] * weightedAlpha;
-                        red += source[from + 2] * weightedAlpha;
+                        blue += toLinear[source[from]] * weightedAlpha;
+                        green += toLinear[source[from + 1]] * weightedAlpha;
+                        red += toLinear[source[from + 2]] * weightedAlpha;
                     }
                 }
                 int to = (y * columns + x) * 4;
                 byte a = (byte)((alpha + totalWeight / 2) / totalWeight);
                 output[to + 3] = a;
                 if (a == 0) continue;
-                output[to] = (byte)((blue + alpha / 2) / alpha);
-                output[to + 1] = (byte)((green + alpha / 2) / alpha);
-                output[to + 2] = (byte)((red + alpha / 2) / alpha);
+                output[to] = fromLinear[(int)((blue + alpha / 2) / alpha)];
+                output[to + 1] = fromLinear[(int)((green + alpha / 2) / alpha)];
+                output[to + 2] = fromLinear[(int)((red + alpha / 2) / alpha)];
             }
         }
         ct.ThrowIfCancellationRequested();
