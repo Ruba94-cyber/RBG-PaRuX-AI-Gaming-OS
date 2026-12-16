@@ -1,3 +1,5 @@
+- **Windows Incognito / Chat:** The privacy badge follows the current local conversation visit even if Core status is unavailable or late, with a localized accessibility label for Chat history and sync. Ten scoped offline checks and seven exact inert lifecycle assertions passed. Native WinUI, Narrator and paired history isolation were NOT RUN.
+
 - **Windows BIC-13 / Chat storyboard:** Ordinary Chat can change only the motion description of a uniquely named saved pinned-storyboard scene, using its quoted exact title. The title, still prompt and prior media are not overwritten. One hundred focused linked policy and source-wiring checks passed; no actual saved-history transaction, native WinUI or render ran.
 
 - **Windows Playnite / controller settings:** The optional launcher settings can open the PaRuX Controller buttons view after its exact dialog closes and releases the pad owner. No launches or mapping changes are added. Seventy-three focused offline checks and ten inert dialog scenarios passed; native WinUI focus, Playnite and physical controller were NOT RUN.

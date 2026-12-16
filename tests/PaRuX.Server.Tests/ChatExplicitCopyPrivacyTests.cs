@@ -7,6 +7,25 @@ namespace PaRuX.Server.Tests;
 public sealed class ChatExplicitCopyPrivacyTests
 {
     [Fact]
+    public void Privacy_badge_updates_on_an_exact_local_visit_without_Core_status()
+    {
+        string view = ReadView();
+        InOrder(Member(view, "public ChatView()", "_dispatcher = DispatcherQueue.GetForCurrentThread();"),
+            "_observedAttachmentVisit = _boundAttachmentVisit", "RefreshConversationPrivacyBadge(_composerOwner, _boundAttachmentVisit);");
+        InOrder(Member(view, "private void OnConversationChanged()", "private void OnMessageAdded("),
+            "ReferenceEquals(visit, Volatile.Read(ref _observedAttachmentVisit))", "ReferenceEquals(visit.Owner, current)",
+            "_composerOwner = current;", "_boundAttachmentVisit = visit;", "RefreshConversationPrivacyBadge(current, visit);");
+        InOrder(Member(view, "private void RefreshConversationPrivacyBadge(", "private void RefreshLocalMediaTools("),
+            "if (!OwnsComposerVisit(owner, visit)) return;",
+            "IncognitoBadge.Visibility = owner.IsIncognito ? Visibility.Visible : Visibility.Collapsed;");
+        Assert.Equal(2, view.Split("IncognitoBadge.Visibility", StringSplitOptions.None).Length);
+        string badge = Member(ReadView(".xaml"), "x:Name=\"IncognitoBadge\"", "x:Name=\"ChatHelpButton\"");
+        Assert.Contains("Chat_Incognito_Badge", badge);
+        Assert.Contains("Chat history and sync are off.", badge);
+        Assert.Contains("Cronologia chat e sincronizzazione disattivate.", badge);
+    }
+
+    [Fact]
     public void Both_explicit_message_copy_controls_use_the_same_owned_action()
     {
         string view = ReadView();

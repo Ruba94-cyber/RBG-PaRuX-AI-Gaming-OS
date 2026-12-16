@@ -186,6 +186,8 @@
                                     Foreground="{ThemeResource PaRuXTextSecondaryBrush}" />
                                 <TextBlock
                                     Text="Incognito"
+                                    AutomationProperties.AutomationId="Chat_Incognito_Badge"
+                                    AutomationProperties.Name="Incognito chat. Chat history and sync are off." loc:Loc.ItName="Chat in incognito. Cronologia chat e sincronizzazione disattivate."
                                     FontSize="{StaticResource PaRuXFontSizeMicro}"
                                     Foreground="{ThemeResource PaRuXTextSecondaryBrush}" />
                             </StackPanel>

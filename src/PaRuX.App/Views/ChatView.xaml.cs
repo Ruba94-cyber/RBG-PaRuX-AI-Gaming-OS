@@ -77,13 +77,8 @@ namespace PaRuX.Views
         }
 
         private readonly DispatcherQueue _dispatcher;
-        // Guards RefreshHeaderAsync against out-of-order completion: each call captures the
-        // generation it started at and only applies its result if nothing newer has started
-        // since - otherwise a slow call (its own real health-check network round trip) can
-        // finish and overwrite the header with stale state after a faster, more recent call
-        // already wrote the correct one. Real bug this fixes, found via live testing: toggling
-        // Incognito twice in quick succession sometimes left the badge showing "Incognito" (or
-        // hid it) one click behind the conversation's actual current state.
+        // A slow Core health/status read cannot overwrite a newer runtime header.
+        // Conversation privacy is local and is refreshed separately.
         private int _headerRefreshGeneration;
         private readonly Dictionary<ChatMessage, Panel> _contentPanels = new Dictionary<ChatMessage, Panel>();
         private readonly Dictionary<ChatMessage, MessageVisuals> _visuals = new Dictionary<ChatMessage, MessageVisuals>();
@@ -122,6 +117,7 @@ namespace PaRuX.Views
             _composerOwner = ChatSession.Current.Conversation;
             _composerDraftWasPrivate = _composerOwner.IsIncognito;
             _observedAttachmentVisit = _boundAttachmentVisit = new ComposerAttachmentVisit(_composerOwner);
+            RefreshConversationPrivacyBadge(_composerOwner, _boundAttachmentVisit);
             RefreshLocalMediaTools(_composerOwner);
             InitDocumentsButton();
             InitCodingTemplates();
@@ -498,6 +494,7 @@ namespace PaRuX.Views
                 _composerDraftWasPrivate = replacePrivateEditorState;
                 _composerOwner = current;
                 _boundAttachmentVisit = visit;
+                RefreshConversationPrivacyBadge(current, visit);
                 RefreshLocalMediaTools(current);
                 string? currentId = current.Id;
                 RefreshDocumentScopeForConversation(currentId);
@@ -2642,6 +2639,14 @@ namespace PaRuX.Views
             && ReferenceEquals(Volatile.Read(ref _observedAttachmentVisit), visit)
             && ReferenceEquals(ChatSession.Current.Conversation, owner);
 
+        private void RefreshConversationPrivacyBadge(Conversation owner, ComposerAttachmentVisit? visit)
+        {
+            if (!OwnsComposerVisit(owner, visit)) return;
+
+            // This describes local conversation ownership, not whether Core is online.
+            IncognitoBadge.Visibility = owner.IsIncognito ? Visibility.Visible : Visibility.Collapsed;
+        }
+
         private void RefreshLocalMediaTools(Conversation owner)
         {
             Visibility visibility = owner.IsIncognito ? Visibility.Collapsed : Visibility.Visible;
@@ -4279,8 +4284,6 @@ namespace PaRuX.Views
                 GameBadge.Visibility = state.GameActive ? Visibility.Visible : Visibility.Collapsed;
                 ReturnToAiButton.Visibility = state.GameActive ? Visibility.Visible : Visibility.Collapsed;
                 _shownGameActive = state.GameActive;
-                IncognitoBadge.Visibility = ChatSession.Current.Conversation != null && ChatSession.Current.Conversation.IsIncognito
-                    ? Visibility.Visible : Visibility.Collapsed;
 
                 // Colour the header dot to match: green loaded, amber gaming, grey idle.
                 string dotKey = header.Dot switch
