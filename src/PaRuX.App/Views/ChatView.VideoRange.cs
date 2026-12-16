@@ -229,16 +229,18 @@ public sealed partial class ChatView
             await ShowChatVideoRangeAsync(owner, attachment.LocalPath, attachment, visit);
     }
 
-    private async Task PreviewRecordedStoryboardClipAsync(Conversation owner, int number, string? title = null)
+    private async Task PreviewRecordedStoryboardClipAsync(Conversation owner, int number, string? title = null, bool previous = false)
     {
         using var visit = CaptureVideoReviewVisit(owner);
         if (visit is null || !visit.IsCurrent) return;
         var session = ChatSession.Current;
         long imageLimit = ChatSession.CharacterImageLimit;
         int[] matches = [];
-        ChatCharacterReferencePolicy.StoryClipPreview? Capture() => title is null
-            ? ChatCharacterReferencePolicy.CaptureStoryClipPreview(owner, number, imageLimit)
-            : ChatCharacterReferencePolicy.CaptureNamedStoryClipPreview(owner, title, imageLimit, out matches);
+        ChatCharacterReferencePolicy.StoryClipPreview? Capture() => previous
+            ? ChatCharacterReferencePolicy.CapturePreviousStoryClipPreview(owner, number, imageLimit)
+            : title is null
+                ? ChatCharacterReferencePolicy.CaptureStoryClipPreview(owner, number, imageLimit)
+                : ChatCharacterReferencePolicy.CaptureNamedStoryClipPreview(owner, title, imageLimit, out matches);
         var selected = Capture();
         if (selected is null)
         {
@@ -249,8 +251,11 @@ public sealed partial class ChatView
                     $"Più scene corrispondono a quel titolo ({numbers}). Apri l’anteprima indicando il numero della scena."));
                 return;
             }
-            ShowTransientStatus(T("No recorded local MP4 matches that current storyboard scene.",
-                "Nessun MP4 locale registrato corrisponde alla scena corrente dello storyboard."));
+            ShowTransientStatus(previous
+                ? T("No verified local MP4 matches the last edited scene’s previous revision.",
+                    "Nessun MP4 locale verificato corrisponde alla revisione precedente dell’ultima scena modificata.")
+                : T("No recorded local MP4 matches that current storyboard scene.",
+                    "Nessun MP4 locale registrato corrisponde alla scena corrente dello storyboard."));
             return;
         }
 

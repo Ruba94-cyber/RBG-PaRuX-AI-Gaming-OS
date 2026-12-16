@@ -3862,6 +3862,16 @@ namespace PaRuX.Views
                     "Apre una revisione locale della vignetta selezionata. L’invio non salva né genera nulla."));
                 return;
             }
+            if (ChatCharacterReferencePolicy.StoryPreviousClipPreviewNumber(text) is { } previousScene)
+            {
+                bool local = previousScene is >= 1 and <= 12 && !ChatSession.Current.Conversation.IsIncognito
+                    && _pendingAttachments.Count == 0;
+                SetRoutePreview(local ? T("Previous scene clip · local", "Clip precedente della scena · locale")
+                    : T("Clip preview unavailable", "Anteprima clip non disponibile"));
+                ToolTipService.SetToolTip(RoutePill, T("Reviews only the saved clip from before the last scene edit. No model or render starts.",
+                    "Apre solo la clip salvata prima dell’ultima modifica alla scena. Non avvia modelli o generazioni."));
+                return;
+            }
             if (ChatCharacterReferencePolicy.StoryClipPreviewTitle(text) is { } title)
             {
                 bool local = title.Length > 0 && !ChatSession.Current.Conversation.IsIncognito
@@ -4054,6 +4064,22 @@ namespace PaRuX.Views
                             "Indica due numeri di scena diversi, da 1 a 12."));
                 else
                     _ = CompareRecordedStoryboardStillsAsync(owner, stillPair, text);
+                return;
+            }
+            if (ChatCharacterReferencePolicy.StoryPreviousClipPreviewNumber(slash.stripped) is { } previousScene)
+            {
+                if (owner.IsIncognito || _pendingAttachments.Count != 0 || slash.skillId is not null)
+                    ShowTransientStatus(T("Preview the previous clip in its saved storyboard chat without attachments or a one-time skill.",
+                        "Apri la clip precedente nella chat salvata dello storyboard, senza allegati o competenze temporanee."));
+                else if (previousScene is < 1 or > 12)
+                    ShowTransientStatus(T("Use a storyboard scene number from 1 to 12.", "Indica un numero di scena dello storyboard da 1 a 12."));
+                else
+                {
+                    ChatDraftCoordinator.Current.ClearDraft(owner.Id);
+                    InputBox.Text = string.Empty;
+                    SetRoutePreview(null);
+                    _ = PreviewRecordedStoryboardClipAsync(owner, previousScene, previous: true);
+                }
                 return;
             }
             if (ChatCharacterReferencePolicy.StoryClipPreviewTitle(slash.stripped) is { } previewTitle)

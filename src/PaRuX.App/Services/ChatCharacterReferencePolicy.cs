@@ -125,7 +125,8 @@ internal static class ChatCharacterReferencePolicy
         if (TryRenderSelectedSceneFollowUp(trimmed) is { } selectedRender) return (Story, selectedRender);
         if (TryStoryboardRangeCheckFollowUp(trimmed) is { } rangeCheck) return (Story, rangeCheck);
         if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
-        if (StoryClipPreviewTitle(trimmed) is not null || StoryboardStillComparison.Parse(trimmed) is not null)
+        if (StoryClipPreviewTitle(trimmed) is not null || StoryPreviousClipPreviewNumber(trimmed) is not null
+            || StoryboardStillComparison.Parse(trimmed) is not null)
             return (Story, "invalid"); // Desktop visual review only; never model dispatch.
         if (TryCheckSceneNarrationFollowUp(trimmed) is { } narrationCheck) return (Story, narrationCheck);
         if (TryStoryboardNarrationFollowUp(trimmed) is { } narration) return (Story, narration);
@@ -3064,6 +3065,18 @@ internal static class ChatCharacterReferencePolicy
             out int number) ? number : null;
     }
 
+    private static readonly Regex PreviewPreviousStoryboardClip = new(
+        @"^(?:preview previous storyboard clip for scene (?<number>[0-9]{1,2})|mostra l['’]anteprima della clip precedente della scena (?<number>[0-9]{1,2}) dello storyboard)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    internal static int? StoryPreviousClipPreviewNumber(string text)
+    {
+        if (text.Length > 100) return null;
+        var match = PreviewPreviousStoryboardClip.Match(text.Trim().TrimEnd('.', '!').Trim());
+        return match.Success && int.TryParse(match.Groups["number"].Value, NumberStyles.None, CultureInfo.InvariantCulture,
+            out int number) ? number : null;
+    }
+
     // Null means ordinary conversation; empty means an explicit but invalid
     // local preview request, which must not fall through to inference.
     internal static string? StoryClipPreviewTitle(string text)
@@ -3092,7 +3105,8 @@ internal static class ChatCharacterReferencePolicy
     }
 
     internal sealed record StoryClipPreview(string OwnerId, string Scope, string? Activation, SceneClipReceipt Receipt,
-        ChatAttachment Attachment, string AttachmentId, string AttachmentPath, string AttachmentName);
+        ChatAttachment Attachment, string AttachmentId, string AttachmentPath, string AttachmentName,
+        string? PreviousEdit = null);
 
     internal static StoryClipPreview? CaptureStoryClipPreview(Conversation chat, int number, long imageLimit)
     {
@@ -3101,17 +3115,69 @@ internal static class ChatCharacterReferencePolicy
             ? null : CaptureStoryClipPreview(chat, board, number, imageLimit);
     }
 
-    private static StoryClipPreview? CaptureStoryClipPreview(Conversation chat, Storyboard board, int number, long imageLimit)
+    private const int MaximumHistoricalPreviewMessages = 10_000;
+
+    internal static StoryClipPreview? CapturePreviousStoryClipPreview(Conversation chat, int number, long imageLimit)
+    {
+        if (chat.IsIncognito || string.IsNullOrEmpty(chat.Id) || chat.Messages.Count > MaximumHistoricalPreviewMessages
+            || ReadStoryboard(chat) is not { UndoPromptEdit: { } edit } board
+            || !LocalStoryboardRenderArchive.IsCanonicalId(board.ScopeId)
+            || edit.Index + 1 != number || NumberedScene(board, number) != edit.Edited
+            || edit.Previous.Id != edit.Edited.Id || edit.Previous.RevisionId == edit.Edited.RevisionId)
+            return null;
+
+        int cutoff = -1, opened = -1;
+        for (int i = 0; i < chat.Messages.Count; i++)
+        {
+            ChatMessage marker = chat.Messages[i];
+            if (marker.MessageId == edit.Previous.RevisionId)
+            {
+                if (opened >= 0 || !IsOwnedBy(chat, marker) || marker.Role != "user") return null;
+                opened = i;
+            }
+            if (marker.MessageId != edit.Edited.RevisionId) continue;
+            if (cutoff >= 0 || !IsOwnedBy(chat, marker) || marker.Role != "user"
+                || marker.CharacterReferenceAction != StoryEdit || marker.CharacterStoryScopeId != board.ScopeId
+                || marker.CharacterStorySceneId != edit.Previous.Id) return null;
+            cutoff = i;
+        }
+        if (opened < 0 || cutoff <= opened) return null;
+
+        // A later old-revision reply cannot become the clip just because it has
+        // the previous ID. The exact predecessor must already be visible in
+        // the same activation immediately before the single accepted edit.
+        var historical = new Conversation { Id = chat.Id, Messages = chat.Messages.GetRange(0, cutoff) };
+        if (ReadStoryboard(historical) is not { } previous || previous.ScopeId != board.ScopeId
+            || previous.ReopenedById != board.ReopenedById || NumberedScene(previous, number) != edit.Previous)
+            return null;
+        // The newest previous-revision clip attempt must follow that revision's
+        // opening marker. A verified motion-only edit may reuse an anchored older still.
+        int lastClip = historical.Messages.FindLastIndex(row => IsOwnedBy(historical, row)
+            && row.CharacterStorySceneId == edit.Previous.RevisionId && row.CharacterReferenceAction is Video or VideoRender);
+        if (lastClip <= opened + 1) return null;
+        if (edit.Previous.StillLineage is null)
+        {
+            int lastStill = historical.Messages.FindLastIndex(row => IsOwnedBy(historical, row)
+                && row.CharacterStorySceneId == edit.Previous.RevisionId && row.CharacterReferenceAction is Edit or Render);
+            if (lastStill <= opened + 1 || lastStill >= lastClip - 1) return null;
+        }
+        return CaptureStoryClipPreview(historical, previous, number, imageLimit, previousEdit: edit.Edited.RevisionId);
+    }
+
+    private static StoryClipPreview? CaptureStoryClipPreview(Conversation chat, Storyboard board, int number, long imageLimit,
+        string? previousEdit = null)
     {
         if (NumberedScene(board, number) is not { } scene) return null;
         try
         {
-            var (receipt, clip) = ReadRecordedSceneClip(chat, board, imageLimit, scene, number, requireScope: true);
+            var (receipt, clip) = ReadRecordedSceneClip(chat, board, imageLimit, scene, number, requireScope: true,
+                exactLiveHandoff: previousEdit is not null);
             if (receipt.MediaType != "video/mp4" || receipt.SizeBytes is < 24 or > MaximumStoryClipBytes
                 || !string.Equals(Path.GetExtension(clip.LocalPath), ".mp4", StringComparison.OrdinalIgnoreCase)
                 || !LocalStoryboardRenderArchive.IsCanonicalId(Path.GetFileNameWithoutExtension(clip.LocalPath)))
                 return null;
-            return new(chat.Id, board.ScopeId!, board.ReopenedById, receipt, clip, clip.Id, clip.LocalPath, clip.FileName);
+            return new(chat.Id, board.ScopeId!, board.ReopenedById, receipt, clip, clip.Id, clip.LocalPath, clip.FileName,
+                previousEdit);
         }
         catch (StoryClipCheckException) { return null; }
     }

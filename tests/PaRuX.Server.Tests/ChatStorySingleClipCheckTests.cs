@@ -180,6 +180,105 @@ public sealed class ChatStorySingleClipCheckTests
         Assert.Contains("MatchesOpenStoryClipAsync(checkedSource", range);
     }
 
+    [Theory]
+    [InlineData("Preview previous storyboard clip for scene 2.", 2)]
+    [InlineData("Mostra l’anteprima della clip precedente della scena 2 dello storyboard", 2)]
+    [InlineData("Preview previous storyboard clip for scene 2 and publish it", null)]
+    [InlineData("What does preview previous storyboard clip for scene 2 mean?", null)]
+    public void Previous_preview_is_an_exact_generalist_chat_command(string text, int? number)
+    {
+        Assert.Equal(number, ChatCharacterReferencePolicy.StoryPreviousClipPreviewNumber(text));
+        Assert.Equal(number.HasValue ? ChatCharacterReferencePolicy.Story : null,
+            ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal).Action);
+    }
+
+    [Fact]
+    public void Previous_preview_uses_the_pre_edit_receipt_and_never_adopts_a_late_old_reply()
+    {
+        using var root = new Fixture();
+        var story = Build(root);
+        var scene = story.Board.Scenes[1];
+        var request = story.Chat.Messages[^2];
+        var render = story.Chat.Messages[^1];
+        PreparePreviewMp4(story.Clip, render);
+        var edit = Add(story.Chat, ChatCharacterReferencePolicy.StoryEdit, "Second | Dusk | Stand",
+            story.Board.ScopeId, scene.Id, ImageDigest);
+
+        var captured = Assert.IsType<ChatCharacterReferencePolicy.StoryClipPreview>(
+            ChatCharacterReferencePolicy.CapturePreviousStoryClipPreview(story.Chat, 2, Limit));
+        Assert.Same(story.Clip, captured.Attachment);
+        Assert.Equal(scene.RevisionId, captured.Receipt.RevisionId);
+        Assert.Equal(edit.MessageId, captured.PreviousEdit);
+        Assert.Null(ChatCharacterReferencePolicy.CaptureStoryClipPreview(story.Chat, 2, Limit));
+        Assert.Null(ChatCharacterReferencePolicy.CapturePreviousStoryClipPreview(story.Chat, 1, Limit));
+        Assert.Null(ChatCharacterReferencePolicy.CapturePreviousStoryClipPreview(
+            ConversationBranching.Duplicate(story.Chat), 2, Limit));
+
+        var lateRequest = Add(story.Chat, ChatCharacterReferencePolicy.Video, request.Content,
+            story.Board.ScopeId, scene.RevisionId, ImageDigest, request.Attachments[0]);
+        var lateRender = Add(story.Chat, ChatCharacterReferencePolicy.VideoRender, "Late", story.Board.ScopeId,
+            scene.RevisionId, render.CharacterReferenceDigest, story.Clip, "assistant");
+        lateRender.MediaJobId = story.Clip.MediaJobId;
+        lateRender.MediaJobKind = "video";
+        lateRender.MediaJobState = ChatMediaJobReconciler.Completed;
+        Assert.Equal(captured, ChatCharacterReferencePolicy.CapturePreviousStoryClipPreview(story.Chat, 2, Limit));
+
+        Assert.True(story.Chat.Messages.Remove(render));
+        Assert.True(story.Chat.Messages.Remove(request));
+        Assert.Null(ChatCharacterReferencePolicy.CapturePreviousStoryClipPreview(story.Chat, 2, Limit));
+        Assert.Contains(lateRequest, story.Chat.Messages);
+    }
+
+    [Fact]
+    public void Previous_preview_refuses_unconfirmed_receipts_ambiguous_edits_and_incognito()
+    {
+        using var root = new Fixture();
+        var story = Build(root);
+        var scene = story.Board.Scenes[1];
+        var request = story.Chat.Messages[^2];
+        var render = story.Chat.Messages[^1];
+        PreparePreviewMp4(story.Clip, render);
+        var edit = Add(story.Chat, ChatCharacterReferencePolicy.StoryEdit, "Second | Dusk | Stand",
+            story.Board.ScopeId, scene.Id, ImageDigest);
+        Assert.NotNull(ChatCharacterReferencePolicy.CapturePreviousStoryClipPreview(story.Chat, 2, Limit));
+        request.Content = "Another motion";
+        Assert.Null(ChatCharacterReferencePolicy.CapturePreviousStoryClipPreview(story.Chat, 2, Limit));
+        request.Content = "Sit";
+        var duplicate = Add(story.Chat, ChatCharacterReferencePolicy.StoryEdit, edit.Content,
+            story.Board.ScopeId, scene.Id, ImageDigest);
+        duplicate.MessageId = edit.MessageId;
+        Assert.Null(ChatCharacterReferencePolicy.CapturePreviousStoryClipPreview(story.Chat, 2, Limit));
+        Assert.True(story.Chat.Messages.Remove(duplicate));
+        story.Chat.IsIncognito = true;
+        Assert.Null(ChatCharacterReferencePolicy.CapturePreviousStoryClipPreview(story.Chat, 2, Limit));
+    }
+
+    [Fact]
+    public void Previous_preview_does_not_accept_media_moved_before_its_revision()
+    {
+        using var root = new Fixture();
+        var story = Build(root);
+        var scene = story.Board.Scenes[1];
+        var render = story.Chat.Messages[^1];
+        PreparePreviewMp4(story.Clip, render);
+        var edit = Add(story.Chat, ChatCharacterReferencePolicy.StoryEdit, "Second | Dusk | Stand",
+            story.Board.ScopeId, scene.Id, ImageDigest);
+        Assert.NotNull(ChatCharacterReferencePolicy.CapturePreviousStoryClipPreview(story.Chat, 2, Limit));
+        var origin = Assert.Single(story.Chat.Messages.Where(row => row.MessageId == scene.RevisionId));
+        Assert.True(story.Chat.Messages.Remove(origin));
+        story.Chat.Messages.Insert(story.Chat.Messages.IndexOf(edit), origin);
+        Assert.Null(ChatCharacterReferencePolicy.CapturePreviousStoryClipPreview(story.Chat, 2, Limit));
+    }
+
+    private static void PreparePreviewMp4(ChatAttachment clip, ChatMessage render)
+    {
+        byte[] source = [0, 0, 0, 16, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 0, 0,
+            0, 0, 0, 8, 102, 114, 101, 101];
+        File.WriteAllBytes(clip.LocalPath, source);
+        clip.SizeBytes = source.Length;
+        render.CharacterReferenceDigest = Convert.ToHexString(SHA256.HashData(source));
+    }
+
     private static (Conversation Chat, ChatCharacterReferencePolicy.Storyboard Board, ChatAttachment Clip) Build(Fixture root)
     {
         var chat = new Conversation();
