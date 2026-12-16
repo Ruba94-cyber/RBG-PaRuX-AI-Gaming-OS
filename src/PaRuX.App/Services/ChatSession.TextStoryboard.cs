@@ -53,7 +53,17 @@ public sealed partial class ChatSession
             return true;
         }
 
-        if (command.Operation is not (TextStoryStartCommand or TextStoryReopenCommand or "plan-close" or "close" or "scene" or "duplicate" or "edit" or "move" or "remove" or "restore"))
+        if (plan is not null && TextStoryboardPlanning.IsFieldEdit(command.Operation) && command.TargetTitle is { } title
+            && NamedSceneOrdinals(plan, title) is { Length: > 1 })
+        {
+            RecordStoryNotice(T("More than one scene has that title. Specify its scene number; nothing was changed.",
+                "Più scene hanno quel titolo. Specifica il numero della scena; nessuna modifica effettuata."),
+                error: true, persist: false);
+            return true;
+        }
+
+        if (!TextStoryboardPlanning.IsFieldEdit(command.Operation)
+            && command.Operation is not (TextStoryStartCommand or TextStoryReopenCommand or "plan-close" or "close" or "scene" or "duplicate" or "edit" or "move" or "remove" or "restore"))
         {
             RecordStoryNotice(T("This storyboard is text only. Add, duplicate, edit, move, remove, restore or show scenes, or close the storyboard. It does not run any media jobs.",
                 "Questo storyboard è testuale. Puoi aggiungere, duplicare, modificare, spostare, rimuovere, ripristinare o mostrare le scene, oppure chiudere lo storyboard. Non avvia lavori multimediali."),
@@ -93,6 +103,12 @@ public sealed partial class ChatSession
                         "Scena rimossa dallo storyboard testuale. Scrivi Ripristina l’ultima scena rimossa dallo storyboard per rimetterla al suo posto."),
                     "restore" => T("The last removed scene was restored to its original position. No media was changed.",
                         "L’ultima scena rimossa è stata ripristinata nella posizione originale. Nessun file multimediale è stato modificato."),
+                    "rename-scene" or NamedSceneTitleEdit => T("Scene title updated. Its image description and movement are unchanged.",
+                        "Titolo della scena aggiornato. Descrizione dell’immagine e movimento restano invariati."),
+                    "edit-still" or NamedSceneStillEdit => T("Image description updated. The scene title and movement are unchanged.",
+                        "Descrizione dell’immagine aggiornata. Titolo e movimento della scena restano invariati."),
+                    "edit-motion" or NamedSceneMotionEdit => T("Movement updated. The scene title and image description are unchanged.",
+                        "Movimento aggiornato. Titolo e descrizione dell’immagine restano invariati."),
                     _ => T("Text-only storyboard updated. No media was generated or changed.",
                         "Storyboard testuale aggiornato. Nessun media è stato generato o modificato.")
                 }

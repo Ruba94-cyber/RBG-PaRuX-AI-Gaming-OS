@@ -109,6 +109,64 @@ public sealed class TextStoryboardPlanningTests
         Assert.Null(ReadStoryboard(owner));
     }
 
+    [Theory]
+    [InlineData("Rename storyboard scene 2: At dawn", "At dawn", "Sunrise", "Static")]
+    [InlineData("Rinomina la scena 2 dello storyboard: All’alba", "All’alba", "Sunrise", "Static")]
+    [InlineData("Change storyboard scene 2 still: Fog over water", "Light", "Fog over water", "Static")]
+    [InlineData("Cambia immagine della scena 2 dello storyboard: Foschia sul mare", "Light", "Foschia sul mare", "Static")]
+    [InlineData("Change storyboard scene 2 motion: Track right", "Light", "Sunrise", "Track right")]
+    [InlineData("Cambia movimento della scena 2 dello storyboard: Carrellata a destra", "Light", "Sunrise", "Carrellata a destra")]
+    [InlineData("Rename storyboard scene named \"Light\": At dawn", "At dawn", "Sunrise", "Static")]
+    [InlineData("Change the still prompt for storyboard scene named \"Light\": Fog over water", "Light", "Fog over water", "Static")]
+    [InlineData("Cambia la descrizione del movimento della scena dello storyboard intitolata \"Light\": Carrellata a destra",
+        "Light", "Sunrise", "Carrellata a destra")]
+    public void Text_only_scene_field_changes_preserve_every_other_field_and_scene(
+        string prompt, string name, string still, string motion)
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Pier|The old pier|Tracking left"));
+        Apply(owner, new("scene", "Light|Sunrise|Static"));
+        Apply(owner, new("plan-close", ""));
+        Apply(owner, new("plan-reopen", ""));
+        var before = ReadTextStoryboard(owner).Active!;
+        var route = Parse(prompt, RouteKind.ChatNormal, hasTextStoryboard: true);
+        Assert.Equal(Story, route.Action);
+        Apply(owner, ParseStoryCommand(route.Prompt));
+        var reopened = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(owner))!;
+        var after = ReadTextStoryboard(reopened).Active!;
+        Assert.Equal(before.ScopeId, after.ScopeId);
+        Assert.Equal(before.ReopenedById, after.ReopenedById);
+        Assert.Equal(before.Title, after.Title);
+        Assert.Equal(before.Scenes[0], after.Scenes[0]);
+        Assert.Equal(before.Scenes[1].Id, after.Scenes[1].Id);
+        Assert.Equal((name, still, motion), (after.Scenes[1].Title, after.Scenes[1].Still, after.Scenes[1].Motion));
+        Assert.Null(after.Scenes[1].StillAnchor);
+        Assert.Empty(owner.Messages[^2].Attachments);
+        Assert.Null(ReadStoryboard(reopened));
+    }
+
+    [Fact]
+    public void Text_only_scene_edit_refuses_ambiguous_names_empty_values_and_retired_predecessors()
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Café|Still|Move"));
+        Apply(owner, new("scene", "Cafe\u0301|Still|Move"));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new(NamedSceneStillEdit, "New still", TargetTitle: "Café"), Id()));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("edit-motion", "A|B", 1), Id()));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("edit-motion", "Move", 1), Id()));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("rename-scene", " ", 1), Id()));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("edit-motion", "New", 4), Id()));
+        var review = Assert.IsType<TextStoryboardPlanning.Mutation>(
+            TextStoryboardPlanning.Prepare(owner, new("edit-motion", "Track right", 1), Id()));
+        Apply(owner, new("move", "", 1, 2));
+        Assert.False(TextStoryboardPlanning.MatchesPredecessor(owner, review));
+        Apply(owner, new("plan-close", ""));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("edit-still", "New", 1), Id()));
+    }
+
     [Fact]
     public void Text_only_duplicate_refuses_missing_ordinals_full_plan_and_closed_plan()
     {

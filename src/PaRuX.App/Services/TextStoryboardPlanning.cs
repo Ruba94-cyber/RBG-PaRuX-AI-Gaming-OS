@@ -11,6 +11,36 @@ internal static class TextStoryboardPlanning
     internal sealed record Mutation(Storyboard? Before, ClosedStoryboard? ClosedBefore,
         ChatMessage Marker, Storyboard? After, ClosedStoryboard? ClosedAfter);
 
+    internal static bool IsFieldEdit(string operation) => operation is "rename-scene" or "edit-still" or "edit-motion"
+        or NamedSceneTitleEdit or NamedSceneStillEdit or NamedSceneMotionEdit or NamedSceneEdit;
+
+    private static StoryCommand? BindFieldEdit(Storyboard board, StoryCommand command)
+    {
+        int position = command.Number;
+        if (command.Operation is NamedSceneTitleEdit or NamedSceneStillEdit or NamedSceneMotionEdit or NamedSceneEdit)
+        {
+            if (command.TargetTitle is not { } title || NamedSceneOrdinals(board, title) is not [int exact])
+                return null;
+            position = exact;
+        }
+        if (NumberedScene(board, position) is not { } current) return null;
+        if (command.Operation == NamedSceneEdit)
+            return command with { Operation = "edit", Number = position, TargetTitle = null };
+
+        string titleText = current.Title, still = current.Still, motion = current.Motion;
+        switch (command.Operation)
+        {
+            case "rename-scene": case NamedSceneTitleEdit: titleText = command.Text; break;
+            case "edit-still": case NamedSceneStillEdit: still = command.Text; break;
+            case "edit-motion": case NamedSceneMotionEdit: motion = command.Text; break;
+            default: return null;
+        }
+        if ((titleText, still, motion) == (current.Title, current.Still, current.Motion)
+            || ExactStoryboardSceneFields(current.Id, titleText, still, motion) is not { } fields)
+            return null;
+        return new("edit", fields, position);
+    }
+
     internal static Mutation? Prepare(Conversation owner, StoryCommand command, string id)
     {
         if (owner.IsIncognito || HasActiveStoryJobs(owner) || !LocalStoryboardRenderArchive.IsCanonicalId(id)
@@ -19,6 +49,11 @@ internal static class TextStoryboardPlanning
             return null;
 
         var (before, closed) = ReadTextStoryboard(owner);
+        if (IsFieldEdit(command.Operation))
+        {
+            if (before is null || BindFieldEdit(before, command) is not { } change) return null;
+            command = change;
+        }
         string content = command.Text;
         string? scope = before?.ScopeId;
         string? scene = null, parent = null, removalId = null;
