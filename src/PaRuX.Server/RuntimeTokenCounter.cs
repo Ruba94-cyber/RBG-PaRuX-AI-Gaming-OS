@@ -154,31 +154,42 @@ public sealed class RuntimeTokenCounter
             StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(model) ? model : null;
         string scope = endpoint + Separator + (model ?? string.Empty) + Separator + (tokenizerIdentity ?? string.Empty);
         bool shared = IsStableTokenizerIdentity(tokenizerIdentity);
-        IRuntimeTokenCountCache cache = shared
-            ? _cache
-            : new ConcurrentRuntimeTokenCountCache();
-
-        string[] corpus = texts.Where(text => !string.IsNullOrEmpty(text)).ToArray();
-        string[] pending = corpus
+        string[] corpus = texts.Where(text => !string.IsNullOrEmpty(text))
             .Distinct(StringComparer.Ordinal)
-            .Where(text => !cache.ContainsKey(Key(scope, text)))
             .ToArray();
-
-        using var throttle = new SemaphoreSlim(4, 4);
-        await Task.WhenAll(pending.Select(async text =>
-        {
-            await throttle.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
+        int[] counts = new int[corpus.Length];
+        // The global cache only accelerates a preparation; it is not the evidence for
+        // a running plan. Its bounded eviction or another preparation must not
+        // trade this request's measurements for estimates after they were obtained.
+        await Parallel.ForEachAsync(Enumerable.Range(0, corpus.Length),
+            new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancellationToken },
+            async (index, ct) =>
             {
-                int tokens = await TokenizeAsync(endpoint, managedModel, text, cancellationToken).ConfigureAwait(false);
-                if (tokens > 0) Remember(cache, shared, Key(scope, text), tokens);
-            }
-            finally { throttle.Release(); }
-        })).ConfigureAwait(false);
+                string text = corpus[index];
+                string? key = shared ? Key(scope, text) : null;
+                if (key is not null && _cache.TryGetValue(key, out int cached))
+                {
+                    counts[index] = cached;
+                    return;
+                }
 
-        double observed = ObservedCharactersPerToken(cache, scope, corpus);
-        if (observed <= 0) return estimated;
-        bool allMeasured = corpus.All(text => cache.ContainsKey(Key(scope, text)));
+                int tokens = await TokenizeAsync(endpoint, managedModel, text, ct).ConfigureAwait(false);
+                counts[index] = tokens;
+                if (key is not null && tokens > 0) Remember(key, tokens);
+            }).ConfigureAwait(false);
+
+        var measured = new Dictionary<string, int>(StringComparer.Ordinal);
+        long characters = 0, tokens = 0;
+        for (int i = 0; i < corpus.Length; i++)
+        {
+            if (counts[i] <= 0) continue;
+            measured.Add(corpus[i], counts[i]);
+            characters += corpus[i].Length;
+            tokens += counts[i];
+        }
+        if (tokens == 0) return estimated;
+        double observed = Math.Max(0.25, (double)characters / tokens);
+        bool allMeasured = measured.Count == corpus.Length;
         var basis = new CountBasisTracker(allMeasured ? CountBasis.Tokenizer : CountBasis.PartlyEstimated);
 
         return new PreparedCounter(text =>
@@ -188,8 +199,8 @@ public sealed class RuntimeTokenCounter
                 basis.MarkEstimated();
                 return PaRuX.Intelligence.ConversationWindowPlanner.EstimateTokens(text);
             }
-            if (cache.TryGetValue(Key(scope, text), out int tokens))
-                return tokens + PerMessageTemplateOverheadTokens;
+            if (measured.TryGetValue(text, out int count))
+                return count + PerMessageTemplateOverheadTokens;
             basis.MarkEstimated();
             return (int)Math.Ceiling(text.Length / observed) + PerMessageTemplateOverheadTokens;
         }, () => basis.Basis);
@@ -477,20 +488,6 @@ public sealed class RuntimeTokenCounter
         catch { return string.Empty; }
     }
 
-    private static double ObservedCharactersPerToken(
-        IRuntimeTokenCountCache cache, string scope, IEnumerable<string> texts)
-    {
-        long characters = 0;
-        long tokens = 0;
-        foreach (string text in texts.Where(text => !string.IsNullOrEmpty(text)).Distinct(StringComparer.Ordinal))
-        {
-            if (!cache.TryGetValue(Key(scope, text), out int counted)) continue;
-            characters += text.Length;
-            tokens += counted;
-        }
-        return tokens <= 0 ? 0 : Math.Max(0.25, (double)characters / tokens);
-    }
-
     private async Task<int> TokenizeAsync(string endpoint, string? managedModel, string text, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -605,10 +602,9 @@ public sealed class RuntimeTokenCounter
         return tokens.GetArrayLength();
     }
 
-    private void Remember(IRuntimeTokenCountCache cache, bool shared, string key, int tokens)
+    private void Remember(string key, int tokens)
     {
-        if (!cache.TryAdd(key, tokens)) return;
-        if (!shared) return;
+        if (!_cache.TryAdd(key, tokens)) return;
         _order.Enqueue(key);
         while (_order.Count > MaximumCachedCounts && _order.TryDequeue(out string? oldest))
             _cache.TryRemove(oldest, out _);

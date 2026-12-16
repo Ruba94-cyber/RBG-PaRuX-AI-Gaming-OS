@@ -1,3 +1,5 @@
+- **Windows BIC-11 / tokenizer preparation:** A long history retains the counts actually measured for its current plan, even above the shared cache capacity. Warming the cache in another request cannot reclassify a previously estimated text within an existing plan. Ninety-five linked offline cases passed; the two new cases failed under the preceding implementation. Native tokenizer, MCP and non-llama rendered-prompt acceptance were NOT RUN.
+
 - **Windows Playnite / controller receipt:** The actual selected Playnite root and executable path are re-observed before publishing a pad profile. A temporary missing observation hides the receipt without reporting an exit. The 118 linked checks passed; native Windows, Playnite and physical controllers were NOT RUN.
 
 - **Windows PRX-AUTO / parked local drafts:** A same-host draft parked by Gaming keeps the original Internet and Stop generations. A retired or replaced generation cannot be revived even while its exact lease is held. The 119 linked temporary-file and inert-port checks passed. Native Windows and successor-Core recovery were NOT RUN.

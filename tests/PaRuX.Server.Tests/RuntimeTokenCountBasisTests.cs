@@ -130,6 +130,54 @@ public sealed class RuntimeTokenCountBasisTests
         Assert.Equal(nameof(ConversationWindowPlanner.TokenCountBasis.PartlyEstimated), report.CountBasis);
     }
 
+    [Fact]
+    public async Task Long_corpus_keeps_its_exact_measurements_beyond_the_shared_cache_capacity()
+    {
+        string[] corpus = Enumerable.Range(0, 545).Select(i => $"turn-{i:D4}").ToArray();
+        var handler = new TokenizeHandler(text => Tokens(int.Parse(text.AsSpan(5)) % 7 + 1));
+        using var http = new HttpClient(handler);
+        var cache = new RecordingTokenCountCache();
+        var counter = new RuntimeTokenCounter(http, cache);
+
+        var prepared = await counter.PrepareWithBasisAsync(
+            "http://fixture", "model", StableIdentity, corpus.Concat(corpus), CancellationToken.None);
+
+        Assert.Equal(corpus.Length, handler.Requests);
+        Assert.InRange(cache.EntryCount, 1, 512);
+        Assert.Equal(RuntimeTokenCounter.CountBasis.Tokenizer, prepared.Basis);
+        for (int i = 0; i < corpus.Length; i++)
+            Assert.Equal(i % 7 + 1 + RuntimeTokenCounter.PerMessageTemplateOverheadTokens,
+                prepared.Count(corpus[i]));
+        Assert.Equal(RuntimeTokenCounter.CountBasis.Tokenizer, prepared.Basis);
+    }
+
+    [Fact]
+    public async Task Subsequent_warming_cannot_rewrite_an_earlier_preparations_measured_or_estimated_values()
+    {
+        int recovering = 0;
+        var handler = new TokenizeHandler(text => text == "primary prompt"
+            ? Tokens(2)
+            : Volatile.Read(ref recovering) == 1 ? Tokens(17) : Failure());
+        using var http = new HttpClient(handler);
+        var counter = new RuntimeTokenCounter(http);
+        string[] texts = ["primary prompt", "secondary prompt"];
+        var initial = await counter.PrepareWithBasisAsync(
+            "http://fixture", "model", StableIdentity, texts, CancellationToken.None);
+        int estimated = initial.Count(texts[1]);
+        Assert.Equal(RuntimeTokenCounter.CountBasis.PartlyEstimated, initial.Basis);
+
+        Volatile.Write(ref recovering, 1);
+        var warmed = await counter.PrepareWithBasisAsync(
+            "http://fixture", "model", StableIdentity, texts, CancellationToken.None);
+
+        Assert.Equal(3, handler.Requests);
+        Assert.Equal(RuntimeTokenCounter.CountBasis.Tokenizer, warmed.Basis);
+        Assert.Equal(17 + RuntimeTokenCounter.PerMessageTemplateOverheadTokens, warmed.Count(texts[1]));
+        Assert.NotEqual(warmed.Count(texts[1]), estimated);
+        Assert.Equal(estimated, initial.Count(texts[1]));
+        Assert.Equal(2 + RuntimeTokenCounter.PerMessageTemplateOverheadTokens, initial.Count(texts[0]));
+    }
+
     private static HttpResponseMessage Failure() => new(HttpStatusCode.ServiceUnavailable);
 
     private static HttpResponseMessage Tokens(int count) => new(HttpStatusCode.OK)
@@ -164,6 +212,7 @@ public sealed class RuntimeTokenCountBasisTests
         private readonly ConcurrentDictionary<string, int> _entries = new(StringComparer.Ordinal);
         private readonly ConcurrentQueue<KeyValuePair<string, int>> _writes = new();
 
+        public int EntryCount => _entries.Count;
         public KeyValuePair<string, int>[] Writes => _writes.ToArray();
 
         public bool ContainsKey(string key) => _entries.ContainsKey(key);
