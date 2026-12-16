@@ -61,6 +61,7 @@ public sealed partial class MainWindow
     // fullscreen presenter. This flag also prevents the independent startup hook from
     // opening a second Playnite instance or re-selecting the Desktop mode.
     private volatile bool _playniteConsoleHandoffActive;
+    private long _ownedPlayniteConsoleHandoffEpoch;
     private volatile bool _playniteDesktopFallbackAtStartup;
     // Suppresses only the independent optional app-start hook, not future manual visits.
     private volatile bool _playniteAcceptedWithoutDesktopHandoff;
@@ -159,8 +160,11 @@ public sealed partial class MainWindow
             if (outcome != ConsolePlayniteStartResult.Fullscreen)
                 return ConsolePlayniteStartResult.Unavailable;
 
-            _playniteConsoleHandoffActive = true;
+            var anchor = ConsoleModeReadiness.IsOwnedConsoleHandoff(result.Value)
+                ? PlayniteLauncherAvailability.ConfirmOwnedLaunchReturn(result.Value) : null;
             long foregroundEpoch = Interlocked.Increment(ref _playniteConsoleEpoch);
+            Volatile.Write(ref _ownedPlayniteConsoleHandoffEpoch, anchor is not null ? foregroundEpoch : 0);
+            _playniteConsoleHandoffActive = true;
             // The automatic route never raises an unrelated Playnite window by process name.
             if (automaticTv == null) RaisePlayniteFullscreen(foregroundEpoch);
             Task powerApply = ApplyConsolePowerProfileAsync();
@@ -169,8 +173,6 @@ public sealed partial class MainWindow
             ConsoleSupportAppLifecycle.Session? support = _consoleSupportApps.TryBegin(
                 CanStartConsoleSupportAppsAsync, () => StartConsoleSupportAppsAsync(supportSession),
                 () => StopConsoleSupportAppsAsync(supportSession));
-            var anchor = ConsoleModeReadiness.IsOwnedConsoleHandoff(result.Value)
-                ? PlayniteLauncherAvailability.ConfirmOwnedLaunchReturn(result.Value) : null;
             // Only the accepted launch can supply a counter from its own Core lifetime.
             // Legacy replies and external Fullscreen can still drive cleanup, not focus return.
             // Console owns a dedicated watch even if the generic return watch is running.
@@ -358,6 +360,7 @@ public sealed partial class MainWindow
                     {
                         // Do not admit another Console start while the old support-app Stop
                         // or power and Game Bar restores could still run. A provider failure/timeout must not stick the UI.
+                        Volatile.Write(ref _ownedPlayniteConsoleHandoffEpoch, 0);
                         _playniteConsoleHandoffActive = false;
                     }
                 }

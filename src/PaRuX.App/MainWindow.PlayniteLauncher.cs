@@ -47,6 +47,10 @@ public sealed partial class MainWindow
         {
             if (App.IsShuttingDown || CorporateMode.IsActive) return;
             if (action == PlayniteLauncherAction.None) action = PlayniteLauncherAction.Open;
+            bool AlreadyHandledConsoleRequest() => PlayniteLauncherForegroundPolicy.AlreadyHandledConsoleRequest(
+                action, fromRequest, _playniteConsoleHandoffActive, Volatile.Read(ref _playniteConsoleEpoch),
+                Volatile.Read(ref _ownedPlayniteConsoleHandoffEpoch));
+            if (AlreadyHandledConsoleRequest()) return;
             var requestedSurface = _plSurface;
             bool BorrowedVisitIsCurrent() => requestedSurface is null
                 || (ReferenceEquals(_plSurface, requestedSurface) && Volatile.Read(ref _playniteLauncherClosing) == 0);
@@ -86,7 +90,7 @@ public sealed partial class MainWindow
                 GamingCallResult<PlayniteStatusDto> before = await PlayniteClient.Current.GetStatusAsync();
                 // A request forwarded to an open launcher belongs only to that dialog visit.
                 // Its status read must not foreground, reopen, or run inside a replacement.
-                if (!BorrowedVisitIsCurrent() || App.IsShuttingDown || CorporateMode.IsActive) return;
+                if (!BorrowedVisitIsCurrent() || App.IsShuttingDown || CorporateMode.IsActive || AlreadyHandledConsoleRequest()) return;
                 if (!before.Succeeded ||
                     !PlayniteLauncherForegroundPolicy.MayOpen(action,
                         GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive(), before.Value))
@@ -104,6 +108,7 @@ public sealed partial class MainWindow
             // Direct Console preflight can refuse after a game starts. Do not
             // turn that refusal into a foreground launcher on top of the game.
             if (PlayniteLauncherForegroundPolicy.RequiresGamePreflight(action) && !CanChangePlayniteForeground()) return;
+            if (AlreadyHandledConsoleRequest()) return;
             PadBringForward();
             if (!BorrowedVisitIsCurrent() || App.IsShuttingDown || CorporateMode.IsActive) return;
             if (_plSurface is { } open)

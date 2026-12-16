@@ -176,6 +176,12 @@ public static class PlayniteLauncherForegroundPolicy
     public static bool RequiresGamePreflight(PlayniteLauncherAction action) =>
         action is PlayniteLauncherAction.Console or PlayniteLauncherAction.Desktop;
 
+    /// <summary>A repeated explicit Console request must not foreground PaRuX over its own current handoff.</summary>
+    public static bool AlreadyHandledConsoleRequest(PlayniteLauncherAction action, bool fromRequest,
+        bool handoffActive, long currentEpoch, long ownedEpoch) =>
+        action == PlayniteLauncherAction.Console && fromRequest && handoffActive
+        && currentEpoch != 0 && currentEpoch == ownedEpoch;
+
     public static bool MayOpen(PlayniteLauncherAction action, bool nativeGameActive, PlayniteStatusDto? status)
     {
         if (!RequiresGamePreflight(action)) return true; // explicit settings/setup can be opened by the owner
