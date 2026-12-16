@@ -150,12 +150,12 @@ public sealed class SmartRouterService : IRoleRouter
             key = null;
         }
 
+        RoutingHardwareFitMemo.Probe probe = _fitMemo.BeginProbe();
         var observation = await ObserveRoutingFitAsync(profileRevision,
             () => ExecutionProfileStore.Current.RoutingRevision,
             token => _runtimeManager.EstimateHardwareFitAsync(path, token), ct).ConfigureAwait(false);
-        if (!observation.Current || !_fitMemo.IsCurrent(fitGeneration)) return null;
-        if (key is { } memoKey) _fitMemo.Store(fitGeneration, memoKey, observation.Fit);
-        return observation.Fit;
+        if (!observation.Current) return null;
+        return _fitMemo.Complete(fitGeneration, key, probe, observation.Fit);
     }
 
     // Unknown from telemetry and obsolete because the budget changed are distinct
