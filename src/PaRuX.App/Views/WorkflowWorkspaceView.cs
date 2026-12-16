@@ -57,9 +57,11 @@ namespace PaRuX.Views
             Content = BuildUi();
             Loaded += async (_, _) => { if (Visibility == Visibility.Visible) await RefreshAsync(); };
             Unloaded += (_, _) => ClearRetainedRunReview();
+            Unloaded += (_, _) => RetireHistoryRead();
             RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
             {
                 if (Visibility != Visibility.Visible) ClearRetainedRunReview();
+                if (Visibility != Visibility.Visible) RetireHistoryRead();
             });
         }
 
@@ -1341,21 +1343,39 @@ namespace PaRuX.Views
             return saved is null ? state : state + " • " + saved;
         }
 
+        private void RetireHistoryRead()
+        {
+            _historyRefresh.Retire();
+            SetBusy(false);
+        }
+
         private Task RefreshAsync()
         {
-            SetBusy(true, "Loading workflow history…");
+            XamlRoot? root = XamlRoot;
+            bool IsCurrent() => IsLoaded && Visibility == Visibility.Visible
+                && root is not null && ReferenceEquals(XamlRoot, root);
+            if (!IsCurrent()) return Task.CompletedTask;
+            SetBusy(true, T("Loading workflow history…", "Caricamento della cronologia dei workflow…"));
             return _historyRefresh.RunAsync(
-                () => WorkflowClient.Current.ListAsync(CancellationToken.None),
+                ct => WorkflowClient.Current.ListAsync(ct),
                 rows =>
                 {
+                    if (!IsCurrent()) return;
                     _snapshot = rows;
                     Render();
                     _status.Text = _snapshot.Count == 0
                         ? T("No workflows yet.", "Nessun workflow per ora.")
                         : _snapshot.Count + T(" immutable workflow version(s) loaded.", " versioni di workflow immutabili caricate.");
                 },
-                ex => _status.Text = T("Workflow refresh failed: ", "Aggiornamento dei workflow non riuscito: ") + ex.Message,
-                () => SetBusy(false));
+                ex =>
+                {
+                    if (!IsCurrent()) return;
+                    _status.Text = ex is TimeoutException
+                        ? T("Workflow history did not respond in time. Previous results, if any, were kept.",
+                            "La cronologia non ha risposto in tempo. I risultati precedenti, se presenti, sono stati conservati.")
+                        : T("Workflow refresh failed: ", "Aggiornamento dei workflow non riuscito: ") + ex.Message;
+                },
+                () => { if (IsCurrent()) SetBusy(false); });
         }
 
         private void Render()

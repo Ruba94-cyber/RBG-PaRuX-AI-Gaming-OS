@@ -1,31 +1,61 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-/// <summary>On the owning UI thread, only the newest history request can publish view state.</summary>
-internal sealed class WorkflowHistoryRefresh
+/// <summary>On the owning UI thread, only the newest visible history request can publish view state.</summary>
+internal sealed class WorkflowHistoryRefresh(TimeSpan? timeout = null)
 {
-    private long _generation;
+    private CancellationTokenSource? _current;
 
-    internal async Task RunAsync(Func<Task<List<WorkflowDto>>> list,
+    internal void Retire()
+    {
+        CancellationTokenSource? retired = _current;
+        _current = null;
+        Cancel(retired);
+    }
+
+    internal async Task RunAsync(Func<CancellationToken, Task<List<WorkflowDto>>> list,
         Action<List<WorkflowDto>> publish, Action<Exception> fail, Action finish)
     {
-        long generation = ++_generation;
+        using var lifetime = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(30));
+        CancellationToken token = lifetime.Token;
+        CancellationTokenSource? retired = _current;
+        _current = lifetime;
+        Cancel(retired);
+        bool OwnsRequest() => ReferenceEquals(_current, lifetime);
+
         try
         {
-            var rows = await list();
-            if (generation == _generation) publish(rows);
+            if (!OwnsRequest()) return;
+            token.ThrowIfCancellationRequested();
+            var rows = await list(token).WaitAsync(token);
+            if (!OwnsRequest()) return;
+            token.ThrowIfCancellationRequested();
+            publish(rows);
         }
         catch (Exception ex)
         {
-            if (generation == _generation) fail(ex);
+            if (OwnsRequest())
+                fail(ex is OperationCanceledException && token.IsCancellationRequested
+                    ? new TimeoutException("The workflow history request timed out.", ex) : ex);
         }
         finally
         {
-            if (generation == _generation) finish();
+            if (OwnsRequest())
+            {
+                _current = null;
+                finish();
+            }
         }
+    }
+
+    private static void Cancel(CancellationTokenSource? request)
+    {
+        try { request?.Cancel(); }
+        catch (AggregateException) { } // Model the request as retired even if a transport callback fails.
     }
 }
