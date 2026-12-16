@@ -647,21 +647,106 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("recovers")]
+    [InlineData("persistent")]
+    [InlineData("permanent")]
+    [InlineData("lost-snapshot")]
+    [InlineData("policy")]
+    [InlineData("owner-path")]
+    [InlineData("downtime")]
+    public async Task Saved_controller_lookup_retries_only_exact_bounded_transient_reads(string scenario)
+    {
+        string playnite = Path.Combine(_dir, "Playnite.FullscreenApp.exe");
+        string game = Path.Combine(_dir, "NativeGame.exe");
+        File.WriteAllText(playnite, "fixture only; FakeHost never executes it");
+        var env = new FakeEnv();
+        env.Files.Add(playnite);
+        Assert.True(_settings.SetLocatedFolder(_dir));
+        var host = new FakeHost { FixtureStartUtc = FakeProcessWorld.T0 };
+        var locator = new PlayniteLocator(env);
+        var launcher = new PlayniteLauncher(host, env, _ => true);
+        Assert.True(launcher.Launch(locator.Detect(_dir), _settings.Get(), "console", null, explicitRequest: true).Ok);
+        var root = Assert.IsType<FakeHost.Proc>(host.Last);
+        var source = new FakeProcessWorld()
+            .Add(root.Id, 1, "Playnite.FullscreenApp.exe", 0, path: playnite)
+            .Add(44, root.Id, "NativeGame.exe", 10, path: game);
+        var pad = new PadFixture
+        {
+            TransientReads = scenario == "persistent" ? 10 : scenario == "permanent" ? 0 : 1,
+            RefusePermanently = scenario == "permanent",
+        };
+        var service = new PlayniteSessionService(_settings, locator, launcher, source, _target,
+            new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4)), () => _now, padTarget: pad,
+            elapsedClock: () => _now - FakeProcessWorld.T0);
+        async Task Tick(int seconds)
+        {
+            _now = FakeProcessWorld.T0.AddSeconds(seconds);
+            await service.TickAsync(default);
+        }
+
+        await Tick(10);
+        await Tick(14);
+        Assert.Single(pad.Registered);
+        Assert.Null(service.GetControllerSession());
+        if (scenario == "lost-snapshot") source.SnapshotUnavailable = true;
+        if (scenario == "policy") SetYield(false);
+        if (scenario == "owner-path")
+            source.Remove(root.Id).Add(root.Id, 1, "Playnite.FullscreenApp.exe", 0, path: playnite + ".other");
+        if (scenario != "downtime") await Tick(15);
+        Assert.Single(pad.Registered);
+        source.SnapshotUnavailable = false;
+        if (scenario == "policy") SetYield(true);
+        if (scenario == "owner-path")
+            source.Remove(root.Id).Add(root.Id, 1, "Playnite.FullscreenApp.exe", 0, path: playnite);
+        if (scenario != "downtime")
+        {
+            await Tick(16);
+            int admittedAtFirstRetry = scenario is "persistent" or "recovers" ? 2 : 1;
+            Assert.Equal(admittedAtFirstRetry, pad.Registered.Count);
+            await Tick(20);
+            Assert.Equal(admittedAtFirstRetry, pad.Registered.Count);
+            await Tick(21);
+            Assert.Equal(scenario == "persistent" ? 3 : admittedAtFirstRetry, pad.Registered.Count);
+        }
+        await Tick(28);
+        await Tick(34);
+        Assert.Equal(scenario == "persistent" ? 3 : scenario == "recovers" ? 2 : 1, pad.Registered.Count);
+        Assert.Equal(scenario == "recovers", service.GetControllerSession() is not null);
+    }
+
+    [Theory]
+    [InlineData(unchecked((int)0x80070020), true)]
+    [InlineData(unchecked((int)0x80070021), true)]
+    [InlineData(unchecked((int)0x80070002), false)]
+    [InlineData(unchecked((int)0x80070005), false)]
+    [InlineData(unchecked((int)0x80131620), false)]
+    public void Controller_lookup_only_classifies_positive_sharing_or_lock_failure(int hresult, bool eligible) =>
+        Assert.Equal(eligible, PlaynitePadSessionTarget.IsTransientLibraryRead(new IOException("synthetic", hresult)));
+
     private sealed class PadFixture : IPlaynitePadSessionTarget
     {
         internal readonly PaRuX.Server.Orchestration.Gaming.ManualGamePadSessionLedger Ledger = new();
         internal readonly List<string> Registered = new();
         private readonly Dictionary<string, string> _gameIds = new(StringComparer.OrdinalIgnoreCase);
+        internal int TransientReads { get; set; }
+        internal bool RefusePermanently { get; init; }
         internal Action? AfterRegistration { get; init; }
         internal ManualGamePadSessionReceipt? LastReceipt { get; private set; }
-        public ManualGamePadSessionReceipt? Register(long version, string executablePath)
+        public PlaynitePadRegistration Register(long version, string executablePath)
         {
             Registered.Add(executablePath);
+            if (RefusePermanently) return default;
+            if (TransientReads > 0)
+            {
+                TransientReads--;
+                return new(null, true);
+            }
             if (!_gameIds.TryGetValue(executablePath, out var gameId))
                 _gameIds[executablePath] = gameId = Guid.NewGuid().ToString("N");
             LastReceipt = Ledger.TryRegisterPlaynite(version, gameId, "nativegame");
             AfterRegistration?.Invoke();
-            return LastReceipt;
+            return new(LastReceipt, false);
         }
         public void Finish(ManualGamePadSessionIdentity identity, bool confirmed) => Ledger.Finish(identity, confirmed);
     }

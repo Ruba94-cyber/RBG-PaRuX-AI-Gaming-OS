@@ -2,9 +2,11 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Server.Orchestration.Gaming.Playnite;
 
+internal readonly record struct PlaynitePadRegistration(ManualGamePadSessionReceipt? Receipt, bool TransientLibraryRead);
+
 internal interface IPlaynitePadSessionTarget
 {
-    ManualGamePadSessionReceipt? Register(long version, string executablePath);
+    PlaynitePadRegistration Register(long version, string executablePath);
     void Finish(ManualGamePadSessionIdentity identity, bool confirmed);
 }
 
@@ -13,20 +15,30 @@ internal interface IPlaynitePadSessionTarget
 internal sealed class PlaynitePadSessionTarget(ManualGameLibrary library, ManualGameSessionService manual)
     : IPlaynitePadSessionTarget
 {
-    public ManualGamePadSessionReceipt? Register(long version, string executablePath)
+    public PlaynitePadRegistration Register(long version, string executablePath)
     {
-        if (!ManualGameSessionService.IsSafeLocalExecutable(executablePath)) return null;
-        try
+        if (!ManualGameSessionService.IsSafeLocalExecutable(executablePath) || !library.IsOrdinaryControllerLibrary())
+            return default;
+        IReadOnlyList<ManualGameDto> games;
+        try { games = library.List(); }
+        catch (IOException ex) when (IsTransientLibraryRead(ex))
         {
-            ManualGameDto? game = Resolve(executablePath, library.List());
-            return game is null ? null : manual.PadSessions.TryRegisterPlaynite(version, game.Id,
-                ManualGameSessionService.SessionTitleKey(game));
+            return new(null, library.IsOrdinaryControllerLibrary());
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
         {
-            return null;
+            return default;
         }
+        if (!library.IsOrdinaryControllerLibrary()) return default;
+        ManualGameDto? game = Resolve(executablePath, games);
+        return new(game is null ? null : manual.PadSessions.TryRegisterPlaynite(version, game.Id,
+            ManualGameSessionService.SessionTitleKey(game)), false);
     }
+
+    // Only positive Win32 sharing/lock failures from reading the saved library
+    // are retryable. A missing file, malformed catalog or failed ledger write is not.
+    internal static bool IsTransientLibraryRead(IOException error) =>
+        error.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021);
 
     public void Finish(ManualGamePadSessionIdentity identity, bool confirmed) =>
         manual.PadSessions.Finish(identity, confirmed);

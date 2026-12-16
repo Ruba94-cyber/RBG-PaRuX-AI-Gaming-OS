@@ -26,6 +26,11 @@ public sealed class ManualGameLibrary
     public ManualGameLibrary() : this(DefaultPath) { }
     public ManualGameLibrary(string path) => _path = Path.GetFullPath(path);
 
+    private static readonly HashSet<string> ControllerLibraryExtensions = new(StringComparer.OrdinalIgnoreCase) { ".json" };
+
+    internal bool IsOrdinaryControllerLibrary() =>
+        GamingLocalFileSafetyPolicy.IsSafeRegularFile(_path, ControllerLibraryExtensions);
+
     public IReadOnlyList<ManualGameDto> List()
     {
         lock (_gate) return Read().Games.ToArray();

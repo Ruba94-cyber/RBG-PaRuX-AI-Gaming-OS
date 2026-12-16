@@ -53,7 +53,12 @@ internal sealed class PlayniteSessionService : BackgroundService
     private readonly IPlaynitePadSessionTarget? _padTarget;
     private sealed record PadBinding(ManualGamePadSessionReceipt Receipt, TrackedProcess Process, long WorkloadVersion);
     private PadBinding? _pad;
-    private (long Version, int Pid, DateTime StartUtc)? _padAttempt;
+    private const int MaxPadCandidatesPerVersion = 16;
+    private long? _padAttemptVersion;
+    private readonly HashSet<(int Pid, DateTime StartUtc)> _padAttempts = new();
+    private static readonly TimeSpan MaxPadRetryWindow = TimeSpan.FromSeconds(12);
+    private PadRetry? _padRetry;
+    private sealed record PadRetry(long Version, TrackedProcess Process, TimeSpan Opened, TimeSpan Since, int RetriesUsed);
     private readonly object _gate = new();
 
     private PlayniteComponentDto? _component;
@@ -182,7 +187,7 @@ internal sealed class PlayniteSessionService : BackgroundService
             catch (Exception ex)
             {
                 // The watcher must survive any single failure; it reports it instead of dying silently.
-                lock (_gate) { _lastError = "The Playnite watcher failed once: " + ex.GetType().Name; _lastTickFailed = true; }
+                lock (_gate) { _lastError = "The Playnite watcher failed once: " + ex.GetType().Name; _lastTickFailed = true; _padRetry = null; }
                 _logger?.LogWarning("Playnite watcher tick failed: {Type}", ex.GetType().Name);
             }
             try { await Task.Delay(ComputeNextDelay(), stoppingToken).ConfigureAwait(false); }
@@ -221,6 +226,7 @@ internal sealed class PlayniteSessionService : BackgroundService
                 // Drop only queued entry attempts; existing exact restore
                 // obligations must still be driven when the game really ends.
                 _pendingYield = false;
+                _padRetry = null;
                 if (_drivenVersion is null && !_pendingExit) _state = "disabled";
             }
             else if (_state == "disabled") _state = "idle";
@@ -253,7 +259,7 @@ internal sealed class PlayniteSessionService : BackgroundService
             if (table is null)
             {
                 _tracker.InterruptObservation();
-                lock (_gate) _snapshotUnavailable = true;
+                lock (_gate) { _snapshotUnavailable = true; _padRetry = null; }
                 return;
             }
             result = _tracker.Sample(table, now, elapsed, _source.Identify, component.Folder, _launcher.OwnedIdentity);
@@ -276,7 +282,8 @@ internal sealed class PlayniteSessionService : BackgroundService
         }
 
         await DriveAsync(result, elapsed, ct).ConfigureAwait(false);
-        ObserveControllerSession(result, allowYield);
+        if (!ct.IsCancellationRequested) ObserveControllerSession(result, allowYield);
+        else lock (_gate) _padRetry = null;
     }
 
     private static bool SameProcess(TrackedProcess left, TrackedProcess right) =>
@@ -309,15 +316,64 @@ internal sealed class PlayniteSessionService : BackgroundService
         }
         if (ended is not null) _padTarget.Finish(ended.Receipt.Identity, confirmed: true);
         if (held is not { } version || _target.ActiveSessionVersion != version ||
-            result.ControllerCandidate is not { OwnedRoot: not null, Path: { Length: > 0 } path } candidate) return;
+            result.ControllerCandidate is not { OwnedRoot: not null, Path: { Length: > 0 } path } candidate)
+        {
+            lock (_gate) _padRetry = null;
+            return;
+        }
 
-        var attempt = (version, candidate.Pid, candidate.StartUtc);
-        if (_padAttempt == attempt) return;
-        // Entering Gaming can await VRAM release. Do not select from a stale or reused PID.
-        if (!ConfirmControllerCandidate(candidate, path, version)) return;
-        _padAttempt = attempt;
+        lock (_gate)
+        {
+            // Preserve the original idle cost for a consumed attempt. Only a
+            // pending transient miss needs fresh ownership probes on each tick.
+            if (_padAttemptVersion == version && _padRetry is null &&
+                (_padAttempts.Count >= MaxPadCandidatesPerVersion ||
+                 _padAttempts.Contains((candidate.Pid, candidate.StartUtc)))) return;
+        }
+        if (!ConfirmControllerCandidate(candidate, path, version))
+        {
+            lock (_gate) _padRetry = null;
+            return;
+        }
 
-        ManualGamePadSessionReceipt? receipt = _padTarget.Register(version, path);
+        int retriesUsed = 0;
+        TimeSpan attemptStarted = _elapsedClock();
+        TimeSpan retryOpened = attemptStarted;
+        lock (_gate)
+        {
+            if (_padAttemptVersion != version)
+            {
+                _padAttemptVersion = version;
+                _padAttempts.Clear();
+                _padRetry = null;
+            }
+            if (_padRetry is { } pending)
+            {
+                if (pending.Version != version || !SameControllerCandidate(pending.Process, candidate) ||
+                    attemptStarted < pending.Since || attemptStarted - pending.Opened > MaxPadRetryWindow)
+                    _padRetry = null;
+                else
+                {
+                    TimeSpan delay = TimeSpan.FromSeconds(pending.RetriesUsed == 0 ? 2 : 5);
+                    if (attemptStarted - pending.Since < delay) return;
+                    retriesUsed = pending.RetriesUsed + 1;
+                    retryOpened = pending.Opened;
+                    _padRetry = null; // Consume admission before I/O; never replay an uncertain result.
+                }
+            }
+            if (retriesUsed == 0 && (_padAttempts.Count >= MaxPadCandidatesPerVersion ||
+                !_padAttempts.Add((candidate.Pid, candidate.StartUtc)))) return;
+        }
+
+        PlaynitePadRegistration registration = _padTarget.Register(version, path);
+        ManualGamePadSessionReceipt? receipt = registration.Receipt;
+        if (receipt is null && registration.TransientLibraryRead && retriesUsed < 2 &&
+            ConfirmControllerCandidate(candidate, path, version))
+        {
+            TimeSpan completed = _elapsedClock();
+            if (completed >= attemptStarted && completed - retryOpened <= MaxPadRetryWindow)
+                lock (_gate) _padRetry = new(version, candidate, retryOpened, completed, retriesUsed);
+        }
         if (receipt is not null)
         {
             // Resolving the saved game and creating the ledger entry can cross
