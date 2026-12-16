@@ -276,6 +276,30 @@ public sealed class RawPadLayoutMappingTests
         Assert.DoesNotContain(mapping.Buttons, entry => entry.Value == Xbox360Report.DpadRight);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Learning_a_dpad_axis_retires_both_old_button_paths_on_its_plane(bool vertical)
+    {
+        var mapping = new PadMapping { HatIsDpad = true, DpadXAxis = vertical ? 1 : null, DpadYAxis = vertical ? null : 1 };
+        ushort first = vertical ? Xbox360Report.DpadUp : Xbox360Report.DpadLeft;
+        ushort opposite = vertical ? Xbox360Report.DpadDown : Xbox360Report.DpadRight;
+        ushort otherPlane = vertical ? Xbox360Report.DpadRight : Xbox360Report.DpadDown;
+        mapping.Buttons[5] = first;
+        mapping.Buttons[6] = opposite;
+        mapping.Buttons[7] = otherPlane;
+        mapping.Buttons[8] = Xbox360Report.A;
+        RawMappingWizardModel.ApplyDpad(mapping, vertical ? DpadDirection.Up : DpadDirection.Left,
+            new(DetectedKind.Axis, 0, -1));
+
+        Assert.False(mapping.HatIsDpad);
+        Assert.Equal(0, GenericPadMapper.Map(State(9, 2, hat: 0, pressed: [5, 6]), mapping).Buttons);
+        Assert.Equal(first, GenericPadMapper.Map(State(9, 2, moved: [(0, -1.0)]), mapping).Buttons);
+        Assert.Equal(opposite, GenericPadMapper.Map(State(9, 2, moved: [(0, 1.0)]), mapping).Buttons);
+        Assert.Equal(otherPlane, GenericPadMapper.Map(State(9, 2, moved: [(1, 1.0)]), mapping).Buttons);
+        Assert.Equal(otherPlane | Xbox360Report.A, GenericPadMapper.Map(State(9, 2, pressed: [7, 8]), mapping).Buttons);
+    }
+
     private static RawGamepadState State(int buttons, int axes, int hat = -1, double axisRest = 0, int[]? pressed = null,
         (int Index, double Value)[]? moved = null)
     {

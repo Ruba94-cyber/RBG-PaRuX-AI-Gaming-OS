@@ -213,6 +213,9 @@ namespace PaRuX.Services
                     {
                         mapping.HatIsDpad = false;
                         bool vertical = direction is DpadDirection.Up or DpadDirection.Down;
+                        // A digital axis represents both directions on the plane.
+                        // Retire old button paths on that plane, not on the other one.
+                        RemoveDpadButtons(mapping, DpadPlaneMask(vertical));
                         // Positive means Right / Down by definition, so a positive reading for Up or Left is an inversion.
                         bool positiveIsOpposite = direction is DpadDirection.Up or DpadDirection.Left;
                         bool invert = positiveIsOpposite ? found.Direction > 0 : found.Direction < 0;
@@ -233,6 +236,10 @@ namespace PaRuX.Services
             }
             return false;
         }
+
+        private static ushort DpadPlaneMask(bool vertical) => vertical
+            ? (ushort)(Xbox360Report.DpadUp | Xbox360Report.DpadDown)
+            : (ushort)(Xbox360Report.DpadLeft | Xbox360Report.DpadRight);
 
         private static void RemoveDpadButtons(PadMapping mapping,
             ushort mask = Xbox360Report.DpadUp | Xbox360Report.DpadDown | Xbox360Report.DpadLeft | Xbox360Report.DpadRight)
