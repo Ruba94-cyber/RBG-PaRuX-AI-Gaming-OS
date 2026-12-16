@@ -11,13 +11,17 @@ internal static class SavedRepoSymbolReader
     private const string Relative = "substr(source, length($lower) + 1)";
 
     internal static SavedRepoSymbolSearchResult Read(string databasePath, string key, string query, CancellationToken ct,
-        string? exactRelativePath = null, bool filterFile = false)
+        string? exactRelativePath = null, bool filterFile = false, int? startLine = null)
     {
         string prefix = "repo-index:" + key + "::";
         string tag = SavedRepoSymbolSearchPolicy.ScopeTag(key);
-        SavedRepoSymbolSearchResult Empty(string status) => new(tag, status, [], false, exactRelativePath) { FileQuery = filterFile ? query : null };
+        SavedRepoSymbolLineWindow? window = startLine is int first ? SavedRepoSymbolSearchPolicy.WindowForStart(first) : null;
+        SavedRepoSymbolSearchResult Empty(string status) => new(tag, status, [], false, exactRelativePath)
+            { FileQuery = filterFile ? query : null, LineWindow = window };
         ct.ThrowIfCancellationRequested();
         bool exactFile = exactRelativePath is not null;
+        if (startLine is not null && (window is null || filterFile || !exactFile))
+            return Empty("unavailable");
         if (filterFile ? !SavedRepoSymbolSearchPolicy.IsExactFileSearch(query, exactRelativePath)
             : exactFile ? !SavedRepoSymbolSearchPolicy.IsExactFileOutline(query, exactRelativePath)
             : SavedRepoSymbolSearchPolicy.NormalizeQuery(query) is not { } normalized || normalized != query)
@@ -92,7 +96,20 @@ internal static class SavedRepoSymbolReader
             command.Parameters.AddWithValue("$limit", SavedRepoSymbolSearchPolicy.MaximumResults + 1);
             const string boundedMetadata = "CASE WHEN length(metadata_json) <= 65536 THEN metadata_json ELSE NULL END";
             string where = " WHERE +entity_type = 'symbol' AND " + scope + " AND parux_saved_name(name)";
-            if (exactFile)
+            if (window is { } boundedWindow)
+            {
+                command.Parameters.AddWithValue("$firstLine", boundedWindow.StartLine);
+                command.Parameters.AddWithValue("$endLine", boundedWindow.EndLineExclusive);
+                // Resolve and validate saved locations once, before filtering or
+                // applying the result cap. Unknown or foreign locations cannot match.
+                command.CommandText = "WITH locations AS MATERIALIZED (SELECT name COLLATE BINARY AS saved_name, "
+                    + relative + " AS saved_path, parux_saved_line(" + boundedMetadata + ", " + relative
+                    + ") AS saved_location FROM context_entities" + where + ") "
+                    + "SELECT DISTINCT saved_name, saved_path, saved_location FROM locations "
+                    + "WHERE saved_location >= $firstLine AND saved_location < $endLine "
+                    + "ORDER BY saved_location, saved_name COLLATE NOCASE, saved_name COLLATE BINARY LIMIT $limit;";
+            }
+            else if (exactFile)
             {
                 // Deduplicate display destinations, not stored entities. Distinct
                 // lines and case-sensitive spellings remain independent. The
@@ -115,13 +132,13 @@ internal static class SavedRepoSymbolReader
             {
                 ct.ThrowIfCancellationRequested();
                 if (results.Count == SavedRepoSymbolSearchPolicy.MaximumResults)
-                    return new(tag, "indexed", results, true, exactRelativePath) { FileQuery = filterFile ? query : null };
+                    return new(tag, "indexed", results, true, exactRelativePath) { FileQuery = filterFile ? query : null, LineWindow = window };
                 string path = reader.GetString(1);
                 int? line = reader.IsDBNull(2) ? null
                     : exactFile ? reader.GetInt32(2) : ExactLine(reader.GetString(2), path);
                 results.Add(new(reader.GetString(0), path, line));
             }
-            return new(tag, "indexed", results, false, exactRelativePath) { FileQuery = filterFile ? query : null };
+            return new(tag, "indexed", results, false, exactRelativePath) { FileQuery = filterFile ? query : null, LineWindow = window };
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {

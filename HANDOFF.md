@@ -1,3 +1,5 @@
+- **Windows BIC-10 / Saved Symbols:** Browse declarations in a bounded indexed line range in one exact reviewed file, without opening source. Ninety-three saved-symbol checks with real TEMP SQLite and nine isolated route admission cases passed. The full route inventory, native WinUI transport, live LSP and 50,000-file benchmark were NOT RUN.
+
 - **Windows BIC-08 / Documents:** Search within one selected folder now rechecks that exact registration before and after the search, refuses retargeted or out-of-scope hits, and never falls back to all folders. Fourteen focused xUnit cases used real TEMP SQLite registry data and constrained service fixtures. The separate integrated index/HTTP and native WinUI cases remain NOT RUN.
 
 - **Windows BIC-16 / Simple:** A user can plan five separately reviewed evaluations per exact file in one batch, with alternating order for two files. Duplicate or stale evidence cannot credit completion or open comparison. The focused 260 offline linked checks and three source parses passed. Native model runs, measured qualification, WinUI and promotion were NOT RUN.

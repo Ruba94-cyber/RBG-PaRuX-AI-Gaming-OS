@@ -7,6 +7,8 @@ namespace PaRuX.Contracts;
 public sealed record SavedRepoSymbolSearchRequest(string RepositoryPath, string Query,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     string? ExactRelativePath = null);
+public sealed record SavedRepoSymbolLineWindowRequest(string RepositoryPath, string ExactRelativePath, int StartLine);
+public sealed record SavedRepoSymbolLineWindow(int StartLine, int EndLineExclusive);
 public sealed record SavedRepoSymbol(string Name, string RelativePath, int? IndexedLine);
 public sealed record SavedRepoSymbolSearchResult(string ScopeTag, string Status,
     IReadOnlyList<SavedRepoSymbol> Symbols, bool Truncated,
@@ -15,6 +17,8 @@ public sealed record SavedRepoSymbolSearchResult(string ScopeTag, string Status,
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? FileQuery { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SavedRepoSymbolLineWindow? LineWindow { get; init; }
 }
 
 public static class SavedRepoSymbolSearchPolicy
@@ -24,6 +28,20 @@ public static class SavedRepoSymbolSearchPolicy
     public const int MaximumPathLength = 1_024;
     public const int MaximumNameLength = 256;
     public const int MaximumIndexedLine = 16 * 1024 * 1024;
+    public const int LineWindowSize = 100;
+
+    public static bool TryParseIndexedStartLine(string? text, out int line)
+    {
+        line = 0;
+        return text is { Length: > 0 and <= 8 } && text.All(ch => ch is >= '0' and <= '9')
+            && int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out line)
+            && line is > 0 and <= MaximumIndexedLine;
+    }
+
+    public static SavedRepoSymbolLineWindow? WindowForStart(int startLine) =>
+        startLine is > 0 and <= MaximumIndexedLine
+            ? new(startLine, Math.Min(startLine + LineWindowSize, MaximumIndexedLine + 1)) : null;
+
 
     public static string? NormalizeQuery(string? input)
     {
@@ -127,8 +145,25 @@ public static class SavedRepoSymbolSearchPolicy
     public static bool IsExactFileSearch(string? query, string? relativePath) =>
         IsSafeRelativePath(relativePath) && NormalizeQuery(query) is { } normalized && normalized == query;
 
+    public static bool ConfirmsLineWindow(SavedRepoSymbolSearchResult? result, string key, string relativePath,
+        int startLine)
+    {
+        if (WindowForStart(startLine) is not { } expected || result is null || result.LineWindow != expected
+            || !ConfirmsResult(result with { LineWindow = null }, key, "", relativePath))
+            return false;
+        int previous = startLine;
+        var seen = new HashSet<(string Name, int Line)>();
+        foreach (SavedRepoSymbol row in result.Symbols)
+        {
+            if (row.IndexedLine is not int line || line < previous || line >= expected.EndLineExclusive
+                || !seen.Add((row.Name, line))) return false;
+            previous = line;
+        }
+        return true;
+    }
+
     public static bool ConfirmsResult(SavedRepoSymbolSearchResult? result, string key, string query, string? exactRelativePath = null, bool filterFile = false) =>
-        result != null && result.ScopeTag == ScopeTag(key) && result.FileScope == exactRelativePath &&
+        result != null && result.LineWindow is null && result.ScopeTag == ScopeTag(key) && result.FileScope == exactRelativePath &&
         result.FileQuery == (filterFile ? query : null) &&
         (filterFile ? IsExactFileSearch(query, exactRelativePath) : exactRelativePath is null
             ? NormalizeQuery(query) is { } normalized && normalized == query : IsExactFileOutline(query, exactRelativePath)) &&

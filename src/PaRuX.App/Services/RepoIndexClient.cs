@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
+using PaRuX.Server;
 
 namespace PaRuX.Services
 {
@@ -60,6 +61,36 @@ namespace PaRuX.Services
                 current.Endpoint != core.Endpoint || current.Token != core.Token)
                 return (null, false);
             return (result, false);
+        }
+
+        internal async Task<(SavedRepoSymbolSearchResult? Result, bool Unsupported)> BrowseSavedLineWindowAsync(
+            string repositoryPath, string exactRelativePath, int startLine, WorkflowQueueIdentity core, CancellationToken ct)
+        {
+            if (!SavedRepoSymbolSearchPolicy.IsSafeRelativePath(exactRelativePath)
+                || SavedRepoSymbolSearchPolicy.WindowForStart(startLine) is null
+                || core != PaRuXServerController.TryReadReviewedCoreIdentity()) return (null, false);
+            var expected = new ExpectedPeerIdentity(core.ProcessId, core.ProcessStartUtcTicks, core.ImagePath);
+            using var local = new HttpClient(AttestedLoopbackHttp.CreateHandler(
+                endpoint => endpoint.Port == core.Endpoint.Port ? new[] { expected } : Array.Empty<ExpectedPeerIdentity>(),
+                allowUnattestedWhenPlatformUnsupported: false)) { Timeout = TimeSpan.FromSeconds(5) };
+            using var request = new HttpRequestMessage(HttpMethod.Post,
+                new Uri(core.Endpoint, "/api/v1/repo-index/saved-symbols/line-window"));
+            request.Headers.Add("X-PaRuX-Token", core.OwnerToken);
+            request.Content = JsonContent.Create(new SavedRepoSymbolLineWindowRequest(repositoryPath, exactRelativePath, startLine));
+            using HttpResponseMessage response = await local.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+                .ConfigureAwait(false);
+            if (ct.IsCancellationRequested || core != PaRuXServerController.TryReadReviewedCoreIdentity()) return (null, false);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return (null, true);
+            const int limit = 256 * 1024;
+            if (response.StatusCode != System.Net.HttpStatusCode.OK || response.Content.Headers.ContentLength > limit)
+                return (null, false);
+            await response.Content.LoadIntoBufferAsync(limit, ct).ConfigureAwait(false);
+            var strictJson = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+                { AllowDuplicateProperties = false, PropertyNameCaseInsensitive = false };
+            SavedRepoSymbolSearchResult? result = await response.Content.ReadFromJsonAsync<SavedRepoSymbolSearchResult>(strictJson, ct)
+                .ConfigureAwait(false);
+            return !ct.IsCancellationRequested && core == PaRuXServerController.TryReadReviewedCoreIdentity()
+                ? (result, false) : (null, false);
         }
 
         public Task<ContextPackDto> BuildContextAsync(string repositoryPath, string goalText, CancellationToken ct) =>

@@ -232,6 +232,7 @@ public sealed class BrowserOwnerAndLanHardeningTests : IClassFixture<ApiSecurity
     [InlineData("POST", "/api/v1/context/build", "{\"query\":\"q\"}")]
     [InlineData("POST", "/api/v1/repo-index", "{\"repositoryPath\":\"p\"}")]
     [InlineData("POST", "/api/v1/repo-index/search", "{\"repositoryPath\":\"p\",\"goalText\":\"g\",\"maxFiles\":1,\"maxSymbols\":1}")]
+    [InlineData("POST", "/api/v1/repo-index/saved-symbols/line-window", "{\"repositoryPath\":\"p\",\"exactRelativePath\":\"src/Fixture.cs\",\"startLine\":100}")]
     [InlineData("POST", "/api/v1/artifacts", "{\"artifactType\":\"note\",\"title\":\"t\",\"contentRef\":\"c\"}")]
     [InlineData("POST", "/api/v1/artifacts/no-such-id/status", "{\"status\":\"draft\"}")]
     [InlineData("POST", "/api/v1/artifacts/no-such-id/versions", "{\"contentRef\":\"c\"}")]

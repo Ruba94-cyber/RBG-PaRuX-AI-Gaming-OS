@@ -756,6 +756,9 @@ DENY POST /api/v1/remote/tunnel/pending/{id}/approve
 DENY POST /api/v1/remote/tunnel/pending/{id}/deny
 DENY POST /api/v1/remote/tunnel/skip
 DENY POST /api/v1/repo-index
+DENY POST /api/v1/repo-index/saved-symbols
+DENY POST /api/v1/repo-index/saved-symbols/file-search
+DENY POST /api/v1/repo-index/saved-symbols/line-window
 DENY POST /api/v1/repo-index/search
 DENY POST /api/v1/reranker/engine/install
 DENY POST /api/v1/reranker/multilingual/engine/install

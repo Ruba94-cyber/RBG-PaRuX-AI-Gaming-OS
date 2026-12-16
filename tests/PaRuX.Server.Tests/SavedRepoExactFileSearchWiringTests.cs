@@ -5,6 +5,40 @@ namespace PaRuX.Server.Tests;
 public sealed class SavedRepoExactFileSearchWiringTests
 {
     [Fact]
+    public void Line_window_uses_only_exact_visible_file_and_distinct_attested_owner_route()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string Read(string path) => File.ReadAllText(Path.Combine(root!.FullName, path));
+        string view = Read("src/PaRuX.App/Views/ChatView.SavedRepoSymbols.cs");
+        int begin = view.IndexOf("async Task SubmitSavedLineWindowAsync()", StringComparison.Ordinal);
+        int end = view.IndexOf("backToMatches.Click +=", begin, StringComparison.Ordinal);
+        Assert.True(begin >= 0 && end > begin);
+        string action = view[begin..end];
+        Assert.Contains("prior.SelectedFile != path", action);
+        Assert.Contains("ReferenceEquals(currentRead, read)", action);
+        Assert.Contains("currentStart == start", action);
+        Assert.Contains("ConfirmsLineWindow(response, key, path, start)", action);
+        Assert.DoesNotContain("BrowseSavedSymbolsAsync", action);
+        string client = Read("src/PaRuX.App/Services/RepoIndexClient.cs");
+        int clientStart = client.IndexOf("BrowseSavedLineWindowAsync(", StringComparison.Ordinal);
+        int clientEnd = client.IndexOf("public Task<ContextPackDto> BuildContextAsync", clientStart, StringComparison.Ordinal);
+        Assert.True(clientStart >= 0 && clientEnd > clientStart);
+        string transport = client[clientStart..clientEnd];
+        Assert.Contains("allowUnattestedWhenPlatformUnsupported: false", transport);
+        Assert.Contains("core == PaRuXServerController.TryReadReviewedCoreIdentity()", transport);
+        Assert.Contains("/api/v1/repo-index/saved-symbols/line-window", transport);
+        Assert.DoesNotContain("EnsureStarted", transport);
+        string routes = Read("src/PaRuX.Server/Program.cs");
+        int routeStart = routes.IndexOf("app.MapPost(\"/api/v1/repo-index/saved-symbols/line-window", StringComparison.Ordinal);
+        int routeEnd = routes.IndexOf("static IResult ReadSavedRepoSymbols", routeStart, StringComparison.Ordinal);
+        Assert.True(routeStart >= 0 && routeEnd > routeStart);
+        Assert.Contains("RequireDesktopOwner()", routes[routeStart..routeEnd]);
+        Assert.Contains("startLine: request.StartLine", routes[routeStart..routeEnd]);
+    }
+
+    [Fact]
     public void Filtered_read_uses_its_own_owner_route_and_never_uses_an_older_broader_search()
     {
         const string route = "/api/v1/repo-index/saved-symbols/file-search";
@@ -15,7 +49,7 @@ public sealed class SavedRepoExactFileSearchWiringTests
         Assert.Contains("CorporateMode.IsActive", body);
         Assert.Contains("runtime.GamingCancellationToken", body);
         Assert.Contains("IsExactFileSearch(request.Query, request.ExactRelativePath)", body);
-        Assert.Contains("graph.BrowseSavedSymbols(key, query, read.Token, request.ExactRelativePath, filterFile)", body);
+        Assert.Contains("graph.BrowseSavedSymbols(key, query, read.Token, request.ExactRelativePath, filterFile, startLine)", body);
 
         string client = Between(Read("src/PaRuX.App/Services/RepoIndexClient.cs"),
             "internal async Task<(SavedRepoSymbolSearchResult? Result", "public Task<ContextPackDto>");

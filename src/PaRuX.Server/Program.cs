@@ -2679,8 +2679,16 @@ app.MapPost("/api/v1/repo-index/saved-symbols/file-search", (SavedRepoSymbolSear
     ContextGraphStore graph, LocalRuntimeService runtime, CancellationToken ct) =>
     ReadSavedRepoSymbols(request, graph, runtime, ct, filterFile: true)).RequireDesktopOwner();
 
+app.MapPost("/api/v1/repo-index/saved-symbols/line-window", (SavedRepoSymbolLineWindowRequest request,
+    ContextGraphStore graph, LocalRuntimeService runtime, CancellationToken ct) =>
+    SavedRepoSymbolSearchPolicy.WindowForStart(request.StartLine) is null
+        || !SavedRepoSymbolSearchPolicy.IsSafeRelativePath(request.ExactRelativePath)
+        ? Results.BadRequest(new { error = "invalid_saved_symbol_line_window" })
+        : ReadSavedRepoSymbols(new(request.RepositoryPath, "", request.ExactRelativePath),
+            graph, runtime, ct, filterFile: false, startLine: request.StartLine)).RequireDesktopOwner();
+
 static IResult ReadSavedRepoSymbols(SavedRepoSymbolSearchRequest request,
-    ContextGraphStore graph, LocalRuntimeService runtime, CancellationToken ct, bool filterFile)
+    ContextGraphStore graph, LocalRuntimeService runtime, CancellationToken ct, bool filterFile, int? startLine = null)
 {
     ct.ThrowIfCancellationRequested();
     if (CorporateMode.IsActive) return Results.StatusCode(StatusCodes.Status403Forbidden);
@@ -2698,7 +2706,7 @@ static IResult ReadSavedRepoSymbols(SavedRepoSymbolSearchRequest request,
     read.CancelAfter(TimeSpan.FromSeconds(2));
     try
     {
-        SavedRepoSymbolSearchResult result = graph.BrowseSavedSymbols(key, query, read.Token, request.ExactRelativePath, filterFile);
+        SavedRepoSymbolSearchResult result = graph.BrowseSavedSymbols(key, query, read.Token, request.ExactRelativePath, filterFile, startLine);
         read.Token.ThrowIfCancellationRequested();
         if (runtime.GamingMode)
             return GamingHardOff.Conflict(new UnavailableDuringGamingException("Saved symbol search is unavailable during Gaming Mode."));

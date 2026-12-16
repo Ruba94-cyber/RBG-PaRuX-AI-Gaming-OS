@@ -61,8 +61,8 @@ public sealed partial class ContextGraphStore
     private string DatabasePath => Path.Combine(_databaseDirectory, "context-graph.db");
 
     internal SavedRepoSymbolSearchResult BrowseSavedSymbols(string repoKey, string query, CancellationToken ct,
-        string? exactRelativePath = null, bool filterFile = false) =>
-        SavedRepoSymbolReader.Read(DatabasePath, repoKey, query, ct, exactRelativePath, filterFile);
+        string? exactRelativePath = null, bool filterFile = false, int? startLine = null) =>
+        SavedRepoSymbolReader.Read(DatabasePath, repoKey, query, ct, exactRelativePath, filterFile, startLine);
 
     private SqliteConnection Open(bool shortBusyTimeout = false)
     {

@@ -410,6 +410,95 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
         Assert.False(File.Exists(Database));
     }
 
+    [Fact]
+    public void Exact_line_window_reaches_beyond_outline_inside_half_open_bounds_and_writes_nothing()
+    {
+        const string file = "src/Long.cs";
+        using (var db = CreateSchema())
+        {
+            for (int line = 1; line <= 30; line++) AddLine(db, Exact, file, "Early" + line, line);
+            AddLine(db, Exact, file, "TooEarly", 399);
+            AddLine(db, Exact, file, "First", 400);
+            AddLine(db, Exact, file, "First", 400);
+            AddLine(db, Exact, file, "Last", 499);
+            AddLine(db, Exact, file, "TooLate", 500);
+            AddLine(db, Exact, "src/long.cs", "WrongCase", 400);
+            AddLine(db, Exact, "src/Other.cs", "OtherFile", 400);
+            AddLine(db, Exact + "-other", file, "OtherRepo", 400);
+            Add(db, Exact, file, "ForeignMetadata", """{"relativePath":"src/Other.cs","line":400}""");
+            Add(db, Exact, file, "WrongLocation", """{"relativePath":"src/Long.cs","line":400,"Line":400}""");
+        }
+        string before = Hash();
+        var outline = SavedRepoSymbolReader.Read(Database, Exact, "", default, file);
+        Assert.True(outline.Truncated);
+        Assert.DoesNotContain(outline.Symbols, row => row.Name == "First");
+        var window = SavedRepoSymbolReader.Read(Database, Exact, "", default, file, startLine: 400);
+        Assert.Equal("indexed", window.Status);
+        Assert.Equal(new SavedRepoSymbolLineWindow(400, 500), window.LineWindow);
+        Assert.Equal(new[] { "First", "Last" }, window.Symbols.Select(row => row.Name));
+        Assert.False(window.Truncated);
+        Assert.True(SavedRepoSymbolSearchPolicy.ConfirmsLineWindow(window, Exact, file, 400));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(window, Exact, "", file));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsLineWindow(window, Exact, file, 401));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsLineWindow(window, Exact, "src/long.cs", 400));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsLineWindow(window, Exact + "-other", file, 400));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsLineWindow(window with { Symbols = window.Symbols.Reverse().ToArray() }, Exact, file, 400));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsLineWindow(window with { Symbols = [window.Symbols[0], window.Symbols[0]] }, Exact, file, 400));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsLineWindow(window with { Symbols = [new("NoLine", file, null)] }, Exact, file, 400));
+        Assert.Equal(before, Hash());
+        Assert.False(File.Exists(Database + "-wal"));
+    }
+
+    [Fact]
+    public void Exact_line_window_distinguishes_empty_missing_and_truncated_and_caps_the_last_window()
+    {
+        const string file = "src/Long.cs";
+        const int max = SavedRepoSymbolSearchPolicy.MaximumIndexedLine;
+        using (var db = CreateSchema())
+        {
+            for (int line = 100; line < 129; line++) AddLine(db, Exact, file, "Declared" + line, line);
+            AddLine(db, Exact, file, "FinalLine", max);
+        }
+        var capped = SavedRepoSymbolReader.Read(Database, Exact, "", default, file, startLine: 100);
+        Assert.True(capped.Truncated);
+        Assert.Equal(25, capped.Symbols.Count);
+        Assert.Equal(124, capped.Symbols[^1].IndexedLine);
+        Assert.Equal("indexed", SavedRepoSymbolReader.Read(Database, Exact, "", default, file, startLine: 1000).Status);
+        Assert.Empty(SavedRepoSymbolReader.Read(Database, Exact, "", default, file, startLine: 1000).Symbols);
+        Assert.Equal("not_indexed", SavedRepoSymbolReader.Read(Database, Exact, "", default, "src/Missing.cs", startLine: 100).Status);
+        var last = SavedRepoSymbolReader.Read(Database, Exact, "", default, file, startLine: max);
+        Assert.Equal(new SavedRepoSymbolLineWindow(max, max + 1), last.LineWindow);
+        Assert.Equal(max, Assert.Single(last.Symbols).IndexedLine);
+    }
+
+    [Theory]
+    [InlineData(0, "src/A.cs", "", false)]
+    [InlineData(-1, "src/A.cs", "", false)]
+    [InlineData(SavedRepoSymbolSearchPolicy.MaximumIndexedLine + 1, "src/A.cs", "", false)]
+    [InlineData(22, null, "", false)]
+    [InlineData(22, "../A.cs", "", false)]
+    [InlineData(22, "src/A.cs", "filter", true)]
+    [InlineData(22, "src/A.cs", "filter", false)]
+    public void Invalid_window_never_creates_store(int line, string? path, string query, bool filterFile)
+    {
+        Assert.Equal("unavailable", SavedRepoSymbolReader.Read(Database, Exact, query, default, path, filterFile, line).Status);
+        Assert.False(File.Exists(Database));
+    }
+
+    [Theory]
+    [InlineData("10", true)]
+    [InlineData("16777216", true)]
+    [InlineData("16777217", false)]
+    [InlineData("+10", false)]
+    [InlineData(" 10", false)]
+    [InlineData("١٠", false)]
+    [InlineData("0", false)]
+    public void Indexed_start_line_has_bounded_ascii_decimal_grammar(string input, bool valid) =>
+        Assert.Equal(valid, SavedRepoSymbolSearchPolicy.TryParseIndexedStartLine(input, out _));
+
+    private static void AddLine(SqliteConnection db, string scope, string path, string name, int line) =>
+        Add(db, scope, path, name, System.Text.Json.JsonSerializer.Serialize(new { relativePath = path, line }));
+
     private SavedRepoSymbolSearchResult Read(string query) => SavedRepoSymbolReader.Read(Database, Exact, query, default);
     private string Hash() => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Database)));
     private SqliteConnection OpenFixture()

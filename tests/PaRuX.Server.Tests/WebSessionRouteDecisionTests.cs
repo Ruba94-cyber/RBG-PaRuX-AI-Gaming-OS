@@ -96,6 +96,7 @@ public sealed class WebSessionRouteDecisionTests : IDisposable
     [InlineData("POST", "/api/v1/web/access/sessions/revoke")]
     [InlineData("POST", "/api/v1/web/access/sessions/restrict")]
     [InlineData("POST", "/api/v1/datasets/grouped-split/preview")]
+    [InlineData("POST", "/api/v1/repo-index/saved-symbols/line-window")]
     public async Task A_signed_in_browser_session_gets_403_on_a_route_outside_the_allowlist(string method, string path)
     {
         WebAccessService web = _factory.Services.GetRequiredService<WebAccessService>();
