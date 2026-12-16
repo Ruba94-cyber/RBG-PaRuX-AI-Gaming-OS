@@ -128,6 +128,36 @@ internal static class DocumentSearchResultOrder
     }
 }
 
+/// <summary>Neighbors within only one explicitly chosen response-local file/version group.</summary>
+internal static class DocumentSearchReturnedNavigation
+{
+    internal sealed record Row(object Card, string Group, bool Previous, bool Visible);
+
+    internal static (object? Previous, object? Next) Neighbors(IReadOnlyList<Row> displayed, object current, string? scopedGroup)
+    {
+        if (DocumentSearchResultFilter.ParseReturnedDocumentGroup(scopedGroup) is null) return default;
+        Row? anchor = null;
+        var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        foreach (var row in displayed)
+        {
+            if (!seen.Add(row.Card)) return default;
+            if (ReferenceEquals(row.Card, current)) anchor = row;
+        }
+        if (anchor is not { Visible: true } || anchor.Group != scopedGroup) return default;
+
+        object? previous = null;
+        bool found = false;
+        foreach (var row in displayed)
+        {
+            if (!row.Visible || row.Group != scopedGroup || row.Previous != anchor.Previous) continue;
+            if (found) return (previous, row.Card);
+            if (ReferenceEquals(row.Card, current)) found = true;
+            else previous = row.Card;
+        }
+        return (previous, null);
+    }
+}
+
 /// <summary>Local filtering only of the displayed result metadata, never paths, excerpts or the index.</summary>
 internal static class DocumentSearchResultFilter
 {

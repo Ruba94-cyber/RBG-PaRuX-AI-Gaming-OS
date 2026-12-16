@@ -69,6 +69,8 @@ namespace PaRuX.Views
         private string? _selectedDocumentGroup;
         private readonly TextBlock _resultFilterStatus = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         private readonly List<(string FileName, string Citation, DocumentSearchResultFilter.SearchableExcerpt Excerpt, Border Card, string? Group, Button? RestrictToGroup, bool Previous)> _resultRows = new();
+        private sealed record ReturnedExcerptNavigation(string Group, bool Previous, StackPanel Panel, Button Back, Button Forward);
+        private readonly Dictionary<Border, ReturnedExcerptNavigation> _returnedExcerptNavigation = new();
         private DocumentSearchOpenFeedback.ResultList? _displayedResults;
         private readonly TextBlock _status = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
         private readonly DispatcherTimer _poll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -1014,6 +1016,7 @@ namespace PaRuX.Views
             _hidePreviousVersions.Visibility = Visibility.Collapsed;
             _hidePreviousVersions.IsChecked = false;
             _resultRows.Clear();
+            _returnedExcerptNavigation.Clear();
             _filterByExcerpt.Visibility = Visibility.Collapsed;
             _filterByExcerpt.IsChecked = false;
             _matchAllExcerptTerms.Visibility = Visibility.Collapsed;
@@ -1045,6 +1048,72 @@ namespace PaRuX.Views
                 changed = true;
                 _results.Children.Remove(card);
                 _results.Children.Insert(i, card);
+            }
+            if (changed) RefreshReturnedExcerptNavigation();
+        }
+
+        private DocumentSearchReturnedNavigation.Row[] CaptureReturnedExcerptOrder() =>
+            _results.Children.OfType<Border>().Where(_returnedExcerptNavigation.ContainsKey).Select(card =>
+            {
+                var row = _returnedExcerptNavigation[card];
+                return new DocumentSearchReturnedNavigation.Row(card, row.Group, row.Previous, card.Visibility == Visibility.Visible);
+            }).ToArray();
+
+        private void RefreshReturnedExcerptNavigation()
+        {
+            string? group = _selectedDocumentGroup;
+            var order = group is null ? Array.Empty<DocumentSearchReturnedNavigation.Row>() : CaptureReturnedExcerptOrder();
+            foreach (var (card, row) in _returnedExcerptNavigation)
+            {
+                var adjacent = DocumentSearchReturnedNavigation.Neighbors(order, card, _selectedDocumentGroup);
+                row.Back.IsEnabled = adjacent.Previous is not null;
+                row.Forward.IsEnabled = adjacent.Next is not null;
+                row.Panel.Visibility = row.Back.IsEnabled || row.Forward.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        private void AddReturnedExcerptNavigation(StackPanel item, Border card, KnowledgeHitView hit,
+            DocumentSearchOpenFeedback.ResultList displayed, string group)
+        {
+            var panel = new StackPanel { Spacing = 4, Visibility = Visibility.Collapsed };
+            Button back = MakeButton(T("Previous matching excerpt", "Estratto precedente"), "DocSearch_PreviousSameDocumentExcerpt");
+            Button forward = MakeButton(T("Next matching excerpt", "Estratto successivo"), "DocSearch_NextSameDocumentExcerpt");
+            back.Click += (_, _) => Navigate(back, backwards: true);
+            forward.Click += (_, _) => Navigate(forward, backwards: false);
+            panel.Children.Add(back);
+            panel.Children.Add(forward);
+            item.Children.Add(panel);
+            _returnedExcerptNavigation.Add(card, new(group, hit.IsPreviousIndexedVersion, panel, back, forward));
+
+            Button MakeButton(string label, string id)
+            {
+                var button = new Button { Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap },
+                    IsEnabled = false };
+                AutomationProperties.SetAutomationId(button, id);
+                AutomationProperties.SetName(button, label + ": " + hit.Citation);
+                return button;
+            }
+
+            void Navigate(Button outgoing, bool backwards)
+            {
+                if (XamlRoot is not { } root) return;
+                bool Owns() => _shown && IsLoaded && Visibility == Visibility.Visible
+                    && ReferenceEquals(XamlRoot, root) && ReferenceEquals(outgoing.XamlRoot, root)
+                    && ReferenceEquals(_displayedResults, displayed) && _openFeedback.IsDisplayed(displayed)
+                    && _selectedDocumentGroup == group && card.Visibility == Visibility.Visible && _results.Children.Contains(card)
+                    && item.Children.Contains(panel) && panel.Visibility == Visibility.Visible
+                    && panel.Children.Contains(outgoing) && outgoing.IsEnabled;
+
+                if (!Owns()) return;
+                var adjacent = DocumentSearchReturnedNavigation.Neighbors(CaptureReturnedExcerptOrder(), card, group);
+                if ((backwards ? adjacent.Previous : adjacent.Next) is not Border destination
+                    || !_returnedExcerptNavigation.TryGetValue(destination, out var neighbor)) return;
+                Button target = backwards ? neighbor.Back : neighbor.Forward;
+                if (!target.IsEnabled) target = backwards ? neighbor.Forward : neighbor.Back;
+                if (Owns() && destination is { Visibility: Visibility.Visible, Child: Panel destinationItem }
+                    && destinationItem.Children.Contains(neighbor.Panel) && neighbor.Panel.Children.Contains(target)
+                    && target.IsLoaded && target.IsEnabled && ReferenceEquals(target.XamlRoot, root))
+                    FocusDocumentControl(target);
             }
         }
 
@@ -1086,6 +1155,7 @@ namespace PaRuX.Views
                     && row.Group is { } group && visibleGroupCounts.TryGetValue(group, out int count) && count >= 2
                     ? Visibility.Visible : Visibility.Collapsed;
             }
+            RefreshReturnedExcerptNavigation();
             if (changedSubset) _openFeedback.RetirePendingOpen();
             if (changedSubset) RefreshExcerptComparison();
             bool filteringText = !string.IsNullOrWhiteSpace(_resultFilter.Text);
@@ -1480,6 +1550,7 @@ namespace PaRuX.Views
                         };
                         restrictToGroup = button;
                         item.Children.Add(button);
+                        AddReturnedExcerptNavigation(item, card, hit, displayed, group);
                     }
                     _resultRows.Add((hit.FileName, hit.Citation, new DocumentSearchResultFilter.SearchableExcerpt(excerpt),
                         card, hit.ReturnedDocumentGroup, restrictToGroup,

@@ -1,3 +1,4 @@
+using System.Linq;
 using System.IO;
 using System;
 using PaRuX.Services;
@@ -7,6 +8,63 @@ namespace PaRuX.Server.Tests;
 
 public sealed class DocumentSearchOpenFeedbackTests
 {
+    [Fact]
+    public void Navigation_uses_visible_response_order_and_skips_other_files_and_versions()
+    {
+        const string group = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        object start = new(), anchor = new(), finish = new();
+        DocumentSearchReturnedNavigation.Row[] rows =
+        [
+            new(start, group, false, true), new(new object(), other, false, true),
+            new(new object(), group, false, false), new(anchor, group, false, true),
+            new(new object(), group, true, true), new(finish, group, false, true)
+        ];
+
+        var neighbors = DocumentSearchReturnedNavigation.Neighbors(rows, anchor, group);
+        Assert.Same(start, neighbors.Previous);
+        Assert.Same(finish, neighbors.Next);
+        Assert.Null(DocumentSearchReturnedNavigation.Neighbors(rows, start, group).Previous);
+        Assert.Null(DocumentSearchReturnedNavigation.Neighbors(rows, finish, group).Next);
+        var reordered = DocumentSearchReturnedNavigation.Neighbors(rows.Reverse().ToArray(), anchor, group);
+        Assert.Same(finish, reordered.Previous);
+        Assert.Same(start, reordered.Next);
+    }
+
+    [Fact]
+    public void Navigation_refuses_hidden_replaced_duplicate_or_unscoped_cards()
+    {
+        const string group = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        object current = new(), other = new();
+        var target = new DocumentSearchReturnedNavigation.Row(current, group, false, true);
+        var neighbor = new DocumentSearchReturnedNavigation.Row(other, group, false, true);
+        Assert.Equal(default, DocumentSearchReturnedNavigation.Neighbors([target, neighbor], current, null));
+        Assert.Equal(default, DocumentSearchReturnedNavigation.Neighbors([target, neighbor], current, "not-a-group"));
+        Assert.Equal(default, DocumentSearchReturnedNavigation.Neighbors([target, neighbor], new object(), group));
+        Assert.Equal(default, DocumentSearchReturnedNavigation.Neighbors([target with { Visible = false }, neighbor], current, group));
+        Assert.Equal(default, DocumentSearchReturnedNavigation.Neighbors([target, neighbor, target], current, group));
+    }
+
+    [Fact]
+    public void Same_document_navigation_only_focuses_the_exact_visible_response_card()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "DocumentSearchView.cs"));
+        int begin = view.IndexOf("private void AddReturnedExcerptNavigation(", StringComparison.Ordinal);
+        int end = view.IndexOf("private void ApplyReturnedResultFilter()", StringComparison.Ordinal);
+        Assert.True(begin >= 0 && end > begin);
+        string navigation = view[begin..end];
+        Assert.Contains("ReferenceEquals(_displayedResults, displayed) && _openFeedback.IsDisplayed(displayed)", navigation);
+        Assert.Contains("_selectedDocumentGroup == group", navigation);
+        Assert.Contains("Neighbors(CaptureReturnedExcerptOrder(), card, group)", navigation);
+        Assert.Contains("neighbor.Panel.Children.Contains(target)", navigation);
+        Assert.Contains("FocusDocumentControl(target)", navigation);
+        Assert.DoesNotContain("DocumentOpener", navigation);
+        Assert.DoesNotContain("SearchAsync", navigation);
+        Assert.DoesNotContain("Clipboard", navigation);
+    }
+
     [Theory]
     [InlineData(false, false, "Report.pdf, page 7")]
     [InlineData(true, false, "Report.pdf, page 7\nPrevious indexed version.")]
