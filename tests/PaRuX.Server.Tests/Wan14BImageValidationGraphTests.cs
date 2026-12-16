@@ -118,6 +118,44 @@ public sealed class Wan14BImageValidationGraphTests
         Assert.Throws<InvalidDataException>(() =>
             Wan14BImageValidationGraph.ValidationProfile.Parse(width, height, frames).PrepareGraph("case", "seed.png"));
 
+    [Theory]
+    [InlineData("exact")]
+    [InlineData("changed image")]
+    [InlineData("changed graph and matching recomputed receipt")]
+    [InlineData("changed profile")]
+    [InlineData("changed identifier")]
+    [InlineData("duplicate receipt field")]
+    [InlineData("asset claim")]
+    [InlineData("receipt too large")]
+    public void Verify_profile_requires_canonical_graph_and_the_exact_saved_input_receipt(string change)
+    {
+        var profile = Wan14BImageValidationGraph.ValidationProfile.Parse("352", "640", "9");
+        const string id = "exact-profile", imageName = "seed.png";
+        byte[] image = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0, 0, 0, 0, 1];
+        var graphNode = profile.PrepareGraph(id, imageName);
+        if (change == "changed graph and matching recomputed receipt")
+            graphNode["prompt"]!["6"]!["inputs"]!["width"] = 640;
+        byte[] graph = JsonSerializer.SerializeToUtf8Bytes(graphNode, new JsonSerializerOptions { WriteIndented = true });
+        using var original = new MemoryStream(image, writable: false);
+        string receipt = profile.MakeReceipt(original, ".png", graph);
+        if (change == "duplicate receipt field")
+            receipt = receipt.Insert(1, "\"schemaVersion\":1,");
+        if (change == "asset claim")
+            receipt = receipt.Replace("\"modelAssetVerification\":\"NOT RUN\"", "\"modelAssetVerification\":\"PASS\"");
+        if (change == "receipt too large")
+            receipt += new string(' ', 4096);
+        if (change == "changed image") image[^1] ^= 1;
+        if (change == "changed profile") profile = profile with { Frames = 17 };
+
+        using var imageRead = new MemoryStream(image, writable: false);
+        using var graphRead = new MemoryStream(graph, writable: false);
+        using var receiptRead = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(receipt), writable: false);
+        void Verify() => profile.VerifyReceipt(change == "changed identifier" ? "other-profile" : id,
+            imageName, imageRead, graphRead, receiptRead);
+        if (change == "exact") Verify();
+        else Assert.Throws<InvalidDataException>(Verify);
+    }
+
     [Fact]
     public void Explicit_profile_refuses_mismatched_magic_without_a_receipt()
     {

@@ -12,14 +12,16 @@ if (!NativeWindowsAmd64.IsSupported())
 string? mode = args.Length == 0 ? null : args[0];
 bool speechInputsOnly = mode is "--speech-inputs" or "--verify-speech-inputs";
 bool verifySpeech = mode is "--verify-speech" or "--verify-speech-inputs";
-bool customImage = args.Length > 0 && args[0] == "--image-profile";
+bool verifyImageProfile = mode == "--verify-image-profile";
+bool customImage = verifyImageProfile || mode == "--image-profile";
 bool speech = verifySpeech || mode is "--speech" or "--speech-inputs";
-if (args.Length != (verifySpeech ? 7 : speech ? 6 : customImage ? 8 : 4))
+if (args.Length != (verifyImageProfile ? 9 : verifySpeech ? 7 : speech ? 6 : customImage ? 8 : 4))
 {
     Console.Error.WriteLine("Usage: <ComfyUI directory> <existing input image basename> <validation id> <new output JSON path>");
     Console.Error.WriteLine("  or: --speech <ComfyUI directory> <existing input image basename> <existing input WAV basename> <validation id> <new output JSON path>");
     Console.Error.WriteLine("  or: --verify-speech <ComfyUI directory> <start image basename> <input WAV basename> <validation id> <existing graph JSON> <saved receipt JSON>");
     Console.Error.WriteLine("  or: --image-profile <ComfyUI directory> <start image basename> <validation id> <new output JSON path> <width> <height> <frames>");
+    Console.Error.WriteLine("  or: --verify-image-profile <ComfyUI directory> <start image basename> <validation id> <existing graph JSON> <saved receipt JSON> <width> <height> <frames>");
     Console.Error.WriteLine("  or: use --speech-inputs / --verify-speech-inputs for input-only preparation / review (no model asset approval).");
     return 2;
 }
@@ -32,8 +34,9 @@ string? temporary = null;
 bool ownsTemporary = false;
 try
 {
+    int firstDimension = verifyImageProfile ? 6 : 5;
     var profile = customImage
-        ? Wan14BImageValidationGraph.ValidationProfile.Parse(args[5], args[6], args[7])
+        ? Wan14BImageValidationGraph.ValidationProfile.Parse(args[firstDimension], args[firstDimension + 1], args[firstDimension + 2])
         : new Wan14BImageValidationGraph.ValidationProfile(640, 352, 17);
     var request = speech
         ? Wan14BSpeechValidationGraph.PrepareValidationRun(args[4], imageName, args[3])
@@ -51,6 +54,17 @@ try
         files.Add(wav);
         speechInputs = Wan14BSpeechValidationGraph.ObserveInputs(startImage, Path.GetExtension(input), wav);
     }
+    if (verifyImageProfile)
+    {
+        FileStream graph = OpenLeased(OrdinaryLocalPath(outputPath, directory: false));
+        files.Add(graph);
+        FileStream receipt = OpenLeased(OrdinaryLocalPath(args[5], directory: false));
+        files.Add(receipt);
+        profile.VerifyReceipt(args[3], imageName, startImage, graph, receipt);
+        Console.WriteLine("PASS: exact image profile receipt, graph and staged image match. No model assets or rendering were checked.");
+        return 0;
+    }
+
     var graphOptions = new JsonSerializerOptions { WriteIndented = true };
     byte[]? exactGraph = (!verifySpeech && speechInputs is not null) || customImage
         ? JsonSerializer.SerializeToUtf8Bytes(request, graphOptions) : null;
@@ -123,7 +137,9 @@ try
 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException)
 {
     // Do not echo paths or arbitrary exception content into a release-validation report.
-    Console.Error.WriteLine(verifySpeech
+    Console.Error.WriteLine(verifyImageProfile
+        ? "BLOCKED: the saved image profile receipt did not match the exact local graph and image."
+        : verifySpeech
         ? "BLOCKED: the saved receipt could not be verified against the exact local graph and media inputs."
         : speechInputsOnly
             ? "BLOCKED: the input-only speech graph was not written. Check both local inputs and the new output path."

@@ -92,13 +92,10 @@ internal static class Wan14BImageValidationGraph
 
         internal string MakeReceipt(Stream startImage, string imageExtension, ReadOnlySpan<byte> graph)
         {
-            if (!startImage.CanSeek || startImage.Position != 0 ||
-                startImage.Length is < 16 or > 16 * 1024 * 1024 || graph.Length is < 1 or > 64 * 1024)
-                throw new InvalidDataException("An unread, bounded image and graph are required.");
-
-            byte[] image = new byte[(int)startImage.Length];
-            startImage.ReadExactly(image);
-            if (startImage.ReadByte() != -1 || !HasSupportedImageHeader(image, imageExtension))
+            if (graph.Length is < 1 or > 64 * 1024)
+                throw new InvalidDataException("A bounded graph is required.");
+            byte[] image = ReadExactBounded(startImage, 16, 16 * 1024 * 1024);
+            if (!HasSupportedImageHeader(image, imageExtension))
                 throw new InvalidDataException("A bounded supported start-image header is required.");
 
             return JsonSerializer.Serialize(new
@@ -114,6 +111,48 @@ internal static class Wan14BImageValidationGraph
                 graph = Identify(graph),
                 image = Identify(image)
             }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        }
+
+        /// <summary>Recheck exact graph, saved receipt and image bytes; no model, decoder or native execution proof.</summary>
+        internal void VerifyReceipt(string validationId, string imageName, Stream image,
+            Stream graph, Stream receipt)
+        {
+            byte[] canonical = JsonSerializer.SerializeToUtf8Bytes(PrepareGraph(validationId, imageName),
+                new JsonSerializerOptions { WriteIndented = true });
+            byte[] observed = ReadExactBounded(graph, 1, 64 * 1024);
+            if (!observed.AsSpan().SequenceEqual(canonical))
+                throw new InvalidDataException("The graph does not match the exact prepared image profile.");
+
+            byte[] saved = ReadExactBounded(receipt, 1, 4096);
+            try
+            {
+                using JsonDocument reported = JsonDocument.Parse(saved, new JsonDocumentOptions
+                {
+                    MaxDepth = 4,
+                    AllowDuplicateProperties = false
+                });
+                using JsonDocument actual = JsonDocument.Parse(MakeReceipt(image, Path.GetExtension(imageName), observed));
+                if (!JsonElement.DeepEquals(reported.RootElement, actual.RootElement))
+                    throw new InvalidDataException("The saved image profile receipt does not match the current graph and input.");
+            }
+            catch (JsonException)
+            {
+                throw new InvalidDataException("The saved image profile receipt is not a supported bounded JSON receipt.");
+            }
+        }
+
+        private static byte[] ReadExactBounded(Stream stream, int minimum, int maximum)
+        {
+            if (!stream.CanSeek || stream.Position != 0)
+                throw new InvalidDataException("An unread, seekable validation input is required.");
+            long length = stream.Length;
+            if (length < minimum || length > maximum)
+                throw new InvalidDataException("An input exceeded its validation byte bounds.");
+            byte[] bytes = new byte[(int)length];
+            stream.ReadExactly(bytes);
+            if (stream.ReadByte() != -1)
+                throw new InvalidDataException("The validation input changed while it was read.");
+            return bytes;
         }
 
         private static object Identify(ReadOnlySpan<byte> bytes) =>
