@@ -23,6 +23,35 @@ namespace PaRuX.Services
         public Task<WorkflowDto> CreateAsync(CreateWorkflowRequest request, CancellationToken ct) =>
             SendAsync<WorkflowDto>(HttpMethod.Post, "/api/v1/workflows", request, ct);
 
+        private const string AuthoringRoute = "/api/v1/workflows";
+
+        // Only an initial standalone History load may start Core. An existing
+        // visit, an adopted history list or a pending Save never reattaches.
+        internal async Task<WorkflowAuthoringSnapshot> ReadAuthoringHistoryAsync(
+            WorkflowQueueIdentity? requiredPeer, bool allowInitialStart, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            WorkflowQueueIdentity? peer = requiredPeer ?? PaRuXServerController.TryReadReviewedCoreIdentity();
+            if (peer is null && allowInitialStart)
+            {
+                ServerBootstrap started = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                peer = PaRuXServerController.TryReadReviewedCoreIdentity();
+                if (!WorkflowAuthoringSnapshot.MatchesBootstrap(peer, started))
+                    throw new LocalAiException("The workflow history Core could not be verified.");
+            }
+            if (peer is null)
+                throw new LocalAiException("The workflow history Core is unavailable.");
+            List<WorkflowDto> rows = await SendReviewedScheduleAsync<List<WorkflowDto>>(
+                peer, HttpMethod.Get, AuthoringRoute, null, ct, maximumResponseBytes: 16 * 1024 * 1024,
+                timeout: TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            return new WorkflowAuthoringSnapshot(peer, rows);
+        }
+
+        internal Task<WorkflowDto> SaveAuthoringDraftAsync(WorkflowQueueIdentity peer, CreateWorkflowRequest request,
+            CancellationToken ct) => SendReviewedScheduleAsync<WorkflowDto>(
+                peer, HttpMethod.Post, AuthoringRoute, request, ct, timeout: TimeSpan.FromSeconds(30));
+
         public Task<WorkflowRunResult> RunAsync(string id, string? input, CancellationToken ct) =>
             SendAsync<WorkflowRunResult>(HttpMethod.Post,
                 "/api/v1/workflows/" + Uri.EscapeDataString(id) + "/run",
@@ -97,14 +126,16 @@ namespace PaRuX.Services
                 new StopGoalResearchRunRequest(runId), ct);
 
         private static async Task<T> SendReviewedScheduleAsync<T>(WorkflowQueueIdentity peer, HttpMethod method,
-            string route, object? body, CancellationToken ct) where T : class
+            string route, object? body, CancellationToken ct,
+            int maximumResponseBytes = 2 * 1024 * 1024, TimeSpan? timeout = null) where T : class
         {
             // A successor process cannot inherit a dialog's exact run review.
             // Avoid EnsureRunning and fail closed at the original local owner.
             ct.ThrowIfCancellationRequested();
             RequireReviewedSchedulePeer(peer);
             T response = await MediaCheckpointsClient.SendReviewedAsync<T>(peer, route, body, ct,
-                method: method, maximumResponseBytes: 2 * 1024 * 1024, timeout: TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+                method: method, maximumResponseBytes: maximumResponseBytes,
+                timeout: timeout ?? TimeSpan.FromSeconds(15)).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             RequireReviewedSchedulePeer(peer);
             return response;

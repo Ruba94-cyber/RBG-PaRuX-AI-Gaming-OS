@@ -191,7 +191,7 @@ public sealed class WorkflowRestorePreviousDraftTests
         Assert.Contains("restorable?.Contains(version) == true", view);
         Assert.Contains("WorkflowStepEditor.Copy(restoreStepsFrom.Steps)", view);
         int check = view.IndexOf("if (!RestoreIsCurrent())", StringComparison.Ordinal);
-        int dispatch = view.IndexOf("WorkflowClient.Current.CreateAsync(request", check, StringComparison.Ordinal);
+        int dispatch = view.IndexOf("WorkflowClient.Current.SaveAuthoringDraftAsync(editorPeer!, request", check, StringComparison.Ordinal);
         Assert.True(check >= 0 && dispatch > check);
         Assert.Contains("PreviousVersionId = previous?.Id", view[check..dispatch]);
         Assert.Contains("WorkflowStepEditor.ConfirmsSavedVersion(request, previous, receipt)", view[dispatch..]);

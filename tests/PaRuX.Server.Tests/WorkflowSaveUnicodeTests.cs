@@ -83,7 +83,7 @@ public sealed class WorkflowSaveUnicodeTests
         int check = view.IndexOf("WorkflowStepEditor.ValidateForSave(draftName, draftDescription, steps", StringComparison.Ordinal);
         Assert.True(check >= 0);
         int request = view.IndexOf("var request = new CreateWorkflowRequest", check, StringComparison.Ordinal);
-        int dispatch = view.IndexOf("WorkflowClient.Current.CreateAsync(request", request, StringComparison.Ordinal);
+        int dispatch = view.IndexOf("WorkflowClient.Current.SaveAuthoringDraftAsync(editorPeer!, request", request, StringComparison.Ordinal);
         Assert.True(request > check && dispatch > request);
         Assert.Contains("args.Cancel = true;", view[check..request]);
         Assert.Contains("return;", view[check..request]);

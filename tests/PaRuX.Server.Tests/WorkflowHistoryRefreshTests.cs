@@ -154,6 +154,6 @@ public sealed class WorkflowHistoryRefreshTests
         Assert.Contains("if (Visibility != Visibility.Visible) RetireHistoryRead();", view);
         Assert.Contains("_historyRefresh.Retire();\n            SetBusy(false);", view);
         Assert.Contains("if (!IsCurrent()) return Task.CompletedTask;", view);
-        Assert.Contains("ct => WorkflowClient.Current.ListAsync(ct),", view);
+        Assert.Contains("ct => WorkflowClient.Current.ReadAuthoringHistoryAsync(requiredPeer, allowInitialStart, ct),", view);
     }
 }

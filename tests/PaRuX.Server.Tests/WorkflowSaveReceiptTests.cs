@@ -102,7 +102,7 @@ public sealed class WorkflowSaveReceiptTests
         int assignment = view.IndexOf("created = receipt;", validation, StringComparison.Ordinal);
         Assert.True(assignment > validation);
         Assert.Contains("submittedCopy.Text = JsonSerializer.Serialize(request, JsonOptions);", view);
-        Assert.Contains("dialog.IsPrimaryButtonEnabled = !refreshRequired && OwnsSaveVisit();", view);
+        Assert.Contains("dialog.IsPrimaryButtonEnabled = !refreshRequired && OwnsSaveVisit() && SameAuthoringCore();", view);
         Assert.Contains("Content = submittedCopy, Visibility = Visibility.Collapsed", view);
     }
     [Fact]
@@ -117,9 +117,9 @@ public sealed class WorkflowSaveReceiptTests
         int b = view.IndexOf("private void ClearRetainedRunReview()", a, StringComparison.Ordinal);
         Assert.True(a >= 0 && b > a);
         string editor = view[a..b];
-        int dispatch = editor.IndexOf("await WorkflowClient.Current.CreateAsync", StringComparison.Ordinal);
+        int dispatch = editor.IndexOf("await WorkflowClient.Current.SaveAuthoringDraftAsync", StringComparison.Ordinal);
         int before = editor.IndexOf("if (!OwnsSaveVisit())", StringComparison.Ordinal);
-        int after = editor.IndexOf("if (!OwnsSaveVisit())", dispatch, StringComparison.Ordinal);
+        int after = editor.IndexOf("if (!OwnsSaveVisit() || !SameAuthoringCore())", dispatch, StringComparison.Ordinal);
         int adopt = editor.IndexOf("created = receipt;", StringComparison.Ordinal);
         Assert.True(before >= 0 && dispatch > before && after > dispatch && adopt > after);
         Assert.Contains("CancellationTokenSource.CreateLinkedTokenSource(saveVisit.Token)", editor);

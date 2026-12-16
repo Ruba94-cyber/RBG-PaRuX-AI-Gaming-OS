@@ -1,8 +1,6 @@
 using System;
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
@@ -18,8 +16,8 @@ internal sealed class WorkflowHistoryRefresh(TimeSpan? timeout = null)
         Cancel(retired);
     }
 
-    internal async Task RunAsync(Func<CancellationToken, Task<List<WorkflowDto>>> list,
-        Action<List<WorkflowDto>> publish, Action<Exception> fail, Action finish)
+    internal async Task RunAsync<T>(Func<CancellationToken, Task<T>> list,
+        Action<T> publish, Action<Exception> fail, Action finish)
     {
         using var lifetime = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(30));
         CancellationToken token = lifetime.Token;

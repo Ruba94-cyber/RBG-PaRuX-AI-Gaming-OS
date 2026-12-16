@@ -33,7 +33,8 @@ namespace PaRuX.Views
         private readonly ProgressBar _busy = new ProgressBar { IsIndeterminate = true, Visibility = Visibility.Collapsed };
         private readonly StackPanel _families = new StackPanel { Spacing = 12 };
         private readonly WorkflowHistoryRefresh _historyRefresh = new();
-        private List<WorkflowDto> _snapshot = new();
+        private WorkflowAuthoringSnapshot? _workflowHistory;
+        private IReadOnlyList<WorkflowDto> _snapshot => _workflowHistory?.Rows ?? Array.Empty<WorkflowDto>();
         private Action? _retireDraftRevision;
         private Action? _retireVersionComparison;
         private Action? _retireVersionInspection;
@@ -1349,19 +1350,30 @@ namespace PaRuX.Views
             SetBusy(false);
         }
 
-        private Task RefreshAsync()
+        private Task RefreshAsync() => RefreshAsync(requiredPeer: null);
+
+        private Task RefreshAsync(WorkflowQueueIdentity? requiredPeer)
         {
             XamlRoot? root = XamlRoot;
             bool IsCurrent() => IsLoaded && Visibility == Visibility.Visible
                 && root is not null && ReferenceEquals(XamlRoot, root);
             if (!IsCurrent()) return Task.CompletedTask;
+            if (requiredPeer is not null && PaRuXServerController.TryReadReviewedCoreIdentity() != requiredPeer)
+                return Task.CompletedTask;
+            bool allowInitialStart = requiredPeer is null && _workflowHistory is null;
             SetBusy(true, T("Loading workflow history…", "Caricamento della cronologia dei workflow…"));
             return _historyRefresh.RunAsync(
-                ct => WorkflowClient.Current.ListAsync(ct),
-                rows =>
+                ct => WorkflowClient.Current.ReadAuthoringHistoryAsync(requiredPeer, allowInitialStart, ct),
+                history =>
                 {
                     if (!IsCurrent()) return;
-                    _snapshot = rows;
+                    if (PaRuXServerController.TryReadReviewedCoreIdentity() != history.Core)
+                    {
+                        _status.Text = T("The history Core changed. Previous results, if any, were kept.",
+                            "Il Core della cronologia è cambiato. I risultati precedenti, se presenti, sono stati conservati.");
+                        return;
+                    }
+                    _workflowHistory = history;
                     Render();
                     _status.Text = _snapshot.Count == 0
                         ? T("No workflows yet.", "Nessun workflow per ora.")
@@ -1373,7 +1385,8 @@ namespace PaRuX.Views
                     _status.Text = ex is TimeoutException
                         ? T("Workflow history did not respond in time. Previous results, if any, were kept.",
                             "La cronologia non ha risposto in tempo. I risultati precedenti, se presenti, sono stati conservati.")
-                        : T("Workflow refresh failed: ", "Aggiornamento dei workflow non riuscito: ") + ex.Message;
+                        : T("Workflow history could not be verified. Previous results, if any, were kept.",
+                            "Non è stato possibile verificare la cronologia. I risultati precedenti, se presenti, sono stati conservati.");
                 },
                 () => { if (IsCurrent()) SetBusy(false); });
         }
@@ -1903,6 +1916,22 @@ namespace PaRuX.Views
             if (!IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } editorRoot) return;
             bool EditorWorkspaceCurrent() => IsLoaded && Visibility == Visibility.Visible
                 && ReferenceEquals(XamlRoot, editorRoot);
+            WorkflowQueueIdentity? editorPeer;
+            if (previous is not null || copyFrom is not null || restoreStepsFrom is not null)
+            {
+                if (_workflowHistory is not { } history || !history.Owns(previous) || !history.Owns(copyFrom)
+                    || !history.Owns(restoreStepsFrom) || PaRuXServerController.TryReadReviewedCoreIdentity() != history.Core)
+                {
+                    _status.Text = T("The reviewed history is no longer current. Refresh it before opening this version.",
+                        "La cronologia verificata non è più attuale. Aggiornala prima di aprire questa versione.");
+                    return;
+                }
+                editorPeer = history.Core;
+            }
+            else
+                editorPeer = PaRuXServerController.TryReadReviewedCoreIdentity();
+            bool SameAuthoringCore() => editorPeer is not null
+                && PaRuXServerController.TryReadReviewedCoreIdentity() == editorPeer;
             bool RestoreIsCurrent() => restoreStepsFrom is null || (previous is not null && editorRoot is not null
                 && IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, editorRoot)
                 && WorkflowStepEditor.CanRestorePreviousSteps(_snapshot, previous, restoreStepsFrom));
@@ -3386,10 +3415,20 @@ namespace PaRuX.Views
                 XamlRoot = XamlRoot
             };
             AutomationProperties.SetAutomationId(dialog, "Workflows_CreateRevise_Dialog");
-            dialog.Opened += (_, _) => reconnectEditorOpen = true;
+            dialog.Opened += (_, _) =>
+            {
+                reconnectEditorOpen = true;
+                if (!SameAuthoringCore()) RefuseUnavailableCore();
+            };
             dialog.Closed += (_, _) => reconnectEditorOpen = false;
             WorkflowDto? created = null;
             bool refreshRequired = false;
+            void RefuseUnavailableCore()
+            {
+                dialog.IsPrimaryButtonEnabled = false;
+                error.Text = T("The reviewed local Core is unavailable or changed. This draft was not submitted. Keep any text you need before opening a new editor.",
+                    "Il Core locale verificato non è disponibile o è cambiato. Questa bozza non è stata inviata. Conserva il testo che ti serve prima di aprire un nuovo editor.");
+            }
             dialog.Closing += (_, args) =>
             {
                 if (saving) args.Cancel = true;
@@ -3409,6 +3448,12 @@ namespace PaRuX.Views
                     dialog.IsPrimaryButtonEnabled = false;
                     error.Text = T("This editor visit ended. Open a new editor to save; this draft was not submitted.",
                         "Questa sessione dell’editor è terminata. Apri un nuovo editor per salvare; questa bozza non è stata inviata.");
+                    args.Cancel = true;
+                    return;
+                }
+                if (!SameAuthoringCore())
+                {
+                    RefuseUnavailableCore();
                     args.Cancel = true;
                     return;
                 }
@@ -3439,8 +3484,8 @@ namespace PaRuX.Views
                     error.Text = T("Saving…", "Salvataggio…");
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(saveVisit.Token);
                     timeout.CancelAfter(TimeSpan.FromSeconds(30));
-                    WorkflowDto receipt = await WorkflowClient.Current.CreateAsync(request, timeout.Token);
-                    if (!OwnsSaveVisit())
+                    WorkflowDto receipt = await WorkflowClient.Current.SaveAuthoringDraftAsync(editorPeer!, request, timeout.Token);
+                    if (!OwnsSaveVisit() || !SameAuthoringCore())
                         throw new OperationCanceledException(saveVisit.Token);
                     bool confirmed = sourceId is null ? WorkflowStepEditor.ConfirmsSavedVersion(request, previous, receipt)
                         : WorkflowStepEditor.ConfirmsIndependentCopy(request, sourceId, receipt);
@@ -3463,7 +3508,7 @@ namespace PaRuX.Views
                 {
                     saving = false;
                     scroll.IsEnabled = true;
-                    dialog.IsPrimaryButtonEnabled = !refreshRequired && OwnsSaveVisit();
+                    dialog.IsPrimaryButtonEnabled = !refreshRequired && OwnsSaveVisit() && SameAuthoringCore();
                     deferral.Complete();
                 }
             };
@@ -3496,7 +3541,7 @@ namespace PaRuX.Views
                     });
                 }
                 result = await dialog.ShowAsync();
-                ownsReturn = !saveVisit.IsCancellationRequested && EditorWorkspaceCurrent();
+                ownsReturn = !saveVisit.IsCancellationRequested && EditorWorkspaceCurrent() && SameAuthoringCore();
             }
             finally
             {
@@ -3513,13 +3558,13 @@ namespace PaRuX.Views
             if (!ownsReturn) return;
             if (result != ContentDialogResult.Primary || created is null)
             {
-                if (refreshRequired) await RefreshAsync();
+                if (refreshRequired) await RefreshAsync(editorPeer);
                 return;
             }
             _status.Text = previous == null
                 ? T("Workflow created as v1. It was not run.", "Workflow creato come v1. Non è stato eseguito.")
                 : T("Saved immutable workflow v", "Workflow immutabile salvato: v") + created.VersionNumber + "; v" + previous.VersionNumber + T(" was preserved.", " è stata conservata.");
-            await RefreshAsync();
+            await RefreshAsync(editorPeer);
         }
 
         private void ClearRetainedRunReview()
