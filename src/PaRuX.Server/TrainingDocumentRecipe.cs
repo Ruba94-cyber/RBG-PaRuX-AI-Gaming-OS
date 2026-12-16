@@ -44,7 +44,7 @@ public static class TrainingDocumentRecipe
         string text = await Task.Run(() =>
         {
             if (extension == ".pdf") return ExtractPdf(path, ct, out truncated);
-            if (!DocumentTextExtractor.CanExtract(path) || extension is ".xlsx" or ".xls" or ".xlsb" or ".pptx")
+            if (!DocumentTextExtractor.CanExtract(path) || extension is ".xlsx" or ".xlsm" or ".xls" or ".xlsb" or ".pptx")
                 throw new InvalidDataException("Document recipes accept PDF, DOCX, TXT, MD, CSV and JSON documents.");
             string extracted = DocumentTextExtractor.Extract(path, ct);
             truncated = extracted.EndsWith("[Document truncated at 120,000 characters]", StringComparison.Ordinal);

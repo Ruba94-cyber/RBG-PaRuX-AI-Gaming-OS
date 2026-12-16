@@ -28,7 +28,7 @@ public static class DocumentTextExtractor
     public static bool CanExtract(string path)
     {
         string extension = Path.GetExtension(path).ToLowerInvariant();
-        return IsTextDocument(path) || extension is ".docx" or ".xlsx" or ".xls" or ".xlsb" or ".pptx";
+        return IsTextDocument(path) || extension is ".docx" or ".xlsx" or ".xlsm" or ".xls" or ".xlsb" or ".pptx";
     }
 
     public static Task<string> ExtractAsync(string path, CancellationToken ct) =>
@@ -47,7 +47,7 @@ public static class DocumentTextExtractor
         if (IsTextDocument(path)) text = ReadTextCapped(path);
         else if (extension == ".docx") text = ExtractWord(path, ct);
         else if (extension == ".pptx") text = PresentationSdkText.ExtractWithoutNotes(path, MaximumCharacters, ct);
-        else if (extension is ".xls" or ".xlsx" or ".xlsb") text = ExtractWorkbook(path, ct);
+        else if (extension is ".xls" or ".xlsx" or ".xlsm" or ".xlsb") text = ExtractWorkbook(path, ct);
         else throw new InvalidDataException("This document format is not supported.");
         if (text.Length > MaximumCharacters)
             text = text[..MaximumCharacters] + "\n[Document truncated at 120,000 characters]";
@@ -87,7 +87,9 @@ public static class DocumentTextExtractor
         using FileStream stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         using IExcelDataReader reader = ExcelReaderFactory.CreateReader(stream);
         var builder = new StringBuilder();
-        bool visibleSheetsOnly = Path.GetExtension(path).Equals(".xlsx", StringComparison.OrdinalIgnoreCase);
+        // Read the cell data only. Macro-enabled OOXML follows the same visibility policy;
+        // the stream parser never opens Excel or runs workbook code.
+        bool visibleSheetsOnly = Path.GetExtension(path).ToLowerInvariant() is ".xlsx" or ".xlsm";
         do
         {
             ct.ThrowIfCancellationRequested();

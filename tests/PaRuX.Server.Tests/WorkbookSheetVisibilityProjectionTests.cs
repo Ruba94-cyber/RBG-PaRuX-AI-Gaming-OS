@@ -16,6 +16,7 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
     [InlineData(true, false)]
     [InlineData(false, false)]
     [InlineData(true, true)]
+    [InlineData(false, true)]
     public void Standalone_workbooks_omit_hidden_sheets_rows_and_columns_and_keep_exact_ranges(bool structured, bool macroEnabled)
     {
         string path = Path.Combine(_root, macroEnabled ? "sample.xlsm" : "sample.xlsx");
@@ -29,7 +30,11 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
                 result.Segments.Select(row => row.Position.Describe()));
             text = result.FullText;
         }
-        else text = DocumentTextExtractor.Extract(path, default);
+        else
+        {
+            Assert.True(DocumentTextExtractor.CanExtract(path));
+            text = DocumentTextExtractor.Extract(path, default);
+        }
         Assert.Contains("publicdelta", text);
         Assert.Contains("explicitvisiblevalue", text);
         Assert.DoesNotContain("hiddenworkbookword", text);
@@ -132,15 +137,17 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
     }
 
     [Theory]
-    [InlineData("")]
-    [InlineData("xlsx-visible-sheets-v1:")]
-    public async Task Classic_workbook_cache_excludes_hidden_sheets_rows_and_columns_until_rescan(string priorPrefix)
+    [InlineData("", false)]
+    [InlineData("xlsx-visible-sheets-v1:", false)]
+    [InlineData("", true)]
+    [InlineData("xlsx-visible-sheets-v1:", true)]
+    public async Task Classic_workbook_cache_excludes_hidden_sheets_rows_and_columns_until_rescan(string priorPrefix, bool macroEnabled)
     {
         string source = Directory.CreateDirectory(Path.Combine(_root, "source")).FullName;
         string folder = Path.Combine(_root, "cache");
-        string path = Path.Combine(source, "sample.XLSX");
+        string path = Path.Combine(source, macroEnabled ? "sample.XLSM" : "sample.XLSX");
         string neighbor = Path.Combine(source, "neighbor.txt");
-        WriteWorkbook(path);
+        WriteWorkbook(path, macroEnabled);
         File.WriteAllText(neighbor, "unrelated orchardneighbor");
         byte[] original = File.ReadAllBytes(path);
         string originalHash = Convert.ToHexString(SHA256.HashData(original));

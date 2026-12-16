@@ -34,7 +34,7 @@ public sealed partial class RagStore
     private const string DocxCachePrefix = "docx-unresolved-alternates-omitted-v3:";
     private const string XlsxCachePrefix = "xlsx-visible-cells-v2:";
     private static readonly string ReadableDocumentSql =
-        $"({ReadableDocumentKindSql(".pptx", PptxCachePrefix)} AND {ReadableDocumentKindSql(".docx", DocxCachePrefix)} AND {ReadableDocumentKindSql(".xlsx", XlsxCachePrefix)})";
+        $"({ReadableDocumentKindSql(".pptx", PptxCachePrefix)} AND {ReadableDocumentKindSql(".docx", DocxCachePrefix)} AND {ReadableDocumentKindSql(".xlsx", XlsxCachePrefix)} AND {ReadableDocumentKindSql(".xlsm", XlsxCachePrefix)})";
 
     private static string ReadableDocumentKindSql(string extension, string prefix) =>
         $"(lower(substr(d.file_path, -5)) <> '{extension}' OR (" +
@@ -1147,7 +1147,7 @@ WHERE s.enabled = 1 AND {ReadableDocumentSql};";
         {
             ".pptx" => PptxCachePrefix,
             ".docx" => DocxCachePrefix,
-            ".xlsx" => XlsxCachePrefix,
+            ".xlsx" or ".xlsm" => XlsxCachePrefix,
             _ => string.Empty
         };
         return prefix + Convert.ToHexString(hash);
