@@ -613,8 +613,10 @@ public sealed class FirstModelAdvisorTests
         Assert.Empty(Assert.Single(advice.Candidates).Model.ProviderFiles);
     }
 
-    [Fact]
-    public void An_ambiguous_quantisation_set_name_across_directories_is_browseable_but_has_no_exact_pick()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_ambiguous_quantisation_set_name_across_directories_is_browseable_but_has_no_exact_pick(bool secondVerified)
     {
         ModelDiscoveryCandidate first = PublishedRow("fixture/llama-8b", 'a');
         first.RepoFilePath = "one/llama-8b.Q4_K_M.gguf";
@@ -622,12 +624,13 @@ public sealed class FirstModelAdvisorTests
         second.Key = new string('b', 64);
         second.RepoFilePath = "two/llama-8b.Q4_K_M.gguf";
         second.DeclaredSha256 = new string('b', 64);
+        second.PublicUngatedVerified = secondVerified;
 
         FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(first, second));
 
         FirstModelCandidate candidate = Assert.Single(advice.Candidates);
         Assert.Equal(2, candidate.Model.QuantVariants.Count);
-        Assert.True(candidate.Model.PublicUngatedVerified);
+        Assert.Equal(secondVerified, candidate.Model.PublicUngatedVerified);
         Assert.Null(candidate.Model.ProviderRevision);
         Assert.Empty(candidate.Model.ProviderFiles);
         Assert.Null(advice.RecommendedId);
@@ -647,23 +650,46 @@ public sealed class FirstModelAdvisorTests
         Assert.Null(DiscoveryFirstAdvice(false, PublishedCatalog(first, second)).RecommendedId);
     }
 
-    [Fact]
-    public void One_unverified_row_does_not_inherit_public_proof_from_a_verified_variant()
+    [Theory]
+    [InlineData(true, false, "Q4_K_M")]
+    [InlineData(false, false, null)]
+    [InlineData(true, true, "Q5_K_M")]
+    public void Guided_setup_ranks_only_exact_publisher_pins_without_hiding_advisory_variants(
+        bool q4Verified, bool q5Verified, string? expectedQuant)
     {
-        ModelDiscoveryCandidate verified = PublishedRow("fixture/llama-8b", 'a');
-        ModelDiscoveryCandidate unknown = PublishedRow(verified.RepoId, 'a');
-        unknown.Key = new string('b', 64);
-        unknown.RepoFilePath = "llama-8b.Q5_K_M.gguf";
-        unknown.PublicUngatedVerified = false;
-        ModelDiscoveryCatalog catalog = PublishedCatalog(verified, unknown);
-
+        ModelDiscoveryCandidate q4 = PublishedRow("fixture/llama-8b", 'a');
+        q4.PublicUngatedVerified = q4Verified;
+        ModelDiscoveryCandidate q5 = PublishedRow(q4.RepoId, 'a');
+        q5.Key = new string('b', 64);
+        q5.RepoFilePath = "llama-8b.Q5_K_M.gguf";
+        q5.DeclaredSizeBytes = 3 * Gb;
+        q5.DeclaredSha256 = new string('b', 64);
+        q5.PublicUngatedVerified = q5Verified;
+        ModelDiscoveryCatalog catalog = PublishedCatalog(q4, q5);
         FirstModelAdvice advice = DiscoveryFirstAdvice(false, catalog);
-
         FirstModelCandidate candidate = Assert.Single(advice.Candidates);
         Assert.Equal(2, candidate.Model.QuantVariants.Count);
-        Assert.False(candidate.Model.PublicUngatedVerified);
-        Assert.Null(candidate.Model.ProviderObservedUtc);
-        Assert.Null(advice.RecommendedId);
+
+        if (expectedQuant is null)
+        {
+            Assert.False(candidate.Model.PublicUngatedVerified);
+            Assert.Null(candidate.Model.ProviderObservedUtc);
+            Assert.Empty(candidate.Model.ProviderFiles);
+            Assert.Null(advice.RecommendedId);
+        }
+        else
+        {
+            ModelDiscoveryCandidate selected = expectedQuant == "Q4_K_M" ? q4 : q5;
+            Assert.Equal(candidate.Model.Id, advice.RecommendedId);
+            Assert.Equal(expectedQuant, candidate.Model.ChosenQuant);
+            Assert.Equal(selected.Revision, candidate.Model.ProviderRevision);
+            Assert.Equal(selected.LastSeenUtc, candidate.Model.ProviderObservedUtc);
+            Assert.True(candidate.Model.PublicUngatedVerified);
+            var pin = Assert.Single(candidate.Model.ProviderFiles);
+            Assert.Equal(selected.RepoFilePath, pin.Path);
+            Assert.Equal(selected.DeclaredSha256, pin.Sha256);
+            Assert.Equal(selected.DeclaredSizeBytes, pin.SizeBytes);
+        }
         Assert.NotNull(DiscoveryFirstAdvice(true, catalog).RecommendedId);
     }
 

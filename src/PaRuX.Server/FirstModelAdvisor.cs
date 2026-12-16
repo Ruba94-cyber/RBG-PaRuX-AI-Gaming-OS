@@ -461,11 +461,8 @@ public static class FirstModelAdvisor
         FirstModelAdvisorContext? context,
         IReadOnlyList<ModelDiscoveryCandidate>? discoveryFiles = null)
     {
-        model = ChooseQuantForThisPc(model, vram, ram, sharedMemoryPrimary, usableSystemRamOverride,
-            out bool floorAdmitted, out RecommendedModelQuantVariant? chosen);
-        bool publisherPolicyConflict = false;
-        if (floorAdmitted && chosen != null && discoveryFiles != null)
-            BindPublisherArtifact(model, chosen, discoveryFiles, out publisherPolicyConflict);
+        model = ChooseAndBindPublisherQuant(model, vram, ram, sharedMemoryPrimary, usableSystemRamOverride,
+            discoveryFiles, out bool floorAdmitted, out bool publisherPolicyConflict);
         double runtimeMemoryFactor = RuntimeMemoryFactorFor(model);
         ModelSuitability suitability = Classify(
             ResidentBytes(model, ram), vram, ram, runtimeMemoryFactor, sharedMemoryPrimary, usableSystemRamOverride);
@@ -1138,30 +1135,79 @@ public static class FirstModelAdvisor
     private static IEnumerable<GgufSplitSetGrouper.Entry> ToListing(IEnumerable<ModelDiscoveryCandidate> files) =>
         files.Select(f => new GgufSplitSetGrouper.Entry(f.RepoFilePath, f.DeclaredSizeBytes ?? 0, f.DeclaredSha256));
 
+    private static RecommendedModel ChooseAndBindPublisherQuant(RecommendedModel model, long vram, long ram,
+        bool sharedMemoryPrimary, long? usableSystemRamOverride, IReadOnlyList<ModelDiscoveryCandidate>? files,
+        out bool floorAdmitted, out bool publisherPolicyConflict)
+    {
+        publisherPolicyConflict = false;
+        if (files is not { Count: > 0 } || model.QuantVariants is not { Count: > 0 } variants)
+            return ChooseQuantForThisPc(model, vram, ram, sharedMemoryPrimary, usableSystemRamOverride, out floorAdmitted, out _);
+
+        string? revision = ModelRevisionIdentity.Normalize(files[0].Revision);
+        if (revision != null && files.Any(file => !string.Equals(file.Revision, revision, StringComparison.Ordinal)))
+            revision = null;
+        // Index the complete observed listing before filtering so an unverified duplicate
+        // is not silently discarded to make a namesake appear uniquely identified.
+        var choices = ModelDownloadPlanner.BuildQuantChoices(ToListing(files)).ToLookup(choice =>
+            PublisherVariantKey(choice.Quantization, choice.SetName));
+        var sources = files.ToLookup(file => file.RepoFilePath, StringComparer.Ordinal);
+        var eligible = new List<RecommendedModelQuantVariant>();
+        foreach (RecommendedModelQuantVariant variant in variants)
+        {
+            RecommendedModel exact = model.Clone();
+            BindPublisherArtifact(exact, variant, choices, sources, revision, out _);
+            if (exact.ProviderFiles.Count > 0) eligible.Add(variant);
+        }
+        if (eligible.Count > 0)
+        {
+            RecommendedModel recommendable = model.Clone();
+            recommendable.QuantVariants = eligible;
+            RecommendedModel sized = ChooseQuantForThisPc(recommendable, vram, ram, sharedMemoryPrimary,
+                usableSystemRamOverride, out bool admitted, out RecommendedModelQuantVariant? winner);
+            if (admitted && winner != null)
+            {
+                BindPublisherArtifact(sized, winner, choices, sources, revision, out publisherPolicyConflict);
+                sized.QuantVariants = variants; // Keep the full advisory listing, not only downloadable choices.
+                floorAdmitted = true;
+                return sized;
+            }
+        }
+
+        // If no authenticated variant crosses the same floor/fit gates, retain the
+        // familiar advisory sizing and conflict explanation but never add a pin.
+        RecommendedModel advisory = ChooseQuantForThisPc(model, vram, ram, sharedMemoryPrimary,
+            usableSystemRamOverride, out floorAdmitted, out RecommendedModelQuantVariant? advisoryChoice);
+        if (floorAdmitted && advisoryChoice != null)
+        {
+            RecommendedModel inspection = advisory.Clone();
+            BindPublisherArtifact(inspection, advisoryChoice, choices, sources, revision, out publisherPolicyConflict);
+            advisory.Architecture = inspection.Architecture;
+        }
+        return advisory;
+    }
+
+    private static (string Quantization, string SetName) PublisherVariantKey(string quantization, string setName) =>
+        (quantization.ToUpperInvariant(), setName.ToUpperInvariant());
+
     private static void BindPublisherArtifact(RecommendedModel model, RecommendedModelQuantVariant chosen,
-        IReadOnlyList<ModelDiscoveryCandidate> files, out bool publisherPolicyConflict)
+        ILookup<(string Quantization, string SetName), ModelQuantChoice> choices,
+        ILookup<string, ModelDiscoveryCandidate> sourceRows, string? revision, out bool publisherPolicyConflict)
     {
         publisherPolicyConflict = false;
         // A sibling's runtime architecture cannot certify or disqualify the
         // selected artifact. Rebuild this advisory field from its own rows.
         model.Architecture = null;
-        // The fit variant records the set name, but does not identify a directory. Never infer one
-        // from ordering or size if several publisher choices share that quantisation and set name.
-        ModelQuantChoice[] matches = ModelDownloadPlanner.BuildQuantChoices(ToListing(files))
-            .Where(item => string.Equals(item.Quantization, chosen.Label, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(item.SetName, chosen.SetName, StringComparison.OrdinalIgnoreCase))
-            .Take(2).ToArray();
+        // A fit variant has the set name, but cannot distinguish directories.
+        ModelQuantChoice[] matches = choices[PublisherVariantKey(chosen.Label, chosen.SetName)].Take(2).ToArray();
         if (matches.Length != 1) return;
         ModelQuantChoice match = matches[0];
         if (!match.Complete || match.PartCount <= 0 || match.PartCount != match.FilePaths.Count
             || match.PartCount != match.PartSizeBytes.Count || match.PartCount != match.PartSha256.Count
             || match.SizeBytes != chosen.TotalBytes) return;
 
-        string? revision = ModelRevisionIdentity.Normalize(files[0].Revision);
-        if (revision == null || files.Any(file => !string.Equals(file.Revision, revision, StringComparison.Ordinal))) return;
+        if (revision == null) return;
 
         var distinctPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var sourceRows = files.ToLookup(file => file.RepoFilePath, StringComparer.Ordinal);
         var advertisedCapabilities = new HashSet<string>(model.CapabilityIds, StringComparer.Ordinal);
         var parts = new List<RecommendedModelPublisherFile>(match.PartCount);
         DateTime observedUtc = DateTime.MaxValue;
