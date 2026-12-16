@@ -12,9 +12,9 @@ public sealed partial class KnowledgeIndex
 {
     public const int DefaultReembedLimit = 250_000;
 
-    // The "File: name" passage never carries a vector, so it is not counted as missing.
-    private const string EmbeddablePassage = "COALESCE(heading,'')<>'file name'"
-        + " AND file_id IN (SELECT id FROM kn_searchable_files)";
+    // Ordinal zero is the synthetic filename row, independent of its heading.
+    // A real indexed body passage can use the same heading and still needs a vector.
+    private const string EmbeddablePassage = "ord>0 AND file_id IN (SELECT id FROM kn_searchable_files)";
 
     /// <summary>Counts passages whose vector matches the embedder in use (Current), came from another one (Stale) or is absent (Missing).</summary>
     public KnowledgeEmbeddingState EmbeddingState()

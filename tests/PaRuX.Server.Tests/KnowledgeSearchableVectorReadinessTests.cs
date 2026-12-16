@@ -56,6 +56,42 @@ public sealed class KnowledgeSearchableVectorReadinessTests : IDisposable
         Assert.False(index.HasCurrentVectors());
     }
 
+    [Fact]
+    public async Task Reembed_prices_real_file_name_headings_without_embedding_the_synthetic_filename()
+    {
+        string directory = Directory.CreateDirectory(Path.Combine(_root, "headings")).FullName;
+        File.WriteAllText(Path.Combine(directory, "fixture.txt"), "A real heading's body: issue 77 contains a useful procedure.");
+        var embedder = new FixedEmbedder("body");
+        using var index = new KnowledgeIndex(Database, new KnowledgeIndexOptions { EmbedChunks = false }, embedder: embedder);
+        Assert.Equal(1, (await index.IndexFolderAsync("fixture", directory)).Indexed);
+        using (var db = OpenDatabase())
+        {
+            using var heading = db.CreateCommand();
+            heading.CommandText = "UPDATE kn_chunks SET heading='file name' WHERE ord>0;";
+            Assert.Equal(1, heading.ExecuteNonQuery());
+        }
+
+        Assert.False(index.HasCurrentVectors());
+        Assert.Equal(1, index.CountMissingVectors());
+        var result = await index.ReembedAsync(maxChunks: 8);
+        Assert.Equal(1, result.Updated);
+        Assert.True(index.HasCurrentVectors());
+        Assert.Equal(1, index.EmbeddingState().Current);
+        Assert.Equal(0, index.CountMissingVectors());
+
+        using var exact = OpenDatabase();
+        using var vectors = exact.CreateCommand();
+        vectors.CommandText = "SELECT ord, embedding IS NOT NULL FROM kn_chunks ORDER BY ord;";
+        using var reader = vectors.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal(0, reader.GetInt64(0));
+        Assert.False(reader.GetBoolean(1));
+        Assert.True(reader.Read());
+        Assert.Equal(1, reader.GetInt64(0));
+        Assert.True(reader.GetBoolean(1));
+        Assert.False(reader.Read());
+    }
+
     private SqliteConnection OpenDatabase()
     {
         var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString());
