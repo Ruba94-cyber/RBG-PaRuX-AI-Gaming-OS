@@ -6261,13 +6261,10 @@ namespace PaRuX.Views
             try
             {
                 ResourceSnapshot resources = await ResourceMonitorService.GetSnapshotAsync(CancellationToken.None);
-                // Only claim usage when it was actually measured: the vendor-agnostic inventory
-                // knows the adapter and its installed VRAM but not what is in use right now.
-                string gpuDescription = ResourceHardwareSnapshotMapper.DescribeGpu(resources);
-                DiagVram.Text = resources.GpuUsageMeasured && !resources.GpuMemoryIsShared
-                    ? gpuDescription + " · " + resources.VramUsedMb.ToString("N0") + T(" MB used · ", " MB usati · ")
-                        + resources.GpuUtilizationPercent + T("% util", "% di utilizzo")
-                    : gpuDescription + (resources.GpuAvailable ? T(" · live usage unavailable", " · utilizzo in tempo reale non disponibile") : "");
+                bool italian = UiText.IsItalian;
+                string gpuDescription = ResourceHardwareSnapshotMapper.DescribeGpu(resources, italian);
+                string usage = ResourceHardwareSnapshotMapper.DescribeDedicatedUsage(resources, italian);
+                DiagVram.Text = usage.Length == 0 ? gpuDescription : gpuDescription + " · " + usage;
                 DiagRam.Text = resources.RamAvailable
                     ? resources.RamUsedMb + " / " + resources.RamTotalMb + " MB"
                     : T("unavailable", "non disponibile");

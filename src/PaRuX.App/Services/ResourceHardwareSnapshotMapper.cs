@@ -217,14 +217,46 @@ namespace PaRuX.Services
             snapshot.GpuUsageMeasured = false;
         }
 
-        private static bool ConfirmsNoPhysicalAdapter(RuntimeManagerHardwareStatus status) =>
+        private static IReadOnlyList<GpuAdapterStatus>? CompleteDxgiInventory(RuntimeManagerHardwareStatus? status) =>
             status is { GpuInventoryAvailable: true, GpuInventorySource: "dxgi",
                 GpuAdapters: { Count: <= MaximumGpuRows } adapters }
             && string.IsNullOrEmpty(status.GpuInventoryError)
-            && adapters.All(adapter => adapter is not null && adapter.IsSoftware && adapter.Index >= 0
+            && adapters.All(adapter => adapter is not null && adapter.Index >= 0
                 && adapter.DedicatedVideoMemoryBytes >= 0 && adapter.DedicatedSystemMemoryBytes >= 0
                 && adapter.SharedSystemMemoryBytes >= 0)
-            && adapters.Select(adapter => adapter.Index).Distinct().Count() == adapters.Count;
+            && adapters.Select(adapter => adapter.Index).Distinct().Count() == adapters.Count
+                ? adapters : null;
+
+        private static bool ConfirmsNoPhysicalAdapter(RuntimeManagerHardwareStatus? status) =>
+            CompleteDxgiInventory(status)?.All(adapter => adapter.IsSoftware) == true;
+
+        // Core only emits this root metric after binding the Windows usage
+        // counter to the selected adapter in the same hardware response.
+        // Confirm that projection, but do not infer utilization, free budget,
+        // driver liveness, model allocation, or a more recent sample.
+        private static int? SelectedWindowsDedicatedUsage(ResourceSnapshot snapshot)
+        {
+            if (snapshot.GpuMemoryIsShared || snapshot.GpuInventoryConflict || !snapshot.GpuAvailable
+                || snapshot.CoreHardware is not
+                {
+                    DedicatedVramUsage: { Source: "windows-system-dedicated-usage", UsedMib: >= 0 and int used },
+                    AcceleratorProfile: { GpuPresent: true, AcceleratorEligible: true, InventorySource: "dxgi",
+                        Backend: "text-vulkan", Vendor: "amd" or "intel", SharedMemoryPrimary: false } profile
+                } status
+                || NormalizedName(profile.AdapterName) is not { } name
+                || !string.Equals(NormalizedName(snapshot.GpuName), name, StringComparison.OrdinalIgnoreCase)
+                || profile.DedicatedVideoMemoryBytes <= 0
+                || snapshot.VramTotalMb != profile.DedicatedVideoMemoryBytes / MiB
+                || used > snapshot.VramTotalMb
+                || CompleteDxgiInventory(status) is not { } inventory)
+                return null;
+
+            uint vendor = profile.Vendor == "amd" ? 0x1002u : 0x8086u;
+            var matching = inventory.Where(adapter => !adapter.IsSoftware && adapter.VendorId == vendor
+                && string.Equals(NormalizedName(adapter.Name), name, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            return matching is [var physical] && GpuMemoryTopology.IsNonNvidiaDiscreteMemoryTarget(physical)
+                && physical.DedicatedVideoMemoryBytes == profile.DedicatedVideoMemoryBytes ? used : null;
+        }
 
         private static void ClearGpuTelemetry(ResourceSnapshot snapshot)
         {
@@ -237,12 +269,17 @@ namespace PaRuX.Services
             snapshot.GpuUsageMeasured = false;
         }
 
-        public static string DescribeGpu(ResourceSnapshot snapshot)
+        public static string DescribeGpu(ResourceSnapshot snapshot, bool italian = false)
         {
             ArgumentNullException.ThrowIfNull(snapshot);
             if (snapshot.GpuInventoryConflict)
                 return "GPU observations disagree; current adapter and VRAM use not confirmed";
-            if (!snapshot.GpuAvailable) return "No GPU detected; CPU/RAM fallback";
+            if (!snapshot.GpuAvailable)
+                return ConfirmsNoPhysicalAdapter(snapshot.CoreHardware)
+                    && snapshot.CoreHardware?.AcceleratorProfile?.GpuPresent != true
+                    ? "No GPU detected; CPU/RAM fallback"
+                    : italian ? "Rilevamento GPU non disponibile; adattatore e utilizzo della VRAM non confermati"
+                        : "GPU detection unavailable; adapter and VRAM use not confirmed";
             string name = string.IsNullOrWhiteSpace(snapshot.GpuName) ? "GPU" : snapshot.GpuName;
             string memory = snapshot.GpuMemoryIsShared
                 ? snapshot.SharedGpuMemoryLimitMb > 0
@@ -257,6 +294,25 @@ namespace PaRuX.Services
                     ? " · backend eligibility not confirmed"
                     : string.Empty;
             return name + " · " + memory + eligibility;
+        }
+
+        internal static string DescribeDedicatedUsage(ResourceSnapshot snapshot, bool italian)
+        {
+            ArgumentNullException.ThrowIfNull(snapshot);
+            if (!snapshot.GpuAvailable || snapshot.GpuInventoryConflict) return string.Empty;
+            var culture = CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US");
+            if (snapshot.GpuUsageMeasured && !snapshot.GpuMemoryIsShared)
+                return snapshot.VramUsedMb.ToString("N0", culture)
+                    + (italian ? " MB usati · " : " MB used · ")
+                    + snapshot.GpuUtilizationPercent.ToString(culture)
+                    + (italian ? "% di utilizzo" : "% util");
+            if (SelectedWindowsDedicatedUsage(snapshot) is int used)
+            {
+                string amount = used.ToString("N0", culture);
+                return italian ? $"{amount} MiB di VRAM dedicata in uso (ultimo campione Core per l’adattatore, attività GPU non misurata)"
+                    : $"{amount} MiB dedicated VRAM in use (last Core sample for the adapter, GPU activity not measured)";
+            }
+            return italian ? "utilizzo in tempo reale non disponibile" : "live usage unavailable";
         }
     }
 }

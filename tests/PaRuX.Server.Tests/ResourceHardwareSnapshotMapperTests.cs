@@ -404,6 +404,122 @@ public sealed class ResourceHardwareSnapshotMapperTests
         Assert.Equal(8 * GiB, adapters[0].DedicatedVideoMemoryBytes); // raw DXGI stays available
     }
 
+    [Theory]
+    [InlineData("amd", 0, "0")]
+    [InlineData("intel", 1234, "1,234")]
+    public void Diagnostics_shows_a_selected_core_sample_without_claiming_activity_or_free_memory(
+        string vendor, int usedMib, string visibleAmount)
+    {
+        var state = new ResourceSnapshot();
+        var hardware = VulkanInventory(vendor, usedMib);
+        ResourceHardwareSnapshotMapper.Apply(state, hardware);
+
+        Assert.Contains(visibleAmount + " MiB dedicated VRAM in use",
+            ResourceHardwareSnapshotMapper.DescribeDedicatedUsage(state, italian: false));
+        Assert.Contains("last Core sample for the adapter, GPU activity not measured",
+            ResourceHardwareSnapshotMapper.DescribeDedicatedUsage(state, italian: false));
+        Assert.Contains("attività GPU non misurata",
+            ResourceHardwareSnapshotMapper.DescribeDedicatedUsage(state, italian: true));
+        Assert.False(state.GpuUsageMeasured);
+        Assert.Equal(0, state.GpuUtilizationPercent);
+        Assert.Equal(0, state.VramUsedMb);
+        Assert.Null(hardware.AcceleratorProfile!.DedicatedHeadroom);
+    }
+
+    [Theory]
+    [InlineData("wrong-name")]
+    [InlineData("same-name-other-vendor")]
+    [InlineData("duplicate-name")]
+    [InlineData("duplicate-index")]
+    [InlineData("different-capacity")]
+    [InlineData("too-much-used")]
+    [InlineData("negative-used")]
+    [InlineData("nvidia-source")]
+    [InlineData("missing-root")]
+    [InlineData("incomplete")]
+    [InlineData("integrated")]
+    public void Diagnostics_withholds_unbound_or_invalid_core_usage_and_keeps_model_fit_separate(string fault)
+    {
+        var hardware = VulkanInventory("intel", 1234);
+        var selected = hardware.AcceleratorProfile!;
+        switch (fault)
+        {
+            case "wrong-name": hardware.GpuAdapters[0].Name = "Different Intel"; break;
+            case "same-name-other-vendor": hardware.GpuAdapters[0].VendorId = 0x1002; break;
+            case "duplicate-name": hardware.GpuAdapters.Add(new() { Index = 1, Name = selected.AdapterName!,
+                VendorId = 0x8086, DedicatedVideoMemoryBytes = 8 * GiB }); break;
+            case "duplicate-index": hardware.GpuAdapters.Add(new() { Index = 0, IsSoftware = true }); break;
+            case "different-capacity": hardware.GpuAdapters[0].DedicatedVideoMemoryBytes += MiB; break;
+            case "too-much-used": hardware.DedicatedVramUsage = new(8193, "windows-system-dedicated-usage"); break;
+            case "negative-used": hardware.DedicatedVramUsage = new(-1, "windows-system-dedicated-usage"); break;
+            case "nvidia-source": hardware.DedicatedVramUsage = new(1234, "nvidia-device-telemetry"); break;
+            case "missing-root": hardware.DedicatedVramUsage = null; break;
+            case "incomplete": hardware.GpuInventoryError = "incomplete"; break;
+            case "integrated": hardware.GpuAdapters[0].Name = selected.AdapterName = "Intel Iris Xe Graphics"; break;
+        }
+        hardware.TextLoad = new() { VramUsedMib = 1234, VramUsedSource = "windows-system-dedicated-usage" };
+        var snapshot = new ResourceSnapshot();
+        ResourceHardwareSnapshotMapper.Apply(snapshot, hardware);
+
+        Assert.Equal("live usage unavailable", ResourceHardwareSnapshotMapper.DescribeDedicatedUsage(snapshot, italian: false));
+        Assert.Equal("utilizzo in tempo reale non disponibile",
+            ResourceHardwareSnapshotMapper.DescribeDedicatedUsage(snapshot, italian: true));
+        Assert.False(snapshot.GpuUsageMeasured);
+    }
+
+    [Fact]
+    public void Replacing_selected_gpu_does_not_reuse_the_previous_cores_usage()
+    {
+        var state = new ResourceSnapshot();
+        ResourceHardwareSnapshotMapper.Apply(state, VulkanInventory("amd", 0));
+        Assert.Contains("0 MiB", ResourceHardwareSnapshotMapper.DescribeDedicatedUsage(state, false));
+        var replacement = VulkanInventory("intel", 2000);
+        replacement.DedicatedVramUsage = null;
+        ResourceHardwareSnapshotMapper.Apply(state, replacement);
+        Assert.Equal("Intel Arc A770", state.GpuName);
+        Assert.Equal("live usage unavailable", ResourceHardwareSnapshotMapper.DescribeDedicatedUsage(state, false));
+    }
+
+    [Fact]
+    public void Unavailable_inventory_is_not_reported_as_no_physical_gpu()
+    {
+        var state = new ResourceSnapshot { CoreHardwareProbeAttempted = true };
+        Assert.Contains("GPU detection unavailable", ResourceHardwareSnapshotMapper.DescribeGpu(state));
+        ResourceHardwareSnapshotMapper.Apply(state, new RuntimeManagerHardwareStatus
+        {
+            GpuInventoryAvailable = true, GpuInventorySource = "dxgi",
+            GpuAdapters = [new() { IsSoftware = true }]
+        });
+        Assert.Contains("No GPU detected", ResourceHardwareSnapshotMapper.DescribeGpu(state));
+        Assert.Empty(ResourceHardwareSnapshotMapper.DescribeDedicatedUsage(state, false));
+    }
+
+    [Fact]
+    public void Nvidia_usage_and_utilization_are_still_shown_unchanged()
+    {
+        var state = new ResourceSnapshot();
+        var cli = ResourceHardwareSnapshotMapper.ReadNvidiaSample("Selected GPU, 1024, 6144, 41");
+        Assert.NotNull(cli);
+        cli.PopulateStandalone(state);
+        ResourceHardwareSnapshotMapper.Apply(state, NvidiaInventory(), cli);
+        Assert.Equal("1,024 MB used · 41% util", ResourceHardwareSnapshotMapper.DescribeDedicatedUsage(state, false));
+    }
+
+    private static RuntimeManagerHardwareStatus VulkanInventory(string vendor, int usedMib)
+    {
+        string name = vendor == "amd" ? "AMD Radeon RX 7700" : "Intel Arc A770";
+        return new RuntimeManagerHardwareStatus
+        {
+            GpuInventoryAvailable = true, GpuInventorySource = "dxgi",
+            DedicatedVramUsage = new(usedMib, "windows-system-dedicated-usage"),
+            GpuAdapters = [new() { Index = 0, VendorId = vendor == "amd" ? 0x1002u : 0x8086u,
+                DeviceId = 123, Name = name, DedicatedVideoMemoryBytes = 8 * GiB }],
+            AcceleratorProfile = new() { GpuPresent = true, AcceleratorEligible = true,
+                InventorySource = "dxgi", Backend = "text-vulkan", Vendor = vendor,
+                AdapterName = name, DedicatedVideoMemoryBytes = 8 * GiB }
+        };
+    }
+
     [Fact]
     public void Software_only_adapter_does_not_turn_cpu_machine_into_gpu_machine()
     {
