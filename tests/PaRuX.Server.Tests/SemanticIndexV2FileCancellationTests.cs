@@ -256,6 +256,105 @@ public sealed class SemanticIndexV2FileCancellationTests : IDisposable
         Assert.Empty(ReadRows("semantic-index-v2.db", pendingSql, "root"));
     }
 
+    [Theory]
+    [InlineData(false, "same-metadata")]
+    [InlineData(true, "same-metadata")]
+    [InlineData(false, "missing")]
+    [InlineData(true, "oversized")]
+    public void Full_projection_cannot_publish_a_manifest_for_different_file_bytes(bool rebuild, string mutation)
+    {
+        const string file = "A.cs";
+        Write(Primary, file, "Original");
+        string path = Path.Combine(Primary, file);
+        bool armed = false;
+        var graph = new ContextGraphStore(State);
+        var index = new RepoIndexService(graph)
+        {
+            GitHistoryEvidenceProviderForTest = _ => new Dictionary<string, (int CommitCount, long LastCommitUnix)>()
+        };
+        var service = new SemanticIndexV2Service(State, index)
+        {
+            BeforePublishForTests = () =>
+            {
+                if (!armed) return;
+                armed = false;
+                DateTime stamp = File.GetLastWriteTimeUtc(path);
+                long length = new FileInfo(path).Length;
+                switch (mutation)
+                {
+                    case "same-metadata":
+                        Write(Primary, file, "EditedBB");
+                        File.SetLastWriteTimeUtc(path, stamp);
+                        Assert.Equal(length, new FileInfo(path).Length);
+                        Assert.Equal(stamp, File.GetLastWriteTimeUtc(path));
+                        break;
+                    case "missing":
+                        File.Delete(path);
+                        break;
+                    default:
+                        using (FileStream stream = File.OpenWrite(path))
+                            stream.SetLength(RepoIndexService.MaximumIndexedFileBytes + 1);
+                        break;
+                }
+            }
+        };
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "root", RepositoryRoot = Primary });
+        if (rebuild) Assert.True(Sync(service, "root").FullRebuild);
+        const string manifest = "SELECT relative_path,sha256 FROM semantic_files WHERE alias=$value;";
+        const string marker = "SELECT last_synced_utc IS NULL FROM semantic_repositories WHERE alias=$value;";
+        string[] oldManifest = ReadRows("semantic-index-v2.db", manifest, "root");
+
+        armed = true;
+        Assert.Contains("changed during indexing", Assert.Throws<IOException>(() =>
+            service.Sync(new SemanticIndexSyncRequest { Aliases = ["root"], ForceFull = rebuild })).Message,
+            StringComparison.Ordinal);
+        Assert.Equal(oldManifest, ReadRows("semantic-index-v2.db", manifest, "root"));
+        Assert.Equal("1", Assert.Single(ReadRows("semantic-index-v2.db", marker, "root")));
+
+        if (mutation != "same-metadata") Write(Primary, file, "EditedBB");
+        var retry = Assert.Single(service.Sync(new SemanticIndexSyncRequest { Aliases = ["root"] }).Repositories);
+        Assert.True(retry.FullRebuild);
+        string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
+        string[] projected = SnapshotSource(graph, RepoIndexService.RepoScope(Primary) + file);
+        Assert.Contains(projected, row => row.Contains("EditedBB", StringComparison.Ordinal));
+        Assert.Contains(projected, row => row.Contains(digest, StringComparison.Ordinal));
+        Assert.Equal(file + "|" + digest.ToLowerInvariant(), Assert.Single(ReadRows("semantic-index-v2.db", manifest, "root")));
+        Assert.Equal("0", Assert.Single(ReadRows("semantic-index-v2.db", marker, "root")));
+    }
+
+    [Fact]
+    public void Verified_full_rebuild_keeps_empty_binary_and_named_fallback_files_indexed()
+    {
+        Directory.CreateDirectory(Primary);
+        File.WriteAllBytes(Path.Combine(Primary, "Empty.cs"), []);
+        File.WriteAllBytes(Path.Combine(Primary, "Binary.json"), [0xff, 0x00, 0xfe, 0x81]);
+        File.WriteAllText(Path.Combine(Primary, "Makefile"), "all: nothing");
+        File.WriteAllText(Path.Combine(Primary, "View.xaml"), "<Window />");
+        var graph = new ContextGraphStore(State);
+        var index = new RepoIndexService(graph)
+        {
+            GitHistoryEvidenceProviderForTest = _ => new Dictionary<string, (int CommitCount, long LastCommitUnix)>()
+        };
+        var service = new SemanticIndexV2Service(State, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "root", RepositoryRoot = Primary });
+        Assert.Equal(4, Sync(service, "root").IndexedFiles);
+        Assert.Equal(4, Assert.Single(service.Sync(new SemanticIndexSyncRequest { Aliases = ["root"], ForceFull = true }).Repositories).IndexedFiles);
+        string makefile = Path.Combine(Primary, "Makefile");
+        DateTime sameStamp = File.GetLastWriteTimeUtc(makefile);
+        File.WriteAllText(makefile, "all: example");
+        File.SetLastWriteTimeUtc(makefile, sameStamp);
+        Assert.True(Assert.Single(service.Sync(new SemanticIndexSyncRequest { Aliases = ["root"], ForceFull = true }).Repositories).FullRebuild);
+        const string manifest = "SELECT sha256 FROM semantic_files WHERE alias=$value AND relative_path='Makefile';";
+        string makeDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(makefile)));
+        Assert.Equal(makeDigest.ToLowerInvariant(), Assert.Single(ReadRows("semantic-index-v2.db", manifest, "root")));
+        foreach (string file in new[] { "Empty.cs", "Binary.json", "Makefile", "View.xaml" })
+        {
+            string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(Path.Combine(Primary, file))));
+            Assert.Contains(SnapshotSource(graph, RepoIndexService.RepoScope(Primary) + file),
+                row => row.Contains(digest, StringComparison.Ordinal));
+        }
+    }
+
     private string[] SnapshotSource(ContextGraphStore graph, string source)
     {
         var snapshot = graph.ExportSnapshot();

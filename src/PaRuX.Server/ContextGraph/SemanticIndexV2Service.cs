@@ -510,7 +510,7 @@ ON CONFLICT(alias) DO UPDATE SET
             }
 
             bool metadataSame = old.LengthBytes == info.Length && old.LastWriteTicks == info.LastWriteTimeUtc.Ticks;
-            if (metadataSame && !verifyAllHashes && !NeedsProjectionRefresh(relative)
+            if (metadataSame && hasCompletedSync && !forceFull && !verifyAllHashes && !NeedsProjectionRefresh(relative)
                 && !NeedsPythonTopologyRefresh(relative) && !NeedsJavaScriptTopologyRefresh(relative)
                 && !NeedsTypeScriptTopologyRefresh(relative) && !NeedsJvmImportTopologyRefresh(relative)
                 && !NeedsRustModuleTopologyRefresh(relative))
@@ -619,8 +619,9 @@ ON CONFLICT(alias) DO UPDATE SET
             {
                 MarkSyncIncomplete(repository.Alias);
                 _index.RemoveRepositoryIndex(root);
-                if (typeScript is null && python is null) _index.ReindexFiles(root, current.Keys, null, cancellationToken);
-                else _index.ReindexVerifiedFiles(root, current.Keys, Array.Empty<string>(), cancellationToken, ExpectedHash, typeScript, python);
+                // Even without optional parsers, the graph must project the bytes
+                // observed by the manifest scan, not whatever is now at the path.
+                _index.ReindexVerifiedFiles(root, current.Keys, Array.Empty<string>(), cancellationToken, ExpectedHash, typeScript, python);
             }
             else if (graphChangedPaths.Count > 0)
             {

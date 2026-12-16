@@ -537,7 +537,8 @@ public sealed class RepoIndexService
         byte[]? content = ReadIndexableContent(fullPath, relativePath, ct, expectedHash);
         if (content == null) return null;
         return ProjectFileContent(repoRoot, relativePath, fullPath, content, DecodeLines(content), history, out symbolCount, ct,
-            appendDeclarationsOnly: appendDeclarationsOnly, typeScript: typeScript, python: python);
+            appendDeclarationsOnly: appendDeclarationsOnly, typeScript: typeScript, python: python,
+            verifiedContentHash: expectedHash?.ToUpperInvariant());
     }
 
     private static byte[]? ReadIndexableContent(string fullPath, string relativePath,
@@ -594,11 +595,13 @@ public sealed class RepoIndexService
     private IndexedFile ProjectFileContent(string repoRoot, string relativePath, string fullPath, byte[] content,
         string[] lines, FileHistoryEvidence? history, out int symbolCount, CancellationToken ct = default,
         int maxSymbols = int.MaxValue, bool appendDeclarationsOnly = false,
-        ITypeScriptDeclarationSource? typeScript = null, IPythonDeclarationSource? python = null)
+        ITypeScriptDeclarationSource? typeScript = null, IPythonDeclarationSource? python = null,
+        string? verifiedContentHash = null)
     {
         ct.ThrowIfCancellationRequested();
         symbolCount = 0;
-        string contentHash = Convert.ToHexString(SHA256.HashData(content));
+        // ReadIndexableContent already compared these in-memory bytes to this digest.
+        string contentHash = verifiedContentHash ?? Convert.ToHexString(SHA256.HashData(content));
         string historyMetadata = HistoryMetadata(history);
         long parseStart = System.Diagnostics.Stopwatch.GetTimestamp();
         var requests = new List<CreateContextEntityRequest>
