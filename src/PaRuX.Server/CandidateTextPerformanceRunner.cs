@@ -6,7 +6,11 @@ namespace PaRuX.Server;
 
 internal sealed record TextPerformanceCompletion(int PromptTokens, double PromptMilliseconds,
     int GeneratedTokens, double DecodeMilliseconds, double CompletionMilliseconds,
-    double TimeToFirstTokenMilliseconds, string FinishReason = "stop");
+    double TimeToFirstTokenMilliseconds, string FinishReason = "stop")
+{
+    internal int? WholePromptTokens { get; init; }
+    internal int? CachedPromptTokens { get; init; }
+}
 
 internal interface ITextPerformanceSession : IAsyncDisposable
 {
@@ -199,6 +203,7 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
                     {
                         Repetition = repetition, Outcome = "pass", FinishReason = measured.FinishReason,
                         PromptTokens = measured.PromptTokens, PromptMilliseconds = measured.PromptMilliseconds,
+                        WholePromptTokens = measured.WholePromptTokens, CachedPromptTokens = measured.CachedPromptTokens,
                         GeneratedTokens = measured.GeneratedTokens, DecodeMilliseconds = measured.DecodeMilliseconds,
                         CompletionMilliseconds = measured.CompletionMilliseconds,
                         TimeToFirstTokenMilliseconds = measured.TimeToFirstTokenMilliseconds
@@ -273,6 +278,7 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
     }
 
     private static bool Valid(TextPerformanceCompletion m) => m.PromptTokens is > 0 and <= 2048
+        && CandidatePerformanceStreamParser.CoherentPromptObservation(m.PromptTokens, m.WholePromptTokens, m.CachedPromptTokens)
         && m.GeneratedTokens > 0 && m.GeneratedTokens <= CandidateTextPerformanceWorkload.MaximumGeneratedTokens
         && (m.FinishReason == "stop" || (m.FinishReason == "length"
             && m.GeneratedTokens == CandidateTextPerformanceWorkload.MaximumGeneratedTokens))

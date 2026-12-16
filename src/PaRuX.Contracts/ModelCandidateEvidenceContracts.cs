@@ -80,6 +80,12 @@ public sealed class CandidatePerformanceSample
     public string Outcome { get; set; } = string.Empty;
     public string FinishReason { get; set; } = string.Empty;
     public int PromptTokens { get; set; }
+    /// <summary>Provider-observed whole prompt, including cached tokens. Null is unobserved, not timed evaluation count.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? WholePromptTokens { get; set; }
+    /// <summary>Provider-observed reused prompt tokens. Null is unknown; zero is an explicit observation.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? CachedPromptTokens { get; set; }
     public double PromptMilliseconds { get; set; }
     public int GeneratedTokens { get; set; }
     public double DecodeMilliseconds { get; set; }

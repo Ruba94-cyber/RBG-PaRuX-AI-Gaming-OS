@@ -76,6 +76,30 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
         Assert.DoesNotContain("payload-1", ledger);
     }
 
+    [Fact]
+    public async Task Exact_repeats_keep_zero_positive_and_unknown_prompt_observations_distinct_in_the_ledger()
+    {
+        var runtime = new FakeRuntime((call, _) => Task.FromResult(call switch
+        {
+            1 => Valid() with { WholePromptTokens = 20, CachedPromptTokens = 0 },
+            2 => Valid() with { WholePromptTokens = 29, CachedPromptTokens = 9 },
+            _ => Valid() // Original/legacy shape: absence must reload as unknown, never as zero.
+        }));
+        CandidateTextPerformanceRunResult run = await Runner(runtime).RunAsync(_candidate.Key,
+            "model.gguf", CancellationToken.None);
+
+        Assert.Equal("Completed", run.Status);
+        Assert.True(run.Committed);
+        var samples = Assert.Single(_ledger.Load().Performance).Samples;
+        Assert.Equal(new int?[] { 20, 29, null }, samples.Select(s => s.WholePromptTokens));
+        Assert.Equal(new int?[] { 0, 9, null }, samples.Select(s => s.CachedPromptTokens));
+        Assert.All(samples, sample => Assert.Equal(20, sample.PromptTokens));
+        Assert.Equal(200, run.Evidence!.Metrics.Single(m => m.Name == "prompt_tok_per_s").Value);
+        string ledger = File.ReadAllText(Path.Combine(_root, "state", CandidateEvidenceStore.FileName));
+        Assert.DoesNotContain("\"cachedPromptTokens\": null", ledger);
+        Assert.DoesNotContain("\"wholePromptTokens\": null", ledger);
+    }
+
     [Theory]
     [InlineData(CandidateEvaluationScope.ReasoningDiagnosticProfileId)]
     [InlineData(CandidateEvaluationScope.CodingDiagnosticProfileId)]

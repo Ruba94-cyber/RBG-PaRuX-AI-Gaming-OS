@@ -32,6 +32,7 @@ internal sealed class CandidatePerformanceStreamParser
     private int? _observedUsageCompletionTokens;
     private int? _observedUsagePromptTokens, _observedUsageTotalTokens;
     private int? _observedUsageCachedTokens, _observedTimingCachedTokens;
+    private bool _finishedUsagePromptCount, _finishedUsageTotalCount, _finishedCacheCount;
     private readonly List<string> _data = new();
     private string _eventName = "";
     private string? _completionId;
@@ -120,12 +121,23 @@ internal sealed class CandidatePerformanceStreamParser
             throw UsageDisagrees();
         int? wholePrompt = _observedUsagePromptTokens ??
             (_observedUsageTotalTokens is int observedTotal ? observedTotal - _generatedTokens : null);
-        if (wholePrompt is int whole && (long)_promptTokens
-            + (_observedUsageCachedTokens ?? _observedTimingCachedTokens ?? 0) > whole)
+        int? cachedPrompt = _observedUsageCachedTokens ?? _observedTimingCachedTokens;
+        if (!CoherentPromptObservation(_promptTokens, wholePrompt, cachedPrompt))
             throw UsageDisagrees();
+        // Interim counts still participate in contradiction checks, but do
+        // not certify the terminal repetition's whole prompt or cache state.
+        int? finishedWholePrompt = _finishedUsagePromptCount ? _observedUsagePromptTokens
+            : _finishedUsageTotalCount ? _observedUsageTotalTokens - _generatedTokens : null;
         return new(_promptTokens, _promptMilliseconds, _generatedTokens, _decodeMilliseconds,
-            completionMilliseconds, first, _finishReason);
+            completionMilliseconds, first, _finishReason)
+        {
+            WholePromptTokens = finishedWholePrompt,
+            CachedPromptTokens = _finishedCacheCount ? cachedPrompt : null
+        };
     }
+
+    internal static bool CoherentPromptObservation(int timed, int? whole, int? cached) =>
+        cached is not < 0 && (whole is null || (long)timed + (cached ?? 0) <= whole.Value);
 
     private void ProcessEvent(double elapsedMilliseconds)
     {
@@ -268,15 +280,15 @@ internal sealed class CandidatePerformanceStreamParser
             if (usage.ValueKind != JsonValueKind.Object)
                 throw PerformanceStreamException.Create("stream_invalid", "Invalid local performance stream usage.");
             if (HasCaseAlias(usage, UsageFields)) throw AmbiguousMeasurement();
-            ObserveUsageCount(usage, "prompt_tokens", 0, ref _observedUsagePromptTokens);
-            ObserveUsageCount(usage, "total_tokens", 1, ref _observedUsageTotalTokens);
+            _finishedUsagePromptCount |= ObserveUsageCount(usage, "prompt_tokens", 0, ref _observedUsagePromptTokens) && _finished;
+            _finishedUsageTotalCount |= ObserveUsageCount(usage, "total_tokens", 1, ref _observedUsageTotalTokens) && _finished;
             if (usage.TryGetProperty("prompt_tokens_details", out JsonElement details)
                 && details.ValueKind != JsonValueKind.Null)
             {
                 if (details.ValueKind != JsonValueKind.Object)
                     throw PerformanceStreamException.Create("stream_invalid", "Invalid local performance prompt usage details.");
                 if (HasCaseAlias(details, "cached_tokens")) throw AmbiguousMeasurement();
-                ObserveUsageCount(details, "cached_tokens", 0, ref _observedUsageCachedTokens);
+                _finishedCacheCount |= ObserveUsageCount(details, "cached_tokens", 0, ref _observedUsageCachedTokens) && _finished;
             }
             if (ObserveUsageCount(usage, "completion_tokens", 1, ref _observedUsageCompletionTokens))
                 _sawTerminalUsageCompletionTokens |= hasTerminalUsage;
@@ -289,7 +301,7 @@ internal sealed class CandidatePerformanceStreamParser
                 || !PositiveInt(timings, "predicted_n", out int generatedTokens)
                 || !PositiveDouble(timings, "predicted_ms", out double decodeMilliseconds))
                 throw new InvalidDataException("Invalid local performance stream timings.");
-            ObserveUsageCount(timings, "cache_n", 0, ref _observedTimingCachedTokens);
+            _finishedCacheCount |= ObserveUsageCount(timings, "cache_n", 0, ref _observedTimingCachedTokens) && _finished;
             // Interim timing evidence cannot certify the eventual completion on its own.
             // Accept timing on the finish frame (processed above) or a later message.
             _sawFinishedTiming |= _finished;

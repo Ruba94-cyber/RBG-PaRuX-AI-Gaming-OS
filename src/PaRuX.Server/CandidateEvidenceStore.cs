@@ -455,6 +455,8 @@ internal sealed class CandidateEvidenceStore
                             && sample.GeneratedTokens == profile.MaximumPerformanceGeneratedTokens))
                     || sample.PromptTokens is <= 0
                     || sample.PromptTokens > profile.MaximumPerformancePromptTokens
+                    || !CandidatePerformanceStreamParser.CoherentPromptObservation(
+                        sample.PromptTokens, sample.WholePromptTokens, sample.CachedPromptTokens)
                     || sample.GeneratedTokens is <= 0
                     || sample.GeneratedTokens > profile.MaximumPerformanceGeneratedTokens
                     || !Positive(sample.PromptMilliseconds) || !Positive(sample.DecodeMilliseconds)

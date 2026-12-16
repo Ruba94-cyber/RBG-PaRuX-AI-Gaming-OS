@@ -191,6 +191,8 @@ public sealed class CandidatePerformanceEventFramingTests
             .Replace("\"cache_n\":0", "\"cache_n\":9", StringComparison.Ordinal);
         var result = Parse(captured);
         Assert.Equal(43, result.PromptTokens);
+        Assert.Equal(52, result.WholePromptTokens);
+        Assert.Equal(9, result.CachedPromptTokens);
         Assert.Equal(49, result.GeneratedTokens);
     }
 
@@ -241,6 +243,37 @@ public sealed class CandidatePerformanceEventFramingTests
             : captured.Replace(",\"prompt_tokens_details\":{\"cached_tokens\":0}", "")
                 .Replace("\"cache_n\":0", "\"cache_n\":9");
         Assert.Equal(43, Parse(captured).PromptTokens);
+    }
+
+    [Theory]
+    [InlineData("zero", 43, 0)]
+    [InlineData("omitted", 43, null)]
+    [InlineData("null-details", 43, null)]
+    [InlineData("total-only", 43, 0)]
+    [InlineData("whole-omitted", null, 0)]
+    [InlineData("early-only", null, null)]
+    public void Optional_counters_attest_only_explicit_finished_evidence(string scenario, int? whole, int? cache)
+    {
+        string captured = Capture(Stop);
+        const string details = ",\"prompt_tokens_details\":{\"cached_tokens\":0}";
+        const string counters = ",\"prompt_tokens\":43,\"total_tokens\":92";
+        if (scenario is "omitted" or "null-details" or "early-only")
+            captured = captured.Replace("\"cache_n\":0,", "", StringComparison.Ordinal)
+                .Replace(details, scenario == "null-details" ? ",\"prompt_tokens_details\":null" : "", StringComparison.Ordinal);
+        if (scenario is "whole-omitted" or "early-only")
+            captured = captured.Replace(counters, "", StringComparison.Ordinal);
+        if (scenario == "total-only")
+            captured = captured.Replace(",\"prompt_tokens\":43", "", StringComparison.Ordinal);
+        if (scenario == "early-only")
+        {
+            int end = captured.IndexOf('\n');
+            captured = captured.Insert(end - 1,
+                ",\"usage\":{\"prompt_tokens\":43,\"total_tokens\":92" + details + "}");
+        }
+        TextPerformanceCompletion result = Parse(captured);
+        Assert.Equal(43, result.PromptTokens);
+        Assert.Equal(whole, result.WholePromptTokens);
+        Assert.Equal(cache, result.CachedPromptTokens);
     }
 
     [Fact]
