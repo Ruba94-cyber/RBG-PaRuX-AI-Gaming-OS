@@ -145,6 +145,18 @@ internal sealed class StreamingMcpToolLoop
                 roundUsage.Add(turn.GetUsage());
                 if (turn.ToolCalls.Count == 0 || !toolsAllowed)
                 {
+                    // The route may retire while the final stream is draining.
+                    // Already displayed text can remain, but its old rounds
+                    // must not publish aggregate usage or a successful turn.
+                    try { _verifyRoute?.Invoke(cancellationToken); }
+                    catch (McpRouteChangedException)
+                    {
+                        await WriteTerminalErrorAsync(
+                            "The chat runtime changed while finalizing this turn. Review the partial response "
+                            + "and any tool activity before deciding whether to retry.",
+                            cancellationToken, McpRouteChangedException.ErrorCode).ConfigureAwait(false);
+                        return false;
+                    }
                     string? usageFrame = aggregateScope.CanPublish ? BuildUsageFrame(roundUsage) : null;
                     if (usageFrame != null)
                         await _writeFrame(usageFrame, cancellationToken).ConfigureAwait(false);
