@@ -32,6 +32,65 @@ public sealed class ManagedDiffusersResidentProtocolTests
     }
 
     [Fact]
+    public async Task Embedded_bootstrap_is_one_line_on_the_owned_pipe_and_not_a_script_argument()
+    {
+        string worker = ManagedDiffusersResidentSession.PythonWorker;
+        var prepared = DiffusersResidentBootstrap.Prepare(worker);
+        Assert.Equal(worker, System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(prepared.Frame)));
+        Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(worker))).ToLowerInvariant(), prepared.Sha256);
+        Assert.InRange(prepared.Frame.Length, 1, DiffusersResidentBootstrap.MaximumFrameCharacters);
+        using var writer = new StringWriter { NewLine = "\r\n" };
+        await DiffusersResidentBootstrap.WriteAsync(writer, prepared, default);
+        Assert.Equal(prepared.Frame + "\r\n", writer.ToString());
+
+        var info = new System.Diagnostics.ProcessStartInfo();
+        DiffusersResidentBootstrap.AddArguments(info, "fixture-model-root", prepared);
+        Assert.Equal(new[] { "-I", "-c", DiffusersResidentBootstrap.Loader, "fixture-model-root", prepared.Sha256 }, info.ArgumentList);
+        Assert.DoesNotContain(prepared.Frame, info.ArgumentList);
+        Assert.DoesNotContain(worker, info.ArgumentList);
+        Assert.Contains("exec(compile(worker", DiffusersResidentBootstrap.Loader);
+        Assert.Contains("base64.b64decode(encoded, validate=True)", DiffusersResidentBootstrap.Loader);
+        Assert.Contains("hashlib.sha256(worker).hexdigest() != sys.argv.pop()", DiffusersResidentBootstrap.Loader);
+        Assert.Contains("sys.stdin.readline(16387)", DiffusersResidentBootstrap.Loader);
+    }
+
+    [Fact]
+    public async Task Bootstrap_never_writes_on_prior_cancellation_and_refuses_unbounded_or_invalid_source()
+    {
+        Assert.Throws<InvalidDataException>(() => DiffusersResidentBootstrap.Prepare(new string('π', 7_000)));
+        Assert.Throws<InvalidDataException>(() => DiffusersResidentBootstrap.Prepare("bad\0source"));
+        Assert.Throws<System.Text.EncoderFallbackException>(() => DiffusersResidentBootstrap.Prepare("\uD800"));
+        var largest = DiffusersResidentBootstrap.Prepare(new string('a', DiffusersResidentBootstrap.MaximumSourceBytes));
+        Assert.Equal(DiffusersResidentBootstrap.MaximumFrameCharacters, largest.Frame.Length);
+        using var writer = new StringWriter();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            DiffusersResidentBootstrap.WriteAsync(writer, largest, new CancellationToken(canceled: true)));
+        Assert.Equal(string.Empty, writer.ToString());
+    }
+
+    [Fact]
+    public void Production_starts_the_bootstrap_after_owning_the_child_and_keeps_benchmark_only_admission()
+    {
+        const string relative = "src/PaRuX.Server/ManagedDiffusersResidentSession.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        Assert.Contains("IsCurrentMediaWriter(mediaLease, \"benchmark:diffusers-cold-warm\")", source);
+        int start = source.IndexOf("private async Task StartWorkerAsync", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string launch = source[start..source.IndexOf("public ValueTask DisposeAsync()", start, StringComparison.Ordinal)];
+        int job = launch.IndexOf("ChildProcessJob.Assign(process)", StringComparison.Ordinal);
+        int transport = launch.IndexOf("DiffusersResidentBootstrap.WriteAsync(_stdin, bootstrap, readyCts.Token)", StringComparison.Ordinal);
+        int readiness = launch.IndexOf("ReadEventAsync(_stdout, readyCts.Token)", StringComparison.Ordinal);
+        Assert.True(job >= 0 && transport > job && readiness > transport);
+        Assert.DoesNotContain("File.WriteAllText", launch);
+        Assert.DoesNotContain("WorkerPath", launch);
+        Assert.Contains("HF_HUB_OFFLINE", launch);
+    }
+
+    [Fact]
     public async Task Protocol_reads_separate_complete_lines_and_rejects_unterminated_or_oversized_frames()
     {
         using var valid = new StringReader("first\r\nsecond\n");

@@ -41,7 +41,6 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
     private static string Root => Path.Combine(PaRuXDataRoot.Path, "ai-runtimes", "media-diffusers-zimage");
     private static string VenvRoot => Path.Combine(Root, "venv");
     private static string ModelRoot => ManagedDiffusersImageEngine.ModelRoot;
-    private static string WorkerPath => Path.Combine(Root, "resident-worker.py");
     private static string OutputRoot => Path.Combine(PaRuXDataRoot.Path, "media", "diffusers-zimage");
 
     private ManagedDiffusersResidentSession(LocalRuntimeService runtime, MediaExecutionCoordinator.Lease mediaLease)
@@ -178,10 +177,10 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
 
     private async Task StartWorkerAsync(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        DiffusersResidentBootstrap.Prepared bootstrap = DiffusersResidentBootstrap.Prepare(PythonWorker);
         Directory.CreateDirectory(Root);
         Directory.CreateDirectory(OutputRoot);
-        await File.WriteAllTextAsync(WorkerPath, PythonWorker, new UTF8Encoding(false), cancellationToken)
-            .ConfigureAwait(false);
 
         string python = ManagedPythonRuntime.VenvPython(VenvRoot);
         if (!File.Exists(python)) throw new InvalidOperationException("The PaRuX Diffusers venv is unavailable.");
@@ -195,8 +194,7 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
-        info.ArgumentList.Add(WorkerPath);
-        info.ArgumentList.Add(ModelRoot);
+        DiffusersResidentBootstrap.AddArguments(info, ModelRoot, bootstrap);
         ManagedPythonRuntime.ApplyEnvironment(info);
         info.Environment["HF_HOME"] = Path.Combine(Root, "hf-cache");
         info.Environment["HF_HUB_DISABLE_TELEMETRY"] = "1";
@@ -229,6 +227,8 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
         readyCts.CancelAfter(ReadyTimeout);
         try
         {
+            // Send only to the exact already-owned child's input before any job can be submitted.
+            await DiffusersResidentBootstrap.WriteAsync(_stdin, bootstrap, readyCts.Token).ConfigureAwait(false);
             string line = await ReadEventAsync(_stdout, readyCts.Token).ConfigureAwait(false);
             using JsonDocument document = JsonDocument.Parse(line);
             WorkerTelemetry measurement = ReadReadyEvent(document.RootElement);
