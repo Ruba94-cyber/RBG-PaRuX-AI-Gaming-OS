@@ -1,3 +1,5 @@
+- **Windows BIC-13 / paged media catalogue:** The provider and refresh service no longer accept a first-page validator as proof for later pages. Conditional caching remains available for single-page searches. Forty-one linked offline tests passed (37 passed and four failed on the parent with the new cases). Live publisher and native Windows were NOT RUN; download and consent are unchanged.
+
 - **Windows prerequisites / SDK inventory:** A bounded `global.json` must supply the supported typed stable pin before local file metadata counts as compatible. The isolated PowerShell projection passed, including eleven negative pin fixtures (ten false positives on the parent). The real Windows resolver and native acceptance were NOT RUN.
 
 - **Windows BIC-11 / explicit provider cost audit:** A different or invalid reported model or ambiguous accounting no longer supplies actual cost or counts for the granted model. Valid reply text and the approved estimate survive; compatible omission is unchanged. One hundred forty linked inert-HTTP checks passed (128 passed and twelve failed on the parent with the new cases). Live providers and Windows were NOT RUN.

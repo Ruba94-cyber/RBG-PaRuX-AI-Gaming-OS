@@ -530,9 +530,12 @@ internal sealed class MediaDiscoveryService
             // their validators or reuse a 304 under the current admission rules.
             string cacheKey = query.CacheKey + "|access-proof-v" + MediaDiscoveryCatalog.CurrentAccessProofVersion;
             MediaSearchCacheEntry? cached = catalog.SearchCache.FirstOrDefault(e => e.Key == cacheKey);
-            MediaSearchPage page = await _provider.SearchAsync(query, cached?.ETag, ct).ConfigureAwait(false);
+            // The first page's validator cannot renew an aggregate of multiple pages.
+            bool singlePage = query.MaxPages <= 1;
+            string? validator = singlePage ? cached?.ETag : null;
+            MediaSearchPage page = await _provider.SearchAsync(query, validator, ct).ConfigureAwait(false);
             IReadOnlyList<MediaRepoSummary> repos;
-            if (page.NotModified && cached?.ETag is null)
+            if (page.NotModified && validator is null)
                 throw new MediaDiscoveryFetchException("unverified_search_not_modified");
             if (page.NotModified && cached is not null) { repos = cached.Repos; cached.FetchedUtc = now; }
             else
@@ -540,7 +543,7 @@ internal sealed class MediaDiscoveryService
                 repos = page.Repos;
                 catalog.SearchCache.RemoveAll(e => e.Key == query.CacheKey
                     || e.Key.StartsWith(query.CacheKey + "|access-proof-v", StringComparison.Ordinal));
-                catalog.SearchCache.Add(new MediaSearchCacheEntry { Key = cacheKey, ETag = page.ETag, FetchedUtc = now, Repos = repos.Take(100).ToList() });
+                catalog.SearchCache.Add(new MediaSearchCacheEntry { Key = cacheKey, ETag = singlePage ? page.ETag : null, FetchedUtc = now, Repos = repos.Take(100).ToList() });
             }
             foreach (MediaRepoSummary repo in repos)
             {

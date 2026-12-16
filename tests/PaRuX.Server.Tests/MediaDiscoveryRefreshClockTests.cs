@@ -64,6 +64,45 @@ public sealed class MediaDiscoveryRefreshClockTests
             Assert.Single(rig.Store.Load().Inspected).InspectedUtc);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Multi_page_search_never_renews_a_legacy_aggregate_from_a_page_validator(bool unsolicited304)
+    {
+        using var rig = new Rig(-60, null, null);
+        rig.Provider.EmitMultiPageMetadata = true;
+        rig.Provider.Unsolicited304 = unsolicited304;
+        var query = new MediaSearchQuery("text-to-image", "downloads", ["safetensors"], 2);
+        string cacheKey = query.CacheKey + "|access-proof-v" + MediaDiscoveryCatalog.CurrentAccessProofVersion;
+        var catalogue = rig.Store.Load();
+        catalogue.SearchCache.Add(new MediaSearchCacheEntry
+        {
+            Key = cacheKey, ETag = "legacy", FetchedUtc = Now.AddHours(-2),
+            Repos = [new MediaRepoSummary { Id = "fixture/stale-second-page", Sha = EmptyProvider.Revision }]
+        });
+        rig.Store.Save(catalogue);
+
+        var refresh = await rig.Service.RefreshAsync(true, default);
+
+        Assert.All(rig.Provider.MultiPageValidators, Assert.Null);
+        Assert.NotEmpty(rig.Provider.MultiPageValidators);
+        var saved = rig.Store.Load();
+        var cache = Assert.Single(saved.SearchCache, row => row.Key == cacheKey);
+        if (unsolicited304)
+        {
+            Assert.Equal("unverified_search_not_modified", refresh.ErrorCode);
+            Assert.Equal(Now.AddHours(-1), saved.LastSuccessUtc);
+            Assert.Equal(Now.AddHours(-2), cache.FetchedUtc);
+        }
+        else
+        {
+            Assert.Equal("ok", refresh.Outcome);
+            Assert.Null(cache.ETag);
+            Assert.Empty(cache.Repos);
+            Assert.Equal(Now, cache.FetchedUtc);
+        }
+    }
+
     private sealed class Rig : IDisposable
     {
         private readonly string _root = Path.Combine(Path.GetTempPath(), "media-clock-" + Guid.NewGuid().ToString("N"));
@@ -98,11 +137,19 @@ public sealed class MediaDiscoveryRefreshClockTests
     {
         public static readonly string Revision = new('a', 40);
         public bool OfferRepo { get; set; }
+        public bool EmitMultiPageMetadata { get; set; }
+        public bool Unsolicited304 { get; set; }
+        public List<string?> MultiPageValidators { get; } = new();
         public int Calls { get; private set; }
         public int ListCalls { get; private set; }
         public Task<MediaSearchPage> SearchAsync(MediaSearchQuery query, string? knownETag, CancellationToken ct)
         {
             Calls++;
+            if (EmitMultiPageMetadata && query.MaxPages > 1)
+            {
+                MultiPageValidators.Add(knownETag);
+                return Task.FromResult(new MediaSearchPage(Unsolicited304, "first-page-only", []));
+            }
             return Task.FromResult(new MediaSearchPage(false, null,
                 OfferRepo && query.PipelineTag == "text-to-image"
                     ? [new MediaRepoSummary

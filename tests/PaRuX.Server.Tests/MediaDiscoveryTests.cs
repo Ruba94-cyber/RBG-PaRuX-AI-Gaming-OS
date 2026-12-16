@@ -1834,31 +1834,74 @@ public sealed class MediaDiscoveryTests : IDisposable
             HuggingFaceMediaDiscoveryProvider.ParseTree(conflicting)).Code);
     }
 
-    [Fact]
-    public async Task Provider_search_sends_conditional_request_and_follows_the_next_link_with_a_page_cap()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Provider_search_validates_only_a_single_page_and_refetches_a_bounded_multi_page_query(int limit)
     {
-        int page = 0;
+        bool refreshed = false;
+        int conditionalRequests = 0;
         var handler = new StubHandler(req =>
         {
-            if (req.Headers.TryGetValues("If-None-Match", out var inm) && inm.Single() == "W/\"v1\"" && !req.RequestUri!.Query.Contains("cursor"))
+            bool laterPage = req.RequestUri!.Query.Contains("cursor");
+            if (req.Headers.TryGetValues("If-None-Match", out var inm) && inm.Single() == "W/\"first\"" && !laterPage)
+            {
+                conditionalRequests++;
                 return new HttpResponseMessage(HttpStatusCode.NotModified);
-            page++;
-            var resp = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(SearchJson) };
-            resp.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"v" + page + "\"", true);
+            }
+            string body = laterPage && refreshed
+                ? SearchJson.Replace("someone/gated-thing", "someone/replacement", StringComparison.Ordinal)
+                : SearchJson;
+            var resp = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
+            resp.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue(laterPage ? "\"second\"" : "\"first\"", true);
             resp.Headers.TryAddWithoutValidation("Link", "<https://huggingface.co/api/models?cursor=zzz>; rel=\"next\"");
             return resp;
         });
-        var provider = new HuggingFaceMediaDiscoveryProvider(new HttpClient(handler), "https://huggingface.co");
-        var q = new MediaSearchQuery("text-to-image", "downloads", new[] { "safetensors" }, 2);
-        MediaSearchPage first = await provider.SearchAsync(q, null, default);
+        using var http = new HttpClient(handler);
+        var provider = new HuggingFaceMediaDiscoveryProvider(http, "https://huggingface.co");
+        var query = new MediaSearchQuery("text-to-image", "downloads", new[] { "safetensors" }, limit);
+        MediaSearchPage first = await provider.SearchAsync(query, null, default);
         Assert.False(first.NotModified);
-        Assert.Equal(4, first.Repos.Count); // two pages, two valid rows each
-        Assert.Equal(2, handler.Requests.Count); // hard page cap
-        Assert.Equal("/api/models", handler.Requests[0].RequestUri!.AbsolutePath); // no doubled slash: the live API 404s on "//api"
+        Assert.Equal(2 * limit, first.Repos.Count);
+        Assert.Equal(limit, handler.Requests.Count);
+        Assert.Equal("/api/models", handler.Requests[0].RequestUri!.AbsolutePath);
         Assert.Contains("pipeline_tag=text-to-image", handler.Requests[0].RequestUri!.Query);
         Assert.Contains("limit=50", handler.Requests[0].RequestUri!.Query);
-        MediaSearchPage second = await provider.SearchAsync(q, "W/\"v1\"", default);
-        Assert.True(second.NotModified);
+
+        refreshed = true;
+        // A persisted legacy multi-page cache may still carry the page-one ETag.
+        MediaSearchPage second = await provider.SearchAsync(query, "W/\"first\"", default);
+        if (limit == 1)
+        {
+            Assert.True(second.NotModified);
+            Assert.Equal("W/\"first\"", first.ETag);
+            Assert.Equal(1, conditionalRequests);
+            Assert.Equal(2, handler.Requests.Count);
+        }
+        else
+        {
+            Assert.False(second.NotModified);
+            Assert.Null(first.ETag);
+            Assert.Null(second.ETag);
+            Assert.Equal(0, conditionalRequests);
+            Assert.Equal(4, handler.Requests.Count);
+            Assert.Contains(second.Repos, row => row.Id == "someone/replacement");
+        }
+    }
+
+    [Fact]
+    public async Task Provider_search_rejects_an_unsolicited_304_without_advancing_the_multi_page_query()
+    {
+        var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.NotModified));
+        using var http = new HttpClient(handler);
+        var provider = new HuggingFaceMediaDiscoveryProvider(http, "https://huggingface.co");
+        var query = new MediaSearchQuery("text-to-image", "downloads", new[] { "safetensors" }, 2);
+
+        var ex = await Assert.ThrowsAsync<MediaDiscoveryFetchException>(() =>
+            provider.SearchAsync(query, "W/\"legacy\"", default));
+
+        Assert.Equal("unverified_search_not_modified", ex.Code);
+        Assert.Single(handler.Requests);
     }
 
     [Fact]

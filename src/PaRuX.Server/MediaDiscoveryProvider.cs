@@ -38,8 +38,8 @@ internal sealed class MediaDiscoveryFetchException(string code, string? detail =
 /// <summary>Everything network-facing in media discovery. Tests use a fake; production is <see cref="HuggingFaceMediaDiscoveryProvider"/>.</summary>
 internal interface IMediaDiscoveryProvider
 {
-    /// <summary>Searches models with one pipeline tag. <paramref name="knownETag"/> makes the first page a conditional request;
-    /// when nothing changed the answer is NotModified and the caller reuses its cache. Pagination is bounded inside.</summary>
+    /// <summary>Searches models with one pipeline tag. <paramref name="knownETag"/> can make a single-page query conditional;
+    /// NotModified validates that one cached page only. Multi-page pagination is bounded and fetched unconditionally.</summary>
     Task<MediaSearchPage> SearchAsync(MediaSearchQuery query, string? knownETag, CancellationToken ct);
     Task<IReadOnlyList<MediaRepoFile>> ListFilesAsync(string repoId, string revision, CancellationToken ct);
     /// <summary>The model card text (README), truncated; null when the repository has none.</summary>
@@ -98,13 +98,21 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
         string? url = _root + "/api/models?" + string.Join('&', queryParams);
         var repos = new List<MediaRepoSummary>();
         string? etag = null;
-        for (int page = 0; page < Math.Max(1, query.MaxPages) && url is not null; page++)
+        int pageLimit = Math.Max(1, query.MaxPages);
+        // A validator on the first page cannot attest any later page. Ignore even
+        // persisted legacy first-page validators when this query can read more.
+        string? validator = pageLimit == 1 ? knownETag : null;
+        for (int page = 0; page < pageLimit && url is not null; page++)
         {
-            using HttpResponseMessage response = await GetAsync(url, page == 0 ? knownETag : null, null, ct).ConfigureAwait(false);
-            if (page == 0 && response.StatusCode == HttpStatusCode.NotModified)
-                return new MediaSearchPage(true, knownETag, Array.Empty<MediaRepoSummary>());
+            using HttpResponseMessage response = await GetAsync(url, page == 0 ? validator : null, null, ct).ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.NotModified)
+            {
+                if (page != 0 || validator is null)
+                    throw new MediaDiscoveryFetchException("unverified_search_not_modified");
+                return new MediaSearchPage(true, validator, Array.Empty<MediaRepoSummary>());
+            }
             EnsureSuccess(response);
-            if (page == 0) etag = response.Headers.ETag?.ToString();
+            if (pageLimit == 1) etag = response.Headers.ETag?.ToString();
             string json = await ReadBoundedStringAsync(response, MaxJsonBytes, ct).ConfigureAwait(false);
             repos.AddRange(ParseSearch(json));
             url = NextLink(response);
