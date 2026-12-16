@@ -21,8 +21,9 @@ public sealed class ChatStoryNarrationTrimTests
         int verified = source.IndexOf(verify, StringComparison.Ordinal);
         int committed = source.IndexOf("if (!PersistStoryNarrationMarker", StringComparison.Ordinal);
         Assert.True(landed >= 0 && verified > landed && committed > verified);
-        Assert.Contains("if (editExistingPcm) ConversationChanged += StopForRetired", source);
-        Assert.Contains("if (editExistingPcm) ConversationChanged -= StopForRetired", source);
+        Assert.Contains("bool watchConversation = editExistingPcm || copy is not null;", source);
+        Assert.Contains("if (watchConversation) ConversationChanged += StopForRetiredEdit;", source);
+        Assert.Contains("if (watchConversation) ConversationChanged -= StopForRetiredEdit;", source);
     }
 
     [Theory]

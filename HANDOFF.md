@@ -1,3 +1,5 @@
+- **Windows BIC-13 / narration timing:** The existing receipt-bound check now reports exact PCM timing before and after the first/last nonzero frames, alongside peak. No audio is played, mixed or saved. The full linked set passed all 136 checks, including the updated existing shared trim/copy lifetime assertion. Native WinUI and audio/video fit were NOT RUN.
+
 - **Windows PRX-AUTO-003 / watch an exact run:** An owner may briefly watch one already reviewed run using the existing owner-bound read, at most five reads in 20 seconds. Cancel Watch never stops research, and explicit Stop retires the watch before dispatch. The 75 linked checks and four parses passed. Native WinUI, loopback scheduling, Gaming and physical recovery were NOT RUN.
 
 - **Windows BIC-09 / exact finding path:** Review findings for one exact reported path without opening a file or changing Apply. Existing filters remain in effect, and a vanished path's group stays empty instead of broadening. The 250 linked and extracted inert-handler checks passed. Native WinUI, VS Code and real Apply were NOT RUN.

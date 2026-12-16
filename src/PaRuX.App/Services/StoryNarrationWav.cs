@@ -335,26 +335,38 @@ internal static class StoryNarrationWav
         return new(trimmed, frames, rate, channels);
     }
 
-    internal readonly record struct SamplePeak(int PeakMagnitude, int FullScaleSampleCount)
+    internal readonly record struct SignalInspection(int PeakMagnitude, int FullScaleSampleCount, int Frames, int Rate,
+        (int FirstFrame, int EndFrameExclusive)? NonZeroSpan)
     {
         internal double? PeakDbfs => PeakMagnitude == 0 ? null : 20 * Math.Log10(PeakMagnitude / 32768d);
+        internal int? LeadingZeroFrames => NonZeroSpan?.FirstFrame;
+        internal int? TrailingZeroFrames => NonZeroSpan is { } span ? Frames - span.EndFrameExclusive : null;
+        internal double Seconds(int frames) => (double)frames / Rate;
     }
 
-    /// <summary>Inspect all channels without playback or modifying the canonical PCM bytes.</summary>
-    internal static SamplePeak InspectSamplePeak(ReadOnlySpan<byte> original, CancellationToken ct)
+    /// <summary>Inspect all channels without playback or modifying the canonical PCM bytes. Digital zero is not audible silence.</summary>
+    internal static SignalInspection InspectSignal(ReadOnlySpan<byte> original, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (!StoryCanonicalPcm.TryInspect(original, out _)) throw Invalid();
-        int peak = 0, extrema = 0;
-        for (int offset = 44; offset < original.Length; offset += 2)
+        if (!StoryCanonicalPcm.TryInspect(original, out var pcm)) throw Invalid();
+        int peak = 0, extrema = 0, first = -1, end = 0, offset = 44;
+        for (int frame = 0; frame < pcm.Frames; frame++)
         {
-            if (((offset - 44) & 0x7fff) == 0) ct.ThrowIfCancellationRequested();
-            int sample = BinaryPrimitives.ReadInt16LittleEndian(original.Slice(offset, 2));
-            peak = Math.Max(peak, Math.Abs(sample));
-            if (sample is short.MinValue or short.MaxValue) extrema++;
+            if ((frame & 8191) == 0) ct.ThrowIfCancellationRequested();
+            bool nonzero = false;
+            for (int channel = 0; channel < pcm.Channels; channel++, offset += 2)
+            {
+                int sample = BinaryPrimitives.ReadInt16LittleEndian(original.Slice(offset, 2));
+                peak = Math.Max(peak, Math.Abs(sample));
+                if (sample is short.MinValue or short.MaxValue) extrema++;
+                nonzero |= sample != 0;
+            }
+            if (!nonzero) continue;
+            if (first < 0) first = frame;
+            end = frame + 1;
         }
         ct.ThrowIfCancellationRequested();
-        return new(peak, extrema);
+        return new(peak, extrema, pcm.Frames, pcm.Rate, first < 0 ? null : (first, end));
     }
 
     internal static async Task<byte[]> ReadVerifiedAsync(string managedRoot, StoryNarrationReceipt receipt, CancellationToken ct)

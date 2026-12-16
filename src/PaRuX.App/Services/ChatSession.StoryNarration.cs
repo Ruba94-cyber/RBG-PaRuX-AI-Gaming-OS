@@ -127,16 +127,23 @@ public sealed partial class ChatSession
             string folder = StoryNarrationWav.ScopedDirectory(StoryNarrationRoot, selection.Target);
             byte[] verified = await StoryNarrationWav.ReadVerifiedAsync(folder, receipt, cts.Token);
             if (!OwnsCheck()) return;
-            var peak = await Task.Run(() => StoryNarrationWav.InspectSamplePeak(verified, cts.Token), cts.Token);
+            var signal = await Task.Run(() => StoryNarrationWav.InspectSignal(verified, cts.Token), cts.Token);
             if (!OwnsCheck()) return;
             var culture = System.Globalization.CultureInfo.CurrentCulture;
             string seconds = ((double)receipt.Frames / receipt.SampleRate).ToString("0.00", culture);
-            string level = peak.PeakDbfs is double dbfs
+            string level = signal.PeakDbfs is double dbfs
                 ? dbfs.ToString("0.0", culture) + " dBFS"
                 : T("digital silence", "silenzio digitale");
-            string extrema = peak.FullScaleSampleCount.ToString("N0", culture);
-            RecordStoryNotice(T($"Scene {scene}: the saved WAV matches its SHA-256 and PCM format ({seconds} s). Sample peak: {level}; full-scale samples: {extrema}. No loudness, clipping or fit to video was evaluated.",
-                $"Scena {scene}: il WAV salvato corrisponde allo SHA-256 e al formato PCM ({seconds} s). Picco dei campioni: {level}; campioni a fondo scala: {extrema}. Loudness, clipping e corrispondenza col video non sono stati valutati."),
+            string extrema = signal.FullScaleSampleCount.ToString("N0", culture);
+            string SecondsAt(int frames) => signal.Seconds(frames).ToString("0.######", culture);
+            string timing = signal.NonZeroSpan is { } bounds
+                && signal.LeadingZeroFrames is int leading && signal.TrailingZeroFrames is int trailing
+                ? T($"Non-zero PCM spans {SecondsAt(bounds.FirstFrame)}–{SecondsAt(bounds.EndFrameExclusive)} s (end exclusive). Exact zero frames before and after the span: {leading:N0} ({SecondsAt(leading)} s) and {trailing:N0} ({SecondsAt(trailing)} s).",
+                    $"I campioni PCM non nulli sono tra {SecondsAt(bounds.FirstFrame)} e {SecondsAt(bounds.EndFrameExclusive)} s (fine esclusa). Fotogrammi audio esattamente nulli prima e dopo l’intervallo: {leading:N0} ({SecondsAt(leading)} s) e {trailing:N0} ({SecondsAt(trailing)} s).")
+                : T("Every PCM frame is digitally zero; there is no non-zero span.",
+                    "Tutti i fotogrammi audio PCM sono digitalmente nulli: non c’è un intervallo non nullo.");
+            RecordStoryNotice(T($"Scene {scene}: the saved WAV matches its SHA-256 and PCM format ({seconds} s). Sample peak: {level}; full-scale samples: {extrema}. {timing} No audible silence, loudness, clipping or fit to video was evaluated.",
+                $"Scena {scene}: il WAV salvato corrisponde allo SHA-256 e al formato PCM ({seconds} s). Picco dei campioni: {level}; campioni a fondo scala: {extrema}. {timing} Non sono stati valutati silenzio percepito, loudness, clipping o corrispondenza col video."),
                 persist: false);
         }
         catch (OperationCanceledException) { }
