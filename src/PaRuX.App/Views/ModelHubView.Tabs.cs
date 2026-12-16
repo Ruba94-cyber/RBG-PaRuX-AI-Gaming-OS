@@ -113,6 +113,7 @@ namespace PaRuX.Views
             {
                 if (_activeTab == ModelHubTab.Text)
                 {
+                    RetireColdDiagnosticView();
                     _measuredShortlistVisit.Retire();
                     ClearMeasuredShortlistDisplays();
                 }

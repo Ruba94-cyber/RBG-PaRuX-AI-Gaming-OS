@@ -243,6 +243,7 @@ namespace PaRuX.Views
         /// exactly as it did before navigation began to stop background work.</param>
         public void OnHidden(bool keepExplicitDiscovery = true)
         {
+            RetireColdDiagnosticView();
             RetireSimpleTrendingReview();
             RetireDiscoverOnlineSearch(endVisit: true);
             RetireCorporateImportReview();
@@ -886,6 +887,7 @@ namespace PaRuX.Views
             if (CorporateMode.IsActive) advanced = false;
             if (advanced != _isAdvancedMode)
             {
+                RetireColdDiagnosticView();
                 RetirePreparedEvidenceView();
                 RetireSimpleTrendingReview();
             }
@@ -2232,6 +2234,7 @@ namespace PaRuX.Views
 
         private void RenderCandidates()
         {
+            RetireColdDiagnosticView();
             _preparedEvidenceCardsEpoch++;
             RetirePreparedEvidenceView();
             RenderDiscoveryRefreshStatus();
@@ -2507,6 +2510,7 @@ namespace PaRuX.Views
                     if (!candidateDownloadActive && !candidateDownloadStarting
                         && !_candidateDownloadUnknown.Contains(candidate.Key) && !candidateEvaluationActive
                         && !candidateEvaluationUncertain && !anotherJobActive
+                        && !ColdDiagnosticBlocksFileMutation(candidate.Key)
                         && !_candidateEvaluationStartInFlight && !anyCandidateUtilityComparisonInFlight
                         && !anyCandidateIgnoreInFlight)
                     {
@@ -2641,6 +2645,7 @@ namespace PaRuX.Views
                         card.Children.Add(adopt);
                     }
                     AddPreparedEvidenceReview(card, candidate.Key);
+                    AddColdCandidateDiagnostic(card, candidate.Key, managedMatch.FileName);
                 }
 
                 else if (textGguf && safeKey)
@@ -4657,7 +4662,7 @@ namespace PaRuX.Views
 
         private bool IsCandidateEvaluationFileMutationBlocked(string candidateKey)
         {
-            if (_candidateEvaluationStartInFlight) return true;
+            if (ColdDiagnosticBlocksFileMutation(candidateKey) || _candidateEvaluationStartInFlight) return true;
             if (!_candidateJobStatuses.TryGetValue(candidateKey, out CandidateEvaluationJobStatus? status)) return false;
             return IsCandidateJobActive(status)
                 || (!_candidateJobIds.ContainsKey(candidateKey)
