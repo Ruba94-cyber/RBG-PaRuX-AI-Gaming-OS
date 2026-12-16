@@ -1,3 +1,5 @@
+- **Windows controller / raw pass-through:** If saving a raw mapping fails, its control returns to the last confirmed value and a retired row cannot write. Two repository contracts and five extracted event scenarios passed. Native settings, controller forwarding and Playnite were NOT RUN.
+
 - **Windows BIC-15 / owner preflight:** The existing egress guide no longer suggests broad capture or changing machine filters. It points to the no-capture checklist and explains the private bounded aggregate assessor. Five plan-only PowerShell checks passed. No packet capture, elevation or firewall change was performed.
 
 - **Windows Corporate / backup export:** Choose an ordinary local folder before preparing a new backup ZIP. A restricted staging file and non-replacing publication avoid overwriting an earlier backup; leaving the view retires the export. Thirty-one linked temporary-filesystem and inert-transport checks passed. Native picker, Windows ACL, external sync behavior and restore were NOT RUN.

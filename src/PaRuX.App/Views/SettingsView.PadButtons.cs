@@ -28,6 +28,7 @@ public sealed partial class SettingsView
     private sealed record PbPad(string Key, string Label, string? DeviceId, ushort Vid, ushort Pid, int Buttons, bool Hat);
 
     private bool _pbBuilt, _pbSyncing, _pbLearning;
+    private object? _pbTableIdentity;
     private PadControllerProfile _pbProfile = PadControllerProfile.Desktop;
     private string _pbSelectedKey = PadControlId.Any;
     private List<PbPad> _pbPads = new();
@@ -221,7 +222,17 @@ public sealed partial class SettingsView
 
     private static string PbId(string s) => s.Replace(':', '_');
 
-    private ComboBox PbCombo(string autoId, string name, IEnumerable<(string Key, string Label)> items, string current, Action<string> onChange)
+    private ComboBox PbCombo(string autoId, string name, IEnumerable<(string Key, string Label)> items, string current, Action<string> onChange) =>
+        PbConfirmedCombo(autoId, name, items, current, key =>
+        {
+            onChange(key);
+            return true;
+        });
+
+    // A selection is a proposal until its synchronous store confirms it. Use a
+    // local guard so restoring the prior value neither writes again nor affects other controls.
+    private ComboBox PbConfirmedCombo(string autoId, string name, IEnumerable<(string Key, string Label)> items,
+        string current, Func<string, bool> tryChange)
     {
         var combo = new ComboBox { MinWidth = 220, HorizontalAlignment = HorizontalAlignment.Stretch };
         int index = 0, i = 0;
@@ -232,12 +243,21 @@ public sealed partial class SettingsView
             i++;
         }
         combo.SelectedIndex = index;
+        bool restoring = false;
         AutomationProperties.SetAutomationId(combo, autoId);
         AutomationProperties.SetName(combo, name);
         combo.SelectionChanged += (_, _) =>
         {
-            if (_pbSyncing) return;
-            if ((combo.SelectedItem as ComboBoxItem)?.Tag is string key) onChange(key);
+            if (_pbSyncing || restoring || combo.SelectedIndex == index) return;
+            int proposed = combo.SelectedIndex;
+            if ((combo.SelectedItem as ComboBoxItem)?.Tag is string key && tryChange(key))
+            {
+                index = proposed;
+                return;
+            }
+            restoring = true;
+            try { combo.SelectedIndex = index; }
+            finally { restoring = false; }
         };
         return combo;
     }
@@ -247,6 +267,8 @@ public sealed partial class SettingsView
 
     private void PbRebuildTable()
     {
+        var tableIdentity = new object();
+        _pbTableIdentity = tableIdentity;
         PadButtonsTable.Children.Clear();
         _pbRows.Clear();
         _pbArgSlots.Clear();
@@ -286,13 +308,20 @@ public sealed partial class SettingsView
             if (pad.DeviceId is not null && c.RawIndex is int raw && mapping is not null)
             {
                 var targets = PadPassThroughEditor.Targets.Select(t => (t, t == "none" ? PbT("Nothing (swallowed)", "Niente (bloccato)") : PbT("Xbox ", "Xbox ") + PadControlCatalog.XboxLabel(t, PbItalian)));
-                ComboBox pass = PbCombo($"Settings_PadButtons_{safeKey}_{ctlId}_Passes_Combo", label + " - " + PbT("Passes to the game as", "Arriva al gioco come"),
+                ComboBox pass = PbConfirmedCombo($"Settings_PadButtons_{safeKey}_{ctlId}_Passes_Combo", label + " - " + PbT("Passes to the game as", "Arriva al gioco come"),
                     targets, PadPassThroughEditor.TargetOf(mapping, raw), target =>
                     {
+                        if (!ReferenceEquals(tableIdentity, _pbTableIdentity)
+                            || !IsLoaded || Visibility != Visibility.Visible
+                            || _selectedSettingsCategory != "Gaming & AI Sharing") return false;
                         PadMapping updated = PadPassThroughEditor.SetTarget(mapping, raw, target);
-                        if (store!.Save(pad.DeviceId, updated, out string? error)) mapping = updated;
-                        PadButtonsStatus.Text = error ?? PbT("Saved. Takes effect the next time PaRuX forwards this pad.", "Salvato. Ha effetto alla prossima inoltro del pad da parte di PaRuX.");
+                        bool saved = store!.Save(pad.DeviceId, updated, out string? error);
+                        if (saved) mapping = updated;
+                        PadButtonsStatus.Text = saved
+                            ? PbT("Saved. Takes effect the next time PaRuX forwards this pad.", "Salvato. Ha effetto al prossimo inoltro del pad da parte di PaRuX.")
+                            : error ?? PbT("The mapping could not be saved.", "Impossibile salvare la mappatura.");
                         PbShowConflicts(pad, mapping, PbEditable());
+                        return saved;
                     });
                 Grid.SetColumn(pass, 1);
                 grid.Children.Add(pass);
