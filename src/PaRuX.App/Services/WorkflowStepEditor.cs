@@ -1162,6 +1162,61 @@ internal static class WorkflowStepEditor
         return TryInsert(steps, position, duplicateIndex: index) ? new DuplicatedStep(steps, position) : null;
     }
 
+    internal sealed class DuplicatedDraftRange
+    {
+        private readonly WorkflowStepTemplate[] _order;
+        private readonly List<WorkflowStepTemplate> _appended;
+        internal int FirstCopy { get; }
+
+        internal DuplicatedDraftRange(IReadOnlyList<WorkflowStepTemplate> steps, int firstCopy)
+        {
+            FirstCopy = firstCopy;
+            _order = steps.ToArray();
+            _appended = Copy(steps.Skip(firstCopy));
+        }
+
+        internal bool CanUndo(IReadOnlyList<WorkflowStepTemplate> steps)
+        {
+            if (!steps.SequenceEqual(_order, ReferenceEqualityComparer.Instance) || !HasCanonicalEdges(steps))
+                return false;
+            for (int i = 0; i < _appended.Count; i++)
+            {
+                var current = steps[FirstCopy + i];
+                var before = _appended[i];
+                if (current.Name != before.Name || current.Goal != before.Goal || current.Role != before.Role
+                    || !current.DependsOnStepIndexes.SequenceEqual(before.DependsOnStepIndexes))
+                    return false;
+            }
+            return true;
+        }
+
+        internal bool TryUndo(List<WorkflowStepTemplate> steps)
+        {
+            if (!CanUndo(steps)) return false;
+            steps.RemoveRange(FirstCopy, _appended.Count);
+            return true;
+        }
+    }
+
+    // Only copy internal edges to the appended range. Inputs to the original
+    // range from earlier cards stay tied to those originals in the same slots.
+    internal static DuplicatedDraftRange? DuplicateRangeAtEndWithUndo(List<WorkflowStepTemplate> steps,
+        int first, int last)
+    {
+        int initialCount = steps.Count;
+        if (first < 0 || last <= first || last >= initialCount || initialCount > MaximumSteps
+            || last - first + 1 > MaximumSteps - initialCount || !HasCanonicalEdges(steps))
+            return null;
+
+        var copies = Copy(steps.Skip(first).Take(last - first + 1));
+        foreach (var copy in copies)
+            copy.DependsOnStepIndexes = copy.DependsOnStepIndexes
+                .Select(input => input >= first ? initialCount + input - first : input).ToList();
+
+        steps.AddRange(copies);
+        return new DuplicatedDraftRange(steps, initialCount);
+    }
+
     private static bool TryInsert(List<WorkflowStepTemplate> steps, int position, int? duplicateIndex)
     {
         if (steps.Count is < 1 or >= MaximumSteps || position < 0 || position > steps.Count

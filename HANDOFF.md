@@ -1,3 +1,5 @@
+- **Windows PRX-AUTO / workflow drafts:** Copy a consecutive range as one edit, preserving ordered inputs inside the copy and links to original producers outside it. Undo removes only the exact unchanged copies, without undoing unrelated edits. Sixty linked checks and three source parses passed. Native WinUI, save and workflow execution were NOT RUN.
+
 - **Windows BIC-08 / Documents:** Search results already on screen can be ordered by file name or reset to the original search order. Filters, excerpts and comparison rows are retained and no search is repeated. Fifty-four focused tests and six inert-control assertions on the exact handler passed; native WinUI and keyboard acceptance were NOT RUN.
 
 - **Windows BIC-13 / Chat GLB:** Selecting an original part now shows its three dimensions and scene-axis bounds using only transformed vertices referenced by that part. The original, read-only inspection and material eligibility stay intact. One hundred thirteen synthetic GLB and wiring checks passed; native WinUI, reference measurement and rendering were NOT RUN.

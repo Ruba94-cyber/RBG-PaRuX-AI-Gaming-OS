@@ -1887,6 +1887,31 @@ namespace PaRuX.Views
                 Visibility = Visibility.Collapsed
             };
             AutomationProperties.SetAutomationId(undoFollowUp, "Workflows_UndoFollowUp_Button");
+            var rangeActions = new StackPanel();
+            bool saving = false;
+            bool rangeVisitRetired = false;
+            bool RangeVisitCurrent() => !saving && !rangeVisitRetired && ReconnectVisitCurrent();
+
+            WorkflowStepEditor.DuplicatedDraftRange? lastRangeCopy = null;
+            var undoRangeCopy = new Button
+            {
+                Content = T("Undo range copy", "Annulla copia intervallo"), Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(undoRangeCopy, "Workflows_UndoRangeCopy_Button");
+            void RetireRangeVisit()
+            {
+                rangeVisitRetired = true;
+                rangeActions.Children.Clear();
+                lastRangeCopy = null;
+                undoRangeCopy.Visibility = Visibility.Collapsed;
+            }
+
+            void UpdateRangeUndo()
+            {
+                if (lastRangeCopy is { } ticket && !ticket.CanUndo(steps)) lastRangeCopy = null;
+                undoRangeCopy.Visibility = lastRangeCopy is null ? Visibility.Collapsed : Visibility.Visible;
+            }
+
             void UpdateFollowUpUndo()
             {
                 if (lastFollowUp is { } ticket && !ticket.Added.CanUndo(steps)) lastFollowUp = null;
@@ -1937,6 +1962,63 @@ namespace PaRuX.Views
                     lastMove = null;
                 undoMove.IsEnabled = lastMove is not null;
                 add.IsEnabled = steps.Count < WorkflowStepEditor.MaximumSteps;
+                rangeActions.Children.Clear();
+                int remaining = WorkflowStepEditor.MaximumSteps - steps.Count;
+                if (!rangeVisitRetired && steps.Count >= 2 && remaining >= 2)
+                {
+                    var first = new ComboBox { Header = T("First step", "Primo passaggio") };
+                    var last = new ComboBox { Header = T("Last step", "Ultimo passaggio") };
+                    var copyRange = new Button { Content = T("Copy selected range to end", "Copia intervallo in fondo"), IsEnabled = false };
+                    AutomationProperties.SetAutomationId(first, "Workflows_CopyRange_First");
+                    AutomationProperties.SetAutomationId(last, "Workflows_CopyRange_Last");
+                    AutomationProperties.SetAutomationId(copyRange, "Workflows_CopyRange_Apply");
+                    for (int i = 0; i < steps.Count - 1; i++) first.Items.Add(i + 1);
+                    first.SelectionChanged += (_, _) =>
+                    {
+                        last.Items.Clear();
+                        int start = first.SelectedIndex;
+                        if (rendered != editorRender || start < 0) return;
+                        for (int end = start + 1; end < Math.Min(steps.Count, start + remaining); end++)
+                            last.Items.Add(end + 1);
+                    };
+                    last.SelectionChanged += (_, _) => copyRange.IsEnabled = last.SelectedItem is int;
+                    copyRange.Click += (_, _) =>
+                    {
+                        if (!RangeVisitCurrent() || rendered != editorRender
+                            || first.SelectedItem is not int from || last.SelectedItem is not int to)
+                            return;
+                        if (WorkflowStepEditor.DuplicateRangeAtEndWithUndo(steps, from - 1, to - 1) is not { } rangeTicket)
+                        {
+                            error.Text = T("The range could not be copied. No draft steps were changed.",
+                                "Impossibile copiare l’intervallo. Nessun passaggio della bozza è stato modificato.");
+                            return;
+                        }
+                        lastRangeCopy = rangeTicket;
+                        error.Text = T($"Copied steps {from}–{to} into this draft. Nothing was saved or run.",
+                            $"Passaggi {from}–{to} copiati nella bozza. Nulla è stato salvato o eseguito.");
+                        RenderSteps(rangeTicket.FirstCopy, focusGoal: true);
+                    };
+                    rangeActions.Children.Add(new Expander
+                    {
+                        Header = T("Reuse a range of steps", "Riutilizza un intervallo di passaggi"),
+                        Content = new StackPanel
+                        {
+                            Spacing = 6,
+                            Children =
+                            {
+                                new TextBlock
+                                {
+                                    Text = T("Copies consecutive steps. Inputs inside the range point to the copies; inputs outside it keep pointing to the originals. Existing steps do not change.",
+                                        "Copia passaggi consecutivi. Gli input interni puntano alle copie; quelli esterni continuano a puntare agli originali. I passaggi esistenti non cambiano."),
+                                    TextWrapping = TextWrapping.Wrap
+                                },
+                                first, last, copyRange
+                            }
+                        }
+                    });
+                }
+                UpdateRangeUndo();
+
                 Action? refreshDependencyImpact = null;
                 TextBlock? visibleDependencyImpact = null;
                 for (int i = 0; i < steps.Count; i++)
@@ -1966,6 +2048,7 @@ namespace PaRuX.Views
                         if (lastSplice?.Position == index) UpdateSpliceUndo();
                         if (lastDuplicate?.Position == index) UpdateDuplicateUndo();
                         if (lastFollowUp?.Added.Position == index) UpdateFollowUpUndo();
+                        if (lastRangeCopy is { } range && index >= range.FirstCopy) UpdateRangeUndo();
                     }
                     stepName.TextChanged += (_, _) =>
                     {
@@ -2188,6 +2271,7 @@ namespace PaRuX.Views
                                 UpdatePriorityUndo();
                                 UpdateDuplicateUndo();
                                 UpdateFollowUpUndo();
+                                if (lastRangeCopy is { } range && index >= range.FirstCopy) UpdateRangeUndo();
                                 UpdateReconnectUndo();
                                 var selected = step.DependsOnStepIndexes;
                                 if (!reviewedInputs.SequenceEqual(selected)) RefreshReplacementReview();
@@ -2695,6 +2779,21 @@ namespace PaRuX.Views
             }
 
             add.Click += (_, _) => InsertBlankAt(steps.Count);
+            undoRangeCopy.Click += (_, _) =>
+            {
+                if (!RangeVisitCurrent() || lastRangeCopy is not { } ticket) return;
+                lastRangeCopy = null;
+                if (!ticket.TryUndo(steps))
+                {
+                    UpdateRangeUndo();
+                    error.Text = T("The copied range changed. Nothing was removed.",
+                        "L’intervallo copiato è cambiato. Non è stato rimosso nulla.");
+                    return;
+                }
+                error.Text = T("The copied range was removed from this draft.",
+                    "L’intervallo copiato è stato rimosso dalla bozza.");
+                RenderSteps();
+            };
             undoReconnect.Click += (_, _) =>
             {
                 if (!ReconnectVisitCurrent() || lastReconnection is not { } ticket) return;
@@ -2878,6 +2977,8 @@ namespace PaRuX.Views
             panel.Children.Add(undoPriorityChange);
             panel.Children.Add(undoDuplicate);
             panel.Children.Add(undoFollowUp);
+            panel.Children.Add(rangeActions);
+            panel.Children.Add(undoRangeCopy);
             RenderSteps();
 
             var scroll = new ScrollViewer
@@ -2917,7 +3018,6 @@ namespace PaRuX.Views
             dialog.Opened += (_, _) => reconnectEditorOpen = true;
             dialog.Closed += (_, _) => reconnectEditorOpen = false;
             WorkflowDto? created = null;
-            bool saving = false;
             bool refreshRequired = false;
             dialog.Closing += (_, args) =>
             {
@@ -2988,6 +3088,13 @@ namespace PaRuX.Views
             ContentDialogResult result;
             long? starterVisibility = null;
             void OnStarterUnloaded(object sender, RoutedEventArgs args) => RetireStarterVisit();
+            void OnRangeUnloaded(object sender, RoutedEventArgs args) => RetireRangeVisit();
+            Unloaded += OnRangeUnloaded;
+            long rangeVisibility = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible) RetireRangeVisit();
+            });
+
             try
             {
                 if (offersStarter)
@@ -3002,6 +3109,9 @@ namespace PaRuX.Views
             }
             finally
             {
+                Unloaded -= OnRangeUnloaded;
+                UnregisterPropertyChangedCallback(VisibilityProperty, rangeVisibility);
+                RetireRangeVisit();
                 if (offersStarter)
                 {
                     if (starterVisibility is long callback) UnregisterPropertyChangedCallback(VisibilityProperty, callback);
