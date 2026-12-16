@@ -1,3 +1,4 @@
+using System.Net;
 using PaRuX.Intelligence;
 using System.Text;
 using System.Text.Json;
@@ -368,14 +369,93 @@ public sealed class LocalApiServerService
         (PreparedCompletion? prepared, LocalApiCompletionResult? error) =
             await PrepareAsync(rawBody, requireStreaming: false, cancellationToken);
         if (error != null) return error;
-
         using HttpRequestMessage upstream = BuildUpstreamRequest(prepared!);
+        return await CompletePreparedAsync(prepared!, upstream, _http, expectedProviderAlias: null, cancellationToken);
+    }
+
+    internal async Task<LocalApiCompletionResult> CompleteOllamaReasoningReplayAsync(
+        string rawBody, CancellationToken cancellationToken)
+    {
+        // Only the native buffered translator can select this path. A caller
+        // cannot select it via an OpenAI body member or a provider URL.
+        if (_runtime.UsesExternalProvider) return ReplayUnavailable();
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, _runtime.GamingCancellationToken);
+        var ct = cancellation.Token;
+        using var context = MediaExecutionCoordinator.EnterContextScope();
+        try
+        {
+            var launch = LocalAiProcessManager.GetVerifiedTextLaunchBinding();
+            JsonObject? body = JsonNode.Parse(rawBody) as JsonObject;
+            // Do not call PrepareAsync/ResolveAsync here: an unsupported
+            // replay must not start or swap a runtime to investigate support.
+            if (body?["model"] is not JsonValue selector || !selector.TryGetValue(out string? requestedModel)
+                || !OllamaManagedReasoningReplay.TryBindCurrent(launch, requestedModel,
+                    LocalAiPaths.GetRoleModelPathOrNull, out string alias, out string role)
+                || PaRuX.Server.Gateway.ConstrainedOutputGuard.Validate(body) is not null)
+                return ReplayUnavailable();
+
+            string endpoint = _runtime.ProviderEndpoint;
+            bool StillCurrent() => !ct.IsCancellationRequested && !_runtime.UsesExternalProvider
+                && !_runtime.GamingMode && !_runtime.IsGamingEpochClosed
+                && !GamingHardOffWatch.MarkerActive() && !HotModelPoolCatalog.IsActive
+                && _runtime.ProviderEndpoint == endpoint
+                && ReferenceEquals(launch, LocalAiProcessManager.GetVerifiedTextLaunchBinding())
+                && ExactTextModelProof.SameAbsolutePath(launch!.Descriptor!.ModelPath, LocalAiPaths.GetRoleModelPathOrNull(role));
+
+            if (!StillCurrent() || !Uri.TryCreate(endpoint, UriKind.Absolute, out Uri? uri))
+                return ReplayUnavailable();
+            await using var lease = await _runtime.AcquireTextInferenceAsync("ollama:reasoning-replay", ct);
+            if (!StillCurrent()) return ReplayUnavailable();
+
+            // The ordinary gateway handler permits the benchmark in-process
+            // host too. Replay requires only this exact attested child socket.
+            using var http = new HttpClient(new ManagedRuntimeKeyHandler(AttestedLoopbackHttp.CreateHandler(
+                server => server.Address.Equals(IPAddress.Loopback) && server.Port == uri.Port && StillCurrent()
+                    ? [launch!.Identity] : Array.Empty<ExpectedPeerIdentity>(),
+                allowUnattestedWhenPlatformUnsupported: false,
+                connectedPeerCheck: ManagedListenerOwnership.IsConnectedPeerStrictlyOwnedBy)))
+            { Timeout = Timeout.InfiniteTimeSpan };
+            GuardAgainstThinkingStarvation(body);
+            body["model"] = alias;
+            var prepared = new PreparedCompletion(body, requestedModel!);
+            using var upstream = new HttpRequestMessage(HttpMethod.Post, new Uri(uri, "/v1/chat/completions"))
+            {
+                Content = new StringContent(prepared.Body.ToJsonString(), Encoding.UTF8, "application/json")
+            };
+            LocalApiCompletionResult result = await CompletePreparedAsync(prepared, upstream, http, alias, ct);
+            if (!StillCurrent()) return ReplayUnavailable();
+            return result.StatusCode == 200 ? result : ReplayFailed();
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return ReplayUnavailable();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException or JsonException or ArgumentException)
+        {
+            // Provider diagnostics may include transcript fragments. Preserve
+            // the failure without echoing or logging those diagnostics.
+            return ReplayFailed();
+        }
+    }
+
+    private static LocalApiCompletionResult ReplayFailed() => LocalApiCompletionResult.UpstreamFailure(
+        "The exact managed local runtime could not complete the reasoning replay.");
+
+    private static LocalApiCompletionResult ReplayUnavailable() => LocalApiCompletionResult.BadRequest(
+        "Assistant thinking history requires a current verified single-model local runtime with reasoning replay enabled. "
+        + "Select its explicit assigned Chat model (automatic routing and model switching are not used), "
+        + "or explicitly omit prior thinking from the client history.");
+
+    private async Task<LocalApiCompletionResult> CompletePreparedAsync(PreparedCompletion prepared,
+        HttpRequestMessage upstream, HttpClient http, string? expectedProviderAlias, CancellationToken cancellationToken)
+    {
         using var deadline = StartBufferedProviderDeadline(cancellationToken);
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         string payload;
         try
         {
-            using HttpResponseMessage response = await _http.SendAsync(
+            using HttpResponseMessage response = await http.SendAsync(
                 upstream, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (!response.IsSuccessStatusCode)
                 return await ReadProviderErrorAsync(response, deadline.Token);
@@ -415,7 +495,11 @@ public sealed class LocalApiServerService
 
         if (result is not JsonObject resultObj)
             return LocalApiCompletionResult.UpstreamFailure("The local model returned no completion object.");
-        resultObj["model"] = prepared!.RequestedModel;
+        if (expectedProviderAlias is not null && (!resultObj.TryGetPropertyValue("model", out JsonNode? observed)
+            || observed is not JsonValue value || !value.TryGetValue(out string? alias)
+            || !string.Equals(expectedProviderAlias, alias, StringComparison.Ordinal)))
+            return LocalApiCompletionResult.UpstreamFailure("The exact managed reasoning-replay model was not confirmed.");
+        resultObj["model"] = prepared.RequestedModel;
         return LocalApiCompletionResult.Ok(resultObj.ToJsonString());
     }
 

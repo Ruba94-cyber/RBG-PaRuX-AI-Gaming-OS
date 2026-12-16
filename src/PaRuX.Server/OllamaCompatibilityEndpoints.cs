@@ -17,6 +17,7 @@ public static class OllamaCompatibilityEndpoints
 {
     private const int CompatibilitySchemaVersion = 1;
     private const int MaximumImagesPerMessage = 4;
+    private const int MaximumReasoningHistoryCharacters = 128 * 1024;
     private const int MaximumRepeatWindowTokens = 131_072;
     private const int MaximumImageBase64Characters = 16 * 1024 * 1024;
     private static readonly IReadOnlyList<string> SupportedSamplingOptions = Array.AsReadOnly(
@@ -482,6 +483,7 @@ public static class OllamaCompatibilityEndpoints
         bool stream;
         bool includeThinking;
         bool includeLogprobs;
+        bool requiresManagedReasoningReplay;
         int? requestedTopLogprobs;
         string openAiRequest;
         HashSet<string>? offeredTools = null;
@@ -491,8 +493,9 @@ public static class OllamaCompatibilityEndpoints
             // The native receipt carries the logical selector sent to the router,
             // not the provider's private physical model or a pre-normalized echo.
             logicalModel = NormalizeCompletionSelector(ReadOptionalString(request, "model"));
-            openAiRequest = TranslateCompletionRequest(request, logicalModel, generate);
             stream = ReadCompletionFlag(request, "stream", defaultValue: true);
+            openAiRequest = TranslateCompletionRequest(request, logicalModel, generate,
+                allowManagedReasoningReplay: !stream, out requiresManagedReasoningReplay);
             includeThinking = ReadCompletionFlag(request, "think", defaultValue: false);
             includeLogprobs = ReadCompletionFlag(request, "logprobs", defaultValue: false);
             requestedTopLogprobs = request["top_logprobs"] is JsonValue top && top.TryGetValue(out int count) ? count : null;
@@ -522,7 +525,9 @@ public static class OllamaCompatibilityEndpoints
 
         if (!stream)
         {
-            LocalApiCompletionResult buffered = await localApi.CompleteAsync(openAiRequest, ct);
+            LocalApiCompletionResult buffered = requiresManagedReasoningReplay
+                ? await localApi.CompleteOllamaReasoningReplayAsync(openAiRequest, ct)
+                : await localApi.CompleteAsync(openAiRequest, ct);
             if (buffered.StatusCode >= 400)
             {
                 response.StatusCode = ClientFacingStatus(buffered.StatusCode, buffered.Body);
@@ -631,7 +636,8 @@ public static class OllamaCompatibilityEndpoints
     /// PaRuX/llama-server. Non-null unknown fields and unsupported options fail closed.
     /// </summary>
     internal static string ToOpenAiRequest(string body, string model, bool generate) =>
-        TranslateCompletionRequest(ReadCompletionRequest(body), NormalizeCompletionSelector(model), generate);
+        TranslateCompletionRequest(ReadCompletionRequest(body), NormalizeCompletionSelector(model), generate,
+            allowManagedReasoningReplay: false, out _);
 
     private static string NormalizeCompletionSelector(string? model) =>
         string.IsNullOrWhiteSpace(model) ? "local-default" : model.Trim();
@@ -647,9 +653,13 @@ public static class OllamaCompatibilityEndpoints
     private static bool ReadCompletionFlag(JsonObject root, string name, bool defaultValue) =>
         root[name] is JsonValue value && value.TryGetValue(out bool flag) ? flag : defaultValue;
 
-    private static string TranslateCompletionRequest(JsonObject root, string model, bool generate)
+    internal static string TranslateCompletionRequest(JsonObject root, string model, bool generate,
+        bool allowManagedReasoningReplay, out bool requiresManagedReasoningReplay)
     {
         ValidateTopLevel(root, generate);
+        // No caller can use the buffered translation on a streamed request.
+        allowManagedReasoningReplay &= !ReadCompletionFlag(root, "stream", defaultValue: true);
+        requiresManagedReasoningReplay = false;
         var request = new JsonObject
         {
             ["model"] = model,
@@ -659,7 +669,7 @@ public static class OllamaCompatibilityEndpoints
         if (generate)
             request["messages"] = TranslateGenerateMessages(root);
         else
-            request["messages"] = TranslateChatMessages(root);
+            request["messages"] = TranslateChatMessages(root, allowManagedReasoningReplay, out requiresManagedReasoningReplay);
 
         TranslateTools(root, request, generate);
         TranslateFormat(root, request);
@@ -744,8 +754,10 @@ public static class OllamaCompatibilityEndpoints
         return messages;
     }
 
-    private static JsonArray TranslateChatMessages(JsonObject root)
+    private static JsonArray TranslateChatMessages(JsonObject root, bool allowManagedReasoningReplay,
+        out bool requiresManagedReasoningReplay)
     {
+        requiresManagedReasoningReplay = false;
         if (root["messages"] is not JsonArray source || source.Count == 0)
             throw new OllamaCompatibilityException("'messages' must be a non-empty array");
 
@@ -755,6 +767,8 @@ public static class OllamaCompatibilityEndpoints
         var completedToolIds = new HashSet<string>(StringComparer.Ordinal);
         var usedToolIds = new HashSet<string>(StringComparer.Ordinal);
         int generatedToolId = 0;
+        int remainingReasoningCharacters = MaximumReasoningHistoryCharacters;
+        bool ordinaryTextHistory = root["tools"] is null or JsonArray { Count: 0 };
 
         foreach (JsonNode? node in source)
         {
@@ -767,6 +781,7 @@ public static class OllamaCompatibilityEndpoints
 
             if (role == "tool")
             {
+                ordinaryTextHistory = false;
                 string? explicitId = message.ContainsKey("tool_call_id") ? RequireString(message, "tool_call_id") : null;
                 string id;
                 if (explicitId is not null)
@@ -808,6 +823,8 @@ public static class OllamaCompatibilityEndpoints
                 throw new OllamaCompatibilityException("message.tool_calls must be an array");
 
             JsonArray? images = message["images"] as JsonArray;
+            if (images is { Count: > 0 } || message["tool_calls"] is JsonArray { Count: > 0 })
+                ordinaryTextHistory = false;
             string content = ReadOptionalString(message, "content") ?? string.Empty;
             var translated = new JsonObject
             {
@@ -818,7 +835,13 @@ public static class OllamaCompatibilityEndpoints
             string? thinking = ReadOptionalString(message, "thinking");
             if (!string.IsNullOrEmpty(thinking))
             {
-                throw Unsupported("assistant thinking history", "PaRuX does not guess a provider-specific reasoning-history field");
+                if (!allowManagedReasoningReplay)
+                    throw Unsupported("assistant thinking history", "use a buffered text Chat request on a verified managed reasoning-preserve runtime");
+                if (role != "assistant" || thinking.Length > remainingReasoningCharacters)
+                    throw new OllamaCompatibilityException("assistant thinking history exceeds the bounded replay limit or has an invalid role");
+                remainingReasoningCharacters -= thinking.Length;
+                requiresManagedReasoningReplay = true;
+                translated["reasoning_content"] = thinking;
             }
 
             if (message["tool_calls"] is JsonArray calls && calls.Count > 0)
@@ -833,6 +856,8 @@ public static class OllamaCompatibilityEndpoints
             output.Add(translated);
         }
 
+        if (requiresManagedReasoningReplay && !ordinaryTextHistory)
+            throw Unsupported("assistant thinking history", "reasoning replay is limited to buffered text Chat without tools or images");
         return output;
     }
 
