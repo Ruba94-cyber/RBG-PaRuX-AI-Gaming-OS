@@ -1,3 +1,5 @@
+- **Windows BIC-06 / Playnite launcher:** Status labels and values now wrap in bounded columns at narrow widths instead of using a fixed label minimum and unlimited horizontal measurement. Existing launch, focus and accessibility identifiers are unchanged. Sixty-seven focused offline checks passed; native WinUI, Narrator, DPI and Playnite were NOT RUN.
+
 - **Windows BIC-16 / Simple:** The existing evaluation batch now shows completed/planned counts per exact selected file as well as the total. Running, unavailable and failed checks do not advance the count. The 262 focused linked offline tests and three source parses passed; native WinUI, live runtime and qualification were NOT RUN.
 
 - **Windows BIC-10 / Saved Symbols:** Browse declarations in a bounded indexed line range in one exact reviewed file, without opening source. Ninety-three saved-symbol checks with real TEMP SQLite and nine isolated route admission cases passed. The full route inventory, native WinUI transport, live LSP and 50,000-file benchmark were NOT RUN.

@@ -58,6 +58,31 @@ public sealed class PlayniteLauncherSurfaceTests
     }
 
     [Fact]
+    public void Launcher_status_labels_and_values_wrap_within_the_dialog_without_renaming_accessible_rows()
+    {
+        const string relative = "src/PaRuX.App/Views/PlayniteLauncherSurface.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string row = view[view.IndexOf("private void Row(", StringComparison.Ordinal)
+            ..view.IndexOf("private void Render()", StringComparison.Ordinal)];
+
+        Assert.Contains("var row = new Grid", row);
+        Assert.Contains("Width = GridLength.Auto", row);
+        Assert.Contains("Width = new GridLength(2, GridUnitType.Star)", row);
+        Assert.Contains("Width = new GridLength(3, GridUnitType.Star)", row);
+        Assert.Contains("Grid.SetColumn(labelText, 1)", row);
+        Assert.Contains("Grid.SetColumn(valueText, 2)", row);
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(row, "TextWrapping = TextWrapping.Wrap").Count);
+        Assert.DoesNotContain("MinWidth", row);
+        Assert.DoesNotContain("MaxLines", row);
+        Assert.Contains("SetAutomationId(row, Id + \"_Row_\" + key)", row);
+        Assert.Contains("SetName(row, label + \": \" + value)", row);
+        Assert.Contains("_rows.Children.Add(row)", row);
+    }
+
+    [Fact]
     public void Launcher_switch_arms_return_only_from_its_exact_owned_switch_receipt()
     {
         const string relative = "src/PaRuX.App/Views/PlayniteLauncherSurface.cs";

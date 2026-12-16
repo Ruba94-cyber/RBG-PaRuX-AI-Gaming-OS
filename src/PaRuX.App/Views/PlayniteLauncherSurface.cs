@@ -521,16 +521,33 @@ namespace PaRuX.Views
 
         private void Row(string key, string state, string label, string value)
         {
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+            // A horizontal StackPanel would measure labels and values without a width limit.
+            // Keep both text columns inside the dialog even at narrow widths and high DPI.
+            var row = new Grid { ColumnSpacing = 10 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
             var color = state switch
             {
                 "ok" => Windows.UI.Color.FromArgb(255, 0x2E, 0x9D, 0x4F),
                 "warn" => Windows.UI.Color.FromArgb(255, 0xD9, 0xA2, 0x00),
                 _ => Windows.UI.Color.FromArgb(255, 0x9A, 0x9A, 0x9A)
             };
-            row.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 14, Height = 14, Fill = new SolidColorBrush(color), VerticalAlignment = VerticalAlignment.Center });
-            row.Children.Add(new TextBlock { Text = label, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, MinWidth = _large ? 200 : 170 });
-            row.Children.Add(new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap, Opacity = 0.85 });
+            var indicator = new Microsoft.UI.Xaml.Shapes.Ellipse
+            {
+                Width = 14, Height = 14, Fill = new SolidColorBrush(color),
+                VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 3, 0, 0)
+            };
+            var labelText = new TextBlock
+            {
+                Text = label, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap
+            };
+            var valueText = new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap, Opacity = 0.85 };
+            Grid.SetColumn(labelText, 1);
+            Grid.SetColumn(valueText, 2);
+            row.Children.Add(indicator);
+            row.Children.Add(labelText);
+            row.Children.Add(valueText);
             AutomationProperties.SetAutomationId(row, Id + "_Row_" + key);
             AutomationProperties.SetName(row, label + ": " + value);
             _rows.Children.Add(row);
