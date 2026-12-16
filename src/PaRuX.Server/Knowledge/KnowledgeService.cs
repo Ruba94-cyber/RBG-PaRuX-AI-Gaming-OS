@@ -244,6 +244,9 @@ public sealed partial class KnowledgeJobService : IDisposable
         sourceId is { Length: > 0 and <= 200 } && !string.IsNullOrWhiteSpace(sourceId)
         && string.Equals(sourceId, sourceId.Trim(), StringComparison.Ordinal) && !sourceId.Any(char.IsControl);
 
+    internal IReadOnlyList<KnowledgeHit>? SearchEnabledSources(string query, KnowledgeSearchMode mode, int topK, CancellationToken ct)
+        => _sources.WithEnabledDocumentSources(ids => Index.Search(query, mode, Math.Clamp(topK, 1, 50), ids, ct), ct);
+
     /// <summary>Single-source lookup; null means that exact scope cannot be used,
     /// never that the caller should fall back to the full index.</summary>
     internal IReadOnlyList<KnowledgeHit>? SearchSingleSource(string sourceId, string query, KnowledgeSearchMode mode, int topK,
@@ -731,14 +734,16 @@ public static class KnowledgeEndpoints
             }
         }).RequireDesktopOwner();
         app.MapGet("/api/v1/knowledge/search", (string q, string? mode, int? k, string? workspace, bool? returnedDocumentGroups,
-            KnowledgeJobService svc, WebKnowledgeSources web, CancellationToken ct) =>
+            HttpContext http, KnowledgeJobService svc, WebKnowledgeSources web, CancellationToken ct) =>
         {
             ct.ThrowIfCancellationRequested();
+            http.Response.Headers.CacheControl = "no-store";
             var m = Enum.TryParse(mode, true, out KnowledgeSearchMode parsed) ? parsed : KnowledgeSearchMode.Auto;
             // An explicit mode is honoured; "auto" (the default) follows the workspace's chosen retrieval mode.
             if (string.IsNullOrWhiteSpace(mode) || m == KnowledgeSearchMode.Auto) m = svc.ResolveSearch(workspace).Mode;
-            IReadOnlyList<KnowledgeHit> hits = svc.Index.Search(q ?? string.Empty, m, Math.Clamp(k ?? 10, 1, 50), svc.EnabledSourceIds(), ct);
-            return SearchResult(hits, web, returnedDocumentGroups == true);
+            return svc.SearchEnabledSources(q ?? string.Empty, m, k ?? 10, ct) is { } hits
+                ? SearchResult(hits, web, returnedDocumentGroups == true)
+                : Results.Conflict(new { error = "The enabled folders changed. Run the search again." });
         });
         // A separate route prevents an older Core from ignoring the selected source and searching everything.
         app.MapGet("/api/v1/knowledge/search-in-source", (string q, string? mode, int? k, string? sourceId, bool? returnedDocumentGroups,

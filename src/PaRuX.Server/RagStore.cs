@@ -217,6 +217,7 @@ WHERE embedding IS NOT NULL
             command.Parameters.AddWithValue("$path", source.FolderPath);
             command.Parameters.AddWithValue("$added", source.AddedUtc.ToString("O"));
             command.ExecuteNonQuery();
+            _enabledDocumentSourceGeneration++;
         }
         InvalidateVectorAcceleration();
         return source;
@@ -294,10 +295,10 @@ FROM rag_sources s ORDER BY s.added_utc DESC;"
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = "UPDATE rag_sources SET enabled = $enabled WHERE id = $id;";
+            command.CommandText = "UPDATE rag_sources SET enabled = $enabled WHERE id = $id AND (enabled <> 0) <> $enabled;";
             command.Parameters.AddWithValue("$enabled", enabled ? 1 : 0);
             command.Parameters.AddWithValue("$id", sourceId);
-            command.ExecuteNonQuery();
+            if (command.ExecuteNonQuery() != 0) _enabledDocumentSourceGeneration++;
         }
         InvalidateVectorAcceleration();
     }
@@ -314,6 +315,7 @@ FROM rag_sources s ORDER BY s.added_utc DESC;"
                 Exec(connection, tx, "DELETE FROM rag_documents WHERE source_id = $s;", sourceId);
                 Exec(connection, tx, "DELETE FROM rag_sources WHERE id = $s;", sourceId);
                 tx.Commit();
+                _enabledDocumentSourceGeneration++;
             }
             try
             {
@@ -625,6 +627,7 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
             }
 
             tx.Commit();
+            _enabledDocumentSourceGeneration++;
         }
         InvalidateVectorAcceleration();
     }

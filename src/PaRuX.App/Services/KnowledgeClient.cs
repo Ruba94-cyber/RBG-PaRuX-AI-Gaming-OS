@@ -58,6 +58,8 @@ namespace PaRuX.Services
         internal DocumentIndexStatusEvidence? IndexEvidence { get; init; }
     }
 
+    internal sealed class EnabledDocumentSourcesChangedException : Exception { }
+
     /// <summary>Client of the Core's local knowledge index (search, per-folder index jobs). Local loopback only.</summary>
     public sealed class KnowledgeClient
     {
@@ -72,7 +74,8 @@ namespace PaRuX.Services
             WorkflowQueueIdentity? peer = null;
             if (source is null)
                 array = await SendAsync(HttpMethod.Get, "/api/v1/knowledge/search?q=" + Uri.EscapeDataString(query)
-                    + "&mode=" + Uri.EscapeDataString(mode) + "&k=" + k + "&returnedDocumentGroups=true", ct).ConfigureAwait(false);
+                    + "&mode=" + Uri.EscapeDataString(mode) + "&k=" + k + "&returnedDocumentGroups=true", ct,
+                    enabledSourcesSearch: true).ConfigureAwait(false);
             else
             {
                 if (source.RegistrationFingerprint is not { } registration)
@@ -321,13 +324,16 @@ namespace PaRuX.Services
         private static string Str(JsonElement e, string name) => e.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? string.Empty : string.Empty;
         private static int Int(JsonElement e, string name) => e.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
 
-        private static async Task<JsonElement> SendAsync(HttpMethod method, string path, CancellationToken ct, object? payload = null)
+        private static async Task<JsonElement> SendAsync(HttpMethod method, string path, CancellationToken ct, object? payload = null,
+            bool enabledSourcesSearch = false)
         {
             ServerBootstrap bootstrap = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
             using var request = new HttpRequestMessage(method, bootstrap.Endpoint.TrimEnd('/') + path);
             request.Headers.Add("X-PaRuX-Token", bootstrap.Token);
             if (payload != null) request.Content = System.Net.Http.Json.JsonContent.Create(payload);
             using HttpResponseMessage response = await Http.SendAsync(request, ct).ConfigureAwait(false);
+            if (enabledSourcesSearch && response.StatusCode == System.Net.HttpStatusCode.Conflict)
+                throw new EnabledDocumentSourcesChangedException();
             string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode) throw new LocalAiException("Knowledge request failed (" + (int)response.StatusCode + ").");
             if (string.IsNullOrWhiteSpace(body)) return default;

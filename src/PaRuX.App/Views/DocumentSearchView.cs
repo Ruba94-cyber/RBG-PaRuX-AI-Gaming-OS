@@ -1563,6 +1563,12 @@ namespace PaRuX.Views
                 ApplyReturnedResultFilter();
             }
             catch (OperationCanceledException) when (search.IsCancellationRequested) { }
+            catch (EnabledDocumentSourcesChangedException)
+            {
+                if (ReferenceEquals(_activeSearch, search))
+                    _status.Text = T("The enabled folders changed during search. Run the search again.",
+                        "Le cartelle abilitate sono cambiate durante la ricerca. Esegui di nuovo la ricerca.");
+            }
             catch (Exception ex)
             {
                 if (ReferenceEquals(_activeSearch, search))
