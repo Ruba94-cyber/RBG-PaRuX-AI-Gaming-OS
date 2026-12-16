@@ -1,3 +1,5 @@
+- **Windows PRX-AUTO / queue review:** Filter the latest checked run to just steps needing attention, retaining the original numbers and a count of unreached steps. No extra reads, retries or dispatch. Thirty-three linked offline checks and seven inert rendering assertions passed. Native WinUI, queue and Stop were NOT RUN.
+
 - **Windows BIC-08 / retrieval reranking:** Qualification now requires usable pair scores and measurable document score separation within every labeled case. Aggregate quality cannot hide an invalid query. Forty-one focused checks passed with offline fixtures and inert evaluator ports. No model inference, provider or native reranking ran.
 
 - **Windows BIC-06 / Media Gallery:** Explicit paging keeps focus on navigation if the clicked button becomes unavailable at a boundary. Passive filter or refresh does not move focus. Nine linked offline checks and nine inert pager assertions passed; native WinUI, keyboard, Narrator and DPI were NOT RUN.

@@ -3276,6 +3276,15 @@ namespace PaRuX.Views
             var checkStep = new Button { Content = T("Check selected step", "Controlla il passaggio selezionato") };
             var checkRun = new Button { Content = T("Check all queued steps", "Controlla tutti i passaggi accodati") };
             var recordedRunStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            var issueFilter = new CheckBox
+            {
+                Content = T("Show only steps needing attention", "Mostra solo i passaggi da controllare"),
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(issueFilter, "Workflows_ConfirmedRun_IssuesOnly");
+            AutomationProperties.SetHelpText(issueFilter, T(
+                "Filters the last recorded check only. It does not check or retry any step.",
+                "Filtra solo l’ultimo controllo registrato. Non controlla né riprova alcun passaggio."));
             var selectNeedsReview = new Button { IsEnabled = false, Visibility = Visibility.Collapsed };
             AutomationProperties.SetAutomationId(selectNeedsReview, "Workflows_ConfirmedRun_SelectStepNeedingReview");
             AutomationProperties.SetAutomationId(checkRun, "Workflows_ConfirmedRun_CheckAllSteps");
@@ -3293,6 +3302,7 @@ namespace PaRuX.Views
             stepCheckPanel.Children.Add(checkStep);
             stepCheckPanel.Children.Add(recordedStepStatus);
             stepCheckPanel.Children.Add(checkRun);
+            stepCheckPanel.Children.Add(issueFilter);
             stepCheckPanel.Children.Add(recordedRunStatus);
             stepCheckPanel.Children.Add(selectNeedsReview);
             content.Children.Add(stepCheckPanel);
@@ -3336,6 +3346,7 @@ namespace PaRuX.Views
             string? legacyInput = null;
             bool checkingStep = false;
             IReadOnlyList<int> reviewOrdinals = Array.Empty<int>();
+            IReadOnlyList<string?>? recordedRunStates = null;
             int reviewIssueIndex = 0;
             bool reviewHidden = false;
             long stepSelectionVersion = 0;
@@ -3417,41 +3428,62 @@ namespace PaRuX.Views
                 RefreshIssueAction();
                 checkStep.Focus(FocusState.Programmatic);
             };
+            void RenderRunCheck()
+            {
+                if (!OwnsReview() || !confirmed || recordedRunStates is not { } states) return;
+                bool onlyIssues = issueFilter.IsChecked == true;
+                var lines = new List<string>(states.Count + 1)
+                {
+                    T("Step statuses were checked separately, not at one instant. The check stops at the first unconfirmed step.",
+                        "Gli stati sono stati controllati separatamente, non nello stesso istante. Il controllo si ferma al primo passaggio non confermato.")
+                };
+                int firstUnconfirmed = -1;
+                for (int index = 0; index < states.Count; index++)
+                {
+                    string? status = StatusCaption(states[index]);
+                    string caption = firstUnconfirmed >= 0 ? T("Not reached", "Non raggiunto")
+                        : status ?? T("Unconfirmed", "Non confermato");
+                    if (!onlyIssues || reviewOrdinals.Contains(index))
+                        lines.Add(T($"Step {index + 1}: {caption}", $"Passaggio {index + 1}: {caption}"));
+                    if (firstUnconfirmed < 0 && status is null) firstUnconfirmed = index;
+                }
+                if (onlyIssues)
+                {
+                    if (reviewOrdinals.Count == 0)
+                        lines.Add(T("No steps needing attention were observed.", "Nessun passaggio da controllare è stato osservato."));
+                    int notReached = firstUnconfirmed < 0 ? 0 : states.Count - firstUnconfirmed - 1;
+                    if (notReached > 0)
+                        lines.Add(T($"Steps not reached: {notReached}.", $"Passaggi non raggiunti: {notReached}."));
+                }
+                recordedRunStatus.Text = string.Join("\n", lines);
+            }
+            issueFilter.Checked += (_, _) => RenderRunCheck();
+            issueFilter.Unchecked += (_, _) => RenderRunCheck();
+
             checkRun.Click += async (_, _) =>
             {
                 if (!OwnsReview() || !confirmed || checkingStep || session is null || submitted is null) return;
                 checkingStep = true;
                 checkStep.IsEnabled = checkRun.IsEnabled = false;
                 recordedStepStatus.Text = string.Empty;
+                recordedRunStates = null;
+                issueFilter.Visibility = Visibility.Collapsed;
                 SetReviewOrdinals(Array.Empty<int>());
                 recordedRunStatus.Text = T("Checking queued steps…", "Controllo dei passaggi accodati…");
                 try
                 {
                     var states = await session.CheckRunAsync(submitted, reviewToken);
                     if (!OwnsReview()) return;
-                    if (states is null)
+                    if (states is null || states.Count != stepCount)
                     {
                         recordedRunStatus.Text = T("The original Core did not confirm this run’s steps.",
                             "Il Core originale non ha confermato i passaggi di questa esecuzione.");
                         return;
                     }
-                    var lines = new List<string>(states.Count + 1)
-                    {
-                        T("Step statuses were checked separately, not at one instant. The check stops at the first unconfirmed step.",
-                            "Gli stati sono stati controllati separatamente, non nello stesso istante. Il controllo si ferma al primo passaggio non confermato.")
-                    };
-                    bool earlierUnconfirmed = false;
-                    for (int index = 0; index < states.Count; index++)
-                    {
-                        string? status = StatusCaption(states[index]);
-                        string caption = earlierUnconfirmed ? T("Not reached", "Non raggiunto")
-                            : status ?? T("Unconfirmed", "Non confermato");
-                        lines.Add(T($"Step {index + 1}: {caption}", $"Passaggio {index + 1}: {caption}"));
-                        earlierUnconfirmed |= status is null;
-                    }
-                    recordedRunStatus.Text = string.Join("\n", lines);
-                    if (states.Count == stepCount)
-                        SetReviewOrdinals(WorkflowQueueSession.ReviewIssueOrdinals(states));
+                    recordedRunStates = states;
+                    SetReviewOrdinals(WorkflowQueueSession.ReviewIssueOrdinals(states));
+                    issueFilter.Visibility = Visibility.Visible;
+                    RenderRunCheck();
                 }
                 finally
                 {
@@ -3543,6 +3575,8 @@ namespace PaRuX.Views
                 if (closed) return;
                 closed = true;
                 retirePreview();
+                recordedRunStates = null;
+                issueFilter.Visibility = Visibility.Collapsed;
                 recordedStepStatus.Text = recordedRunStatus.Text = string.Empty;
                 SetReviewOrdinals(Array.Empty<int>());
                 lifetime.Cancel();

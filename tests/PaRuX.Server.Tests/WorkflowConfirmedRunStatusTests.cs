@@ -245,11 +245,36 @@ public sealed class WorkflowConfirmedRunStatusTests
         string check = view.Split("checkRun.Click +=")[1].Split("async Task SendAsync")[0];
         Assert.Contains("!OwnsReview() || !confirmed || checkingStep || session is null || submitted is null", check);
         Assert.Contains("await session.CheckRunAsync(submitted, reviewToken);\n                    if (!OwnsReview()) return;", check);
-        Assert.Contains("not at one instant", check);
-        Assert.Contains("earlierUnconfirmed ? T(\"Not reached\"", check);
-        Assert.Contains("earlierUnconfirmed |= status is null;", check);
+        Assert.Contains("not at one instant", view);
+        Assert.Contains("firstUnconfirmed >= 0 ? T(\"Not reached\"", view);
+        Assert.Contains("if (firstUnconfirmed < 0 && status is null) firstUnconfirmed = index;", view);
+        Assert.Contains("recordedRunStates = null;", check);
+        Assert.Contains("recordedRunStates = states;", check);
         Assert.DoesNotContain("SendAsync(", check);
         Assert.Contains("recordedStepStatus.Text = recordedRunStatus.Text = string.Empty;", view);
         Assert.Contains("reviewHidden = true;\n                RetireReview();", view);
     }
+
+    [Fact]
+    public void Attention_filter_reads_only_the_current_recorded_check()
+    {
+        const string relative = "src/PaRuX.App/Views/WorkflowWorkspaceView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int begin = view.IndexOf("void RenderRunCheck()", StringComparison.Ordinal);
+        int end = view.IndexOf("checkRun.Click +=", begin, StringComparison.Ordinal);
+        Assert.True(begin >= 0 && end > begin);
+        string render = view[begin..end];
+        Assert.Contains("!OwnsReview() || !confirmed || recordedRunStates", render);
+        Assert.Contains("!onlyIssues || reviewOrdinals.Contains(index)", render);
+        Assert.Contains("Steps not reached: {notReached}", render);
+        Assert.Contains("issueFilter.Checked += (_, _) => RenderRunCheck();", render);
+        Assert.Contains("issueFilter.Unchecked += (_, _) => RenderRunCheck();", render);
+        Assert.DoesNotContain("await ", render);
+        Assert.DoesNotContain("CheckRunAsync", render);
+        Assert.DoesNotContain("SendAsync", render);
+    }
+
 }
