@@ -479,16 +479,18 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
         SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("|", RuntimeArguments)))).ToLowerInvariant();
     private readonly Process _process;
     private readonly HttpClient _http;
+    private readonly bool _requireColdChildPeer;
     private readonly string _baseUrl;
     private readonly string _alias;
     private readonly Task _stdoutDrain;
     private readonly Task _stderrDrain;
     private readonly string _apiKey;
 
-    private LlamaTextQualitySession(Process process, HttpClient http, int port, string alias, string apiKey)
+    private LlamaTextQualitySession(Process process, HttpClient http, int port, string alias, string apiKey, bool requireColdChildPeer)
     {
         _process = process;
         _http = http;
+        _requireColdChildPeer = requireColdChildPeer;
         _baseUrl = "http://127.0.0.1:" + port;
         _alias = alias;
         _apiKey = apiKey;
@@ -497,9 +499,11 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
     }
 
     internal static async Task<LlamaTextQualitySession> StartAsync(TextQualityRuntimeSpec spec, string modelPath,
-        CancellationToken cancellationToken, string aliasPrefix = "parux-quality-")
+        CancellationToken cancellationToken, string aliasPrefix = "parux-quality-", bool requireColdChildPeer = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (requireColdChildPeer && (!OperatingSystem.IsWindows() || spec.Launch is null))
+            throw new CandidateColdChildTransport.Refusal();
         int port;
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -533,15 +537,20 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
         // SEC-F01: applied after the launch-descriptor check above; the descriptor ignores credential variables by design.
         string apiKey = ManagedRuntimeCredentials.ApplyTo(start);
         var process = new Process { StartInfo = start };
-        var http = new HttpClient(new HttpClientHandler { UseProxy = false })
+        HttpClient? http = requireColdChildPeer ? null : new HttpClient(new HttpClientHandler { UseProxy = false })
         { Timeout = Timeout.InfiniteTimeSpan };
-        ManagedRuntimeCredentials.Authorize(http, apiKey);
+        if (http is not null) ManagedRuntimeCredentials.Authorize(http, apiKey);
         LlamaTextQualitySession? session = null;
         try
         {
             if (!process.Start()) throw new InvalidOperationException("Local quality runtime failed to start.");
             ChildProcessJob.Assign(process);
-            session = new LlamaTextQualitySession(process, http, port, alias, apiKey);
+            if (requireColdChildPeer)
+            {
+                http = CandidateColdChildTransport.Create(process, spec.Executable, port);
+                ManagedRuntimeCredentials.Authorize(http, apiKey);
+            }
+            session = new LlamaTextQualitySession(process, http!, port, alias, apiKey, requireColdChildPeer);
             using var startupCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             startupCts.CancelAfter(TimeSpan.FromMinutes(2));
             await session.WaitHealthyAsync(startupCts.Token).ConfigureAwait(false);
@@ -554,7 +563,7 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
             {
                 try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
                 process.Dispose();
-                http.Dispose();
+                http?.Dispose();
                 ManagedRuntimeCredentials.RetireKey(apiKey);
             }
             throw;
@@ -586,7 +595,7 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
                     }
                 }
             }
-            catch (HttpRequestException) { }
+            catch (HttpRequestException error) when (!_requireColdChildPeer || !CandidateColdChildTransport.IsRefusal(error)) { }
             catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested) { }
             await Task.Delay(250, cancellationToken).ConfigureAwait(false);
         }
@@ -643,6 +652,7 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
     public async Task<TextPerformanceCompletion> MeasureAsync(CandidateColdPerformanceRecipe? recipe,
         CancellationToken cancellationToken)
     {
+        if ((recipe is not null) != _requireColdChildPeer) throw new CandidateColdChildTransport.Refusal();
         if (_process.HasExited) throw new IOException("Local performance runtime exited.");
         using var request = new HttpRequestMessage(HttpMethod.Post, _baseUrl + "/v1/chat/completions")
         {
@@ -654,7 +664,9 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
             cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode) throw new IOException("Local performance runtime request failed.");
         await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        return await ReadPerformanceResponseAsync(stream, _alias, timer, cancellationToken).ConfigureAwait(false);
+        var measured = await ReadPerformanceResponseAsync(stream, _alias, timer, cancellationToken).ConfigureAwait(false);
+        if (_requireColdChildPeer && _process.HasExited) throw new CandidateColdChildTransport.Refusal();
+        return measured;
     }
 
     internal static async Task<TextPerformanceCompletion> ReadPerformanceResponseAsync(Stream stream, string alias,

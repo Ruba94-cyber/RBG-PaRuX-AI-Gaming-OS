@@ -126,6 +126,8 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
 
         Assert.Equal("Completed", run.Status);
         Assert.True(run.Committed);
+        Assert.Equal(1, runtime.ColdStarts);
+        Assert.Equal(0, runtime.OrdinaryStarts);
         Assert.Equal(3, runtime.ColdCalls);
         Assert.Equal(3, runtime.Calls);
         Assert.True(runtime.Disposed);
@@ -341,6 +343,23 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
             "model.gguf", pin, store, CancellationToken.None, gate);
         Assert.Equal("Cancelled", result.Status);
         Assert.Equal("NotCompleted", Assert.Single(store.Read()).CacheOutcome);
+        Assert.Empty(_ledger.Load().Performance);
+    }
+
+    [Fact]
+    public async Task Cold_start_without_an_attested_runtime_port_cannot_call_the_ordinary_starter_or_measure()
+    {
+        var pin = EnablePublisherPin();
+        var store = new CandidateColdReceiptStore(Path.Combine(_root, "state"));
+        var runtime = new FakeRuntime((_, _) => throw new InvalidOperationException("No measurement"))
+            { SupportsColdStart = false };
+        var result = await Runner(runtime).RunColdDiagnosticAsync(Guid.NewGuid(), _candidate.Key,
+            "model.gguf", pin, store, CancellationToken.None);
+        Assert.Equal("Failed", result.Status);
+        Assert.Equal(1, runtime.ColdStarts);
+        Assert.Equal(0, runtime.OrdinaryStarts);
+        Assert.Equal(0, runtime.Calls);
+        Assert.Equal("cold_child_peer_unverified", Assert.Single(store.Read()).FailureReason);
         Assert.Empty(_ledger.Load().Performance);
     }
 
@@ -1194,6 +1213,9 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
         private int _resolves;
         public bool Available { get; init; } = true;
         public bool Started { get; private set; }
+        public bool SupportsColdStart { get; init; } = true;
+        public int OrdinaryStarts { get; private set; }
+        public int ColdStarts { get; private set; }
         public bool Disposed { get; private set; }
         public int Calls { get; private set; }
         public int ColdCalls { get; private set; }
@@ -1228,6 +1250,18 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
         }
         public Task<ITextPerformanceSession> StartAsync(TextQualityRuntimeSpec _, string modelPath,
             CancellationToken __)
+        {
+            OrdinaryStarts++;
+            return Open(modelPath);
+        }
+        public Task<ITextPerformanceSession> StartColdAsync(TextQualityRuntimeSpec _, string modelPath,
+            CancellationToken __)
+        {
+            ColdStarts++;
+            if (!SupportsColdStart) throw new CandidateColdChildTransport.Refusal();
+            return Open(modelPath);
+        }
+        private Task<ITextPerformanceSession> Open(string modelPath)
         {
             Started = true; ModelPath = modelPath;
             return Task.FromResult<ITextPerformanceSession>(this);

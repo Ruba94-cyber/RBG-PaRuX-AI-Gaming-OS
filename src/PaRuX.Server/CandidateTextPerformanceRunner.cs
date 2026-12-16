@@ -25,6 +25,10 @@ internal interface ITextPerformanceRuntime
     Task<ITextPerformanceSession> StartAsync(TextQualityRuntimeSpec spec, string modelPath,
         CancellationToken cancellationToken);
 
+    // No fallback to ordinary private startup: a Cold request needs an exact-child transport.
+    Task<ITextPerformanceSession> StartColdAsync(TextQualityRuntimeSpec spec, string modelPath,
+        CancellationToken cancellationToken) => throw new CandidateColdChildTransport.Refusal();
+
     /// <summary>The actual AUTO launch for this exact model (see ITextQualityRuntime.ResolveForModelAsync).</summary>
     Task<TextQualityRuntimeResolution> ResolveForModelAsync(string modelPath, CancellationToken cancellationToken) =>
         Task.FromResult(new TextQualityRuntimeResolution(null, "actual_launch_unavailable"));
@@ -84,6 +88,10 @@ internal sealed class LlamaCandidateTextPerformanceRuntime : ITextPerformanceRun
     public async Task<ITextPerformanceSession> StartAsync(TextQualityRuntimeSpec spec, string modelPath,
         CancellationToken cancellationToken) => await LlamaTextQualitySession.StartAsync(spec, modelPath,
             cancellationToken, "parux-performance-").ConfigureAwait(false);
+
+    public async Task<ITextPerformanceSession> StartColdAsync(TextQualityRuntimeSpec spec, string modelPath,
+        CancellationToken cancellationToken) => await LlamaTextQualitySession.StartAsync(spec, modelPath,
+            cancellationToken, "parux-cold-performance-", requireColdChildPeer: true).ConfigureAwait(false);
 }
 
 /// <summary>Measures only the fixed local workload against the active managed Candidate bytes.</summary>
@@ -216,7 +224,8 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
                 return await CommitAsync(record, "Failed", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
             }
             if (!_evidence.TryBeginEvaluation(identity,
-                () => _runtime.StartAsync(spec, modelPath, runCts.Token),
+                () => coldRecipe is null ? _runtime.StartAsync(spec, modelPath, runCts.Token)
+                    : _runtime.StartColdAsync(spec, modelPath, runCts.Token),
                 out Task<ITextPerformanceSession>? startTask, reviewedPublisherPin) || startTask is null)
                 return await CommitAsync(record, "Unavailable", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
             await using (ITextPerformanceSession session = await startTask.ConfigureAwait(false))
@@ -288,7 +297,8 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
     }
 
     /// <summary>Bounded, fixed-vocabulary reason; never exception text, which could carry paths or model output.</summary>
-    internal static string FailureCode(Exception ex) => PerformanceStreamException.CodeOf(ex) is { } code ? code : ex switch
+    internal static string FailureCode(Exception ex) => CandidateColdChildTransport.IsRefusal(ex)
+        ? "cold_child_peer_unverified" : PerformanceStreamException.CodeOf(ex) is { } code ? code : ex switch
     {
         System.ComponentModel.Win32Exception => "runtime_start_failed",
         JsonException => "stream_malformed",
