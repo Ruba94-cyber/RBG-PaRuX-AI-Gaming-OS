@@ -45,6 +45,57 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
         Assert.DoesNotContain("VeryHiddenTab", text);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Structured_cell_text_excludes_phonetic_annotations_but_keeps_rich_text_and_coordinates(bool macroEnabled)
+    {
+        string path = Path.Combine(_root, macroEnabled ? "phonetic.xlsm" : "phonetic.xlsx");
+        using (var document = SpreadsheetDocument.Create(path, macroEnabled
+            ? SpreadsheetDocumentType.MacroEnabledWorkbook : SpreadsheetDocumentType.Workbook))
+        {
+            var workbook = document.AddWorkbookPart();
+            var sheet = workbook.AddNewPart<WorksheetPart>();
+            workbook.Workbook = new Workbook(new Sheets(
+                new Sheet { Name = "Words", SheetId = 1, Id = workbook.GetIdOfPart(sheet) }));
+            var shared = workbook.AddNewPart<SharedStringTablePart>();
+            shared.SharedStringTable = new SharedStringTable(
+                new SharedStringItem(
+                    new Run(new Text("Shared") { Space = SpaceProcessingModeValues.Preserve }),
+                    new Run(new Text(" rich") { Space = SpaceProcessingModeValues.Preserve }),
+                    Phonetic("sharedannotation")),
+                new SharedStringItem(new Text("Plain cell"), Phonetic("plainannotation")));
+            sheet.Worksheet = new Worksheet(new SheetData(
+                new Row(
+                    new Cell(new CellValue("0")) { CellReference = "B7", DataType = CellValues.SharedString },
+                    new Cell(new InlineString(
+                        new Run(new Text("Inline ") { Space = SpaceProcessingModeValues.Preserve }),
+                        new Run(new Text("rich")), Phonetic("inlineannotation")))
+                        { CellReference = "D7", DataType = CellValues.InlineString },
+                    new Cell(new CellValue("1")) { CellReference = "E7", DataType = CellValues.SharedString },
+                    new Cell(new InlineString(Phonetic("aloneannotation")))
+                        { CellReference = "G7", DataType = CellValues.InlineString })
+                    { RowIndex = 7 }));
+            workbook.Workbook.Save();
+            shared.SharedStringTable.Save();
+            sheet.Worksheet.Save();
+        }
+
+        var result = StructuredDocumentExtractor.Extract(path);
+        Assert.Equal(DocumentTier.Structured, result.Tier);
+        Assert.Equal("Words!B7:E7", Assert.Single(result.Segments).Position.Describe());
+        Assert.Contains("Shared rich", result.FullText);
+        Assert.Contains("Inline rich", result.FullText);
+        Assert.Contains("Plain cell", result.FullText);
+        Assert.DoesNotContain("annotation", result.FullText, StringComparison.Ordinal);
+
+        // The legacy cell renderer is a different parser. It must not reintroduce annotations.
+        Assert.DoesNotContain("annotation", DocumentTextExtractor.Extract(path, default), StringComparison.Ordinal);
+
+        static PhoneticRun Phonetic(string text) =>
+            new(new Text(text)) { BaseTextStartIndex = 0, EndingBaseIndex = 1 };
+    }
+
     [Fact]
     public void Structured_workbook_omits_only_the_sheet_with_an_ambiguous_hidden_range()
     {
@@ -72,6 +123,7 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
     [InlineData("xlsx")]
     [InlineData("xlsx-visible-sheets-v1")]
     [InlineData("xlsx-anchored-cells-v2")]
+    [InlineData("xlsx-visible-cells-v3")]
     public async Task Structured_workbook_cache_withholds_old_sheet_or_coordinate_projections_until_rescan(string priorExtractor)
     {
         string sourceFolder = Directory.CreateDirectory(Path.Combine(_root, "source")).FullName;
@@ -93,7 +145,7 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
                 DROP VIEW kn_searchable_files;
                 CREATE VIEW kn_searchable_files AS SELECT * FROM kn_files;
                 UPDATE kn_files SET extractor=$extractor WHERE id=$id;
-                UPDATE kn_chunks SET text='hiddenworkbookword hiddenrowword hiddencolumnword publicdelta' WHERE file_id=$id;
+                UPDATE kn_chunks SET text='hiddenworkbookword hiddenrowword hiddencolumnword phantomrubytext publicdelta' WHERE file_id=$id;
                 INSERT INTO kn_fts(kn_fts) VALUES('rebuild');
                 INSERT INTO kn_tri(kn_tri) VALUES('rebuild');
                 """;
@@ -104,6 +156,7 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
 
         using var upgraded = new KnowledgeIndex(dbPath);
         Assert.Empty(upgraded.GetPassages(oldId));
+        Assert.Empty(upgraded.Search("phantomrubytext", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
         Assert.Empty(upgraded.Search("hiddenworkbookword", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
         Assert.NotEmpty(upgraded.Search("orchardneighbor", KnowledgeSearchMode.Lexical, sourceIds: ["fixture"]));
         Assert.Equal(oldId, Assert.Single(upgraded.FindFiles("sample.XLSX", ["fixture"])).Id);
@@ -127,7 +180,7 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
         Assert.Equal(1, (await upgraded.IndexFolderAsync("fixture", sourceFolder)).Indexed);
         var refreshed = Assert.Single(upgraded.FindFiles("sample.XLSX", ["fixture"]));
         Assert.Equal(path, refreshed.Path);
-        Assert.Equal("xlsx-visible-cells-v3", Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", refreshed.Id));
+        Assert.Equal(OpenXmlSpreadsheetExtractor.CurrentName, Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", refreshed.Id));
         Assert.Empty(upgraded.Search("hiddenworkbookword", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
         Assert.Empty(upgraded.Search("hiddenrowword", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
         Assert.Empty(upgraded.Search("hiddencolumnword", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));

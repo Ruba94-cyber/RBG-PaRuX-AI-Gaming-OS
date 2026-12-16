@@ -385,7 +385,8 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
     internal const string PriorName = "xlsx";
     internal const string SheetVisibilityOnlyName = "xlsx-visible-sheets-v1";
     internal const string AnchoredCellsName = "xlsx-anchored-cells-v2";
-    internal const string CurrentName = "xlsx-visible-cells-v3";
+    internal const string CellVisibilityName = "xlsx-visible-cells-v3";
+    internal const string CurrentName = "xlsx-visible-text-v4";
     private const int MaxWorksheetColumn = 16_384, MaxWorksheetRow = 1_048_576;
     public string Name => CurrentName;
     public bool CanHandle(string path) => Path.GetExtension(path).ToLowerInvariant() is ".xlsx" or ".xlsm";
@@ -401,7 +402,7 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
         Workbook workbookRoot = workbook.Workbook ?? throw new InvalidDataException("No workbook root.");
         string[] shared = workbook.SharedStringTablePart is { } sharedPart
             ? (sharedPart.SharedStringTable ?? throw new InvalidDataException("No shared-string table root."))
-                .Elements<SharedStringItem>().Select(item => item.InnerText).ToArray()
+                .Elements<SharedStringItem>().Select(item => ReadCellString(item, ct)).ToArray()
             : Array.Empty<string>();
         foreach (Sheet sheet in workbookRoot.Sheets?.Elements<Sheet>() ?? Enumerable.Empty<Sheet>())
         {
@@ -505,7 +506,7 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
                 {
                     ct.ThrowIfCancellationRequested();
                     if (hiddenColumns is not null && hiddenColumns[column] > 0) continue;
-                    string value = CellText(cell, shared);
+                    string value = CellText(cell, shared, ct);
                     if (value.Length == 0) continue;
                     literalCharacters += value.Length;
                     if (literalCharacters > remaining) { truncated = true; break; }
@@ -610,7 +611,7 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
         return true;
     }
 
-    private static string CellText(Cell cell, string[] shared)
+    private static string CellText(Cell cell, string[] shared, CancellationToken ct)
     {
         if (cell.DataType?.Value == CellValues.SharedString)
         {
@@ -623,8 +624,29 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
             // The on-disk number is a string-table index, not the value evidenced by this cell.
             throw new InvalidDataException("The workbook has an unresolved shared-string cell.");
         }
-        if (cell.DataType?.Value == CellValues.InlineString) return cell.InlineString?.InnerText.Trim() ?? string.Empty;
+        if (cell.DataType?.Value == CellValues.InlineString) return ReadCellString(cell.InlineString, ct).Trim();
         return cell.CellValue?.Text?.Trim() ?? string.Empty;
+    }
+
+    // Phonetic runs are separate annotations, not the cell's displayed string.
+    // Keep only immediate text and rich-run text, in order and with saved spacing.
+    private static string ReadCellString(OpenXmlElement? element, CancellationToken ct)
+    {
+        if (element is null) return string.Empty;
+        var value = new StringBuilder();
+        foreach (OpenXmlElement child in element.ChildElements)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (child is DocumentFormat.OpenXml.Spreadsheet.Text literal)
+                value.Append(literal.Text);
+            else if (child is DocumentFormat.OpenXml.Spreadsheet.Run run)
+                foreach (var text in run.Elements<DocumentFormat.OpenXml.Spreadsheet.Text>())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    value.Append(text.Text);
+                }
+        }
+        return value.ToString();
     }
 
     private static List<(Cell Cell, int Column, bool Implicit)> LocateCells(Row row, CancellationToken ct, out int rowNumber,
