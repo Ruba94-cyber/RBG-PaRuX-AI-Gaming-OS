@@ -519,6 +519,47 @@ class PreSigningInventoryTests(unittest.TestCase):
             self.assertEqual(["reused physical input file", "reused artifact bytes"], affected["blockers"])
         self.assertEqual("MATCHED SUPPLIED RECEIPT", android["receiptBinding"])
 
+    def test_deferred_windows_plan_ancestor_receipt_and_artifact_are_never_opened(self):
+        from types import SimpleNamespace
+        self.plan_path.write_text(json.dumps(self.plan), encoding="utf-8")
+        spec = importlib.util.spec_from_file_location("pre_signing_inventory", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        original_lstat, original_open = Path.lstat, Path.open
+        msi = self.root / "artifacts/test.msi"
+        receipt = self.root / "receipts/windows-msi.json"
+
+        for flags in (0x1000, 0x40000, 0x400000):
+            for target in (self.root, self.plan_path, self.root / "artifacts", msi, receipt):
+                with self.subTest(flags=flags, target=target.name):
+                    opened = []
+
+                    def observe(path, *args, **kwargs):
+                        actual = original_lstat(path, *args, **kwargs)
+                        if path != target:
+                            return actual
+                        fields = ("st_mode", "st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
+                        return SimpleNamespace(**{key: getattr(actual, key) for key in fields},
+                                               st_file_attributes=flags)
+
+                    def record_open(path, *args, **kwargs):
+                        opened.append(path)
+                        return original_open(path, *args, **kwargs)
+
+                    with patch.object(Path, "lstat", observe), patch.object(Path, "open", record_open):
+                        if target in (self.root, self.plan_path):
+                            with self.assertRaisesRegex(module.InvalidInput, "deferred input plan"):
+                                module.inventory(self.plan_path)
+                        else:
+                            result = module.inventory(self.plan_path)
+                            self.assertEqual("NOT VERIFIED", result["artifacts"][0]["receiptBinding"])
+                            self.assertIn("deferred input is not allowed", result["artifacts"][0]["blockers"])
+                    self.assertNotIn(target, opened)
+                    if target in (self.root, self.plan_path):
+                        self.assertEqual([], opened)
+                    if target == self.root / "artifacts":
+                        self.assertNotIn(msi, opened)
+
     def test_duplicate_keys_and_unsupported_distribution_are_invalid(self):
         code, result, _ = self.invoke('{"schemaVersion":1,"schemaVersion":1}')
         self.assertEqual((2, {"inventoryStatus": "INVALID", "error": "duplicate JSON property"}), (code, result))

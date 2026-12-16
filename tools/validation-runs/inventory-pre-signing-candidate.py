@@ -56,6 +56,27 @@ def linked(metadata):
     return stat.S_ISLNK(metadata.st_mode) or bool(getattr(metadata, "st_file_attributes", 0) & 0x400)
 
 
+# Windows may mark a placeholder Offline or Recall-on-access without a reparse point.
+# Observing flags does not prove a directory is unsynced or lease a filesystem identity.
+DEFERRED_ATTRIBUTES = 0x1000 | 0x40000 | 0x400000
+
+
+def deferred(metadata):
+    return bool(getattr(metadata, "st_file_attributes", 0) & DEFERRED_ATTRIBUTES)
+
+
+def inspect_plan_path(path):
+    absolute = path.absolute()
+    for parent in reversed(absolute.parents):
+        metadata = parent.lstat()
+        require(not linked(metadata) and stat.S_ISDIR(metadata.st_mode), "nonlocal input plan directory is not allowed")
+        require(not deferred(metadata), "deferred input plan directory is not allowed")
+    metadata = absolute.lstat()
+    require(not linked(metadata), "linked input plan is not allowed")
+    require(not deferred(metadata), "deferred input plan is not allowed")
+    return metadata
+
+
 def relative_file(root, name, suffix):
     require(isinstance(name, str) and 0 < len(name) <= 512, "invalid relative path")
     path = PurePosixPath(name)
@@ -69,6 +90,7 @@ def relative_file(root, name, suffix):
         current /= part
         metadata = current.lstat()
         require(not linked(metadata), "linked input is not allowed")
+        require(not deferred(metadata), "deferred input is not allowed")
         expected_type = stat.S_ISREG if index == len(path.parts) else stat.S_ISDIR
         require(expected_type(metadata.st_mode), "unexpected input file type")
     require(str(current.resolve(strict=True)) == str(current), "input is not at its exact relative path")
@@ -84,21 +106,24 @@ def measure(path, limit, collect=False):
     before = path.lstat()
     require(stat.S_ISREG(before.st_mode) and not linked(before) and 0 < before.st_size <= limit,
             "empty, linked or oversized input file")
+    require(not deferred(before), "deferred input is not allowed")
     digest = hashlib.sha256()
     data = bytearray() if collect else None
     size = 0
     with path.open("rb") as stream:
-        require(fingerprint(os.fstat(stream.fileno())) == fingerprint(before), "input changed while opening")
+        opened = os.fstat(stream.fileno())
+        require(not deferred(opened) and fingerprint(opened) == fingerprint(before), "input changed while opening")
         while block := stream.read(1024 * 1024):
             size += len(block)
             require(size <= before.st_size, "input changed while reading")
             digest.update(block)
             if data is not None:
                 data.extend(block)
-        require(size == before.st_size and fingerprint(os.fstat(stream.fileno())) == fingerprint(before),
+        readback = os.fstat(stream.fileno())
+        require(size == before.st_size and not deferred(readback) and fingerprint(readback) == fingerprint(before),
                 "input changed while reading")
     after = path.lstat()
-    require(not linked(after) and fingerprint(after) == fingerprint(before), "input changed while reading")
+    require(not linked(after) and not deferred(after) and fingerprint(after) == fingerprint(before), "input changed while reading")
     return size, digest.hexdigest(), fingerprint(before), data
 
 
@@ -149,11 +174,12 @@ class _InventoryWitness(NamedTuple):
 
 def _same_regular_file(path, stamp):
     current = path.lstat()
-    return stat.S_ISREG(current.st_mode) and not linked(current) and fingerprint(current) == stamp
+    return stat.S_ISREG(current.st_mode) and not linked(current) and not deferred(current) and fingerprint(current) == stamp
 
 
 def _same_plan_path(requested_path, canonical_path, stamp):
-    return (_same_regular_file(requested_path, stamp)
+    metadata = inspect_plan_path(requested_path)
+    return (stat.S_ISREG(metadata.st_mode) and fingerprint(metadata) == stamp
             and requested_path.resolve(strict=True) == canonical_path)
 
 
@@ -224,7 +250,7 @@ def _inventory_with_observations(plan_path, *, rehash_small_inputs=False, rehash
     require(expected_source_commit is None or
             isinstance(expected_source_commit, str) and HEX40.fullmatch(expected_source_commit),
             "expected source commit must be a lowercase 40-hex commit")
-    require(not linked(plan_path.lstat()), "linked input plan is not allowed")
+    inspect_plan_path(plan_path)
     path = plan_path.resolve(strict=True)
     _, plan_digest, plan_stamp, data = measure(path, MAX_JSON, collect=True)
     plan = decode_json(data)

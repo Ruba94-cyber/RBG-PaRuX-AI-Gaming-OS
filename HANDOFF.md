@@ -1,3 +1,5 @@
+- **Windows BIC-07 / deferred pre-signing input:** Inventory rejects offline or recall-marked metadata before opening a plan or artifact and rechecks during receipt validation. Twenty-nine Python tests passed, including fifteen metadata-only subcases that fail on the parent. Native storage, production artifacts and signing were NOT RUN.
+
 - **Windows Corporate / pre-restore safety snapshot:** Each attempt now stages exclusively and publishes a new archive without replacing a previous one. Corporate checks ordinary directory metadata before preparation and publication; this is not a native identity lease. Six synthetic filesystem cases passed, including concurrent attempts, cancellation and private Unix mode. Native Windows ACL and real restore were NOT RUN.
 
 - **Windows BIC-10 / Rust module lexical ownership:** A bounded scanner prevents the one-line Rust module heuristic from accepting text inside nested comments and multiline literals. The Rust topology refresh repairs stale inferred edges with file, symbol and manual relations intact. Thirty-seven linked SQLite and language cases passed. Cargo, native LSP and Windows were NOT RUN.
