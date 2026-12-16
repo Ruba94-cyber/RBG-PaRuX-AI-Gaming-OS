@@ -108,6 +108,93 @@ public sealed class SimpleTrendingEvaluationCohortTests
             Batch.ReadMeasurementsAsync(confirmed, Ports, () => Owned, false, default);
     }
 
+    [Theory]
+    [InlineData("accepted")]
+    [InlineData("already stopped")]
+    [InlineData("ends before stop")]
+    [InlineData("response lost")]
+    [InlineData("peer replaced")]
+    [InlineData("wrong job")]
+    public async Task Stop_uses_one_exact_accepted_receipt_never_continues_the_batch(string scenario)
+    {
+        var f = new Fixture(0, 1);
+        Assert.Equal("accepted", await f.Start());
+        var receipt = Assert.IsType<SimpleCandidateEvaluation.Receipt>(f.Batch.Stoppable);
+        int sends = 0;
+        Task<CandidateEvaluationJobStatus> Send(SimpleCandidateEvaluation.Receipt target, CancellationToken _)
+        {
+            Assert.Equal(receipt, target);
+            Assert.Equal(Peer, target.Peer);
+            sends++;
+            var status = f.Jobs[target.JobId];
+            if (scenario == "already stopped")
+            {
+                f.Terminal("Cancelled");
+                status.ErrorCode = "cancelled";
+            }
+            else if (scenario == "response lost") throw new InvalidOperationException("Lost response");
+            else if (scenario == "wrong job") return Task.FromResult(new CandidateEvaluationJobStatus
+            { JobId = new('9', 32), Status = "Cancelling" });
+            else
+            {
+                status.Status = "Cancelling";
+                if (scenario == "peer replaced") f.Observed = null;
+            }
+            return Task.FromResult(status);
+        }
+
+        Assert.Equal("stop_not_sent", await f.Batch.StopAsync(receipt, false, f.Ports, Send, () => f.Owned, default));
+        Assert.Equal("stop_not_sent", await f.Batch.StopAsync(receipt with { JobId = new('c', 32) },
+            true, f.Ports, Send, () => f.Owned, default));
+        f.Observed = null;
+        Assert.Equal("stop_not_sent", await f.Batch.StopAsync(receipt, true, f.Ports, Send, () => f.Owned, default));
+        f.Observed = Peer;
+        Assert.Equal(0, sends);
+        string expected = scenario == "already stopped" ? "stop_confirmed"
+            : scenario is "accepted" or "ends before stop" ? "stop_requested" : "stop_unconfirmed";
+        Assert.Equal(expected, await f.Batch.StopAsync(receipt, true, f.Ports, Send, () => f.Owned, default));
+        Assert.Null(f.Batch.Stoppable);
+        f.Observed = Peer;
+        Assert.Equal("stop_not_sent", await f.Batch.StopAsync(receipt, true, f.Ports, Send, () => f.Owned, default));
+        Assert.Equal(1, sends);
+
+        if (scenario != "already stopped")
+        {
+            Assert.True(f.Batch.Waiting);
+            bool endedFirst = scenario == "ends before stop";
+            if (!endedFirst) Assert.Equal("running", await f.Check());
+            f.Terminal(endedFirst ? "Completed" : "Cancelled");
+            if (!endedFirst) f.Jobs[receipt.JobId].ErrorCode = "cancelled";
+            Assert.Equal(endedFirst ? "stop_finished_first" : "stop_confirmed", await f.Check());
+            Assert.Equal(endedFirst ? 1 : 0, f.Batch.CompletedRuns);
+        }
+        Assert.False(f.Batch.Waiting);
+        Assert.Null(f.Batch.Next);
+        Assert.False(f.Batch.CanCompare);
+        Assert.Single(f.Starts);
+        Assert.Equal(0, f.CompareCount);
+    }
+
+    [Fact]
+    public void The_stop_control_uses_only_the_reviewed_same_Core_transport_and_exact_displayed_receipt()
+    {
+        const string relative = "src/PaRuX.App/Views/ModelHubView.SimpleTrendingEvaluationCohort.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int action = view.IndexOf("else if (action == \"stop\"", StringComparison.Ordinal);
+        Assert.True(action >= 0);
+        string branch = view[action..view.IndexOf("else if (action == \"check\")", action, StringComparison.Ordinal)];
+        Assert.Contains("batch.Stoppable is { ReviewedCandidate: { } candidate } receipt", branch);
+        Assert.Contains("ConfirmSimpleCohortAsync", branch);
+        Assert.Contains("batch.StopAsync(receipt, true, ports, SendSimpleCohortStopAsync, OwnsStop, operation.Token)", branch);
+        Assert.Contains("if (!OwnsStop()) return;", branch);
+        Assert.Contains("SendReviewedAsync<CandidateEvaluationJobStatus>(receipt.Peer,", view);
+        Assert.Contains("+ Uri.EscapeDataString(receipt.JobId) + \"/cancel\"", view);
+        Assert.DoesNotContain("CancelCandidateEvaluationJobAsync", view);
+    }
+
     [Fact]
     public async Task TwoFilesRequireTwoConsentsAndExactSerialCompletionBeforeOneReadOnlyComparison()
     {

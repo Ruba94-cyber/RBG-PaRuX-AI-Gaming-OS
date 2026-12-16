@@ -17,7 +17,7 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
         Func<WorkflowQueueIdentity, IReadOnlyList<CandidateUtilityComparisonRequest>, CancellationToken, Task<CandidateMeasuredShortlistRead>> Compare,
         Func<DateTime> NowUtc);
     private readonly List<SimpleEvaluationComparison> _completed = [];
-    private SimpleCandidateEvaluation.Receipt? _pending;
+    private SimpleCandidateEvaluation.Receipt? _pending, _stopDispatched;
     private const int MaximumComparisonReads = 2;
     private bool _blocked, _comparisonDelivered;
     private int _comparisonReads;
@@ -51,6 +51,7 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
         return string.Join("\n", lines);
     }
 
+    internal SimpleCandidateEvaluation.Receipt? Stoppable => Waiting && _pending != _stopDispatched ? _pending : null;
     internal bool Waiting => _pending is not null && !_blocked;
     internal GeneralChatCandidateReview? Next => _blocked || Waiting || CompletedRuns >= PlannedRuns
         ? null : Review.ReviewedAt(CompletedRuns % FileCount);
@@ -88,6 +89,45 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
         finally { Volatile.Write(ref _busy, 0); }
     }
 
+    internal async Task<string> StopAsync(SimpleCandidateEvaluation.Receipt displayed, bool confirmed, Ports ports,
+        Func<SimpleCandidateEvaluation.Receipt, CancellationToken, Task<CandidateEvaluationJobStatus>> send,
+        Func<bool> owns, CancellationToken ct)
+    {
+        if (!confirmed || Stoppable != displayed || displayed.Peer != Review.Peer
+            || !Current(ports, owns, ct) || Interlocked.Exchange(ref _busy, 1) != 0)
+            return "stop_not_sent";
+        try
+        {
+            if (Stoppable != displayed || !Current(ports, owns, ct)) return "stop_not_sent";
+            // A lost response is not proof that Core did not stop the job. No retry.
+            _stopDispatched = displayed;
+            var status = await send(displayed, ct);
+            if (!Current(ports, owns, ct) || !MatchesStopStatus(displayed, status))
+                return "stop_unconfirmed";
+            if (IsConfirmedStopped(status, ports.NowUtc()))
+            {
+                _blocked = true;
+                return "stop_confirmed";
+            }
+            return status is { Status: "Cancelling", CompletedUtc: null, ErrorCode: null }
+                ? "stop_requested" : "stop_unconfirmed";
+        }
+        catch (Exception) { return _stopDispatched == displayed ? "stop_unconfirmed" : "stop_not_sent"; }
+        finally { Volatile.Write(ref _busy, 0); }
+    }
+
+    private static bool MatchesStopStatus(SimpleCandidateEvaluation.Receipt receipt, CandidateEvaluationJobStatus? job) =>
+        receipt.Matches(job) && job is not null
+        && job.Capability == CandidateEvaluationScope.GeneralChatCapability
+        && job.QualitySuiteId == CandidateEvaluationScope.GeneralChatSuiteId
+        && job.QualitySuiteVersion == CandidateEvaluationScope.GeneralChatSuiteVersion
+        && job.QualityProfileVersion == CandidateEvaluationScope.GeneralChatQualityProfileVersion;
+
+    private static bool IsConfirmedStopped(CandidateEvaluationJobStatus? job, DateTime now) =>
+        now.Kind == DateTimeKind.Utc && job is { Status: "Cancelled", ErrorCode: "cancelled",
+            StartedUtc: { Kind: DateTimeKind.Utc } start, CompletedUtc: { Kind: DateTimeKind.Utc } end }
+        && start > DateTime.UnixEpoch && end >= start && end <= now;
+
     internal async Task<string> CheckAsync(Ports ports, Func<bool> owns, CancellationToken ct)
     {
         if (!Waiting || _pending is not { } receipt || !Current(ports, owns, ct)
@@ -97,10 +137,21 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
         {
             var status = await ReadJobAsync(receipt, ports, owns, ct);
             if (!receipt.Matches(status)) return "status_unavailable";
+            bool stopDispatched = _stopDispatched == receipt;
+            if (stopDispatched && MatchesStopStatus(receipt, status) && IsConfirmedStopped(status, ports.NowUtc()))
+            {
+                _blocked = true;
+                return "stop_confirmed";
+            }
             if (SimpleEvaluationComparison.Capture(receipt, status, ports.NowUtc()) is { } completed)
             {
                 _completed.Add(completed);
                 _pending = null;
+                if (stopDispatched)
+                {
+                    _blocked = true;
+                    return "stop_finished_first";
+                }
                 return CanCompare ? "batch_complete" : "next_ready";
             }
             if (status?.Status is "Cancelled" or "Failed" or "Interrupted" or "Unavailable")

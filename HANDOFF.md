@@ -1,3 +1,5 @@
+- **Windows BIC-16 / Simple:** Stop now targets only the exact accepted batch evaluation on its original reviewed Core. A stop request and a confirmed cancellation are distinct; no retry or next evaluation is requested. Two hundred sixty-nine focused linked checks and three source parses passed; native WinUI, model/GPU cancellation and resource release were NOT RUN.
+
 - **Windows BIC-13 / Media discovery:** Inside the unchanged inspection cap, the video cohort preserves a slot for each publisher-declared text-to-video and image-to-video lane. Ranking uses available provider signals; artifact admission and download authority are unchanged. Seventy-eight offline checks passed. Live discovery, transfer and native Windows were NOT RUN.
 
 - **Windows Incognito / Chat:** The privacy badge follows the current local conversation visit even if Core status is unavailable or late, with a localized accessibility label for Chat history and sync. Ten scoped offline checks and seven exact inert lifecycle assertions passed. Native WinUI, Narrator and paired history isolation were NOT RUN.

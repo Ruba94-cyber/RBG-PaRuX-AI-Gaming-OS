@@ -1,18 +1,20 @@
 using System;
 using System.Linq;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PaRuX.Services;
+using PaRuX.Contracts;
 
 namespace PaRuX.Views;
 
 public sealed partial class ModelHubView
 {
     private SimpleTrendingEvaluationCohort? _simpleCohort;
-    private Button? _simpleCohortSetup, _simpleCohortNext, _simpleCohortCheck, _simpleCohortCompare, _simpleCohortLeave;
+    private Button? _simpleCohortSetup, _simpleCohortNext, _simpleCohortCheck, _simpleCohortStop, _simpleCohortCompare, _simpleCohortLeave;
 
     private StackPanel BuildSimpleCohortControls()
     {
@@ -32,6 +34,8 @@ public sealed partial class ModelHubView
             button => UseSimpleCohortAsync(button, "next"));
         _simpleCohortCheck = Add("Check current evaluation", "Controlla la valutazione in corso", "Check",
             button => UseSimpleCohortAsync(button, "check"));
+        _simpleCohortStop = Add("Stop this evaluation…", "Interrompi questa valutazione…", "Stop",
+            button => UseSimpleCohortAsync(button, "stop"));
         _simpleCohortCompare = Add("Compare saved batch measurements…", "Confronta le misure salvate del gruppo…", "Compare",
             button => UseSimpleCohortAsync(button, "compare"));
         _simpleCohortLeave = Add("Leave batch review", "Lascia il gruppo", "Leave", _ =>
@@ -65,6 +69,7 @@ public sealed partial class ModelHubView
         Show(_simpleCohortSetup, _simpleCohort is null);
         Show(_simpleCohortNext, _simpleCohort?.Next is not null);
         Show(_simpleCohortCheck, _simpleCohort?.Waiting == true);
+        Show(_simpleCohortStop, _simpleCohort?.Stoppable is not null);
         Show(_simpleCohortCompare, _simpleCohort?.CanCompare == true);
         Show(_simpleCohortLeave, _simpleCohort is not null);
         RenderSimpleManualAdoption();
@@ -156,6 +161,7 @@ public sealed partial class ModelHubView
         int generation = _refreshGeneration;
         bool CanShow() => ReferenceEquals(operation, _simpleEvaluationOperation)
             && ReferenceEquals(batch, _simpleCohort) && OwnsSimpleEvaluation(source, root);
+        bool OwnsStop() => CanShow() && PaRuXServerController.TryReadReviewedCoreIdentity() == batch.Review.Peer;
         bool Owns() => CanShow() && !_refreshBusy && !_catalogStale && generation == _refreshGeneration
             && !_recommendationTransitionInFlight && TryGetShortlistInventoryPeer() == batch.Review.Peer
             && batch.Review.Matches(_discoveryCatalog, DateTime.UtcNow, GetCandidateManualChatReview);
@@ -184,9 +190,22 @@ public sealed partial class ModelHubView
                 if (!batch.UnknownStart) _simpleEvaluationUnconfirmed = false;
                 message = DescribeSimpleCohortResult(status);
             }
+            else if (action == "stop" && batch.Stoppable is { ReviewedCandidate: { } candidate } receipt)
+            {
+                if (!OwnsStop()) return;
+                var file = candidate.File;
+                if (!await ConfirmSimpleCohortAsync(root, "Stop this exact evaluation?", "Interrompere questa valutazione esatta?",
+                    file.RepoId + " · " + file.LocalFile.FileName + "\nSHA-256: " + file.Sha256 + "\n\n" +
+                    T("Core will be asked to stop just this accepted run. No retry, further evaluation or comparison will start.",
+                        "Verrà chiesto a Core di interrompere solo questa prova accettata. Nessun nuovo tentativo, valutazione o confronto sarà avviato."),
+                    "Request stop", "Chiedi interruzione")) return;
+                string outcome = await batch.StopAsync(receipt, true, ports, SendSimpleCohortStopAsync, OwnsStop, operation.Token);
+                if (!OwnsStop()) return;
+                message = DescribeSimpleCohortResult(outcome);
+            }
             else if (action == "check")
             {
-                string observed = await batch.CheckAsync(ports, Owns, operation.Token);
+                string observed = await batch.CheckAsync(ports, batch.Stoppable is null ? OwnsStop : Owns, operation.Token);
                 message = DescribeSimpleCohortResult(observed);
             }
             else if (action == "compare" && batch.CanCompare)
@@ -229,6 +248,12 @@ public sealed partial class ModelHubView
         return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
 
+    private static Task<CandidateEvaluationJobStatus> SendSimpleCohortStopAsync(
+        SimpleCandidateEvaluation.Receipt receipt, CancellationToken ct) =>
+        MediaCheckpointsClient.SendReviewedAsync<CandidateEvaluationJobStatus>(receipt.Peer,
+            "/api/v1/models/evaluation-jobs/" + Uri.EscapeDataString(receipt.JobId) + "/cancel", null, ct,
+            method: HttpMethod.Post, maximumResponseBytes: 16384, timeout: TimeSpan.FromSeconds(10));
+
     private static string DescribeSimpleCohortResult(string result) => result switch
     {
         "accepted" => T("Core accepted this one evaluation. Check it here; no other run was requested.",
@@ -238,6 +263,16 @@ public sealed partial class ModelHubView
             "Questa valutazione è completata. Esamina il prossimo file; non partirà da solo."),
         "batch_complete" => T("The planned evaluations are complete. You can now request a comparison of saved measurements; this is not qualification.",
             "Le valutazioni pianificate sono complete. Ora puoi chiedere un confronto delle misure salvate; non è una qualificazione."),
+        "stop_not_sent" => T("No stop was sent; the reviewed evaluation is no longer available.",
+            "Nessuna interruzione inviata: la valutazione esaminata non è più disponibile."),
+        "stop_requested" => T("Core accepted the stop request. Use Check to verify whether it stopped.",
+            "Core ha accettato la richiesta di interruzione. Usa Controlla per verificare se si è fermata."),
+        "stop_confirmed" => T("Core confirmed this evaluation stopped. No further evaluation or comparison was requested.",
+            "Core ha confermato l’interruzione di questa valutazione. Nessun’altra valutazione o confronto richiesti."),
+        "stop_unconfirmed" => T("This stop is unconfirmed. Use Check to read the same evaluation; no retry will be sent.",
+            "Interruzione non confermata. Usa Controlla per leggere la stessa valutazione; non verrà inviato un nuovo tentativo."),
+        "stop_finished_first" => T("The evaluation completed before stopping. The batch will not continue.",
+            "La valutazione si è conclusa prima dell’interruzione. Il gruppo non proseguirà."),
         "batch_incomplete" => T("This batch is incomplete. No next run or comparison was requested.",
             "Il gruppo è incompleto. Nessuna prova successiva o confronto richiesti."),
         "start_unconfirmed" => T("Start unconfirmed; a run could be active. No retry or next run. Check Advanced history.",
