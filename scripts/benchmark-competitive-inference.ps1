@@ -253,8 +253,8 @@ internal sealed class PaRuXVisibleFrameClock
             || !ReadCount(usage, "completion_tokens", out int completion) || !ReadCount(usage, "total_tokens", out int total)
             || prompt <= 0 || completion <= 1 || (long)prompt + completion != total
             || !TryMember(usage, "completion_tokens_details", out var details)
-            || !NoReasoningCount(usage)
-            || (!Absent(details) && (details.ValueKind != JsonValueKind.Object || !NoReasoningCount(details))))
+            || !OnlyComparableCompletionCounts(usage)
+            || (!Absent(details) && (details.ValueKind != JsonValueKind.Object || !OnlyComparableCompletionCounts(details))))
             return Unconfirm();
 
         reportedUsage = true;
@@ -268,10 +268,23 @@ internal sealed class PaRuXVisibleFrameClock
         return false; // Usage is never visible text.
     }
 
-    private static bool NoReasoningCount(JsonElement container) =>
-        TryMember(container, "reasoning_tokens", out var reasoning)
-        && (Absent(reasoning) || (reasoning.ValueKind == JsonValueKind.Number
-            && reasoning.TryGetInt32(out int count) && count == 0));
+    // The visible timing interval cannot price a mixed completion. Even
+    // accepted predictions can appear in visible output; a nonzero count is
+    // excluded from this comparison, never subtracted from provider usage.
+    private static bool OnlyComparableCompletionCounts(JsonElement container)
+    {
+        foreach (string name in NonComparableCompletionCounts)
+        {
+            if (!TryMember(container, name, out var member)
+                || (!Absent(member) && (member.ValueKind != JsonValueKind.Number
+                    || !member.TryGetInt32(out int count) || count != 0)))
+                return false;
+        }
+        return true;
+    }
+
+    private static readonly string[] NonComparableCompletionCounts =
+        { "reasoning_tokens", "audio_tokens", "accepted_prediction_tokens", "rejected_prediction_tokens" };
 
     private static bool ReadCount(JsonElement container, string name, out int count)
     {

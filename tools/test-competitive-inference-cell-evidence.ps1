@@ -119,6 +119,48 @@ Check-Proof 'nested hidden reasoning tokens are not comparable visible work' ($h
 Check-Proof 'finish and usage can share one exact standard terminal choice' ($head + @(
     'data: {"choices":[{"finish_reason":"stop"}],"usage":{"prompt_tokens":40,"completion_tokens":3,"total_tokens":43}}','')) $true
 
+# Keep the exact same visible frames, interval and reported completion total.
+# Only admissibility of recognized non-comparable usage accounting changes.
+function Check-VisibleUsage([string]$label, [string]$extra, [bool]$qualified, [string]$location) {
+    $clock = New-ModelClock
+    $fragment = if ($location -ceq 'details') { ',"completion_tokens_details":{' + $extra + '}' }
+        else { ',' + $extra }
+    $wireUsage = $usage.Replace('"total_tokens":43', '"total_tokens":43' + $fragment)
+    $tick = 0
+    foreach ($line in @(
+        ($one.Replace('{"choices"', '{"model":"fixture","choices"')),'',$two,'',$finish,'',$wireUsage,'')) {
+        $clock.ObserveLine($line, ++$tick)
+    }
+    try {
+        if ($clock.FirstTicks -ne 2 -or $clock.LastTicks -ne 4 -or $clock.CanCertifyWinner -ne $qualified) {
+            throw "Unexpected frames or qualification: $($clock.FirstTicks) $($clock.LastTicks) $($clock.CanCertifyWinner)."
+        }
+        if ($qualified -and ($clock.CompletionTokens -ne 3 -or
+            (Get-ObservedVisibleDecodeTps $clock.FirstTicks $clock.LastTicks $tick $clock.CompletionTokens) -ne 1000.0)) {
+            throw 'Valid usage changed the completion total or visible decode calculation.'
+        }
+        $script:clockChecks++
+    } catch {
+        Write-Host "FAIL ${label}: $_"
+        $script:clockFailures++
+    }
+}
+foreach ($location in @('usage', 'details')) {
+    foreach ($field in @('reasoning_tokens','audio_tokens','accepted_prediction_tokens','rejected_prediction_tokens')) {
+        $canonical = '"' + $field + '":'
+        $alias = '"' + $field.ToUpperInvariant() + '":'
+        Check-VisibleUsage "$location $field zero" ($canonical + '0') $true $location
+        Check-VisibleUsage "$location $field null" ($canonical + 'null') $true $location
+        foreach ($invalid in @('1','-1','2147483648','0.0','"0"','false','{}')) {
+            Check-VisibleUsage "$location $field invalid $invalid" ($canonical + $invalid) $false $location
+        }
+        Check-VisibleUsage "$location $field case alias" ($alias + '0') $false $location
+        Check-VisibleUsage "$location $field case duplicate" ($canonical + '0,' + $alias + 'null') $false $location
+        Check-VisibleUsage "$location $field exact duplicate" ($canonical + '0,' + $canonical + 'null') $false $location
+    }
+    Check-VisibleUsage "$location unknown extension untouched" '"vendor_extension":{"reasoning_tokens":19}' $true $location
+}
+
 function Check-ModelProof($case, [string[]]$lines, [bool]$qualified, [string]$expected = 'fixture') {
     $clock = New-ModelClock $expected
     $tick = 0
