@@ -46,7 +46,7 @@ public sealed class JavaScriptObjectMethodNavigationTests
             "const exact = {",
             """  clash() {}, '\u0063lash': 0,""",
             "  get display() {}, nested: { target() {} },",
-            "  alias: () => true, 'part.name'() {}, 'trailing '() {},",
+            "  alias: elsewhere, 'part.name'() {}, 'trailing '() {},",
             "  usable() {}",
             "};",
             "let editable = { hidden() {} };",

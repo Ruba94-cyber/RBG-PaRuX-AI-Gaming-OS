@@ -210,6 +210,29 @@ internal static class JavaScriptDeclarationIndex
                 if (eligible && ownerCounts[binding.Name] == 1) AppendClassMethods(binding, body, isStatic: false);
             }
         }
+        // A callable assigned to a static key is also a source declaration.
+        // Keep all older rows ahead of this additional, syntax-only projection.
+        if (objectBindings is { Count: < MaxDeclarations } && !staticClassOwnersOverflow && rows.Count < MaxDeclarations)
+        {
+            var ownerCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (binding, _) in objectBindings)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                ownerCounts[binding.Name] = ownerCounts.GetValueOrDefault(binding.Name) + 1;
+            }
+            if (staticClassOwners is not null)
+                foreach (var (binding, _, _) in staticClassOwners)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    ownerCounts[binding.Name] = ownerCounts.GetValueOrDefault(binding.Name) + 1;
+                }
+            foreach (var (binding, value) in objectBindings)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (rows.Count == MaxDeclarations) break;
+                if (ownerCounts[binding.Name] == 1) AppendObjectMethods(binding, value, callableProperties: true);
+            }
+        }
         cancellationToken.ThrowIfCancellationRequested();
         return rows;
 
@@ -265,12 +288,15 @@ internal static class JavaScriptDeclarationIndex
             _ => null
         };
 
-        void AppendObjectMethods(Identifier binding, ObjectExpression value)
+        void AppendObjectMethods(Identifier binding, ObjectExpression value, bool callableProperties = false)
         {
             // Unknown spread/computed names can shadow any key. Suppress this
             // object only; known duplicate keys suppress their own location.
-            var names = new HashSet<string>(StringComparer.Ordinal);
-            var duplicates = new HashSet<string>(StringComparer.Ordinal);
+            // Saved navigation matches names case-insensitively. A new
+            // callable alias must also be exact under that lookup policy.
+            StringComparer comparer = callableProperties ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+            var names = new HashSet<string>(comparer);
+            var duplicates = new HashSet<string>(comparer);
             foreach (Node member in value.Properties)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -282,14 +308,20 @@ internal static class JavaScriptDeclarationIndex
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (rows.Count == MaxDeclarations) return;
-                if (member is not ObjectProperty { Method: true, Value: FunctionExpression } property
-                    || property.Kind is not (PropertyKind.Init or PropertyKind.Method)
+                if (member is not ObjectProperty property
                     || ReadStaticObjectKey(property) is not { } key || duplicates.Contains(key)
                     || key == "__proto__" || key.Contains('.') || key != key.Trim()) continue;
+                bool eligible = callableProperties
+                    ? property is { Method: false, Kind: PropertyKind.Init,
+                        Value: ArrowFunctionExpression or FunctionExpression }
+                    : property is { Method: true, Kind: PropertyKind.Init or PropertyKind.Method,
+                        Value: FunctionExpression };
+                if (!eligible) continue;
 
                 string qualified = binding.Name + "." + key;
                 if (SavedRepoSymbolSearchPolicy.IsSafeName(key) && SavedRepoSymbolSearchPolicy.IsSafeName(qualified))
-                    AddAt(qualified, "object method", property.Key.Location.Start.Line);
+                    AddAt(qualified, callableProperties ? "object callable property" : "object method",
+                        property.Key.Location.Start.Line);
             }
         }
 
