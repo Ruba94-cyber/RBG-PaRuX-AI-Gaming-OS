@@ -54,10 +54,11 @@ public sealed class TokenizerBudgetIntegrityTests
     [Fact]
     public async Task Backend_generation_changes_retokenize_but_the_same_generation_is_reused()
     {
-        const string gen1 = "managed-alias:local-default|model=unresolved|backend=text-cuda;build=x;pid=100;start=111";
+        const string observedFile = "managed|alias=local-default|path=/fixture/current.gguf|length=4096|written=638000000000000000|";
+        const string gen1 = observedFile + "backend=text-cuda;build=x;pid=100;start=111";
         const string gen1Again = gen1;
-        const string restartedPid = "managed-alias:local-default|model=unresolved|backend=text-cuda;build=x;pid=200;start=111";
-        const string reusedPidNewStart = "managed-alias:local-default|model=unresolved|backend=text-cuda;build=x;pid=100;start=999";
+        const string restartedPid = observedFile + "backend=text-cuda;build=x;pid=200;start=111";
+        const string reusedPidNewStart = observedFile + "backend=text-cuda;build=x;pid=100;start=999";
         var handler = new CountingHandler(text => text.Length);
         var counter = new RuntimeTokenCounter(new HttpClient(handler));
         var texts = new[] { "same text" };
@@ -70,6 +71,26 @@ public sealed class TokenizerBudgetIntegrityTests
         Assert.Equal(2, handler.Requests);
         await counter.PrepareAsync(Endpoint, "local-default", reusedPidNewStart, texts, CancellationToken.None);
         Assert.Equal(3, handler.Requests);
+    }
+
+    [Fact]
+    public async Task Unresolved_model_is_measured_again_within_the_same_backend_without_losing_its_measurement_basis()
+    {
+        const string identity = "managed-alias:local-default|model=unresolved|backend=text-cuda;build=x;pid=100;start=111";
+        const string text = "same text";
+        int tokens = 3;
+        var handler = new CountingHandler(_ => tokens);
+        using var http = new HttpClient(handler);
+        var counter = new RuntimeTokenCounter(http);
+        var first = await counter.PrepareWithBasisAsync(Endpoint, "local-default", identity, [text], default);
+        tokens = 7;
+        var next = await counter.PrepareWithBasisAsync(Endpoint, "local-default", identity, [text], default);
+
+        Assert.Equal(2, handler.Requests);
+        Assert.Equal(3 + RuntimeTokenCounter.PerMessageTemplateOverheadTokens, first.Count(text));
+        Assert.Equal(7 + RuntimeTokenCounter.PerMessageTemplateOverheadTokens, next.Count(text));
+        Assert.Equal(RuntimeTokenCounter.CountBasis.Tokenizer, first.Basis);
+        Assert.Equal(RuntimeTokenCounter.CountBasis.Tokenizer, next.Basis);
     }
 
     [Fact]

@@ -128,17 +128,18 @@ public sealed class RuntimeTokenCounter
 
     /// <summary>
     /// A tokenizer identity may key the shared cache only while it names one backend generation:
-    /// the model file (or an explicit unresolved-model marker) plus the llama-server PID and start
-    /// time, so a swap/restart produces a different key. When the backend process cannot be
-    /// resolved (<c>backend=unresolved</c>/<c>backend=unknown</c>) or the identity itself failed,
-    /// nothing distinguishes generations and counts are priced for the current call only.
+    /// the resolved model file plus the llama-server PID and start time, so a swap/restart
+    /// produces a different key. An unresolved model can change within one hot-pool process.
+    /// If either the model or backend could not be resolved, counts are priced per call only.
     /// An external provider's model alias can be reused after a server or model swap.
     /// </summary>
     internal static bool IsStableTokenizerIdentity(string? identity) =>
         !string.IsNullOrWhiteSpace(identity)
         && !identity.Contains("backend=unresolved", StringComparison.Ordinal)
         && !identity.Contains("backend=unknown", StringComparison.Ordinal)
-        && !identity.Contains("identity=unresolved", StringComparison.Ordinal);
+        && !identity.Contains("identity=unresolved", StringComparison.Ordinal)
+        && !(identity.StartsWith("managed-alias:", StringComparison.Ordinal)
+            && identity.Contains("|model=unresolved|", StringComparison.Ordinal));
 
     internal async Task<PreparedCounter> PrepareWithBasisAsync(
         string providerEndpoint,
