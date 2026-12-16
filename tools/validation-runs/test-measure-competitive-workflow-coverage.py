@@ -48,6 +48,45 @@ class CompetitiveCoverageTest(unittest.TestCase):
         self.assertEqual(2, b["overlap"]["reference"]["parux"]["applicable"])
         self.assertEqual(1, b["overlap"]["reference"]["reference"]["notRun"])
 
+    def test_review_distinguishes_missing_blocked_and_excluded_from_comparable(self):
+        row = self.manifest["scenarios"][0]
+        row["results"] = {
+            "parux": self.record() | {"evidence": self.native_receipt("parux-run")},
+            "reference": self.record() | {"evidence": self.native_receipt("peer-run"), "native": "FAIL"},
+        }
+        report = self.report()
+        review = report["scenarioReview"]
+        self.assertEqual(["coding.review", "media.edit", "media.generate"], list(review))
+        self.assertEqual({"outcome": "paruxPassPeerFail", "reasons": []},
+                         review["media.generate"]["comparisons"]["reference"])
+        self.assertEqual({"implementation": "IMPLEMENTED", "native": "FAIL"},
+                         review["media.generate"]["providers"]["reference"])
+        self.assertEqual({"implementation": "UNKNOWN", "native": "NOT RUN"},
+                         review["coding.review"]["providers"]["parux"])
+        self.assertEqual({"implementation": "PARTIAL", "native": "BLOCKED"},
+                         review["coding.review"]["providers"]["reference"])
+        self.assertEqual({"outcome": "unpaired", "reasons": ["nativeResultMissing"]},
+                         review["coding.review"]["comparisons"]["reference"])
+        self.assertEqual({"outcome": "excluded", "reasons": ["outsideSharedScope"]},
+                         review["media.edit"]["comparisons"]["reference"])
+        rendered = json.dumps(review)
+        for private in (row["acceptance"], row["workloadSha256"], "parux-run.txt",
+                        self.receipt["sha256"], "Reference scope excludes editing"):
+            self.assertNotIn(private, rendered)
+
+    def test_review_explains_overlapping_receipt_reasons_without_double_counting(self):
+        first, third = (self.manifest["scenarios"][index] for index in (0, 2))
+        first["results"] = {"parux": self.record(), "reference": self.record()}
+        third["results"] = {"parux": self.record()}
+        report = self.report()
+        review = report["scenarioReview"]
+        self.assertEqual({"outcome": "unpaired", "reasons": ["sharedEvidence", "reusedEvidence"]},
+                         review["media.generate"]["comparisons"]["reference"])
+        self.assertEqual({"outcome": "unpaired",
+                          "reasons": ["sharedEvidence", "reusedEvidence", "nativeResultMissing"]},
+                         review["coding.review"]["comparisons"]["reference"])
+        self.assertEqual(2, report["pairedNative"]["reference"]["total"]["unpaired"])
+
     def test_paired_native_counts_require_both_results_from_the_same_scenario(self):
         for index, (pa, peer) in enumerate((
             ("PASS", "PASS"), ("PASS", "FAIL"), ("FAIL", "PASS"),

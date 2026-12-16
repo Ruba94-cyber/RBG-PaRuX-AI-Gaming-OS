@@ -142,14 +142,13 @@ def counts(rows):
     }
 
 
-def paired_native_counts(pairs):
-    counts = {"bothPass": 0, "paruxPassPeerFail": 0, "paruxFailPeerPass": 0,
-              "bothFail": 0, "unpaired": 0}
-    outcomes = {("PASS", "PASS"): "bothPass", ("PASS", "FAIL"): "paruxPassPeerFail",
-                ("FAIL", "PASS"): "paruxFailPeerPass", ("FAIL", "FAIL"): "bothFail"}
-    for parux, peer in pairs:
-        counts[outcomes.get((parux, peer), "unpaired")] += 1
-    return counts
+PAIR_OUTCOMES = {("PASS", "PASS"): "bothPass", ("PASS", "FAIL"): "paruxPassPeerFail",
+                 ("FAIL", "PASS"): "paruxFailPeerPass", ("FAIL", "FAIL"): "bothFail"}
+
+
+def paired_native_counts(outcomes):
+    observed = Counter(outcomes)
+    return {outcome: observed[outcome] for outcome in (*PAIR_OUTCOMES.values(), "unpaired")}
 
 
 def summarize(manifest, root):
@@ -184,28 +183,38 @@ def summarize(manifest, root):
     scope = json.dumps((run_profile, sorted(versions.items()), sorted(cohort)),
                        ensure_ascii=True, separators=(",", ":")).encode("ascii")
     areas = sorted({area for area, _ in matrix.values()})
-    overlap = {p: [(area, cells) for area, cells in matrix.values()
-                   if cells[p][1] != "NOT APPLICABLE" and cells["parux"][1] != "NOT APPLICABLE"]
-               for p in providers if p != "parux"}
+    peers = [p for p in providers if p != "parux"]
     # A receipt is not independent if both compared providers claim its bytes,
     # even under different scenario IDs or where the other provider is excluded.
     native_receipts = {p: Counter(cells[p][3] for _, cells in matrix.values() if cells[p][3] is not None)
                        for p in providers}
-    shared_receipts = {p: native_receipts["parux"].keys() & native_receipts[p].keys() for p in overlap}
+    shared_receipts = {p: native_receipts["parux"].keys() & native_receipts[p].keys() for p in peers}
     reused_receipts = {p: {digest for digest, claims in receipts.items() if claims > 1}
                         for p, receipts in native_receipts.items()}
 
-    def shared_native_receipt(cells, provider):
-        shared = shared_receipts[provider]
-        return cells["parux"][3] in shared or cells[provider][3] in shared
-
-    def reused_native_receipt(cells, provider):
-        return cells["parux"][3] in reused_receipts["parux"] or cells[provider][3] in reused_receipts[provider]
-
-    def native_pair(cells, provider):
-        if shared_native_receipt(cells, provider) or reused_native_receipt(cells, provider):
-            return "NOT RUN", "NOT RUN"  # Count only as unpaired; reported individual outcomes remain intact.
-        return cells["parux"][1], cells[provider][1]
+    review = {}
+    overlap = {p: [] for p in peers}
+    for key, (area, cells) in sorted(matrix.items()):
+        comparisons = {}
+        for peer in peers:
+            left, right = cells["parux"], cells[peer]
+            if "NOT APPLICABLE" in (left[1], right[1]):
+                comparisons[peer] = {"outcome": "excluded", "reasons": ["outsideSharedScope"]}
+                continue
+            reasons = []
+            if left[3] in shared_receipts[peer] or right[3] in shared_receipts[peer]:
+                reasons.append("sharedEvidence")
+            if left[3] in reused_receipts["parux"] or right[3] in reused_receipts[peer]:
+                reasons.append("reusedEvidence")
+            outcome = PAIR_OUTCOMES.get((left[1], right[1]))
+            if outcome is None:
+                reasons.append("nativeResultMissing")
+            pair = {"outcome": "unpaired" if reasons else outcome, "reasons": reasons}
+            overlap[peer].append((area, cells, pair))
+            comparisons[peer] = pair
+        review[key] = {"area": area, "providers": {p: {
+            "implementation": cells[p][0], "native": cells[p][1],
+        } for p in providers}, "comparisons": comparisons}
 
     return {
         "evidenceMeaning": "operator-recorded; receipt hashes checked; native environment not independently attested",
@@ -217,15 +226,15 @@ def summarize(manifest, root):
             "byArea": {area: counts([cells[p] for seen, cells in matrix.values()
                                     if seen == area and cells[p][1] != "NOT APPLICABLE"]) for area in areas}
         } for p in providers},
-        "overlap": {p: {selected: counts([cells[selected] for _, cells in rows])
+        "scenarioReview": review,
+        "overlap": {p: {selected: counts([cells[selected] for _, cells, _ in rows])
                          for selected in ("parux", p)} for p, rows in overlap.items()},
         "pairedNative": {p: {
-            "total": paired_native_counts(native_pair(cells, p) for _, cells in rows),
-            "sharedEvidenceCount": sum(shared_native_receipt(cells, p) for _, cells in rows),
+            "total": paired_native_counts(pair["outcome"] for _, _, pair in rows),
+            "sharedEvidenceCount": sum("sharedEvidence" in pair["reasons"] for _, _, pair in rows),
             # Reasons can overlap for the same unpaired row; never add the two counts.
-            "reusedEvidenceCount": sum(reused_native_receipt(cells, p) for _, cells in rows),
-            "byArea": {area: paired_native_counts(native_pair(cells, p)
-                                                  for seen, cells in rows if seen == area)
+            "reusedEvidenceCount": sum("reusedEvidence" in pair["reasons"] for _, _, pair in rows),
+            "byArea": {area: paired_native_counts(pair["outcome"] for seen, _, pair in rows if seen == area)
                        for area in areas}
         } for p, rows in overlap.items()},
     }
