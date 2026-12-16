@@ -246,12 +246,14 @@ public sealed class GamingDownloadsAndDevicesUiTests
             var step1 = UiWait.ById(app.MainWindow, "GameDevices_Guided_Step1_Text", ControlType.Text);
             var combo = UiWait.ById(app.MainWindow, "GameDevices_RawController_ComboBox", ControlType.ComboBox);
             detect.Patterns.Invoke.Pattern.Invoke();
-            UiWait.For(() => !string.IsNullOrWhiteSpace(step1.Name), "step 1 reports a result");
-            bool listed = combo.AsComboBox().Items.Length > 0;
-            if (listed)
-                Assert.DoesNotContain("No compatible controller", step1.Name, StringComparison.Ordinal);
-            else
-                Assert.Contains("no controller", step1.Name, StringComparison.OrdinalIgnoreCase);
+            UiWait.For(() => detect.Properties.IsEnabled.ValueOrDefault, "controller check finished");
+            UiWait.For(() => step1.Name.Contains("XInput", StringComparison.OrdinalIgnoreCase),
+                "step 1 reports separate XInput and raw results");
+            string observation = step1.Name;
+            Assert.Contains("Windows raw controller", observation, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("Playnite input were not tested", observation, StringComparison.OrdinalIgnoreCase);
+            if (combo.AsComboBox().Items.Length > 0)
+                Assert.Contains("Windows raw controllers detected for PaRuX", observation, StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception ex) { app.CaptureFailure(name, ex); throw; }
     }

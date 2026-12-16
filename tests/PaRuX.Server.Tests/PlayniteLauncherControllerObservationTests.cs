@@ -90,7 +90,11 @@ public sealed class PlayniteLauncherControllerObservationTests
         Assert.DoesNotContain("PlayniteClient", action);
         Assert.DoesNotContain("SettingsStore", action);
         Assert.Contains("Plain(\"CheckXInput\", T(\"Check controller connections\", \"Verifica controller collegati\"), CheckXInputAsync)", launcher);
-        Assert.Contains("if (_page == Page.Settings && page != Page.Settings)\n                _controllerObservation.Text = string.Empty;", launcher);
+        int leave = launcher.IndexOf("if (_page == Page.Settings && page != Page.Settings)", StringComparison.Ordinal);
+        Assert.True(leave >= 0);
+        int nextFocusEpoch = launcher.IndexOf("_focusEpoch++", leave, StringComparison.Ordinal);
+        Assert.True(nextFocusEpoch > leave);
+        Assert.Contains("_controllerObservation.Text = string.Empty;", launcher[leave..nextFocusEpoch]);
         string navigator = Read("Services", "ConsoleRawPadNavigator.cs");
         int begin = navigator.IndexOf("internal static string ObserveControllerConnections(", StringComparison.Ordinal);
         Assert.True(begin >= 0);

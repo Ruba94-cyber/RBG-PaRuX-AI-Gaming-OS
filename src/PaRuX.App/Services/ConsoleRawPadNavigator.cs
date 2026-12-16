@@ -380,6 +380,14 @@ public sealed class ConsoleRawPadNavigator : IDisposable
             }, t);
     }
 
+    // Setup already has the exact raw inventory used for its device list.
+    // Reuse it instead of observing a second, possibly different snapshot.
+    internal static string ObserveControllerConnections((int Count, bool Complete) raw,
+        Func<string, string, string> t) =>
+        PlayniteLauncherControllerObservation.DescribeBoth(
+            OperatingSystem.IsWindows() ? slot => XInputGetState((uint)slot, out _) : null,
+            () => raw, t);
+
     private static bool TryReadXInput(int slot, out Xbox360Report report)
     {
         report = default;

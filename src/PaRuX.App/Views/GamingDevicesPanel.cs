@@ -142,6 +142,7 @@ internal sealed class GamingDevicesPanel : StackPanel
         };
         Unloaded += (_, _) =>
         {
+            _controllerDetectionVisit++;
             _countdown.Stop();
             _guidedTimer.Stop();
             VirtualPadActivationController.Current.Changed -= OnPadStateChanged;
@@ -558,29 +559,52 @@ internal sealed class GamingDevicesPanel : StackPanel
         ApplyToUi(GamingControllerProfile.Default);
     }
 
-    /// <summary>
-    /// The two lists a pad can be on: XInput slots (Xbox family, games read them directly) and Windows' raw HID list (everything else;
-    /// games cannot use these until PaRuX forwards them to a virtual Xbox pad). "Find controllers" reports both honestly and never
-    /// says "none" while either list has a pad.
-    /// </summary>
-    private IReadOnlyList<RawGamepadDeviceInfo> _detected = Array.Empty<RawGamepadDeviceInfo>();
-    private int _xinputPads;
+    // Retire setup reads when leaving this panel or starting another check.
+    private long _controllerDetectionVisit;
 
-    private async Task DetectRawAsync()
+    private Task DetectRawAsync() => DetectControllersAsync(guided: false);
+
+    private async Task DetectControllersAsync(bool guided)
     {
-        var list = WindowsRawGamepadSource.ListDevices();
-        // Windows fills the RawGameController list asynchronously the first time an app asks, so an empty first answer is
-        // retried briefly before the panel claims there is no pad.
-        for (int attempt = 0; list.Count == 0 && attempt < 4; attempt++)
+        if (!IsLoaded) return;
+        long visit = ++_controllerDetectionVisit;
+        string checking = T("Checking Windows controller connections…", "Verifica delle connessioni dei controller Windows…");
+        _rawDeviceStatus.Text = checking;
+        _stepDevice.Text = guided ? checking : string.Empty;
+        var inventory = WindowsRawGamepadSource.ReadSetupInventory();
+        // Windows may fill the raw list after the first request. An empty or
+        // incomplete read never stands in for a verified absence.
+        for (int attempt = 0; inventory.Devices.Count == 0 && attempt < 4; attempt++)
         {
             await Task.Delay(350);
-            list = WindowsRawGamepadSource.ListDevices();
+            if (!IsLoaded || visit != _controllerDetectionVisit) return;
+            inventory = WindowsRawGamepadSource.ReadSetupInventory();
         }
-        _detected = list;
-        _xinputPads = await CountXInputPadsAsync();
+        if (!IsLoaded || visit != _controllerDetectionVisit) return;
 
-        PublishRawDeviceChoices(list);
+        string summary = ConsoleRawPadNavigator.ObserveControllerConnections(
+            (inventory.Devices.Count, inventory.Complete), T);
+        PublishRawDeviceChoices(inventory.Devices);
+        _rawDeviceStatus.Text = summary;
+        if (!guided) return;
+
+        // Give next-step guidance only for the exact selected row in this
+        // observation. Do not query again and substitute an earlier pad.
+        string? selected = SelectedDeviceId;
+        var matches = inventory.Devices.Where(d => string.Equals(d.Id, selected, StringComparison.Ordinal)).Take(2).ToArray();
+        _stepDevice.Text = matches.Length == 1
+            ? summary + Environment.NewLine + DescribeGuidedController(matches[0])
+            : summary + (matches.Length > 1 ? Environment.NewLine + T(
+                "Windows reported an ambiguous raw controller selection. Disconnect the duplicate and check again before setting up forwarding.",
+                "Windows ha segnalato una selezione ambigua del controller raw. Scollega il duplicato e ripeti la verifica prima di configurare l’inoltro.") : string.Empty);
     }
+
+    private static string DescribeGuidedController(RawGamepadDeviceInfo device) =>
+        PadMappingPresets.Classify(device.VendorId, device.ProductId) == RawPadRoute.XInputDirect
+            ? T($"{device.Name}: this controller type normally uses XInput directly; forwarding is not usually needed.",
+                $"{device.Name}: questo tipo di controller normalmente usa XInput direttamente; l’inoltro di solito non serve.")
+            : T($"{device.Name}: to configure a virtual controller, choose this device and select “Set up forwarding for this pad”.",
+                $"{device.Name}: per configurare un controller virtuale, scegli questo dispositivo e seleziona «Configura l’inoltro per questo pad».");
 
     private void PublishRawDeviceChoices(IReadOnlyList<RawGamepadDeviceInfo> list)
     {
@@ -607,37 +631,8 @@ internal sealed class GamingDevicesPanel : StackPanel
         }
         finally { _refreshingRawDeviceChoices = false; }
 
-        _rawDeviceStatus.Text = DescribeDetection(list, _xinputPads);
         if (!string.Equals(previous, SelectedDeviceId, StringComparison.Ordinal))
             _onRawEditorSelectionChanged?.Invoke(true);
-    }
-
-    private static async Task<int> CountXInputPadsAsync()
-    {
-        try
-        {
-            var result = await GamingOrchestratorClient.Current.GetControllersAsync();
-            return result.Succeeded && result.Value is { } states ? states.Count : 0;
-        }
-        catch (Exception) { return 0; }
-    }
-
-    internal static string DescribeDetection(IReadOnlyList<RawGamepadDeviceInfo> list, int xinputPads)
-    {
-        int direct = list.Count(d => PadMappingPresets.Classify(d.VendorId, d.ProductId) == RawPadRoute.XInputDirect);
-        int needFwd = list.Count - direct;
-        if (list.Count == 0 && xinputPads == 0)
-            return T("Windows reports no controller (no XInput pad, no raw HID pad). Wake the pad or pair it in Windows Bluetooth settings, then try again.",
-                     "Windows non riporta nessun controller (né XInput né HID grezzo). Sveglia il controller o abbinalo dalle impostazioni Bluetooth di Windows, poi riprova.");
-        if (list.Count == 0)
-            return T($"{xinputPads} XInput controller(s) work directly with games; no raw HID pad is present.",
-                     $"{xinputPads} controller XInput funzionano direttamente con i giochi; nessun pad HID grezzo presente.");
-        string head = T($"{list.Count} controller(s) found: {direct} work directly (XInput), {needFwd} are raw HID pads that games cannot use yet.",
-                        $"{list.Count} controller trovati: {direct} funzionano direttamente (XInput), {needFwd} sono pad HID grezzi che i giochi non possono ancora usare.");
-        return needFwd > 0
-            ? head + " " + T("For a raw pad, choose it and press \"Set up forwarding for this pad\".",
-                             "Per un pad grezzo, sceglilo e premi \"Configura l'inoltro per questo pad\".")
-            : head;
     }
 
     /// <summary>One click after "Find controllers": loads the built-in preset (if any) for the chosen pad into the mapping boxes and says what comes next.</summary>
@@ -1248,20 +1243,8 @@ internal sealed class GamingDevicesPanel : StackPanel
         });
 
         // 1. Detect the pad (uses the controller list above).
-        var detect = MakeButton(T("1. Find controllers", "1. Trova controller"), "GameDevices_Guided_Detect_Button", async () =>
-        {
-            await DetectRawAsync();
-            // The answer comes from the detection result itself, never from the combo box state.
-            var pick = _detected.Count > 0 ? (SelectedDeviceInfo() ?? _detected[0]) : null;
-            if (pick is null)
-                _stepDevice.Text = DescribeDetection(_detected, _xinputPads);
-            else if (PadMappingPresets.Classify(pick.VendorId, pick.ProductId) == RawPadRoute.XInputDirect)
-                _stepDevice.Text = T($"{pick.Name} works directly with games (XInput). No forwarding is needed.",
-                                     $"{pick.Name} funziona direttamente con i giochi (XInput). L'inoltro non serve.");
-            else
-                _stepDevice.Text = T($"{pick.Name} is a raw HID pad: games cannot use it yet. Press \"Set up forwarding for this pad\" to continue (choose a different pad in the list above if needed).",
-                                     $"{pick.Name} è un pad HID grezzo: i giochi non possono ancora usarlo. Premi \"Configura l'inoltro per questo pad\" per continuare (scegli un altro pad nell'elenco qui sopra se serve).");
-        });
+        var detect = MakeButton(T("1. Find controllers", "1. Trova controller"),
+            "GameDevices_Guided_Detect_Button", () => DetectControllersAsync(guided: true));
         AddGuidedRow(detect, _stepDevice, "GameDevices_Guided_Step1_Text");
         var setup = MakeButton(T("Set up forwarding for this pad", "Configura l'inoltro per questo pad"),
             "GameDevices_Guided_Setup_Button", SetUpForwardingForSelectedAsync);
