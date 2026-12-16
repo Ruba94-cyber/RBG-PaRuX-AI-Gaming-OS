@@ -140,6 +140,11 @@ public static class LogonStartupPolicy
                 : new("The chosen TV is connected.", "La TV scelta è collegata."));
     }
 
+    /// <summary>A completed startup probe cannot apply a minimization the owner no longer wants.</summary>
+    public static bool MayApplyDesktopMinimize(LogonPlan plan, string? liveFallback, bool currentTvReview) =>
+        plan.Mode == LogonMode.Desktop && plan.Window == LogonWindow.Minimized && currentTvReview
+        && string.Equals(liveFallback, ConsoleStartupPolicy.FallbackMinimized, StringComparison.Ordinal);
+
     // The desktop side follows the owner's "without TV" choice for EVERY start, sign-in included: "normal" (the default) opens the
     // window in front, "minimized" keeps it on the taskbar. A sign-in start used to force minimised regardless of the setting, which
     // made an owner who chose "normal" see nothing at sign-in. Anything that is not exactly "minimized" means a normal window.

@@ -118,8 +118,10 @@ public sealed partial class MainWindow
                     break;
                 default:
                     // The owner's "without TV" choice: minimised only when chosen; otherwise the window opens normally and comes to the front.
-                    if (plan.Window == LogonWindow.Minimized
-                        && (tvReview is null || tvReview.MatchesTvSelection(SettingsStore.Current.Data.ConsoleTvs)))
+                    var current = SettingsStore.Current.Data;
+                    bool currentTvReview = tvReview is null || (ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)
+                        && tvReview.MatchesTvSelection(current.ConsoleTvs));
+                    if (LogonStartupPolicy.MayApplyDesktopMinimize(plan, current.StartupWithoutTv, currentTvReview))
                     {
                         if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter overlapped) overlapped.Minimize();
                     }

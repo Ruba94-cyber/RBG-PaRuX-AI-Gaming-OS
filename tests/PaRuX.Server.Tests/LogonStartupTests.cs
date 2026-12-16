@@ -62,6 +62,44 @@ public sealed class LogonStartupTests : IDisposable
         Assert.DoesNotContain(p.Steps, s => s.Code == "show-window");
     }
 
+    [Theory]
+    [InlineData("minimized", "minimized", true, true)]
+    [InlineData("minimized", "normal", true, false)]
+    [InlineData("minimized", null, true, false)]
+    [InlineData("minimized", "minimized", false, false)]
+    [InlineData("normal", "minimized", true, false)]
+    public void Desktop_minimize_needs_the_live_owner_fallback_and_current_tv_review(
+        string reviewedFallback, string? liveFallback, bool currentTvReview, bool expected)
+    {
+        LogonPlan plan = LogonStartupPolicy.Decide(Logon, NoAsk, S(tv: true, fallback: reviewedFallback),
+            new(true, false, null, false));
+        Assert.Equal(expected, LogonStartupPolicy.MayApplyDesktopMinimize(plan, liveFallback, currentTvReview));
+    }
+
+    [Fact]
+    public async Task Delayed_absence_cannot_minimize_after_the_owner_returns_to_a_normal_window()
+    {
+        var releaseProbe = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string currentFallback = "minimized";
+        var reviewedSettings = S(tv: true, fallback: currentFallback);
+
+        async Task<bool> CompleteAsync()
+        {
+            bool absent = await releaseProbe.Task;
+            var plan = LogonStartupPolicy.Decide(Logon, NoAsk, reviewedSettings, new(true, false, null, false)
+            {
+                TvAbsenceConfirmed = absent
+            });
+            Assert.Equal(LogonWindow.Minimized, plan.Window);
+            return LogonStartupPolicy.MayApplyDesktopMinimize(plan, currentFallback, currentTvReview: true);
+        }
+
+        Task<bool> decision = CompleteAsync();
+        currentFallback = "normal";
+        releaseProbe.SetResult(true);
+        Assert.False(await decision);
+    }
+
     [Fact]
     public void A_manual_start_without_the_fallback_keeps_the_normal_window()
     {
