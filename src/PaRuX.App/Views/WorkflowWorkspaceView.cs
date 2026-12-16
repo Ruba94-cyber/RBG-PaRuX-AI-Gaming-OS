@@ -507,11 +507,17 @@ namespace PaRuX.Views
             });
             try
             {
+                if (PaRuXServerController.TryReadReviewedCoreIdentity() is not { } reviewPeer)
+                {
+                    _status.Text = T("Start Core, then reopen Scheduled research to review the saved runs.",
+                        "Avvia Core, poi riapri Ricerche pianificate per rivedere le esecuzioni salvate.");
+                    return;
+                }
                 List<GoalResearchScheduleOverview> entries;
                 using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(visitLifetime.Token))
                 {
                     deadline.CancelAfter(TimeSpan.FromSeconds(15));
-                    entries = await WorkflowClient.Current.ListGoalResearchSchedulesAsync(deadline.Token);
+                    entries = await WorkflowClient.Current.ListGoalResearchSchedulesReviewedAsync(reviewPeer, deadline.Token);
                     deadline.Token.ThrowIfCancellationRequested();
                 }
                 if (!IsCurrentVisit()) return;
@@ -557,7 +563,7 @@ namespace PaRuX.Views
                 using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(visitLifetime.Token))
                 {
                     deadline.CancelAfter(TimeSpan.FromSeconds(15));
-                    details = await WorkflowClient.Current.GetGoalResearchScheduleAsync(revision, deadline.Token);
+                    details = await WorkflowClient.Current.GetGoalResearchScheduleReviewedAsync(reviewPeer, revision, deadline.Token);
                     deadline.Token.ThrowIfCancellationRequested();
                 }
                 if (!IsCurrentVisit()) return;
@@ -721,7 +727,7 @@ namespace PaRuX.Views
                         {
                             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(reviewLifetime.Token);
                             deadline.CancelAfter(TimeSpan.FromSeconds(15));
-                            var observed = await WorkflowClient.Current.GetGoalResearchScheduleAsync(revision, deadline.Token);
+                            var observed = await WorkflowClient.Current.GetGoalResearchScheduleReviewedAsync(reviewPeer, revision, deadline.Token);
                             deadline.Token.ThrowIfCancellationRequested();
                             latest = observed.Overview;
                             exactDetails = observed;
@@ -792,7 +798,7 @@ namespace PaRuX.Views
                             try
                             {
                                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                                var receipt = await WorkflowClient.Current.StopGoalResearchRunAsync(revision, runId, deadline.Token);
+                                var receipt = await WorkflowClient.Current.StopGoalResearchRunReviewedAsync(reviewPeer, revision, runId, deadline.Token);
                                 accepted = receipt.RunId == runId && receipt.Status == "requested";
                             }
                             catch (Exception)
@@ -802,8 +808,8 @@ namespace PaRuX.Views
                             string message = accepted
                                 ? T("Stop requested for this run. Future scheduling is unchanged.",
                                     "Stop richiesto per questa esecuzione. La pianificazione futura non cambia.")
-                                : T("Stop not confirmed. Check this run status before trying again.",
-                                    "Stop non confermato. Controlla lo stato di questa esecuzione prima di riprovare.");
+                                : T("Stop not confirmed. Check this exact run; this review will not resend Stop.",
+                                    "Stop non confermato. Controlla questa esecuzione esatta: la revisione non invierà di nuovo lo stop.");
                             if (OwnsReview())
                             {
                                 _status.Text = message;
@@ -828,9 +834,13 @@ namespace PaRuX.Views
                     if (ReferenceEquals(openDialog, review)) openDialog = null;
                 }
                 if (!IsCurrentVisit()) return;
+                if (action == ContentDialogResult.None && !reviseDraft) return;
+                if (PaRuXServerController.TryReadReviewedCoreIdentity() != reviewPeer)
+                    throw new InvalidOperationException(T("Core changed. Reopen this schedule to make another change.",
+                        "Core è cambiato. Riapri la pianificazione prima di fare un’altra modifica."));
                 if (reviseDraft)
                 {
-                    await ReviseGoalResearchDraftAsync(details);
+                    await ReviseGoalResearchDraftAsync(reviewPeer, details);
                     return;
                 }
                 if (action == ContentDialogResult.Secondary)
@@ -841,7 +851,7 @@ namespace PaRuX.Views
                 if (action != ContentDialogResult.Primary) return;
                 using var changeDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
                 bool enable = !overview.Enabled;
-                var saved = await WorkflowClient.Current.SetGoalResearchScheduleAsync(revision,
+                var saved = await WorkflowClient.Current.SetGoalResearchScheduleReviewedAsync(reviewPeer, revision,
                     new SetGoalResearchScheduleRequest(enable, ConfirmEnable: enable), changeDeadline.Token);
                 if (!IsCurrentVisit()) return;
                 if (!GoalResearchSavedCollectionPresenter.MatchesAvailableRevision(revision, saved.Overview) || saved.Overview.Enabled != enable)
@@ -861,7 +871,7 @@ namespace PaRuX.Views
             }
         }
 
-        private async Task ReviseGoalResearchDraftAsync(GoalResearchScheduleDetails details)
+        private async Task ReviseGoalResearchDraftAsync(WorkflowQueueIdentity reviewPeer, GoalResearchScheduleDetails details)
         {
             if (!details.Overview.LocalDraft || details.OwnerDraft is not { } recipe) return;
             if (!IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } reviewRoot) return;
@@ -992,13 +1002,13 @@ namespace PaRuX.Views
                     ConfirmStandingScope: true, PrivateGoal: exactRecipe.PrivateGoal, MaximumIdeas: exactRecipe.MaximumIdeas,
                     ConfirmLocalDraft: true, OutputFormat: exactRecipe.OutputFormat);
                 submitted = true;
-                var saved = await WorkflowClient.Current.CreateGoalResearchDraftRevisionAsync(request, deadline.Token);
+                var saved = await WorkflowClient.Current.CreateGoalResearchDraftRevisionReviewedAsync(reviewPeer, request, deadline.Token);
                 if (!IsCurrentReview()) return;
                 deadline.Token.ThrowIfCancellationRequested();
                 if (!IsResearchDigest(saved.Revision) || saved.Revision == approval.Revision
                     || !MatchesReviewedScope(saved, approval))
                     throw new InvalidOperationException();
-                var created = await WorkflowClient.Current.GetGoalResearchScheduleAsync(saved.Revision, deadline.Token);
+                var created = await WorkflowClient.Current.GetGoalResearchScheduleReviewedAsync(reviewPeer, saved.Revision, deadline.Token);
                 if (!IsCurrentReview()) return;
                 deadline.Token.ThrowIfCancellationRequested();
                 if (created.Overview.Approval.Revision != saved.Revision
@@ -1009,7 +1019,7 @@ namespace PaRuX.Views
                     || savedRecipe.PrivateGoal != request.PrivateGoal || savedRecipe.MaximumIdeas != request.MaximumIdeas
                     || savedRecipe.OutputFormat != request.OutputFormat)
                     throw new InvalidOperationException();
-                var grant = await WorkflowClient.Current.GetGoalResearchPhoneGrantAsync(saved.Revision, deadline.Token);
+                var grant = await WorkflowClient.Current.GetGoalResearchPhoneGrantReviewedAsync(reviewPeer, saved.Revision, deadline.Token);
                 if (!IsCurrentReview()) return;
                 deadline.Token.ThrowIfCancellationRequested();
                 if (grant.DeviceId != null || grant.SharesDraft) throw new InvalidOperationException();

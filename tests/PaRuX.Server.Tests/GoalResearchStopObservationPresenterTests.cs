@@ -156,7 +156,7 @@ public sealed class GoalResearchStopObservationPresenterTests
         string view = File.ReadAllText(Path.Combine(root.FullName, relative));
         int detailCheck = view.IndexOf("MatchesAvailableRevision(revision, details.Overview)", StringComparison.Ordinal);
         int controls = view.IndexOf("Title = T(\"Review recurring research", StringComparison.Ordinal);
-        int mutation = view.IndexOf("SetGoalResearchScheduleAsync(revision,", controls, StringComparison.Ordinal);
+        int mutation = view.IndexOf("SetGoalResearchScheduleReviewedAsync(reviewPeer, revision,", controls, StringComparison.Ordinal);
         int confirmation = view.IndexOf("MatchesAvailableRevision(revision, saved.Overview)", mutation, StringComparison.Ordinal);
         Assert.True(detailCheck >= 0 && controls > detailCheck && mutation > controls && confirmation > mutation);
         Assert.Contains("PresentParkedSchedule(overview,", view);
@@ -473,7 +473,7 @@ public sealed class GoalResearchStopObservationPresenterTests
         int end = view.IndexOf("stop.Click +=", begin, StringComparison.Ordinal);
         Assert.True(end > begin);
         string check = view[begin..end];
-        Assert.Contains("GetGoalResearchScheduleAsync(revision, deadline.Token)", check);
+        Assert.Contains("GetGoalResearchScheduleReviewedAsync(reviewPeer, revision, deadline.Token)", check);
         Assert.Contains("latest = observed.Overview;", check);
         Assert.Contains("deadline.Token.ThrowIfCancellationRequested();", check);
         Assert.Contains("PresentExactRunResult(approval, runId, exactDetails, italian)", check);
@@ -496,8 +496,8 @@ public sealed class GoalResearchStopObservationPresenterTests
         int method = view.IndexOf("private async Task ManageGoalSchedulesAsync()", StringComparison.Ordinal);
         int retire = view.IndexOf("void RetireReview()", method, StringComparison.Ordinal);
         int hook = view.IndexOf("RegisterPropertyChangedCallback(VisibilityProperty", method, StringComparison.Ordinal);
-        int listRead = view.IndexOf("await WorkflowClient.Current.ListGoalResearchSchedulesAsync", method, StringComparison.Ordinal);
-        int firstDetail = view.IndexOf("await WorkflowClient.Current.GetGoalResearchScheduleAsync", method, StringComparison.Ordinal);
+        int listRead = view.IndexOf("await WorkflowClient.Current.ListGoalResearchSchedulesReviewedAsync", method, StringComparison.Ordinal);
+        int firstDetail = view.IndexOf("await WorkflowClient.Current.GetGoalResearchScheduleReviewedAsync", method, StringComparison.Ordinal);
         Assert.True(method >= 0 && retire > method && hook > retire && listRead > hook && firstDetail > listRead && firstDetail < begin);
         Assert.Contains("reviewRetired = true;", view[retire..hook]);
         Assert.Contains("visitLifetime.Cancel();", view[retire..hook]);
@@ -505,8 +505,8 @@ public sealed class GoalResearchStopObservationPresenterTests
         Assert.Contains("Unloaded += onReviewUnloaded;", view[retire..hook]);
         Assert.Contains("if (Visibility != Visibility.Visible) RetireReview();", view[hook..listRead]);
         Assert.Contains("if (!IsCurrentVisit()) return;", view[firstDetail..begin]);
-        Assert.DoesNotContain("StopGoalResearchRunAsync", check);
-        Assert.DoesNotContain("SetGoalResearchScheduleAsync", check);
+        Assert.DoesNotContain("StopGoalResearchRunReviewedAsync", check);
+        Assert.DoesNotContain("SetGoalResearchScheduleReviewedAsync", check);
         int afterStop = view.IndexOf("action = await review.ShowAsync();", end, StringComparison.Ordinal);
         Assert.True(afterStop > end);
         Assert.DoesNotContain("review.Hide()", view[end..afterStop]);
@@ -514,9 +514,30 @@ public sealed class GoalResearchStopObservationPresenterTests
         Assert.Contains("checkRun.IsEnabled = false;", view[end..afterStop]);
         Assert.Contains("reviewLifetime.Cancel();", view[..begin]);
         int authority = view.IndexOf("if (!IsCurrentVisit()) return;", afterStop, StringComparison.Ordinal);
-        int change = view.IndexOf("SetGoalResearchScheduleAsync(", afterStop, StringComparison.Ordinal);
+        int change = view.IndexOf("SetGoalResearchScheduleReviewedAsync(", afterStop, StringComparison.Ordinal);
         int dispose = view.IndexOf("UnregisterPropertyChangedCallback(VisibilityProperty, reviewVisibility);", afterStop, StringComparison.Ordinal);
         Assert.True(authority > afterStop && change > authority && dispose > change);
         Assert.Contains("review.Closed -= OnReviewClosed;", view[afterStop..authority]);
+        Assert.Contains("TryReadReviewedCoreIdentity() is not { } reviewPeer", view[hook..listRead]);
+        Assert.Contains("ListGoalResearchSchedulesReviewedAsync(reviewPeer, deadline.Token)", view[listRead..firstDetail]);
+        Assert.Contains("StopGoalResearchRunReviewedAsync(reviewPeer, revision, runId, deadline.Token)", view[end..afterStop]);
+        Assert.Contains("SetGoalResearchScheduleReviewedAsync(reviewPeer, revision,", view[change..dispose]);
+        Assert.Contains("ReviseGoalResearchDraftAsync(reviewPeer, details)", view[authority..change]);
+        int revision = view.IndexOf("private async Task ReviseGoalResearchDraftAsync(WorkflowQueueIdentity reviewPeer,", change, StringComparison.Ordinal);
+        int next = view.IndexOf("private static bool MatchesReviewedScope(", revision, StringComparison.Ordinal);
+        Assert.True(revision > change && next > revision);
+        string revisionReview = view[revision..next];
+        Assert.Contains("CreateGoalResearchDraftRevisionReviewedAsync(reviewPeer, request, deadline.Token)", revisionReview);
+        Assert.Contains("GetGoalResearchScheduleReviewedAsync(reviewPeer, saved.Revision, deadline.Token)", revisionReview);
+        Assert.Contains("GetGoalResearchPhoneGrantReviewedAsync(reviewPeer, saved.Revision, deadline.Token)", revisionReview);
+
+        string client = File.ReadAllText(Path.Combine(directory.FullName, "src", "PaRuX.App", "Services", "WorkflowClient.cs"));
+        int reviewed = client.IndexOf("private static async Task<T> SendReviewedScheduleAsync<T>", StringComparison.Ordinal);
+        int unrelated = client.IndexOf("public Task DeleteAsync", reviewed, StringComparison.Ordinal);
+        Assert.True(reviewed >= 0 && unrelated > reviewed);
+        string transport = client[reviewed..unrelated];
+        Assert.Contains("MediaCheckpointsClient.SendReviewedAsync<T>(peer, route, body, ct", transport);
+        Assert.DoesNotContain("EnsureRunningAsync", transport);
+        Assert.Equal(2, transport.Split("RequireReviewedSchedulePeer(peer);", StringSplitOptions.None).Length - 1);
     }
 }

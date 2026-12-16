@@ -1,3 +1,5 @@
+- **Windows PRX-AUTO / scheduled research:** Review, Check, Stop, Enable/Pause and the nested inactive draft revision use the original already-running attested Core. A changed Core requires reopening; no fallback or replay is sent. Fifty-four linked and six inert transport checks passed; native WinUI, live runtime and restart recovery were NOT RUN.
+
 - **Windows BIC-13 / Chat image editing:** Show original switches to the unedited preview without clearing pending adjustments. Saving is disabled until the exact edited preview is shown again. Sixty-five offline pixel and review checks passed; native WinUI, WIC and actual saving were NOT RUN.
 
 - **Windows media / 4B idle acceptance:** The passive watcher can observe two operator-started image jobs and measure the full idle window from the second exact same-Core arm. It uses only the second job's observed busy peak and does not start PaRuX or a job. One hundred thirty-two offline fixture checks passed; no native GPU or per-process VRAM measurements were made.

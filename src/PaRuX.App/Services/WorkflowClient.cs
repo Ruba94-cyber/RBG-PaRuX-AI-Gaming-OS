@@ -43,8 +43,10 @@ namespace PaRuX.Services
         public Task<GoalResearchScopeApproval> SaveGoalResearchDraftApprovalAsync(ApproveGoalResearchDraftRequest request, CancellationToken ct) =>
             SendAsync<GoalResearchScopeApproval>(HttpMethod.Post, "/api/v1/workflows/goal-research/draft-approvals", request, ct);
 
-        public Task<GoalResearchScopeApproval> CreateGoalResearchDraftRevisionAsync(ApproveGoalResearchDraftRequest request, CancellationToken ct) =>
-            SendAsync<GoalResearchScopeApproval>(HttpMethod.Post, "/api/v1/workflows/goal-research/draft-revisions", request, ct);
+        internal Task<GoalResearchScopeApproval> CreateGoalResearchDraftRevisionReviewedAsync(WorkflowQueueIdentity peer,
+            ApproveGoalResearchDraftRequest request, CancellationToken ct) =>
+            SendReviewedScheduleAsync<GoalResearchScopeApproval>(peer, HttpMethod.Post,
+                "/api/v1/workflows/goal-research/draft-revisions", request, ct);
 
         private const string GoalSchedules = "/api/v1/workflows/goal-research/schedules";
 
@@ -57,14 +59,22 @@ namespace PaRuX.Services
             SendAsync<GoalResearchProposalDecision>(HttpMethod.Post, GoalProposals + "/" + Uri.EscapeDataString(proposalId) + "/review",
                 new ReviewGoalResearchProposalRequest(approve, ConfirmReview: true), ct);
 
-        public Task<List<GoalResearchScheduleOverview>> ListGoalResearchSchedulesAsync(CancellationToken ct) =>
-            SendAsync<List<GoalResearchScheduleOverview>>(HttpMethod.Get, GoalSchedules, null, ct);
+        internal Task<List<GoalResearchScheduleOverview>> ListGoalResearchSchedulesReviewedAsync(
+            WorkflowQueueIdentity peer, CancellationToken ct) =>
+            SendReviewedScheduleAsync<List<GoalResearchScheduleOverview>>(peer, HttpMethod.Get, GoalSchedules, null, ct);
 
         public Task<GoalResearchScheduleDetails> GetGoalResearchScheduleAsync(string revision, CancellationToken ct) =>
             SendAsync<GoalResearchScheduleDetails>(HttpMethod.Get, GoalSchedules + "/" + Uri.EscapeDataString(revision), null, ct);
 
-        public Task<GoalResearchScheduleDetails> SetGoalResearchScheduleAsync(string revision, SetGoalResearchScheduleRequest request, CancellationToken ct) =>
-            SendAsync<GoalResearchScheduleDetails>(HttpMethod.Put, GoalSchedules + "/" + Uri.EscapeDataString(revision), request, ct);
+        internal Task<GoalResearchScheduleDetails> GetGoalResearchScheduleReviewedAsync(WorkflowQueueIdentity peer,
+            string revision, CancellationToken ct) =>
+            SendReviewedScheduleAsync<GoalResearchScheduleDetails>(peer, HttpMethod.Get,
+                GoalSchedules + "/" + Uri.EscapeDataString(revision), null, ct);
+
+        internal Task<GoalResearchScheduleDetails> SetGoalResearchScheduleReviewedAsync(WorkflowQueueIdentity peer,
+            string revision, SetGoalResearchScheduleRequest request, CancellationToken ct) =>
+            SendReviewedScheduleAsync<GoalResearchScheduleDetails>(peer, HttpMethod.Put,
+                GoalSchedules + "/" + Uri.EscapeDataString(revision), request, ct);
 
         public Task<RemoteAccessStatus> GetPairedPhonesAsync(CancellationToken ct) =>
             SendAsync<RemoteAccessStatus>(HttpMethod.Get, "/api/v1/remote/status", null, ct);
@@ -72,12 +82,39 @@ namespace PaRuX.Services
         public Task<GoalResearchPhoneGrant> GetGoalResearchPhoneGrantAsync(string revision, CancellationToken ct) =>
             SendAsync<GoalResearchPhoneGrant>(HttpMethod.Get, GoalSchedules + "/" + Uri.EscapeDataString(revision) + "/phone", null, ct);
 
+        internal Task<GoalResearchPhoneGrant> GetGoalResearchPhoneGrantReviewedAsync(WorkflowQueueIdentity peer,
+            string revision, CancellationToken ct) =>
+            SendReviewedScheduleAsync<GoalResearchPhoneGrant>(peer, HttpMethod.Get,
+                GoalSchedules + "/" + Uri.EscapeDataString(revision) + "/phone", null, ct);
+
         public Task<GoalResearchPhoneGrant> SetGoalResearchPhoneGrantAsync(string revision, SetGoalResearchPhoneRequest request, CancellationToken ct) =>
             SendAsync<GoalResearchPhoneGrant>(HttpMethod.Put, GoalSchedules + "/" + Uri.EscapeDataString(revision) + "/phone", request, ct);
 
-        public Task<StopGoalResearchRunReceipt> StopGoalResearchRunAsync(string revision, Guid runId, CancellationToken ct) =>
-            SendAsync<StopGoalResearchRunReceipt>(HttpMethod.Post, GoalSchedules + "/" + Uri.EscapeDataString(revision) + "/stop",
+        internal Task<StopGoalResearchRunReceipt> StopGoalResearchRunReviewedAsync(WorkflowQueueIdentity peer,
+            string revision, Guid runId, CancellationToken ct) =>
+            SendReviewedScheduleAsync<StopGoalResearchRunReceipt>(peer, HttpMethod.Post,
+                GoalSchedules + "/" + Uri.EscapeDataString(revision) + "/stop",
                 new StopGoalResearchRunRequest(runId), ct);
+
+        private static async Task<T> SendReviewedScheduleAsync<T>(WorkflowQueueIdentity peer, HttpMethod method,
+            string route, object? body, CancellationToken ct) where T : class
+        {
+            // A successor process cannot inherit a dialog's exact run review.
+            // Avoid EnsureRunning and fail closed at the original local owner.
+            ct.ThrowIfCancellationRequested();
+            RequireReviewedSchedulePeer(peer);
+            T response = await MediaCheckpointsClient.SendReviewedAsync<T>(peer, route, body, ct,
+                method: method, maximumResponseBytes: 2 * 1024 * 1024, timeout: TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            RequireReviewedSchedulePeer(peer);
+            return response;
+        }
+
+        private static void RequireReviewedSchedulePeer(WorkflowQueueIdentity peer)
+        {
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
+                throw new LocalAiException("The reviewed Core is unavailable or changed.");
+        }
 
         public Task DeleteAsync(string id, CancellationToken ct) =>
             SendNoContentAsync(HttpMethod.Delete,
