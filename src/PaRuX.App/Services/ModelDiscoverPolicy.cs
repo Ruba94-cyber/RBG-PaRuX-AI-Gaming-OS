@@ -195,6 +195,16 @@ internal sealed class DiscoverMeasuredShortlistScope
 
     internal bool MatchesCurrent(Func<string, DiscoverMeasuredReviewReceipt?> read) =>
         _reviewed.All(item => read(item.Target.CandidateKey) == item);
+
+    // The caller must pass the leader admitted by MeasuredShortlistText. This
+    // returns only that exact locally pinned file after the whole cohort is re-observed.
+    internal GeneralChatCandidateReview? SelectManualReview(string? admittedLeader,
+        Func<string, DiscoverMeasuredReviewReceipt?> read)
+    {
+        if (admittedLeader is null || !MatchesCurrent(read)) return null;
+        return _reviewed.SingleOrDefault(item => item.Target.CandidateKey == admittedLeader) is { } receipt
+            && receipt.PinnedObservation is { } pinned && pinned.File == receipt.Target ? pinned : null;
+    }
 }
 
 public sealed record CandidateMeasuredShortlistRow(string CandidateKey, bool Reference,

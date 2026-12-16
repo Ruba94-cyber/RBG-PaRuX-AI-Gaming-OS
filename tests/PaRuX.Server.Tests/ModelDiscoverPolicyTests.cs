@@ -357,6 +357,73 @@ public sealed class ModelDiscoverPolicyTests
         Assert.DoesNotContain("tok/s", text);
     }
 
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("tie", false)]
+    [InlineData("pin-changed", false)]
+    [InlineData("job-changed", false)]
+    [InlineData("other-challenger-changed", false)]
+    [InlineData("local-licence-changed", false)]
+    public void Only_the_exact_current_policy_qualified_leader_can_enter_manual_review(string scenario, bool offered)
+    {
+        var now = new DateTimeOffset(2026, 12, 12, 12, 0, 0, TimeSpan.Zero);
+        string first = new('a', 64), leader = new('b', 64), reference = new('c', 64);
+        DiscoverMeasuredReviewReceipt Pinned(string key, char digest)
+        {
+            var receipt = ShortlistReceipt(key, digest, key);
+            return receipt with { PinnedObservation = new(receipt.Target, now.UtcDateTime,
+                "mit", "declared", "mit", now.UtcDateTime, false, false, null) };
+        }
+        var records = new Dictionary<string, DiscoverMeasuredReviewReceipt>
+        {
+            [first] = Pinned(first, '1'), [leader] = Pinned(leader, '2')
+        };
+        DiscoverMeasuredReviewReceipt? Read(string key) => records.GetValueOrDefault(key);
+        var scope = Assert.IsType<DiscoverMeasuredShortlistScope>(
+            DiscoverMeasuredShortlistScope.Capture([records[first].Target, records[leader].Target], Read,
+                allowWithoutJob: true));
+
+        CandidateUtilityComparisonRequest Request(string key) => new(key, records[key].Target.LocalFile.FileName)
+        {
+            ReviewedPublisherSha256 = records[key].Target.Sha256,
+            ReviewedPublisherSizeBytes = records[key].Target.LocalFile.SizeBytes
+        };
+        var firstRequest = Request(first);
+        var leaderRequest = Request(leader);
+        var top = new CandidateMeasuredShortlistRow(leader, false, 20, now.AddMinutes(-1), true)
+        {
+            ReviewedPublisherPin = scenario == "pin-changed" ? new(new string('f', 64), 42)
+                : CandidateUtilityReviewedPublisherPin.FromRequest(leaderRequest)
+        };
+        var trailing = new CandidateMeasuredShortlistRow(first, false, 11, now.AddMinutes(-1), false)
+        {
+            UnmetLatencyMargin = "completion",
+            ReviewedPublisherPin = CandidateUtilityReviewedPublisherPin.FromRequest(firstRequest)
+        };
+        var incumbent = new CandidateMeasuredShortlistRow(reference, true, scenario == "tie" ? 20 : 10,
+            now.AddMinutes(-1), false);
+        var review = new CandidateMeasuredShortlistRead(scenario == "tie" ? "NoWinner" : "ReviewOnly",
+            scenario == "tie" ? "measured_throughput_tied" : "one_meets_policy_for_review",
+            scenario == "tie" ? [top, incumbent, trailing] : [top, trailing, incumbent], now,
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion,
+            scenario == "tie" ? null : leader);
+        _ = ModelDiscoverPolicy.MeasuredShortlistText(review, [firstRequest, leaderRequest], now, false, out string? admitted);
+        switch (scenario)
+        {
+            case "job-changed": records[leader] = records[leader] with { EvaluationJobId = "new-job" }; break;
+            case "other-challenger-changed": records.Remove(first); break;
+            case "local-licence-changed":
+                records[leader] = records[leader] with
+                {
+                    PinnedObservation = records[leader].PinnedObservation! with { DeclaredLicense = "unknown" }
+                };
+                break;
+        }
+
+        Assert.Equal(offered ? records[leader].PinnedObservation : null, scope.SelectManualReview(admitted, Read));
+    }
+
     [Fact]
     public void Measured_shortlist_presents_only_exact_historical_results()
     {

@@ -141,7 +141,7 @@ namespace PaRuX.Views
         private readonly Dictionary<string, CandidateUtilityPairReview> _candidateUtilityPairTargets = new(StringComparer.Ordinal);
         private readonly CandidateMeasuredShortlistVisit _measuredShortlistVisit = new();
         private readonly Dictionary<string, string> _candidateMeasuredShortlistMessages = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, (DiscoverMeasuredShortlistScope Scope, WorkflowQueueIdentity Peer)> _candidateMeasuredShortlistScopes = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, (DiscoverMeasuredShortlistScope Scope, WorkflowQueueIdentity Peer, string? Leader)> _candidateMeasuredShortlistScopes = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _candidateUtilityResultMessages = new Dictionary<string, string>(StringComparer.Ordinal);
         private bool _candidateJobHistoryRefreshFailed;
         private readonly ModelHubRefreshRequest _refreshRequest = new();
@@ -2597,7 +2597,33 @@ namespace PaRuX.Views
                     if (GetPinnedShortlistChallenger(candidate.Key) is { } discoverTarget
                         && TryGetShortlistInventoryPeer() is { } discoverPeer)
                         card.Children.Add(BuildMeasuredFileDiscoverHandoff(discoverTarget, discoverPeer));
-                    if (TryGetShortlistInventoryPeer() is { } adoptionPeer
+                    string? measuredLeaderKey = null;
+                    if (IsUtilityComparisonDisplayCurrent(candidate.Key)
+                        && _candidateMeasuredShortlistScopes.TryGetValue(candidate.Key, out var measured)
+                        && measured.Scope.SelectManualReview(measured.Leader, ReadMeasuredShortlistReceipt) is { } measuredReview
+                        && GetCandidateManualChatReview(measuredReview.File.CandidateKey) == measuredReview)
+                    {
+                        measuredLeaderKey = measuredReview.File.CandidateKey;
+                        var reviewLeader = new Button
+                        {
+                            Content = StartItalian ? "Esamina il modello più veloce per la Chat…" : "Review fastest measured model for Chat…",
+                            MinHeight = 40, HorizontalAlignment = HorizontalAlignment.Left,
+                            IsEnabled = !_discoverUseInFlight && !anyCandidateUtilityComparisonInFlight
+                        };
+                        AutomationProperties.SetAutomationId(reviewLeader, "ModelHub_CandidateReviewMeasuredLeader_" + candidate.Key);
+                        AutomationProperties.SetHelpText(reviewLeader, measuredReview.File.LocalFile.FileName);
+                        bool OwnsComparison() => IsUtilityComparisonDisplayCurrent(candidate.Key)
+                            && _candidateMeasuredShortlistScopes.TryGetValue(candidate.Key, out var current)
+                            && current == measured
+                            && current.Scope.SelectManualReview(current.Leader, ReadMeasuredShortlistReceipt) == measuredReview;
+                        reviewLeader.Click += async (_, _) =>
+                        {
+                            if (comparisonScope == _candidateUtilityStateVersion && reviewLeader.IsLoaded && OwnsComparison())
+                                await UseCandidateInChatAsync(measuredReview, measured.Peer, reviewLeader, OwnsComparison);
+                        };
+                        card.Children.Add(reviewLeader);
+                    }
+                    if (candidate.Key != measuredLeaderKey && TryGetShortlistInventoryPeer() is { } adoptionPeer
                         && GetCandidateManualChatReview(candidate.Key) is { } adoptionReview)
                     {
                         var adopt = new Button
@@ -3021,7 +3047,8 @@ namespace PaRuX.Views
             return candidate is null ? null : CandidateManualChatReview.Eligible(candidate, stored, DateTime.UtcNow);
         }
 
-        private async Task UseCandidateInChatAsync(GeneralChatCandidateReview reviewed, WorkflowQueueIdentity peer, Button trigger)
+        private async Task UseCandidateInChatAsync(GeneralChatCandidateReview reviewed, WorkflowQueueIdentity peer, Button trigger,
+            Func<bool>? ownsMeasuredComparison = null)
         {
             long scope = _candidateUtilityStateVersion;
             object visit = _measuredShortlistVisit.Capture();
@@ -3036,7 +3063,8 @@ namespace PaRuX.Views
                 && _candidateUtilityCompareInFlight.Count == 0
                 && selection == SettingsStore.Current.Data.ChatModelSelection
                 && TryGetShortlistInventoryPeer() == peer && PaRuXServerController.TryReadReviewedCoreIdentity() == peer
-                && GetCandidateManualChatReview(key) == reviewed;
+                && GetCandidateManualChatReview(key) == reviewed
+                && (ownsMeasuredComparison?.Invoke() ?? true);
 
             void Report(bool uncertain)
             {
@@ -3072,6 +3100,9 @@ namespace PaRuX.Views
                             + (displayedChecksum is null ? string.Empty
                                 : "\n" + T("Recorded publisher SHA-256 (not a new file check): ", "SHA-256 del publisher registrato (non è una nuova verifica del file): ")
                                     + displayedChecksum)
+                            + (ownsMeasuredComparison is null ? string.Empty
+                                : "\n" + T("Fastest eligible model in the reviewed historical comparison, not a live speed check.",
+                                    "Modello idoneo più veloce nel confronto storico esaminato, non una verifica di velocità in tempo reale."))
                             + "\n\n" + T("This saves a manual Chat choice. It does not run a model now, verify quality, or change any recommendation. You can return to Auto from Chat.",
                                 "Questa operazione salva una scelta manuale per la Chat. Non avvia il modello, non ne verifica la qualità e non cambia raccomandazioni. Puoi tornare ad Auto dalla Chat."),
                         TextWrapping = TextWrapping.Wrap
@@ -3421,9 +3452,10 @@ namespace PaRuX.Views
                         }
                         if (review is not null)
                         {
-                            _candidateMeasuredShortlistScopes[candidateKey] = (scope, reviewedCore);
                             _candidateMeasuredShortlistMessages[candidateKey] =
-                                ModelDiscoverPolicy.MeasuredShortlistText(review, requests, DateTimeOffset.UtcNow, StartItalian);
+                                ModelDiscoverPolicy.MeasuredShortlistText(review, requests, DateTimeOffset.UtcNow, StartItalian,
+                                    out string? admittedLeader);
+                            _candidateMeasuredShortlistScopes[candidateKey] = (scope, reviewedCore, admittedLeader);
                         }
                     }
                     catch (Exception)
