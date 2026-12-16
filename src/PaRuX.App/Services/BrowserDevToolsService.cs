@@ -359,13 +359,22 @@ namespace PaRuX.Services
             await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                if (_socket is { State: WebSocketState.Open }
+                bool HasActiveGuardTransport() => _socket is { State: WebSocketState.Open }
                     && _browser is { HasExited: false }
-                    && _internetEnabledAtLaunch == internetEnabled
-                    && _fetchGuardReady
                     && _readerTask is { IsCompleted: false }
-                    && Volatile.Read(ref _uncontrolledChildTargetDetected) == 0)
-                    return;
+                    && Volatile.Read(ref _uncontrolledChildTargetDetected) == 0;
+                bool CanReuseSession() => HasActiveGuardTransport()
+                    && _internetEnabledAtLaunch == internetEnabled && _fetchGuardReady;
+                Task RequireCurrentInternetOptInAsync() => BrowserOfflineEgressPolicy.RequireCurrentInternetOptInAsync(
+                    internetEnabled,
+                    async token => (await InternetClient.Current.GetStatusIfRunningAsync(token).ConfigureAwait(false)).Enabled,
+                    ct);
+                if (CanReuseSession())
+                {
+                    await RequireCurrentInternetOptInAsync().ConfigureAwait(false);
+                    // The reader can settle independently while the lookup is in flight.
+                    if (CanReuseSession()) return;
+                }
 
                 await StopCoreAsync(ct).ConfigureAwait(false);
                 _internetEnabledAtLaunch = internetEnabled;
@@ -412,6 +421,7 @@ namespace PaRuX.Services
                         info.ArgumentList.Add(switchArgument);
                 }
                 info.ArgumentList.Add("about:blank");
+                await RequireCurrentInternetOptInAsync().ConfigureAwait(false);
                 _browser = Process.Start(info) ?? throw new InvalidOperationException("Could not start the dedicated developer browser.");
                 // The job is a lifetime boundary, not a browser network sandbox.
                 // Offline setup cannot publish a control connection after an unconfirmed assignment.
@@ -470,8 +480,9 @@ namespace PaRuX.Services
                 await SendCommandAsync("Fetch.enable", new {
                     patterns = new[] { new { urlPattern = "*", requestStage = "Request" } }
                 }, ct).ConfigureAwait(false);
-                if (Volatile.Read(ref _uncontrolledChildTargetDetected) != 0)
-                    throw new InvalidOperationException("Uncontrolled browser target appeared during guard setup.");
+                await RequireCurrentInternetOptInAsync().ConfigureAwait(false);
+                if (!HasActiveGuardTransport())
+                    throw new InvalidOperationException("The private browser control connection did not remain guarded during setup.");
                 _fetchGuardReady = true;
                 // A browser launched while Internet is ON has no egress sink. Watch the switch, and close the browser
                 // when it goes OFF, so its WebSocket and WebRTC connections do not outlive the switch.

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace PaRuX.Services
 {
@@ -29,6 +31,30 @@ namespace PaRuX.Services
         {
             if (!internetEnabled && !observed)
                 throw new InvalidOperationException("Offline developer browser requires a verified app-lifetime job.");
+        }
+
+        /// <summary>Require a new positive reading before admitting an online process or session.
+        /// This is a point-in-time policy observation, not a network or OS boundary.</summary>
+        internal static async Task RequireCurrentInternetOptInAsync(bool requestedOnline,
+            Func<CancellationToken, Task<bool>> readRunningCore, CancellationToken ct, TimeSpan? readTimeout = null)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!requestedOnline) return; // A stale OFF request must never widen authority.
+
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(readTimeout ?? TimeSpan.FromSeconds(2));
+            bool enabled = false;
+            try
+            {
+                enabled = await readRunningCore(deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // Refuse an unavailable lookup without exposing transport details.
+            }
+            ct.ThrowIfCancellationRequested();
+            if (!enabled || deadline.IsCancellationRequested)
+                throw new InvalidOperationException("The developer browser could not confirm the current Internet opt-in.");
         }
 
         /// <summary>The switches to add while Internet is OFF, routing non-loopback traffic to the sink port.</summary>
