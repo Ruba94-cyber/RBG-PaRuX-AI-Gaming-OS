@@ -10,6 +10,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using PaRuX.Contracts;
@@ -51,6 +52,7 @@ namespace PaRuX.Views
         private readonly Button _nextPage = new() { Content = T("Next", "Successivo"), MinHeight = 40 };
         private readonly TextBlock _pageStatus = new() { VerticalAlignment = VerticalAlignment.Center };
         private int _pageIndex;
+        private int _pageRenderRevision;
         private readonly MediaGalleryDeleteCoordinator _deleteCoordinator = new();
 
         private readonly List<MediaGalleryItem> _allItems = new();
@@ -74,6 +76,7 @@ namespace PaRuX.Views
             Unloaded += (_, _) =>
             {
                 ++_videoHandoffCards;
+                ++_pageRenderRevision;
                 GamingManager.Current.StateChanged -= OnThumbnailGamingStateChanged;
                 _refreshCts?.Cancel();
                 _thumbnailCts?.Cancel();
@@ -178,8 +181,8 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(_pageStatus, "MediaGallery_PageStatus_Text");
             AutomationProperties.SetName(_previousPage, T("Previous media page", "Pagina multimediale precedente"));
             AutomationProperties.SetName(_nextPage, T("Next media page", "Pagina multimediale successiva"));
-            _previousPage.Click += (_, _) => { _pageIndex--; ApplyFilterAndSort(); };
-            _nextPage.Click += (_, _) => { _pageIndex++; ApplyFilterAndSort(); };
+            _previousPage.Click += (_, _) => NavigateGalleryPage(_previousPage, -1);
+            _nextPage.Click += (_, _) => NavigateGalleryPage(_nextPage, 1);
             var pager = new StackPanel
             {
                 Orientation = Orientation.Horizontal, Spacing = 12,
@@ -337,8 +340,57 @@ namespace PaRuX.Views
             return results;
         }
 
-        private void ApplyFilterAndSort()
+        private void NavigateGalleryPage(Button outgoing, int direction)
         {
+            if (XamlRoot is not { } root || !outgoing.IsEnabled || !OwnsGalleryPagerButton(outgoing, root)) return;
+            _pageIndex += direction;
+            ApplyFilterAndSort(outgoing);
+        }
+
+        private void UpdateGalleryPagerButtons(bool hasPrevious, bool hasNext, Button? requestedBy, int revision)
+        {
+            if (revision != _pageRenderRevision) return;
+            Button? reverse = ReferenceEquals(requestedBy, _nextPage) && !hasNext && hasPrevious ? _previousPage
+                : ReferenceEquals(requestedBy, _previousPage) && !hasPrevious && hasNext ? _nextPage : null;
+
+            // Hand off keyboard focus only on an explicit page turn whose
+            // outgoing control still owns it, before making that button unavailable.
+            if (requestedBy is not null && reverse is not null && XamlRoot is { } root
+                && OwnsGalleryPagerButton(requestedBy, root) && OwnsGalleryPagerButton(reverse, root)
+                && ReferenceEquals(FocusManager.GetFocusedElement(root), requestedBy))
+            {
+                reverse.IsEnabled = true;
+                if (revision == _pageRenderRevision && OwnsGalleryPagerButton(requestedBy, root)
+                    && OwnsGalleryPagerButton(reverse, root)
+                    && ReferenceEquals(FocusManager.GetFocusedElement(root), requestedBy))
+                    reverse.Focus(FocusState.Programmatic);
+            }
+
+            // Focus/enable notifications can render another page synchronously.
+            if (revision != _pageRenderRevision) return;
+            _previousPage.IsEnabled = hasPrevious;
+            if (revision == _pageRenderRevision) _nextPage.IsEnabled = hasNext;
+        }
+
+        private bool OwnsGalleryPagerButton(Button button, XamlRoot root)
+        {
+            if (!IsLoaded || !button.IsLoaded || !ReferenceEquals(XamlRoot, root)
+                || !ReferenceEquals(button.XamlRoot, root)) return false;
+            bool owns = false;
+            DependencyObject? current = button;
+            for (int depth = 0; depth < 128 && current is UIElement element; depth++)
+            {
+                if (element.Visibility != Visibility.Visible) return false;
+                if (ReferenceEquals(element, this)) owns = true;
+                if (ReferenceEquals(element, root.Content)) return owns;
+                current = VisualTreeHelper.GetParent(element);
+            }
+            return false;
+        }
+
+        private void ApplyFilterAndSort(Button? requestedBy = null)
+        {
+            int revision = ++_pageRenderRevision;
             // A page/filter switch invalidates old thumbnail targets immediately.
             // The in-flight request owns its CTS until its own finally block.
             _thumbnailCts?.Cancel();
@@ -358,8 +410,6 @@ namespace PaRuX.Views
             _pageIndex = page.PageIndex;
             _pageStatus.Text = page.TotalMatches + T(" results · page ", " risultati · pagina ")
                 + (page.PageIndex + 1) + "/" + page.PageCount;
-            _previousPage.IsEnabled = page.PageIndex > 0;
-            _nextPage.IsEnabled = page.PageIndex + 1 < page.PageCount;
             _pageStatus.Visibility = page.TotalMatches == 0 ? Visibility.Collapsed : Visibility.Visible;
 
             ++_videoHandoffCards;
@@ -381,6 +431,8 @@ namespace PaRuX.Views
                 _thumbnailCts = request;
                 _ = PopulateVideoThumbnailsAsync(_visibleVideoThumbnails.ToArray(), request);
             }
+
+            UpdateGalleryPagerButtons(page.PageIndex > 0, page.PageIndex + 1 < page.PageCount, requestedBy, revision);
         }
 
         private void OnThumbnailGamingStateChanged(object? sender, EventArgs e)

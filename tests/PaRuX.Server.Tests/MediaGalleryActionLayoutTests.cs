@@ -28,6 +28,33 @@ public sealed class MediaGalleryActionLayoutTests
     }
 
     [Fact]
+    public void Explicit_gallery_paging_hands_off_exact_focus_only_at_a_boundary()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "MediaGalleryView.cs"));
+        Assert.Contains("NavigateGalleryPage(_previousPage, -1)", view);
+        Assert.Contains("NavigateGalleryPage(_nextPage, 1)", view);
+        int start = view.IndexOf("private void NavigateGalleryPage(", StringComparison.Ordinal);
+        int update = view.IndexOf("private void UpdateGalleryPagerButtons(", StringComparison.Ordinal);
+        int check = view.IndexOf("private bool OwnsGalleryPagerButton(", StringComparison.Ordinal);
+        int render = view.IndexOf("private void ApplyFilterAndSort(", StringComparison.Ordinal);
+        Assert.True(start >= 0 && update > start && check > update && render > check);
+        Assert.Contains("ApplyFilterAndSort(outgoing);", view[start..update]);
+        string pager = view[update..check];
+        Assert.Contains("ReferenceEquals(FocusManager.GetFocusedElement(root), requestedBy)", pager);
+        int focus = pager.IndexOf("reverse.Focus(FocusState.Programmatic);", StringComparison.Ordinal);
+        int retire = pager.IndexOf("_previousPage.IsEnabled = hasPrevious;", StringComparison.Ordinal);
+        Assert.True(focus >= 0 && retire > focus);
+        Assert.Contains("if (revision != _pageRenderRevision) return;", pager[focus..retire]);
+        Assert.Contains("ReferenceEquals(element, root.Content)", view[check..render]);
+        Assert.Contains("Visibility != Visibility.Visible", view[check..render]);
+        Assert.Contains("private void ApplyFilterAndSort(Button? requestedBy = null)", view);
+        Assert.Contains("UpdateGalleryPagerButtons(page.PageIndex > 0, page.PageIndex + 1 < page.PageCount, requestedBy, revision);", view);
+    }
+
+    [Fact]
     public void The_view_measures_the_existing_buttons_with_no_reparenting_or_focus_calls()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);
