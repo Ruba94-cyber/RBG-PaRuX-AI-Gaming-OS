@@ -37,6 +37,39 @@ public sealed class MediaSetupCheckpointReviewTests
     }
 
     [Fact]
+    public void Guided_music_displays_and_rechecks_the_optional_exact_publisher_file_path()
+    {
+        var status = Pending("music", "music-model");
+        status.DiscoveryLastSuccessUtc = DateTime.UtcNow;
+        var proof = status.CheckpointReview! with { PublisherFilePath = "new-folder/" + Filename };
+        status.CheckpointReview = proof;
+        var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        string json = System.Text.Json.JsonSerializer.Serialize(status, options);
+        var returned = System.Text.Json.JsonSerializer.Deserialize<MediaSetupStatus>(json, options)!;
+        Assert.Equal(proof, returned.CheckpointReview);
+        Assert.Contains("Publisher file: " + proof.PublisherFilePath, MediaSetupPresenter.CheckpointReviewNote(proof, false));
+        Assert.Contains("File del fornitore: " + proof.PublisherFilePath, MediaSetupPresenter.CheckpointReviewNote(proof, true));
+        var approval = Assert.IsType<MediaSetupPresenter.CheckpointApproval>(
+            MediaSetupPresenter.CheckpointApproval.Capture("music", returned));
+        returned.CheckpointReview = proof with { PublisherFilePath = "other-folder/" + Filename };
+        Assert.False(approval.Matches("music", returned));
+        returned.CheckpointReview = proof with { PublisherFilePath = "../" + Filename };
+        Assert.Equal(MediaSetupPresenter.CheckpointReviewState.Unconfirmed,
+            MediaSetupPresenter.ReadCheckpointReview("music", returned, out _));
+        returned.CheckpointReview = proof with { PublisherFilePath = null };
+        Assert.DoesNotContain("publisherFilePath", System.Text.Json.JsonSerializer.Serialize(returned, options));
+        Assert.DoesNotContain("Publisher file:", MediaSetupPresenter.CheckpointReviewNote(returned.CheckpointReview, false));
+        Assert.NotNull(MediaSetupPresenter.CheckpointApproval.Capture("music", returned));
+
+        const string dialogPath = "src/PaRuX.App/Views/MediaSetupCard.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, dialogPath))) root = root.Parent;
+        Assert.NotNull(root);
+        string dialog = File.ReadAllText(Path.Combine(root.FullName, dialogPath));
+        Assert.Contains("CheckpointReviewNote(offer.Review, UiText.IsItalian)", dialog);
+    }
+
+    [Fact]
     public void Older_or_partial_offer_cannot_send_a_download_action()
     {
         var status = Pending();

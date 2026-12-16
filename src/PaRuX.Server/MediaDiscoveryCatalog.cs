@@ -35,6 +35,9 @@ internal sealed class MediaDiscoveredCandidate
     public List<string> Strengths { get; set; } = new();
     public DateTime FirstSeenUtc { get; set; }
     public DateTime LastSeenUtc { get; set; }
+    // Music-only: older tree reviews checked one fixed folder, not canonical-leaf uniqueness.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int MusicSourcePathReviewVersion { get; set; }
 
     internal static string MakeKey(string repo, string revision, string path) => repo + "@" + revision + ":" + path;
 }
@@ -48,6 +51,9 @@ internal sealed class MediaInspectedRepo
     // Older reviews did not record the publisher pipeline and must be inspected again.
     public string? PipelineTag { get; set; }
     public bool PublisherDeclaredPipeline { get; set; }
+    // Music-only: older tree reviews checked one fixed folder, not canonical-leaf uniqueness.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int MusicSourcePathReviewVersion { get; set; }
     /// <summary>accepted or rejected:&lt;reason&gt;.</summary>
     public string Outcome { get; set; } = string.Empty;
 }

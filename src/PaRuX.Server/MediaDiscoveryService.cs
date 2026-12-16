@@ -753,7 +753,8 @@ internal sealed class MediaDiscoveryService
 
         // An immutable revision pins file bytes. It neither pins the search-side
         // pipeline declaration nor makes a rejected review relevant to a new pipeline.
-        if (known.PipelineTag != pipelineTag || known.PublisherDeclaredPipeline != (repo.PipelineTag is not null))
+        if (known.PipelineTag != pipelineTag || known.PublisherDeclaredPipeline != (repo.PipelineTag is not null)
+            || (pipelineTag == "text-to-audio" && known.MusicSourcePathReviewVersion != MusicDiscoveryOffer.SourcePathReviewVersion))
             return false;
 
         reviewed = catalog.Candidates.Where(c => string.Equals(c.RepoId, repo.Id, StringComparison.OrdinalIgnoreCase)
@@ -804,6 +805,7 @@ internal sealed class MediaDiscoveryService
         {
             RepoId = repo.Id, Revision = repo.Sha ?? string.Empty, PipelineTag = pipelineTag,
             PublisherDeclaredPipeline = repo.PipelineTag is not null,
+            MusicSourcePathReviewVersion = pipelineTag == "text-to-audio" ? MusicDiscoveryOffer.SourcePathReviewVersion : 0,
             InspectedUtc = now, Outcome = outcome
         });
     }

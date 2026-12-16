@@ -83,6 +83,7 @@ namespace PaRuX.Services
                 || review.Source is not ("discovered" or "seed") || review.Source != status.CheckpointOfferSource
                 || (review.Source == "discovered" && !IsCurrentObservation(status.DiscoveryLastSuccessUtc, nowUtc ?? DateTime.UtcNow))
                 || !SafeFileName(review.FileName) || !SafeRepository(review.Repository)
+                || (review.PublisherFilePath is not null && !SafePublisherFilePath(review))
                 || ModelRevisionIdentity.Normalize(review.Revision) is not { } revision || revision != review.Revision
                 || !LowerHex(review.Sha256, 64) || review.SizeBytes <= 0 || review.SizeBytes != steps[0].SizeBytes
                 || review.PublisherLicense is not { Length: > 0 } license || license != steps[0].License
@@ -139,6 +140,14 @@ namespace PaRuX.Services
                 && !part.Contains("..", StringComparison.Ordinal)
                 && part.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-' or '.'));
 
+        private static bool SafePublisherFilePath(MediaSetupCheckpointReview review) =>
+            review.Type == "music" && review.Source == "discovered"
+            && review.PublisherFilePath is { Length: > 0 and <= 512 } path
+            && path.Split('/') is { Length: >= 2 and <= 6 } parts && parts[^1] == review.FileName
+            && parts[..^1].All(folder => folder is { Length: >= 1 and <= 64 }
+                && char.IsAsciiLetterOrDigit(folder[0]) && char.IsAsciiLetterOrDigit(folder[^1])
+                && folder.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_'));
+
         internal static string CheckpointReviewNote(MediaSetupCheckpointReview value, bool italian)
         {
             string Text(string en, string it) => italian ? it : en;
@@ -146,6 +155,8 @@ namespace PaRuX.Services
                 ? Text("Discovered checkpoint", "Checkpoint rilevato") : Text("Bundled catalogue checkpoint", "Checkpoint del catalogo integrato");
             return heading + ": " + value.FileName + "\n"
                 + Text("Publisher repository: ", "Repository del fornitore: ") + value.Repository + "\n"
+                + (SafePublisherFilePath(value)
+                    ? Text("Publisher file: ", "File del fornitore: ") + value.PublisherFilePath + "\n" : string.Empty)
                 + Text("Immutable revision: ", "Revisione immutabile: ") + value.Revision + "\n"
                 + Text("Exact size: ", "Dimensione esatta: ") + value.SizeBytes.ToString("N0",
                     italian ? System.Globalization.CultureInfo.GetCultureInfo("it-IT") : System.Globalization.CultureInfo.InvariantCulture)

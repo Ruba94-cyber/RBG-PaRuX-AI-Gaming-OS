@@ -17,6 +17,7 @@ public sealed class GuidedFixedCheckpointReadmissionTests
     [InlineData("music", "expired", false)]
     [InlineData("cutout", "expired", false)]
     [InlineData("music", "same-artifact-new-batch", true)]
+    [InlineData("music", "same-bytes-relocated", false)]
     [InlineData("cutout", "same-artifact-new-batch", true)]
     public async Task Before_model_acquisition_the_existing_workflow_rechecks_its_exact_publisher_offer(
         string type, string change, bool expectedAdmission)
@@ -63,10 +64,18 @@ public sealed class GuidedFixedCheckpointReadmissionTests
                     "unavailable" => Snapshot(type, null, newer, "fixture unavailable"),
                     "expired" => Snapshot(type, Candidate(type, batch.AddDays(-2), 'a'), batch.AddDays(-2)),
                     "same-artifact-new-batch" => Snapshot(type, Candidate(type, newer, 'a'), newer),
+                    "same-bytes-relocated" => Snapshot(type, Relocated(newer), newer),
                     _ => live
                 };
             }
         };
+
+        static MediaDiscoveredCandidate Relocated(DateTime newer)
+        {
+            var changed = Candidate("music", newer, 'a');
+            changed.Path = "assets/models/" + MusicWorkflow.CheckpointFileName;
+            return changed;
+        }
 
         string offer = Assert.IsType<string>(service.GetStatus(type, discover: true).CheckpointOffer);
         service.Start(type, discover: true, checkpointOffer: offer);
@@ -106,7 +115,8 @@ public sealed class GuidedFixedCheckpointReadmissionTests
             Capability = music ? MusicDiscoveryOffer.Capability : CutoutDiscoveryOffer.Capability,
             RegistryFamilyId = music ? MusicDiscoveryOffer.Family : CutoutDiscoveryOffer.Family,
             Precision = music ? "bf16" : "fp32",
-            LastSeenUtc = seen
+            LastSeenUtc = seen,
+            MusicSourcePathReviewVersion = music ? MusicDiscoveryOffer.SourcePathReviewVersion : 0
         };
     }
 

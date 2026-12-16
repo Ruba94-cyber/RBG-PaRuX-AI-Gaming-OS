@@ -40,7 +40,12 @@ public sealed class MediaSetupStatus
 }
 
 public sealed record MediaSetupCheckpointReview(string Offer, string Type, string FileName, string Repository,
-    string Revision, long SizeBytes, string Sha256, string PublisherLicense, string Source);
+    string Revision, long SizeBytes, string Sha256, string PublisherLicense, string Source)
+{
+    /// <summary>Optional exact remote file path reviewed for guided music, not a URL or local destination.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PublisherFilePath { get; init; }
+}
 
 public sealed class MediaSetupStepDto
 {

@@ -89,6 +89,84 @@ public sealed class MusicDiscoveryOfferTests
     }
 
     [Fact]
+    public void Fresh_relocated_AIO_uses_its_reviewed_source_without_renaming_or_expanding_the_local_artifact()
+    {
+        string path = "release-v2/assets/" + MusicWorkflow.CheckpointFileName;
+        var same = Repo();
+        var moved = Assert.IsType<MediaDiscoveredCandidate>(MusicDiscoveryOffer.FromListing(same, new[] { File(path: path) }, Now));
+        var prior = Assert.IsType<MediaDiscoveredCandidate>(MusicDiscoveryOffer.FromListing(same, new[] { File() }, Now));
+        Assert.Equal((prior.RepoId, prior.Revision, prior.FileName, prior.SizeBytes, prior.Sha256, prior.License),
+            (moved.RepoId, moved.Revision, moved.FileName, moved.SizeBytes, moved.Sha256, moved.License));
+        Assert.Equal(path, moved.Path);
+        Assert.NotEqual(prior.Key, moved.Key);
+
+        var plan = MediaSetupPlanner.PlanGuidedMusic(true, MusicCheckpointInventory.Missing, ReferencePc, moved, Now, usable: true);
+        var earlierPlan = MediaSetupPlanner.PlanGuidedMusic(true, MusicCheckpointInventory.Missing, ReferencePc, prior, Now, usable: true);
+        var step = Assert.Single(plan.Steps.Where(row => row.IsDiscovered));
+        Assert.Equal(MusicWorkflow.CheckpointFileName, step.FileName);
+        Assert.Equal(path, MusicDiscoveryOffer.ReviewedStepPath(step));
+        Assert.Equal(ModelDiscoveryIdentity.PinnedUrl(moved.RepoId, moved.Revision, path), step.DownloadUrl);
+        Assert.NotEqual(MediaSetupPlanner.CheckpointOfferToken(earlierPlan, "music"),
+            MediaSetupPlanner.CheckpointOfferToken(plan, "music"));
+        Assert.Null(MusicDiscoveryOffer.ReviewedStepPath(step with { PublisherFilePath = prior.Path }));
+        Assert.Null(MusicDiscoveryOffer.ReviewedStepPath(step with { DownloadUrl = earlierPlan.Steps.Last().DownloadUrl }));
+        Assert.Null(MusicDiscoveryOffer.ReviewedStepPath(step with { Sha256 = null }));
+        Assert.Null(MusicDiscoveryOffer.ReviewedStepPath(step with { FileName = "renamed.safetensors" }));
+
+        MediaDiscoveryLive.Snapshot Observe(MediaDiscoveredCandidate candidate) =>
+            new(MediaCatalogue.Shipped, (Now, Now, null, "ok"), ReviewedMusic: candidate);
+        Assert.True(MediaSetupPlanner.IsCurrentGuidedFixedCheckpointOffer("music", step, Observe(moved), Now));
+        Assert.False(MediaSetupPlanner.IsCurrentGuidedFixedCheckpointOffer("music", step, Observe(prior), Now));
+        moved.MusicSourcePathReviewVersion = 0;
+        Assert.False(MusicDiscoveryOffer.IsEligible(moved));
+        Assert.False(MediaSetupPlanner.IsCurrentGuidedFixedCheckpointOffer("music", step, Observe(moved), Now));
+    }
+
+    [Theory]
+    [InlineData("split_files")]
+    [InlineData("splitFiles")]
+    [InlineData("checkpoints/shards")]
+    [InlineData("checkpoints/helpers")]
+    [InlineData("checkpoints/auxiliary-assets")]
+    [InlineData("checkpoints/../models")]
+    [InlineData(".hidden")]
+    [InlineData("checkpoints/other name")]
+    [InlineData("https://elsewhere")]
+    public void Unsafe_or_component_paths_never_become_music_candidates(string folder) =>
+        Assert.Null(MusicDiscoveryOffer.FromListing(Repo(),
+            new[] { File(path: folder + "/" + MusicWorkflow.CheckpointFileName) }, Now));
+
+    [Fact]
+    public void Duplicate_canonical_leaves_are_ambiguous_before_following_one_url()
+    {
+        string path = "assets/" + MusicWorkflow.CheckpointFileName;
+        Assert.Null(MusicDiscoveryOffer.FromListing(Repo(), new[] { File(), File(path: path) }, Now));
+        Assert.Null(MusicDiscoveryOffer.FromListing(Repo(), new[] { File(), File(sha: null, path: path) }, Now));
+        Assert.Null(MusicDiscoveryOffer.FromListing(Repo(), new[] { File(), File(path: path.ToUpperInvariant()) }, Now));
+        Assert.Null(MusicDiscoveryOffer.FromListing(Repo(), new[] { File(path: "assets/renamed.safetensors") }, Now));
+        Assert.Null(MusicDiscoveryOffer.FromListing(Repo(), new[] { File(path: path, sha: null) }, Now));
+    }
+
+    [Fact]
+    public void Installer_uses_only_the_reviewed_source_path_and_keeps_the_existing_destination()
+    {
+        const string relative = "src/PaRuX.Server/MediaSetupService.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !System.IO.File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = System.IO.File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = source.IndexOf("private async Task InstallMusicModelAsync(", StringComparison.Ordinal);
+        int end = source.IndexOf("    private ", start + 1, StringComparison.Ordinal);
+        string install = source[start..end];
+        Assert.Contains("? MusicDiscoveryOffer.ReviewedStepPath(step) : MusicWorkflow.RepositoryPath", install);
+        Assert.Contains("string destination = MusicService.CheckpointPath;", install);
+        Assert.Contains("RepositoryPath = repositoryPath,", install);
+        Assert.Contains("Sha256 = MusicWorkflow.CheckpointSha256", install);
+        Assert.True(install.IndexOf("if (repositoryPath is null)", StringComparison.Ordinal)
+            < install.IndexOf("_downloads.CreateCompanionDownloadAsync", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Guide_binds_exact_current_revision_and_hardware_without_switching_the_installed_model()
     {
         var item = MusicDiscoveryOffer.FromListing(Repo(), new[] { File() }, Now)!;

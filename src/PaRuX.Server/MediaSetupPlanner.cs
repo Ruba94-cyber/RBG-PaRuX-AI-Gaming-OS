@@ -8,7 +8,10 @@ internal enum MediaSetupStepState { Done, Pending, Blocked }
 internal sealed record MediaSetupStep(
     string Id, string Title, MediaSetupStepState State, long SizeBytes, string Detail,
     string? FileName = null, string? RepoId = null, string? DownloadUrl = null, string? Revision = null, string License = "",
-    string? Sha256 = null, bool IsDiscovered = false, string? FamilyId = null, string? RegistryFamilyId = null);
+    string? Sha256 = null, bool IsDiscovered = false, string? FamilyId = null, string? RegistryFamilyId = null)
+{
+    internal string? PublisherFilePath { get; init; }
+}
 
 internal sealed record MediaSetupPlan(IReadOnlyList<MediaSetupStep> Steps, DateTime? DiscoveryLastSuccessUtc = null,
     string? HistoricalCheckpointName = null, DateTime? HistoricalCheckpointObservedUtc = null)
@@ -147,7 +150,8 @@ internal static class MediaSetupPlanner
                 chosen.SizeBytes, "Current publisher listing matches the reviewed AIO checkpoint. " + fit.Reason
                     + (cudaBootstrap ? CudaBootstrapFitNote(hardware) : string.Empty),
                 chosen.FileName, chosen.RepoId, ModelDiscoveryIdentity.PinnedUrl(chosen.RepoId, chosen.Revision, chosen.Path),
-                chosen.Revision, chosen.License, chosen.Sha256, true, MusicDiscoveryOffer.Family);
+                chosen.Revision, chosen.License, chosen.Sha256, true, MusicDiscoveryOffer.Family)
+            { PublisherFilePath = chosen.Path };
         }
         else
         {
@@ -509,7 +513,8 @@ internal static class MediaSetupPlanner
         MediaDiscoveredCandidate? candidate = type switch
         {
             "music" when reviewed.Id == MusicStepId && snapshot.ReviewedMusic is { } music
-                && MusicDiscoveryOffer.IsEligible(music) => music,
+                && MusicDiscoveryOffer.IsEligible(music)
+                && MusicDiscoveryOffer.ReviewedStepPath(reviewed) == music.Path => music,
             "cutout" when reviewed.Id == CutoutModelStepId && snapshot.ReviewedCutout is { } cutout
                 && CutoutDiscoveryOffer.IsEligible(cutout) => cutout,
             _ => null
@@ -526,7 +531,7 @@ internal static class MediaSetupPlanner
     internal static string? CheckpointOfferToken(MediaSetupPlan plan, string type)
     {
         MediaSetupStep? step = plan.Steps.FirstOrDefault(s => s.Id == GuidedCheckpointStepId(type) && s.State == MediaSetupStepState.Pending);
-        if (step is null) return null;
+        if (step is null || (type == "music" && step.IsDiscovered && MusicDiscoveryOffer.ReviewedStepPath(step) is null)) return null;
         byte[] offer = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
             new { type, step.FileName, step.RepoId, step.DownloadUrl, step.Revision, step.SizeBytes, step.Sha256, step.License, step.IsDiscovered, step.FamilyId, step.RegistryFamilyId });
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(offer)).ToLowerInvariant();

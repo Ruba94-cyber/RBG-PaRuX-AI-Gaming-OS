@@ -276,7 +276,8 @@ public sealed class MediaSetupService
                     if (checkpoint.FileName is { } file && checkpoint.RepoId is { } repository &&
                         checkpoint.Revision is { } revision && checkpoint.Sha256 is { } sha256)
                         status.CheckpointReview = new(offer, type, file, repository, revision, checkpoint.SizeBytes, sha256,
-                            checkpoint.License, source);
+                            checkpoint.License, source)
+                        { PublisherFilePath = type == "music" && checkpoint.IsDiscovered ? checkpoint.PublisherFilePath : null };
                 }
             }
             // A settled block described the old plan. A current fit/offer or
@@ -679,10 +680,9 @@ public sealed class MediaSetupService
 
     private async Task InstallMusicModelAsync(MediaSetupStep step, CancellationToken ct)
     {
-        if (step.IsDiscovered && (!MusicDiscoveryOffer.IsSupportedSource(step.RepoId, step.Revision, MusicWorkflow.RepositoryPath,
-            step.SizeBytes, step.Sha256, step.License)
-            || step.FileName != MusicWorkflow.CheckpointFileName || step.FamilyId != MusicDiscoveryOffer.Family
-            || step.DownloadUrl != ModelDiscoveryIdentity.PinnedUrl(step.RepoId!, step.Revision!, MusicWorkflow.RepositoryPath)))
+        string? repositoryPath = step.IsDiscovered
+            ? MusicDiscoveryOffer.ReviewedStepPath(step) : MusicWorkflow.RepositoryPath;
+        if (repositoryPath is null)
             throw new MediaSetupException(step.Id, "The reviewed music checkpoint offer is no longer valid.");
         string source = Path.Combine(ModelDownloadService.ModelsDirectory, MusicWorkflow.CheckpointFileName);
         string destination = MusicService.CheckpointPath;
@@ -695,7 +695,7 @@ public sealed class MediaSetupService
                 {
                     Role = "music", Folder = "checkpoints", FileName = MusicWorkflow.CheckpointFileName, Fetchable = true,
                     Repository = step.IsDiscovered ? step.RepoId : MusicWorkflow.Repository,
-                    RepositoryPath = MusicWorkflow.RepositoryPath,
+                    RepositoryPath = repositoryPath,
                     Revision = step.IsDiscovered ? step.Revision : MusicWorkflow.Revision,
                     PinnedSizeBytes = MusicWorkflow.CheckpointBytes, Sha256 = MusicWorkflow.CheckpointSha256
                 };
