@@ -192,6 +192,40 @@ public sealed class ChatVideoRangePolicyTests
     }
 
     [Theory]
+    [InlineData(300, 1500000, false)] // 450 ms
+    [InlineData(300, -1500000, false)] // 150 ms
+    [InlineData(300, 600000, true)]
+    [InlineData(300, -600000, true)]
+    [InlineData(300, 600001, false)]
+    [InlineData(300, -600001, false)]
+    [InlineData(750, 1500000, true)]
+    [InlineData(750, -1500001, false)]
+    [InlineData(2500, 1000000, true)]
+    [InlineData(2500, -1000000, true)]
+    [InlineData(2500, 1500000, true)]
+    [InlineData(2500, 1500001, false)]
+    public void Clip_output_drift_is_bounded_by_the_reviewed_length_and_absolute_ceiling(
+        int requestMilliseconds, long driftTicks, bool accepted)
+    {
+        TimeSpan length = TimeSpan.FromMilliseconds(requestMilliseconds);
+        var range = new ChatVideoRange(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1) + length);
+        var request = Assert.IsType<ChatVideoClipRequest>(
+            ChatVideoRangePolicy.ResolveClipRequest(TimeSpan.FromSeconds(10), range, removeAudio: false));
+        TimeSpan output = length + TimeSpan.FromTicks(driftTicks);
+        Assert.Equal(accepted, ChatVideoRangePolicy.DurationMatches(range, output));
+        Assert.Equal(accepted, ChatVideoRangePolicy.MatchesClipOutput(request, output, 1_024, true, 1));
+    }
+
+    [Fact]
+    public void A_perfect_rendered_duration_does_not_admit_a_shorter_than_minimum_request()
+    {
+        TimeSpan length = TimeSpan.FromMilliseconds(300) - TimeSpan.FromTicks(1);
+        var range = new ChatVideoRange(TimeSpan.Zero, length);
+        Assert.Null(ChatVideoRangePolicy.ResolveClipRequest(TimeSpan.FromSeconds(1), range, removeAudio: false));
+        Assert.False(ChatVideoRangePolicy.DurationMatches(range, length));
+    }
+
+    [Theory]
     [InlineData(0, 0, 1)]
     [InlineData(8, -1, 2)]
     [InlineData(8, 2, 1)]

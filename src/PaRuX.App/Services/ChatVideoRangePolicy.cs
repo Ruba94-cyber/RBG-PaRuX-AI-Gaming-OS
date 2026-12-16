@@ -266,9 +266,15 @@ internal static class ChatVideoRangePolicy
         && (!request.RemoveAudio || expectAudio == false)
         && (expectAudio switch { true => outputTracks is > 0, false => outputTracks == 0, null => false });
 
-    internal static bool DurationMatches(ChatVideoRange range, TimeSpan outputDuration) =>
-        CanExport(range) && outputDuration > TimeSpan.Zero
-        && Math.Abs((outputDuration - range.Length).TotalMilliseconds) <= 150;
+    internal static bool DurationMatches(ChatVideoRange range, TimeSpan outputDuration)
+    {
+        if (!CanExport(range) || outputDuration <= TimeSpan.Zero) return false;
+        long requestedTicks = range.Length.Ticks;
+        // The fixed tolerance could accept half of a very short reviewed trim.
+        // Keep the existing ceiling, but limit shorter requests to 20% drift.
+        long toleranceTicks = Math.Min(150L * TimeSpan.TicksPerMillisecond, requestedTicks / 5);
+        return Math.Abs(outputDuration.Ticks - requestedTicks) <= toleranceTicks;
+    }
 
     internal static string FormatMark(TimeSpan mark) =>
         (mark.Ticks / TimeSpan.TicksPerMillisecond / 1000m).ToString("0.000", CultureInfo.InvariantCulture);
