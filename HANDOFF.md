@@ -1,3 +1,5 @@
+- **Windows PRX-AUTO-001 / combine outputs:** Choose two numbered steps and their input priority to append a blank final step to the current draft. The new card can be undone only while unchanged and unused, without affecting other drafts or authorizing execution. The 120 linked checks and three source parses passed. Native WinUI, durable save and workflow execution were NOT RUN.
+
 - **Windows BIC-11 / tokenizer preparation:** A long history retains the counts actually measured for its current plan, even above the shared cache capacity. Warming the cache in another request cannot reclassify a previously estimated text within an existing plan. Ninety-five linked offline cases passed; the two new cases failed under the preceding implementation. Native tokenizer, MCP and non-llama rendered-prompt acceptance were NOT RUN.
 
 - **Windows Playnite / controller receipt:** The actual selected Playnite root and executable path are re-observed before publishing a pad profile. A temporary missing observation hides the receipt without reporting an exit. The 118 linked checks passed; native Windows, Playnite and physical controllers were NOT RUN.

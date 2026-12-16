@@ -2047,6 +2047,62 @@ namespace PaRuX.Views
                         }
                     });
                 }
+                if (!rangeVisitRetired && steps.Count >= 2 && remaining >= 1)
+                {
+                    var joinSources = steps.ToArray();
+                    var primary = new ComboBox { Header = T("First input", "Primo input") };
+                    var secondary = new ComboBox { Header = T("Second input", "Secondo input") };
+                    var join = new Button { Content = T("Add blank step using both outputs",
+                        "Aggiungi passaggio vuoto con entrambi gli output"), IsEnabled = false };
+                    AutomationProperties.SetAutomationId(primary, "Workflows_JoinOutputs_First");
+                    AutomationProperties.SetAutomationId(secondary, "Workflows_JoinOutputs_Second");
+                    AutomationProperties.SetAutomationId(join, "Workflows_JoinOutputs_Apply");
+                    for (int i = 0; i < joinSources.Length; i++)
+                    {
+                        primary.Items.Add(T("Step ", "Passaggio ") + (i + 1));
+                        secondary.Items.Add(T("Step ", "Passaggio ") + (i + 1));
+                    }
+                    void UpdateJoin() => join.IsEnabled = primary.SelectedIndex >= 0
+                        && secondary.SelectedIndex >= 0 && primary.SelectedIndex != secondary.SelectedIndex;
+                    primary.SelectionChanged += (_, _) => UpdateJoin();
+                    secondary.SelectionChanged += (_, _) => UpdateJoin();
+                    join.Click += (_, _) =>
+                    {
+                        int firstIndex = primary.SelectedIndex, secondIndex = secondary.SelectedIndex;
+                        if (!RangeVisitCurrent() || rendered != editorRender || firstIndex < 0 || secondIndex < 0
+                            || firstIndex >= joinSources.Length || secondIndex >= joinSources.Length)
+                            return;
+                        if (WorkflowStepEditor.JoinOutputsWithUndo(steps, firstIndex, joinSources[firstIndex],
+                            secondIndex, joinSources[secondIndex]) is not { } joined)
+                        {
+                            error.Text = T("Choose two distinct steps from the current draft. Nothing was changed.",
+                                "Scegli due passaggi distinti della bozza attuale. Nessuna modifica effettuata.");
+                            return;
+                        }
+                        lastFollowUp = joined;
+                        error.Text = T($"Added a blank step with inputs {firstIndex + 1}, then {secondIndex + 1}. Nothing was saved or run.",
+                            $"Aggiunto un passaggio vuoto con gli input {firstIndex + 1}, poi {secondIndex + 1}. Nulla è stato salvato o eseguito.");
+                        RenderSteps(joined.Added.Position, focusGoal: true);
+                    };
+                    rangeActions.Children.Add(new Expander
+                    {
+                        Header = T("Combine two step outputs", "Combina gli output di due passaggi"),
+                        Content = new StackPanel
+                        {
+                            Spacing = 6,
+                            Children =
+                            {
+                                new TextBlock
+                                {
+                                    Text = T("Choose the input order for a new final step. Existing steps and inputs stay unchanged.",
+                                        "Scegli l’ordine degli input per un nuovo passaggio finale. I passaggi e gli input esistenti non cambiano."),
+                                    TextWrapping = TextWrapping.Wrap
+                                },
+                                primary, secondary, join
+                            }
+                        }
+                    });
+                }
                 UpdateRangeUndo();
 
                 Action? refreshDependencyImpact = null;
@@ -2856,7 +2912,7 @@ namespace PaRuX.Views
             };
             undoFollowUp.Click += (_, _) =>
             {
-                if (!ReconnectVisitCurrent() || lastFollowUp is not { } ticket) return;
+                if (!RangeVisitCurrent() || lastFollowUp is not { } ticket) return;
                 lastFollowUp = null;
                 if (!ticket.Added.TryUndo(steps))
                 {

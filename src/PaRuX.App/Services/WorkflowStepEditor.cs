@@ -1151,6 +1151,22 @@ internal static class WorkflowStepEditor
         return inserted is int position ? new(source, new AddedDraftStep(steps, position)) : null;
     }
 
+    // Join exactly the two reviewed output cards, in the chosen priority
+    // order. This adds only a blank draft card; no existing edges are changed.
+    internal static FollowUpInsertion? JoinOutputsWithUndo(List<WorkflowStepTemplate> steps,
+        int primary, WorkflowStepTemplate expectedPrimary, int secondary, WorkflowStepTemplate expectedSecondary)
+    {
+        if (steps.Count >= MaximumSteps || primary == secondary
+            || primary < 0 || primary >= steps.Count || secondary < 0 || secondary >= steps.Count
+            || !ReferenceEquals(steps[primary], expectedPrimary)
+            || !ReferenceEquals(steps[secondary], expectedSecondary) || !HasCanonicalEdges(steps))
+            return null;
+
+        int position = steps.Count;
+        steps.Add(new WorkflowStepTemplate { DependsOnStepIndexes = [primary, secondary] });
+        return new(primary, new AddedDraftStep(steps, position));
+    }
+
     internal static DuplicatedStep? DuplicateWithUndo(List<WorkflowStepTemplate> steps, int index) =>
         TryDuplicate(steps, index) ? new DuplicatedStep(steps, index + 1) : null;
 
