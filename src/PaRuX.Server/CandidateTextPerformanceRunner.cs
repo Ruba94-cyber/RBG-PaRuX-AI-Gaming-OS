@@ -129,7 +129,7 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
 
     internal async Task<CandidateColdRunResult> RunColdDiagnosticAsync(Guid attemptId, string candidateKey,
         string managedFileName, CandidateEvaluationReviewedPublisherPin pin, CandidateColdReceiptStore store,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, CandidateColdPublicationGate? attemptPublication = null)
     {
         if (attemptId == Guid.Empty || pin?.IsValid() != true
             || !ExactTextModelProof.IsEligibleManagedFileName(managedFileName)
@@ -137,16 +137,19 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
                 out CandidateEvaluationProfileDefinition profile))
             return new("Unavailable", false, null);
         CandidateColdPerformanceRecipe recipe = CandidateColdPerformanceRecipe.V1;
+        var publication = attemptPublication ?? new CandidateColdPublicationGate();
+        using var stopRegistration = cancellationToken.UnsafeRegister(
+            static state => ((CandidateColdPublicationGate)state!).RequestStop(), publication);
         CandidateColdReceipt? receipt = null;
         var result = await RunCoreAsync(candidateKey, managedFileName, profile, _ => { }, _ => { },
             cancellationToken, pin, recipe, async (record, ct, stop) =>
             {
                 // This writer cannot reach the ordinary measured evidence ledger.
                 CandidateColdReceipt draft = CandidateColdReceipt.Create(attemptId, record, recipe);
-                bool saved = await _evidence.TryCommitColdReceiptAsync(draft, store, ct, stop).ConfigureAwait(false);
+                bool saved = await _evidence.TryCommitColdReceiptAsync(draft, store, ct, stop, publication).ConfigureAwait(false);
                 if (saved) receipt = draft;
                 return saved;
-            }).ConfigureAwait(false);
+            }, publication).ConfigureAwait(false);
         return new(!result.Committed && result.Status == "Completed" ? "Unavailable" : result.Status,
             result.Committed, receipt);
     }
@@ -155,7 +158,8 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
         CandidateEvaluationProfileDefinition profile, Action<string> refuse, Action<TextLaunchDescriptor?> launched,
         CancellationToken cancellationToken, CandidateEvaluationReviewedPublisherPin? reviewedPublisherPin,
         CandidateColdPerformanceRecipe? coldRecipe = null,
-        Func<CandidatePerformanceEvidence, CancellationToken, Func<bool>?, Task<bool>>? coldWriter = null)
+        Func<CandidatePerformanceEvidence, CancellationToken, Func<bool>?, Task<bool>>? coldWriter = null,
+        CandidateColdPublicationGate? coldPublication = null)
     {
         if (cancellationToken.IsCancellationRequested) return new("Cancelled", false, null);
         CandidateEvidenceIdentity? identity;
@@ -184,12 +188,12 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
         Task monitor = MonitorGamingAsync(runCts, monitorCts.Token);
         try
         {
-            if (_gamingActive()) return await CommitAsync(record, "Unavailable", runCts.Token, coldWriter).ConfigureAwait(false);
+            if (_gamingActive()) return await CommitAsync(record, "Unavailable", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
             string modelPath = Path.GetFullPath(Path.Combine(_evidence.ModelsDirectory, identity.ManagedFileName));
             if (CandidateRequestParity.CheckLive(CandidateTextPerformanceWorkload.Prompt, modelPath) is { } parityRefusal)
             {
                 refuse(parityRefusal);
-                return await CommitAsync(record, "Unavailable", runCts.Token, coldWriter).ConfigureAwait(false);
+                return await CommitAsync(record, "Unavailable", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
             }
             (TextQualityRuntimeSpec? spec, string? specRefusal) = await ResolveSpecAsync(profile, modelPath, runCts.Token)
                 .ConfigureAwait(false);
@@ -198,7 +202,7 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
                 || profile.ActualLaunchScope != (spec.Launch is not null))
             {
                 refuse(specRefusal ?? "evaluation_environment_unavailable");
-                return await CommitAsync(record, "Unavailable", runCts.Token, coldWriter).ConfigureAwait(false);
+                return await CommitAsync(record, "Unavailable", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
             }
             record.Environment = coldRecipe?.BindEnvironment(spec.Environment) ?? spec.Environment;
             launched(spec.Launch?.Descriptor);
@@ -209,12 +213,12 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
             if (lockedHash != identity.LocalSha256)
             {
                 record.FailureReason = "model_hash_mismatch";
-                return await CommitAsync(record, "Failed", runCts.Token, coldWriter).ConfigureAwait(false);
+                return await CommitAsync(record, "Failed", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
             }
             if (!_evidence.TryBeginEvaluation(identity,
                 () => _runtime.StartAsync(spec, modelPath, runCts.Token),
                 out Task<ITextPerformanceSession>? startTask, reviewedPublisherPin) || startTask is null)
-                return await CommitAsync(record, "Unavailable", runCts.Token, coldWriter).ConfigureAwait(false);
+                return await CommitAsync(record, "Unavailable", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
             await using (ITextPerformanceSession session = await startTask.ConfigureAwait(false))
             {
                 for (int repetition = 1; repetition <= CandidateTextPerformanceWorkload.Repetitions; repetition++)
@@ -243,7 +247,7 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
                 || !SameEnvironment(after.Environment, spec.Environment))
             {
                 record.FailureReason = "runtime_changed";
-                return await CommitAsync(record, "Failed", runCts.Token, coldWriter).ConfigureAwait(false);
+                return await CommitAsync(record, "Failed", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
             }
             int promptTokens = record.Samples.Sum(s => s.PromptTokens);
             int generatedTokens = record.Samples.Sum(s => s.GeneratedTokens);
@@ -258,23 +262,23 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
                 new() { Name = CandidatePerformanceMetric.CompletionMillisecondsId, Unit = CandidatePerformanceMetric.MillisecondsUnit, Value = record.Samples.Average(s => s.CompletionMilliseconds) },
                 new() { Name = CandidatePerformanceMetric.TimeToFirstTokenMillisecondsId, Unit = CandidatePerformanceMetric.MillisecondsUnit, Value = record.Samples.Average(s => s.TimeToFirstTokenMilliseconds) }
             };
-            return await CommitAsync(record, "Completed", runCts.Token, coldWriter).ConfigureAwait(false);
+            return await CommitAsync(record, "Completed", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!runCts.IsCancellationRequested)
         {
             record.FailureReason = "request_timeout";
-            return await CommitAsync(record, "Failed", runCts.Token, coldWriter).ConfigureAwait(false);
+            return await CommitAsync(record, "Failed", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            return await CommitAsync(record, "Cancelled", runCts.Token, coldWriter).ConfigureAwait(false);
+            return await CommitAsync(record, "Cancelled", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
             or HttpRequestException or TimeoutException or JsonException or InvalidOperationException
             or System.ComponentModel.Win32Exception)
         {
             record.FailureReason = FailureCode(ex);
-            return await CommitAsync(record, "Failed", runCts.Token, coldWriter).ConfigureAwait(false);
+            return await CommitAsync(record, "Failed", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
         }
         finally
         {
@@ -332,13 +336,14 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
 
     private async Task<CandidateTextPerformanceRunResult> CommitAsync(CandidatePerformanceEvidence record,
         string status, CancellationToken runToken,
-        Func<CandidatePerformanceEvidence, CancellationToken, Func<bool>?, Task<bool>>? coldWriter)
+        Func<CandidatePerformanceEvidence, CancellationToken, Func<bool>?, Task<bool>>? coldWriter,
+        CandidateColdPublicationGate? coldPublication)
     {
         Task<bool> WriteAsync(CancellationToken token, Func<bool>? stop = null) =>
             coldWriter is null ? _evidence.TryCommitPerformanceAsync(record, token, stop) : coldWriter(record, token, stop);
         bool gamingObserved = false;
         bool GamingObserved() => gamingObserved |= _gamingActive();
-        bool StopObserved() => runToken.IsCancellationRequested || GamingObserved();
+        bool StopObserved() => runToken.IsCancellationRequested || coldPublication?.StopRequested == true || GamingObserved();
         void SetStatus(string value)
         {
             record.ExecutionStatus = value;
@@ -359,7 +364,7 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
             if (record.Completed && StopObserved())
                 return await RetainLateCancellationAsync().ConfigureAwait(false);
             bool committed = await WriteAsync(commitToken,
-                record.Completed ? GamingObserved : null).ConfigureAwait(false);
+                record.Completed ? (coldPublication is null ? GamingObserved : StopObserved) : null).ConfigureAwait(false);
             if (!committed && record.Completed && StopObserved())
                 return await RetainLateCancellationAsync().ConfigureAwait(false);
             return new(status, committed, record);

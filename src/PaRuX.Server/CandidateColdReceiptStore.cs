@@ -34,6 +34,32 @@ internal sealed class CandidateColdPerformanceRecipe
     };
 }
 
+/// <summary>Orders STOP and the final atomic publication for this one admitted diagnostic attempt.
+/// No caller may take a job lifecycle lock from inside the callbacks.</summary>
+internal sealed class CandidateColdPublicationGate
+{
+    private readonly object _gate = new();
+    private bool _stopRequested;
+    private bool _published;
+    internal bool StopRequested => Volatile.Read(ref _stopRequested);
+
+    internal void RequestStop()
+    {
+        lock (_gate) Volatile.Write(ref _stopRequested, true);
+    }
+
+    internal bool TryPublish(Func<bool> finalFence, Action move)
+    {
+        lock (_gate)
+        {
+            if (_published || StopRequested || !finalFence() || StopRequested) return false;
+            move();
+            _published = true;
+            return true;
+        }
+    }
+}
+
 internal sealed record CandidateColdRunResult(string Status, bool Committed, CandidateColdReceipt? Receipt);
 internal sealed record CandidateColdReceipt(Guid AttemptId, DateTime RecordedUtc, string RecipeSha256,
     CandidateEvidenceIdentity Identity, CandidateEvaluationEnvironment? Environment, string Status, string? FailureReason,
@@ -81,9 +107,11 @@ internal sealed class CandidateColdReceiptStore
         lock (Gate) return Load().Receipts;
     }
 
-    internal bool TryAdd(CandidateColdReceipt receipt, Func<bool> finalFence)
+    internal bool TryAdd(CandidateColdReceipt receipt, Func<bool> finalFence, CandidateColdPublicationGate? publication = null)
     {
         Validate(receipt);
+        if (receipt.Status == "Completed" && publication is null)
+            throw new InvalidOperationException("Completed cold diagnostics require an attempt publication gate.");
         lock (Gate)
         {
             Document current = Load();
@@ -104,10 +132,17 @@ internal sealed class CandidateColdReceiptStore
                     file.Flush(flushToDisk: true);
                 }
                 EnsureOrdinaryIfPresent();
+                if (receipt.Status == "Completed")
+                    return publication!.TryPublish(finalFence, Move);
                 if (!finalFence()) return false;
-                File.Move(temp, _path, overwrite: true);
-                ownsTemporary = false;
+                Move();
                 return true;
+
+                void Move()
+                {
+                    File.Move(temp, _path, overwrite: true);
+                    ownsTemporary = false;
+                }
             }
             finally
             {

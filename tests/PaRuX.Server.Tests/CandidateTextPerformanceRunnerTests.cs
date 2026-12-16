@@ -143,10 +143,10 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
             "model.gguf", pin, store, CancellationToken.None);
         Assert.True(run.Committed);
         CandidateColdReceipt original = Assert.Single(store.Read());
-        Assert.False(store.TryAdd(original, () => throw new InvalidOperationException("duplicate passed fence")));
+        Assert.False(store.TryAdd(original, () => throw new InvalidOperationException("duplicate passed fence"), new()));
         byte[] before = File.ReadAllBytes(Path.Combine(directory, CandidateColdReceiptStore.FileName));
         int fences = 0;
-        Assert.False(store.TryAdd(original with { AttemptId = Guid.NewGuid() }, () => { fences++; return false; }));
+        Assert.False(store.TryAdd(original with { AttemptId = Guid.NewGuid() }, () => { fences++; return false; }, new()));
         Assert.Equal(1, fences);
         Assert.Equal(before, File.ReadAllBytes(Path.Combine(directory, CandidateColdReceiptStore.FileName)));
         Assert.Empty(Directory.GetFiles(directory, CandidateColdReceiptStore.FileName + ".*.tmp"));
@@ -162,7 +162,7 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
             Guid.NewGuid(), _candidate.Key, "model.gguf", pin, store, CancellationToken.None);
         CandidateColdReceipt original = Assert.Single(store.Read());
         for (int i = 0; i < CandidateColdReceiptStore.MaximumReceipts; i++)
-            Assert.True(store.TryAdd(original with { AttemptId = Guid.NewGuid() }, () => true));
+            Assert.True(store.TryAdd(original with { AttemptId = Guid.NewGuid() }, () => true, new()));
         var rows = store.Read();
         Assert.Equal(CandidateColdReceiptStore.MaximumReceipts, rows.Count);
         Assert.DoesNotContain(rows, r => r.AttemptId == original.AttemptId);
@@ -172,7 +172,7 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
             Assert.Equal(1, json.RootElement.GetProperty("prunedReceipts").GetInt64());
         const string malformed = """{"schemaVersion":1,"schemaVersion":1,"prunedReceipts":0,"receipts":[]}""";
         File.WriteAllText(path, malformed);
-        Assert.Throws<InvalidDataException>(() => store.TryAdd(original, () => true));
+        Assert.Throws<InvalidDataException>(() => store.TryAdd(original, () => true, new()));
         Assert.Equal(malformed, File.ReadAllText(path));
         Assert.True(run.Committed);
     }
@@ -189,7 +189,7 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
         string ledger = Path.Combine(directory, CandidateColdReceiptStore.FileName);
         File.Delete(ledger);
         Directory.CreateDirectory(ledger);
-        Assert.Throws<InvalidDataException>(() => store.TryAdd(first, () => true));
+        Assert.Throws<InvalidDataException>(() => store.TryAdd(first, () => true, new()));
         Assert.True(Directory.Exists(ledger));
     }
 
@@ -251,6 +251,91 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
         var run = await Runner(runtime).RunColdDiagnosticAsync(Guid.NewGuid(), _candidate.Key,
             "model.gguf", pin, store, stop.Token);
         Assert.Equal("Cancelled", run.Status);
+        Assert.Equal("NotCompleted", Assert.Single(store.Read()).CacheOutcome);
+        Assert.Empty(_ledger.Load().Performance);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Cold_receipt_move_and_stop_have_one_attempt_order(bool stopBeforePublication)
+    {
+        var pin = EnablePublisherPin();
+        var store = new CandidateColdReceiptStore(Path.Combine(_root, "state"));
+        var runtime = new FakeRuntime((_, _) => Task.FromResult(Valid() with
+            { WholePromptTokens = 20, CachedPromptTokens = 0 }));
+        var seed = await Runner(runtime).RunColdDiagnosticAsync(Guid.NewGuid(), _candidate.Key,
+            "model.gguf", pin, store, CancellationToken.None);
+        Assert.True(seed.Committed);
+
+        var gate = new CandidateColdPublicationGate();
+        CandidateColdReceipt next = seed.Receipt! with { AttemptId = Guid.NewGuid() };
+        Assert.Equal(!stopBeforePublication, store.TryAdd(next, () =>
+        {
+            if (stopBeforePublication) gate.RequestStop();
+            return true;
+        }, gate));
+        if (!stopBeforePublication) gate.RequestStop();
+        Assert.True(gate.StopRequested);
+        Assert.Equal(!stopBeforePublication, store.Read().Any(row => row.AttemptId == next.AttemptId));
+        if (!stopBeforePublication)
+            Assert.Equal("ColdObserved", store.Read().Single(row => row.AttemptId == next.AttemptId).CacheOutcome);
+        Assert.False(store.TryAdd(next with { AttemptId = Guid.NewGuid() }, () => true, gate));
+    }
+
+    [Fact]
+    public async Task Concurrent_stop_does_not_erase_the_move_already_inside_its_attempt_gate()
+    {
+        var pin = EnablePublisherPin();
+        var store = new CandidateColdReceiptStore(Path.Combine(_root, "state"));
+        var seed = await Runner(new FakeRuntime((_, _) => Task.FromResult(Valid() with
+            { WholePromptTokens = 20, CachedPromptTokens = 0 }))).RunColdDiagnosticAsync(
+            Guid.NewGuid(), _candidate.Key, "model.gguf", pin, store, CancellationToken.None);
+        Assert.True(seed.Committed);
+
+        var gate = new CandidateColdPublicationGate();
+        CandidateColdReceipt next = seed.Receipt! with { AttemptId = Guid.NewGuid() };
+        using var allowMove = new ManualResetEventSlim();
+        var enteredFence = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var enteringStop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        TimeSpan timeout = TimeSpan.FromSeconds(10);
+        Task<bool> append = Task.Run(() => store.TryAdd(next, () =>
+        {
+            enteredFence.SetResult();
+            return allowMove.Wait(timeout);
+        }, gate));
+        Task? stop = null;
+        try
+        {
+            await enteredFence.Task.WaitAsync(timeout);
+            stop = Task.Run(() =>
+            {
+                enteringStop.SetResult();
+                gate.RequestStop();
+            });
+            await enteringStop.Task.WaitAsync(timeout);
+        }
+        finally { allowMove.Set(); }
+        Assert.True(await append.WaitAsync(timeout));
+        await stop!.WaitAsync(timeout);
+        Assert.True(gate.StopRequested);
+        Assert.Equal("ColdObserved", store.Read().Single(row => row.AttemptId == next.AttemptId).CacheOutcome);
+    }
+
+    [Fact]
+    public async Task Cold_runner_records_cancellation_when_attempt_stop_precedes_durable_receipt()
+    {
+        var pin = EnablePublisherPin();
+        var store = new CandidateColdReceiptStore(Path.Combine(_root, "state"));
+        var gate = new CandidateColdPublicationGate();
+        var runtime = new FakeRuntime((call, _) =>
+        {
+            if (call == 3) gate.RequestStop();
+            return Task.FromResult(Valid() with { WholePromptTokens = 20, CachedPromptTokens = 0 });
+        });
+        var result = await Runner(runtime).RunColdDiagnosticAsync(Guid.NewGuid(), _candidate.Key,
+            "model.gguf", pin, store, CancellationToken.None, gate);
+        Assert.Equal("Cancelled", result.Status);
         Assert.Equal("NotCompleted", Assert.Single(store.Read()).CacheOutcome);
         Assert.Empty(_ledger.Load().Performance);
     }

@@ -1379,8 +1379,8 @@ internal sealed partial class CandidateEvidenceService
     }
 
     internal Task<bool> TryCommitColdReceiptAsync(CandidateColdReceipt receipt, CandidateColdReceiptStore store,
-        CancellationToken cancellationToken, Func<bool>? abortBeforeCommit) =>
-        TryPublishPerformanceEvidenceAsync(receipt.Identity, fence => store.TryAdd(receipt, fence),
+        CancellationToken cancellationToken, Func<bool>? abortBeforeCommit, CandidateColdPublicationGate publication) =>
+        TryPublishPerformanceEvidenceAsync(receipt.Identity, fence => store.TryAdd(receipt, fence, publication),
             cancellationToken, abortBeforeCommit, requireVerifiedPublisherPin: true);
 
     private async Task<bool> TryPublishPerformanceEvidenceAsync(CandidateEvidenceIdentity identity,
