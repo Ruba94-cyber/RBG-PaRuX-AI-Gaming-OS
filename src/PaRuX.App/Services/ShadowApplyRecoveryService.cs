@@ -16,7 +16,7 @@ namespace PaRuX.Services
     internal static class ShadowApplyRecoveryService
     {
         internal sealed record RestoreOutcome(bool Success, string Message,
-            ShadowApplyRecoveryInspector.RecoveryStatus? Status = null);
+            ShadowApplyRecoveryInspector.RecoveryStatus? Status = null, bool ReviewChanged = false);
 
         /// <summary>
         /// Lists the unresolved journals of one original folder. The listing takes no lease: each verdict describes
@@ -65,7 +65,19 @@ namespace PaRuX.Services
             return results;
         }
 
-        internal static RestoreOutcome Restore(string recoveryDirectory, string originalRoot)
+        // A recovery directory is a locator, not consent to whatever valid assessment may occupy it.
+        // Compare the exact reviewed ordered file roster, before/after pins, per-file verdicts and
+        // directory cleanup set while holding the existing project lease, before a write or discard.
+        private static bool MatchesReviewedAssessment(
+            ShadowApplyRecoveryInspector.RecoveryAssessment reviewed,
+            ShadowApplyRecoveryInspector.RecoveryAssessment current) =>
+            string.Equals(reviewed.RecoveryDirectory, current.RecoveryDirectory, StringComparison.Ordinal)
+            && reviewed.Status == current.Status && reviewed.Files.SequenceEqual(current.Files)
+            && (reviewed.CreatedDirectories ?? Array.Empty<string>()).SequenceEqual(
+                current.CreatedDirectories ?? Array.Empty<string>(), StringComparer.Ordinal);
+
+        internal static RestoreOutcome Restore(string recoveryDirectory, string originalRoot,
+            ShadowApplyRecoveryInspector.RecoveryAssessment? reviewed = null)
         {
             RestoreOutcome? refusal = ValidateOwnJournal(recoveryDirectory, originalRoot,
                 out string root, out string journalDirectory);
@@ -86,6 +98,9 @@ namespace PaRuX.Services
             {
                 ShadowApplyRecoveryInspector.RecoveryAssessment assessment =
                     ShadowApplyRecoveryInspector.Inspect(journalDirectory, root);
+                if (reviewed is not null && !MatchesReviewedAssessment(reviewed, assessment))
+                    return new RestoreOutcome(false, "The recovery review changed under the project lease.",
+                        assessment.Status, ReviewChanged: true);
                 return assessment.Status switch
                 {
                     ShadowApplyRecoveryInspector.RecoveryStatus.OriginalIntact => DiscardJournal(journalDirectory, root, assessment),
@@ -102,7 +117,8 @@ namespace PaRuX.Services
         /// still equals PaRuX's version of it. Any other file, including one that is original again, refuses the whole
         /// operation before the journal is touched, and no project file is written in any case.
         /// </summary>
-        internal static RestoreOutcome DiscardJournalKeepingCurrentFiles(string recoveryDirectory, string originalRoot)
+        internal static RestoreOutcome DiscardJournalKeepingCurrentFiles(string recoveryDirectory, string originalRoot,
+            ShadowApplyRecoveryInspector.RecoveryAssessment? reviewed = null)
         {
             RestoreOutcome? refusal = ValidateOwnJournal(recoveryDirectory, originalRoot,
                 out string root, out string journalDirectory);
@@ -123,6 +139,9 @@ namespace PaRuX.Services
             {
                 ShadowApplyRecoveryInspector.RecoveryAssessment assessment =
                     ShadowApplyRecoveryInspector.Inspect(journalDirectory, root);
+                if (reviewed is not null && !MatchesReviewedAssessment(reviewed, assessment))
+                    return new RestoreOutcome(false, "The recovery review changed under the project lease.",
+                        assessment.Status, ReviewChanged: true);
                 if (assessment.Status is not (ShadowApplyRecoveryInspector.RecoveryStatus.OriginalIntact
                     or ShadowApplyRecoveryInspector.RecoveryStatus.PaRuXVersionPresent))
                     return new RestoreOutcome(false,

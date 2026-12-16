@@ -2064,8 +2064,8 @@ namespace PaRuX.Views
             if (stillOwned?.Invoke() == false) return;
             ShadowApplyRecoveryService.RestoreOutcome outcome = await Task.Run(() =>
                 selected == ShadowRecoveryDialogModel.RecoveryChoice.Restore
-                    ? ShadowApplyRecoveryService.Restore(folder, originalRoot)
-                    : ShadowApplyRecoveryService.DiscardJournalKeepingCurrentFiles(folder, originalRoot));
+                    ? ShadowApplyRecoveryService.Restore(folder, originalRoot, assessment)
+                    : ShadowApplyRecoveryService.DiscardJournalKeepingCurrentFiles(folder, originalRoot, assessment));
             string text = ShadowRecoveryDialogModel.DescribeOutcome(outcome, selected);
             Log.Write("Shadow apply recovery " + selected + ": success=" + outcome.Success + "; " + outcome.Message);
             if (stillOwned?.Invoke() == false) return;

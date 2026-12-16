@@ -20,6 +20,61 @@ public sealed class ShadowApplyRecoveryServiceTests : IDisposable
     }
 
     [Fact]
+    public void Reviewed_restore_refuses_if_two_files_change_verdict_without_changing_the_summary()
+    {
+        foreach (string file in new[] { "a.txt", "b.txt" })
+        {
+            File.WriteAllText(Path.Combine(Target, file), "original");
+            File.WriteAllText(Path.Combine(Source, file), "approved");
+        }
+        string journal = InterruptedApply(1, new("Modified", "a.txt"), new("Modified", "b.txt"));
+        var reviewed = ShadowApplyRecoveryInspector.Inspect(journal, Target);
+        Assert.Equal("approved", File.ReadAllText(Path.Combine(Target, "a.txt")));
+        Assert.Equal("original", File.ReadAllText(Path.Combine(Target, "b.txt")));
+        File.WriteAllText(Path.Combine(Target, "a.txt"), "original");
+        File.WriteAllText(Path.Combine(Target, "b.txt"), "approved");
+        Assert.Equal(reviewed.Status, ShadowApplyRecoveryInspector.Inspect(journal, Target).Status);
+
+        var outcome = ShadowApplyRecoveryService.Restore(journal, Target, reviewed);
+        Assert.False(outcome.Success);
+        Assert.True(outcome.ReviewChanged);
+        Assert.Equal("original", File.ReadAllText(Path.Combine(Target, "a.txt")));
+        Assert.Equal("approved", File.ReadAllText(Path.Combine(Target, "b.txt")));
+        Assert.True(File.Exists(Path.Combine(journal, "PENDING.json")));
+
+        var refreshed = ShadowApplyRecoveryInspector.Inspect(journal, Target);
+        Assert.True(ShadowApplyRecoveryService.Restore(journal, Target, refreshed).Success);
+        Assert.Equal("original", File.ReadAllText(Path.Combine(Target, "b.txt")));
+    }
+
+    [Fact]
+    public void Reviewed_keep_refuses_a_different_valid_journal_at_the_same_locator()
+    {
+        File.WriteAllText(Path.Combine(Target, "a.txt"), "original");
+        File.WriteAllText(Path.Combine(Source, "a.txt"), "first reviewed version");
+        string journal = InterruptedApply(int.MaxValue, new ShadowApplyTransaction.Mutation("Modified", "a.txt"));
+        var reviewed = ShadowApplyRecoveryInspector.Inspect(journal, Target);
+
+        string displaced = Path.Combine(_base, "displaced");
+        Directory.Move(journal, displaced);
+        File.WriteAllText(Path.Combine(Source, "a.txt"), "second version");
+        string replacement = InterruptedApply(int.MaxValue, new ShadowApplyTransaction.Mutation("Modified", "a.txt"));
+        Directory.Move(replacement, journal);
+        var refreshed = ShadowApplyRecoveryInspector.Inspect(journal, Target);
+        Assert.Equal(reviewed.Status, refreshed.Status);
+
+        var outcome = ShadowApplyRecoveryService.DiscardJournalKeepingCurrentFiles(journal, Target, reviewed);
+        Assert.False(outcome.Success);
+        Assert.True(outcome.ReviewChanged);
+        Assert.Equal("second version", File.ReadAllText(Path.Combine(Target, "a.txt")));
+        Assert.Single(Directory.GetFiles(Path.Combine(journal, "backups"), "*.bak"));
+
+        Assert.True(ShadowApplyRecoveryService.DiscardJournalKeepingCurrentFiles(journal, Target, refreshed).Success);
+        Assert.False(Directory.Exists(journal));
+        Assert.Equal("second version", File.ReadAllText(Path.Combine(Target, "a.txt")));
+    }
+
+    [Fact]
     public void Intact_original_discards_the_journal_without_writing_the_project()
     {
         File.WriteAllText(Path.Combine(Target, "a.txt"), "original");

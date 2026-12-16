@@ -118,6 +118,11 @@ namespace PaRuX.Services
         /// </summary>
         internal static string DescribeOutcome(ShadowApplyRecoveryService.RestoreOutcome outcome, RecoveryChoice choice)
         {
+            if (outcome.ReviewChanged)
+                return UiText.Pick("The files or recovery journal changed after you reviewed them. This action changed "
+                    + "nothing. Review the current recovery again before choosing Restore or Keep.",
+                    "I file o il registro di ripristino sono cambiati dopo la verifica. Questa operazione non ha modificato "
+                    + "nulla. Rivedi il ripristino attuale prima di scegliere Ripristina o Mantieni.");
             if (!outcome.Success)
                 return UiText.Pick("Operation not completed: the recovery journal was kept, so new "
                     + "applies remain blocked until it is resolved. Details: ",

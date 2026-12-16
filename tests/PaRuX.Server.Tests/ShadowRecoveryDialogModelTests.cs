@@ -155,6 +155,20 @@ public sealed class ShadowRecoveryDialogModelTests
     }
 
     [Fact]
+    public void A_changed_review_requires_a_new_decision_and_never_claims_recovery()
+    {
+        string text = ShadowRecoveryDialogModel.DescribeOutcome(
+            new ShadowApplyRecoveryService.RestoreOutcome(false, "Review changed.",
+                ShadowApplyRecoveryInspector.RecoveryStatus.PaRuXVersionPresent, ReviewChanged: true),
+            ShadowRecoveryDialogModel.RecoveryChoice.KeepCurrentFiles);
+
+        Assert.Contains("changed after you reviewed", text);
+        Assert.Contains("changed nothing", text);
+        Assert.Contains("Review the current recovery again", text);
+        Assert.DoesNotContain("Applied changes kept", text);
+    }
+
+    [Fact]
     public void Keep_confirmation_names_the_irreversible_deletion_and_defaults_to_cancel()
     {
         ShadowRecoveryDialogModel.KeepConfirmation confirmation = ShadowRecoveryDialogModel.DescribeKeepConfirmation();
