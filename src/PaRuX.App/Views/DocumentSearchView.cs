@@ -89,6 +89,8 @@ namespace PaRuX.Views
         private bool _hasSearchFeedback;
         private bool _shown;
         private long _folderVisit;
+        private bool _fileImportPending;
+        private readonly DocumentFileImportVisit _fileImportVisit = new();
         private Action? _retireFolderRemoval;
         private Action? _recheckFolderRemoval;
 
@@ -182,6 +184,10 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(add, "DocSearch_AddFolder_Button");
             add.Click += async (_, _) => await AddFolderAsync();
             root.Children.Add(add);
+            var addFiles = new Button { Content = T("Add files…", "Aggiungi file…"), MinHeight = 40 };
+            AutomationProperties.SetAutomationId(addFiles, "DocSearch_AddFiles_Button");
+            addFiles.Click += async (_, _) => await PickDocumentsAsync(addFiles);
+            root.Children.Add(addFiles);
 
             var searchHeading = new TextBlock { Text = T("SEARCH", "RICERCA"), FontSize = 12,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Opacity = 0.72, Margin = new Thickness(0, 8, 0, 0) };
@@ -416,6 +422,7 @@ namespace PaRuX.Views
         {
             _shown = false;
             _folderVisit++;
+            _fileImportVisit.Retire();
             _folderPagerFocus = null;
             foreach (FolderRowUi row in _rows.Values)
             {
@@ -828,6 +835,41 @@ namespace PaRuX.Views
             catch (Exception ex) { _status.Text = T("Could not add the folder: ", "Impossibile aggiungere la cartella: ") + ex.Message; }
         }
 
+        private Func<bool> CaptureFileImportVisit()
+        {
+            long visit = _folderVisit;
+            XamlRoot? root = XamlRoot;
+            return () => _shown && IsLoaded && Visibility == Visibility.Visible
+                && root is not null && ReferenceEquals(XamlRoot, root) && _folderVisit == visit;
+        }
+
+        private async Task PickDocumentsAsync(Button button)
+        {
+            var current = CaptureFileImportVisit();
+            if (_fileImportPending || !current()) return;
+            _fileImportPending = true;
+            button.IsEnabled = false;
+            try
+            {
+                var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+                foreach (string extension in AttachmentDropPolicy.DocumentExtensions)
+                    picker.FileTypeFilter.Add(extension);
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
+                var selected = await picker.PickMultipleFilesAsync();
+                if (!current() || selected.Count == 0) return;
+                await ImportDocumentFilesAsync(selected.Select(file => file.Path), current);
+            }
+            catch (Exception)
+            {
+                if (current()) _status.Text = T("Could not select or add the files.", "Impossibile selezionare o aggiungere i file.");
+            }
+            finally
+            {
+                _fileImportPending = false;
+                button.IsEnabled = true;
+            }
+        }
+
         private async void OnDocumentDragOver(object sender, DragEventArgs e)
         {
             if (!e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems)) return;
@@ -868,69 +910,87 @@ namespace PaRuX.Views
 
         private async void OnDocumentDrop(object sender, DragEventArgs e)
         {
+            var current = CaptureFileImportVisit();
+            if (_fileImportPending || !current()) return;
             var deferral = e.GetDeferral();
+            _fileImportPending = true;
             try
             {
                 IReadOnlyList<Windows.Storage.IStorageItem> items = await e.DataView.GetStorageItemsAsync();
+                if (!current()) return;
                 DropPlan plan = await PlanDropAsync(items);
+                if (!current()) return;
                 var files = new List<string>();
                 for (int i = 0; i < items.Count && i < plan.Decisions.Count; i++)
                 {
+                    if (!current()) return;
                     if (!plan.Decisions[i].Accepted) continue;
                     if (items[i] is Windows.Storage.StorageFolder dropped) await AddFolderPathAsync(dropped.Path);
                     else if (items[i] is Windows.Storage.StorageFile file) files.Add(file.Path);
                 }
-                if (files.Count > 0) await AddDroppedFilesAsync(files);
-                // Say what was left out and why (unsupported type, empty, link): nothing is dropped silently.
-                if (plan.Rejected.Count > 0)
+                if (files.Count > 0) await ImportDocumentFilesAsync(files, current);
+                if (current() && plan.Rejected.Count > 0)
                 {
                     string refused = plan.RejectedSummary(UiText.IsItalian);
                     _status.Text = files.Count > 0 && !string.IsNullOrEmpty(_status.Text) ? _status.Text + " " + refused : refused;
                 }
             }
-            catch (Exception ex) { _status.Text = T("Could not add the dropped items: ", "Impossibile aggiungere gli elementi trascinati: ") + ex.Message; }
-            finally { deferral.Complete(); }
+            catch (Exception)
+            {
+                if (current()) _status.Text = T("Could not add the dropped items.", "Impossibile aggiungere gli elementi trascinati.");
+            }
+            finally
+            {
+                _fileImportPending = false;
+                deferral.Complete();
+            }
         }
 
-        /// <summary>Single files are copied (never moved) into one PaRuX-owned folder that becomes the "dropped-documents"
-        /// collection, so the original files are untouched and can be mentioned in chat as #dropped-documents.</summary>
-        private async Task AddDroppedFilesAsync(IReadOnlyList<string> paths)
+        private async Task ImportDocumentFilesAsync(IEnumerable<string> paths, Func<bool> current)
         {
+            if (!current()) return;
             string destination = System.IO.Path.Combine(AppPaths.PaRuXRoot, "knowledge", "dropped-documents");
-            System.IO.Directory.CreateDirectory(destination);
-            const long MaxFileBytes = 4L * 1024 * 1024 * 1024;
-            int copied = 0, skipped = 0;
-            foreach (string path in paths)
+            var selected = paths.ToArray();
+            var stillStaging = _fileImportVisit.Capture();
+            var staged = await Task.Run(() => DocumentFileIntake.Stage(selected, destination, stillStaging));
+            if (!current()) return;
+            if (staged.Copied == 0)
             {
-                try
-                {
-                    var info = new System.IO.FileInfo(path);
-                    if (!info.Exists || info.Length > MaxFileBytes || (info.Attributes & System.IO.FileAttributes.ReparsePoint) != 0)
-                    { skipped++; continue; }
-                    string name = System.IO.Path.GetFileName(path);
-                    string target = System.IO.Path.Combine(destination, name);
-                    for (int n = 1; System.IO.File.Exists(target); n++)
-                        target = System.IO.Path.Combine(destination, System.IO.Path.GetFileNameWithoutExtension(name) + " (" + n + ")" + System.IO.Path.GetExtension(name));
-                    await Task.Run(() => System.IO.File.Copy(path, target, overwrite: false));
-                    copied++;
-                }
-                catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { skipped++; }
+                _status.Text = T("No file could be copied. Select a supported, nonempty local file.",
+                    "Nessun file copiato. Seleziona un file locale supportato e non vuoto.");
+                return;
             }
-            if (copied == 0) { _status.Text = T("No file could be added.", "Nessun file aggiunto."); return; }
 
-            List<RagSourceDto> known = await RagClient.Current.ListSourcesAsync(CancellationToken.None);
-            RagSourceDto? existing = known.FirstOrDefault(s => string.Equals(
-                System.IO.Path.GetFullPath(s.FolderPath).TrimEnd('\\'), destination, StringComparison.OrdinalIgnoreCase));
-            if (existing != null)
+            var state = DocumentFileIndexRequest.NotConfirmed;
+            try
             {
-                await KnowledgeClient.Current.StartAsync(existing.Id, CancellationToken.None);
-                await RefreshFoldersAsync(true, retryIfBusy: true);
+                List<RagSourceDto> known = await RagClient.Current.ListSourcesAsync(CancellationToken.None);
+                if (!current()) return;
+                bool MatchesCollection(RagSourceDto source) => System.IO.Path.IsPathFullyQualified(source.FolderPath)
+                    && string.Equals(System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(source.FolderPath)),
+                        destination, StringComparison.OrdinalIgnoreCase);
+                RagSourceDto source = known.SingleOrDefault(MatchesCollection)
+                    ?? await RagClient.Current.AddSourceAsync(destination, CancellationToken.None);
+                if (!current()) return;
+                if (!MatchesCollection(source) || string.IsNullOrWhiteSpace(source.Id))
+                    throw new InvalidOperationException("The managed collection was not confirmed.");
+                if (!source.Enabled)
+                    state = DocumentFileIndexRequest.CollectionDisabled;
+                else
+                {
+                    await KnowledgeClient.Current.StartAsync(source.Id, CancellationToken.None);
+                    state = DocumentFileIndexRequest.Acknowledged;
+                }
             }
-            else await AddFolderPathAsync(destination);
-            _status.Text = T(copied + " file(s) copied into \u201cdropped-documents\u201d (originals unchanged) and indexing. Ask about them with #dropped-documents."
-                    + (skipped > 0 ? " " + skipped + " skipped." : string.Empty),
-                copied + " file copiati in \u201cdropped-documents\u201d (originali invariati) e in indicizzazione. Chiedi con #dropped-documents."
-                    + (skipped > 0 ? " " + skipped + " ignorati." : string.Empty));
+            catch (Exception)
+            {
+                // The local copies are already staged. Do not silently remove them
+                // or promise that the Core accepted an indexing request.
+            }
+
+            if (!current()) return;
+            await RefreshFoldersAsync(true, retryIfBusy: true);
+            if (current()) _status.Text = staged.Summary(state, UiText.IsItalian);
         }
 
         private async Task AddFolderPathAsync(string folderPath)
