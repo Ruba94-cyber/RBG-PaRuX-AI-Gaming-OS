@@ -227,9 +227,16 @@ public sealed class RagFolderScanTests
     {
         string source = ReadSource(filename);
         int scan = source.IndexOf(invocation, StringComparison.Ordinal);
-        int clear = source.IndexOf("RemoveDeletedFiles(registration, diskFileSet);", StringComparison.Ordinal);
+        int clear = source.IndexOf("RemoveDeletedFiles(registration, diskFileSet,", StringComparison.Ordinal);
         Assert.True(scan >= 0 && clear > scan);
         Assert.Contains(fence, source[scan..clear]);
+        int end = source.IndexOf(';', clear);
+        string prune = source[clear..end];
+        Assert.Contains(filename == "RagStore.cs" ? "ct.ThrowIfCancellationRequested"
+            : "() => RequireManagedIndexingIdle(cancellationToken, GamingActive)", prune);
+        string store = ReadSource("RagStore.cs");
+        Assert.Contains("tx => RequireIndexingSource(connection, registration, tx)", store);
+
         Assert.Contains("RagFolderScan.Scan(folderPath, requireAdmission, DocumentTextExtractor.CanExtract)", ReadSource("RagStore.cs"));
     }
 

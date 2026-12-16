@@ -373,7 +373,7 @@ FROM rag_sources s ORDER BY s.added_utc DESC;"
 
         var diskFileSet = new HashSet<string>(diskFiles, StringComparer.OrdinalIgnoreCase);
         ct.ThrowIfCancellationRequested();
-        RemoveDeletedFiles(registration, diskFileSet);
+        RemoveDeletedFiles(registration, diskFileSet, ct.ThrowIfCancellationRequested);
 
         int processed = 0;
         int deferred = 0;
@@ -573,47 +573,15 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
     private static List<string> ScanIndexableFiles(string folderPath, Action requireAdmission) =>
         RagFolderScan.Scan(folderPath, requireAdmission, DocumentTextExtractor.CanExtract);
 
-    private void RemoveDeletedFiles(IndexingSource registration, HashSet<string> stillOnDisk)
+    private void RemoveDeletedFiles(IndexingSource registration, HashSet<string> stillOnDisk, Action requireAdmission)
     {
-        bool changed = false;
+        bool changed;
         lock (Gate)
         {
+            requireAdmission();
             using SqliteConnection connection = Open();
-            RequireIndexingSource(connection, registration);
-            string sourceId = registration.Id;
-            var toRemove = new List<string>();
-            using (SqliteCommand select = connection.CreateCommand())
-            {
-                select.CommandText = "SELECT id, file_path FROM rag_documents WHERE source_id = $s;";
-                select.Parameters.AddWithValue("$s", sourceId);
-                using SqliteDataReader reader = select.ExecuteReader();
-                while (reader.Read())
-                {
-                    string path = reader.GetString(1);
-                    if (!stillOnDisk.Contains(path)) toRemove.Add(reader.GetString(0));
-                }
-            }
-
-            foreach (string documentId in toRemove)
-            {
-                using SqliteTransaction tx = connection.BeginTransaction();
-                using (SqliteCommand deleteChunks = connection.CreateCommand())
-                {
-                    deleteChunks.Transaction = tx;
-                    deleteChunks.CommandText = "DELETE FROM rag_chunks WHERE document_id = $d;";
-                    deleteChunks.Parameters.AddWithValue("$d", documentId);
-                    deleteChunks.ExecuteNonQuery();
-                }
-                using (SqliteCommand deleteDoc = connection.CreateCommand())
-                {
-                    deleteDoc.Transaction = tx;
-                    deleteDoc.CommandText = "DELETE FROM rag_documents WHERE id = $d;";
-                    deleteDoc.Parameters.AddWithValue("$d", documentId);
-                    deleteDoc.ExecuteNonQuery();
-                }
-                tx.Commit();
-                changed = true;
-            }
+            changed = RagMissingDocumentPrune.Apply(connection, registration.Id, stillOnDisk, requireAdmission,
+                tx => RequireIndexingSource(connection, registration, tx));
         }
         if (changed) InvalidateVectorAcceleration();
     }
