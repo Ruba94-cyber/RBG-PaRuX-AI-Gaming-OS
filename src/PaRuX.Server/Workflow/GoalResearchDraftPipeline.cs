@@ -277,14 +277,18 @@ internal sealed class GoalResearchDraftPipeline
     /// <summary>A saved extraction proves what was recent at its original start,
     /// not what still qualifies when its text draft is about to be resumed.</summary>
     internal static bool RecoveredExtractionIsCurrent(GoalResearchDraftExtraction extraction,
+        GoalResearchBatchResult sources, DateTimeOffset resumedUtc) =>
+        extraction.StartedUtc <= resumedUtc && RecoveredEvidenceIsCurrent(extraction.Evidence, sources, resumedUtc);
+
+    internal static bool RecoveredEvidenceIsCurrent(IReadOnlyList<GoalResearchDraftQuote> evidence,
         GoalResearchBatchResult sources, DateTimeOffset resumedUtc)
     {
-        if (extraction.StartedUtc > resumedUtc || !EvidenceWasRecent(extraction.Evidence, sources, resumedUtc))
+        if (!EvidenceWasRecent(evidence, sources, resumedUtc))
             return false;
         // A still-recent repost can acquire a known older source while the job is parked.
         // Match the exact previously selected quote against the copies now known to be old.
         var olderCopies = KnownOlderCopies(sources.Pages, resumedUtc);
-        return !extraction.Evidence.Any(row =>
+        return !evidence.Any(row =>
             RepeatedOlderChunks(sources.Pages[row.SourceIndex - 1].Excerpt, olderCopies).Contains(row.Quote, StringComparer.Ordinal));
     }
 

@@ -248,10 +248,10 @@ internal sealed class GoalResearchScheduleStore
                         && stage.SavedUtc <= now && (state.StagedDraft?.SavedUtc ?? stage.SavedUtc) <= now
                         && (state.StagedExtraction?.SavedUtc ?? stage.SavedUtc) <= now
                         // A pending extraction or text draft is not yet a published trend result.
-                        // Do not synthesize from expired evidence after an interruption. Preserve
-                        // the existing recovery policy for a completed printable draft.
+                        // Do not publish expired evidence or a repost with a newly aged-out original
+                        // after interruption. Preserve completed printable draft recovery.
                         && (state.StagedDraft is not { Draft.PrintableDesignRequested: false } pendingText
-                            || GoalResearchDraftPipeline.DraftEvidenceWasRecent(pendingText.Draft, stage.Result, now))
+                            || GoalResearchDraftPipeline.RecoveredEvidenceIsCurrent(pendingText.Draft.Evidence, stage.Result, now))
                         && (state.StagedDraft is not null || state.StagedExtraction is not { } pendingExtraction
                             || GoalResearchDraftPipeline.RecoveredExtractionIsCurrent(pendingExtraction.Extraction, stage.Result, now)))
                     {
