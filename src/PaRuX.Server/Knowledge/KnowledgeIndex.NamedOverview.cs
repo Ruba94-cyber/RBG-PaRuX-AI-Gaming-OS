@@ -8,6 +8,53 @@ public sealed partial class KnowledgeIndex
     private const int NamedOverviewCharacters = 1500;
     private const int NamedOverviewChunks = 32;
 
+    internal sealed record NamedFileSelection(long Id, string Name, string Path, string Hash, bool Previous);
+
+    private NamedFileSelection? ResolveNamedFile(string name, IReadOnlyCollection<string> sources, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        EnsureSchema();
+        lock (_gate)
+        {
+            ct.ThrowIfCancellationRequested();
+            using SqliteConnection connection = Open();
+            connection.CreateCollation("parux_named_file_ordinal", StringComparer.OrdinalIgnoreCase.Compare);
+            using SqliteCommand command = connection.CreateCommand();
+            // Count at most two names inside the enabled source scope. A duplicate
+            // indexed basename must not turn a single-file request into a comparison.
+            command.CommandText = @"SELECT f.id,f.name,f.path,f.hash,f.previous_indexed_version
+FROM kn_searchable_files f WHERE f.name=$name COLLATE parux_named_file_ordinal"
+                + AppendSourceRestriction(command, sources, "f") + " LIMIT 2;";
+            command.Parameters.AddWithValue("$name", name);
+            using SqliteDataReader reader = command.ExecuteReader();
+            if (!DocumentSearchReadFence.ReadCurrent(reader.Read, ct)) return null;
+            var exact = new NamedFileSelection(reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
+                reader.GetString(3), reader.GetInt64(4) != 0);
+            return DocumentSearchReadFence.ReadCurrent(reader.Read, ct) ? null : exact;
+        }
+    }
+
+    internal IReadOnlyList<KnowledgeHit> SearchNamedFile(string query, string name, int topK,
+        IReadOnlyCollection<string> sources, CancellationToken ct)
+    {
+        if (ResolveNamedFile(name, sources, ct) is not { } exact) return Array.Empty<KnowledgeHit>();
+        var hits = SearchCore(query, KnowledgeSearchMode.Auto, topK, sources, ct, exact);
+        return ResolveNamedFile(name, sources, ct) == exact ? hits : Array.Empty<KnowledgeHit>();
+    }
+
+    private static string AppendNamedFileRestriction(SqliteCommand command, NamedFileSelection? namedFile, string alias)
+    {
+        if (namedFile is null) return string.Empty;
+        command.Parameters.AddWithValue("$namedFile", namedFile.Id);
+        command.Parameters.AddWithValue("$namedFilePath", namedFile.Path);
+        command.Parameters.AddWithValue("$namedFileName", namedFile.Name);
+        command.Parameters.AddWithValue("$namedFileHash", namedFile.Hash);
+        command.Parameters.AddWithValue("$namedFilePrevious", namedFile.Previous ? 1 : 0);
+        return " AND " + alias + ".id=$namedFile AND " + alias + ".path=$namedFilePath AND "
+            + alias + ".name=$namedFileName AND " + alias + ".hash=$namedFileHash AND "
+            + alias + ".previous_indexed_version=$namedFilePrevious";
+    }
+
     /// <summary>Read only the first bounded passage for an exact admitted ordinary file version.</summary>
     internal KnowledgeHit? ReadNamedFileOverview(KnowledgeHit admitted, IReadOnlyCollection<string>? sourceIds)
     {

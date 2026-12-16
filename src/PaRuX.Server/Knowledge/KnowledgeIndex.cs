@@ -1673,7 +1673,11 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
     private static string Phrase(string term) => "\"" + term.Replace("\"", "\"\"") + "\"";
 
     public IReadOnlyList<KnowledgeHit> Search(string query, KnowledgeSearchMode mode = KnowledgeSearchMode.Auto, int topK = 10,
-        IReadOnlyCollection<string>? sourceIds = null, CancellationToken ct = default)
+        IReadOnlyCollection<string>? sourceIds = null, CancellationToken ct = default) =>
+        SearchCore(query, mode, topK, sourceIds, ct, namedFile: null);
+
+    private IReadOnlyList<KnowledgeHit> SearchCore(string query, KnowledgeSearchMode mode, int topK,
+        IReadOnlyCollection<string>? sourceIds, CancellationToken ct, NamedFileSelection? namedFile)
     {
         ct.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(query) || sourceIds is { Count: 0 } || topK <= 0)
@@ -1695,7 +1699,7 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
         {
             if (exactTerms.Count > 0)
             {
-                var exact = SearchExact(exactTerms, topK, sourceIds, ct);
+                var exact = SearchExact(exactTerms, topK, sourceIds, ct, namedFile);
                 ct.ThrowIfCancellationRequested();
                 if (exact.Count > 0) return exact;       // identifiers win: no semantic noise around an exact code
             }
@@ -1705,24 +1709,24 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
             if (!keywordOnly && !semanticPossible && CanRerank())
             {
                 int lexPool = Math.Max(topK, RerankCandidateCount(topK));
-                return Current(Rerank(query, SearchLexical(query, lexPool, sourceIds, "lexical", ct), topK, exactTerms, ct));
+                return Current(Rerank(query, SearchLexical(query, lexPool, sourceIds, "lexical", ct, namedFile), topK, exactTerms, ct));
             }
         }
         switch (mode)
         {
             case KnowledgeSearchMode.Exact:
-                return Current(SearchExact(exactTerms.Count > 0 ? exactTerms : new[] { query.Trim() }, topK, sourceIds, ct));
+                return Current(SearchExact(exactTerms.Count > 0 ? exactTerms : new[] { query.Trim() }, topK, sourceIds, ct, namedFile));
             case KnowledgeSearchMode.Lexical:
-                return Current(SearchLexical(query, topK, sourceIds, "lexical", ct));
+                return Current(SearchLexical(query, topK, sourceIds, "lexical", ct, namedFile));
             case KnowledgeSearchMode.Semantic:
-                return Current(SearchSemantic(query, topK, sourceIds, ct));
+                return Current(SearchSemantic(query, topK, sourceIds, ct, namedFile));
             default:
             {
                 bool rerank = CanRerank();
                 int pool = rerank ? Math.Max(topK, RerankCandidateCount(topK)) : topK;
-                var lexical = SearchLexical(query, Math.Max(topK * 3, pool), sourceIds, "lexical", ct);
+                var lexical = SearchLexical(query, Math.Max(topK * 3, pool), sourceIds, "lexical", ct, namedFile);
                 ct.ThrowIfCancellationRequested();
-                var semantic = SearchSemantic(query, Math.Max(topK * 3, pool), sourceIds, ct);
+                var semantic = SearchSemantic(query, Math.Max(topK * 3, pool), sourceIds, ct, namedFile);
                 var fused = Fuse(pool, lexical, semantic);
                 return Current(rerank ? Rerank(query, fused, topK, exactTerms, ct) : fused.Take(topK).ToList());
             }
@@ -1820,7 +1824,7 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
     }
 
     private IReadOnlyList<KnowledgeHit> SearchExact(IReadOnlyList<string> terms, int topK, IReadOnlyCollection<string>? sources,
-        CancellationToken ct)
+        CancellationToken ct, NamedFileSelection? namedFile)
     {
         ct.ThrowIfCancellationRequested();
         var hits = new Dictionary<long, KnowledgeHit>();
@@ -1833,11 +1837,11 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
                 ct.ThrowIfCancellationRequested();
                 if (_hasFts5)
                 {
-                    Collect(c, "SELECT rowid, bm25(kn_fts,1.0,3.0) FROM kn_fts WHERE kn_fts MATCH $q ORDER BY 2 LIMIT $n;", Phrase(term), topK * 3, sources, hits, "exact", 2.0, ct);
+                    Collect(c, "SELECT rowid, bm25(kn_fts,1.0,3.0) FROM kn_fts WHERE kn_fts MATCH $q ORDER BY 2 LIMIT $n;", Phrase(term), topK * 3, sources, hits, "exact", 2.0, ct, namedFile);
                     if (term.Length >= 3)
-                        Collect(c, "SELECT rowid, bm25(kn_tri) FROM kn_tri WHERE kn_tri MATCH $q ORDER BY 2 LIMIT $n;", Phrase(term), topK * 3, sources, hits, "exact", 1.0, ct);
+                        Collect(c, "SELECT rowid, bm25(kn_tri) FROM kn_tri WHERE kn_tri MATCH $q ORDER BY 2 LIMIT $n;", Phrase(term), topK * 3, sources, hits, "exact", 1.0, ct, namedFile);
                 }
-                else CollectScan(c, term, topK * 3, sources, hits, ct);
+                else CollectScan(c, term, topK * 3, sources, hits, ct, namedFile);
             }
         }
         ct.ThrowIfCancellationRequested();
@@ -1882,7 +1886,7 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
     }
 
     private IReadOnlyList<KnowledgeHit> SearchLexical(string query, int topK, IReadOnlyCollection<string>? sources, string label,
-        CancellationToken ct)
+        CancellationToken ct, NamedFileSelection? namedFile)
     {
         ct.ThrowIfCancellationRequested();
         string[] words = Regex.Matches(query, @"[\p{L}\p{N}_\-.]{2,}").Select(m => m.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -1893,14 +1897,14 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
             ct.ThrowIfCancellationRequested();
             using SqliteConnection c = Open();
             if (_hasFts5)
-                Collect(c, "SELECT rowid, bm25(kn_fts,1.0,3.0) FROM kn_fts WHERE kn_fts MATCH $q ORDER BY 2 LIMIT $n;", string.Join(" OR ", words.Select(Phrase)), topK, sources, hits, label, 1.0, ct);
-            else foreach (string w in words) CollectScan(c, w, topK, sources, hits, ct);
+                Collect(c, "SELECT rowid, bm25(kn_fts,1.0,3.0) FROM kn_fts WHERE kn_fts MATCH $q ORDER BY 2 LIMIT $n;", string.Join(" OR ", words.Select(Phrase)), topK, sources, hits, label, 1.0, ct, namedFile);
+            else foreach (string w in words) CollectScan(c, w, topK, sources, hits, ct, namedFile);
         }
         ct.ThrowIfCancellationRequested();
         return hits.Values.OrderByDescending(h => h.Score).Take(topK).ToList();
     }
 
-    private IReadOnlyList<KnowledgeHit> SearchSemantic(string query, int topK, IReadOnlyCollection<string>? sources, CancellationToken ct)
+    private IReadOnlyList<KnowledgeHit> SearchSemantic(string query, int topK, IReadOnlyCollection<string>? sources, CancellationToken ct, NamedFileSelection? namedFile)
     {
         ct.ThrowIfCancellationRequested();
         if (_embedder is not { IsAvailable: true }) return Array.Empty<KnowledgeHit>();
@@ -1918,12 +1922,13 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
             if (!_embedder.IsAvailable || _embedder.Identity.StableKey != identity.StableKey)
                 return Array.Empty<KnowledgeHit>();
             using SqliteConnection c = Open();
-            var accelerated = TryAnnSearch(c, q, topK, sources, identity.StableKey, threshold, ct);
+            // Global accelerators are not scoped to the admitted file version.
+            var accelerated = namedFile is null ? TryAnnSearch(c, q, topK, sources, identity.StableKey, threshold, ct) : null;
             ct.ThrowIfCancellationRequested();
             if (accelerated != null) return accelerated;
             string? revision = TryReadExactSemanticRevision(c);
             if (revision == null) return Array.Empty<KnowledgeHit>();
-            var best = VectorScores(c, q, topK, sources, identity.StableKey, threshold, ct);
+            var best = VectorScores(c, q, topK, sources, identity.StableKey, threshold, ct, namedFile: namedFile);
             if (!_embedder.IsAvailable || _embedder.Identity.StableKey != identity.StableKey)
                 return Array.Empty<KnowledgeHit>();
             BeforeExactSemanticHydrationForTests?.Invoke();
@@ -1931,7 +1936,7 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
             foreach (var hit in best)
             {
                 ct.ThrowIfCancellationRequested();
-                Hydrate(c, hit.Id, hit.Score, "semantic", sources, hits, ct);
+                Hydrate(c, hit.Id, hit.Score, "semantic", sources, hits, ct, namedFile);
             }
             // Ranking and hydration use separate SQLite statements. A different index connection
             // can commit vector/membership changes between them even while this _gate is held.
@@ -1965,7 +1970,7 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
     }
 
     private void Collect(SqliteConnection c, string sql, string match, int limit, IReadOnlyCollection<string>? sources,
-        Dictionary<long, KnowledgeHit> hits, string label, double boost, CancellationToken ct)
+        Dictionary<long, KnowledgeHit> hits, string label, double boost, CancellationToken ct, NamedFileSelection? namedFile)
     {
         ct.ThrowIfCancellationRequested();
         var ranked = new List<(long id, double bm25)>();
@@ -1981,7 +1986,7 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
                     "FROM " + table + " JOIN kn_chunks kscope ON kscope.id=" + table
                     + ".rowid JOIN kn_searchable_files fscope ON fscope.id=kscope.file_id WHERE",
                     StringComparison.Ordinal);
-            string where = AppendSourceRestriction(cmd, sources, "fscope");
+            string where = AppendSourceRestriction(cmd, sources, "fscope") + AppendNamedFileRestriction(cmd, namedFile, "fscope");
             sql = sql.Replace(" ORDER BY 2", where + " ORDER BY 2", StringComparison.Ordinal);
             cmd.CommandText = sql;
             cmd.Parameters.AddWithValue("$q", match); cmd.Parameters.AddWithValue("$n", limit);
@@ -1997,17 +2002,17 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
             return; // An unparsable MATCH string never breaks a non-cancelled search.
         }
         foreach ((long id, double bm25) in ranked)
-            Hydrate(c, id, boost * (1.0 + Math.Min(Math.Max(-bm25, 0), 50) / 50.0), label, sources, hits, ct);   // bm25() is negative: lower = better
+            Hydrate(c, id, boost * (1.0 + Math.Min(Math.Max(-bm25, 0), 50) / 50.0), label, sources, hits, ct, namedFile);   // bm25() is negative: lower = better
     }
 
     private void CollectScan(SqliteConnection c, string term, int limit, IReadOnlyCollection<string>? sources,
-        Dictionary<long, KnowledgeHit> hits, CancellationToken ct)
+        Dictionary<long, KnowledgeHit> hits, CancellationToken ct, NamedFileSelection? namedFile)
     {
         ct.ThrowIfCancellationRequested();
         using SqliteCommand cmd = c.CreateCommand();
         cmd.CommandText = "SELECT k.id FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id "
             + "WHERE k.text LIKE $q ESCAPE '\\'"
-            + AppendSourceRestriction(cmd, sources, "f") + " LIMIT $n;";
+            + AppendSourceRestriction(cmd, sources, "f") + AppendNamedFileRestriction(cmd, namedFile, "f") + " LIMIT $n;";
         cmd.Parameters.AddWithValue("$q", "%" + term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%");
         cmd.Parameters.AddWithValue("$n", limit);
         var ids = new List<long>();
@@ -2017,7 +2022,7 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
             Func<bool> next = r.Read;
             while (DocumentSearchReadFence.ReadCurrent(next, ct)) ids.Add(r.GetInt64(0));
         }
-        foreach (long id in ids) Hydrate(c, id, 1.0, "exact", sources, hits, ct);
+        foreach (long id in ids) Hydrate(c, id, 1.0, "exact", sources, hits, ct, namedFile);
     }
 
     private static string AppendSourceRestriction(
@@ -2039,13 +2044,13 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
     }
 
     private void Hydrate(SqliteConnection c, long chunkId, double score, string label, IReadOnlyCollection<string>? sources,
-        Dictionary<long, KnowledgeHit> hits, CancellationToken ct)
+        Dictionary<long, KnowledgeHit> hits, CancellationToken ct, NamedFileSelection? namedFile = null)
     {
         ct.ThrowIfCancellationRequested();
         if (hits.TryGetValue(chunkId, out KnowledgeHit? known)) { hits[chunkId] = known with { Score = known.Score + score }; return; }
         using SqliteCommand cmd = c.CreateCommand();
         cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,f.source_id,k.archive_member_path,f.previous_indexed_version,f.id,f.hash
-FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.id=$i;";
+FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.id=$i" + AppendNamedFileRestriction(cmd, namedFile, "f") + ";";
         cmd.Parameters.AddWithValue("$i", chunkId);
         ct.ThrowIfCancellationRequested();
         using SqliteDataReader r = cmd.ExecuteReader();

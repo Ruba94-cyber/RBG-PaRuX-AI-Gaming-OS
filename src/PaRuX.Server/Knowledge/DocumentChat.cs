@@ -127,6 +127,7 @@ public static class DocumentChatPlanner
     /// <summary>True when the best passage supports the question: an exact identifier matched, or at least half of the content words appear together.</summary>
     public static bool IsSufficient(string query, IReadOnlyList<KnowledgeHit> hits)
     {
+        hits = KeepNamedFiles(query, hits);
         if (hits.Count == 0) return false;
         // A file-name metadata record is useful for locating a manual, but it
         // contains no verified facts or clauses. Do not send it to the model
@@ -136,7 +137,7 @@ public static class DocumentChatPlanner
         hits = hits.Where(hit => (!namesFile || namedFiles.Contains(hit.FileName))
             && DocumentExactEvidence.IsPassage(hit)).ToList();
         if (hits.Count == 0) return false;
-        IReadOnlyList<string> exact = KnowledgeIndex.ExactTerms(query);
+        IReadOnlyList<string> exact = KnowledgeIndex.ExactTerms(QuestionWithoutExplicitFileCue(query));
         // A search label, filename, heading or similar identifier alone
         // cannot support a fact about the requested code, even for one code.
         if (exact.Count > 0)
@@ -263,8 +264,10 @@ public static class DocumentChatPlanner
         if (!IsSufficient(query, hits))
             return new(DocumentChatKind.NotEnoughInformation, NotEnoughInformationText, Array.Empty<string>(), Array.Empty<KnowledgeHit>());
         hits = hits.Where(DocumentExactEvidence.IsPassage).ToList();
-        IReadOnlyList<string> terms = KnowledgeIndex.ExactTerms(query);
-        bool lookup = terms.Count > 0 && hits.Any(h => h.Match == "exact") && !NeedsReasoning(query) && IsPureLookup(query);
+        string contentQuestion = QuestionWithoutExplicitFileCue(query);
+        IReadOnlyList<string> terms = KnowledgeIndex.ExactTerms(contentQuestion);
+        bool lookup = terms.Count > 0 && hits.Any(h => h.Match == "exact")
+            && !NeedsReasoning(contentQuestion) && IsPureLookup(contentQuestion);
         if (!lookup)
         {
             if (terms.Count > 0)
@@ -444,17 +447,80 @@ public static class DocumentChatPlanner
         if (service == null) return Array.Empty<KnowledgeHit>();
         IReadOnlyCollection<string> allowed = service.ScopedSourceIds(sourceIds);
         if (allowed.Count == 0) return Array.Empty<KnowledgeHit>();
-        // A question that names an indexed file ("in DTC DMS Can Recording.asc ...") is about that file: keep its passages
-        // only, drawing from a wider candidate pool so the named file is not crowded out by identical IDs in other files.
+        if (TryReadExplicitNamedFile(query, out string? exactName, out string? contentQuery))
+        {
+            // An explicit choice is a scope, not a relevance hint. Refuse an
+            // unknown, ambiguous or non-basename selection instead of broadening.
+            if (exactName is null || string.IsNullOrWhiteSpace(contentQuery)) return Array.Empty<KnowledgeHit>();
+            var selected = service.Index.SearchNamedFile(contentQuery, exactName, topK, allowed, CancellationToken.None);
+            var focused = FocusOnRelevant(WithFileOverview(query, selected, service.Index, allowed));
+            return allowed.ToHashSet(StringComparer.Ordinal).SetEquals(service.ScopedSourceIds(sourceIds))
+                ? focused : Array.Empty<KnowledgeHit>();
+        }
+        // Unquoted references continue to act as optional filename hints after ranking.
         IReadOnlyList<KnowledgeHit> pool = service.Index.Search(query, KnowledgeSearchMode.Auto, Math.Max(topK, 30), allowed);
         IReadOnlyList<KnowledgeHit> named = KeepNamedFiles(query, pool);
         return FocusOnRelevant(WithFileOverview(query, named.Take(topK).ToList(), service.Index, allowed));
     }
 
-    /// <summary>Hits from the files whose exact name appears in the question; all hits when the question names none (or none matches).</summary>
+    private static readonly Regex ExplicitFileCue = new(
+        @"(?<![\p{L}\p{N}_])(?:in\s+(?:the\s+)?file|from\s+(?:the\s+)?file|nel\s+file|dal\s+file|sul\s+file)\s+(?=[""«“])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
+    private static readonly Regex QuotedFileText = new(
+        @"(?:""(?<name>[^""\r\n]{1,240})""|«(?<name>[^»\r\n]{1,240})»|“(?<name>[^”\r\n]{1,240})”)",
+        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
+
+    internal static bool TryReadExplicitNamedFile(string query, out string? name, out string? contentQuery)
+    {
+        name = contentQuery = null;
+        if (query.Length > 16 * 1024) return false;
+        Match cue = ExplicitFileCue.Match(query);
+        if (!cue.Success) return false;
+        int offset = cue.Index + cue.Length;
+        Match quote = QuotedFileText.Match(query, offset);
+        if (!quote.Success || quote.Index != offset) return true;
+        string value = quote.Groups["name"].Value;
+        if (!PaRuXPathSafety.IsSimpleFileName(value) || value != value.Trim()
+            || value.Any(c => char.IsControl(c) || c is ':' or '<' or '>' or '"' or '|' or '?' or '*')
+            || !LooksLikeFileName(value)) return true;
+
+        // A request naming two different files is not an implicit authorization
+        // to pick one. Repeated mentions of the same basename do not expand scope.
+        for (Match another = quote.NextMatch(); another.Success; another = another.NextMatch())
+        {
+            string other = another.Groups["name"].Value;
+            if (LooksLikeFileName(other) && !string.Equals(value, other, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        name = value;
+        // Unquoted terminal periods here are sentence punctuation, not
+        // part of the selected filename or the exact diagnostic identifier.
+        contentQuery = query.Remove(cue.Index, quote.Index + quote.Length - cue.Index).Trim().TrimEnd('.').TrimEnd();
+        return true;
+
+        static bool LooksLikeFileName(string value)
+        {
+            int dot = value.LastIndexOf('.');
+            return dot > 0 && value.Length - dot is >= 2 and <= 13
+                && value[(dot + 1)..].All(char.IsAsciiLetterOrDigit);
+        }
+    }
+
+    private static string QuestionWithoutExplicitFileCue(string query) =>
+        TryReadExplicitNamedFile(query, out string? name, out string? content) && name is not null && content is not null
+            ? content : query;
+
+    /// <summary>Explicit names require a match; unquoted names remain relevance hints.</summary>
     internal static IReadOnlyList<KnowledgeHit> KeepNamedFiles(string query, IReadOnlyList<KnowledgeHit> hits)
     {
         if (hits.Count == 0) return hits;
+        if (TryReadExplicitNamedFile(query, out string? name, out _))
+        {
+            if (name is null) return Array.Empty<KnowledgeHit>();
+            var exact = hits.Where(hit => string.Equals(hit.FileName, name, StringComparison.OrdinalIgnoreCase)).ToList();
+            return exact.Select(hit => (hit.IndexedFileId, hit.IndexedFileHash, hit.FilePath, hit.IsPreviousIndexedVersion))
+                .Distinct().Take(2).Count() == 1 ? exact : Array.Empty<KnowledgeHit>();
+        }
         var named = FindNamedFiles(query, hits);
         return named.Count > 0 ? hits.Where(hit => named.Contains(hit.FileName)).ToList() : hits;
     }

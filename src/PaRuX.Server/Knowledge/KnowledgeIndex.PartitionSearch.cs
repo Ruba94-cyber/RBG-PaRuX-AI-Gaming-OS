@@ -10,7 +10,7 @@ public sealed partial class KnowledgeIndex
     // and live retrieval. Tie-breaking by chunk ID is deterministic.
     internal IReadOnlyList<(long Id, double Score)> VectorScores(SqliteConnection c, float[] query,
         int topK, IReadOnlyCollection<string>? sources, string provider, float threshold,
-        CancellationToken ct, KnowledgeVectorPartitions? partitions = null)
+        CancellationToken ct, KnowledgeVectorPartitions? partitions = null, NamedFileSelection? namedFile = null)
     {
         if (topK <= 0) return Array.Empty<(long, double)>();
         var heap = new PriorityQueue<(long Id, double Score), (double Score, long NegativeId)>();
@@ -20,7 +20,7 @@ public sealed partial class KnowledgeIndex
             cmd.CommandText = @"SELECT k.id,k.embedding FROM kn_chunks k
 JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
                 + (range == null ? "" : " AND k.id BETWEEN $first AND $last")
-                + AppendSourceRestriction(cmd, sources, "f") + ";";
+                + AppendSourceRestriction(cmd, sources, "f") + AppendNamedFileRestriction(cmd, namedFile, "f") + ";";
             cmd.Parameters.AddWithValue("$embedKey", provider);
             if (range != null)
             {
