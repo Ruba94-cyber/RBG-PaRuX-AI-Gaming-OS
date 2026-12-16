@@ -325,6 +325,18 @@ public static class ModelDiscoverPolicy
         if (CurrentObservedDedicatedFit(entry, nowUtc) is not { } sample)
             return entry.ObservedDedicatedFit is null ? FitLabel(entry.Fit, italian)
                 : ExpiredDedicatedFitLabel(italian);
+        return DescribeObservedDedicatedFit(sample, italian);
+    }
+
+    /// <summary>A dated snapshot for the exact download plan, not a live check or admission decision.</summary>
+    internal static string? DownloadPlanDedicatedFitLabel(long totalBytes,
+        RuntimeManagerHardwareStatus? hardware, bool italian, DateTime reviewedUtc) =>
+        ObserveDedicatedTextFit(totalBytes, hardware, reviewedUtc) is { } sample
+            ? DescribeObservedDedicatedFit(sample, italian)
+            : null;
+
+    private static string DescribeObservedDedicatedFit(DiscoverObservedDedicatedFit sample, bool italian)
+    {
         CultureInfo culture = CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US");
         string headroom = (sample.RemainingBudgetBytes / (1024d * 1024 * 1024)).ToString("0.##", culture) + " GiB";
         string fit = sample.Fit == DiscoverFit.TooBig

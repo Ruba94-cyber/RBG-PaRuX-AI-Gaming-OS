@@ -5884,6 +5884,8 @@ namespace PaRuX.Views
 
             if (_hardware == null) _hardware = await TryGetHardwareAsync(CancellationToken.None);
             ModelHardwareFitEstimate fit = ModelHardwareFitEstimator.Estimate(plan.TotalBytes, _hardware);
+            string? observedFit = ModelDiscoverPolicy.DownloadPlanDedicatedFitLabel(
+                plan.TotalBytes, _hardware, StartItalian, DateTime.UtcNow);
             var planContent = new StackPanel { Spacing = 8 };
             planContent.Children.Add(new TextBlock
             {
@@ -5894,9 +5896,11 @@ namespace PaRuX.Views
             });
             planContent.Children.Add(new TextBlock
             {
-                Text = T("Hardware fit: ", "Compatibilità hardware: ") + ModelFitVerdictWords.Of(fit.Verdict) + " · " + fit.Summary,
+                Text = T("Capacity estimate: ", "Stima della capacità: ") + ModelFitVerdictWords.Of(fit.Verdict) + " · " + fit.Summary,
                 TextWrapping = TextWrapping.Wrap
             });
+            if (observedFit is not null)
+                planContent.Children.Add(new TextBlock { Text = observedFit, TextWrapping = TextWrapping.Wrap });
             planContent.Children.Add(new TextBlock
             {
                 Text = expectedPublisherFiles is null
