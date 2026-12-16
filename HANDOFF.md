@@ -1,3 +1,5 @@
+- **Windows BIC-13 / Chat MP4 review:** A marked frame can replace only the clip's start or end. The opposite mark and calculated Undo stay available; nothing seeks, encodes or saves. The 245 linked offline checks passed; native WinUI, decoder and export were NOT RUN.
+
 - **Windows BIC-08 / Documents:** From a compared excerpt, return to its exact still-visible result card without opening the file, repeating the search or changing the comparison. Sixty-three linked offline checks and eight inert navigation assertions passed. Native WinUI and keyboard acceptance were NOT RUN.
 
 - **Windows Controller mapping:** Retry this step restarts only the current transient capture on the same open device. Earlier draft mappings remain and nothing is saved. Fifty-one linked checks and seven inert handler assertions passed; native WinUI and the physical controller were NOT RUN.

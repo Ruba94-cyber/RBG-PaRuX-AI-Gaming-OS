@@ -168,6 +168,18 @@ internal static class ChatVideoRangePolicy
             ? mark : null;
     }
 
+    internal static (string Start, string End)? ResolveFrameAsClipBoundary(TimeSpan duration,
+        string? frame, string? currentStart, string? currentEnd, bool start)
+    {
+        if (ResolveFramePreviewPosition(duration, frame) is not { } exact) return null;
+        string? opposite = start ? currentEnd : currentStart;
+        if (opposite is null || ClipMarkAtPlayhead(duration, exact, start, opposite) is not { } mark) return null;
+        string nextStart = start ? mark : opposite, nextEnd = start ? opposite : mark;
+        var proposed = ResolveEdits(duration, nextStart, nextEnd);
+        return proposed is not null && proposed != ResolveEdits(duration, currentStart, currentEnd)
+            ? (nextStart, nextEnd) : null;
+    }
+
     private static bool ReviewedTimelineMatches(TimeSpan reviewed, TimeSpan actual) =>
         SupportsDuration(reviewed) && SupportsDuration(actual)
         && Math.Abs((actual - reviewed).Ticks) <= TimeSpan.TicksPerMillisecond * 150;

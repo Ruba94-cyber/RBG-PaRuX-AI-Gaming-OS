@@ -423,6 +423,10 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(previewFrame, "Chat_VideoRange_PreviewFrame");
             AutomationProperties.SetHelpText(previewFrame, T("Pause and move to the typed frame time. No file is saved and clip marks stay unchanged.",
                 "Mette in pausa e va alla posizione digitata. Non salva file e non cambia i punti della clip."));
+            var setStartFromFrame = VideoReviewButton(T("Use frame as clip start", "Usa il fotogramma come inizio clip"));
+            var setEndFromFrame = VideoReviewButton(T("Use frame as clip end", "Usa il fotogramma come fine clip"));
+            AutomationProperties.SetAutomationId(setStartFromFrame, "Chat_VideoRange_FrameAsStart");
+            AutomationProperties.SetAutomationId(setEndFromFrame, "Chat_VideoRange_FrameAsEnd");
             var centerSelection = VideoReviewButton(T("Center selection on marked frame", "Centra la selezione sul fotogramma indicato"));
             AutomationProperties.SetAutomationId(centerSelection, "Chat_VideoRange_CenterSelection");
             AutomationProperties.SetHelpText(centerSelection, T(
@@ -460,6 +464,10 @@ public sealed partial class ChatView
             content.Children.Add(frameField);
             content.Children.Add(markFrame);
             content.Children.Add(previewFrame);
+            var frameBoundaries = new AdaptiveVideoReviewPanel();
+            frameBoundaries.Children.Add(setStartFromFrame);
+            frameBoundaries.Children.Add(setEndFromFrame);
+            content.Children.Add(frameBoundaries);
             content.Children.Add(centerSelection);
 
             TimeSpan duration = TimeSpan.Zero;
@@ -703,6 +711,33 @@ public sealed partial class ChatView
                 if (frameField.IsEnabled && previewFrame.IsEnabled)
                     SeekToPosition(ChatVideoRangePolicy.ResolveFramePreviewPosition(duration, frameField.Text));
             };
+            setStartFromFrame.Click += (_, _) => MarkBoundaryFromFrame(start: true);
+            setEndFromFrame.Click += (_, _) => MarkBoundaryFromFrame(start: false);
+            void MarkBoundaryFromFrame(bool start)
+            {
+                TimeSpan reviewedDuration = duration;
+                string oldStart = startField.Text, oldEnd = endField.Text, frame = frameField.Text;
+                if (!(start ? setStartFromFrame : setEndFromFrame).IsEnabled
+                    || ReadFrameBoundaryProposal(start) is not { } exact
+                    || duration != reviewedDuration || oldStart != startField.Text
+                    || oldEnd != endField.Text || frame != frameField.Text)
+                    return;
+                calculatedUndo = ChatVideoCalculatedMarksUndo.Capture(reviewedDuration,
+                    oldStart, oldEnd, exact.Start, exact.End);
+                SetRangeFields(exact.Start, exact.End);
+            }
+
+            (string Start, string End)? ReadFrameBoundaryProposal(bool start)
+            {
+                TimeSpan reviewedDuration = duration;
+                string exactFrame = frameField.Text, exactStart = startField.Text, exactEnd = endField.Text;
+                if (!frameField.IsEnabled || !OwnsCalculatedMarks() || duration != reviewedDuration
+                    || exactFrame != frameField.Text || exactStart != startField.Text || exactEnd != endField.Text)
+                    return null;
+                return ChatVideoRangePolicy.ResolveFrameAsClipBoundary(
+                    reviewedDuration, exactFrame, exactStart, exactEnd, start);
+            }
+
             centerSelection.Click += (_, _) =>
             {
                 if (closed || release || !centerSelection.IsEnabled || GamingManager.Current.IsActive || !StillInChat()
@@ -779,6 +814,7 @@ public sealed partial class ChatView
                 playing = null;
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
                 seekStart.IsEnabled = seekEnd.IsEnabled = seekMiddle.IsEnabled = previewFrame.IsEnabled = centerSelection.IsEnabled = false;
+                setStartFromFrame.IsEnabled = setEndFromFrame.IsEnabled = false;
                 removeAudio.IsEnabled = frameField.IsEnabled = markFrame.IsEnabled = wholeVideo.IsEnabled = false;
                 clipLength.IsEnabled = applyLength.IsEnabled = applyLengthToStart.IsEnabled = applyLengthAroundMiddle.IsEnabled
                     = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = false;
@@ -999,6 +1035,8 @@ public sealed partial class ChatView
             void RefreshSeekButtons()
             {
                 bool canSeek = CanSeekReviewedTimeline();
+                setStartFromFrame.IsEnabled = ReadFrameBoundaryProposal(start: true).HasValue;
+                setEndFromFrame.IsEnabled = ReadFrameBoundaryProposal(start: false).HasValue;
                 play.IsEnabled = CanSeekReviewedTimeline() && ReadRange().HasValue;
                 seekStart.IsEnabled = canSeek && ChatVideoRangePolicy.ResolvePreviewPosition(duration, startField.Text).HasValue;
                 seekEnd.IsEnabled = canSeek && ChatVideoRangePolicy.ResolvePreviewPosition(duration, endField.Text).HasValue;
@@ -1067,6 +1105,7 @@ public sealed partial class ChatView
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
                 seekStart.IsEnabled = seekEnd.IsEnabled = seekMiddle.IsEnabled = previewFrame.IsEnabled = centerSelection.IsEnabled = false;
+                setStartFromFrame.IsEnabled = setEndFromFrame.IsEnabled = false;
                 removeAudio.IsEnabled = frameField.IsEnabled = markFrame.IsEnabled = wholeVideo.IsEnabled = false;
                 clipLength.IsEnabled = applyLength.IsEnabled = applyLengthToStart.IsEnabled = applyLengthAroundMiddle.IsEnabled
                     = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = false;
