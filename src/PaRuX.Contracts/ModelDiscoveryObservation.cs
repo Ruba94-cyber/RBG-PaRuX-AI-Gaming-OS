@@ -3,6 +3,17 @@ namespace PaRuX.Contracts;
 /// <summary>A publisher observation is specific to the candidate row, not to the most recent catalogue refresh.</summary>
 public static class ModelDiscoveryObservation
 {
+    public static bool IsKnownBroadCohort(string? label) =>
+        label is "popular" or "new" or "recently_updated" or "trending";
+
+    public static bool HasUnavailableCohortHistory(ModelDiscoveryCandidate candidate) =>
+        candidate is { Provider: "huggingface", ProviderAdapterVersion: 1, Lifecycle: "Candidate",
+            Disposition: "stale", PublicUngatedVerified: true, UnavailableCohortHistory: { Count: >= 1 and <= 4 } labels }
+        && candidate.IgnoredUtc is null && !candidate.NoticePending && candidate.NoticeDeferredUntilUtc is null
+        && candidate.DiscoveryCohorts is { } original
+        && labels.Distinct(StringComparer.Ordinal).Count() == labels.Count
+        && labels.All(label => IsKnownBroadCohort(label) && original.Contains(label, StringComparer.Ordinal));
+
     public static DateTime? CandidateMetadataUtc(ModelDiscoveryCatalog? catalog, ModelDiscoveryCandidate candidate, DateTime nowUtc)
     {
         DateTime observed = candidate.LastSeenUtc;

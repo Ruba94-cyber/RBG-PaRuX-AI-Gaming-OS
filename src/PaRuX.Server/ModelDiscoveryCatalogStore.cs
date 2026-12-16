@@ -107,8 +107,21 @@ internal sealed class ModelDiscoveryCatalogStore
                 || candidate.DeclaredTags is null || candidate.DeclaredTags.Count > 32
                 || candidate.DeclaredTags.Any(tag => tag is null or { Length: 0 or > 128 }))
                 throw new InvalidDataException("The model discovery catalog contains an invalid Candidate.");
+            if (candidate.UnavailableCohortHistory is not null
+                && (!ModelDiscoveryObservation.HasUnavailableCohortHistory(candidate)
+                    || !HasHistoricalPublisherEvidence(candidate, catalog.LastSuccessUtc)))
+                throw new InvalidDataException("The model discovery catalog contains an invalid historical observation.");
         }
     }
+
+    internal static bool HasHistoricalPublisherEvidence(ModelDiscoveryCandidate candidate, DateTime? lastSuccessUtc) =>
+        candidate is { Provider: ModelDiscoveryIdentity.Provider, ProviderAdapterVersion: ModelDiscoveryIdentity.AdapterVersion,
+            Lifecycle: "Candidate", PublicUngatedVerified: true, DeclaredSizeBytes: > 0, DeclaredSha256: { } sha }
+        && ModelDiscoveryIdentity.NormalizeSha256(sha) == sha
+        && candidate.LastSeenUtc.Kind == DateTimeKind.Utc && candidate.LastSeenUtc > DateTime.UnixEpoch
+        && lastSuccessUtc is { Kind: DateTimeKind.Utc } success && candidate.LastSeenUtc <= success
+        && ModelLaneClassifier.Assign(candidate.RepoId, candidate.RepoFilePath, candidate.DeclaredTags).Lane == ModelLaneClassifier.Standard
+        && !ModelLicenseReviewRules.RequiresReview(candidate.DeclaredLicense, metadataRetrieved: true);
 
     private static bool ValidUtc(DateTime value) => value != default && value.Kind == DateTimeKind.Utc;
     private static bool ValidUtc(DateTime? value) => value is null || ValidUtc(value.Value);

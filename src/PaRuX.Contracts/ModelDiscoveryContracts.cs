@@ -36,6 +36,9 @@ public sealed class ModelDiscoveryCandidate
     /// <summary>Provenance labels of the public feeds that listed this repository revision
     /// (popular, new, recently_updated, trending). Discovery provenance only: never quality evidence.</summary>
     public List<string> DiscoveryCohorts { get; set; } = new();
+    /// <summary>Older feed labels retained only for a read-only historical view. Never grants eligibility.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? UnavailableCohortHistory { get; set; }
     public string IntegrityStatus { get; set; } = "unverified";
     public DateTime FirstSeenUtc { get; set; }
     public DateTime LastSeenUtc { get; set; }

@@ -2309,11 +2309,38 @@ namespace PaRuX.Views
                 + (StartItalian
                     ? "Visualizzazione di " + activeCandidates.Length + " su " + page.MatchingCount + " candidati corrispondenti (" + allActiveCandidates.Length + " attivi in totale)."
                     : "Showing " + activeCandidates.Length + " of " + page.MatchingCount + " matching Candidates (" + allActiveCandidates.Length + " active total).");
+            IReadOnlyList<ModelCandidatePaging.HistoricalObservation> history = !_catalogStale && !CorporateMode.IsActive
+                ? ModelCandidatePaging.ReadHistorical(_discoveryCatalog, filter, _cohortFilter, DateTime.UtcNow)
+                : Array.Empty<ModelCandidatePaging.HistoricalObservation>();
+            if (history.Count > 0)
+            {
+                var savedHistory = new StackPanel { Spacing = 4 };
+                savedHistory.Children.Add(new TextBlock
+                {
+                    Text = T("Earlier observations from unavailable feeds (read-only, up to 12)",
+                        "Osservazioni precedenti da feed non disponibili (sola lettura, fino a 12)"),
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap
+                });
+                foreach (ModelCandidatePaging.HistoricalObservation observation in history)
+                    savedHistory.Children.Add(new TextBlock
+                    {
+                        Text = LimitDisplay(observation.Repository, 180) + " · " + LimitDisplay(observation.FilePath, 220)
+                            + " · " + T("Revision ", "Revisione ") + LimitDisplay(observation.Revision, 64)
+                            + " · " + T("Previously observed ", "Osservato in precedenza il ")
+                            + observation.ObservedUtc.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC"
+                            + " · " + ModelCohortFilterPresenter.CohortLine(observation.Cohorts),
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                AutomationProperties.SetAutomationId(savedHistory, "ModelHub_UnavailableCohortHistory_ReadOnly");
+                _candidates.Children.Add(savedHistory);
+            }
             if (activeCandidates.Length == 0)
             {
                 _candidates.Children.Add(new TextBlock
                 {
-                    Text = filter.Length == 0 && _cohortFilter != ModelCohortFilter.All && allActiveCandidates.Length > 0
+                    Text = history.Count > 0
+                        ? T("No current Candidates match this filter.", "Nessun candidato attuale corrisponde a questo filtro.")
+                        : filter.Length == 0 && _cohortFilter != ModelCohortFilter.All && allActiveCandidates.Length > 0
                         ? (StartItalian
                             ? "Nessun candidato locale è stato elencato dal feed di scoperta " + ModelCohortFilterPresenter.Label(_cohortFilter) + ". Scegli Tutti per vedere il catalogo."
                             : "No local Candidates were listed by the " + ModelCohortFilterPresenter.Label(_cohortFilter) + " discovery feed. Choose All to see the catalog.")

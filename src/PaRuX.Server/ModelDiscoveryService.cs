@@ -155,6 +155,7 @@ internal sealed class ModelDiscoveryService
                     // Notification state belongs to Core, not to remote publisher metadata.
                     candidate.NoticePending = false;
                     candidate.NoticeDeferredUntilUtc = null;
+                    candidate.UnavailableCohortHistory = null;
                     candidate.FirstSeenUtc = now;
                     candidate.LastSeenUtc = now;
                     if (explicitRepositoryIds is not null)
@@ -196,6 +197,15 @@ internal sealed class ModelDiscoveryService
                 if (nextCandidates.Count > ModelDiscoveryCatalogStore.MaximumCandidates)
                     throw new InvalidDataException("The discovery feed exceeds the Candidate limit.");
 
+                var bounded = explicitRepositoryIds is null ? discovered as BoundedModelDiscoveryBatch : null;
+                var unavailableCohorts = (bounded?.UnavailableCohorts ?? Array.Empty<string>())
+                    .Where(ModelDiscoveryObservation.IsKnownBroadCohort).ToHashSet(StringComparer.Ordinal);
+
+                // A newly confirmed file at this publisher path supersedes the prior
+                // historical display, even when its revision or feed differs.
+                static string Source(ModelDiscoveryCandidate item) => item.RepoId + "\n" + item.RepoFilePath;
+                var observedSources = nextCandidates.Values.Select(Source).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
                 // Retention policy: every item in the current feed wins a slot. Remaining slots
                 // retain ignored decisions first (newest decision first), then other prior
                 // entries as stale (most recently seen first). Key order breaks timestamp ties.
@@ -219,13 +229,14 @@ internal sealed class ModelDiscoveryService
                     if ((explicitRepositoryIds is null || wasExplicitlyRefreshed)
                         && retainedCandidate.Disposition != "ignored")
                     {
+                        retainedCandidate.UnavailableCohortHistory = wasExplicitlyRefreshed || observedSources.Contains(Source(old))
+                            ? null : RetainUnavailableCohorts(current, old, unavailableCohorts, now);
                         retainedCandidate.Disposition = "stale";
                         retainedCandidate.NoticePending = false;
                         retainedCandidate.NoticeDeferredUntilUtc = null;
                     }
                     nextCandidates.Add(retainedCandidate.Key, retainedCandidate);
                 }
-                var bounded = explicitRepositoryIds is null ? discovered as BoundedModelDiscoveryBatch : null;
                 bool capacityLimited = bounded?.CapacityLimited == true;
                 // An exact lookup never renews broad-feed evidence, and a future observation
                 // cannot be kept as a successful broad observation on the recovered clock.
@@ -365,6 +376,7 @@ internal sealed class ModelDiscoveryService
             if (candidate is null) return false;
             if (candidate.Disposition == "ignored") return true;
             candidate.Disposition = "ignored";
+            candidate.UnavailableCohortHistory = null;
             candidate.IgnoredUtc = _utcNow();
             candidate.NoticePending = false;
             candidate.NoticeDeferredUntilUtc = null;
@@ -462,6 +474,20 @@ internal sealed class ModelDiscoveryService
         Message = "Refresh cancelled when Internet was switched off; cached catalog retained."
     };
 
+    internal static List<string>? RetainUnavailableCohorts(ModelDiscoveryCatalog stored,
+        ModelDiscoveryCandidate previous, IReadOnlySet<string> unavailable, DateTime now)
+    {
+        if (!ModelDiscoveryCatalogStore.HasHistoricalPublisherEvidence(previous, stored.LastSuccessUtc)
+            || ModelDiscoveryObservation.CandidateMetadataUtc(stored, previous, now) is null)
+            return null;
+        IEnumerable<string>? priorLabels = previous.Disposition == "active" ? previous.DiscoveryCohorts
+            : ModelDiscoveryObservation.HasUnavailableCohortHistory(previous) ? previous.UnavailableCohortHistory : null;
+        if (priorLabels is null) return null;
+        var labels = priorLabels.Where(label => ModelDiscoveryObservation.IsKnownBroadCohort(label) && unavailable.Contains(label))
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        return labels.Count == 0 ? null : labels;
+    }
+
     private static ModelDiscoveryCandidate Clone(ModelDiscoveryCandidate source) => new()
     {
         Key = source.Key, Provider = source.Provider, ProviderAdapterVersion = source.ProviderAdapterVersion,
@@ -471,6 +497,7 @@ internal sealed class ModelDiscoveryService
         DeclaredArchitecture = source.DeclaredArchitecture,
         DeclaredTags = source.DeclaredTags.ToList(), DeclaredSizeBytes = source.DeclaredSizeBytes,
         DeclaredSha256 = source.DeclaredSha256,
+        UnavailableCohortHistory = source.UnavailableCohortHistory?.ToList(),
         PublisherUpdatedUtc = source.PublisherUpdatedUtc, PublisherDownloads = source.PublisherDownloads,
         PublicUngatedVerified = source.PublicUngatedVerified,
         DiscoveryCohorts = (source.DiscoveryCohorts ?? new List<string>()).ToList(), IntegrityStatus = source.IntegrityStatus,

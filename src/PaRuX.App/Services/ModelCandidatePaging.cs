@@ -22,6 +22,37 @@ internal sealed class ModelCandidatePaging
         internal bool CanGoNext => Last < MatchingCount;
     }
 
+    // A separate projection deliberately exposes no Candidate key, URL, digest, or action.
+    internal sealed record HistoricalObservation(string Repository, string FilePath, string Revision,
+        DateTime ObservedUtc, IReadOnlyList<string> Cohorts);
+    internal const int HistoricalLimit = 12;
+
+    internal static IReadOnlyList<HistoricalObservation> ReadHistorical(ModelDiscoveryCatalog catalog,
+        string filter, ModelCohortFilter cohort, DateTime now)
+    {
+        filter = filter.Trim();
+        static string Source(ModelDiscoveryCandidate item) => item.RepoId + "\n" + item.RepoFilePath;
+        var activeSources = catalog.Candidates.Where(item => item is { Disposition: "active" })
+            .Select(Source).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return catalog.Candidates
+            .Where(item => ModelDiscoveryObservation.HasUnavailableCohortHistory(item)
+                && !activeSources.Contains(Source(item))
+                && ModelCohortFilterPresenter.Matches(cohort, item.UnavailableCohortHistory)
+                && (filter.Length == 0 || item.RepoId.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                    || item.RepoFilePath.Contains(filter, StringComparison.OrdinalIgnoreCase)))
+            .Select(item => (Item: item, Observed: ModelDiscoveryObservation.CandidateMetadataUtc(catalog, item, now)))
+            .Where(row => row.Observed > DateTime.UnixEpoch)
+            .OrderByDescending(row => row.Observed)
+            .ThenBy(row => row.Item.RepoId, StringComparer.Ordinal)
+            .ThenBy(row => row.Item.RepoFilePath, StringComparer.Ordinal)
+            .ThenBy(row => row.Item.Revision, StringComparer.Ordinal)
+            .DistinctBy(row => Source(row.Item), StringComparer.OrdinalIgnoreCase)
+            .Take(HistoricalLimit)
+            .Select(row => new HistoricalObservation(row.Item.RepoId, row.Item.RepoFilePath, row.Item.Revision,
+                row.Observed!.Value, Array.AsReadOnly(row.Item.UnavailableCohortHistory!.ToArray())))
+            .ToArray();
+    }
+
     // Movement comes only from the two on-screen controls. Build clamps against the
     // current snapshot, including when a refresh removes the current page.
     internal void Move(int direction)
