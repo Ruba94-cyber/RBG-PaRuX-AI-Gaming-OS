@@ -12,6 +12,7 @@ using Microsoft.UI.Xaml.Media;
 using PaRuX.Contracts;
 using PaRuX.Models;
 using PaRuX.Services;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace PaRuX.Views
 {
@@ -610,6 +611,15 @@ namespace PaRuX.Views
             blockNavigation.Children.Add(blockPosition);
             blockNavigation.Children.Add(previousBlock);
             blockNavigation.Children.Add(nextBlock);
+            var copyBlock = new Button { Content = GameUi.T("Copy full snapshot block", "Copia il blocco completo dell’istantanea") };
+            AutomationProperties.SetAutomationId(copyBlock, "Chat_CodingTask_FindingDiffCopyBlock");
+            AutomationProperties.SetHelpText(copyBlock, GameUi.T(
+                "Copies the escaped snapshot block including context, regardless of display options. Other apps can read the clipboard.",
+                "Copia il blocco con i caratteri speciali rappresentati e il contesto, indipendentemente dalla vista. Altre app possono leggere gli appunti."));
+            var copyStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetLiveSetting(copyStatus, AutomationLiveSetting.Polite);
+            blockNavigation.Children.Add(copyBlock);
+            blockNavigation.Children.Add(copyStatus);
             var snapshotBlockNumber = new TextBox
             {
                 Header = GameUi.T("Original snapshot block number", "Numero originale del blocco nell’istantanea"),
@@ -731,6 +741,8 @@ namespace PaRuX.Views
                 var selection = oneAtATime
                     ? CodingHunkReviewPlanner.SelectSnapshotBlock(matchingRows, selectedBlock, direction) : null;
                 selectedBlock = selection?.OriginalIndex;
+                copyBlock.IsEnabled = selection is not null;
+                copyStatus.Text = string.Empty;
                 blockNavigation.Visibility = oneAtATime ? Visibility.Visible : Visibility.Collapsed;
                 previousBlock.IsEnabled = selection is { MatchPosition: > 1 };
                 nextBlock.IsEnabled = selection is { } current && current.MatchPosition < current.MatchCount;
@@ -747,6 +759,30 @@ namespace PaRuX.Views
                 }
                 diffScroll.ChangeView(null, 0, null, true);
             }
+            copyBlock.Click += (_, _) =>
+            {
+                if (!isCurrent() || oneBlock.IsChecked != true || !copyBlock.IsEnabled
+                    || CodingHunkReviewPlanner.ReadSnapshotBlockForCopy(hunks, matchingRows, selectedBlock) is not { } exact)
+                    return;
+                bool copied;
+                try
+                {
+                    var package = new DataPackage();
+                    package.SetText(exact);
+                    copied = Clipboard.SetContentWithOptions(package, new ClipboardContentOptions
+                    {
+                        IsAllowedInHistory = false,
+                        IsRoamable = false
+                    });
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    copied = false;
+                }
+                copyStatus.Text = copied
+                    ? GameUi.T("Copied the full escaped snapshot block.", "Blocco completo dell’istantanea copiato.")
+                    : GameUi.T("Could not copy the snapshot block.", "Impossibile copiare il blocco dell’istantanea.");
+            };
             oneBlock.Checked += (_, _) => RenderFindingDiffSelection(0);
             oneBlock.Unchecked += (_, _) => RenderFindingDiffSelection(0);
             previousBlock.Click += (_, _) => RenderFindingDiffSelection(-1);

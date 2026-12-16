@@ -329,6 +329,18 @@ namespace PaRuX.Services
 
         internal readonly record struct SnapshotBlock(int OriginalIndex, int MatchPosition, int MatchCount);
 
+        internal static string? ReadSnapshotBlockForCopy(IReadOnlyList<PickerHunkText> snapshot,
+            IReadOnlyList<int> matches, int? selected)
+        {
+            if (selected is not int index || index < 0 || index >= snapshot.Count || !matches.Contains(index))
+                return null;
+            var block = snapshot[index];
+            if (block.Header.Length == 0 || block.Body.Length == 0
+                || (long)block.Header.Length + block.Body.Length + 1 >= MaximumPreviewCharacters)
+                return null;
+            return block.Header + "\n" + block.Body;
+        }
+
         // Navigation is confined to the already-filtered snapshot. A retired
         // selected index restarts at the first current match, never a hidden row.
         internal static SnapshotBlock? SelectSnapshotBlock(IReadOnlyList<int> matches, int? selected, int direction)

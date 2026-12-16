@@ -6,6 +6,23 @@ namespace PaRuX.Server.Tests;
 public sealed class CodingHunkReviewPlannerTests
 {
     [Theory]
+    [InlineData(2, 2, true)]
+    [InlineData(2, 1, false)]
+    [InlineData(null, 2, false)]
+    [InlineData(-1, -1, false)]
+    [InlineData(3, 3, false)]
+    public void Snapshot_copy_uses_original_selected_index_and_full_context(int? selected, int matched, bool allowed)
+    {
+        var copy = typeof(CodingHunkReviewPlanner).GetMethod("ReadSnapshotBlockForCopy",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(copy);
+        var chosen = new CodingHunkReviewPlanner.PickerHunkText("@@ -3,2 +3,2 @@", " context\n-old\n+new");
+        CodingHunkReviewPlanner.PickerHunkText[] hunks = [new("first", "+first"), new("second", "-second"), chosen];
+        object? actual = copy.Invoke(null, new object?[] { hunks, new[] { matched }, selected });
+        Assert.Equal(allowed ? chosen.Header + "\n" + chosen.Body : null, actual);
+    }
+
+    [Theory]
     [InlineData(null, 0, 0, 1)]
     [InlineData(0, -1, 0, 1)]
     [InlineData(0, 1, 3, 2)]
