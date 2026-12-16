@@ -19,11 +19,9 @@ public sealed class RawPadEditorIndependentInversionWiringTests
     }
 
     [Fact]
-    public void Device_and_game_profile_actions_share_exact_projection_and_guided_Y_keeps_both_sticks()
+    public void Device_and_game_profile_actions_share_exact_independent_projection()
     {
         string source = Read();
-        Assert.Contains("OnDetected = d => FillGuidedVerticalInversion(RawMappingWizardModel.StickUpNeedsInvert(d))", source);
-        Assert.Contains("_rawInvertRightY.IsChecked = invert;", source);
         Assert.Contains("_rawInvertX.IsChecked = loaded.InvertLeftX;", source);
         Assert.Contains("_rawInvertRightX.IsChecked = loaded.InvertRightX;", source);
         Assert.Contains("_rawInvertY.IsChecked = loaded.InvertLeftY;", source);
@@ -32,6 +30,17 @@ public sealed class RawPadEditorIndependentInversionWiringTests
         Assert.Contains("InvertRightY = _rawInvertRightY.IsChecked == true", source);
         Assert.Contains("Profiles.Save(game, device, mapping, out _)", source);
         Assert.Contains("new RawPadMappingStore().Save(id, mapping, out string? saveError)", source);
+    }
+
+    [Fact]
+    public void Each_guided_up_step_teaches_only_its_own_stick_polarity()
+    {
+        string source = Read().ReplaceLineEndings("\n");
+        Assert.Contains("new MappingStep(\"the left stick up\", \"la levetta sinistra in su\", _rawLy, false)\n"
+            + "                { Control = WizardControl.StickUp, OnDetected = d => FillGuidedVerticalInversion(left: true, RawMappingWizardModel.StickUpNeedsInvert(d)) },", source);
+        Assert.Contains("new MappingStep(\"the right stick up\", \"la levetta destra in su\", _rawRy, false)\n"
+            + "                { Control = WizardControl.StickUp, OnDetected = d => FillGuidedVerticalInversion(left: false, RawMappingWizardModel.StickUpNeedsInvert(d)) },", source);
+        Assert.Contains("if (left) _rawInvertY.IsChecked = invert;\n        else _rawInvertRightY.IsChecked = invert;", source);
     }
 
     private static string Read()

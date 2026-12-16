@@ -453,8 +453,10 @@ internal sealed class GamingDevicesPanel : StackPanel
             new MappingStep("the left stick click (L3)", "il clic della levetta sinistra (L3)", _rawL3, true), new MappingStep("the right stick click (R3)", "il clic della levetta destra (R3)", _rawR3, true),
             new MappingStep("the left stick sideways", "la levetta sinistra di lato", _rawLx, false),
             new MappingStep("the left stick up", "la levetta sinistra in su", _rawLy, false)
-                { Control = WizardControl.StickUp, OnDetected = d => FillGuidedVerticalInversion(RawMappingWizardModel.StickUpNeedsInvert(d)) },
-            new MappingStep("the right stick sideways", "la levetta destra di lato", _rawRx, false), new MappingStep("the right stick up", "la levetta destra in su", _rawRy, false),
+                { Control = WizardControl.StickUp, OnDetected = d => FillGuidedVerticalInversion(left: true, RawMappingWizardModel.StickUpNeedsInvert(d)) },
+            new MappingStep("the right stick sideways", "la levetta destra di lato", _rawRx, false),
+            new MappingStep("the right stick up", "la levetta destra in su", _rawRy, false)
+                { Control = WizardControl.StickUp, OnDetected = d => FillGuidedVerticalInversion(left: false, RawMappingWizardModel.StickUpNeedsInvert(d)) },
             new MappingStep("the left trigger (LT)", "il grilletto sinistro (LT)", null, false)
                 { Control = WizardControl.Trigger, OnDetected = d => ApplyDetected(m => RawMappingWizardModel.ApplyTrigger(m, true, d)) },
             new MappingStep("the right trigger (RT)", "il grilletto destro (RT)", null, false)
@@ -1121,12 +1123,10 @@ internal sealed class GamingDevicesPanel : StackPanel
 
     private static int DpadIndexOf(DpadDirection d) => d switch { DpadDirection.Up => 0, DpadDirection.Down => 1, DpadDirection.Left => 2, _ => 3 };
 
-    private int FillGuidedVerticalInversion(bool invert)
+    private int FillGuidedVerticalInversion(bool left, bool invert)
     {
-        // Guided mapping keeps its existing paired suggestion; the owner can
-        // independently adjust either stick in the editor afterward.
-        _rawInvertY.IsChecked = invert;
-        _rawInvertRightY.IsChecked = invert;
+        if (left) _rawInvertY.IsChecked = invert;
+        else _rawInvertRightY.IsChecked = invert;
         return 0;
     }
 

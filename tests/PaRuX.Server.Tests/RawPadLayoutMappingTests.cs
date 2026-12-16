@@ -204,6 +204,25 @@ public sealed class RawPadLayoutMappingTests
         }
     }
 
+    [Theory]
+    [InlineData(-1.0, 1.0)]
+    [InlineData(1.0, -1.0)]
+    public void Independently_learned_opposite_stick_polarities_both_produce_xinput_up(double left, double right)
+    {
+        var rest = State(4, 2);
+        var leftHit = RawMappingWizardModel.Detect(WizardControl.StickUp, rest, State(4, 2, moved: [(0, left)]));
+        var rightHit = RawMappingWizardModel.Detect(WizardControl.StickUp, rest, State(4, 2, moved: [(1, right)]));
+        var mapping = new PadMapping
+        {
+            LeftYAxis = leftHit.Index, RightYAxis = rightHit.Index,
+            InvertLeftY = RawMappingWizardModel.StickUpNeedsInvert(leftHit),
+            InvertRightY = RawMappingWizardModel.StickUpNeedsInvert(rightHit)
+        };
+
+        Xbox360Report output = GenericPadMapper.Map(State(4, 2, moved: [(0, left), (1, right)]), mapping);
+        Assert.Equal(((short)32767, (short)32767), (output.LeftY, output.RightY));
+    }
+
     private static RawGamepadState State(int buttons, int axes, int hat = -1, double axisRest = 0, int[]? pressed = null,
         (int Index, double Value)[]? moved = null)
     {
