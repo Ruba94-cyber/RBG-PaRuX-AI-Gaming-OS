@@ -48,6 +48,19 @@ public sealed class MediaSetupPlannerTests
         Assert.Equal("GPL-3.0", plan.Steps.Single(s => s.Id == "comfyui").License);
     }
 
+    [Fact]
+    public void Unusable_assistant_is_blocked_with_no_download_or_replacement_authority()
+    {
+        var plan = Plan(Facts(comfy: true) with { AssistantModelBlocked = true }, Hw(16, 32));
+        var step = Assert.Single(plan.Steps.Where(s => s.Id == MediaSetupPlanner.AssistantStepId));
+        Assert.Equal(MediaSetupStepState.Blocked, step.State);
+        Assert.Equal(0, step.SizeBytes);
+        Assert.Null(step.RepoId);
+        Assert.Null(step.DownloadUrl);
+        Assert.Contains("did not replace it", step.Detail);
+        Assert.False(plan.Ready);
+    }
+
     private static readonly DateTime DiscoveryObserved = new(2026, 12, 8, 8, 0, 0, DateTimeKind.Utc);
 
     private static MediaCatalogue DiscoveredCatalogue(string? sha, string lane = "standard", string license = "Apache-2.0",

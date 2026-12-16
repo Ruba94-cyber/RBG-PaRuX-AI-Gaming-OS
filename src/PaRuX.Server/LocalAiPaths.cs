@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -580,8 +581,66 @@ public static class LocalAiPaths
     internal const string StandardAssistantFileName = "Qwen3.5-4B-Q4_K_M.gguf";
     public static string SmallModel => ResolveAssistantModel(StandardAssistantFileName);
     // Media setup provisions this exact standard variant. A local portable role marker is not a media lane choice.
-    internal static string StandardMediaAssistantModel => ResolveAssistantModel(StandardAssistantFileName, allowPortableRoleFallback: false);
-    internal static bool IsStandardMediaAssistantInstalled => File.Exists(StandardMediaAssistantModel);
+    internal enum MediaAssistantFileState { Missing, ReadableHeader, OccupiedUnusable }
+
+    internal const string UnusableMediaAssistant = "The standard media assistant file is present but could not be read as a GGUF model. PaRuX did not replace it. Inspect or move it before running setup again.";
+
+    internal static string StandardMediaAssistantModel => ObserveStandardMediaAssistant().Path;
+    internal static bool IsStandardMediaAssistantInstalled => ObserveStandardMediaAssistant().State == MediaAssistantFileState.ReadableHeader;
+
+    internal static (string Path, MediaAssistantFileState State) ObserveStandardMediaAssistant()
+    {
+        using FileStream? lease = OpenStandardMediaAssistant(out string path, out MediaAssistantFileState state);
+        return (path, state);
+    }
+
+    internal static FileStream? OpenStandardMediaAssistant(out string path, out MediaAssistantFileState state)
+    {
+        string preferred = Path.Combine(ModelsPath, StandardAssistantFileName);
+        FileStream? input = TryOpenMediaAssistant(preferred, out state);
+        path = preferred;
+        if (state != MediaAssistantFileState.Missing) return input;
+        string managed = Path.Combine(ModelDownloadService.ModelsDirectory, StandardAssistantFileName);
+        if (PathsEqual(preferred, managed)) return null;
+        input = TryOpenMediaAssistant(managed, out state);
+        if (state != MediaAssistantFileState.Missing) path = managed;
+        return input;
+    }
+
+    private static FileStream? TryOpenMediaAssistant(string path, out MediaAssistantFileState state)
+    {
+        state = MediaAssistantFileState.OccupiedUnusable;
+        FileStream? input = null;
+        try
+        {
+            FileAttributes file;
+            try { file = File.GetAttributes(path); }
+            catch (FileNotFoundException) { state = MediaAssistantFileState.Missing; return null; }
+            catch (DirectoryNotFoundException) { state = MediaAssistantFileState.Missing; return null; }
+            if ((file & (FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath)) != 0) return null;
+
+            // Cheap refusal for a broken local installation, not a checksum, architecture
+            // check, tensor decode, or substitute for the managed download receipt.
+            input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            Span<byte> header = stackalloc byte[24];
+            input.ReadExactly(header);
+            uint version = BinaryPrimitives.ReadUInt32LittleEndian(header[4..8]);
+            ulong tensors = BinaryPrimitives.ReadUInt64LittleEndian(header[8..16]);
+            ulong metadata = BinaryPrimitives.ReadUInt64LittleEndian(header[16..24]);
+            ulong remaining = (ulong)Math.Max(0, input.Length - header.Length);
+            if (!header[..4].SequenceEqual("GGUF"u8) || version is not (2 or 3)
+                || tensors == 0 || metadata == 0 || tensors > remaining / 32
+                || metadata > (remaining - tensors * 32) / 12)
+                return null;
+            state = MediaAssistantFileState.ReadableHeader;
+            var validated = input;
+            input = null;
+            return validated;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        { return null; }
+        finally { input?.Dispose(); }
+    }
     public static string SmallUncensoredModel => ResolveAssistantModel("Qwen3.5-4B-Uncensored-Q4_K_M.gguf");
 
     /// <summary>The Local AI root's models folder wins; otherwise PaRuX's managed download folder, where the guided media setup

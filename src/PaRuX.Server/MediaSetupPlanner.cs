@@ -23,6 +23,7 @@ internal sealed record MediaSetupPlan(IReadOnlyList<MediaSetupStep> Steps, DateT
 internal sealed record MediaSetupFacts(
     bool ComfyInstalled, bool AssistantModelPresent, ISet<string> InstalledCheckpoints, long? MissingCompanionBytes = null)
 {
+    internal bool AssistantModelBlocked { get; init; }
     internal string? CompanionInventoryStamp { get; init; }
     internal string? CompanionCheckpointName { get; init; }
     internal string? SupportedCompanionCheckpointFamily { get; init; }
@@ -278,8 +279,12 @@ internal static class MediaSetupPlanner
                 ? new(ComfyStepId, "Image engine (ComfyUI)", MediaSetupStepState.Done, 0, "Installed.", License: ComfyLicense)
                 : new(ComfyStepId, "Image engine (ComfyUI)", MediaSetupStepState.Pending, ComfyApproxBytes,
                     "PaRuX installs the official portable ComfyUI build with CUDA PyTorch.", License: ComfyLicense),
-            facts.AssistantModelPresent
-                ? new(AssistantStepId, "Prompt assistant model", MediaSetupStepState.Done, 0, "Installed.", License: AssistantLicense)
+            facts.AssistantModelBlocked
+                ? new(AssistantStepId, "Prompt assistant model", MediaSetupStepState.Blocked, 0,
+                    LocalAiPaths.UnusableMediaAssistant, License: AssistantLicense)
+                : facts.AssistantModelPresent
+                ? new(AssistantStepId, "Prompt assistant model", MediaSetupStepState.Done, 0,
+                    "Installed (local GGUF header checked).", License: AssistantLicense)
                 : new(AssistantStepId, "Prompt assistant model", MediaSetupStepState.Pending, AssistantApproxBytes,
                     "A small local text model (Qwen3.5-4B Q4_K_M) that prepares prompts for the image engine.",
                     LocalAiPaths.StandardAssistantFileName, "unsloth/Qwen3.5-4B-GGUF", License: AssistantLicense),

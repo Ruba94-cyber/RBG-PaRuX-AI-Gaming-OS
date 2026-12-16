@@ -73,9 +73,67 @@ public sealed class MediaAssistantModelPathTests : IDisposable
         Assert.Null(manager.GetTextProcessId());
 
         string standard = Path.Combine(managed, "Qwen3.5-4B-Q4_K_M.gguf");
-        File.WriteAllText(standard, "regular");
+        File.WriteAllBytes(standard, GgufHeaderFixture());
         Assert.True(LocalAiPaths.IsStandardMediaAssistantInstalled);
         Assert.Equal(standard, LocalAiPaths.StandardMediaAssistantModel);
+    }
+
+    private static byte[] GgufHeaderFixture()
+    {
+        var bytes = new byte[96];
+        "GGUF"u8.CopyTo(bytes);
+        bytes[4] = 3;
+        bytes[8] = 1;
+        bytes[16] = 1;
+        return bytes;
+    }
+
+    [Theory]
+    [InlineData("empty")]
+    [InlineData("truncated")]
+    [InlineData("wrong magic")]
+    [InlineData("overclaimed tensors")]
+    [InlineData("directory")]
+    public async Task Occupied_unusable_preferred_assistant_neither_falls_through_nor_touches_the_chat(string damage)
+    {
+        string root = Path.Combine(_dir, "root");
+        string managed = Path.Combine(_dir, "managed");
+        string stateRoot = Path.Combine(_dir, "state");
+        Directory.CreateDirectory(Path.Combine(root, "models"));
+        Directory.CreateDirectory(managed);
+        Directory.CreateDirectory(stateRoot);
+        using IDisposable r = LocalAiPaths.UseRootForTests(root);
+        using IDisposable m = ModelDownloadService.UseModelsDirectoryForTests(managed);
+        using IDisposable state = LocalAiPaths.UseStateDirForTests(stateRoot);
+        string preferred = Path.Combine(root, "models", LocalAiPaths.StandardAssistantFileName);
+        string shadow = Path.Combine(managed, LocalAiPaths.StandardAssistantFileName);
+        byte[] header = GgufHeaderFixture();
+        byte[] bad = GgufHeaderFixture();
+        File.WriteAllBytes(shadow, header);
+        switch (damage)
+        {
+            case "empty": File.WriteAllBytes(preferred, []); break;
+            case "truncated": File.WriteAllBytes(preferred, bad[..20]); break;
+            case "wrong magic": bad[0] = 0; File.WriteAllBytes(preferred, bad); break;
+            case "overclaimed tensors": bad[8] = 32; File.WriteAllBytes(preferred, bad); break;
+            default: Directory.CreateDirectory(preferred); break;
+        }
+
+        File.WriteAllText(LocalAiPaths.ActiveProfileFile, "Role: Standard");
+        File.WriteAllText(LocalAiPaths.ActiveModelPathFile, "fixture-chat.gguf");
+        Assert.Equal((preferred, LocalAiPaths.MediaAssistantFileState.OccupiedUnusable),
+            LocalAiPaths.ObserveStandardMediaAssistant());
+        Assert.False(LocalAiPaths.IsStandardMediaAssistantInstalled);
+        bool released = false;
+        var result = await new LocalAiProcessManager(0).StartMediaAssistantAsync(CancellationToken.None, () => released = true);
+        Assert.False(result.Success);
+        Assert.Equal(LocalAiPaths.UnusableMediaAssistant, result.Message);
+        Assert.False(released);
+        Assert.Equal("Role: Standard", File.ReadAllText(LocalAiPaths.ActiveProfileFile));
+        Assert.Equal("fixture-chat.gguf", File.ReadAllText(LocalAiPaths.ActiveModelPathFile));
+        Assert.Equal(header, File.ReadAllBytes(shadow));
+        Assert.Equal(damage == "directory", Directory.Exists(preferred));
+        if (damage != "directory") Assert.True(File.Exists(preferred));
     }
 
     [Fact]

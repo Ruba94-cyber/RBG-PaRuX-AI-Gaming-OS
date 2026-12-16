@@ -130,7 +130,7 @@ public sealed class MediaSetupService
     internal static MediaSetupFacts ReadFacts(string type = "image", bool observeOnly = false)
     {
         bool comfy = File.Exists(LocalAiPaths.ComfyMain) && File.Exists(LocalAiPaths.ComfyPython);
-        bool assistant = LocalAiPaths.IsStandardMediaAssistantInstalled;
+        var assistant = LocalAiPaths.ObserveStandardMediaAssistant().State;
         HashSet<string> checkpoints = MediaCatalogueLive.InstalledFiles();
         long? missingCompanions = null;
         string? companionInventoryStamp = null;
@@ -151,8 +151,9 @@ public sealed class MediaSetupService
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { }
         }
-        return new MediaSetupFacts(comfy, assistant, checkpoints, missingCompanions)
+        return new MediaSetupFacts(comfy, assistant == LocalAiPaths.MediaAssistantFileState.ReadableHeader, checkpoints, missingCompanions)
         {
+            AssistantModelBlocked = assistant == LocalAiPaths.MediaAssistantFileState.OccupiedUnusable,
             CompanionInventoryStamp = companionInventoryStamp,
             CompanionCheckpointName = companionCheckpoint,
             SupportedCompanionCheckpointFamily = supportedCompanionCheckpointFamily,

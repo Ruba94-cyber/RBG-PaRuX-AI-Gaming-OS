@@ -2441,10 +2441,12 @@ public sealed class LocalAiProcessManager
     internal async Task<RuntimeResult> StartMediaAssistantAsync(CancellationToken ct, Action? onOutgoingTextReleased)
     {
         string wanted = MediaAssistantProfileLabel;
-        string model = LocalAiPaths.StandardMediaAssistantModel;
-        string profile = ReadTrimmed(LocalAiPaths.ActiveProfileFile);
         ct.ThrowIfCancellationRequested();
-        if (!File.Exists(model))
+        using FileStream? modelLease = LocalAiPaths.OpenStandardMediaAssistant(out string model, out var assistantFile);
+        if (assistantFile == LocalAiPaths.MediaAssistantFileState.OccupiedUnusable)
+            return new RuntimeResult(false, LocalAiPaths.UnusableMediaAssistant);
+        string profile = ReadTrimmed(LocalAiPaths.ActiveProfileFile);
+        if (modelLease is null)
         {
             // Do not disrupt an unrelated chat runtime just to report a missing model, but retire a previous media assistant
             // that cannot satisfy this run. Never use the uncensored file merely because it is the only one installed.
