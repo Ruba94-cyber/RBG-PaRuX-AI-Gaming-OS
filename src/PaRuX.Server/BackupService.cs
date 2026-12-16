@@ -607,18 +607,15 @@ public sealed class BackupService
     {
         var missing = new List<string>();
         string finalPath = Path.Combine(PreRestoreDirectory, "pre-restore-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfff") + "Z.zip");
-        string temp = finalPath + ".tmp";
         try
         {
             byte[] snapshot = await ExportCoreAsync(ct, missing).ConfigureAwait(false);
             if (missing.Count > 0 && !allowIncomplete) throw new IncompleteRollbackSnapshotException(missing.ToList());
-            EnsurePrivateSnapshotDirectory();
-            await File.WriteAllBytesAsync(temp, snapshot, ct).ConfigureAwait(false);
-            File.Move(temp, finalPath, overwrite: false);
+            await PublishPreRestoreSnapshotAsync(finalPath, Guid.NewGuid(), snapshot, CorporateMode.IsActive,
+                EnsurePrivateSnapshotDirectory, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
             if (ex is OperationCanceledException or IncompleteRollbackSnapshotException) throw;
             throw new IOException(
                 "Could not create the pre-restore safety snapshot, so the restore was not started and nothing was changed: " + ex.Message, ex);
@@ -635,6 +632,67 @@ public sealed class BackupService
         }
         catch { /* retention is best effort; the new snapshot is already safe */ }
         return (finalPath, missing);
+    }
+
+    internal static async Task PublishPreRestoreSnapshotAsync(string finalPath, Guid nonce, ReadOnlyMemory<byte> snapshot,
+        bool requireOrdinaryDirectory, Action preparePrivateDirectory, CancellationToken ct)
+    {
+        string directory = Path.GetDirectoryName(finalPath)!;
+        string temp = finalPath + "." + nonce.ToString("N") + ".tmp";
+        bool created = false;
+
+        // A metadata observation is not an OS identity lease. It prevents
+        // following already observable redirects or deferred folders.
+        DirectoryObservation Observe() => requireOrdinaryDirectory
+            ? CorporatePackagePathObservation.InspectDirectoryChain(directory) : DirectoryObservation.Ordinary;
+        void RequireOrdinary()
+        {
+            if (Observe() != DirectoryObservation.Ordinary)
+                throw new IOException("The safety snapshot directory is not an ordinary local directory.");
+        }
+
+        ct.ThrowIfCancellationRequested();
+        if (Observe() == DirectoryObservation.Unconfirmed)
+            throw new IOException("The safety snapshot directory is not an ordinary local directory.");
+        preparePrivateDirectory(); // Windows stage inherits the existing protected owner/SYSTEM ACL.
+        RequireOrdinary();
+        try
+        {
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,
+                Options = FileOptions.Asynchronous | FileOptions.WriteThrough
+            };
+            if (!OperatingSystem.IsWindows())
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            await using (var stream = new FileStream(temp, options))
+            {
+                created = true;
+                await stream.WriteAsync(snapshot, ct).ConfigureAwait(false);
+                stream.Flush(flushToDisk: true);
+            }
+            ct.ThrowIfCancellationRequested();
+            RequireOrdinary();
+            var staged = new FileInfo(temp);
+            if ((staged.Attributes & (FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath)) != 0
+                || staged.Length != snapshot.Length)
+                throw new IOException("The safety snapshot stage could not be verified.");
+            File.Move(temp, finalPath, overwrite: false);
+            created = false;
+        }
+        finally
+        {
+            if (created)
+            {
+                try
+                {
+                    if (Observe() == DirectoryObservation.Ordinary
+                        && (File.GetAttributes(temp) & (FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath)) == 0)
+                        File.Delete(temp);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
     }
 
     private async Task<BackupImportResult> ImportCoreAsync(
