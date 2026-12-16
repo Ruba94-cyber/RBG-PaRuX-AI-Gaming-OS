@@ -73,7 +73,7 @@ public sealed class ChatImageTransformScopeContractTests
         Assert.Contains("if (StillAllowed()) Refresh();", reset);
         Assert.DoesNotContain("Save", reset);
         Assert.DoesNotContain("BitmapEncoder", reset);
-        Assert.Contains("dialog.IsPrimaryButtonEnabled = !next.IsIdentity;", source);
+        Assert.Contains("dialog.IsPrimaryButtonEnabled = !comparing && !next.IsIdentity;", source);
     }
 
     [Fact]

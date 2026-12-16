@@ -1,3 +1,5 @@
+- **Windows BIC-13 / Chat image editing:** Show original switches to the unedited preview without clearing pending adjustments. Saving is disabled until the exact edited preview is shown again. Sixty-five offline pixel and review checks passed; native WinUI, WIC and actual saving were NOT RUN.
+
 - **Windows media / 4B idle acceptance:** The passive watcher can observe two operator-started image jobs and measure the full idle window from the second exact same-Core arm. It uses only the second job's observed busy peak and does not start PaRuX or a job. One hundred thirty-two offline fixture checks passed; no native GPU or per-process VRAM measurements were made.
 
 - **Windows BIC-16 / Simple:** Stop now targets only the exact accepted batch evaluation on its original reviewed Core. A stop request and a confirmed cancellation are distinct; no retry or next evaluation is requested. Two hundred sixty-nine focused linked checks and three source parses passed; native WinUI, model/GPU cancellation and resource release were NOT RUN.

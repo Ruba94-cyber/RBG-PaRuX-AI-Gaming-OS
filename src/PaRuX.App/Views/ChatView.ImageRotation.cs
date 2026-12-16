@@ -114,9 +114,14 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(reset, "Chat_ImageRotation_Reset");
             AutomationProperties.SetHelpText(reset, T("Restore the original preview without saving.",
                 "Ripristina l’anteprima originale senza salvare."));
+            var showOriginal = new CheckBox { Content = T("Show original", "Mostra originale") };
+            AutomationProperties.SetAutomationId(showOriginal, "Chat_ImageRotation_ShowOriginal");
+            AutomationProperties.SetHelpText(showOriginal, T("Compare without clearing any edits. Return to the edited preview before saving.",
+                "Confronta senza cancellare le modifiche. Torna all’anteprima modificata prima di salvare."));
             bool resetting = false;
             var content = new StackPanel { Spacing = 8, MaxWidth = 440 };
             content.Children.Add(image);
+            content.Children.Add(showOriginal);
             content.Children.Add(ArrangeImageViewerCommands(2, left, right));
             content.Children.Add(mirror);
             content.Children.Add(verticalMirror);
@@ -141,7 +146,7 @@ public sealed partial class ChatView
             ChatImageQuarterTurn.Choice ReadChoice() => new(turns, mirror.IsChecked == true,
                 verticalMirror.IsChecked == true, grayscale.IsChecked == true, (int)Math.Round(brightness.Value),
                 (int)Math.Round(saturation.Value), (int)Math.Round(contrast.Value), (int)Math.Round(midtones.Value));
-            bool StillReviewed() => StillAllowed() && review.CanSave(ReadChoice());
+            bool StillReviewed() => StillAllowed() && showOriginal.IsChecked != true && review.CanSave(ReadChoice());
             AutomationProperties.SetAutomationId(dialog, "Chat_ImageRotation_Dialog");
             left.Click += (_, _) => Step(3);
             right.Click += (_, _) => Step(1);
@@ -155,10 +160,12 @@ public sealed partial class ChatView
             saturation.ValueChanged += (_, _) => RefreshFromControl();
             contrast.ValueChanged += (_, _) => RefreshFromControl();
             midtones.ValueChanged += (_, _) => RefreshFromControl();
+            showOriginal.Checked += (_, _) => RefreshFromControl();
+            showOriginal.Unchecked += (_, _) => RefreshFromControl();
             reset.Click += (_, _) => ResetPendingEdits();
             dialog.PrimaryButtonClick += (_, args) =>
             {
-                if (resetting || !StillAllowed() || !review.TryConfirm(ReadChoice())) args.Cancel = true;
+                if (resetting || showOriginal.IsChecked == true || !StillAllowed() || !review.TryConfirm(ReadChoice())) args.Cancel = true;
             };
             Refresh();
             if (!StillAllowed()) return;
@@ -242,7 +249,10 @@ public sealed partial class ChatView
                 }
                 var next = ReadChoice();
                 if (!next.IsValid) return;
-                var preview = ChatImageQuarterTurn.PreviewBgra(original, width, height, next, ct);
+                bool comparing = showOriginal.IsChecked == true;
+                var displayed = comparing ? new ChatImageQuarterTurn.Choice(0, false, false, false,
+                    ChatImageQuarterTurn.NeutralBrightness) : next;
+                var preview = ChatImageQuarterTurn.PreviewBgra(original, width, height, displayed, ct);
                 var bitmap = new WriteableBitmap(preview.Width, preview.Height);
                 using (Stream pixels = bitmap.PixelBuffer.AsStream())
                     pixels.Write(preview.Pixels, 0, preview.Pixels.Length);
@@ -265,9 +275,12 @@ public sealed partial class ChatView
                 if (next.IsIdentity && next.Turns != 0)
                     details.Text = T("These edits cancel each other. No copy is needed.",
                         "Queste modifiche si annullano a vicenda. Non serve salvare una copia.");
-                if (!StillAllowed() || ReadChoice() != next) return;
-                review.MarkRendered(next);
-                dialog.IsPrimaryButtonEnabled = !next.IsIdentity;
+                if (comparing)
+                    details.Text = T($"Original preview · {width} × {height} px. Edits are kept. Uncheck Show original to review and save the edited copy.",
+                        $"Anteprima originale · {width} × {height} px. Le modifiche restano. Disattiva Mostra originale per rivedere e salvare la copia modificata.");
+                if (!StillAllowed() || ReadChoice() != next || (showOriginal.IsChecked == true) != comparing) return;
+                review.MarkRendered(displayed);
+                dialog.IsPrimaryButtonEnabled = !comparing && !next.IsIdentity;
                 reset.IsEnabled = next.Turns != 0 || next.Mirror || next.VerticalMirror || next.Grayscale
                     || next.Brightness != ChatImageQuarterTurn.NeutralBrightness
                     || next.Saturation != ChatImageQuarterTurn.NeutralSaturation
