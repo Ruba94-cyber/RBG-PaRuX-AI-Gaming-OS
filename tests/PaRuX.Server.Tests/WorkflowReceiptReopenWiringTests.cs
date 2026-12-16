@@ -5,6 +5,29 @@ namespace PaRuX.Server.Tests;
 public sealed class WorkflowReceiptReopenWiringTests
 {
     [Fact]
+    public void Delayed_legacy_queue_status_belongs_only_to_the_latest_visible_review_visit()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "WorkflowWorkspaceView.cs"));
+        int retire = view.IndexOf("private void ClearRetainedRunReview()", StringComparison.Ordinal);
+        int owns = view.IndexOf("private bool OwnsRunReviewVisit", StringComparison.Ordinal);
+        int review = view.IndexOf("object runReviewVisit = _runReviewVisit = new object();", StringComparison.Ordinal);
+        int receipt = view.IndexOf("bool OwnsLegacyStatus() => OwnsRunReviewVisit(runReviewVisit, reviewRoot);", StringComparison.Ordinal);
+        int request = view.IndexOf("await WorkflowClient.Current.RunAsync(workflowId, legacyInput", StringComparison.Ordinal);
+        Assert.True(retire >= 0 && owns > retire && review > owns && receipt > review && request > receipt);
+        Assert.Contains("_runReviewVisit = null;", view[retire..owns]);
+        Assert.Contains("ReferenceEquals(_runReviewVisit, visit) && IsLoaded && Visibility == Visibility.Visible", view[owns..review]);
+        Assert.Contains("&& OwnsRunReviewVisit(runReviewVisit, reviewRoot);", view[review..receipt]);
+        Assert.Contains("if (!OwnsLegacyStatus()) return;", view[receipt..request]);
+        int end = view.IndexOf("private async Task DeleteLeafAsync(", request, StringComparison.Ordinal);
+        string result = view[request..end];
+        Assert.Contains("if (!OwnsLegacyStatus()) return;", result);
+        Assert.Contains("if (OwnsLegacyStatus()) _status.Text = unconfirmed;", result);
+    }
+
+    [Fact]
     public void Reopen_is_explicit_local_read_only_and_retires_when_leaving_the_workspace()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);

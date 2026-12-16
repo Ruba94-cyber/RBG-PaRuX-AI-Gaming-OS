@@ -42,6 +42,8 @@ namespace PaRuX.Views
         private sealed record RetainedRunReview(WorkflowDto Workflow, XamlRoot Root,
             WorkflowQueueSession Session, WorkflowQueueAttempt Attempt);
         private RetainedRunReview? _retainedRunReview;
+        // The shared workspace status belongs only to the latest visible run review.
+        private object? _runReviewVisit;
         private readonly Button _reviewLastRun = new() { Visibility = Visibility.Collapsed };
 
 
@@ -3435,8 +3437,13 @@ namespace PaRuX.Views
         private void ClearRetainedRunReview()
         {
             _retainedRunReview = null;
+            _runReviewVisit = null;
             _reviewLastRun.Visibility = Visibility.Collapsed;
         }
+
+        private bool OwnsRunReviewVisit(object visit, XamlRoot root) =>
+            ReferenceEquals(_runReviewVisit, visit) && IsLoaded && Visibility == Visibility.Visible
+            && ReferenceEquals(XamlRoot, root);
 
         private async Task RunAsync(WorkflowDto workflow) => await RunAsync(workflow, reopened: null);
 
@@ -3452,6 +3459,7 @@ namespace PaRuX.Views
                 || !string.Equals(workflowId, reopened.Attempt.WorkflowId, StringComparison.Ordinal)
                 || stepCount != reopened.Attempt.StepCount))
                 return;
+            object runReviewVisit = _runReviewVisit = new object();
             var input = new TextBox { PlaceholderText = T("Optional {{input}} value", "Valore {{input}} facoltativo"), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90 };
             AutomationProperties.SetAutomationId(input, "Workflows_RunInput_TextBox");
             var message = new TextBlock { TextWrapping = TextWrapping.Wrap };
@@ -3642,8 +3650,8 @@ namespace PaRuX.Views
             int reviewIssueIndex = 0;
             bool reviewHidden = false;
             long stepSelectionVersion = 0;
-            bool OwnsReview() => !closed && !reviewHidden && !reviewToken.IsCancellationRequested && IsLoaded
-                && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, reviewRoot);
+            bool OwnsReview() => !closed && !reviewHidden && !reviewToken.IsCancellationRequested
+                && OwnsRunReviewVisit(runReviewVisit, reviewRoot);
             bool previewRetired = false;
             ownsPreview = () => !previewRetired && OwnsReview() && !busy && submitted is null;
             stepToCheck.SelectionChanged += (_, _) =>
@@ -3893,7 +3901,10 @@ namespace PaRuX.Views
                 UnregisterPropertyChangedCallback(VisibilityProperty, previewVisibilityChanged);
             }
             if (reopened is not null || resultOfDialog != ContentDialogResult.Primary || legacyInput is null || reviewHidden) return;
-            bool OwnsLegacyStatus() => IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, reviewRoot);
+            // The request may finish after this dialog closes. A cached view can
+            // become visible again with the same XamlRoot, but not the same review.
+            bool OwnsLegacyStatus() => OwnsRunReviewVisit(runReviewVisit, reviewRoot);
+            if (!OwnsLegacyStatus()) return;
             string unconfirmed = T("Queueing not confirmed. Check Core before starting another run to avoid duplicates.",
                 "Accodamento non confermato. Controlla Core prima di avviare un’altra esecuzione per evitare duplicati.");
             try
