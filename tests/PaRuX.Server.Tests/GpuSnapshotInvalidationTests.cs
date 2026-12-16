@@ -123,12 +123,92 @@ public sealed class GpuSnapshotInvalidationTests
         Assert.Equal(2, calls);
     }
 
+    [Fact]
+    public async Task A_probe_that_ages_past_the_guard_ceiling_before_publication_cannot_return_its_sample()
+    {
+        var clock = new SplitClock();
+        int calls = 0;
+        var provider = new CachedGpuPerformanceTelemetrySnapshotProvider(_ =>
+        {
+            if (++calls != 1) return Task.FromResult(Device(4096));
+            clock.Advance(TimeSpan.FromMilliseconds(2001), TimeSpan.Zero);
+            return Task.FromResult(Device(15000));
+        }, clock: clock);
+
+        Assert.Null(await provider.GetSnapshotAsync(default));
+        Assert.Equal(4096, (await provider.GetSnapshotAsync(default))!.Devices[0].MemoryFreeMib);
+        Assert.Equal(2, calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_slow_capture_cannot_get_an_extra_lease_after_publication(bool blocking)
+    {
+        var clock = new SplitClock();
+        int calls = 0;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new CachedGpuPerformanceTelemetrySnapshotProvider(async ct =>
+        {
+            if (Interlocked.Increment(ref calls) != 1)
+            {
+                started.TrySetResult();
+                if (!blocking) await release.Task.WaitAsync(ct);
+                return Device(4096);
+            }
+            clock.Advance(TimeSpan.FromMilliseconds(1500), TimeSpan.Zero);
+            return Device(15000);
+        }, clock: clock);
+
+        Assert.Equal(15000, (await provider.GetSnapshotAsync(default))!.Devices[0].MemoryFreeMib);
+        clock.Advance(TimeSpan.FromMilliseconds(400), TimeSpan.Zero);
+        Assert.Equal(15000, (await provider.GetLatestForResourceGuardAsync(default))!.Devices[0].MemoryFreeMib);
+        clock.Advance(TimeSpan.FromMilliseconds(101), TimeSpan.Zero);
+        if (!blocking)
+        {
+            try
+            {
+                var first = provider.GetLatestForResourceGuardAsync(default);
+                Assert.True(first.IsCompleted);
+                Assert.Null(await first);
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                var otherReaders = Enumerable.Range(0, 3)
+                    .Select(_ => provider.GetLatestForResourceGuardAsync(default)).ToArray();
+                Assert.All(otherReaders, result => Assert.True(result.IsCompleted));
+                Assert.All(await Task.WhenAll(otherReaders), Assert.Null);
+                Assert.Equal(2, calls);
+            }
+            finally { release.TrySetResult(); }
+        }
+        Assert.Equal(4096, (await provider.GetSnapshotAsync(default))!.Devices[0].MemoryFreeMib);
+        Assert.Equal(2, calls);
+    }
+
+    [Theory]
+    [InlineData(10, 9)]
+    [InlineData(long.MaxValue, long.MinValue)]
+    [InlineData(long.MinValue, long.MaxValue)]
+    public async Task Reversed_or_unrepresentable_elapsed_capture_timestamps_fail_closed(long start, long end)
+    {
+        var clock = new SplitClock();
+        clock.SetTimestamp(start);
+        var provider = new CachedGpuPerformanceTelemetrySnapshotProvider(_ =>
+        {
+            clock.SetTimestamp(end);
+            return Task.FromResult(Device(15000));
+        }, clock: clock);
+
+        Assert.Null(await provider.GetSnapshotAsync(default));
+    }
+
     private sealed class SplitClock : TimeProvider
     {
         private long _timestamp;
         private long _utcTicks;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => Volatile.Read(ref _timestamp);
+        internal void SetTimestamp(long timestamp) => Volatile.Write(ref _timestamp, timestamp);
         public override DateTimeOffset GetUtcNow() => Now.AddTicks(Volatile.Read(ref _utcTicks));
         internal void Advance(TimeSpan monotonic, TimeSpan utc)
         {

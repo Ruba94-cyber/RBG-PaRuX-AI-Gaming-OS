@@ -1,3 +1,5 @@
+- **Windows BIC-04 / GPU sample age:** The two-second ceiling now includes capture elapsed time. Expired or invalid monotonic samples cannot publish or reappear through the nonblocking guard. Twelve linked tests passed (six passed and six failed on the parent with new cases). Native Windows and real GPU probes were NOT RUN.
+
 - **Windows BIC-03 / independent-stack runtime evidence:** Shared or ambiguous completion targets can no longer pass the mandatory runtime gate. Exact cell metrics are preserved as diagnostics; different URLs do not establish which process or hardware served them. One hundred forty-two extracted PowerShell checks passed, with four false runtime wins reproduced on the parent. Live runtimes and Windows were NOT RUN.
 
 - **Windows BIC-09 / crash recovery ownership:** Restoring or discarding an intact recovery no longer deletes unbound neighboring project files by name. Exact original recovery, journal retirement and recorded empty-directory pruning are unchanged. Sixty-five linked synthetic filesystem tests passed (63 passed and two reproduced the deletion on the parent). Native editor, Git and Windows process-death tests were NOT RUN.

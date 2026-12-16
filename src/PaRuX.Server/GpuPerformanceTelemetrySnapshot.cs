@@ -47,7 +47,8 @@ internal sealed class CachedGpuPerformanceTelemetrySnapshotProvider : IGpuPerfor
 
     // Keep the invalidation identity and its sample in one immutable cell. A
     // separate version check followed by a write can race with Invalidate().
-    private sealed record CacheState(GpuPerformanceTelemetrySnapshot? Snapshot, long PublishedTimestamp = 0);
+    private sealed record CacheState(GpuPerformanceTelemetrySnapshot? Snapshot, long PublishedTimestamp = 0,
+        long CaptureStartedTimestamp = 0);
 
     /// <inheritdoc />
     public void Invalidate() => Interlocked.Exchange(ref _cache, new CacheState(null));
@@ -89,9 +90,10 @@ internal sealed class CachedGpuPerformanceTelemetrySnapshotProvider : IGpuPerfor
         {
             if (TryReadFresh(Volatile.Read(ref _cache)) is { } refreshed) return refreshed;
             CacheState observed = Volatile.Read(ref _cache);
+            long captureStarted = _clock.GetTimestamp();
 
-            // DXGI/PDH sampling runs in parallel with nvidia-smi and is bounded separately, so a slow
-            // or hung sampler can neither age the NVIDIA sample nor block this snapshot.
+            // DXGI/PDH sampling runs in parallel with nvidia-smi. Bound the
+            // adapter wait separately and check the age of the combined capture.
             Task<IReadOnlyList<GpuAdapterMemorySample>> adapterTask = StartAdapterSampling();
             List<GpuPerformanceTelemetryDto> devices;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -117,9 +119,14 @@ internal sealed class CachedGpuPerformanceTelemetrySnapshotProvider : IGpuPerfor
                 Devices: devices.Select(Clone).ToArray(),
                 AdapterMemory: adapterMemory);
             ct.ThrowIfCancellationRequested();
+            // A capture can span two probes and a UTC correction. Bound its age
+            // from when either device could first have been sampled, not only
+            // from the time this worker finished assembling the snapshot.
+            long published = _clock.GetTimestamp();
+            if (!IsCaptureWithinMaximumAge(captureStarted, published)) return null;
             // The refresh lease makes this worker the only publisher; replacing the exact
             // observed cell atomically rules out a transition before either publication or use.
-            var updated = new CacheState(snapshot, _clock.GetTimestamp());
+            var updated = new CacheState(snapshot, published, captureStarted);
             if (!ReferenceEquals(Interlocked.CompareExchange(ref _cache, updated, observed), observed))
                 return null;
             return CopyIfCurrent(updated, snapshot);
@@ -194,8 +201,11 @@ internal sealed class CachedGpuPerformanceTelemetrySnapshotProvider : IGpuPerfor
         // UTC still checks the individual samples' provenance; the elapsed
         // cache lease cannot be extended by a wall clock correction.
         DateTime now = _utcNow();
-        TimeSpan elapsed = _clock.GetElapsedTime(observed.PublishedTimestamp);
-        if (elapsed < TimeSpan.Zero || elapsed > MaximumSampleAge || !IsSampleWithinMaximumAge(cached, now))
+        long nowTimestamp = _clock.GetTimestamp();
+        TimeSpan elapsed = _clock.GetElapsedTime(observed.PublishedTimestamp, nowTimestamp);
+        if (nowTimestamp < observed.PublishedTimestamp || elapsed < TimeSpan.Zero
+            || !IsCaptureWithinMaximumAge(observed.CaptureStartedTimestamp, nowTimestamp)
+            || !IsSampleWithinMaximumAge(cached, now))
         {
             ScheduleBackgroundRefresh();
             return Task.FromResult<GpuPerformanceTelemetrySnapshot?>(null);
@@ -223,8 +233,18 @@ internal sealed class CachedGpuPerformanceTelemetrySnapshotProvider : IGpuPerfor
     private GpuPerformanceTelemetrySnapshot? TryReadFresh(CacheState observed)
     {
         if (observed.Snapshot is not { } sample || !IsCachedSampleFresh(sample, _utcNow())) return null;
-        TimeSpan elapsed = _clock.GetElapsedTime(observed.PublishedTimestamp);
-        return elapsed >= TimeSpan.Zero && elapsed < CacheDuration ? CopyIfCurrent(observed, sample) : null;
+        long nowTimestamp = _clock.GetTimestamp();
+        TimeSpan elapsed = _clock.GetElapsedTime(observed.PublishedTimestamp, nowTimestamp);
+        return nowTimestamp >= observed.PublishedTimestamp && elapsed >= TimeSpan.Zero && elapsed < CacheDuration
+            && IsCaptureWithinMaximumAge(observed.CaptureStartedTimestamp, nowTimestamp)
+                ? CopyIfCurrent(observed, sample) : null;
+    }
+
+    private bool IsCaptureWithinMaximumAge(long started, long now)
+    {
+        if (now < started || unchecked(now - started) < 0) return false;
+        TimeSpan elapsed = _clock.GetElapsedTime(started, now);
+        return elapsed >= TimeSpan.Zero && elapsed <= MaximumSampleAge;
     }
 
     private GpuPerformanceTelemetrySnapshot? CopyIfCurrent(CacheState observed, GpuPerformanceTelemetrySnapshot sample)
