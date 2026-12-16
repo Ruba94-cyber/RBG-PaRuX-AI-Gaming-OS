@@ -1,3 +1,5 @@
+- **Windows PRX-AUTO / stage review:** The saved draft shows whether extraction and synthesis reported the same model-file SHA-256, different values or incomparable evidence. It does not expose a new digest field or attest which weights ran. Thirty-nine linked offline checks passed; native WinUI and model use were NOT RUN.
+
 - **Windows PRX-AUTO / queue review:** Filter the latest checked run to just steps needing attention, retaining the original numbers and a count of unreached steps. No extra reads, retries or dispatch. Thirty-three linked offline checks and seven inert rendering assertions passed. Native WinUI, queue and Stop were NOT RUN.
 
 - **Windows BIC-08 / retrieval reranking:** Qualification now requires usable pair scores and measurable document score separation within every labeled case. Aggregate quality cannot hide an invalid query. Forty-one focused checks passed with offline fixtures and inert evaluator ports. No model inference, provider or native reranking ran.

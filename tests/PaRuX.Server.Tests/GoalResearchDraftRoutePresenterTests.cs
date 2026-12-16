@@ -88,6 +88,66 @@ public sealed class GoalResearchDraftRoutePresenterTests
     }
 
     [Fact]
+    public void Full_saved_digest_equality_neither_compares_filenames_nor_requires_equal_launch_configurations()
+    {
+        var same = Blueprint() with { SynthesisModel = "Different publisher label.gguf" };
+        string summary = GoalResearchSavedCollectionPresenter.PresentExtractionAndDraftModelFileRelation(same, italian: false);
+        Assert.Contains("matching model-file SHA-256 values at launch", summary);
+        Assert.Contains("does not verify runtime use", summary);
+        Assert.DoesNotContain(same.SynthesisModel!, summary);
+        Assert.DoesNotContain(same.SynthesisRoute!.VerifiedAtLaunchModelSha256!, summary);
+
+        var distinct = Blueprint();
+        distinct = distinct with
+        {
+            SynthesisRoute = distinct.SynthesisRoute! with { VerifiedAtLaunchModelSha256 = new string('b', 63) + "f" }
+        };
+        Assert.Contains("different model-file SHA-256 values at launch",
+            GoalResearchSavedCollectionPresenter.PresentExtractionAndDraftModelFileRelation(distinct, italian: false));
+        Assert.Contains("riportano SHA-256 diversi",
+            GoalResearchSavedCollectionPresenter.PresentExtractionAndDraftModelFileRelation(distinct, italian: true));
+    }
+
+    [Theory]
+    [InlineData("missing route")]
+    [InlineData("missing digest")]
+    [InlineData("malformed digest")]
+    [InlineData("missing launch")]
+    [InlineData("wrong stage")]
+    [InlineData("unknown backend")]
+    [InlineData("impossible fallback")]
+    [InlineData("unsafe name")]
+    [InlineData("missing receipt")]
+    [InlineData("unsuccessful")]
+    public void Incomplete_or_inconsistent_stage_observations_cannot_certify_a_file_relation(string change)
+    {
+        var draft = Blueprint();
+        var synthesis = draft.SynthesisRoute!;
+        var changed = change switch
+        {
+            "missing route" => draft with { SynthesisRoute = null },
+            "missing digest" => draft with { SynthesisRoute = synthesis with { VerifiedAtLaunchModelSha256 = null } },
+            "malformed digest" => draft with { SynthesisRoute = synthesis with { VerifiedAtLaunchModelSha256 = new string('B', 64) } },
+            "missing launch" => draft with { SynthesisRoute = synthesis with { LaunchConfigurationFingerprint = null } },
+            "wrong stage" => draft with { SynthesisRoute = synthesis with { RequestedRole = "standard" } },
+            "unknown backend" => draft with { SynthesisRoute = synthesis with { RuntimeBackend = "unknown" } },
+            "impossible fallback" => draft with { SynthesisUsedFallback = true },
+            "unsafe name" => draft with { ExtractionModel = "fixtures/private/file.gguf" },
+            "missing receipt" => draft with { RunId = Guid.Empty },
+            _ => draft with { Outcome = "model_unavailable" }
+        };
+        Assert.Equal("Extraction and draft: recorded model-file identities cannot be compared.",
+            GoalResearchSavedCollectionPresenter.PresentExtractionAndDraftModelFileRelation(changed, italian: false));
+    }
+
+    private static GoalResearchSavedDraft Blueprint() => new(Guid.NewGuid(), "ready",
+        ExtractionModel: "Local.gguf", SynthesisModel: "Local.gguf",
+        ExtractionRoute: new GoalResearchStageRouteView("standard", "standard", "text-cuda",
+            "ld1-sha256:" + new string('a', 64), new string('b', 64)),
+        SynthesisRoute: new GoalResearchStageRouteView("reasoning", "reasoning", "text-vulkan",
+            "ld1-sha256:" + new string('c', 64), new string('b', 64)));
+
+    [Fact]
     public void Owner_view_uses_its_three_exact_stage_bindings_without_raw_route_concatenation()
     {
         DirectoryInfo? directory = new(AppContext.BaseDirectory);
@@ -99,5 +159,6 @@ public sealed class GoalResearchDraftRoutePresenterTests
         Assert.Contains("DraftStage.Synthesis,\n                    draft.SynthesisModel, draft.SynthesisRoute", view);
         Assert.Contains("DraftStage.Design,\n                            observed.ModelFile, observed.Route", view);
         Assert.DoesNotContain("private static string FormatDraftRoute", view);
+        Assert.Contains("PresentExtractionAndDraftModelFileRelation(draft, italian)", view);
     }
 }

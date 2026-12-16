@@ -349,9 +349,59 @@ internal static class GoalResearchSavedCollectionPresenter
         bool usedStandardFallback, bool italian)
     {
         string Text(string en, string it) => italian ? it : en;
+        if (!IsSafeDraftModelName(modelName))
+            return Text("Saved model not verified.", "Modello salvato non verificato.");
+        string noRoute = Text(" · local routing details not verified", " · instradamento locale non verificato");
+        if (route is null)
+            return modelName + (usedStandardFallback
+                ? Text(" · saved Standard fallback", " · ripiego Standard salvato")
+                : string.Empty) + noRoute;
+        string? backend = ValidDraftBackend(stage, route, usedStandardFallback);
+        if (backend is null)
+            return modelName + noRoute;
+
+        string summary = modelName + " · " + ExpectedDraftRole(stage) + " → " + route.ResolvedRole + " · "
+            + Text("local runtime ", "runtime locale ") + backend;
+        if (usedStandardFallback) summary += Text(" · Standard fallback", " · ripiego Standard");
+
+        if (TryReadLaunchFingerprint(route) is { } scope)
+        {
+            summary += Text(" · launch ID prefix ", " · prefisso ID di avvio ") + scope[..12];
+            if (TryReadModelSha(route) is { } sha)
+                summary += Text(" · model SHA-256 prefix at launch ", " · prefisso SHA-256 del modello all’avvio ") + sha[..12];
+        }
+        return summary;
+    }
+
+    // Compare the full recorded model-file digests, not labels, digest prefixes
+    // or launch-configuration IDs. A match does not attest runtime weight use.
+    internal static string PresentExtractionAndDraftModelFileRelation(GoalResearchSavedDraft draft, bool italian)
+    {
+        string Text(string en, string it) => italian ? it : en;
+        if (draft.Outcome != "ready" || draft.RunId == Guid.Empty
+            || !CanCompare(DraftStage.Extraction, draft.ExtractionModel, draft.ExtractionRoute, draft.ExtractionUsedFallback)
+            || !CanCompare(DraftStage.Synthesis, draft.SynthesisModel, draft.SynthesisRoute, draft.SynthesisUsedFallback))
+            return Text("Extraction and draft: recorded model-file identities cannot be compared.",
+                "Estrazione e bozza: non è possibile confrontare le identità registrate dei file modello.");
+
+        bool sameDigest = string.Equals(TryReadModelSha(draft.ExtractionRoute), TryReadModelSha(draft.SynthesisRoute),
+            StringComparison.Ordinal);
+        return sameDigest
+            ? Text("Extraction and draft recorded matching model-file SHA-256 values at launch. This does not verify runtime use.",
+                "Estrazione e bozza riportano lo stesso SHA-256 del file modello all’avvio. Questo non verifica l’uso nel runtime.")
+            : Text("Extraction and draft recorded different model-file SHA-256 values at launch. This does not verify runtime use.",
+                "Estrazione e bozza riportano SHA-256 diversi per i file modello all’avvio. Questo non verifica l’uso nel runtime.");
+
+        static bool CanCompare(DraftStage stage, string? modelName, GoalResearchStageRouteView? route, bool fallback) =>
+            IsSafeDraftModelName(modelName) && route is not null && ValidDraftBackend(stage, route, fallback) is not null
+            && TryReadLaunchFingerprint(route) is not null && TryReadModelSha(route) is not null;
+    }
+
+    private static bool IsSafeDraftModelName(string? modelName)
+    {
         if (modelName is not { Length: >= 6 and <= 255 } || modelName != modelName.Trim()
             || !modelName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
-            return Text("Saved model not verified.", "Modello salvato non verificato.");
+            return false;
         ReadOnlySpan<char> remaining = modelName;
         while (!remaining.IsEmpty)
         {
@@ -361,42 +411,36 @@ internal static class GoalResearchSavedCollectionPresenter
                 || character.Value is '/' or '\\' or ':' || Rune.IsControl(character)
                 || Rune.GetUnicodeCategory(character) is UnicodeCategory.Format or UnicodeCategory.LineSeparator
                     or UnicodeCategory.ParagraphSeparator)
-                return Text("Saved model not verified.", "Modello salvato non verificato.");
+                return false;
             remaining = remaining[width..];
         }
 
-        string expected = stage switch
-        {
-            DraftStage.Extraction => "standard",
-            DraftStage.Synthesis => "reasoning",
-            DraftStage.Design => "coding",
-            _ => throw new ArgumentOutOfRangeException(nameof(stage))
-        };
-        string noRoute = Text(" · local routing details not verified", " · instradamento locale non verificato");
-        if (route is null)
-            return modelName + (usedStandardFallback
-                ? Text(" · saved Standard fallback", " · ripiego Standard salvato")
-                : string.Empty) + noRoute;
-        string? backend = route.RuntimeBackend switch { "text-cuda" => "CUDA", "text-vulkan" => "Vulkan", _ => null };
-        if (backend is null || route.RequestedRole != expected
-            || route.ResolvedRole is not ("standard" or "reasoning" or "coding" or "fast")
-            || usedStandardFallback && route.ResolvedRole != "standard")
-            return modelName + noRoute;
-
-        string summary = modelName + " · " + expected + " → " + route.ResolvedRole + " · "
-            + Text("local runtime ", "runtime locale ") + backend;
-        if (usedStandardFallback) summary += Text(" · Standard fallback", " · ripiego Standard");
-
-        const string prefix = "ld1-sha256:";
-        if (route.LaunchConfigurationFingerprint is { Length: 75 } scope
-            && scope.StartsWith(prefix, StringComparison.Ordinal) && IsLowerHex(scope.AsSpan(prefix.Length)))
-        {
-            summary += Text(" · launch ID prefix ", " · prefisso ID di avvio ") + scope.Substring(prefix.Length, 12);
-            if (route.VerifiedAtLaunchModelSha256 is { Length: 64 } sha && IsLowerHex(sha.AsSpan()))
-                summary += Text(" · model SHA-256 prefix at launch ", " · prefisso SHA-256 del modello all’avvio ") + sha[..12];
-        }
-        return summary;
+        return true;
     }
+
+    private static string ExpectedDraftRole(DraftStage stage) => stage switch
+    {
+        DraftStage.Extraction => "standard",
+        DraftStage.Synthesis => "reasoning",
+        DraftStage.Design => "coding",
+        _ => throw new ArgumentOutOfRangeException(nameof(stage))
+    };
+
+    private static string? ValidDraftBackend(DraftStage stage, GoalResearchStageRouteView route, bool usedStandardFallback) =>
+        route.RequestedRole == ExpectedDraftRole(stage) && route.ResolvedRole is ("standard" or "reasoning" or "coding" or "fast")
+            && (!usedStandardFallback || route.ResolvedRole == "standard")
+                ? route.RuntimeBackend switch { "text-cuda" => "CUDA", "text-vulkan" => "Vulkan", _ => null } : null;
+
+    private static string? TryReadLaunchFingerprint(GoalResearchStageRouteView? route)
+    {
+        const string prefix = "ld1-sha256:";
+        return route?.LaunchConfigurationFingerprint is { Length: 75 } scope
+            && scope.StartsWith(prefix, StringComparison.Ordinal) && IsLowerHex(scope.AsSpan(prefix.Length))
+                ? scope[prefix.Length..] : null;
+    }
+
+    private static string? TryReadModelSha(GoalResearchStageRouteView? route) =>
+        route?.VerifiedAtLaunchModelSha256 is { Length: 64 } sha && IsLowerHex(sha.AsSpan()) ? sha : null;
 
     private static bool IsLowerHex(ReadOnlySpan<char> value)
     {

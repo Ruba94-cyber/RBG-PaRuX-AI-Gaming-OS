@@ -1072,6 +1072,7 @@ namespace PaRuX.Views
                 + "\n" + T("Saved draft model name: ", "Nome salvato del modello per la bozza: ")
                 + GoalResearchSavedCollectionPresenter.PresentDraftRoute(GoalResearchSavedCollectionPresenter.DraftStage.Synthesis,
                     draft.SynthesisModel, draft.SynthesisRoute, draft.SynthesisUsedFallback, italian));
+            add(GoalResearchSavedCollectionPresenter.PresentExtractionAndDraftModelFileRelation(draft, italian));
             // A printing draft names the ideas that got no STL, so a missing file is never silent.
             bool printing = draft.PrintableDesignRequested || ideas.Any(idea => idea.PrintablePairRecorded);
             foreach (var idea in ideas)
