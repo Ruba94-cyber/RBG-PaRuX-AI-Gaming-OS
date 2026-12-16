@@ -530,11 +530,9 @@ public sealed partial class ChatView
             {
                 if (partChoice is null || (uint)partChoice.SelectedIndex >= (uint)parts.Length) return null;
                 var part = parts[partChoice.SelectedIndex].Descriptor;
-                if (part.NodeIndex is null || part.MaterialIndex is not int material) return null;
-                int uses = 0;
-                foreach (var item in parts)
-                    if (item.Descriptor.MaterialIndex == material) uses++;
-                return uses == 1 ? part : null;
+                // Shared plain materials can be isolated in a reviewed copy.
+                // The exact mesh, material and geometry checks happen before the save action.
+                return part.NodeIndex.HasValue && part.MaterialIndex.HasValue ? part : null;
             }
 
             void UpdateColorControls()

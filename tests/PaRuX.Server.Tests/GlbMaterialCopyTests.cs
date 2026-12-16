@@ -39,15 +39,58 @@ public sealed class GlbMaterialCopyTests
         Assert.Equal(source.AsSpan(20 + oldLength).ToArray(), copy.AsSpan(20 + length).ToArray());
     }
 
-    [Theory]
-    [InlineData(""" "nodes":[{"mesh":0},{"mesh":0}], """, "")]
-    [InlineData(Nodes, """ ,{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]} """)]
-    public void Hidden_material_reuse_is_refused_even_if_inspector_displays_one_visible_owner(string nodes, string mesh)
+    [Fact]
+    public void Same_mesh_instances_are_still_refused_even_when_one_is_inactive()
     {
-        var model = Model.Replace(""" "material":0}]}], """.Trim(), """ "material":0}]} """.Trim() + mesh + "],");
-        byte[] source = MakeGlb(Scene, nodes, model);
+        const string nodes = """ "nodes":[{"mesh":0},{"mesh":0}], """;
+        byte[] source = MakeGlb(Scene, nodes, Model);
         var row = Assert.Single(LocalGlbPreview.ReadMesh(source, true, true).PreviewParts);
         Assert.Throws<InvalidDataException>(() => LocalGlbMaterialCopy.Review(source, row, new(1,0,0), default));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Recoloring_one_primitive_forks_only_its_shared_plain_material(bool bothVisible, bool meshFirst)
+    {
+        const string nodes = """ "nodes":[{"mesh":0},{"mesh":1,"translation":[3,0,0]}], """;
+        const string meshes = """ "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]},{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}], """;
+        const string mats = """ "materials":[{"name":"shared","extras":{"tag":"keep"},"pbrMetallicRoughness":{"roughnessFactor":0.75,"baseColorFactor":[0.125,0.25,0.5,1]}},{"name":"unchanged"}], """;
+        string scenes = bothVisible ? """ "scenes":[{"nodes":[0,1]}], """ : """ "scenes":[{"nodes":[0]},{"nodes":[1]}], """;
+        byte[] source = MakeGlb(scenes, nodes, meshFirst ? meshes + mats : mats + meshes);
+        byte[] original = source.ToArray();
+        var before = LocalGlbPreview.ReadMesh(source, true, true);
+        int selected = bothVisible ? 1 : 0;
+        var (copy, view, old) = LocalGlbMaterialCopy.Review(source, before.PreviewParts[selected], new(0,0,1), default);
+        var after = LocalGlbPreview.ReadMesh(copy, true, true);
+        Assert.Equal(new LocalGlbMaterialCopy.Color(.125,.25,.5), old);
+        Assert.Equal(original, source);
+        Assert.Equal(before.Positions, after.Positions);
+        Assert.Equal(before.Normals, after.Normals);
+        Assert.Equal(before.TriangleIndices, after.TriangleIndices);
+        Assert.Equal(before.TriangleCount, view.TriangleCount);
+        Assert.Equal(0x0000ff, after.PreviewColorRuns[selected].Rgb);
+        Assert.Equal(before.PreviewParts[selected] with { MaterialIndex = 2 }, after.PreviewParts[selected]);
+        if (bothVisible)
+        {
+            Assert.Equal(before.PreviewParts[0], after.PreviewParts[0]);
+            Assert.Equal(before.PreviewColorRuns[0], after.PreviewColorRuns[0]);
+        }
+
+        int oldSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(source.AsSpan(12));
+        int newSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(copy.AsSpan(12));
+        Assert.Equal(source.AsSpan(20 + oldSize).ToArray(), copy.AsSpan(20 + newSize).ToArray());
+        using var originalJson = System.Text.Json.JsonDocument.Parse(source.AsMemory(20, oldSize));
+        using var updatedJson = System.Text.Json.JsonDocument.Parse(copy.AsMemory(20, newSize));
+        var oldMats = originalJson.RootElement.GetProperty("materials");
+        var newMats = updatedJson.RootElement.GetProperty("materials");
+        Assert.Equal(oldMats[0].GetRawText(), newMats[0].GetRawText());
+        Assert.Equal(oldMats[1].GetRawText(), newMats[1].GetRawText());
+        Assert.Equal("keep", newMats[2].GetProperty("extras").GetProperty("tag").GetString());
+        Assert.Equal(.75, newMats[2].GetProperty("pbrMetallicRoughness").GetProperty("roughnessFactor").GetDouble());
+        var updatedMeshes = updatedJson.RootElement.GetProperty("meshes");
+        Assert.Equal(0, updatedMeshes[1 - selected].GetProperty("primitives")[0].GetProperty("material").GetInt32());
     }
 
     [Theory]

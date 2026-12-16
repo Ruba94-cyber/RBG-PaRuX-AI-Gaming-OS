@@ -123,8 +123,10 @@ public sealed class GlbVisiblePartInspectionTests
         Assert.True(colorStart > start);
         string colorSelection = source[colorStart..source.IndexOf("void UpdateColorControls()", colorStart, StringComparison.Ordinal)];
         Assert.Contains("parts[partChoice.SelectedIndex].Descriptor", colorSelection);
-        Assert.Contains("item.Descriptor.MaterialIndex == material", colorSelection);
-        Assert.Contains("uses == 1 ? part : null", colorSelection);
+        Assert.Contains("part.NodeIndex.HasValue && part.MaterialIndex.HasValue ? part : null", colorSelection);
+        Assert.DoesNotContain("uses == 1", colorSelection);
+        Assert.Contains("LocalGlbMaterialCopy.Review(", source);
+        Assert.DoesNotContain("SaveTransformedGlbCopyAsync", colorSelection);
     }
 
     [Fact]

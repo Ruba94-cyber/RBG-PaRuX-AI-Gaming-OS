@@ -1,13 +1,14 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using PaRuX.Server;
 
 namespace PaRuX.Services;
 
-/// <summary>Replaces one exact opaque linear base-color literal; never edits a shared material.</summary>
+/// <summary>Recolors one exact opaque primitive. A shared original material is never mutated.</summary>
 internal static class LocalGlbMaterialCopy
 {
     internal readonly record struct Color(double Red, double Green, double Blue)
@@ -32,17 +33,19 @@ internal static class LocalGlbMaterialCopy
             throw Invalid();
 
         var before = LocalGlbPreview.ReadMesh(source, readPreviewColors: true, inspectParts: true);
-        RequirePart(before, selected);
+        (int selectedIndex, int firstTriangle) = RequirePart(before, selected);
         int oldJsonSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(source.AsSpan(12));
         var oldJson = source.AsSpan(20, oldJsonSize);
         using var doc = JsonDocument.Parse(source.AsMemory(20, oldJsonSize),
             new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
         JsonElement root = doc.RootElement;
-        // Do not assume extension material meanings or change a material reused
-        // by an inactive scene, another primitive, or another instance.
-        if (root.TryGetProperty("extensionsUsed", out _) || root.TryGetProperty("extensions", out _))
+        // Do not assume extension material meanings or edit a mesh instanced
+        // by another node. Shared ordinary materials are copied instead.
+        if (root.TryGetProperty("extensionsUsed", out _) || root.TryGetProperty("extensionsRequired", out _)
+            || root.TryGetProperty("extensions", out _))
             throw Invalid();
         int nodeUses = 0, materialUses = 0;
+        bool selectedPrimitive = false;
         var nodes = root.GetProperty("nodes");
         for (int i = 0; i < nodes.GetArrayLength(); i++)
             if (nodes[i].TryGetProperty("mesh", out var meshId) && meshId.ValueKind == JsonValueKind.Number
@@ -63,15 +66,20 @@ internal static class LocalGlbMaterialCopy
                 if (primitive.TryGetProperty("material", out var selector) && selector.ValueKind == JsonValueKind.Number
                     && selector.TryGetInt32(out int index) && index == material)
                 {
-                    if (i != selected.MeshIndex || p != selected.PrimitiveIndex || primitive.TryGetProperty("extensions", out _)
-                        || primitive.GetProperty("attributes").TryGetProperty("COLOR_0", out _)) throw Invalid();
+                    if (i == selected.MeshIndex && p == selected.PrimitiveIndex)
+                    {
+                        if (primitive.TryGetProperty("extensions", out _)
+                            || primitive.GetProperty("attributes").TryGetProperty("COLOR_0", out _)) throw Invalid();
+                        selectedPrimitive = true;
+                    }
                     materialUses++;
                 }
             }
         }
-        if (nodeUses != 1 || materialUses != 1) throw Invalid();
+        if (nodeUses != 1 || materialUses < 1 || !selectedPrimitive) throw Invalid();
 
-        var entry = root.GetProperty("materials")[material];
+        var materials = root.GetProperty("materials");
+        var entry = materials[material];
         foreach (var property in entry.EnumerateObject())
             if (property.Name is not ("name" or "extras" or "doubleSided" or "alphaMode" or "pbrMetallicRoughness"))
                 throw Invalid();
@@ -84,50 +92,146 @@ internal static class LocalGlbMaterialCopy
                 throw Invalid();
         Color original = ReadColor(factor);
         if (original == color) throw Invalid();
-        (int start, int end) = FindFactor(oldJson, material);
         byte[] value = JsonSerializer.SerializeToUtf8Bytes(new[] { color.Red, color.Green, color.Blue, 1d });
 
-        int contentEnd = oldJson.Length;
-        while (contentEnd > end && oldJson[contentEnd - 1] == (byte)' ') contentEnd--;
-        int changedSize = checked(contentEnd - (end - start) + value.Length);
-        int newJsonSize = checked((changedSize + 3) & ~3);
-        byte[] copy = new byte[checked(source.Length - oldJsonSize + newJsonSize)];
-        source.AsSpan(0, 20).CopyTo(copy);
-        BinaryPrimitives.WriteUInt32LittleEndian(copy.AsSpan(8), (uint)copy.Length);
-        BinaryPrimitives.WriteUInt32LittleEndian(copy.AsSpan(12), (uint)newJsonSize);
-        var newJson = copy.AsSpan(20, newJsonSize);
-        oldJson[..start].CopyTo(newJson);
-        value.CopyTo(newJson[start..]);
-        oldJson[end..contentEnd].CopyTo(newJson[(start + value.Length)..]);
-        newJson[changedSize..].Fill((byte)' ');
-        source.AsSpan(20 + oldJsonSize).CopyTo(copy.AsSpan(20 + newJsonSize));
+        int expectedMaterial = material;
+        JsonEdit[] edits;
+        if (materialUses == 1)
+        {
+            (int start, int end) = FindFactor(oldJson, material);
+            edits = [new(start, end, value)];
+        }
+        else
+        {
+            // Clone only the exact existing object and change its literal.
+            // Appending leaves every prior material index (including inactive uses) intact.
+            byte[] raw = Encoding.UTF8.GetBytes(entry.GetRawText());
+            (int start, int end) = FindFactorInMaterial(raw);
+            byte[] clone = new byte[checked(1 + raw.Length - (end - start) + value.Length)];
+            clone[0] = (byte)',';
+            raw.AsSpan(0, start).CopyTo(clone.AsSpan(1));
+            value.CopyTo(clone.AsSpan(1 + start));
+            raw.AsSpan(end).CopyTo(clone.AsSpan(1 + start + value.Length));
 
+            expectedMaterial = materials.GetArrayLength();
+            int insert = FindMaterialArrayClose(oldJson);
+            (int selectorStart, int selectorEnd) = FindPrimitiveMaterial(oldJson, selected.MeshIndex, selected.PrimitiveIndex);
+            edits = [new(insert, insert, clone),
+                new(selectorStart, selectorEnd, JsonSerializer.SerializeToUtf8Bytes(expectedMaterial))];
+        }
+
+        byte[] copy = Rewrite(source, oldJson, oldJsonSize, edits);
+        int newJsonSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(copy.AsSpan(12));
         ct.ThrowIfCancellationRequested();
         var after = LocalGlbPreview.ReadMesh(copy, readPreviewColors: true, inspectParts: true);
-        RequirePart(after, selected);
-        using var observation = JsonDocument.Parse(copy.AsMemory(20, newJsonSize));
-        var actual = ReadColor(observation.RootElement.GetProperty("materials")[material]
+        using var observation = JsonDocument.Parse(copy.AsMemory(20, newJsonSize),
+            new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        var resultMaterials = observation.RootElement.GetProperty("materials");
+        var actual = ReadColor(resultMaterials[expectedMaterial]
             .GetProperty("pbrMetallicRoughness").GetProperty("baseColorFactor"));
-        if (actual != color || !before.Positions.AsSpan().SequenceEqual(after.Positions)
+        var expectedPart = selected with { MaterialIndex = expectedMaterial };
+        if (actual != color || resultMaterials.GetArrayLength() != materials.GetArrayLength() + (materialUses > 1 ? 1 : 0)
+            || (materialUses > 1 && resultMaterials[material].GetRawText() != entry.GetRawText())
+            || !before.Positions.AsSpan().SequenceEqual(after.Positions)
             || !before.Normals.AsSpan().SequenceEqual(after.Normals) || !before.TriangleIndices.AsSpan().SequenceEqual(after.TriangleIndices)
-            || !before.PreviewParts.AsSpan().SequenceEqual(after.PreviewParts)
-            || !oldJson[..start].SequenceEqual(newJson[..start])
-            || !oldJson[end..contentEnd].SequenceEqual(newJson[(start + value.Length)..changedSize])
+            || before.PreviewParts.Length != after.PreviewParts.Length
+            || !ColorRunsMatch(before, after, firstTriangle, selected.TriangleCount)
             || !source.AsSpan(20 + oldJsonSize).SequenceEqual(copy.AsSpan(20 + newJsonSize))) throw Invalid();
+
+        for (int i = 0; i < before.PreviewParts.Length; i++)
+            if (after.PreviewParts[i] != (i == selectedIndex ? expectedPart : before.PreviewParts[i])) throw Invalid();
         ct.ThrowIfCancellationRequested();
         return (copy, PrintableStlViewport.FromGlbMesh(after.Positions, after.TriangleIndices, after.PreviewColorRuns), original);
     }
 
-    private static void RequirePart(GlbMeshData mesh, GlbPreviewPart selected)
+    private readonly record struct JsonEdit(int Start, int End, byte[] Replacement);
+
+    private static byte[] Rewrite(byte[] source, ReadOnlySpan<byte> oldJson, int oldJsonSize, JsonEdit[] edits)
     {
-        int references = 0;
-        bool found = false;
-        foreach (var part in mesh.PreviewParts)
+        Array.Sort(edits, (a, b) => a.Start.CompareTo(b.Start));
+        int contentEnd = oldJson.Length;
+        while (contentEnd != 0 && oldJson[contentEnd - 1] == (byte)' ') contentEnd--;
+        int changedSize = contentEnd, read = 0;
+        foreach (var edit in edits)
         {
-            if (part.MaterialIndex == selected.MaterialIndex) references++;
-            if (part == selected) found = true;
+            if (edit.Start < read || edit.Start > edit.End || edit.End > contentEnd) throw Invalid();
+            changedSize = checked(changedSize - (edit.End - edit.Start) + edit.Replacement.Length);
+            read = edit.End;
         }
-        if (!found || references != 1) throw Invalid();
+        int jsonSize = checked((changedSize + 3) & ~3);
+        int size = checked(source.Length - oldJsonSize + jsonSize);
+        if (size > LocalGlbOrientation.MaximumSourceBytes) throw Invalid();
+        byte[] copy = new byte[size];
+        source.AsSpan(0, 20).CopyTo(copy);
+        BinaryPrimitives.WriteUInt32LittleEndian(copy.AsSpan(8), (uint)copy.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(copy.AsSpan(12), (uint)jsonSize);
+        Span<byte> output = copy.AsSpan(20, jsonSize);
+        read = 0;
+        int write = 0;
+        foreach (var edit in edits)
+        {
+            oldJson[read..edit.Start].CopyTo(output[write..]);
+            write += edit.Start - read;
+            edit.Replacement.CopyTo(output[write..]);
+            write += edit.Replacement.Length;
+            read = edit.End;
+        }
+        oldJson[read..contentEnd].CopyTo(output[write..]);
+        output[changedSize..].Fill((byte)' ');
+        source.AsSpan(20 + oldJsonSize).CopyTo(copy.AsSpan(20 + jsonSize));
+        return copy;
+    }
+
+    private static (int Index, int FirstTriangle) RequirePart(GlbMeshData mesh, GlbPreviewPart selected)
+    {
+        int first = 0;
+        for (int i = 0; i < mesh.PreviewParts.Length; i++)
+        {
+            if (mesh.PreviewParts[i] == selected) return (i, first);
+            first += mesh.PreviewParts[i].TriangleCount;
+        }
+        throw Invalid();
+    }
+
+    private static bool ColorRunsMatch(GlbMeshData before, GlbMeshData after, int firstTriangle, int triangleCount)
+    {
+        if (before.PreviewColorRuns.Length != after.PreviewColorRuns.Length) return false;
+        bool found = false;
+        for (int i = 0; i < before.PreviewColorRuns.Length; i++)
+        {
+            var left = before.PreviewColorRuns[i];
+            var right = after.PreviewColorRuns[i];
+            if (left.FirstTriangle == firstTriangle && left.TriangleCount == triangleCount)
+            {
+                if (right.FirstTriangle != firstTriangle || right.TriangleCount != triangleCount) return false;
+                found = true;
+            }
+            else if (left != right) return false;
+        }
+        return found;
+    }
+
+    private static int FindMaterialArrayClose(ReadOnlySpan<byte> json)
+    {
+        var reader = new Utf8JsonReader(json);
+        if (!reader.Read()) throw Invalid();
+        FindProperty(ref reader, "materials"u8);
+        if (reader.TokenType != JsonTokenType.StartArray) throw Invalid();
+        reader.Skip();
+        return (int)reader.TokenStartIndex;
+    }
+
+    private static (int Start, int End) FindPrimitiveMaterial(ReadOnlySpan<byte> json, int mesh, int primitive)
+    {
+        var reader = new Utf8JsonReader(json);
+        if (!reader.Read()) throw Invalid();
+        FindProperty(ref reader, "meshes"u8);
+        FindObjectAt(ref reader, mesh);
+        FindProperty(ref reader, "primitives"u8);
+        FindObjectAt(ref reader, primitive);
+        FindProperty(ref reader, "material"u8);
+        if (reader.TokenType != JsonTokenType.Number) throw Invalid();
+        return ((int)reader.TokenStartIndex, (int)reader.BytesConsumed);
     }
 
     private static Color ReadColor(JsonElement factor)
@@ -146,12 +250,29 @@ internal static class LocalGlbMaterialCopy
         var reader = new Utf8JsonReader(json);
         if (!reader.Read()) throw Invalid();
         FindProperty(ref reader, "materials"u8);
-        if (reader.TokenType != JsonTokenType.StartArray) throw Invalid();
-        for (int i = 0; i <= material; i++)
+        FindObjectAt(ref reader, material);
+        return ReadFactorRange(ref reader);
+    }
+
+    private static void FindObjectAt(ref Utf8JsonReader reader, int index)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray || index < 0) throw Invalid();
+        for (int i = 0; i <= index; i++)
         {
             if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) throw Invalid();
-            if (i < material) reader.Skip();
+            if (i < index) reader.Skip();
         }
+    }
+
+    private static (int Start, int End) FindFactorInMaterial(ReadOnlySpan<byte> material)
+    {
+        var reader = new Utf8JsonReader(material);
+        if (!reader.Read()) throw Invalid();
+        return ReadFactorRange(ref reader);
+    }
+
+    private static (int Start, int End) ReadFactorRange(ref Utf8JsonReader reader)
+    {
         FindProperty(ref reader, "pbrMetallicRoughness"u8);
         FindProperty(ref reader, "baseColorFactor"u8);
         int start = (int)reader.TokenStartIndex;
