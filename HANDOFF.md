@@ -1,3 +1,5 @@
+- **Windows BIC-13 / synthetic Cutout acceptance:** The offline checker fingerprints the source and verifies decoded PNG alpha for explicitly chosen synthetic foreground and background regions. It also checks unchanged visible RGB and preservation of existing transparency. Eight portable tests passed. Native Cutout output, model identity and physical GPU behavior were NOT RUN.
+
 - **Windows BIC-05 / repetition history:** Native Ollama Chat and Generate now forward bounded explicit `repeat_last_n` windows, including zero, without changing defaults or residency. The unsupported full-context sentinel and invalid values are rejected before backend dispatch. Eight linked in-memory HTTP and 102 sampler checks passed; the full application factory suite, real SDKs, local inference and native Windows were NOT RUN.
 
 - **Windows PRX-AUTO-001/004 / draft step finder:** Search the current draft by title or explicit #number and go to the exact existing step without rebuilding its controls or discarding edits. The 136 linked checks and three source parses passed. Native WinUI, keyboard focus, durable save and runtime execution were NOT RUN.
