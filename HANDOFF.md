@@ -1,3 +1,5 @@
+- **Windows BIC-16:** A managed model offer that changes during transfer cannot publish its superseded file or revision. Twenty-two focused inert-transport/TEMP-file cases passed; three publication assertions failed on the parent. Native Windows sharing, provider and transfer were NOT RUN.
+
 - **Windows BIC-16:** Explicit managed update review reads the selected file under a cancellable lease and will not reuse an old verified revision for new bytes. Twenty-seven inert-provider/synthetic-file cases passed; real provider, large file performance and native Windows sharing are NOT RUN.
 
 - **Windows BIC-13:** Ordinary rectangular crops and oval/freehand region copies verify exact decoded straight-alpha PNG bytes before intake. Twenty-one inert codec and synthetic geometry cases plus five checked-in source contracts passed. No user assets, WIC, native generation, WinUI or actual saving exercised.

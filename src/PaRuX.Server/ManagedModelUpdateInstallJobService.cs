@@ -247,14 +247,15 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
             if (string.Equals(existingHash, expected, StringComparison.Ordinal))
             {
                 ct.ThrowIfCancellationRequested();
-                return admission.Start(() =>
+                return admission.Start(() => _updates.RunExactModelPlanHandoff(update, () =>
                 {
+                    ct.ThrowIfCancellationRequested();
                     // A previous attempt may have moved the verified file but failed
-                    // before recording its revision. Reconcile before reporting Staged.
+                    // before recording its revision. Reconcile only for the current plan.
                     SaveStagedRevision(update, stagedName, expected, existing.Length,
                         File.GetLastWriteTimeUtc(existing.SafeFileHandle));
                     return destination;
-                });
+                }));
             }
             throw new InvalidDataException("A staged model file with the target name already exists but has a different SHA-256.");
         }
@@ -307,20 +308,21 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
                     throw new InvalidDataException("Model update failed SHA-256 verification; staged bytes were discarded.");
             }
             ct.ThrowIfCancellationRequested();
-            _ = admission.Start(() =>
+            _ = admission.Start(() => _updates.RunExactModelPlanHandoff(update, () =>
             {
+                ct.ThrowIfCancellationRequested();
                 File.Move(partial, destination, overwrite: false);
+                ownsPartial = false;
+                var info = new FileInfo(destination);
+                SaveStagedRevision(update, stagedName, expected, info.Length, info.LastWriteTimeUtc);
                 return true;
-            });
-            ownsPartial = false;
+            }));
         }
         catch
         {
             if (ownsPartial) { try { File.Delete(partial); } catch { } }
             throw;
         }
-        FileInfo info = new(destination);
-        SaveStagedRevision(update, stagedName, expected, info.Length, info.LastWriteTimeUtc);
         return destination;
     }
 

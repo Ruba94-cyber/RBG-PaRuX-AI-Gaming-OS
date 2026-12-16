@@ -104,6 +104,12 @@ public sealed class ManagedModelUpdatePlanTests : IDisposable
                 Assert.Equal(scenario == "cancel after newer" ? "cancelled" : "failed", final.State);
                 Assert.Null(final.StagedFilePath);
                 Assert.Equal(ManagedAiUpdateState.Available, stored.State);
+                string stage = ManagedModelUpdateInstallJobService.BuildStagedFileName(
+                    Asset.VariantId!, originalOffer.SourceRevision![..16], originalOffer.ExpectedSha256!);
+                string models = Path.Combine(_root, "models");
+                Assert.Empty(Directory.GetFileSystemEntries(models));
+                var revisions = new ManagedModelRevisionStore(Path.Combine(_root, "revision.json"));
+                Assert.Null(revisions.Find(stage, Asset.AssetId));
             }
         }
         finally { fixture.Transport.Release.TrySetResult(true); }

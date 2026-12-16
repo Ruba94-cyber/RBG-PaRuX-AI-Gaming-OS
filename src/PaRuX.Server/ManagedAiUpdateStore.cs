@@ -323,9 +323,12 @@ public sealed class ManagedAiUpdateStore
         }
     }
 
-    // Only the synchronous handoff is in the transaction; no response or download
-    // work is awaited under the state-store gate.
-    internal Task<T> StartExactModelPlanDownload<T>(ManagedAiUpdateRecord owned, Func<Task<T>> start)
+    internal Task<T> StartExactModelPlanDownload<T>(ManagedAiUpdateRecord owned, Func<Task<T>> start) =>
+        RunExactModelPlanHandoff(owned, start);
+
+    // Check ownership at each external effect: starting the transfer and
+    // publishing verified bytes. Never await a response or hash under this gate.
+    internal T RunExactModelPlanHandoff<T>(ManagedAiUpdateRecord owned, Func<T> start)
     {
         lock (Gate)
         {
