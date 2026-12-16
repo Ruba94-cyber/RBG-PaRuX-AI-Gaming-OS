@@ -276,6 +276,90 @@ public sealed class WorkflowDependencyPriorityEditorTests
         Assert.DoesNotContain("WorkflowClient", handler);
     }
 
+    [Theory]
+    [InlineData(2, 1, 0)]
+    [InlineData(1, 2, 0)]
+    [InlineData(0, 2, 1)]
+    public void Undo_input_removal_preserves_its_exact_priority_and_other_unsaved_edits(
+        int removed, int firstRemaining, int secondRemaining)
+    {
+        WorkflowStepTemplate[] draft = [Step(), Step(), Step(), Step(2, 1, 0), Step(0, 3)];
+        Assert.True(WorkflowStepEditor.TryRemoveDependency(draft, 3, removed, draft[3], draft[removed], out var ticket));
+        Assert.NotNull(ticket);
+        Assert.Equal(new[] { firstRemaining, secondRemaining }, draft[3].DependsOnStepIndexes);
+        draft[4].DependsOnStepIndexes = [2, 3];
+        draft[3].Goal = "Keep this unsaved edit.";
+        Assert.True(ticket.CanUndo(draft));
+        Assert.True(ticket.TryUndo(draft));
+        Assert.False(ticket.TryUndo(draft));
+        Assert.Equal(new[] { 2, 1, 0 }, draft[3].DependsOnStepIndexes);
+        Assert.Equal("Keep this unsaved edit.", draft[3].Goal);
+        Assert.Equal(new[] { 2, 3 }, draft[4].DependsOnStepIndexes);
+    }
+
+    [Theory]
+    [InlineData("changed-order")]
+    [InlineData("same-value-replacement")]
+    [InlineData("replaced-card")]
+    [InlineData("reordered-cards")]
+    public void Input_removal_undo_refuses_a_replaced_selection_or_changed_consumer(string change)
+    {
+        WorkflowStepTemplate[] draft = [Step(), Step(), Step(), Step(2, 1, 0)];
+        Assert.True(WorkflowStepEditor.TryRemoveDependency(draft, 3, 1, draft[3], draft[1], out var ticket));
+        Assert.NotNull(ticket);
+        switch (change)
+        {
+            case "changed-order": draft[3].DependsOnStepIndexes.Reverse(); break;
+            case "same-value-replacement": draft[3].DependsOnStepIndexes = [2, 0]; break;
+            case "replaced-card": draft[1] = Step(); break;
+            case "reordered-cards": (draft[1], draft[2]) = (draft[2], draft[1]); break;
+        }
+        var expected = draft[3].DependsOnStepIndexes.ToArray();
+        Assert.False(ticket.CanUndo(draft));
+        Assert.False(ticket.TryUndo(draft));
+        Assert.Equal(expected, draft[3].DependsOnStepIndexes);
+    }
+
+    [Fact]
+    public void Input_removal_can_repair_legacy_duplicates_but_cannot_restore_them()
+    {
+        WorkflowStepTemplate[] draft = [Step(), Step(), Step(1, 0, 1)];
+        Assert.False(WorkflowStepEditor.TryRemoveDependency(draft, 2, 1, draft[2], Step(), out var stale));
+        Assert.Null(stale);
+        Assert.Equal(new[] { 1, 0, 1 }, draft[2].DependsOnStepIndexes);
+        Assert.True(WorkflowStepEditor.TryRemoveDependency(draft, 2, 1, draft[2], draft[1], out var undo));
+        Assert.Null(undo);
+        Assert.Equal(new[] { 0 }, draft[2].DependsOnStepIndexes);
+    }
+
+    [Fact]
+    public void Input_removal_offers_local_undo_in_the_exact_consumer_editor()
+    {
+        const string relative = "src/PaRuX.App/Views/WorkflowWorkspaceView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int undo = view.IndexOf("undoInputRemoval.Click += (_, _) =>", StringComparison.Ordinal);
+        Assert.True(undo >= 0);
+        string handler = view[undo..view.IndexOf("var replacement = new StackPanel", undo, StringComparison.Ordinal)];
+        Assert.Contains("!RangeVisitCurrent() || !OwnsRenderedStep() || !dependencyEditor.IsExpanded", handler);
+        Assert.Contains("!ReferenceEquals(currentAction, undoInputRemoval)", handler);
+        Assert.Contains("ticket.Consumer != index", handler);
+        Assert.Contains("ticket.TryUndo(steps)", handler);
+        Assert.Contains("RenderSteps(index, focusDependency: ticket.Predecessor)", handler);
+        Assert.DoesNotContain("Async", handler);
+        Assert.DoesNotContain("WorkflowClient", handler);
+
+        int removal = view.IndexOf("check.Unchecked += (_, _) =>", StringComparison.Ordinal);
+        Assert.True(removal >= 0);
+        string remove = view[removal..view.IndexOf("splice.Click", removal, StringComparison.Ordinal)];
+        Assert.Contains("!RangeVisitCurrent() || !OwnsEdgeEditor()", remove);
+        Assert.Contains("TryRemoveDependency(steps, index, dependency, step, predecessor, out var removed)", remove);
+        Assert.Contains("lastInputRemoval = removed", remove);
+        Assert.Contains("UpdatePriorityActions();", remove);
+    }
+
     private static WorkflowStepTemplate Step(params int[] edges) => new()
     {
         Name = "Same label", Goal = "Do not execute the fixture.", Role = "review", DependsOnStepIndexes = new(edges)

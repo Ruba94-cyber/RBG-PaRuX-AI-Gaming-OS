@@ -1990,6 +1990,19 @@ namespace PaRuX.Views
                 undoReplacement.Visibility = lastReplacement is null ? Visibility.Collapsed : Visibility.Visible;
             }
 
+            WorkflowStepEditor.RemovedInput? lastInputRemoval = null;
+            var inputRemovalActions = new Dictionary<int, Button>();
+            void UpdateInputRemovalUndo()
+            {
+                if (lastInputRemoval is { } ticket && !ticket.CanUndo(steps)) lastInputRemoval = null;
+                foreach (var (position, action) in inputRemovalActions)
+                {
+                    bool canUndo = lastInputRemoval?.Consumer == position;
+                    action.IsEnabled = canUndo;
+                    action.Visibility = canUndo ? Visibility.Visible : Visibility.Collapsed;
+                }
+            }
+
             WorkflowStepEditor.DuplicatedStep? lastDuplicate = null;
             var undoDuplicate = new Button
             {
@@ -2099,6 +2112,8 @@ namespace PaRuX.Views
                 draftTargets.Clear();
                 rangeActions.Children.Clear();
                 lastRangeCopy = null;
+                lastInputRemoval = null;
+                UpdateInputRemovalUndo();
                 undoRangeCopy.Visibility = Visibility.Collapsed;
             }
 
@@ -2183,6 +2198,8 @@ namespace PaRuX.Views
                 long rendered = ++editorRender;
                 ClearDraftInputResult();
                 cards.Children.Clear();
+                inputRemovalActions.Clear();
+                UpdateInputRemovalUndo();
                 draftTargets.Clear();
                 UpdateStarterUndo();
                 UpdateSpliceUndo();
@@ -2487,6 +2504,31 @@ namespace PaRuX.Views
                             AutomationProperties.SetAutomationId(order, "Workflows_DependencyPriority_" + index);
                             AutomationProperties.SetLiveSetting(order, AutomationLiveSetting.Polite);
                             dependencies.Children.Add(order);
+                            var undoInputRemoval = new Button
+                            {
+                                Content = T("Undo input removal", "Annulla rimozione input"),
+                                Visibility = Visibility.Collapsed
+                            };
+                            AutomationProperties.SetAutomationId(undoInputRemoval, "Workflows_UndoInputRemoval_" + index);
+                            inputRemovalActions[index] = undoInputRemoval;
+                            dependencies.Children.Add(undoInputRemoval);
+                            undoInputRemoval.Click += (_, _) =>
+                            {
+                                if (!RangeVisitCurrent() || !OwnsRenderedStep() || !dependencyEditor.IsExpanded
+                                    || !inputRemovalActions.TryGetValue(index, out var currentAction)
+                                    || !ReferenceEquals(currentAction, undoInputRemoval)
+                                    || lastInputRemoval is not { } ticket || ticket.Consumer != index) return;
+                                lastInputRemoval = null;
+                                if (!ticket.TryUndo(steps))
+                                {
+                                    UpdateInputRemovalUndo();
+                                    return;
+                                }
+                                reconnectDraftEpoch++;
+                                error.Text = T("Input restored at its original priority in the draft.",
+                                    "Input ripristinato alla priorità originale nella bozza.");
+                                RenderSteps(index, focusDependency: ticket.Predecessor);
+                            };
                             var replacement = new StackPanel { Spacing = 4, Visibility = Visibility.Collapsed };
                             var originalInput = new ComboBox
                             {
@@ -2563,6 +2605,7 @@ namespace PaRuX.Views
                                 UpdateSpliceUndo();
                                 UpdateReplacementUndo();
                                 UpdatePriorityUndo();
+                                UpdateInputRemovalUndo();
                                 UpdateDuplicateUndo();
                                 UpdateFollowUpUndo();
                                 if (lastRangeCopy is { } range && index >= range.FirstCopy) UpdateRangeUndo();
@@ -2679,9 +2722,10 @@ namespace PaRuX.Views
                                 };
                                 check.Unchecked += (_, _) =>
                                 {
-                                    if (!OwnsEdgeEditor()) return;
-                                    if (step.DependsOnStepIndexes.RemoveAll(value => value == dependency) > 0)
+                                    if (!RangeVisitCurrent() || !OwnsEdgeEditor()) return;
+                                    if (WorkflowStepEditor.TryRemoveDependency(steps, index, dependency, step, predecessor, out var removed))
                                     {
+                                        lastInputRemoval = removed;
                                         reconnectDraftEpoch++;
                                         ClearDraftInputResult();
                                     }

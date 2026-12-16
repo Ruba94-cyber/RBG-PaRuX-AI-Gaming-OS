@@ -936,6 +936,60 @@ internal static class WorkflowStepEditor
         return true;
     }
 
+    internal sealed class RemovedInput
+    {
+        private readonly WorkflowStepTemplate[] _cards;
+        private readonly List<int> _remaining;
+        private readonly int[] _expected;
+        private readonly int[] _prior;
+        private bool _restored;
+        internal int Consumer { get; }
+        internal int Predecessor { get; }
+
+        internal RemovedInput(IReadOnlyList<WorkflowStepTemplate> steps, int consumer,
+            int predecessor, List<int> remaining, int[] prior)
+        {
+            _cards = steps.ToArray();
+            _remaining = remaining;
+            _expected = remaining.ToArray();
+            _prior = prior;
+            Consumer = consumer;
+            Predecessor = predecessor;
+        }
+
+        internal bool CanUndo(IReadOnlyList<WorkflowStepTemplate> steps) => !_restored
+            && steps.SequenceEqual(_cards, ReferenceEqualityComparer.Instance)
+            && ReferenceEquals(steps[Consumer].DependsOnStepIndexes, _remaining)
+            && _remaining.SequenceEqual(_expected);
+
+        internal bool TryUndo(IReadOnlyList<WorkflowStepTemplate> steps)
+        {
+            if (!CanUndo(steps)) return false;
+            steps[Consumer].DependsOnStepIndexes = new List<int>(_prior);
+            _restored = true;
+            return true;
+        }
+    }
+
+    internal static bool TryRemoveDependency(IReadOnlyList<WorkflowStepTemplate> steps, int consumerIndex,
+        int predecessorIndex, WorkflowStepTemplate expectedConsumer, WorkflowStepTemplate expectedPredecessor,
+        out RemovedInput? undo)
+    {
+        undo = null;
+        if (predecessorIndex < 0 || consumerIndex <= predecessorIndex || consumerIndex >= steps.Count
+            || !ReferenceEquals(steps[consumerIndex], expectedConsumer)
+            || !ReferenceEquals(steps[predecessorIndex], expectedPredecessor)
+            || expectedConsumer.DependsOnStepIndexes is not { } inputs || !inputs.Contains(predecessorIndex))
+            return false;
+        var remaining = inputs.Where(index => index != predecessorIndex).ToList();
+        // Existing legacy repairs may remove duplicated or malformed input data, but
+        // restoring it is not allowed. An undo only puts back an exact valid order.
+        if (HasCanonicalEdges(steps))
+            undo = new RemovedInput(steps, consumerIndex, predecessorIndex, remaining, inputs.ToArray());
+        expectedConsumer.DependsOnStepIndexes = remaining;
+        return true;
+    }
+
     // Change input priority only; no edge or step is added, removed or remapped.
     internal static bool TryPrioritizeDependency(IReadOnlyList<WorkflowStepTemplate> steps, int consumerIndex,
         int predecessorIndex, WorkflowStepTemplate expectedConsumer, WorkflowStepTemplate expectedPredecessor)
