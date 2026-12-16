@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using PaRuX.Contracts;
 using PaRuX.Server.Orchestration;
 
@@ -43,6 +44,18 @@ public sealed class SmartRouterService : IRoleRouter
         ("vision", new[] { "vision", "image_understanding", "describe_image", "what you see", "in this image", "in the image", "describe this image", "describe the image", "what is in this image", "descrivi questa immagine" }),
         ("fast", new[] { "fast", "quick", "trivial", "lookup", "veloce", "rapido" }),
     };
+
+    // A direct request to review a code artifact is not an implementation task. Keep this
+    // anchored and narrowly phrased: quoted wording and requests to build a review feature
+    // continue through the ordinary classifier, and media still has priority.
+    private static readonly Regex ExplicitCodeReview = new(
+        @"\A\s{0,32}(?:"
+        + @"(?:(?:please,?|can\s{1,8}you|could\s{1,8}you)\s{1,8})?review\s{1,8}"
+        + @"(?:this|the|my)\s{1,8}(?:code(?:base)?|patch|diff|pull\s{1,8}request)"
+        + @"|(?:(?:per\s{1,8}favore,?\s{1,8})?(?:revisiona|rivedi)|puoi\s{1,8}(?:revisionare|rivedere))\s{1,8}"
+        + @"(?:questo|il(?:\s{1,8}mio)?|questa|la(?:\s{1,8}mia)?)\s{1,8}(?:codice|patch|diff|pull\s{1,8}request)"
+        + @")(?:\z|\s|[.,:;!?](?:\z|\s))",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     // The modality router retains its existing shared desktop/Core matching rules.
     internal static bool ContainsKeyword(string text, string keyword)
@@ -217,9 +230,17 @@ public sealed class SmartRouterService : IRoleRouter
         if (string.IsNullOrWhiteSpace(taskType)) return "standard";
         string text = taskType.ToLowerInvariant().Replace('\u2019', '\'');
         foreach ((string role, string[] keywords) in TaskTypeKeywords)
+        {
+            if (role == "coding" && ExplicitCodeReview.IsMatch(text)) return "reviewer";
             if (keywords.Any(k => CandidatePoolRanker.ContainsTaskSignal(text, k))) return role;
+        }
         return "standard";
     }
+
+    internal static string ResolveRequestedRole(RouteRequest request) =>
+        !string.IsNullOrWhiteSpace(request.Role)
+            ? request.Role.Trim()
+            : MapTaskTypeToRole(!string.IsNullOrWhiteSpace(request.TaskType) ? request.TaskType : request.PromptText);
 
     public Task<List<CandidateEvidenceDto>> GetCandidateEvidenceAsync(string role, CancellationToken ct) =>
         GetCandidateEvidenceAsync(role, includeManagedLibrary: false, ct);
@@ -523,10 +544,7 @@ public sealed class SmartRouterService : IRoleRouter
         string inferredMode = !string.IsNullOrWhiteSpace(request.Role) ? RouteMode.Manual : RouteMode.Auto;
         string? explicitMode = request.Mode?.Trim().ToLowerInvariant();
         string mode = explicitMode != null && RouteMode.All.Contains(explicitMode) ? explicitMode : inferredMode;
-        string taskSignal = !string.IsNullOrWhiteSpace(request.TaskType) ? request.TaskType! : request.PromptText ?? string.Empty;
-        string requestedRole = !string.IsNullOrWhiteSpace(request.Role)
-            ? request.Role!.Trim()
-            : MapTaskTypeToRole(taskSignal);
+        string requestedRole = ResolveRequestedRole(request);
         string? normalizedTextRole = LocalAiPaths.NormalizeTextRole(requestedRole);
         bool scopedPrefer = !string.IsNullOrWhiteSpace(request.PreferredCandidateKey)
             || !string.IsNullOrWhiteSpace(request.PreferredCandidateRevision)
