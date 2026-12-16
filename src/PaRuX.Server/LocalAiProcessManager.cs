@@ -2226,8 +2226,9 @@ public sealed class LocalAiProcessManager
         }
         CorporateFallbackNotice? smallModelNotice = null;
         double fallbackAvailableMib = 0;
-        async Task<string?> PickBundledCpuAlternateAsync(bool refreshMemoryAfterVerification)
+        async Task<string?> PickBundledCpuAlternateAsync()
         {
+            const string changedChoice = "The selected Chat model changed during Corporate fallback checks. No model was changed.";
             string refusal = CorporateCpuMemoryPlanner.Shortfall(memory, ram, memoryCeiling);
             if (!smallFallbackEligible || !CorporateSmallModelFallback.IsUnassignedPackageDefault(model))
                 return refusal;
@@ -2238,18 +2239,21 @@ public sealed class LocalAiProcessManager
             ct.ThrowIfCancellationRequested();
             // The caller may have chosen a Chat model while the manifest was being checked.
             if (!CorporateSmallModelFallback.IsUnassignedPackageDefault(model))
-                return refusal;
-            if (refreshMemoryAfterVerification && alternates.Count != 0)
+                return changedChoice;
+            if (alternates.Count != 0)
             {
                 // A package file can take time to verify. Admit the actual CPU
                 // choice against memory observed after that verification, not before.
                 ram = CorporateRamSnapshot();
+                memoryCeiling = ExecutionProfileStore.Current.Get(model).Effective.Budget.MaxSystemRamPercent;
                 try { memory = CorporateCpuMemoryPlanner.ForModel(model, ram, memoryCeiling); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
                     or ArgumentException or NotSupportedException)
                 {
                     return "The selected model footprint could not be measured safely. No model was changed.";
                 }
+                ct.ThrowIfCancellationRequested();
+                if (!CorporateSmallModelFallback.IsUnassignedPackageDefault(model)) return changedChoice;
                 if (memory.Fits) return null;
                 refusal = CorporateCpuMemoryPlanner.Shortfall(memory, ram, memoryCeiling);
                 if (ram?.IsValid != true) return refusal;
@@ -2262,6 +2266,8 @@ public sealed class LocalAiProcessManager
                 if (altPlan.Fits) admittedPlans[alt] = (altPlan, altCeiling);
                 return altPlan.Fits;
             }, ct);
+            ct.ThrowIfCancellationRequested();
+            if (!CorporateSmallModelFallback.IsUnassignedPackageDefault(model)) return changedChoice;
             if (chosen.ModelPath is null || !admittedPlans.TryGetValue(chosen.ModelPath, out var picked))
             {
                 smallMemory.Forget();
@@ -2279,7 +2285,7 @@ public sealed class LocalAiProcessManager
         }
         if (!memory.Fits)
         {
-            string? refusal = await PickBundledCpuAlternateAsync(refreshMemoryAfterVerification: false).ConfigureAwait(false);
+            string? refusal = await PickBundledCpuAlternateAsync().ConfigureAwait(false);
             if (refusal is not null) return new RuntimeResult(false, refusal);
         }
         if (bundle is not null && !bundle.MatchesRunnableBundle(LocalAiPaths.ObserveBundledCorporateCpuRuntime()))
@@ -2353,7 +2359,7 @@ public sealed class LocalAiProcessManager
                     // substitute an explicitly selected or already-replaced model.
                     if (smallModelNotice is not null || !smallFallbackEligible || ram?.IsValid != true)
                         return RefuseCpu(CorporateCpuMemoryPlanner.Shortfall(memory, ram, memoryCeiling));
-                    string? refusal = await PickBundledCpuAlternateAsync(refreshMemoryAfterVerification: true).ConfigureAwait(false);
+                    string? refusal = await PickBundledCpuAlternateAsync().ConfigureAwait(false);
                     if (refusal is not null) return RefuseCpu(refusal);
                     ct.ThrowIfCancellationRequested();
                     if (smallModelNotice is not null)

@@ -18,6 +18,34 @@ public sealed class CorporateGpuFailureMemoryTests
     };
 
     [Fact]
+    public void Both_Corporate_alternate_paths_share_post_verification_memory_and_keep_the_assignment_guard()
+    {
+        const string relative = "src/PaRuX.Server/LocalAiProcessManager.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string manager = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int helper = manager.IndexOf("async Task<string?> PickBundledCpuAlternateAsync()", StringComparison.Ordinal);
+        Assert.True(helper >= 0);
+        int verify = manager.IndexOf("ResolveForCurrentPackageAsync(", helper, StringComparison.Ordinal);
+        int count = manager.IndexOf("if (alternates.Count != 0)", verify, StringComparison.Ordinal);
+        int sample = manager.IndexOf("ram = CorporateRamSnapshot();", count, StringComparison.Ordinal);
+        int ceiling = manager.IndexOf("memoryCeiling = ExecutionProfileStore.Current.Get(model)", sample, StringComparison.Ordinal);
+        int replan = manager.IndexOf("memory = CorporateCpuMemoryPlanner.ForModel(model, ram, memoryCeiling)", ceiling, StringComparison.Ordinal);
+        int recovered = manager.IndexOf("if (memory.Fits) return null;", replan, StringComparison.Ordinal);
+        int alternate = manager.IndexOf("CorporateSmallModelFallback.Choose(alternates", recovered, StringComparison.Ordinal);
+        int cold = manager.IndexOf("await PickBundledCpuAlternateAsync()", alternate, StringComparison.Ordinal);
+        int vulkan = manager.IndexOf("await TryStartCorporateVulkanAsync(", cold, StringComparison.Ordinal);
+        int afterVulkan = manager.IndexOf("await PickBundledCpuAlternateAsync()", vulkan, StringComparison.Ordinal);
+        Assert.True(helper >= 0 && helper < verify && verify < count && count < sample && sample < ceiling
+            && ceiling < replan && replan < recovered && recovered < alternate && alternate < cold
+            && cold < vulkan && vulkan < afterVulkan);
+        Assert.Contains("IsUnassignedPackageDefault(model)", manager[verify..count]);
+        Assert.Contains("IsUnassignedPackageDefault(model)", manager[replan..recovered]);
+        Assert.Contains("IsUnassignedPackageDefault(model)", manager[alternate..cold]);
+    }
+
+    [Fact]
     public void High_model_churn_retains_only_the_most_recent_failures()
     {
         CorporateGpuBackendPolicy.ResetForTests();
