@@ -130,15 +130,8 @@ namespace PaRuX.Services
             catch (OperationCanceledException)
             {
                 if (!string.IsNullOrWhiteSpace(jobId))
-                {
-                    try
-                    {
-                        using var cancel = new HttpRequestMessage(HttpMethod.Post, root + "/api/v1/jobs/" + jobId + "/cancel");
-                        cancel.Headers.Add("X-PaRuX-Token", server.Token);
-                        using HttpResponseMessage ignored = await Http.SendAsync(cancel, CancellationToken.None).ConfigureAwait(false);
-                    }
-                    catch { }
-                }
+                    await MediaJobCancellation.RequestCancellationAsync(Http, root, server.Token, jobId,
+                        boundedCreateVideo: expectedType == "video" && acceptedVideo is not null).ConfigureAwait(false);
                 throw;
             }
         }

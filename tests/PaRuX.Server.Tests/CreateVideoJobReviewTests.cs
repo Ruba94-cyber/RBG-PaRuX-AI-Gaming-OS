@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Net;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
@@ -94,6 +96,104 @@ public sealed class CreateVideoJobReviewTests
     }
 
     [Fact]
+    public async Task Unanswered_create_video_cancel_does_not_hold_the_operation_open()
+    {
+        using var release = new CancellationTokenSource();
+        using var handler = new CancellationHandler(release.Token);
+        using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        try
+        {
+            await MediaJobCancellation.RequestCancellationAsync(client, "http://127.0.0.1:9200", "test-token", Id,
+                boundedCreateVideo: true).WaitAsync(TimeSpan.FromSeconds(8));
+
+            Assert.Equal(1, handler.Requests);
+            Assert.Equal(HttpMethod.Post, handler.Method);
+            Assert.Equal("/api/v1/jobs/" + Id + "/cancel", handler.Path);
+            Assert.Equal("test-token", handler.Token);
+            Assert.True(handler.TransportCancelled);
+        }
+        finally { release.Cancel(); }
+    }
+
+    [Fact]
+    public async Task Ordinary_media_cancel_keeps_waiting_for_its_existing_response()
+    {
+        using var release = new CancellationTokenSource();
+        using var handler = new CancellationHandler(release.Token);
+        using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        Task request = MediaJobCancellation.RequestCancellationAsync(client, "http://127.0.0.1:9200", "test-token", Id,
+            boundedCreateVideo: false);
+        try
+        {
+            Assert.Equal(1, handler.Requests);
+            Assert.False(request.IsCompleted);
+            Assert.False(handler.TransportCancelled);
+        }
+        finally { release.Cancel(); }
+        await request.WaitAsync(TimeSpan.FromSeconds(8));
+    }
+
+    [Fact]
+    public async Task Create_video_cancel_does_not_read_an_unused_response_body()
+    {
+        using var content = new UnreadableContent();
+        using var handler = new CancelResponseHandler(content);
+        using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+
+        await MediaJobCancellation.RequestCancellationAsync(client, "http://127.0.0.1:9200", "test-token", Id,
+            boundedCreateVideo: true).WaitAsync(TimeSpan.FromSeconds(8));
+
+        Assert.Equal(0, content.ReadAttempts);
+    }
+
+    private sealed class CancelResponseHandler(HttpContent content) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.Accepted) { Content = content });
+    }
+
+    private sealed class UnreadableContent : HttpContent
+    {
+        internal int ReadAttempts;
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            ReadAttempts++;
+            return Task.FromException(new IOException("The cancel response body is not needed."));
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    private sealed class CancellationHandler(CancellationToken release) : HttpMessageHandler
+    {
+        internal int Requests;
+        internal HttpMethod? Method;
+        internal string? Path;
+        internal string? Token;
+        internal bool TransportCancelled;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Requests++;
+            Method = request.Method;
+            Path = request.RequestUri?.AbsolutePath;
+            Token = System.Linq.Enumerable.Single(request.Headers.GetValues("X-PaRuX-Token"));
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, release);
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, linked.Token); }
+            catch (OperationCanceledException) when (linked.IsCancellationRequested)
+            {
+                TransportCancelled = ct.IsCancellationRequested;
+            }
+            return new HttpResponseMessage(HttpStatusCode.Accepted);
+        }
+    }
+
+    [Fact]
     public void Review_uses_only_metadata_on_same_attested_core_and_is_not_resume_or_save()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);
@@ -117,5 +217,6 @@ public sealed class CreateVideoJobReviewTests
         Assert.Contains("method: HttpMethod.Get", read);
         Assert.DoesNotContain("/api/v1/jobs/", read);
         Assert.DoesNotContain("EnsureRunning", read);
+        Assert.Contains("boundedCreateVideo: expectedType == \"video\" && acceptedVideo is not null", client);
     }
 }
