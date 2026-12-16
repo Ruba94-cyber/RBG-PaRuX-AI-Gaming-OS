@@ -18,6 +18,52 @@ public sealed class McpDedicatedUsageFreshnessTests
     private const string EarlyMixed = """{"choices":[{"delta":{"content":"first"}}],"usage":{"prompt_tokens":8,"completion_tokens":3,"total_tokens":11,"prompt_tokens_details":{"cached_tokens":2}}}""";
 
     [Theory]
+    [InlineData(First, "content", "first")]
+    [InlineData(Reasoning, "reasoning_content", "reasoning")]
+    [InlineData("""{"choices":[{"delta":{"role":"assistant","content":"","reasoning_content":"","tool_calls":[]}}]}""", null, null)]
+    public async Task Zero_is_exact_only_for_a_round_with_no_generated_output(string delta, string? field, string? observed)
+    {
+        const string zero = """{"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":0,"total_tokens":12,"prompt_tokens_details":{"cached_tokens":2}}}""";
+        var result = await RunAsync([Sse(delta, Stop, zero, Rates)]);
+        if (field is not null) Assert.Contains(result.Frames, frame => DeltaField(frame, field) == observed);
+        var report = Assert.Single(result.Frames, frame => frame["usage"] is not null);
+        Assert.Equal(12, report["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Equal(field is null ? 0 : (int?)null, report["usage"]!["completion_tokens"]?.GetValue<int>());
+        Assert.Equal(field is null ? 12 : (int?)null, report["usage"]!["total_tokens"]?.GetValue<int>());
+        Assert.Equal(2, report["timings"]!["cache_n"]!.GetValue<int>());
+        Assert.Equal(12.5, report["timings"]!["predicted_per_second"]!.GetValue<double>());
+        Assert.Empty(result.Calls);
+    }
+
+    [Fact]
+    public async Task A_zero_native_tool_round_does_not_make_later_completion_totals_exact()
+    {
+        const string tool = """{"choices":[{"delta":{"tool_calls":[{"id":"call_zero","index":0,"function":{"name":"local_fixture","arguments":"{}"}}]}}]}""";
+        const string finish = """{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}""";
+        const string zero = """{"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":0,"total_tokens":12}}""";
+        var result = await RunAsync([Sse(tool, finish, zero), Sse(First, Stop, Usage)], allowFixtureTool: true);
+        Assert.Equal(("local_fixture", "{}"), Assert.Single(result.Calls));
+        Assert.Contains(result.Frames, frame => DeltaField(frame, "content") == "first");
+        var report = Assert.Single(result.Frames, frame => frame["usage"] is not null);
+        Assert.Equal(20, report["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Null(report["usage"]!["completion_tokens"]);
+        Assert.Null(report["usage"]!["total_tokens"]);
+    }
+
+    [Fact]
+    public async Task A_zero_timing_counter_does_not_supersede_observed_output()
+    {
+        const string zero = """{"choices":[],"timings":{"prompt_n":10,"cache_n":2,"predicted_n":0,"predicted_per_second":12.5}}""";
+        var result = await RunAsync([Sse(First, Stop, zero)]);
+        Assert.Contains(result.Frames, frame => DeltaField(frame, "content") == "first");
+        var report = Assert.Single(result.Frames, frame => frame["usage"] is not null);
+        Assert.Equal(12, report["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Null(report["usage"]!["completion_tokens"]);
+        Assert.Null(report["usage"]!["total_tokens"]);
+        Assert.Equal(2, report["timings"]!["cache_n"]!.GetValue<int>());
+    }
+
+    [Theory]
     [InlineData(More, "content", "second")]
     [InlineData(Reasoning, "reasoning_content", "reasoning")]
     public async Task Later_output_retires_mixed_completion_without_recounting_or_dropping_prompt_and_rates(

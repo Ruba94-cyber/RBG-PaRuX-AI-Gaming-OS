@@ -552,6 +552,7 @@ internal sealed class StreamingMcpToolLoop
                 if (!string.IsNullOrEmpty(content) || !string.IsNullOrEmpty(reasoning)
                     || delta?["tool_calls"] is JsonArray { Count: > 0 })
                 {
+                    turn.ObservedGeneratedOutput = true;
                     sawAccountingFinish = false;
                     if (dedicatedUsageBeforeFrame) turn.RetireDedicatedUsage();
                     turn.RetireMixedCompletion();
@@ -768,6 +769,7 @@ internal sealed class StreamingMcpToolLoop
         public string? CompletionId { get; set; }
         public string? ReportedModel { get; set; }
         public bool HasDedicatedUsage => _terminalUsage.Observed;
+        public bool ObservedGeneratedOutput { get; set; }
         public void InvalidateAccounting() => _invalidAccounting = true;
         public void WithholdUnboundAccounting() => _unboundAccounting = true;
 
@@ -863,6 +865,10 @@ internal sealed class StreamingMcpToolLoop
             if (usage == null) return null;
             if (_invalidAccounting)
                 return usage with { PromptTokens = null, CompletionTokens = null, CachedPromptTokens = null };
+            // Capture output at the provider frame, before textual tool repair
+            // can consume content or local permissions can withhold a native call.
+            if (ObservedGeneratedOutput && usage.CompletionTokens == 0)
+                usage = usage with { CompletionTokens = null };
             if (_retiredDedicatedUsage)
                 // No counters or cache from the older mixed/timing evidence
                 // may fill missing fields in a replacement dedicated snapshot.
