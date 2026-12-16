@@ -53,6 +53,24 @@ namespace PaRuX.Services
         public Task<AgentTaskDto> GetAsync(string id, CancellationToken ct) =>
             SendAsync<AgentTaskDto>(HttpMethod.Get, "/api/v1/orchestrator/tasks/" + Uri.EscapeDataString(id), null, ct);
 
+        // A receipt check may observe the current owner only. It never starts
+        // Core or hands the second observation to an identically addressed successor.
+        internal static async Task<AgentTaskDto> ReadReviewedDispatchTaskAsync(WorkflowQueueIdentity peer, string id,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!Guid.TryParseExact(id, "N", out Guid task) || task == Guid.Empty || task.ToString("N") != id
+                || PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
+                throw new LocalAiException("The reviewed receipt or its local Core is no longer available.");
+            var response = await MediaCheckpointsClient.SendReviewedAsync<AgentTaskDto>(peer,
+                "/api/v1/orchestrator/tasks/" + id, null, ct, method: HttpMethod.Get,
+                maximumResponseBytes: 1024 * 1024, timeout: TimeSpan.FromSeconds(8)).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
+                throw new LocalAiException("The reviewed receipt or its local Core is no longer available.");
+            return response;
+        }
+
         public Task<AgentTaskDto> CreateAsync(CreateAgentTaskRequest request, CancellationToken ct) =>
             SendAsync<AgentTaskDto>(HttpMethod.Post, "/api/v1/orchestrator/tasks", request, ct);
 

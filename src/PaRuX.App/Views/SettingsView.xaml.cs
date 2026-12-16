@@ -7276,12 +7276,28 @@ namespace PaRuX.Views
                         // Retire the earlier verdict and summary-key label until this read succeeds.
                         evidenceLine.Text = guiReceiptLine;
                         actionEvidence.Text = T("Checking the current local receipt…", "Verifica della ricevuta locale attuale…");
+                        if (PaRuXServerController.TryReadReviewedCoreIdentity() is not { } reviewPeer)
+                        {
+                            actionEvidence.Text = T("The local Core is unavailable. No action signatures were confirmed.",
+                                "Il Core locale non è disponibile. Nessuna firma delle azioni è stata confermata.");
+                            verifyActions.IsEnabled = true;
+                            return;
+                        }
+                        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+                        bool OwnsReviewedCore() => IsReviewCurrent()
+                            && PaRuXServerController.TryReadReviewedCoreIdentity() == reviewPeer;
                         var checkedReview = await review.CheckAsync(
-                            async id => await AgentOrchestratorClient.Current.GetAsync(id, CancellationToken.None),
+                            async id => await AgentOrchestratorClient.ReadReviewedDispatchTaskAsync(reviewPeer, id, deadline.Token),
                             (id, run, receipt) => Task.Run(() =>
-                                WindowsComputerUseReceiptKey.TryVerifyActionDispatches(id, run, receipt)),
-                            IsReviewCurrent);
-                        if (!IsReviewCurrent() || checkedReview.State == CommandCenterDispatchReviewState.Retired) return;
+                                WindowsComputerUseReceiptKey.TryVerifyActionDispatches(id, run, receipt), deadline.Token),
+                            OwnsReviewedCore);
+                        if (!IsReviewCurrent()) return;
+                        if (!OwnsReviewedCore() || checkedReview.State == CommandCenterDispatchReviewState.Retired)
+                        {
+                            actionEvidence.Text = T("The local Core changed. Refresh tasks before checking again.",
+                                "Il Core locale è cambiato. Aggiorna le attività prima di controllare di nuovo.");
+                            return;
+                        }
                         actionEvidence.Text = checkedReview.State switch
                         {
                             CommandCenterDispatchReviewState.Changed => T(
