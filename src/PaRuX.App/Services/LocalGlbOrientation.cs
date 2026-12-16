@@ -10,6 +10,46 @@ using PaRuX.Server;
 
 namespace PaRuX.Services;
 
+/// <summary>Exact whole model degrees ordered by labelled X, Y and Z axes.</summary>
+internal readonly record struct LocalGlbExactAngles(int X, int Y, int Z)
+{
+    internal static bool TryParse(string text, out LocalGlbExactAngles angles)
+    {
+        angles = default;
+        if (text.Length is < 5 or > 32) return false;
+        ReadOnlySpan<char> input = text.AsSpan();
+        int first = input.IndexOf(';');
+        if (first < 0) return false;
+        ReadOnlySpan<char> remainder = input[(first + 1)..];
+        int second = remainder.IndexOf(';');
+        if (second < 0 || !TryRead(input[..first], out int x)
+            || !TryRead(remainder[..second], out int y) || !TryRead(remainder[(second + 1)..], out int z))
+            return false;
+        angles = new(x, y, z);
+        return true;
+    }
+
+    private static bool TryRead(ReadOnlySpan<char> part, out int degrees)
+    {
+        degrees = 0;
+        while (!part.IsEmpty && part[0] == ' ') part = part[1..];
+        while (!part.IsEmpty && part[^1] == ' ') part = part[..^1];
+        if (part.IsEmpty) return false;
+        bool negative = part[0] == '-';
+        if (part[0] is '-' or '+') part = part[1..];
+        if (part.Length is < 1 or > 3) return false;
+        int magnitude = 0;
+        foreach (char c in part)
+        {
+            if (c is < '0' or > '9') return false;
+            magnitude = magnitude * 10 + c - '0';
+        }
+        if (magnitude > LocalGlbOrientation.MaximumAngleDegrees) return false;
+        degrees = negative ? -magnitude : magnitude;
+        return true;
+    }
+}
+
 internal readonly record struct LocalGlbScalePercent(int X, int Y, int Z)
 {
     internal static LocalGlbScalePercent Uniform(int percent) => new(percent, percent, percent);

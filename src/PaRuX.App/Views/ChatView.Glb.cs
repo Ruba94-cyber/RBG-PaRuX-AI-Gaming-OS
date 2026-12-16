@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using PaRuX.Models;
 using GlbPreviewPart = PaRuX.Server.GlbPreviewPart;
@@ -196,13 +197,26 @@ public sealed partial class ChatView
                 content.Children.Add(colorReview);
                 content.Children.Add(colorHelp);
             }
-            var yaw = new Slider { Header = T("Model yaw (degrees)", "Rotazione modello (gradi)"), Minimum = -180, Maximum = 180, StepFrequency = 5 };
+            var yaw = new Slider { Header = T("Model yaw (degrees)", "Rotazione modello (gradi)"), Minimum = -180, Maximum = 180, StepFrequency = 1 };
             var pitch = new Slider { Header = T("Model rotation around X (degrees)", "Rotazione modello attorno a X (gradi)"),
-                Minimum = -LocalGlbOrientation.MaximumAngleDegrees, Maximum = LocalGlbOrientation.MaximumAngleDegrees, StepFrequency = 5 };
+                Minimum = -LocalGlbOrientation.MaximumAngleDegrees, Maximum = LocalGlbOrientation.MaximumAngleDegrees, StepFrequency = 1 };
             var halfTurnX = new Button { Content = T("Set X to 180°", "Imposta X a 180°") };
             AutomationProperties.SetAutomationId(halfTurnX, "Chat_GLB_Orientation_HalfTurnX");
             halfTurnX.Click += (_, _) => { if (!closed && !busy && StillHere() && session.CanSaveGlbCopy(owner)) pitch.Value = LocalGlbOrientation.MaximumAngleDegrees; };
-            var roll = new Slider { Header = T("Model roll around Z (degrees)", "Rotazione modello attorno a Z (gradi)"), Minimum = -180, Maximum = 180, StepFrequency = 5 };
+            var roll = new Slider { Header = T("Model roll around Z (degrees)", "Rotazione modello attorno a Z (gradi)"), Minimum = -180, Maximum = 180, StepFrequency = 1 };
+            var exactAngles = new TextBox
+            {
+                Header = T("Exact model angles: X; Y; Z", "Angoli esatti del modello: X; Y; Z"),
+                PlaceholderText = "17; -43; 6", MaxLength = 32
+            };
+            AutomationProperties.SetAutomationId(exactAngles, "Chat_GLB_ExactAngles");
+            AutomationProperties.SetHelpText(exactAngles, T(
+                "Enter three whole degrees from -180 to 180, separated by semicolons. Use Apply exact angles to set the model sliders.",
+                "Inserisci tre angoli interi da -180 a 180, separati da punti e virgola. Premi Applica angoli esatti per impostare i cursori del modello."));
+            var applyAngles = new Button { Content = T("Apply exact angles", "Applica angoli esatti") };
+            AutomationProperties.SetAutomationId(applyAngles, "Chat_GLB_ApplyExactAngles");
+            var angleFeedback = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetLiveSetting(angleFeedback, AutomationLiveSetting.Polite);
             var scale = new Slider { Minimum = LocalGlbOrientation.MinimumScalePercent, Maximum = LocalGlbOrientation.MaximumScalePercent,
                 Value = 100, StepFrequency = 5, Header = T("Model scale from origin: 100%", "Scala del modello dall’origine: 100%") };
             AutomationProperties.SetAutomationId(scale, "Chat_GLB_ModelScale_Percent");
@@ -298,6 +312,13 @@ public sealed partial class ChatView
                 "I comandi della vista non modificano il file. Imposta orientamento, dimensione o posizione del modello, verifica l’anteprima e salva una copia separata.") };
             content.Children.Add(status); content.Children.Add(yaw); content.Children.Add(pitch);
             content.Children.Add(halfTurnX); content.Children.Add(roll);
+            content.Children.Add(exactAngles); content.Children.Add(applyAngles); content.Children.Add(angleFeedback);
+            exactAngles.TextChanged += (_, _) =>
+            {
+                angleFeedback.Text = "";
+                resetModel.IsEnabled = !busy && HasPendingModelEdits();
+            };
+            applyAngles.Click += (_, _) => ApplyExactAngles();
             content.Children.Add(targetMode); content.Children.Add(targetAxis); content.Children.Add(targetMm); content.Children.Add(separateAxes);
             content.Children.Add(scale); content.Children.Add(axes);
             content.Children.Add(boundsPivot); content.Children.Add(ground); content.Children.Add(keepGroundXZ); content.Children.Add(centerXZ); content.Children.Add(displacement); content.Children.Add(review);
@@ -599,12 +620,13 @@ public sealed partial class ChatView
                 yaw.IsEnabled = pitch.IsEnabled = roll.IsEnabled = halfTurnX.IsEnabled = scale.IsEnabled = ground.IsEnabled =
                     separateAxes.IsEnabled = xScale.IsEnabled = yScale.IsEnabled = zScale.IsEnabled =
                     targetMode.IsEnabled = targetMm.IsEnabled = targetAxis.IsEnabled = xOffset.IsEnabled = yOffset.IsEnabled = zOffset.IsEnabled = enabled;
+                exactAngles.IsEnabled = applyAngles.IsEnabled = enabled;
             }
 
             bool HasChanges() => TryOffset(out LocalGlbOffset offset) && TryTarget(out LocalGlbTargetSize? target)
                 && (target.HasValue || (int)yaw.Value != 0 || (int)pitch.Value != 0 || (int)roll.Value != 0
                     || !ReadScale().IsIdentity || ground.IsChecked == true || CentersXZ() || !offset.IsIdentity);
-            bool HasPendingModelEdits() => revised != null || lastReviewedDraft is not null || targetMode.IsChecked == true || targetMm.Text.Length != 0 || targetAxis.SelectedIndex != 0
+            bool HasPendingModelEdits() => revised != null || lastReviewedDraft is not null || exactAngles.Text.Length != 0 || targetMode.IsChecked == true || targetMm.Text.Length != 0 || targetAxis.SelectedIndex != 0
                 || separateAxes.IsChecked == true || yaw.Value != 0 || pitch.Value != 0 || roll.Value != 0
                 || scale.Value != 100 || xScale.Value != 100 || yScale.Value != 100 || zScale.Value != 100
                 || ground.IsChecked == true || keepGroundXZ.IsChecked == true || boundsPivot.IsChecked == true || centerXZ.IsChecked == true
@@ -616,6 +638,30 @@ public sealed partial class ChatView
                 boundsPivot.IsChecked == true, centerXZ.IsChecked == true, xOffset.Text, yOffset.Text, zOffset.Text);
 
             bool CanRestoreDraft() => lastReviewedDraft is { } reviewed && reviewed != CaptureDraft();
+
+            void ApplyExactAngles()
+            {
+                if (closed || busy || resettingModel || !StillHere() || !session.CanSaveGlbCopy(owner)) return;
+                if (!LocalGlbExactAngles.TryParse(exactAngles.Text, out var angles))
+                {
+                    angleFeedback.Text = T("Enter X; Y; Z as whole degrees from -180 to 180. No angles were changed.",
+                        "Inserisci X; Y; Z in gradi interi da -180 a 180. Nessun angolo è stato modificato.");
+                    return;
+                }
+                bool changed = pitch.Value != angles.X || yaw.Value != angles.Y || roll.Value != angles.Z;
+                resettingModel = true;
+                try
+                {
+                    pitch.Value = angles.X;
+                    yaw.Value = angles.Y;
+                    roll.Value = angles.Z;
+                    exactAngles.Text = "";
+                }
+                finally { resettingModel = false; }
+                if (changed) Invalidate();
+                angleFeedback.Text = T($"Model angles: X {angles.X}°, Y {angles.Y}°, Z {angles.Z}°.",
+                    $"Angoli modello: X {angles.X}°, Y {angles.Y}°, Z {angles.Z}°.");
+            }
 
             void RestoreReviewedSettings()
             {
@@ -630,6 +676,7 @@ public sealed partial class ChatView
                     targetMm.Text = settings.Target;
                     targetAxis.SelectedIndex = settings.TargetAxisIndex;
                     yaw.Value = settings.Yaw; pitch.Value = settings.Pitch; roll.Value = settings.Roll;
+                    exactAngles.Text = angleFeedback.Text = "";
                     scale.Value = settings.Scale;
                     xScale.Value = settings.XScale; yScale.Value = settings.YScale; zScale.Value = settings.ZScale;
                     xOffset.Text = settings.XOffset; yOffset.Text = settings.YOffset; zOffset.Text = settings.ZOffset;
@@ -659,6 +706,7 @@ public sealed partial class ChatView
                     targetAxis.SelectedIndex = 0;
                     xOffset.Text = yOffset.Text = zOffset.Text = "0";
                     yaw.Value = pitch.Value = roll.Value = 0;
+                    exactAngles.Text = angleFeedback.Text = "";
                     scale.Value = xScale.Value = yScale.Value = zScale.Value = 100;
                     axesInitialized = false;
                     ScaleModeChanged();
@@ -675,6 +723,7 @@ public sealed partial class ChatView
                 if (resettingModel) return;
                 reviewVersion++;
                 colorHelp.Text = "";
+                angleFeedback.Text = "";
                 if (revised != null)
                 {
                     originalPreview.ApplyCamera(activePreview.ReadCamera());

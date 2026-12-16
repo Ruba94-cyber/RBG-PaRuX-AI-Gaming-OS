@@ -9,6 +9,73 @@ namespace PaRuX.Server.Tests;
 public sealed class GlbFullPitchTests
 {
     [Theory]
+    [InlineData("17; -43; +6", 17, -43, 6)]
+    [InlineData("-180;0;180", -180, 0, 180)]
+    public void Reads_exact_whole_degrees_in_labelled_axis_order(string text, int x, int y, int z)
+    {
+        Assert.True(LocalGlbExactAngles.TryParse(text, out var angles));
+        Assert.Equal(new LocalGlbExactAngles(x, y, z), angles);
+    }
+
+    [Theory]
+    [InlineData("0;181;0")]
+    [InlineData("0;-181;0")]
+    [InlineData("0;6.5;0")]
+    [InlineData("0;٦;0")]
+    [InlineData("0; 6 0;0")]
+    [InlineData("0;0;0;0")]
+    [InlineData("0;0")]
+    [InlineData("0;;0")]
+    [InlineData("0;0;0\n")]
+    public void Invalid_exact_angles_do_not_produce_any_partial_axis_assignment(string text)
+    {
+        Assert.False(LocalGlbExactAngles.TryParse(text, out var angles));
+        Assert.Equal(default, angles);
+    }
+
+    [Fact]
+    public void A_non_slider_cohort_angle_is_encoded_without_mutating_the_original()
+    {
+        byte[] source = Triangle(), snapshot = source.ToArray();
+        Assert.True(LocalGlbExactAngles.TryParse("17; 0; 0", out var angles));
+        byte[] output = LocalGlbOrientation.TransformCopy(source, angles.Y, angles.X, 100, angles.Z);
+        var original = LocalGlbPreview.ReadMesh(source);
+        var changed = LocalGlbPreview.ReadMesh(output);
+        Assert.Equal(snapshot, source);
+        Assert.Equal(original.TriangleIndices, changed.TriangleIndices);
+        double radians = Math.PI * 17 / 180;
+        for (int i = 0; i < original.Positions.Length; i++)
+        {
+            Vector3 p = original.Positions[i];
+            var expected = new Vector3(p.X, (float)(p.Y * Math.Cos(radians) - p.Z * Math.Sin(radians)),
+                (float)(p.Y * Math.Sin(radians) + p.Z * Math.Cos(radians)));
+            Assert.InRange(Vector3.Distance(expected, changed.Positions[i]), 0, 0.00001f);
+        }
+    }
+
+    [Fact]
+    public void Exact_angle_entry_only_updates_the_existing_review_draft()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.Glb.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = view.IndexOf("void ApplyExactAngles()", StringComparison.Ordinal);
+        int end = view.IndexOf("void RestoreReviewedSettings()", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string action = view[start..end];
+        Assert.Contains("!StillHere() || !session.CanSaveGlbCopy(owner)", action);
+        Assert.Contains("!LocalGlbExactAngles.TryParse(exactAngles.Text, out var angles)", action);
+        Assert.Contains("pitch.Value = angles.X;", action);
+        Assert.Contains("yaw.Value = angles.Y;", action);
+        Assert.Contains("roll.Value = angles.Z;", action);
+        Assert.Contains("if (changed) Invalidate();", action);
+        Assert.DoesNotContain("TransformCopy", action);
+        Assert.DoesNotContain("SaveTransformed", action);
+    }
+
+    [Theory]
     [InlineData(90)]
     [InlineData(120)]
     [InlineData(-120)]
