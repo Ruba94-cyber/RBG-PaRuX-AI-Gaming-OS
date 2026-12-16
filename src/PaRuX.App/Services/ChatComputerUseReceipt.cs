@@ -150,19 +150,32 @@ internal static class ChatComputerUseReceipt
         // The structure can only expose the check, not authenticate it. The
         // existing verifier checks the bound aggregate and every ordinal.
         using JsonDocument document = JsonDocument.Parse(json);
-        return document.RootElement.TryGetProperty("guiActionAttestations", out JsonElement actions)
-            && actions.ValueKind == JsonValueKind.Array
-            && actions.GetArrayLength() is > 0 and <= ComputerUseActionDeliveryPolicy.MaximumActionOrdinals
-            ? new(owner, reply, outcome, scope) : null;
+        return ReadDispatchShape(document.RootElement, document.RootElement.GetProperty("guiRunReceipt"))
+            == DispatchShape.Reviewable ? new(owner, reply, outcome, scope) : null;
+    }
+
+    private enum DispatchShape { NotRecorded, Reviewable, Unreviewable }
+
+    private static DispatchShape ReadDispatchShape(JsonElement root, JsonElement receipt)
+    {
+        if (!root.TryGetProperty(ComputerUseActionDeliveryPolicy.ActionAttestationsField, out JsonElement actions)
+            || actions.ValueKind == JsonValueKind.Null)
+            return DispatchShape.NotRecorded;
+        // The general presenter already checked any non-null ordinal mask
+        // against the summary; this only decides whether to offer inspection.
+        int expected = receipt.GetProperty("actionsAttempted").GetInt32();
+        return actions.ValueKind == JsonValueKind.Array
+            && expected is > 0 and <= ComputerUseActionDeliveryPolicy.MaximumActionOrdinals
+            && actions.GetArrayLength() == expected && receipt.TryGetProperty("actionDeliveryOrdinalMask", out _)
+            ? DispatchShape.Reviewable : DispatchShape.Unreviewable;
     }
 
     internal static string? BuildLine(string conversationId, ChatMessage reply, LocalChatComputerUseOutcome? outcome) =>
         BuildLine(conversationId, reply, outcome,
-            (scope, attempt, json) => WindowsComputerUseReceiptKey.TryVerify(scope, attempt, json, out _),
-            WindowsComputerUseReceiptKey.TryVerifyActions);
+            (scope, attempt, json) => WindowsComputerUseReceiptKey.TryVerify(scope, attempt, json, out _));
 
     internal static string? BuildLine(string conversationId, ChatMessage reply, LocalChatComputerUseOutcome? outcome,
-        Func<string, Guid, string, bool> verifySummary, Func<string, Guid, string, int?> verifyDispatches)
+        Func<string, Guid, string, bool> verifySummary)
     {
         if (reply.IsStreaming || reply.Role != "assistant" || outcome is not { } local ||
             local.AttemptId == Guid.Empty ||
@@ -184,20 +197,14 @@ internal static class ChatComputerUseReceipt
             baseline = receipt.GetProperty("actionsDelivered").GetInt32() == 1
                 ? "Local launch returned a process handle; app effect was not verified"
                 : "Local launch was attempted; no process handle was recorded";
-        string dispatch;
-        if (!parsed.RootElement.TryGetProperty("guiActionAttestations", out JsonElement actions)
-            || actions.ValueKind == JsonValueKind.Null)
+        // A visible summary is not a request to open the existing CNG
+        // key again for every per-action signature in the stored reply.
+        string dispatch = ReadDispatchShape(parsed.RootElement, receipt) switch
         {
-            dispatch = "no dispatch signatures recorded";
-        }
-        else
-        {
-            int expected = receipt.GetProperty("actionsAttempted").GetInt32();
-            dispatch = actions.ValueKind == JsonValueKind.Array && expected > 0
-                && actions.GetArrayLength() == expected && verifyDispatches(scope, attempt, json) == expected
-                ? $"local dispatch signatures verified: {expected}"
-                : "dispatch signatures unverified";
-        }
+            DispatchShape.NotRecorded => "no dispatch signatures recorded",
+            DispatchShape.Reviewable => "dispatch signatures require a separate check",
+            _ => "dispatch signatures unverified"
+        };
         return baseline + " · local run summary signature verified · " + dispatch;
     }
 }

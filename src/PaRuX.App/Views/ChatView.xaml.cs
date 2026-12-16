@@ -1236,6 +1236,7 @@ namespace PaRuX.Views
             if (style != null) details.Style = style;
             AutomationProperties.SetAutomationId(check, "Chat_Message_VerifyLocalComputerUseActions");
             AutomationProperties.SetAutomationId(details, "Chat_Message_LocalComputerUseActionVerification");
+            AutomationProperties.SetLiveSetting(details, AutomationLiveSetting.Polite);
             visuals.CheckLocalComputerUseActions = check;
             visuals.LocalComputerUseActions = details;
             column.Children.Add(check);
@@ -1260,8 +1261,8 @@ namespace PaRuX.Views
                     && ChatComputerUseReceipt.OwnsDisplayedReceipt(ChatSession.Current.Conversation, message);
                 if (!IsCurrent() || !check.IsEnabled || review is null) return;
                 check.IsEnabled = false;
-                details.Text = string.Empty;
-                details.Visibility = Visibility.Collapsed;
+                details.Text = T("Checking action signatures…", "Verifica delle firme delle azioni…");
+                details.Visibility = Visibility.Visible;
                 ComputerUseRunAttestation.VerifiedActionDispatches? verified;
                 try { verified = await Task.Run(() => review.Verify()); }
                 catch (Exception) { verified = null; }

@@ -16,13 +16,29 @@ public sealed class LocalChatDispatchReviewTests
         using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var now = DateTimeOffset.UtcNow;
         reply.LocalComputerUseReceipt = Signed(owner, reply, signer, now);
+        int summaryChecks = 0, actionChecks = 0;
+        string? summary = ChatComputerUseReceipt.BuildLine(owner.Id, reply, reply.LocalComputerUseReceipt,
+            (scope, attempt, json) =>
+            {
+                summaryChecks++;
+                return ComputerUseRunAttestation.Verify(signer, scope, json, now, out _, attempt);
+            });
+        Assert.Equal(1, summaryChecks);
+        Assert.Contains("dispatch signatures require a separate check", summary);
+        Assert.DoesNotContain("Verified attempt signatures", summary);
         var review = Assert.IsType<ChatComputerUseReceipt.DispatchReview>(
             ChatComputerUseReceipt.CaptureDispatchReview(owner, reply));
         Assert.True(review.Matches(owner, reply));
 
+        Assert.Equal(0, actionChecks);
         var verified = review.Verify((scope, attempt, json) =>
-            ComputerUseRunAttestation.VerifyActionDispatches(signer, scope, json, now, attempt));
+        {
+            actionChecks++;
+            return ComputerUseRunAttestation.VerifyActionDispatches(signer, scope, json, now, attempt);
+        });
+        Assert.Equal(1, actionChecks);
         string text = ComputerUseGuiReceiptPresenter.BuildVerifiedDispatchReview(verified, false);
+        Assert.Contains("Verified attempt signatures: 1.", text, StringComparison.Ordinal);
         Assert.Contains("Attempt 1: dispatch recorded by the executor", text, StringComparison.Ordinal);
         Assert.Contains("not OS effects or goal completion", text, StringComparison.Ordinal);
         Assert.DoesNotContain("private synthetic reply", text, StringComparison.Ordinal);
@@ -57,14 +73,25 @@ public sealed class LocalChatDispatchReviewTests
     [InlineData("missing")]
     [InlineData("null")]
     [InlineData("empty")]
+    [InlineData("wrong count")]
+    [InlineData("object")]
     public void Historical_receipts_remain_readable_without_an_action_review(string shape)
     {
         var (owner, reply) = Fixture();
         using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var outcome = Signed(owner, reply, signer, DateTimeOffset.UtcNow);
         var json = JsonNode.Parse(outcome.ResultJson)!.AsObject();
-        if (shape == "missing") json.Remove("guiActionAttestations");
-        else json["guiActionAttestations"] = shape == "empty" ? new JsonArray() : null;
+        switch (shape)
+        {
+            case "missing": json.Remove("guiActionAttestations"); break;
+            case "null": json["guiActionAttestations"] = null; break;
+            case "empty": json["guiActionAttestations"] = new JsonArray(); break;
+            case "object": json["guiActionAttestations"] = new JsonObject(); break;
+            case "wrong count":
+                var actions = json["guiActionAttestations"]!.AsArray();
+                actions.Add(actions[0]!.DeepClone());
+                break;
+        }
         reply.LocalComputerUseReceipt = outcome with { ResultJson = json.ToJsonString() };
         Assert.Null(ChatComputerUseReceipt.CaptureDispatchReview(owner, reply));
         Assert.NotNull(ComputerUseGuiReceiptPresenter.BuildLine("computer-use", reply.LocalComputerUseReceipt.ResultJson));
@@ -117,6 +144,28 @@ public sealed class LocalChatDispatchReviewTests
         Assert.Null(inconsistent);
         Assert.Equal("Action signatures unverified.",
             ComputerUseGuiReceiptPresenter.BuildVerifiedDispatchReview(inconsistent, false));
+    }
+
+    [Fact]
+    public void Reading_the_saved_summary_does_not_run_the_per_action_verifier_or_publish_ordinals()
+    {
+        const string relative = "src/PaRuX.App/Services/ChatComputerUseReceipt.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string service = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int a = service.IndexOf("internal static string? BuildLine(", StringComparison.Ordinal);
+        Assert.True(a >= 0);
+        string summary = service[a..];
+        Assert.Contains("WindowsComputerUseReceiptKey.TryVerify(", summary);
+        Assert.DoesNotContain("TryVerifyActions", summary);
+        Assert.DoesNotContain("TryVerifyActionDispatches", summary);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ChatView.xaml.cs"));
+        int b = view.IndexOf("private void AddLocalComputerUseReview(", StringComparison.Ordinal);
+        string details = view[b..view.IndexOf("private void SyncStreamingChrome(", b, StringComparison.Ordinal)];
+        Assert.Contains("check.Click += async", details);
+        Assert.Contains("Task.Run(() => review.Verify())", details);
+        Assert.Contains("if (!IsCurrent()) return;", details);
     }
 
     private static (Conversation, ChatMessage) Fixture()

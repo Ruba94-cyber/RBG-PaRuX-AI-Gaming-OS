@@ -1,3 +1,5 @@
+- **Windows UAI-07 / explicit action signatures:** Normal Chat displays the existing verified run summary without automatically verifying each stored action signature. Explicit review checks the exact set and reports the verified attempt count without claiming OS effects. The 150 linked checks include managed P-256 signature checks and SQLite archive regressions. Native Windows CNG, WinUI and independent effects proof were NOT RUN.
+
 - **Windows Playnite / startup settings:** A failed write of either existing Console or TV-present startup preference restores that specific previous setting and control instead of leaving an unsaved preference armed. The 39 linked settings and inert-control checks passed. Native WinUI, Playnite, TV and controllers were NOT RUN.
 
 - **Windows BIC-13 / compare MP4 marks:** The existing single-range review compares start, end and duration between kept/current marks and can swap them without losing either range. The 248 linked checks passed. Native WinUI, decoder, playback and export were NOT RUN; the held two-range path is unchanged.

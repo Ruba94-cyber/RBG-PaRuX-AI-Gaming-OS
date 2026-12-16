@@ -279,8 +279,8 @@ namespace PaRuX.Services
                 return italian ? "Firme delle azioni non verificate." : "Action signatures unverified.";
 
             var text = new StringBuilder(italian
-                ? "Firme dei tentativi verificate. Queste attestano solo ciò che ha registrato l'esecutore, non gli effetti o il raggiungimento dell'obiettivo."
-                : "Attempt signatures verified. They attest only to the executor's records, not OS effects or goal completion.");
+                ? $"Tentativi con firma verificata: {set.Attempted}. Le firme attestano solo ciò che ha registrato l'esecutore, non gli effetti o il raggiungimento dell'obiettivo."
+                : $"Verified attempt signatures: {set.Attempted}. They attest only to the executor's records, not OS effects or goal completion.");
             for (int i = 0; i < set.Attempted; i++)
             {
                 bool dispatched = (set.Mask & (1u << i)) != 0;

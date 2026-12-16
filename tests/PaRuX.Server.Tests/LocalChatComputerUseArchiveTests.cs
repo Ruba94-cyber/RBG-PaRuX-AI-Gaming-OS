@@ -128,8 +128,8 @@ public sealed class LocalChatComputerUseArchiveTests
     [InlineData("empty", "dispatch signatures unverified")]
     [InlineData("object", "dispatch signatures unverified")]
     [InlineData("wrong count", "dispatch signatures unverified")]
-    [InlineData("wrong signature", "dispatch signatures unverified")]
-    [InlineData("exact", "local dispatch signatures verified: 1")]
+    [InlineData("wrong signature", "dispatch signatures require a separate check")]
+    [InlineData("exact", "dispatch signatures require a separate check")]
     public void LocalChatSeparatesVerifiedRunSummaryFromDispatchSignatures(string shape, string expected)
     {
         string owner = Guid.NewGuid().ToString("N");
@@ -159,14 +159,12 @@ public sealed class LocalChatComputerUseArchiveTests
         var outcome = new LocalChatComputerUseOutcome(attempt, result.ToJsonString());
 
         string? line = ChatComputerUseReceipt.BuildLine(owner, reply, outcome,
-            (task, id, json) => ComputerUseRunAttestation.Verify(signer, task, json, now, out _, id),
-            (task, id, json) => ComputerUseRunAttestation.VerifyActions(signer, task, json, now, id));
+            (task, id, json) => ComputerUseRunAttestation.Verify(signer, task, json, now, out _, id));
         Assert.Equal("Local launch returned a process handle; app effect was not verified · local run summary signature verified · " + expected, line);
 
         Assert.Equal("Local Computer Use receipt could not be verified",
             ChatComputerUseReceipt.BuildLine(owner, reply, outcome with { AttemptId = Guid.NewGuid() },
-                (task, id, json) => ComputerUseRunAttestation.Verify(signer, task, json, now, out _, id),
-                (_, _, _) => throw new InvalidOperationException("Dispatch verification ran without a verified summary.")));
+                (task, id, json) => ComputerUseRunAttestation.Verify(signer, task, json, now, out _, id)));
     }
 
     [Fact]
