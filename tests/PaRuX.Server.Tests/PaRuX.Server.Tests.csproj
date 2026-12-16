@@ -437,6 +437,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\SettingsSectionVisibilityPolicy.cs" Link="Settings\SettingsSectionVisibilityPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\OnboardingTextReadinessPolicy.cs" Link="Onboarding\OnboardingTextReadinessPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatDraftCoordinator.cs" Link="Chat\ChatDraftCoordinator.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Windows\QuickChatVisitState.cs" Link="QuickChat\QuickChatVisitState.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CodingTaskSandboxWorkspacePolicy.cs" Link="CodingAgent\CodingTaskSandboxWorkspacePolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CodingHunkReviewPlanner.cs" Link="CodingAgent\CodingHunkReviewPlanner.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CodingSelectiveHunkPreview.cs" Link="CodingAgent\CodingSelectiveHunkPreview.cs" />

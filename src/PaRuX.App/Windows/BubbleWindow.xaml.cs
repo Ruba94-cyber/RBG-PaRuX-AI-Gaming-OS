@@ -20,7 +20,7 @@ namespace PaRuX.Shell
 {
     /// <summary>
     /// The floating Quick Chat: a genuinely separate always-on-top, borderless,
-    /// draggable window that shares one conversation with the main window.
+    /// draggable Quick Chat for the current ordinary conversation.
     /// </summary>
     public sealed partial class BubbleWindow : Window
     {
@@ -106,7 +106,8 @@ namespace PaRuX.Shell
 
         private bool _expanded;
         private bool _visible;
-        private bool _wasBusy;
+        private readonly QuickChatVisitState _quickChat = new();
+        private bool _bindingBubbleInput;
         private Microsoft.UI.Dispatching.DispatcherQueueTimer? _notificationTimer;
         private Microsoft.UI.Dispatching.DispatcherQueueTimer? _visualStateResetTimer;
         private Storyboard? _visualStateStoryboard;
@@ -138,7 +139,6 @@ namespace PaRuX.Shell
         private POINT _dragStartCursor;
         private PointInt32 _dragStartWindow;
 
-        private ChatMessage? _tracked;
 
         public BubbleWindow()
         {
@@ -251,6 +251,10 @@ namespace PaRuX.Shell
             ChatSession.Current.MessageUpdated += OnMessageUpdated;
             ChatSession.Current.StateChanged += OnSessionStateChanged;
             ChatSession.Current.ConversationChanged += OnConversationChanged;
+            BubbleInput.TextChanged += BubbleInput_TextChanged;
+            BubbleInput.CopyingToClipboard += (_, args) => { if (!AllowsQuickChat(ReadQuickChatVisit())) args.Handled = true; };
+            BubbleInput.CuttingToClipboard += (_, args) => { if (!AllowsQuickChat(ReadQuickChatVisit())) args.Handled = true; };
+            BindQuickChatVisit(ReadQuickChatVisit());
 
             SetBubbleVisualState(BubbleVisualState.Idle);
 
@@ -523,13 +527,13 @@ namespace PaRuX.Shell
                 case "AutoHide":
                     ShowCollapsed();
                     RootGrid.Opacity = 0.35;
-                    if (!ChatSession.Current.IsBusy) SetBubbleVisualState(BubbleVisualState.Sleep);
+                    if (!HasOwnedQuickChatWork()) SetBubbleVisualState(BubbleVisualState.Sleep);
                     break;
 
                 default:
                     ShowCollapsed();
                     RootGrid.Opacity = 1.0;
-                    if (!ChatSession.Current.IsBusy) SetBubbleVisualState(BubbleVisualState.Idle);
+                    if (!HasOwnedQuickChatWork()) SetBubbleVisualState(BubbleVisualState.Idle);
                     break;
             }
         }
@@ -537,11 +541,14 @@ namespace PaRuX.Shell
         public void ShowCollapsed()
         {
             if (!AiBubbleAllowedForSetup || LocalAiController.Current.IsGameActive()) { HideBubble(); return; }
+            var visit = ReadQuickChatVisit();
+            BindQuickChatVisit(visit);
             SetCollapsedGeometry();
             AppWindow.Show();
             _visible = true;
-            if (ChatSession.Current.IsBusy)
-                SetBubbleVisualState(ResolveBusyVisualState(ChatSession.Current.Status));
+            var reply = LatestOrdinaryReply(visit);
+            if (reply?.IsStreaming == true && _quickChat.OwnsStreamingReply(visit, reply))
+                SetBubbleVisualState(BubbleVisualState.Working);
             else if (SettingsStore.Current.Data.BubbleMode == "AutoHide")
                 SetBubbleVisualState(BubbleVisualState.Sleep);
             else
@@ -560,13 +567,16 @@ namespace PaRuX.Shell
             _notificationTimer?.Stop();
             CollapsedStatusText.Text = "PaRuX";
 
+            var visit = ReadQuickChatVisit();
+            BindQuickChatVisit(visit);
             RootGrid.Opacity = 1.0;
             SetExpandedGeometry();
             AppWindow.Show();
             _visible = true;
-            RenderLatestReply();
+            RenderLatestReply(visit);
 
-            try { BubbleInput.Focus(FocusState.Programmatic); } catch { }
+            if (AllowsQuickChat(visit))
+                try { BubbleInput.Focus(FocusState.Programmatic); } catch { }
         }
 
         public void HideBubble()
@@ -574,6 +584,9 @@ namespace PaRuX.Shell
             PersistPosition();
             AppWindow.Hide();
             _visible = false;
+            _quickChat.ForgetBusyCycle();
+            _notificationTimer?.Stop();
+            CollapsedStatusText.Text = "PaRuX";
             SetBubbleVisualState(BubbleVisualState.Sleep);
         }
 
@@ -694,7 +707,7 @@ namespace PaRuX.Shell
             if (SettingsStore.Current.Data.BubbleMode == "AutoHide")
             {
                 RootGrid.Opacity = 1.0;
-                if (!ChatSession.Current.IsBusy) SetBubbleVisualState(BubbleVisualState.Idle);
+                if (!HasOwnedQuickChatWork()) SetBubbleVisualState(BubbleVisualState.Idle);
             }
         }
 
@@ -703,7 +716,7 @@ namespace PaRuX.Shell
             if (SettingsStore.Current.Data.BubbleMode == "AutoHide" && !_expanded)
             {
                 RootGrid.Opacity = 0.35;
-                if (!ChatSession.Current.IsBusy) SetBubbleVisualState(BubbleVisualState.Sleep);
+                if (!HasOwnedQuickChatWork()) SetBubbleVisualState(BubbleVisualState.Sleep);
             }
         }
 
@@ -758,17 +771,75 @@ namespace PaRuX.Shell
         private void SendFromBubble()
         {
             if (LocalAiController.Current.IsGameActive()) { HideBubble(); return; }
+            var visit = ReadQuickChatVisit();
+            if (!_visible || !_expanded || !AllowsQuickChat(visit)) return;
             string text = BubbleInput.Text ?? string.Empty;
             if (text.Trim().Length == 0) return;
-            if (ChatSession.Current.IsBusy) return;
-
+            if (!ChatSession.Current.TrySendFromQuickChat((Conversation)visit.Owner, visit.Revision, text)) return;
+            _quickChat.UpdateDraft(visit, string.Empty);
+            if (!AllowsQuickChat(visit)) return;
             BubbleInput.Text = string.Empty;
             BubbleRoute.Text = RouterService.Label(RouterService.Classify(text));
-            // Visual only: an empty label would otherwise leave an empty chip.
             BubbleRoutePill.Visibility = string.IsNullOrEmpty(BubbleRoute.Text)
                 ? Visibility.Collapsed
                 : Visibility.Visible;
-            _ = ChatSession.Current.SendAsync(text);
+        }
+
+        private void BubbleInput_TextChanged(object sender, TextChangedEventArgs args)
+        {
+            if (_bindingBubbleInput) return;
+            var visit = ReadQuickChatVisit();
+            if (AllowsQuickChat(visit)) _quickChat.UpdateDraft(visit, BubbleInput.Text ?? string.Empty);
+            else BindQuickChatVisit(visit);
+        }
+
+        private static QuickChatVisitState.Visit ReadQuickChatVisit()
+        {
+            var session = ChatSession.Current;
+            long revision = session.ConversationRevision;
+            Conversation owner = session.Conversation;
+            return new(owner, owner.Id, revision, owner.IsIncognito);
+        }
+
+        private bool AllowsQuickChat(QuickChatVisitState.Visit visit) =>
+            _quickChat.Allows(visit) && visit.IsSame(ReadQuickChatVisit());
+
+        private void BindQuickChatVisit(QuickChatVisitState.Visit visit)
+        {
+            if (!visit.IsSame(ReadQuickChatVisit())) return;
+            bool changed = _quickChat.Observe(visit);
+            if (!changed && AllowsQuickChat(visit)) return;
+
+            // Clear previous chrome and disable input before touching the editor.
+            BubbleComposerBorder.Visibility = Visibility.Collapsed;
+            BubbleInput.IsEnabled = false;
+            BubbleSend.IsEnabled = false;
+            BubbleContent.Children.Clear();
+            BubbleEmpty.Visibility = Visibility.Visible;
+            BubbleStatusPanel.Visibility = Visibility.Collapsed;
+            BubbleStatus.Text = string.Empty;
+            BubbleRoutePill.Visibility = Visibility.Collapsed;
+            BubbleRoute.Text = string.Empty;
+            _notificationTimer?.Stop();
+            CollapsedStatusText.Text = "PaRuX";
+            SetBubbleVisualState(BubbleVisualState.Idle);
+            _bindingBubbleInput = true;
+            try
+            {
+                BubbleInput.Text = _quickChat.Draft(visit);
+                BubbleInput.ClearUndoRedoHistory();
+            }
+            finally { _bindingBubbleInput = false; }
+
+            if (!visit.IsSame(ReadQuickChatVisit())) return;
+            bool ordinary = AllowsQuickChat(visit);
+            BubbleEmptyTitle.Text = ordinary ? T("Ask me something", "Chiedimi qualcosa") : T("Open the main chat", "Apri la chat principale");
+            BubbleEmptyDescription.Text = ordinary ? T("Answers stay on this machine.", "Le risposte restano su questa macchina.")
+                : T("Quick Chat is unavailable here.", "La Chat rapida non è disponibile qui.");
+            if (!ordinary) return;
+            BubbleComposerBorder.Visibility = Visibility.Visible;
+            BubbleInput.IsEnabled = true;
+            BubbleSend.IsEnabled = !HasOwnedQuickChatWork();
         }
 
         private void OpenInMain_Click(object sender, RoutedEventArgs e)
@@ -788,72 +859,72 @@ namespace PaRuX.Shell
 
         private void OnConversationChanged()
         {
-            _dispatcher.TryEnqueue(RenderLatestReply);
+            var visit = ReadQuickChatVisit();
+            void Refresh()
+            {
+                if (!visit.IsSame(ReadQuickChatVisit())) return;
+                BindQuickChatVisit(visit);
+                RenderLatestReply(visit);
+            }
+            if (_dispatcher.HasThreadAccess) Refresh();
+            else _dispatcher.TryEnqueue(Refresh);
         }
 
-        private void OnMessageAdded(ChatMessage message)
-        {
-            _dispatcher.TryEnqueue(RenderLatestReply);
-        }
+        private void OnMessageAdded(ChatMessage message) => QueueOrdinaryReply(message,
+            admitStreamingReply: message.Role == "assistant" && message.IsStreaming);
+        private void OnMessageUpdated(ChatMessage message) => QueueOrdinaryReply(message, admitStreamingReply: false);
 
-        private void OnMessageUpdated(ChatMessage message)
+        private void QueueOrdinaryReply(ChatMessage message, bool admitStreamingReply)
         {
-            if (!_visible || !_expanded) return;
+            if ((!_visible || !_expanded) && !admitStreamingReply) return;
+            var visit = ReadQuickChatVisit();
+            if (visit.Incognito) return;
             _dispatcher.TryEnqueue(() =>
             {
-                if (!ReferenceEquals(message, _tracked)) { RenderLatestReply(); return; }
-                MarkdownRenderer.Render(message.Content, BubbleContent);
-                ScrollBubbleToBottom();
+                if (!AllowsQuickChat(visit) || !((Conversation)visit.Owner).Messages.Contains(message)) return;
+                if (admitStreamingReply) _quickChat.ObserveStreamingReply(visit, message);
+                RenderLatestReply(visit);
             });
         }
 
         private void OnSessionStateChanged()
         {
+            var visit = ReadQuickChatVisit();
+            if (visit.Incognito) return;
             _dispatcher.TryEnqueue(() =>
             {
-                string? status = ChatSession.Current.Status;
-                bool busy = ChatSession.Current.IsBusy;
+                if (!AllowsQuickChat(visit)) return;
+                ChatMessage? latest = LatestOrdinaryReply(visit);
+                bool streaming = latest?.IsStreaming == true && _quickChat.OwnsStreamingReply(visit, latest);
+                if (!AllowsQuickChat(visit)) return;
 
-                if (!string.IsNullOrEmpty(status))
-                {
-                    BubbleStatus.Text = status;
-                    BubbleStatusPanel.Visibility = Visibility.Visible;
-                }
-                else
-                {
-                    BubbleStatusPanel.Visibility = Visibility.Collapsed;
-                }
+                // Global session status may be left behind briefly by a cancelled
+                // private turn. Expose status only for an ordinary owned reply.
+                BubbleStatus.Text = streaming ? T("Working…", "Elaborazione…") : string.Empty;
+                BubbleStatusPanel.Visibility = streaming ? Visibility.Visible : Visibility.Collapsed;
+                BubbleSend.IsEnabled = !streaming;
 
-                BubbleSend.IsEnabled = !busy;
+                if (streaming) SetBubbleVisualState(BubbleVisualState.Working);
 
-                if (busy)
+                // Do not mistake new-owner state or a history row for a job completion.
+                if (!streaming && _quickChat.TryCompleteBusyCycle(visit, latest) && _visible)
                 {
-                    SetBubbleVisualState(ResolveBusyVisualState(status));
-                }
-
-                // A generation just finished while the user wasn't looking at the expanded
-                // panel - the collapsed pill is otherwise silent, so this is the only place
-                // that ever tells them something happened.
-                if (_wasBusy && !busy)
-                {
-                    ChatMessage? latest = ChatSession.Current.Conversation.Messages
-                        .LastOrDefault(m => m.Role == "assistant");
-                    bool failed = latest != null && latest.IsError;
+                    bool failed = latest?.IsError == true;
+                    if (!AllowsQuickChat(visit)) return;
                     SetBubbleVisualState(failed ? BubbleVisualState.Error : BubbleVisualState.Success);
-                    if (!_expanded) ShowCollapsedNotification(failed ? "Needs attention" : "Job done");
+                    if (!_expanded) ShowCollapsedNotification(visit, failed ? "Needs attention" : "Job done");
                 }
-                _wasBusy = busy;
             });
         }
 
-        private static BubbleVisualState ResolveBusyVisualState(string? status)
+        private ChatMessage? LatestOrdinaryReply(QuickChatVisitState.Visit visit) => AllowsQuickChat(visit)
+            ? ((Conversation)visit.Owner).Messages.LastOrDefault(m => m.Role == "assistant") : null;
+
+        private bool HasOwnedQuickChatWork()
         {
-            if (string.IsNullOrWhiteSpace(status)) return BubbleVisualState.Thinking;
-            string value = status.ToLowerInvariant();
-            if (value.Contains("waking") || value.Contains("loading") || value.Contains("starting")
-                || value.Contains("connecting") || value.Contains("preparing"))
-                return BubbleVisualState.Thinking;
-            return BubbleVisualState.Working;
+            var visit = ReadQuickChatVisit();
+            ChatMessage? reply = LatestOrdinaryReply(visit);
+            return reply?.IsStreaming == true && _quickChat.OwnsStreamingReply(visit, reply) && AllowsQuickChat(visit);
         }
 
         /// <summary>
@@ -863,6 +934,8 @@ namespace PaRuX.Shell
         /// </summary>
         private void SetBubbleVisualState(BubbleVisualState state)
         {
+            if (state is not (BubbleVisualState.Idle or BubbleVisualState.Sleep)
+                && !AllowsQuickChat(ReadQuickChatVisit())) state = BubbleVisualState.Idle;
             _visualStateStoryboard?.Stop();
             _visualStateStoryboard = null;
             _visualStateResetTimer?.Stop();
@@ -979,8 +1052,9 @@ namespace PaRuX.Shell
 
         /// <summary>Briefly replaces the collapsed pill's "PaRuX" label with a status message,
         /// reverting on its own after a few seconds or immediately once the user interacts.</summary>
-        private void ShowCollapsedNotification(string message)
+        private void ShowCollapsedNotification(QuickChatVisitState.Visit visit, string message)
         {
+            if (!AllowsQuickChat(visit)) return;
             CollapsedStatusText.Text = message;
 
             _notificationTimer ??= _dispatcher.CreateTimer();
@@ -995,19 +1069,16 @@ namespace PaRuX.Shell
         private void OnNotificationTimerTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
         {
             CollapsedStatusText.Text = "PaRuX";
-            if (!ChatSession.Current.IsBusy) SetBubbleVisualState(BubbleVisualState.Idle);
+            if (!HasOwnedQuickChatWork())
+                SetBubbleVisualState(BubbleVisualState.Idle);
         }
 
-        /// <summary>The bubble shows just the newest assistant reply, kept compact.</summary>
-        private void RenderLatestReply()
+        /// <summary>The bubble shows just the newest ordinary assistant reply, kept compact.</summary>
+        private void RenderLatestReply(QuickChatVisitState.Visit visit)
         {
-            if (!_expanded) return;
-
-            ChatMessage? last = ChatSession.Current.Conversation.Messages
-                .LastOrDefault(m => m.Role == "assistant");
-
-            _tracked = last;
-
+            if (!_visible || !_expanded || !AllowsQuickChat(visit)) return;
+            ChatMessage? last = LatestOrdinaryReply(visit);
+            if (!AllowsQuickChat(visit)) return;
             if (last == null)
             {
                 BubbleContent.Children.Clear();

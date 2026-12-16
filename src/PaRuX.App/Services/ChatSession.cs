@@ -396,6 +396,19 @@ namespace PaRuX.Services
         // Turns
         // ------------------------------------------------------------------
 
+        // Acquire the same gate as Conversation's setter for synchronous turn
+        // admission. Do not retain it while awaiting the admitted turn.
+        internal bool TrySendFromQuickChat(Conversation owner, long revision, string text)
+        {
+            lock (_persistGate)
+            {
+                if (!ReferenceEquals(owner, Conversation) || ConversationRevision != revision || owner.IsIncognito
+                    || IsBusy || _characterIntake || string.IsNullOrWhiteSpace(text)) return false;
+                _ = SendAsync(text);
+                return true;
+            }
+        }
+
         public Task SendAsync(string text)
         {
             return SendAsync(text, null);

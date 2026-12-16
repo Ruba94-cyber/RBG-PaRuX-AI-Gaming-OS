@@ -1,3 +1,5 @@
+- **Windows Incognito / Quick Chat:** The bubble accepts and shows only exact ordinary visits, with a neutral private state and no private completion notifications. An ordinary draft remains memory-only across a private visit. Three offline production-state/source tests and Roslyn syntax passed. Native WinUI, clipboard and paired-device acceptance remain NOT RUN.
+
 - **Windows Incognito:** The main Chat renderer and message editors keep their exact private owner and visit. Ordinary Markdown stays interactive; private formatting remains but exposes no native text selection, link or Canvas action. Nine focused xUnit source contracts and three Roslyn syntax parses passed. Quick Chat, native WinUI/clipboard and physical paired-device acceptance remain NOT RUN.
 
 - **Windows BIC-16:** A managed model offer that changes during transfer cannot publish its superseded file or revision. Twenty-two focused inert-transport/TEMP-file cases passed; three publication assertions failed on the parent. Native Windows sharing, provider and transfer were NOT RUN.
