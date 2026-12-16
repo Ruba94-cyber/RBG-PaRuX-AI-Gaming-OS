@@ -478,6 +478,7 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
                     break;
 
                 case XmlNodeType.Text:
+                case XmlNodeType.CDATA:
                 case XmlNodeType.SignificantWhitespace:
                 case XmlNodeType.Whitespace:
                     if (paraDepth > 0) para.Append(xr.Value);

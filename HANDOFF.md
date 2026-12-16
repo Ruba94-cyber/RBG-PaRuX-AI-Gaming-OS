@@ -1,3 +1,5 @@
+- **Windows BIC-08 / OpenDocument:** Visible literal XML text now survives extraction while preserving heading, cell and slide citations and existing content exclusions. Previously indexed affected files need reindexing. Nineteen synthetic ZIP container checks passed; native Office/RAG and user indexing were NOT RUN.
+
 - **Windows BIC-16 / saved evaluation receipts:** Contradictory duplicate, case-aliased or noncanonical numeric fields are refused without rewriting the existing history. Eight exact temporary-file tests passed; native model execution and measured qualification were NOT RUN.
 
 - **Windows BIC-13 / isolated image-to-video:** The prepared image profile can be verified read-only against its exact staged input bytes, canonical graph and saved receipt. Seventy-three synthetic graph and receipt checks passed and the isolated CLI compiled. Native Windows, model assets and rendering were NOT RUN.
