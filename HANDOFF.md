@@ -1,3 +1,5 @@
+- **Windows BIC-13 / STL review lifetime:** Hiding cached Chat immediately revokes the exact visible STL review and its unsent dialog. A later return does not revive it; GLB and already dispatched work are unchanged. Two linked contracts and seven extracted scope scenarios passed. Native WinUI, slicer and printing were NOT RUN.
+
 - **Windows BIC-13 / paged media catalogue:** The provider and refresh service no longer accept a first-page validator as proof for later pages. Conditional caching remains available for single-page searches. Forty-one linked offline tests passed (37 passed and four failed on the parent with the new cases). Live publisher and native Windows were NOT RUN; download and consent are unchanged.
 
 - **Windows prerequisites / SDK inventory:** A bounded `global.json` must supply the supported typed stable pin before local file metadata counts as compatible. The isolated PowerShell projection passed, including eleven negative pin fixtures (ten false positives on the parent). The real Windows resolver and native acceptance were NOT RUN.

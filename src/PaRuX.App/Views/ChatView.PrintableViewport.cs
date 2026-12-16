@@ -725,7 +725,7 @@ public sealed partial class ChatView
 
     private PrintableRevisionScope? TryCapturePrintableRevision(ChatMessage message)
     {
-        if (XamlRoot is not { } root || GamingManager.Current.IsActive) return null;
+        if (!IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } root || GamingManager.Current.IsActive) return null;
         ChatSession session = ChatSession.Current;
         Conversation owner = session.Conversation;
         if (session.IsBusy || !ChatPrintableRevisionPolicy.IsSelectable(owner, message)) return null;
@@ -743,6 +743,7 @@ public sealed partial class ChatView
         private readonly GamingManager _gaming;
         private readonly Microsoft.UI.Dispatching.DispatcherQueue _dispatcher;
         private readonly CancellationTokenSource _lifetime = new();
+        private readonly long _visibilityCallback;
         private ContentDialog? _showing;
 
         internal XamlRoot Root { get; }
@@ -766,10 +767,16 @@ public sealed partial class ChatView
             Token = _lifetime.Token;
             session.ConversationChanged += Revoke;
             view.Unloaded += OnUnloaded;
+            _visibilityCallback = view.RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                // Workspace navigation collapses the cached Chat without unloading it.
+                if (view.Visibility != Visibility.Visible) Revoke();
+            });
             _gaming.StateChanged += OnGamingChanged;
         }
 
-        internal bool IsLive() => !Token.IsCancellationRequested && ReferenceEquals(_view.XamlRoot, Root)
+        internal bool IsLive() => !Token.IsCancellationRequested && _view.IsLoaded
+            && _view.Visibility == Visibility.Visible && ReferenceEquals(_view.XamlRoot, Root)
             && !Session.IsBusy && ReferenceEquals(Session.Conversation, Owner);
 
         internal bool IsCurrent() => IsLive() && !_gaming.IsActive
@@ -810,6 +817,7 @@ public sealed partial class ChatView
             _showing = null;
             Session.ConversationChanged -= Revoke;
             _view.Unloaded -= OnUnloaded;
+            _view.UnregisterPropertyChangedCallback(VisibilityProperty, _visibilityCallback);
             _gaming.StateChanged -= OnGamingChanged;
             _lifetime.Dispose();
         }
