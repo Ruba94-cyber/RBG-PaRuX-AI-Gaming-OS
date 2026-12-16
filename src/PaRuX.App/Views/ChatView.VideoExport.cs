@@ -63,7 +63,10 @@ public sealed partial class ChatView
             RequireCurrent();
             if (!ChatVideoRangePolicy.HasOrdinarySourceMetadata(input.Path))
                 throw new InvalidDataException("The selected video is no longer available as an ordinary local file.");
-            MediaClip clip = await MediaClip.CreateFromFileAsync(input);
+            var openClip = MediaClip.CreateFromFileAsync(input);
+            MediaClip clip;
+            using (ChatVideoNativeCancellation.Register(cts.Token, openClip.Cancel))
+                clip = await openClip;
             RequireCurrent();
             if (!ChatVideoRangePolicy.MatchesClipTimeline(request, clip.OriginalDuration))
             {
@@ -96,17 +99,16 @@ public sealed partial class ChatView
             output = await folder.CreateFileAsync("clip-" + Guid.NewGuid().ToString("N") + ".mp4", CreationCollisionOption.FailIfExists);
             RequireCurrent();
             var render = composition.RenderToFileAsync(output, MediaTrimmingPreference.Precise, profile);
-            using (cts.Token.Register(() =>
-            {
-                try { render.Cancel(); }
-                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
-            }))
+            using (ChatVideoNativeCancellation.Register(cts.Token, render.Cancel))
             {
                 if (await render != TranscodeFailureReason.None)
                     throw new InvalidOperationException("The local video encoder did not complete successfully.");
             }
             RequireCurrent();
-            var result = await MediaClip.CreateFromFileAsync(output);
+            var verifyClip = MediaClip.CreateFromFileAsync(output);
+            MediaClip result;
+            using (ChatVideoNativeCancellation.Register(cts.Token, verifyClip.Cancel))
+                result = await verifyClip;
             RequireCurrent();
             long bytes = new FileInfo(output.Path).Length;
             if (!ChatVideoRangePolicy.MatchesClipOutput(request, result.OriginalDuration, bytes, expectAudio,

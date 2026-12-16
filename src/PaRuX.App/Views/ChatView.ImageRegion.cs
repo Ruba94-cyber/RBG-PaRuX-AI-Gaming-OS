@@ -164,14 +164,22 @@ public sealed partial class ChatView
         async Task<ContentDialogResult> ShowProgressAsync() => await scope.ShowAsync(progress);
     }
 
-    private static async Task<byte[]> EncodePreviewPngAsync(byte[] pixels, int width, int height)
+    private static async Task<byte[]> EncodePreviewPngAsync(byte[] pixels, int width, int height, CancellationToken ct = default)
     {
         using var bytes = new MemoryStream();
         using var stream = bytes.AsRandomAccessStream();
-        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
+        ct.ThrowIfCancellationRequested();
+        var openEncoder = BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
+        BitmapEncoder encoder;
+        using (ChatVideoNativeCancellation.Register(ct, openEncoder.Cancel))
+            encoder = await openEncoder;
+        ct.ThrowIfCancellationRequested();
         encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
             (uint)width, (uint)height, 96, 96, pixels);
-        await encoder.FlushAsync();
+        var flush = encoder.FlushAsync();
+        using (ChatVideoNativeCancellation.Register(ct, flush.Cancel))
+            await flush;
+        ct.ThrowIfCancellationRequested();
         return bytes.ToArray();
     }
 }

@@ -60,7 +60,10 @@ public sealed partial class ChatView
             RequireCurrent();
             if (!ChatVideoRangePolicy.HasOrdinarySourceMetadata(input.Path))
                 throw new InvalidDataException("The selected video is no longer available as an ordinary local file.");
-            MediaClip clip = await MediaClip.CreateFromFileAsync(input);
+            var openClip = MediaClip.CreateFromFileAsync(input);
+            MediaClip clip;
+            using (ChatVideoNativeCancellation.Register(cts.Token, openClip.Cancel))
+                clip = await openClip;
             RequireCurrent();
             if (!ChatVideoRangePolicy.MatchesFrameTimeline(request, clip.OriginalDuration))
                 throw new InvalidDataException("The selected video frame is outside the reviewed duration.");
@@ -68,22 +71,25 @@ public sealed partial class ChatView
             composition.Clips.Add(clip);
             var extract = composition.GetThumbnailAsync(request.Position, request.Width, request.Height,
                 VideoFramePrecision.NearestFrame);
-            using var cancelExtract = cts.Token.Register(() =>
-            {
-                try { extract.Cancel(); }
-                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
-            });
+            using var cancelExtract = ChatVideoNativeCancellation.Register(cts.Token, extract.Cancel);
             using var thumbnail = await extract;
+            cancelExtract.Dispose();
             RequireCurrent();
             if (thumbnail.Size is 0 or > (ulong)ChatVideoRangePolicy.MaximumFrameBytes)
                 throw new InvalidDataException("The local frame stream exceeds its byte limit.");
             thumbnail.Seek(0);
-            var decoder = await BitmapDecoder.CreateAsync(thumbnail);
+            var openDecoder = BitmapDecoder.CreateAsync(thumbnail);
+            BitmapDecoder decoder;
+            using (ChatVideoNativeCancellation.Register(cts.Token, openDecoder.Cancel))
+                decoder = await openDecoder;
             RequireCurrent();
             if (!ChatVideoRangePolicy.SupportsFrameOutput(decoder.PixelWidth, decoder.PixelHeight))
                 throw new InvalidDataException("The local frame exceeds its dimension limit.");
-            var pixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+            var readPixels = decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
                 new BitmapTransform(), ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
+            PixelDataProvider pixels;
+            using (ChatVideoNativeCancellation.Register(cts.Token, readPixels.Cancel))
+                pixels = await readPixels;
             RequireCurrent();
             byte[] data = pixels.DetachPixelData();
             int width = (int)decoder.PixelWidth, height = (int)decoder.PixelHeight;
@@ -91,7 +97,7 @@ public sealed partial class ChatView
                 throw new InvalidDataException("The decoded local frame has inconsistent pixel storage.");
 
             RequireCurrent();
-            byte[] png = await EncodePreviewPngAsync(data, width, height);
+            byte[] png = await EncodePreviewPngAsync(data, width, height, cts.Token);
             RequireCurrent();
             if (png.LongLength is <= 0 or > ChatVideoRangePolicy.MaximumFrameBytes)
                 throw new InvalidDataException("The encoded frame exceeds its byte limit.");
