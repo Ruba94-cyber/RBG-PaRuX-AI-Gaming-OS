@@ -445,6 +445,32 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         Assert.Equal(callsBefore, _rejected.ProviderCalls);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData(""","tools":[]""")]
+    [InlineData(""","tools":[{"function":{"name":"Weather"}}]""")]
+    public async Task Buffered_chat_refuses_provider_proposals_outside_the_offered_set(string toolField)
+    {
+        const string upstream = """
+            {"choices":[{"finish_reason":"tool_calls","message":{"content":"private fixture text","tool_calls":[
+                {"type":"function","function":{"name":"weather","arguments":"{}"}}
+            ]}}]}
+            """;
+        using var provider = new RecordingProviderHandler(upstream, "application/json");
+        using var providerHttp = new HttpClient(provider);
+        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
+        using HttpClient client = CreateAuthenticatedClient(appFactory);
+        string request = """{"model":"parux-main","stream":false,"messages":[{"role":"user","content":"Weather"}]""" + toolField + "}";
+
+        using HttpResponseMessage response = await client.PostAsync("/api/chat", JsonBody(request));
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.NotNull(provider.LastRequestBody);
+        using JsonDocument payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Contains("offered", payload.RootElement.GetProperty("error").GetString()!);
+        Assert.False(payload.RootElement.TryGetProperty("done", out _));
+        Assert.False(payload.RootElement.TryGetProperty("message", out _));
+    }
+
     [Fact]
     public async Task Buffered_chat_translates_vision_schema_tools_and_returns_tool_usage_over_http()
     {
@@ -924,7 +950,7 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         using HttpClient client = CreateAuthenticatedClient(appFactory);
         string request = think
             ? """{"model":"parux-main","prompt":"Say hi","stream":true,"think":true,"logprobs":true}"""
-            : """{"model":"parux-main","messages":[{"role":"user","content":"Weather"}],"stream":false,"logprobs":true}""";
+            : """{"model":"parux-main","messages":[{"role":"user","content":"Weather"}],"stream":false,"logprobs":true,"tools":[{"function":{"name":"weather"}}]}""";
 
         using HttpResponseMessage response = await client.PostAsync(think ? "/api/generate" : "/api/chat", JsonBody(request));
         Assert.Equal(think ? HttpStatusCode.OK : HttpStatusCode.BadGateway, response.StatusCode);

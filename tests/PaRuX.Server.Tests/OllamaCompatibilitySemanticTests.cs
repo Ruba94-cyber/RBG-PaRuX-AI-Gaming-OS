@@ -215,9 +215,9 @@ public sealed class OllamaCompatibilitySemanticTests
           "usage":{"prompt_tokens":11,"completion_tokens":4}
         }
         """;
-        string ollama = (string)frame.Invoke(null, new object[]
+        string ollama = (string)frame.Invoke(null, new object?[]
         {
-            "parux-main", "2026-09-10T10:00:00Z", openAi, false, false, false, null
+            "parux-main", "2026-09-10T10:00:00Z", openAi, false, false, false, null, new HashSet<string>(StringComparer.Ordinal) { "weather" }
         })!;
 
         using JsonDocument document = JsonDocument.Parse(ollama);
@@ -252,8 +252,10 @@ public sealed class OllamaCompatibilitySemanticTests
         string body = """{"choices":[{"finish_reason":"tool_calls","message":{"content":"" TOOL_FIELDS}}]}"""
             .Replace("TOOL_FIELDS", suppliedTools, StringComparison.Ordinal);
         var exception = Assert.Throws<TargetInvocationException>(() =>
-            frame.Invoke(null, new object?[] { "parux-main", "test-clock", body, false, false, false, null }));
-        Assert.IsType<PaRuX.Server.OllamaCompatibilityEndpoints.OllamaCompatibilityException>(exception.InnerException);
+            frame.Invoke(null, new object?[] { "parux-main", "test-clock", body, false, false, false, null,
+                new HashSet<string>(StringComparer.Ordinal) { "clock" } }));
+        var error = Assert.IsType<PaRuX.Server.OllamaCompatibilityEndpoints.OllamaCompatibilityException>(exception.InnerException);
+        Assert.DoesNotContain("offered", error.Message);
     }
 
     [Fact]
@@ -268,7 +270,7 @@ public sealed class OllamaCompatibilitySemanticTests
         """;
         string nativeReply = (string)frame.Invoke(null, new object?[]
         {
-            "parux-main", "2026-09-10T10:00:00Z", provider, false, false, false, null
+            "parux-main", "2026-09-10T10:00:00Z", provider, false, false, false, null, new HashSet<string>(StringComparer.Ordinal) { "weather", "clock" }
         })!;
         JsonNode assistant = JsonNode.Parse(nativeReply)!["message"]!.DeepClone();
         Assert.Equal(0, assistant["tool_calls"]![0]!["function"]!["index"]!.GetValue<int>());
@@ -414,7 +416,7 @@ public sealed class OllamaCompatibilitySemanticTests
     {
         MethodInfo frame = EndpointType.GetMethod("FrameFromOpenAi", BindingFlags.NonPublic | BindingFlags.Static)!;
         string body = """{"choices":[{"finish_reason":"stop","message":{"content":"answer"}}],""" + metadata + "}";
-        string translated = (string)frame.Invoke(null, new object[] { "parux-main", "test-clock", body, false, false, false, null })!;
+        string translated = (string)frame.Invoke(null, new object?[] { "parux-main", "test-clock", body, false, false, false, null, null })!;
         using JsonDocument document = JsonDocument.Parse(translated);
         JsonElement result = document.RootElement;
         Assert.Equal("answer", result.GetProperty("message").GetProperty("content").GetString());

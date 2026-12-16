@@ -469,7 +469,7 @@ public static class OllamaCompatibilityEndpoints
         bool includeLogprobs;
         int? requestedTopLogprobs;
         string openAiRequest;
-        HashSet<string>? offeredStreamTools = null;
+        HashSet<string>? offeredTools = null;
         try
         {
             JsonObject request = ReadCompletionRequest(body);
@@ -481,7 +481,9 @@ public static class OllamaCompatibilityEndpoints
             includeThinking = ReadCompletionFlag(request, "think", defaultValue: false);
             includeLogprobs = ReadCompletionFlag(request, "logprobs", defaultValue: false);
             requestedTopLogprobs = request["top_logprobs"] is JsonValue top && top.TryGetValue(out int count) ? count : null;
-            if (stream) offeredStreamTools = ReadOfferedStreamTools(openAiRequest, request, includeLogprobs);
+            offeredTools = stream
+                ? ReadOfferedStreamTools(openAiRequest, request, includeLogprobs)
+                : ReadOfferedBufferedTools(request);
         }
         catch (OllamaCompatibilityException ex)
         {
@@ -515,7 +517,7 @@ public static class OllamaCompatibilityEndpoints
             }
 
             string frame;
-            try { frame = FrameFromOpenAi(logicalModel, DateTime.UtcNow.ToString("o"), buffered.Body, generate, includeThinking, includeLogprobs, requestedTopLogprobs); }
+            try { frame = FrameFromOpenAi(logicalModel, DateTime.UtcNow.ToString("o"), buffered.Body, generate, includeThinking, includeLogprobs, requestedTopLogprobs, offeredTools); }
             catch (OllamaCompatibilityException ex)
             {
                 response.StatusCode = StatusCodes.Status502BadGateway;
@@ -532,7 +534,7 @@ public static class OllamaCompatibilityEndpoints
         response.Headers.CacheControl = "no-cache";
         response.Headers["X-Accel-Buffering"] = "no";
 
-        var translator = new OllamaStreamTranslator(response.Body, logicalModel, generate, includeThinking, includeLogprobs, requestedTopLogprobs, offeredStreamTools);
+        var translator = new OllamaStreamTranslator(response.Body, logicalModel, generate, includeThinking, includeLogprobs, requestedTopLogprobs, offeredTools);
         LocalApiCompletionResult streamed = await localApi.StreamOllamaAsync(WithStreaming(openAiRequest), translator, ct);
 
         if (streamed.StatusCode >= 400 && !translator.WroteAnyContent)
@@ -590,6 +592,14 @@ public static class OllamaCompatibilityEndpoints
                 throw Unsupported("streaming tool definitions", "use distinct bounded function names or set stream=false");
         }
         return names;
+    }
+
+    private static HashSet<string>? ReadOfferedBufferedTools(JsonObject request)
+    {
+        if (request["tools"] is not JsonArray { Count: > 0 } tools) return null;
+        // Translation has already validated each definition and forwarded its name unchanged.
+        return tools.Select(tool => tool!["function"]!["name"]!.GetValue<string>())
+            .ToHashSet(StringComparer.Ordinal);
     }
 
     private static string WithStreaming(string openAiRequest)
@@ -1149,7 +1159,8 @@ public static class OllamaCompatibilityEndpoints
     }
 
     private static string FrameFromOpenAi(
-        string model, string createdAt, string openAiBody, bool generate, bool includeThinking, bool includeLogprobs, int? requestedTopLogprobs)
+        string model, string createdAt, string openAiBody, bool generate, bool includeThinking, bool includeLogprobs, int? requestedTopLogprobs,
+        IReadOnlySet<string>? offeredTools)
     {
         using JsonDocument document = ParseBufferedReply(openAiBody);
         JsonElement root = document.RootElement;
@@ -1230,7 +1241,14 @@ public static class OllamaCompatibilityEndpoints
             var ollamaMessage = new JsonObject { ["role"] = "assistant", ["content"] = content };
             if (!string.IsNullOrEmpty(thinking)) ollamaMessage["thinking"] = thinking;
             if (hasToolCalls)
-                ollamaMessage["tool_calls"] = TranslateOpenAiToolCalls(toolCalls);
+            {
+                if (offeredTools is null)
+                    throw new OllamaCompatibilityException("local model returned tool calls without an offered tool");
+                JsonArray translatedCalls = TranslateOpenAiToolCalls(toolCalls);
+                if (translatedCalls.Any(call => !offeredTools.Contains(call!["function"]!["name"]!.GetValue<string>())))
+                    throw new OllamaCompatibilityException("local model returned a tool call that was not offered");
+                ollamaMessage["tool_calls"] = translatedCalls;
+            }
             payload["message"] = ollamaMessage;
         }
 

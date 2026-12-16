@@ -63,7 +63,7 @@ public sealed class OllamaUsageEventTests
         MethodInfo frame = typeof(OllamaCompatibilityEndpoints)
             .GetMethod("FrameFromOpenAi", BindingFlags.Static | BindingFlags.NonPublic)!;
         string result = Assert.IsType<string>(frame.Invoke(null, new object?[]
-            { "example-model", "fixture", json, false, false, false, null }));
+            { "example-model", "fixture", json, false, false, false, null, null }));
         using var document = JsonDocument.Parse(result);
         var root = document.RootElement;
         Assert.Equal("visible", root.GetProperty("message").GetProperty("content").GetString());
@@ -310,7 +310,7 @@ public sealed class OllamaUsageEventTests
         MethodInfo frame = typeof(OllamaCompatibilityEndpoints)
             .GetMethod("FrameFromOpenAi", BindingFlags.Static | BindingFlags.NonPublic)!;
         string result = Assert.IsType<string>(frame.Invoke(null, new object?[]
-            { "example-model", "fixture", json, false, false, false, null }));
+            { "example-model", "fixture", json, false, false, false, null, null }));
         using var document = JsonDocument.Parse(result);
         var root = document.RootElement;
         Assert.True(root.GetProperty("done").GetBoolean());

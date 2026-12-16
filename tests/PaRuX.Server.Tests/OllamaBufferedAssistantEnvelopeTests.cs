@@ -151,7 +151,7 @@ public sealed class OllamaBufferedAssistantEnvelopeTests
     {
         using JsonDocument tool = JsonDocument.Parse(Render("""
             {"choices":[{"finish_reason":"tool_calls","message":{"content":null,"tool_calls":[{"function":{"name":"hint","arguments":"{}"}}]}}]}
-            """, generate: false));
+            """, generate: false, offeredTools: new HashSet<string>(StringComparer.Ordinal) { "hint" }));
         Assert.Equal("hint", tool.RootElement.GetProperty("message").GetProperty("tool_calls")[0]
             .GetProperty("function").GetProperty("name").GetString());
         using JsonDocument thinking = JsonDocument.Parse(Render("""
@@ -160,6 +160,27 @@ public sealed class OllamaBufferedAssistantEnvelopeTests
         Assert.Equal("", thinking.RootElement.GetProperty("response").GetString());
         Assert.Equal("considering", thinking.RootElement.GetProperty("thinking").GetString());
         Assert.Equal("length", thinking.RootElement.GetProperty("done_reason").GetString());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("hint")]
+    [InlineData("different")]
+    public void Buffered_tool_batch_requires_every_exact_offered_name(string? offered)
+    {
+        const string body = """
+            {"choices":[{"finish_reason":"tool_calls","message":{"content":"private fixture text","tool_calls":[
+                {"function":{"name":"hint","arguments":"{}"}},
+                {"function":{"name":"Hint","arguments":"{}"}}
+            ]}}]}
+            """;
+        IReadOnlySet<string>? names = offered is null ? null : new HashSet<string>(StringComparer.Ordinal);
+        if (!string.IsNullOrEmpty(offered)) ((HashSet<string>)names!).Add(offered);
+        var wrapped = Assert.Throws<TargetInvocationException>(() => Render(body, generate: false, offeredTools: names));
+        var error = Assert.IsType<OllamaCompatibilityEndpoints.OllamaCompatibilityException>(wrapped.InnerException);
+        Assert.Contains("offered", error.Message);
+        Assert.DoesNotContain("private fixture text", error.Message);
     }
 
     [Theory]
@@ -176,6 +197,6 @@ public sealed class OllamaBufferedAssistantEnvelopeTests
         Assert.Equal(count, row.TryGetProperty("eval_count", out JsonElement actual) ? actual.GetInt32() : null);
     }
 
-    private static string Render(string body, bool generate, bool includeThinking = false) =>
-        (string)Frame.Invoke(null, new object?[] { "local-model", "test-clock", body, generate, includeThinking, false, null })!;
+    private static string Render(string body, bool generate, bool includeThinking = false, IReadOnlySet<string>? offeredTools = null) =>
+        (string)Frame.Invoke(null, new object?[] { "local-model", "test-clock", body, generate, includeThinking, false, null, offeredTools })!;
 }

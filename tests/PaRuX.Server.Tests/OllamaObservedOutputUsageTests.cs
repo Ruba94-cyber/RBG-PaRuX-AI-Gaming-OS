@@ -36,7 +36,8 @@ public sealed class OllamaObservedOutputUsageTests
             + "}],\"usage\":" + Usage(reportedCompletion) + "}";
         MethodInfo frame = typeof(OllamaCompatibilityEndpoints).GetMethod("FrameFromOpenAi",
             BindingFlags.Static | BindingFlags.NonPublic)!;
-        string translated = Assert.IsType<string>(frame.Invoke(null, [Model, "fixture", body, generate, includeThinking, false, null]));
+        string translated = Assert.IsType<string>(frame.Invoke(null, [Model, "fixture", body, generate, includeThinking, false, null,
+            message == Tool ? new HashSet<string>(StringComparer.Ordinal) { "hint" } : null]));
         using var doc = JsonDocument.Parse(translated);
         var root = doc.RootElement;
         JsonElement response = generate ? root.GetProperty("response") : root.GetProperty("message").GetProperty("content");
