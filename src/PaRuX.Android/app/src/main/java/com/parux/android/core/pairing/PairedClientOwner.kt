@@ -19,9 +19,11 @@ internal class PairedClientOwner<Credential : Any, Client : Any>(
     fun isCurrent(client: Client): Boolean = synchronized(storeMonitor) { currentCredentialLocked(client) != null }
 
     /** Read a local witness only for the exact published client and credential. */
-    fun pairingEpoch(client: Client, select: (Credential) -> PairingEpoch?): PairingEpoch? = synchronized(storeMonitor) {
-        currentCredentialLocked(client)?.let(select)
-    }
+    fun pairingEpoch(client: Client, select: (Credential) -> PairingEpoch?): PairingEpoch? =
+        readCurrent(client, select)
+
+    fun <Evidence : Any> readCurrent(client: Client, select: (Credential) -> Evidence?): Evidence? =
+        synchronized(storeMonitor) { currentCredentialLocked(client)?.let(select) }
 
     /** Apply an update only to the same live client and full credential, even if a re-pair has saved
      * its replacement credentials but has not yet published its replacement client. */

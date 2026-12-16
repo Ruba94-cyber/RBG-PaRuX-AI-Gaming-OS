@@ -48,6 +48,9 @@ data class ChatUiState(
     val incognito: Boolean = false,
     // Null while private; a new marker on return retires callbacks from the earlier ordinary visit.
     internal val sharedRoutingVisit: Any? = if (incognito) null else Any(),
+    // Exact current publication only, so the screen can withhold an old
+    // ordinary transcript while a changed pairing reaches this observer.
+    internal val ordinaryDisplayClient: java.lang.ref.WeakReference<Any>? = null,
     // Ordinary history navigation does not rotate sharedRoutingVisit. The attachment picker
     // also needs one exact composer visit, independent of title and streamed message updates.
     internal val attachmentComposerVisit: Any = Any(),
@@ -126,8 +129,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private var historyListJob: Job? = null
     private var historyOpenJob: Job? = null
     private val historyPersistence = ChatHistoryPersistence()
-    // A client can be rebuilt for the same paired device during a route change.
-    private var conversationDeviceToken = container.client.value?.deviceToken
+    private val ordinaryPairedVisit = ChatOrdinaryPairingVisit<PaRuXHttpClient.AuthenticatedClient>().apply {
+        observe(readOrdinaryRoute())
+    }
     private val privatePairedVisit = ChatPrivatePairedVisit(container.client.value)
 
     private var streamClient: ChatStreamClient? = null
@@ -135,6 +139,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private var mediaReceiptClient: java.lang.ref.WeakReference<PaRuXHttpClient.AuthenticatedClient>? = null
     private var mediaHistoryClient: java.lang.ref.WeakReference<PaRuXHttpClient.AuthenticatedClient>? = null
     private var mediaHistoryJob: Job? = null
+    private var mediaSubmissionVisit: Any? = null
+    private var allowInitialProjectChoice = true
 
     private val coreHealthRefresh = ChatCoreHealthRefresh(
         scope = viewModelScope,
@@ -159,14 +165,34 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 if (retry != null && retry.jobIfCurrent(_state.value, client) == null) {
                     _state.value = _state.value.copy(mediaHistoryRetry = null, mediaHistoryRetryPending = false)
                 }
-                val token = client?.deviceToken
+                if (container.client.value !== client) return@collect
+                val route = readOrdinaryRoute()
+                if (container.client.value !== client || (route != null && route.client !== client)) return@collect
+                val retiredOrdinaryVisit = ordinaryPairedVisit.observe(route)
+                val displayClient = route?.let { java.lang.ref.WeakReference<Any>(it.client) }
                 val retiredPrivateVisit = privatePairedVisit.observe(client) && _state.value.incognito
-                if (retiredPrivateVisit || token != null && conversationDeviceToken != token) {
-                    if (token != null) conversationDeviceToken = token
+                if (retiredPrivateVisit || retiredOrdinaryVisit && !_state.value.incognito) {
                     historyOpenJob?.cancel()
+                    mediaHistoryJob?.cancel()
                     stopGeneration()
-                    _state.value = _state.value.copy(current = UiConversation(), attachmentComposerVisit = Any(), isStreaming = false,
-                        errorMessage = null, conversations = emptyList())
+                    mediaReceiptClient = null
+                    mediaHistoryClient = null
+                    mediaSubmissionVisit = null
+                    if (retiredOrdinaryVisit) allowInitialProjectChoice = false
+                    val current = _state.value
+                    _state.value = current.copy(
+                        current = UiConversation(), sharedRoutingVisit = if (current.incognito) null else Any(),
+                        ordinaryDisplayClient = displayClient,
+                        attachmentComposerVisit = Any(), isStreaming = false,
+                        errorMessage = null, conversations = emptyList(),
+                        projects = emptyList(), selectedProjectId = null, skills = emptyList(),
+                        forcedSkillId = null, forcedSkillLabel = "Auto", modelRoutingClient = null,
+                        mediaSubmitting = false, mediaReceipt = null, mediaReceiptConversation = null, mediaReceiptStale = false,
+                        mediaHistoryConversation = null, mediaHistoryReferences = emptyList(), mediaHistoryIndex = 0,
+                        mediaHistoryRetry = null, mediaHistoryRetryPending = false, mediaError = null,
+                    )
+                } else {
+                    _state.value = _state.value.copy(ordinaryDisplayClient = displayClient)
                 }
                 refreshConversationList()
             }
@@ -175,17 +201,17 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     fun canCreateMedia(): Boolean {
         val s = _state.value
-        return ChatMediaPolicy.canSubmit(container.client.value != null, s.incognito, s.gamingMode,
+        return ChatMediaPolicy.canSubmit(currentPairedRoutingClient() != null, s.incognito, s.gamingMode,
             s.isStreaming || chatJob?.isActive == true || s.isMutatingHistory, s.voiceModeEnabled, s.mediaSubmitting)
     }
 
     fun clearMediaError() { _state.value = _state.value.copy(mediaError = null) }
 
     suspend fun listMediaModels(type: String): List<MediaJobModelOption> {
-        val client = container.client.value ?: throw IllegalStateException("Core disconnected")
+        val client = currentPairedRoutingClient() ?: throw IllegalStateException("Core disconnected")
         if (_state.value.incognito) throw IllegalStateException("Media jobs are not private")
         val models = client.api.listMediaJobModels(type)
-        if (container.client.value !== client || _state.value.incognito)
+        if (currentPairedRoutingClient() !== client || _state.value.incognito)
             throw IllegalStateException("Media context changed")
         return models
     }
@@ -194,7 +220,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
      * is not persisted as a chat message or included in the LLM context. */
     fun submitMedia(type: String, prompt: String, sourceImage: String?, options: MediaAdvancedOptions,
                     expectedConnection: Any?, expectedConversation: String, onAccepted: () -> Unit) {
-        val client = container.client.value
+        val client = currentPairedRoutingClient()
         if (!canCreateMedia() || client == null || client !== expectedConnection ||
             _state.value.current.id != expectedConversation) {
             _state.value = _state.value.copy(mediaError = container.appContext.getString(R.string.chat_media_context_changed))
@@ -209,25 +235,28 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             _state.value = _state.value.copy(mediaError = container.appContext.getString(R.string.chat_media_invalid))
             return
         }
+        val submission = Any()
+        mediaSubmissionVisit = submission
+        fun ownsSubmission() = mediaSubmissionVisit === submission && currentPairedRoutingClient() === client &&
+            _state.value.current.id == expectedConversation && !_state.value.incognito
         _state.value = _state.value.copy(mediaSubmitting = true, mediaError = null)
         viewModelScope.launch {
             try {
                 val receipt = historyPersistence.afterPendingWrites {
-                    if (container.client.value !== client || _state.value.current.id != expectedConversation ||
-                        _state.value.incognito) return@afterPendingWrites null
+                    if (!ownsSubmission()) return@afterPendingWrites null
                     client.api.createJob(request.copy(
                         conversationId = expectedConversation,
                         createMediaConversationAnchor = _state.value.current.messages.none { !it.sessionOnly },
                     ))
                 } ?: return@launch
+                if (!ownsSubmission()) return@launch
                 if (!ChatMediaResultPolicy.validJobId(receipt.id)) throw IllegalStateException("Missing job receipt")
-                // Even if the UI changed while admission was in flight, the
-                // acknowledged job belongs to the original PC, not the new one.
+                // A late acknowledgement belongs to the original and is not
+                // adopted by another pairing or replayed on a replacement PC.
                 mediaReceiptClient = java.lang.ref.WeakReference(client)
                 _state.value = _state.value.copy(mediaReceipt = receipt.copy(asset = receipt.asset?.copy(base64Data = "")),
                     mediaReceiptConversation = expectedConversation, mediaReceiptStale = false)
-                if (container.client.value === client && _state.value.current.id == expectedConversation &&
-                    !_state.value.incognito) {
+                if (ownsSubmission()) {
                     if (receipt.conversationLink == "attached") {
                         val state = _state.value
                         val prior = if (state.mediaHistoryConversation == expectedConversation &&
@@ -246,26 +275,29 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.value = _state.value.copy(mediaError = ChatErrors.sanitize(friendlyError(e)) + "\n" +
+                if (ownsSubmission()) _state.value = _state.value.copy(mediaError = ChatErrors.sanitize(friendlyError(e)) + "\n" +
                     container.appContext.getString(R.string.chat_media_verify_queue))
             } finally {
-                _state.value = _state.value.copy(mediaSubmitting = false)
+                if (mediaSubmissionVisit === submission) {
+                    mediaSubmissionVisit = null
+                    _state.value = _state.value.copy(mediaSubmitting = false)
+                }
             }
         }
     }
 
     fun receiptMatchesConnection(): Boolean =
-        container.client.value?.let { mediaReceiptClient?.get() === it } == true
+        currentPairedRoutingClient()?.let { mediaReceiptClient?.get() === it } == true
 
     /** Polling is owned by the visible chat composable, not by ViewModel lifetime.
      * Check identity both before and after the network call to reject stale responses. */
     suspend fun refreshMediaReceipt(id: String, conversation: String, expectedConnection: Any?): Boolean {
-        val client = container.client.value ?: return false
+        val client = currentPairedRoutingClient() ?: return false
         fun current(): Boolean {
             val s = _state.value
             return !s.incognito && s.current.id == conversation &&
                 s.mediaReceiptConversation == conversation && s.mediaReceipt?.id == id &&
-                client === expectedConnection && container.client.value === client &&
+                client === expectedConnection && currentPairedRoutingClient() === client &&
                 mediaReceiptClient?.get() === client
         }
         if (!current()) return false
@@ -316,20 +348,28 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun refreshProjects() {
-        val client = container.client.value ?: return
+        val client = currentPairedRoutingClient() ?: return
+        val visit = currentSharedRoutingVisit() ?: return
+        val scope = ChatSharedRoutingScope(client, visit)
         viewModelScope.launch {
             try {
-                val projects = client.api.listProjects().projects.sortedByDescending { it.updatedUtc }
+                val projects = scope.onCurrentRoute {
+                    it.api.listProjects().projects.sortedByDescending { project -> project.updatedUtc }
+                } ?: return@launch
+                if (!scope.isCurrent()) return@launch
                 val active = container.activeProjectStore.selection.value
-                val selected = if (active.initialized && active.projectId != null && projects.any { it.id == active.projectId }) active.projectId
-                else if (active.initialized && active.projectId == null) null
+                val selected = if (allowInitialProjectChoice && active.initialized)
+                    active.projectId?.takeIf { id -> projects.any { it.id == id } }
                 else _state.value.selectedProjectId?.takeIf { id -> projects.any { it.id == id } }
                 _state.value = _state.value.copy(projects = projects, selectedProjectId = selected)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) { }
         }
     }
 
-    fun setProject(id: String?) {
+    internal fun setProject(id: String?, scope: ChatSharedRoutingScope<PaRuXHttpClient.AuthenticatedClient>) {
+        if (!scope.isCurrent()) return
         container.activeProjectStore.select(id)
         _state.value = _state.value.copy(selectedProjectId = id)
     }
@@ -346,8 +386,17 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private fun currentSharedRoutingVisit(): Any? =
         _state.value.let { if (it.incognito) null else it.sharedRoutingVisit }
 
-    private fun currentPairedRoutingClient(): PaRuXHttpClient.AuthenticatedClient? =
-        container.client.value?.takeIf(container::ownsCurrentClient)
+    private fun readOrdinaryRoute(): ChatOrdinaryPairingVisit.Route<PaRuXHttpClient.AuthenticatedClient>? {
+        val client = container.client.value ?: return null
+        val witness = container.currentPairingWitness(client) ?: return null
+        return ChatOrdinaryPairingVisit.Route(client, witness.epoch)
+    }
+
+    private fun currentPairedRoutingClient(): PaRuXHttpClient.AuthenticatedClient? {
+        if (_state.value.incognito) return container.client.value?.takeIf(container::ownsCurrentClient)
+        val route = readOrdinaryRoute() ?: return null
+        return route.client.takeIf { ordinaryPairedVisit.capture(route) != null }
+    }
 
     private fun ChatSharedRoutingScope<PaRuXHttpClient.AuthenticatedClient>.isCurrent(): Boolean =
         isCurrent(currentPairedRoutingClient(), currentSharedRoutingVisit())
@@ -521,16 +570,26 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun refreshSkills() {
-        val client = container.client.value ?: return
+        val client = currentPairedRoutingClient() ?: return
+        val visit = currentSharedRoutingVisit() ?: return
+        val scope = ChatSharedRoutingScope(client, visit)
         viewModelScope.launch {
             try {
-                val skills = client.api.listSkills().filter { it.enabled && it.platforms.contains("Android") }
-                _state.value = _state.value.copy(skills = skills)
+                val skills = scope.onCurrentRoute {
+                    it.api.listSkills().filter { skill -> skill.enabled && skill.platforms.contains("Android") }
+                } ?: return@launch
+                if (scope.isCurrent()) _state.value = _state.value.copy(skills = skills)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) { }
         }
     }
 
-    fun setForcedSkill(id: String?, label: String) { _state.value = _state.value.copy(forcedSkillId = id, forcedSkillLabel = label) }
+    internal fun setForcedSkill(id: String?, label: String,
+        scope: ChatSharedRoutingScope<PaRuXHttpClient.AuthenticatedClient>) {
+        if (!scope.isCurrent()) return
+        _state.value = _state.value.copy(forcedSkillId = id, forcedSkillLabel = label)
+    }
 
     fun parseSlashCommand(text: String): Pair<String?, String> {
         if (text.isEmpty() || text[0] != '/') return null to text
@@ -708,7 +767,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         picker: ChatAttachmentPickerVisit, expectedState: ChatUiState, expectedClient: PaRuXHttpClient.AuthenticatedClient?,
     ): ChatAttachmentPickerScope? {
         val state = _state.value
-        val client = container.client.value
+        val client = currentPairedRoutingClient()
         if (state.attachmentComposerVisit !== expectedState.attachmentComposerVisit ||
             state.sharedRoutingVisit !== expectedState.sharedRoutingVisit || state.current.id != expectedState.current.id ||
             client !== expectedClient) return null
@@ -716,7 +775,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     internal fun ownsAttachmentPickerScope(scope: ChatAttachmentPickerScope): Boolean {
-        val client = container.client.value
+        val client = currentPairedRoutingClient()
         return scope.matches(_state.value, client, client != null && container.ownsCurrentClient(client))
     }
 
@@ -730,7 +789,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         oneShotSkillId: String? = null,
         expectedChatId: String? = null,
         expectedIncognito: Boolean? = null,
-    ): Boolean = enqueueChatTurn(text, image, oneShotSkillId, expectedChatId, expectedIncognito)
+        expectedSharedVisit: Any? = null,
+    ): Boolean = enqueueChatTurn(text, image, oneShotSkillId, expectedChatId, expectedIncognito,
+        expectedSharedVisit = expectedSharedVisit)
 
     private fun enqueueChatTurn(
         text: String,
@@ -740,22 +801,25 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         expectedIncognito: Boolean?,
         regeneration: ChatRegenerateScope? = null,
         pickedAttachment: ChatAttachmentPickerScope? = null,
+        expectedSharedVisit: Any? = null,
     ): Boolean {
         if (text.isBlank() && image == null) return false
         val admitted = _state.value
         if (pickedAttachment != null && !ownsAttachmentPickerScope(pickedAttachment)) return false
         if (expectedChatId != null && expectedChatId != admitted.current.id
-            || expectedIncognito != null && expectedIncognito != admitted.incognito) return false
+            || expectedIncognito != null && expectedIncognito != admitted.incognito
+            || expectedSharedVisit != null && expectedSharedVisit !== admitted.sharedRoutingVisit) return false
         if (admitted.isStreaming || admitted.mediaSubmitting || admitted.isMutatingHistory
             || admitted.incognito && image != null) return false
         if (_state.value.gamingMode) {
             _state.value = _state.value.copy(errorMessage = gamingGateMessage(R.string.chatvm_gaming))
             return false
         }
-        val client = container.client.value
+        val route = if (admitted.incognito) null else readOrdinaryRoute()
+        val ordinaryVisit = ordinaryPairedVisit.capture(route)
+        val client = if (admitted.incognito) currentPairedRoutingClient() else route?.client
         if (regeneration != null && regeneration.currentPrompt(admitted, currentPairedRoutingClient()) == null) return false
-        if (client == null || client.deviceToken != conversationDeviceToken
-            || admitted.incognito && (!privatePairedVisit.admits(client) || currentPairedRoutingClient() !== client)) {
+        if (client == null || (if (admitted.incognito) !privatePairedVisit.admits(client) else ordinaryVisit == null)) {
             _state.value = _state.value.copy(errorMessage = container.appContext.getString(R.string.chatvm_not_connected))
             return false
         }
@@ -768,8 +832,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             if (regeneration != null && regeneration.currentPrompt(current, currentPairedRoutingClient()) == null)
                 return@launch
             runChatTurn(text, image, oneShotSkillId,
-                expectedClient = if (admitted.incognito || regeneration != null || pickedAttachment != null) client else null,
-                regeneration = regeneration)
+                expectedClient = client, expectedOrdinaryVisit = ordinaryVisit, regeneration = regeneration)
         }
         return true
     }
@@ -801,7 +864,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val state = _state.value
         if (state.incognito || state.mediaSubmitting || state.isMutatingHistory || state.voiceModeEnabled || state.isStreaming) return
         val client = currentPairedRoutingClient() ?: return
-        if (client.deviceToken != conversationDeviceToken ||
+        if (currentPairedRoutingClient() !== client ||
             !permissionIntent.matches(state.current.id, state.attachmentComposerVisit, client)) return
         if (state.gamingMode) {
             _state.value = state.copy(errorMessage = gamingGateMessage(R.string.chatvm_gaming_voice))
@@ -930,13 +993,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         expectedClient: PaRuXHttpClient.AuthenticatedClient? = null,
         regeneration: ChatRegenerateScope? = null,
         expectedVoiceVisit: ChatLiveVoiceVisit<PaRuXHttpClient.AuthenticatedClient>? = null,
+        expectedOrdinaryVisit: ChatOrdinaryPairingVisit.Visit? = null,
     ): String? {
         if (text.isBlank() && image == null) return null
-        val client = container.client.value ?: return null
+        val client = currentPairedRoutingClient() ?: return null
         if (expectedClient != null && client !== expectedClient) return null
         fun voiceIsCurrent() = expectedVoiceVisit == null || isLiveVoiceCurrent(expectedVoiceVisit)
         if (!voiceIsCurrent()) return null
-        if (client.deviceToken != conversationDeviceToken || _state.value.isStreaming || _state.value.isMutatingHistory) return null
+        if (_state.value.isStreaming || _state.value.isMutatingHistory) return null
         if (_state.value.gamingMode) {
             _state.value = _state.value.copy(errorMessage = gamingGateMessage(R.string.chatvm_gaming_long))
             return null
@@ -948,6 +1012,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val previous = if (regeneration == null) before.current
             else before.current.copy(messages = before.current.messages.dropLast(2))
         val incognito = before.incognito
+        val ordinaryRoute = if (incognito) null else readOrdinaryRoute()
+        val ordinaryVisit = expectedOrdinaryVisit ?: ordinaryPairedVisit.capture(ordinaryRoute)
+        if (!incognito && (ordinaryRoute?.client !== client || !ordinaryPairedVisit.admits(ordinaryVisit, ordinaryRoute)))
+            return null
         if (incognito && (image != null || !privatePairedVisit.admits(client) || currentPairedRoutingClient() !== client))
             return null
         val userMessage = UiMessage(role = "user", content = text, route = RouterService.label(route), imageAttachment = image)
@@ -976,12 +1044,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         var settled = false
         var confirmedAnswer: String? = null
 
-        // The ordinary transcript keeps its existing token-based recovery. Private
-        // text has no retention across a forgotten or replaced paired client.
         fun stillOwnsVisibleTurn(): Boolean = if (incognito)
             privatePairedVisit.admits(client) && container.client.value === client
-        else conversationDeviceToken == client.deviceToken &&
-            (container.client.value?.deviceToken?.let { it == client.deviceToken } ?: true)
+        else ordinaryPairedVisit.admits(ordinaryVisit, readOrdinaryRoute())
 
         fun keepUnconfirmedTurn(notice: String, showError: Boolean = true) {
             if (settled) return
@@ -1047,31 +1112,26 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
             // Project preflight suspends. Do not dispatch on a route or turn that changed meanwhile.
             if (retireUnsentRegeneration()) return null
-            if (!voiceIsCurrent() || container.client.value !== client || !_state.value.hasExactPendingTextTurn(
+            if (!voiceIsCurrent() || currentPairedRoutingClient() !== client || !stillOwnsVisibleTurn()
+                || !_state.value.hasExactPendingTextTurn(
                     conversation.id, incognito, userMessage.id, assistantMessage.id)) {
                 keepUnconfirmedTurn(container.appContext.getString(R.string.chatvm_stream_interrupted))
                 return null
             }
             val request = ChatCompletionRequest(
                 model = "local-default", messages = wireMessages, stream = true, skillId = forcedSkillId)
-            val events = if (!incognito && regeneration == null && expectedVoiceVisit == null)
-                sc.stream(request, conversation.id, selectedProjectId, incognito)
-            else {
-                val turnContext = currentCoroutineContext()
-                sc.streamReviewed(request, conversation.id, selectedProjectId, incognito) { enqueue ->
-                    container.enqueueForCurrentClient(client) {
-                        // Health and the cold Flow's request construction can both outlive pairing.
-                        // A fresh private prompt needs the same credential fence as Regenerate.
-                        val canEnqueue = if (regeneration != null) canEnqueueRegeneration()
-                            else _state.value.hasExactPendingTextTurn(conversation.id, incognito,
-                                userMessage.id, assistantMessage.id)
-                        if (!canEnqueue || !voiceIsCurrent() || incognito && !privatePairedVisit.admits(client)) false
-                        else {
-                            turnContext.ensureActive()
-                            // From the enqueue handoff onward a failure is not proof of no send.
-                            enqueue { enqueueAdmitted = true }
-                            true
-                        }
+            val turnContext = currentCoroutineContext()
+            val events = sc.streamReviewed(request, conversation.id, selectedProjectId, incognito) { enqueue ->
+                container.enqueueForCurrentClient(client) {
+                    // Both ordinary and private turns pass the persisted-owner gate.
+                    val canEnqueue = if (regeneration != null) canEnqueueRegeneration()
+                        else _state.value.hasExactPendingTextTurn(conversation.id, incognito,
+                            userMessage.id, assistantMessage.id)
+                    if (!canEnqueue || !voiceIsCurrent() || !stillOwnsVisibleTurn()) false
+                    else {
+                        turnContext.ensureActive()
+                        enqueue { enqueueAdmitted = true }
+                        true
                     }
                 }
             }
@@ -1117,7 +1177,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         }
                     }
                     ChatStreamEvent.Done -> {
-                        if (!voiceIsCurrent() || container.client.value !== client) {
+                        if (!voiceIsCurrent() || currentPairedRoutingClient() !== client) {
                             keepUnconfirmedTurn(container.appContext.getString(R.string.chatvm_stream_interrupted))
                             return@collect
                         }
@@ -1128,7 +1188,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         settled = true
                         _state.value = after
                         confirmedAnswer = answer.takeIf { it.isNotBlank() }
-                        persistConfirmedTextTurn(client, conversation.id, incognito)
+                        if (!incognito && ordinaryVisit != null)
+                            persistConfirmedTextTurn(client, conversation.id, ordinaryVisit)
                     }
                     ChatStreamEvent.Interrupted, ChatStreamEvent.StreamFailed -> {
                         val message = container.appContext.getString(
@@ -1202,31 +1263,34 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private fun persistConfirmedTextTurn(
         client: PaRuXHttpClient.AuthenticatedClient,
         conversationId: String,
-        incognito: Boolean,
+        visit: ChatOrdinaryPairingVisit.Visit,
     ) {
+        fun ownsOriginalRoute(): Boolean {
+            val route = readOrdinaryRoute()
+            return route?.client === client && ordinaryPairedVisit.admits(visit, route)
+        }
         val current = _state.value
-        if (container.client.value !== client || current.current.id != conversationId || current.incognito != incognito) return
+        if (!ownsOriginalRoute() || current.current.id != conversationId || current.incognito) return
         val conversation = current.current
-        if (incognito || conversation.messages.isEmpty()) return
+        if (conversation.messages.isEmpty()) return
         val title = if (conversation.title == "New chat") deriveTitle(conversation) else conversation.title
         val toSave = conversation.copy(title = title)
         viewModelScope.launch {
             historyPersistence.persist(
-                isOriginalClient = { container.client.value === client },
+                isOriginalClient = ::ownsOriginalRoute,
                 canRefresh = { !_state.value.incognito },
                 save = {
                     val documentJson = PaRuXHttpClient.json.encodeToString(
                         com.parux.android.core.network.ConversationDoc.serializer(), toSave.toDoc())
+                    check(ownsOriginalRoute())
                     client.api.saveConversation(toSave.id,
                         ConversationUpsertRequest(title, toSave.createdUtc, toSave.updatedUtc, documentJson))
                 },
                 refresh = { refreshConversationList() },
                 unconfirmed = {
                     val state = _state.value
-                    val activeClient = container.client.value
-                    if ((activeClient == null || activeClient.deviceToken == client.deviceToken) &&
-                        !state.incognito && state.current.id == conversationId &&
-                        state.current.updatedUtc == toSave.updatedUtc) {
+                    if (ordinaryPairedVisit.admits(visit, readOrdinaryRoute()) && !state.incognito &&
+                        state.current.id == conversationId && state.current.updatedUtc == toSave.updatedUtc) {
                         _state.value = state.copy(errorMessage =
                             container.appContext.getString(R.string.chatvm_history_save_unconfirmed))
                     }

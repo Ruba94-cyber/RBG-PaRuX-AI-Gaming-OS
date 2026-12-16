@@ -83,6 +83,8 @@ fun ChatScreen(viewModel: ChatViewModel) {
     val regenerateVisit = remember(viewModel) { ChatRegenerateVisit() }
     DisposableEffect(regenerateVisit) { onDispose(regenerateVisit::retire) }
     val currentCoreStatus = localCore != null && state.coreStatusClient?.get() === localCore
+    val ordinaryChatVisible = localCore != null && state.ordinaryDisplayClient?.get() === localCore
+    val visibleMessages = if (state.incognito || ordinaryChatVisible) state.current.messages else emptyList()
     var showHistory by remember(localCore, state.sharedRoutingVisit) { mutableStateOf(false) }
     // A private draft is kept in memory only, separately from saved composer state.
     val composerChatId = state.current.id
@@ -104,7 +106,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val visibleReceipt = state.mediaReceipt?.takeIf {
-        !state.incognito && state.mediaReceiptConversation == state.current.id
+        ordinaryChatVisible && !state.incognito && state.mediaReceiptConversation == state.current.id
     }
     val receiptClient = localCore?.takeIf { viewModel.receiptMatchesConnection() }
     var mediaRefresh by remember(visibleReceipt?.id, receiptClient) { mutableStateOf(0) }
@@ -128,14 +130,14 @@ fun ChatScreen(viewModel: ChatViewModel) {
         state.sharedRoutingVisit?.let { visit -> localCore?.let { ChatSharedRoutingScope(it, visit) } }
     } else null
     LaunchedEffect(localCore, state.sharedRoutingVisit) {
-        sharedRoutingScope?.let(viewModel::refreshModelRouting)
+        sharedRoutingScope?.let {
+            viewModel.refreshModelRouting(it)
+            viewModel.refreshSkills()
+            viewModel.refreshProjects()
+        }
     }
-    LaunchedEffect(Unit) {
-        viewModel.refreshSkills()
-        viewModel.refreshProjects()
-    }
-    LaunchedEffect(state.current.messages.size) {
-        if (state.current.messages.isNotEmpty()) listState.animateScrollToItem(state.current.messages.size - 1)
+    LaunchedEffect(visibleMessages.size) {
+        if (visibleMessages.isNotEmpty()) listState.animateScrollToItem(visibleMessages.size - 1)
     }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -246,19 +248,23 @@ fun ChatScreen(viewModel: ChatViewModel) {
                     }
                 }
             }
-            if (!state.incognito) {
-                ProjectSelectorRow(state.projects, state.selectedProjectId, viewModel::setProject)
-                SkillSelectorRow(state.skills, state.forcedSkillLabel) { id, label -> viewModel.setForcedSkill(id, label) }
+            if (!state.incognito && ordinaryChatVisible) {
+                ProjectSelectorRow(state.projects, state.selectedProjectId) { id ->
+                    sharedRoutingScope?.let { viewModel.setProject(id, it) }
+                }
+                SkillSelectorRow(state.skills, state.forcedSkillLabel) { id, label ->
+                    sharedRoutingScope?.let { viewModel.setForcedSkill(id, label, it) }
+                }
             }
             if (state.voiceModeEnabled) {
                 LiveVoiceStatusBar(state.voicePhase, state.voiceLastTranscript, viewModel::interruptVoicePlayback, viewModel::stopVoiceMode)
             }
 
-            if (state.current.messages.isEmpty()) {
-                EmptyState(Modifier.weight(1f), !state.incognito && state.selectedProjectId != null)
+            if (visibleMessages.isEmpty()) {
+                EmptyState(Modifier.weight(1f), !state.incognito && ordinaryChatVisible && state.selectedProjectId != null)
             } else {
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = PaddingValues(12.dp)) {
-                    items(state.current.messages, key = { it.id }) { message ->
+                    items(visibleMessages, key = { it.id }) { message ->
                         val copyScope = ChatReplyCopyScope.capture(state, localCore, message)
                         val regenerate = ChatRegenerateScope.capture(state, localCore, message, regenerateVisit)
                         MessageBubble(
@@ -296,7 +302,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
             }
 
             if (!state.incognito) {
-                if (state.mediaHistoryConversation == state.current.id && state.mediaHistoryReferences.size > 1) {
+                if (ordinaryChatVisible && state.mediaHistoryConversation == state.current.id && state.mediaHistoryReferences.size > 1) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { viewModel.browseHistoryMedia(-1) },
                             enabled = localCore != null && !state.mediaSubmitting && state.mediaHistoryIndex > 0) {
@@ -371,7 +377,8 @@ fun ChatScreen(viewModel: ChatViewModel) {
                     val text = if (skillId != null) stripped else toSend
                     val accepted = if (image == null)
                         viewModel.sendMessage(text, oneShotSkillId = skillId,
-                            expectedChatId = composerChatId, expectedIncognito = composerIncognito)
+                            expectedChatId = composerChatId, expectedIncognito = composerIncognito,
+                            expectedSharedVisit = state.sharedRoutingVisit)
                     else viewModel.sendPickedAttachmentMessage(text, image, skillId)
                     if (accepted) {
                         composerText = ""
@@ -409,7 +416,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
     }
 
     if (showHistory && sharedRoutingScope != null) {
-        HistorySheet(state.conversations, { showHistory = false },
+        HistorySheet(if (ordinaryChatVisible) state.conversations else emptyList(), { showHistory = false },
             { id -> viewModel.deleteConversation(id, sharedRoutingScope) },
             { id, title -> viewModel.renameConversation(id, title, sharedRoutingScope) }) { id ->
             viewModel.openConversation(id, sharedRoutingScope)

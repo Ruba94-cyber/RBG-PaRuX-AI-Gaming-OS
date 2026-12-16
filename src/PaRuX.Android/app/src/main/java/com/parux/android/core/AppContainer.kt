@@ -81,9 +81,14 @@ class AppContainer(context: Context) {
         catch (_: RuntimeException) { false }
 
     /** No continuity proof is reported for an unpersisted legacy epoch or retired client. */
-    internal fun currentPairingEpoch(candidate: PaRuXHttpClient.AuthenticatedClient): PairingEpoch? =
-        try { clientOwner.pairingEpoch(candidate) { PairingEpoch.parse(it.pairingEpoch) } }
+    internal class PairingWitness(val epoch: PairingEpoch?)
+
+    internal fun currentPairingWitness(candidate: PaRuXHttpClient.AuthenticatedClient): PairingWitness? =
+        try { clientOwner.readCurrent(candidate) { PairingWitness(PairingEpoch.parse(it.pairingEpoch)) } }
         catch (_: RuntimeException) { null }
+
+    internal fun currentPairingEpoch(candidate: PaRuXHttpClient.AuthenticatedClient): PairingEpoch? =
+        currentPairingWitness(candidate)?.epoch
 
     /** Serialize only the nonblocking enqueue handoff with credential changes and publication. */
     internal fun enqueueForCurrentClient(
