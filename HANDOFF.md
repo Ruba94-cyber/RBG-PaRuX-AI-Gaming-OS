@@ -1,3 +1,5 @@
+- **Windows Playnite / controller receipt:** The actual selected Playnite root and executable path are re-observed before publishing a pad profile. A temporary missing observation hides the receipt without reporting an exit. The 118 linked checks passed; native Windows, Playnite and physical controllers were NOT RUN.
+
 - **Windows PRX-AUTO / parked local drafts:** A same-host draft parked by Gaming keeps the original Internet and Stop generations. A retired or replaced generation cannot be revived even while its exact lease is held. The 119 linked temporary-file and inert-port checks passed. Native Windows and successor-Core recovery were NOT RUN.
 
 - **Windows BIC-13 / narration copy:** An existing verified source is rechecked before linking a staged copy, and a retired chat visit or Gaming Mode cancels that admission. The 105 linked offline checks and three source parses passed. Native Chat, WAV copy and narrated export were NOT RUN.

@@ -288,7 +288,8 @@ internal sealed class PlayniteSessionService : BackgroundService
 
     // Contradictory image-path evidence hides the receipt without inventing an exit.
     private static bool SameControllerCandidate(TrackedProcess left, TrackedProcess right) =>
-        SameProcess(left, right) && SameExecutablePath(left.Path, right.Path);
+        SameProcess(left, right) && SameExecutablePath(left.Path, right.Path) &&
+        SameExecutablePath(left.ObservedControllerRootPath, right.ObservedControllerRootPath);
 
     private void ObserveControllerSession(PlayniteTrackerResult result, bool allowYield)
     {
@@ -332,10 +333,17 @@ internal sealed class PlayniteSessionService : BackgroundService
     {
         try
         {
+            if (candidate.OwnedRoot is not { } root || _launcher.OwnedIdentity != root) return false;
             ProcDetail? fresh = _source.Identify(candidate.Pid);
-            return fresh is { HasWindow: true } && fresh.StartUtc == candidate.StartUtc &&
-                SameExecutablePath(path, fresh.Path) &&
-                candidate.OwnedRoot is { } root && _launcher.OwnedIdentity == root && _target.ActiveSessionVersion == version &&
+            if (fresh is not { HasWindow: true } || fresh.StartUtc != candidate.StartUtc ||
+                !SameExecutablePath(path, fresh.Path)) return false;
+
+            // The owned launch handle establishes the generation we started, but not
+            // that the selected installation's executable is still observable now.
+            ProcDetail? freshRoot = _source.Identify(root.Pid);
+            return freshRoot is not null && freshRoot.StartUtc == root.StartUtc &&
+                SameExecutablePath(candidate.ObservedControllerRootPath, freshRoot.Path) &&
+                _launcher.OwnedIdentity == root && _target.ActiveSessionVersion == version &&
                 _settings.Get() is { AiYieldEnabled: true, Skipped: false };
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException

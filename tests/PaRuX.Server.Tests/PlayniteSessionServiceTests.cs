@@ -571,6 +571,9 @@ public sealed class PlayniteSessionServiceTests : IDisposable
 
     [Theory]
     [InlineData("owned-root")]
+    [InlineData("owned-root-unreadable")]
+    [InlineData("owned-root-path")]
+    [InlineData("owned-root-generation")]
     [InlineData("game-generation")]
     [InlineData("game-path")]
     [InlineData("unreadable")]
@@ -599,6 +602,14 @@ public sealed class PlayniteSessionServiceTests : IDisposable
                 switch (drift)
                 {
                     case "owned-root": root.ExitNow(); break;
+                    case "owned-root-unreadable": source.UnreadablePid = root.Id; break;
+                    case "owned-root-path":
+                        source.Remove(root.Id).Add(root.Id, 1, "Playnite.FullscreenApp.exe", 0,
+                            path: Path.Combine(_dir, "other", "Playnite.FullscreenApp.exe"));
+                        break;
+                    case "owned-root-generation":
+                        source.Remove(root.Id).Add(root.Id, 1, "Playnite.FullscreenApp.exe", 1, path: playnite);
+                        break;
                     case "game-generation": source.Remove(44).Add(44, root.Id, "NativeGame.exe", 13, path: game); break;
                     case "game-path": source.Remove(44).Add(44, root.Id, "OtherGame.exe", 10, path: game + ".different"); break;
                     case "unreadable": source.UnreadablePid = 44; break;
@@ -620,6 +631,11 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         {
             Assert.Equal(registered, service.GetControllerSession());
             Assert.Equal(ManualGamePadSessionStates.Active, pad.Ledger.Get(registered.Identity)?.State);
+            source.UnreadablePid = root.Id;
+            Assert.Null(service.GetControllerSession()); // No subsequent process tick or inferred exit.
+            Assert.Equal(ManualGamePadSessionStates.Active, pad.Ledger.Get(registered.Identity)?.State);
+            source.UnreadablePid = -1;
+            Assert.Equal(registered, service.GetControllerSession());
             root.ExitNow(); // No subsequent topology/process tick is needed to withhold new admissions.
             Assert.Null(service.GetControllerSession());
             Assert.Equal(ManualGamePadSessionStates.Active, pad.Ledger.Get(registered.Identity)?.State);

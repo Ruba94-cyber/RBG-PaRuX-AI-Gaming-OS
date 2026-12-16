@@ -14,6 +14,7 @@ internal enum PlayniteTrackerEvent { None, Start, End }
 internal sealed record TrackedProcess(int Pid, DateTime StartUtc, string Name, string? Path)
 {
     internal (int Pid, DateTime StartUtc)? OwnedRoot { get; init; }
+    internal string? ObservedControllerRootPath { get; init; }
 }
 
 internal sealed record PlayniteTrackerResult(
@@ -292,7 +293,7 @@ internal sealed class PlayniteGameSessionTracker
                     controllerCandidate = null;
                     break;
                 }
-                controllerCandidate = process with { Path = path };
+                controllerCandidate = process with { Path = path, ObservedControllerRootPath = observedRootPath };
             }
         }
         return new PlayniteTrackerResult(ev, _active, roots.Count > 0, game, primary)
