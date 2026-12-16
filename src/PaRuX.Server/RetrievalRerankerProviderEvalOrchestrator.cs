@@ -25,6 +25,7 @@ public sealed class RetrievalRerankerProviderEvalOrchestrator
         int RequestedPairs,
         int UsableScores,
         double ScoreRange,
+        int CasesWithoutFunctionalScores,
         bool Functional);
 
     private readonly RagStore _rag;
@@ -101,7 +102,7 @@ public sealed class RetrievalRerankerProviderEvalOrchestrator
             cancellationToken).ConfigureAwait(false);
         if (!baseline.Functional)
             throw new InvalidOperationException(
-                $"The MiniLM reranker baseline did not produce sufficient functional score evidence ({baseline.UsableScores}/{baseline.RequestedPairs}, range {baseline.ScoreRange:0.######}).");
+                $"The MiniLM reranker baseline did not produce sufficient functional score evidence ({baseline.UsableScores}/{baseline.RequestedPairs}, range {baseline.ScoreRange:0.######}, {baseline.CasesWithoutFunctionalScores} cases without functional scores).");
 
         string sha = await RetrievalProviderPromotionStore.ComputeSha256Async(
             model.FilePath, cancellationToken).ConfigureAwait(false);
@@ -259,6 +260,7 @@ public sealed class RetrievalRerankerProviderEvalOrchestrator
     {
         int requestedPairs = 0;
         int usableScores = 0;
+        int casesWithoutFunctionalScores = 0;
         float minimumScore = float.PositiveInfinity;
         float maximumScore = float.NegativeInfinity;
         var byId = prepared.ToDictionary(item => item.Case.Id, StringComparer.Ordinal);
@@ -292,7 +294,9 @@ public sealed class RetrievalRerankerProviderEvalOrchestrator
                         maximumScore = Math.Max(maximumScore, score.Value);
                     }
                 }
-                return RankDocumentsByRerankerScore(scored, requestedTopK);
+                var ranked = RankDocumentsByRerankerScore(scored, requestedTopK, out bool caseFunctional);
+                if (!caseFunctional) casesWithoutFunctionalScores++;
+                return ranked;
             },
             topK,
             estimatedResidentBytes,
@@ -302,22 +306,36 @@ public sealed class RetrievalRerankerProviderEvalOrchestrator
         bool functional = requestedPairs >= 16
             && usableScores >= Math.Ceiling(requestedPairs * .95)
             && double.IsFinite(scoreRange)
-            && scoreRange > 1e-6;
-        return new RerankerEvaluation(metrics, requestedPairs, usableScores, scoreRange, functional);
+            && scoreRange > 1e-6
+            && casesWithoutFunctionalScores == 0;
+        return new RerankerEvaluation(metrics, requestedPairs, usableScores, scoreRange, casesWithoutFunctionalScores, functional);
     }
 
     internal static IReadOnlyList<string> RankDocumentsByRerankerScore(
         IReadOnlyList<(string DocumentId, float? Score)> scored,
-        int topK)
+        int topK) => RankDocumentsByRerankerScore(scored, topK, out _);
+
+    internal static IReadOnlyList<string> RankDocumentsByRerankerScore(
+        IReadOnlyList<(string DocumentId, float? Score)> scored,
+        int topK,
+        out bool caseFunctional)
     {
+        caseFunctional = false;
         if (scored == null || topK <= 0) return Array.Empty<string>();
         var best = new Dictionary<string, float>(StringComparer.Ordinal);
+        int usable = 0;
         foreach ((string documentId, float? score) in scored)
         {
             if (string.IsNullOrWhiteSpace(documentId) || !score.HasValue || !float.IsFinite(score.Value)) continue;
+            usable++;
             if (!best.TryGetValue(documentId, out float previous) || score.Value > previous)
                 best[documentId] = score.Value;
         }
+        // Whole-race coverage and score spread can hide a failed query.
+        // Measure the scores that actually drive ranking: best score per document,
+        // not spread among chunks of one document or offsets between queries.
+        caseFunctional = usable >= Math.Ceiling(scored.Count * .95)
+            && best.Count >= 2 && (double)best.Values.Max() - best.Values.Min() > 1e-6;
         return best.OrderByDescending(pair => pair.Value)
             .ThenBy(pair => pair.Key, StringComparer.Ordinal)
             .Take(topK)
@@ -331,7 +349,8 @@ public sealed class RetrievalRerankerProviderEvalOrchestrator
         RetrievalRerankerCandidate candidate,
         int requestedPairs,
         int usableScores,
-        double scoreRange)
+        double scoreRange,
+        int casesWithoutFunctionalScores)
     {
         if (!decision.Promote) return decision;
         if (corpus.Truncated)
@@ -341,6 +360,8 @@ public sealed class RetrievalRerankerProviderEvalOrchestrator
             return Reject(decision, $"Reranker score coverage is incomplete: {usableScores}/{requestedPairs} usable pair scores.");
         if (!double.IsFinite(scoreRange) || scoreRange <= 1e-6)
             return Reject(decision, "Reranker scores are effectively constant; functional score validation failed.");
+        if (casesWithoutFunctionalScores != 0)
+            return Reject(decision, $"Reranker functional score validation failed (affected cases: {casesWithoutFunctionalScores}): each case needs 95% usable pair scores and measurable separation between document scores.");
         return decision;
     }
 
@@ -354,7 +375,8 @@ public sealed class RetrievalRerankerProviderEvalOrchestrator
             candidate,
             evaluation.RequestedPairs,
             evaluation.UsableScores,
-            evaluation.ScoreRange);
+            evaluation.ScoreRange,
+            evaluation.CasesWithoutFunctionalScores);
 
     private RetrievalRerankerCandidate ValidateCandidate(RagRerankerProviderEvalRequest request)
     {

@@ -1,3 +1,5 @@
+- **Windows BIC-08 / retrieval reranking:** Qualification now requires usable pair scores and measurable document score separation within every labeled case. Aggregate quality cannot hide an invalid query. Forty-one focused checks passed with offline fixtures and inert evaluator ports. No model inference, provider or native reranking ran.
+
 - **Windows BIC-06 / Media Gallery:** Explicit paging keeps focus on navigation if the clicked button becomes unavailable at a boundary. Passive filter or refresh does not move focus. Nine linked offline checks and nine inert pager assertions passed; native WinUI, keyboard, Narrator and DPI were NOT RUN.
 
 - **Windows BIC-16 / saved model comparisons:** The existing chooser shows exact publisher file, size, revision and SHA-256 for both selected challengers. Filtering or changing a selection retires its prior detail. The 224 linked offline tests and three source parses passed. Native WinUI and live performance acceptance were NOT RUN.

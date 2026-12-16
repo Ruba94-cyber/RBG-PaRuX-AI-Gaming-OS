@@ -53,6 +53,53 @@ public sealed class RetrievalRerankerProviderEvalTests
         Assert.Equal(new[] { "doc-a", "doc-b" }, ranked);
     }
 
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public void Per_case_score_coverage_requires_at_least_95_percent_even_if_the_race_total_could_pass(
+        int invalid, bool expected)
+    {
+        var scored = Enumerable.Range(0, 20)
+            .Select(i => ("doc-" + i, i < invalid ? (float?)null : i))
+            .ToArray();
+        var ranked = RetrievalRerankerProviderEvalOrchestrator.RankDocumentsByRerankerScore(
+            scored, 2, out bool functional);
+        Assert.Equal(expected, functional);
+        Assert.Equal(new[] { "doc-19", "doc-18" }, ranked);
+    }
+
+    [Fact]
+    public void Query_separation_uses_document_maxima_not_multiple_chunks_or_pooled_offsets()
+    {
+        var tied = new (string, float?)[] { ("a", 0), ("a", 1), ("b", 1) };
+        var ranked = RetrievalRerankerProviderEvalOrchestrator.RankDocumentsByRerankerScore(tied, 2, out bool functional);
+        Assert.Equal(new[] { "a", "b" }, ranked);
+        Assert.False(functional);
+
+        var distinct = new (string, float?)[] { ("a", .5f), ("b", 1) };
+        ranked = RetrievalRerankerProviderEvalOrchestrator.RankDocumentsByRerankerScore(distinct, 2, out functional);
+        Assert.Equal(new[] { "b", "a" }, ranked);
+        Assert.True(functional);
+    }
+
+    [Fact]
+    public void Winning_reranker_cannot_promote_if_any_case_failed_functional_score_validation()
+    {
+        var measured = new RetrievalPromotionDecision(true, 8.5, "winner");
+        var corpus = new RagEvaluationCorpus(
+            new[] { new RagEvaluationChunk("c1", "doc-a", "a.txt", "alpha") },
+            1, false);
+        RetrievalRerankerCandidate candidate = Qwen3RetrievalCandidateCatalog.Rerankers
+            .First(item => item.Format == ManagedModelFormat.Gguf);
+        var decision = RetrievalRerankerProviderEvalOrchestrator.EnforceReadiness(
+            measured, corpus, candidate, requestedPairs: 500, usableScores: 498, scoreRange: 3.2,
+            casesWithoutFunctionalScores: 1);
+        Assert.False(decision.Promote);
+        Assert.Contains("affected cases: 1", decision.Reason);
+        Assert.Equal(8.5, decision.ImprovementPercent);
+    }
+
     [Fact]
     public void Winning_reranker_is_not_ready_on_truncated_corpus()
     {
@@ -65,7 +112,7 @@ public sealed class RetrievalRerankerProviderEvalTests
             .First(item => item.Format == ManagedModelFormat.Gguf);
 
         RetrievalPromotionDecision decision = RetrievalRerankerProviderEvalOrchestrator.EnforceReadiness(
-            measured, corpus, candidate, requestedPairs: 64, usableScores: 64, scoreRange: 3.2);
+            measured, corpus, candidate, requestedPairs: 64, usableScores: 64, scoreRange: 3.2, casesWithoutFunctionalScores: 0);
 
         Assert.False(decision.Promote);
         Assert.Contains("truncated", decision.Reason.ToLowerInvariant());
@@ -83,7 +130,7 @@ public sealed class RetrievalRerankerProviderEvalTests
             .First(item => item.Format == ManagedModelFormat.Gguf);
 
         RetrievalPromotionDecision decision = RetrievalRerankerProviderEvalOrchestrator.EnforceReadiness(
-            measured, corpus, candidate, requestedPairs: 100, usableScores: 94, scoreRange: 2.1);
+            measured, corpus, candidate, requestedPairs: 100, usableScores: 94, scoreRange: 2.1, casesWithoutFunctionalScores: 0);
 
         Assert.False(decision.Promote);
         Assert.Contains("94/100", decision.Reason);
@@ -101,7 +148,7 @@ public sealed class RetrievalRerankerProviderEvalTests
             .First(item => item.Format == ManagedModelFormat.Gguf);
 
         RetrievalPromotionDecision decision = RetrievalRerankerProviderEvalOrchestrator.EnforceReadiness(
-            measured, corpus, candidate, requestedPairs: 100, usableScores: 100, scoreRange: 0);
+            measured, corpus, candidate, requestedPairs: 100, usableScores: 100, scoreRange: 0, casesWithoutFunctionalScores: 0);
 
         Assert.False(decision.Promote);
         Assert.Contains("constant", decision.Reason.ToLowerInvariant());
