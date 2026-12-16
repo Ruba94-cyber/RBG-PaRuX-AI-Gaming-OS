@@ -82,14 +82,20 @@ public sealed partial class ChatView
         var actions = new AdaptiveVideoReviewPanel();
         var keep = VideoReviewButton(T("Keep these marks", "Tieni questi marcatori"));
         var restore = VideoReviewButton(T("Restore kept marks", "Ripristina marcatori tenuti"));
+        var exchange = VideoReviewButton(T("Swap current and kept marks", "Scambia marcatori correnti e tenuti"));
         AutomationProperties.SetAutomationId(keep, "Chat_VideoRange_KeepMarks");
         AutomationProperties.SetAutomationId(restore, "Chat_VideoRange_RestoreMarks");
         AutomationProperties.SetHelpText(keep, T("Remember one start and end for this preview only.",
             "Ricorda un inizio e una fine solo per questa anteprima."));
         AutomationProperties.SetHelpText(restore, T("Replace both current marks with the kept pair. No file is saved and playback does not start.",
             "Sostituisce entrambi i marcatori correnti con la coppia tenuta. Non salva file e non avvia la riproduzione."));
+        AutomationProperties.SetAutomationId(exchange, "Chat_VideoRange_ExchangeMarks");
+        AutomationProperties.SetHelpText(exchange, T(
+            "Exchange two valid mark pairs. Use the same button again to return. This does not start playback or save a file.",
+            "Scambia due coppie di marcatori valide. Premi di nuovo per tornare indietro. Non avvia la riproduzione e non salva file."));
         actions.Children.Add(keep);
         actions.Children.Add(restore);
+        actions.Children.Add(exchange);
         panel.Children.Add(actions);
         var notice = new TextBlock { TextWrapping = TextWrapping.Wrap };
         AutomationProperties.SetAutomationId(notice, "Chat_VideoRange_KeptMarksStatus");
@@ -102,10 +108,6 @@ public sealed partial class ChatView
             if (!keep.IsEnabled || !ownsTimeline() || ChatVideoKeptMarks.Keep(duration(), readRange()) is not { } latest)
                 return;
             kept = latest;
-            string start = ChatVideoRangePolicy.FormatMark(latest.Range.Start);
-            string end = ChatVideoRangePolicy.FormatMark(latest.Range.End);
-            notice.Text = T($"Kept marks: {start}–{end} s (this preview only).",
-                $"Marcatori tenuti: {start}–{end} s (solo per questa anteprima).");
             Refresh();
         };
         restore.Click += (_, _) =>
@@ -113,6 +115,14 @@ public sealed partial class ChatView
             if (!restore.IsEnabled || !ownsTimeline() || kept?.Restore(duration(), readRange()) is not { } pair)
                 return;
             setMarks(pair);
+            Refresh();
+        };
+        exchange.Click += (_, _) =>
+        {
+            if (!exchange.IsEnabled || !ownsTimeline()
+                || kept?.Compare(duration(), readRange()) is not { } pair) return;
+            kept = pair.Current;
+            setMarks(pair.Kept.Range);
             Refresh();
         };
         return (panel, Refresh, Clear);
@@ -129,12 +139,26 @@ public sealed partial class ChatView
             var active = readRange();
             keep.IsEnabled = ChatVideoKeptMarks.Keep(timeline, active) is { } proposal && proposal != kept;
             restore.IsEnabled = kept?.Restore(timeline, active) is not null;
+            var comparison = kept?.Compare(timeline, active);
+            exchange.IsEnabled = comparison is not null;
+            notice.Text = kept is { } retained
+                ? T($"Kept: {Describe(retained.Range)} (this preview only).", $"Tenuti: {Describe(retained.Range)} (solo per questa anteprima).")
+                : string.Empty;
+            if (comparison is { } pair)
+                notice.Text += "\n" + T(
+                    $"Current: {Describe(pair.Current.Range)}. Difference from kept: start {Sign(pair.StartDelta)} s, end {Sign(pair.EndDelta)} s, duration {Sign(pair.LengthDelta)} s.",
+                    $"Correnti: {Describe(pair.Current.Range)}. Differenza dai tenuti: inizio {Sign(pair.StartDelta)} s, fine {Sign(pair.EndDelta)} s, durata {Sign(pair.LengthDelta)} s.");
         }
+
+        static string Describe(ChatVideoRange range) =>
+            $"{ChatVideoRangePolicy.FormatMark(range.Start)}–{ChatVideoRangePolicy.FormatMark(range.End)} s ({ChatVideoRangePolicy.FormatMark(range.Length)} s)";
+        static string Sign(TimeSpan delta) =>
+            (delta > TimeSpan.Zero ? "+" : delta < TimeSpan.Zero ? "−" : "") + ChatVideoRangePolicy.FormatMark(delta.Duration());
 
         void Clear()
         {
             kept = null;
-            keep.IsEnabled = restore.IsEnabled = false;
+            keep.IsEnabled = restore.IsEnabled = exchange.IsEnabled = false;
             notice.Text = string.Empty;
         }
     }

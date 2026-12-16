@@ -1,3 +1,5 @@
+- **Windows BIC-13 / compare MP4 marks:** The existing single-range review compares start, end and duration between kept/current marks and can swap them without losing either range. The 248 linked checks passed. Native WinUI, decoder, playback and export were NOT RUN; the held two-range path is unchanged.
+
 - **Windows BIC-04 / GPU Diagnostics:** Show the latest admitted Core dedicated-usage snapshot for the uniquely matched discrete AMD/Intel Vulkan adapter, including zero. Incomplete inventory is no longer mistaken for confirmed absence, and activity or free budget are never inferred. Fifty-eight linked checks and Debug/Release source parses passed. Native WinUI, Windows DXGI/PDH and physical eGPU were NOT RUN.
 
 - **Windows/Android incognito acceptance:** Forgetting or replacing the exact paired Android client retires its private composer and transcript, stops the existing stream and refuses stale sends. A connection interruption on the same client does not clear the local private visit. Nine Kotlin/JUnit tests and six extracted state-transition checks passed. Physical phone–PC pairing, restart and both directions of private isolation were NOT RUN.

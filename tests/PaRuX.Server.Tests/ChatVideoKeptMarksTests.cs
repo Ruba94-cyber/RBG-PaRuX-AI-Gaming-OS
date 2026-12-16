@@ -50,6 +50,53 @@ public sealed class ChatVideoKeptMarksTests
     }
 
     [Fact]
+    public void Comparing_and_swapping_two_exact_ranges_is_reversible_and_signs_all_deltas()
+    {
+        var kept = Assert.IsType<ChatVideoKeptMarks>(ChatVideoKeptMarks.Keep(Duration, Pair));
+        var exploratory = new ChatVideoRange(TimeSpan.FromMilliseconds(1500), TimeSpan.FromMilliseconds(5577));
+        var comparison = Assert.IsType<ChatVideoMarkComparison>(kept.Compare(Duration, exploratory));
+        Assert.Equal(Pair, comparison.Kept.Range);
+        Assert.Equal(exploratory, comparison.Current.Range);
+        Assert.Equal(TimeSpan.FromMilliseconds(-650), comparison.StartDelta);
+        Assert.Equal(TimeSpan.FromMilliseconds(177), comparison.EndDelta);
+        Assert.Equal(TimeSpan.FromMilliseconds(827), comparison.LengthDelta);
+
+        var swapped = Assert.IsType<ChatVideoMarkComparison>(comparison.Current.Compare(Duration, comparison.Kept.Range));
+        Assert.Equal(exploratory, swapped.Kept.Range);
+        Assert.Equal(Pair, swapped.Current.Range);
+        Assert.Equal(-comparison.StartDelta, swapped.StartDelta);
+        Assert.Equal(-comparison.EndDelta, swapped.EndDelta);
+        Assert.Equal(-comparison.LengthDelta, swapped.LengthDelta);
+    }
+
+    [Fact]
+    public void Comparison_requires_two_distinct_valid_exact_ranges_in_the_same_preview()
+    {
+        var kept = Assert.IsType<ChatVideoKeptMarks>(ChatVideoKeptMarks.Keep(Duration, Pair));
+        var valid = ChatVideoRangePolicy.ResolveWholeTimeline(Duration);
+        Assert.NotNull(kept.Compare(Duration, valid));
+        Assert.Null(kept.Compare(Duration, null));
+        Assert.Null(kept.Compare(Duration, Pair));
+        Assert.Null(kept.Compare(Duration, Pair with { Start = Pair.Start.Add(TimeSpan.FromTicks(1)) }));
+        Assert.Null(kept.Compare(Duration, Pair with { End = Duration.Add(TimeSpan.FromMilliseconds(1)) }));
+        Assert.Null(kept.Compare(Duration.Add(TimeSpan.FromTicks(1)), valid));
+        Assert.Equal(Pair, kept.Restore(Duration, null)); // Invalid current fields can still be recovered, but not swapped.
+    }
+
+    [Fact]
+    public void Preview_only_long_ranges_can_be_compared_without_admitting_export()
+    {
+        var duration = TimeSpan.FromMinutes(8);
+        var keptRange = new ChatVideoRange(TimeSpan.Zero, TimeSpan.FromMinutes(5));
+        var current = new ChatVideoRange(TimeSpan.FromSeconds(1), keptRange.End + TimeSpan.FromSeconds(1));
+        var kept = Assert.IsType<ChatVideoKeptMarks>(ChatVideoKeptMarks.Keep(duration, keptRange));
+        var comparison = Assert.IsType<ChatVideoMarkComparison>(kept.Compare(duration, current));
+        Assert.Equal(TimeSpan.Zero, comparison.LengthDelta);
+        Assert.False(ChatVideoRangePolicy.CanExport(comparison.Kept.Range));
+        Assert.False(ChatVideoRangePolicy.CanExport(comparison.Current.Range));
+    }
+
+    [Fact]
     public void Dialog_restore_only_replaces_the_current_pair_through_existing_mark_review()
     {
         const string relative = "src/PaRuX.App/Views/ChatView.VideoRange.cs";
@@ -71,6 +118,12 @@ public sealed class ChatVideoKeptMarksTests
         Assert.Contains("session.ConversationChanged -= scope.Retire;", view);
         Assert.Contains("visit.ReleaseOnRetire(RetirePreview);", view);
         Assert.Contains("keptMarks.Clear();", view[view.IndexOf("void Release()", StringComparison.Ordinal)..]);
+        Assert.Contains("!exchange.IsEnabled || !ownsTimeline()", helper);
+        Assert.Contains("kept?.Compare(duration(), readRange())", helper);
+        Assert.Contains("kept = pair.Current;", helper);
+        Assert.Contains("setMarks(pair.Kept.Range);", helper);
+        Assert.Contains("exchange.IsEnabled = comparison is not null", helper);
+        Assert.DoesNotContain("Seek(", helper);
         Assert.DoesNotContain("player.", helper);
         Assert.DoesNotContain("clipToSave", helper);
         Assert.DoesNotContain("Export", helper);

@@ -31,6 +31,18 @@ internal readonly record struct ChatVideoKeptMarks
 
     internal ChatVideoRange? Restore(TimeSpan duration, ChatVideoRange? current) =>
         duration == Duration && current != Range && Keep(duration, Range) == this ? Range : null;
+
+    internal ChatVideoMarkComparison? Compare(TimeSpan duration, ChatVideoRange? current) =>
+        duration == Duration && Keep(duration, Range) == this && Keep(duration, current) is { } active
+            && active.Range != Range ? new(this, active) : null;
+}
+
+/// <summary>Two valid mark pairs from the same timeline; deltas are current minus kept.</summary>
+internal readonly record struct ChatVideoMarkComparison(ChatVideoKeptMarks Kept, ChatVideoKeptMarks Current)
+{
+    internal TimeSpan StartDelta => Current.Range.Start - Kept.Range.Start;
+    internal TimeSpan EndDelta => Current.Range.End - Kept.Range.End;
+    internal TimeSpan LengthDelta => Current.Range.Length - Kept.Range.Length;
 }
 
 /// <summary>One reversible calculation over a valid pair's actual text in a single video preview.</summary>
