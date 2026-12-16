@@ -150,6 +150,33 @@ internal static class ChatPrintableRevisionPolicy
     private static string BoreInputsDigest(ChatMessage request, ChatMessage target) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(request.Content + "\n" + target.PrintableRecipeJson)));
 
+    internal static string DescribeCompletedRevision(string instruction, Func<string, string, string> translate)
+    {
+        if (PrintableHoleRevision.IsRemoveLatestBore(instruction))
+            return translate("The last added through hole was removed from this copy.",
+                "L’ultimo foro passante aggiunto è stato rimosso da questa copia.");
+        if (PrintableHoleRevision.TryParse(instruction, out PrintableHolePlacement placement))
+            return translate($"The {placement.DiameterMm:g} mm through hole was checked at the requested position.",
+                $"Foro passante da {placement.DiameterMm:g} mm verificato nella posizione richiesta.");
+        if (PrintableHeightRevision.TryRelativeHeightDelta(instruction, out double delta))
+        {
+            double amount = Math.Abs(delta);
+            return delta < 0
+                ? translate($"This copy is {amount:g} mm shorter.", $"Questa copia è più bassa di {amount:g} mm.")
+                : translate($"This copy is {amount:g} mm taller.", $"Questa copia è più alta di {amount:g} mm.");
+        }
+        if (PrintableHeightRevision.TryExactHeight(instruction, out double height))
+            return translate($"The requested height of {height:g} mm was verified.",
+                $"L’altezza richiesta di {height:g} mm è stata verificata.");
+        if (PrintableHeightRevision.IsOriginalHeightRestore(instruction))
+            return translate("The original height was restored on this copy.",
+                "L’altezza iniziale è stata ripristinata in questa copia.");
+        if (PrintableHeightRevision.IsHeightIncrease(instruction))
+            return translate("Height increased by 10% without redrawing the object.",
+                "Altezza aumentata del 10% senza ridisegnare l’oggetto.");
+        return translate("A separate STL copy was created.", "È stata creata una copia separata dello STL.");
+    }
+
     private static string Normalize(string text) => text.Trim().TrimEnd('.', '!').Trim();
 
     private static bool IsImmediateRevisionTarget(Conversation owner, ChatMessage target) =>

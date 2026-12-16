@@ -3797,6 +3797,7 @@ namespace PaRuX.Services
                         : T("Designing your 3D object locally… this can take a few minutes.",
                             "Progettazione dell'oggetto 3D in corso localmente… può richiedere qualche minuto.");
                     RaiseState();
+                    string? submittedRevision = request.PrintableRevisionTargetId is null ? null : request.Content;
                     var holeRetryInputs = ChatPrintableRevisionPolicy.CaptureHoleRetryInputs(turnConversation, request);
                     PaRuX.Contracts.PrintableModelResponse model =
                         await DesignOrRevisePrintableAsync(turnConversation, request, cts.Token).ConfigureAwait(false);
@@ -3850,12 +3851,10 @@ namespace PaRuX.Services
                             + (model.NeedsSupports
                                 ? T("Turn on supports in your slicer: parts of it overhang.", "Attiva i supporti nello slicer: alcune parti sporgono.")
                                 : T("It should print without supports.", "Dovrebbe stampare senza supporti."))
-                            + " " + (request.PrintableRevisionTargetId != null
-                                ? (PrintableHoleRevision.TryDiameter(request.Content, out double diameter)
-                                    ? T($"The {diameter:g} mm through hole was checked at the requested position. Inspect the new STL in your slicer before printing.",
-                                        $"Foro passante da {diameter:g} mm verificato nella posizione richiesta. Controlla il nuovo STL nello slicer prima di stampare.")
-                                    : T("Height increased by 10% without redrawing the object. Check the revision in your slicer before printing.",
-                                        "Altezza aumentata del 10% senza ridisegnare l’oggetto. Controlla la modifica nello slicer prima di stampare."))
+                            + " " + (submittedRevision != null
+                                ? ChatPrintableRevisionPolicy.DescribeCompletedRevision(submittedRevision, T)
+                                    + " " + T("Inspect the new STL in your slicer before printing.",
+                                        "Controlla il nuovo STL nello slicer prima di stampare.")
                                 : model.GenerationKind == "reference_template"
                                     ? T("Built from a parametric reference shape. Check the actual fit in your slicer before printing.",
                                         "Creato da una forma parametrica di riferimento. Controlla le misure nello slicer prima di stampare.")

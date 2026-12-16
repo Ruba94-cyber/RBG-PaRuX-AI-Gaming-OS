@@ -1,3 +1,5 @@
+- **Windows BIC-13 / STL completion notice:** An ordinary saved STL copy describes the captured edit, including exact or relative height, restore and placed-bore operations. Unknown or invalid wording cannot claim geometry was verified. Twelve linked bilingual and source checks passed; the new wiring check failed on the parent. Native WinUI, slicer and printing were NOT RUN.
+
 - **Windows BIC-13 / STL review lifetime:** Hiding cached Chat immediately revokes the exact visible STL review and its unsent dialog. A later return does not revive it; GLB and already dispatched work are unchanged. Two linked contracts and seven extracted scope scenarios passed. Native WinUI, slicer and printing were NOT RUN.
 
 - **Windows BIC-13 / paged media catalogue:** The provider and refresh service no longer accept a first-page validator as proof for later pages. Conditional caching remains available for single-page searches. Forty-one linked offline tests passed (37 passed and four failed on the parent with the new cases). Live publisher and native Windows were NOT RUN; download and consent are unchanged.
