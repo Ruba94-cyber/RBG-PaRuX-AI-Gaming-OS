@@ -211,4 +211,69 @@ public sealed class ConsoleTvIncompleteSettingsTests
         Assert.Contains("if (snapshot is { Supported: true, InventoryIncomplete: false }) { RefreshTvSettingsFromSnapshot(snapshot); return; }", migration);
         Assert.Contains("await Task.Delay(ConsoleStartupProbeInterval)", migration);
     }
+
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    public void Startup_preferences_publish_only_the_successfully_saved_opt_in_or_opt_out(
+        bool always, bool before, bool saveSucceeds)
+    {
+        var settings = new AppSettings
+        {
+            StartInConsoleMode = always ? before : !before,
+            ConsoleStartOnTvWhenPresent = always ? !before : before,
+            ConsoleStartOnTvConnection = true,
+            ConsoleTargetDisplayId = Tv.DisplayId,
+            ConsoleTvs = [new() { StableId = Tv.StableId!, Selected = true }]
+        };
+        var originalTvs = settings.ConsoleTvs;
+        var preference = always ? ConsoleStartupPreferenceCommit.Preference.AlwaysConsole
+            : ConsoleStartupPreferenceCommit.Preference.TvPresentAtStartup;
+        bool Read() => always ? settings.StartInConsoleMode : settings.ConsoleStartOnTvWhenPresent;
+        bool Other() => always ? settings.ConsoleStartOnTvWhenPresent : settings.StartInConsoleMode;
+        int writes = 0;
+        var result = ConsoleStartupPreferenceCommit.TryApply(settings, preference, !before, () =>
+        {
+            writes++;
+            Assert.Equal(!before, Read());
+            Assert.Equal(!before, Other());
+            return saveSucceeds;
+        });
+
+        Assert.Equal(saveSucceeds ? ConsoleStartupPreferenceCommit.Result.Saved
+            : ConsoleStartupPreferenceCommit.Result.NotSaved, result);
+        Assert.Equal(saveSucceeds ? !before : before, Read());
+        Assert.Equal(!before, Other());
+        Assert.True(settings.ConsoleStartOnTvConnection);
+        Assert.Same(originalTvs, settings.ConsoleTvs);
+        Assert.Equal(Tv.DisplayId, settings.ConsoleTargetDisplayId);
+        Assert.Equal(1, writes);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void Programmatic_same_value_does_not_save_or_touch_the_other_startup_preference(bool always, bool value)
+    {
+        var settings = new AppSettings
+        {
+            StartInConsoleMode = always ? value : !value,
+            ConsoleStartOnTvWhenPresent = always ? !value : value
+        };
+        var preference = always ? ConsoleStartupPreferenceCommit.Preference.AlwaysConsole
+            : ConsoleStartupPreferenceCommit.Preference.TvPresentAtStartup;
+        var result = ConsoleStartupPreferenceCommit.TryApply(settings, preference, value,
+            () => throw new InvalidOperationException("Identical preferences must not write settings."));
+        Assert.Equal(ConsoleStartupPreferenceCommit.Result.Unchanged, result);
+        Assert.Equal(always ? value : !value, settings.StartInConsoleMode);
+        Assert.Equal(always ? !value : value, settings.ConsoleStartOnTvWhenPresent);
+    }
 }

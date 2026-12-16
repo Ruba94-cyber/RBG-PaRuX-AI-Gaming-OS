@@ -115,16 +115,7 @@ namespace PaRuX.Views
             };
             AutomationProperties.SetAutomationId(_plStartConsole, PlayniteIdPrefix + "_StartInConsoleMode_Toggle");
             _plStartConsole.IsOn = SettingsStore.Current.Data.StartInConsoleMode;
-            _plStartConsole.Toggled += (_, _) =>
-            {
-                if (_plApplying) return;
-                SettingsStore.Current.Data.StartInConsoleMode = _plStartConsole.IsOn;
-                SettingsStore.Current.Save();
-                SetPlayniteStatus(_plStartConsole.IsOn
-                    ? T("PaRuX will open Playnite Fullscreen at every start and stay minimized for the AI. If Playnite is missing it opens normally. Command line: PaRuX.exe --playnite-console.",
-                        "PaRuX aprirà Playnite Fullscreen a ogni avvio e resterà ridotto a icona per l'IA. Se Playnite manca si apre normalmente. Riga di comando: PaRuX.exe --playnite-console.")
-                    : T("PaRuX starts normally.", "PaRuX si avvia normalmente."));
-            };
+            _plStartConsole.Toggled += AlwaysConsole_Toggled;
             card.Children.Insert(card.Children.Count - 1, _plStartConsole);
 
             // Optional Aniki ReMake theme component (Detect -> Locate / Install / Skip) and the live state rows of the whole Console flow.
@@ -171,6 +162,29 @@ namespace PaRuX.Views
             };
             _ = RefreshPlayniteAsync();
             return section;
+        }
+
+        private void AlwaysConsole_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (_plApplying || sender is not ToggleSwitch toggle || !ReferenceEquals(toggle, _plStartConsole)) return;
+            var data = SettingsStore.Current.Data;
+            var result = ConsoleStartupPreferenceCommit.TryApply(data,
+                ConsoleStartupPreferenceCommit.Preference.AlwaysConsole, toggle.IsOn, SettingsStore.Current.TrySave);
+            if (result == ConsoleStartupPreferenceCommit.Result.Unchanged) return;
+            if (result == ConsoleStartupPreferenceCommit.Result.NotSaved)
+            {
+                _plApplying = true;
+                try { toggle.IsOn = data.StartInConsoleMode; }
+                finally { _plApplying = false; }
+                SetPlayniteStatus(T("The Console startup preference could not be saved. The previous setting is still in effect.",
+                    "Impossibile salvare la preferenza di avvio in modalità Console. Resta attiva l’impostazione precedente."));
+                return;
+            }
+
+            SetPlayniteStatus(data.StartInConsoleMode
+                ? T("PaRuX will open Playnite Fullscreen at every start and stay minimized for the AI. If Playnite is missing it opens normally. Command line: PaRuX.exe --playnite-console.",
+                    "PaRuX aprirà Playnite Fullscreen a ogni avvio e resterà ridotto a icona per l'IA. Se Playnite manca si apre normalmente. Riga di comando: PaRuX.exe --playnite-console.")
+                : T("PaRuX starts normally.", "PaRuX si avvia normalmente."));
         }
 
         private ToggleSwitch PlayniteToggle(StackPanel card, string id, string header)

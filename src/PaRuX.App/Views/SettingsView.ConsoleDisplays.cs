@@ -45,8 +45,18 @@ public sealed partial class SettingsView
     private void ConsoleStartOnTvSwitch_Toggled(object sender, RoutedEventArgs e)
     {
         if (!_consoleTvSettingsInitialized || _syncingOwnedGameRouteSwitch) return;
-        SettingsStore.Current.Data.ConsoleStartOnTvWhenPresent = ConsoleStartOnTvSwitch.IsOn;
-        SettingsStore.Current.Save();
+        var data = SettingsStore.Current.Data;
+        var result = ConsoleStartupPreferenceCommit.TryApply(data,
+            ConsoleStartupPreferenceCommit.Preference.TvPresentAtStartup, ConsoleStartOnTvSwitch.IsOn,
+            SettingsStore.Current.TrySave);
+        if (result != ConsoleStartupPreferenceCommit.Result.NotSaved) return;
+
+        _syncingOwnedGameRouteSwitch = true;
+        try { ConsoleStartOnTvSwitch.IsOn = data.ConsoleStartOnTvWhenPresent; }
+        finally { _syncingOwnedGameRouteSwitch = false; }
+        ConsoleDisplaysStatus.Text = TvT(
+            "The TV startup preference could not be saved. The previous setting is still in effect.",
+            "Impossibile salvare la preferenza di avvio con la TV collegata. Resta attiva l’impostazione precedente.");
     }
 
     private void ConsoleStartOnTvConnectionSwitch_Toggled(object sender, RoutedEventArgs e)

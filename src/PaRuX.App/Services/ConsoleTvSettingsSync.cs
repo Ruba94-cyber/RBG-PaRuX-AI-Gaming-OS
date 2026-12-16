@@ -102,4 +102,35 @@ namespace PaRuX.Services
                 d.ConsoleTargetDisplayId
             }, Json);
     }
+
+    /// <summary>A synchronous edit of one startup preference. Other flags and TV selection
+    /// are independent, and a failed write cannot leave the proposed opt-in armed.</summary>
+    internal static class ConsoleStartupPreferenceCommit
+    {
+        internal enum Preference { AlwaysConsole, TvPresentAtStartup }
+        internal enum Result { Unchanged, Saved, NotSaved }
+
+        internal static Result TryApply(AppSettings settings, Preference preference, bool requested, Func<bool> trySave)
+        {
+            bool previous = Read();
+            if (previous == requested) return Result.Unchanged;
+            Write(requested);
+            if (trySave()) return Result.Saved;
+            Write(previous);
+            return Result.NotSaved;
+
+            bool Read() => preference switch
+            {
+                Preference.AlwaysConsole => settings.StartInConsoleMode,
+                Preference.TvPresentAtStartup => settings.ConsoleStartOnTvWhenPresent,
+                _ => throw new ArgumentOutOfRangeException(nameof(preference))
+            };
+
+            void Write(bool value)
+            {
+                if (preference == Preference.AlwaysConsole) settings.StartInConsoleMode = value;
+                else settings.ConsoleStartOnTvWhenPresent = value;
+            }
+        }
+    }
 }
