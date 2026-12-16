@@ -147,6 +147,55 @@ public sealed class ConsoleTvIncompleteSettingsTests
         Assert.Equal(Tv.DisplayId, settings.ConsoleTargetDisplayId);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public void Per_card_role_or_forget_does_not_change_live_preferences_after_a_failed_write(bool role, bool saved)
+    {
+        var settings = new AppSettings
+        {
+            ConsoleTvs = [new() { StableId = Tv.StableId!, Selected = !role, LastDisplayId = Tv.DisplayId }],
+            ConsoleStartOnTvWhenPresent = true
+        };
+        var previous = settings.ConsoleTvs;
+        var proposed = role ? ConsoleTvRegistry.SetSelected(previous, Tv.StableId!, true)
+            : ConsoleTvRegistry.Forget(previous, Tv.StableId!);
+        var snapshot = new GamingDisplaySnapshotDto(true, "synthetic", role ? [Pc, Tv] : [Pc]);
+        Assert.Equal(saved, ConsoleTvSettingsSync.TryCommitOwnerSelection(settings, proposed, snapshot, Now, () => saved));
+        Assert.True(settings.ConsoleStartOnTvWhenPresent);
+        Assert.Equal(saved, settings.ConsoleTvsMigrated);
+        if (!saved) Assert.Same(previous, settings.ConsoleTvs);
+        if (!role && saved) Assert.DoesNotContain(settings.ConsoleTvs, row => row.StableId == Tv.StableId);
+        if (role) Assert.Equal(saved, settings.ConsoleTvs.Single(row => row.StableId == Tv.StableId).Selected);
+    }
+
+    [Fact]
+    public void Per_card_role_and_forget_save_before_redraw_and_reject_retired_card_callbacks()
+    {
+        const string relative = "src/PaRuX.App/Views/SettingsView.ConsoleDisplays.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int begin = view.IndexOf("bool OwnsCard()", StringComparison.Ordinal);
+        int forget = view.IndexOf("forget.Click +=", begin, StringComparison.Ordinal);
+        int end = view.IndexOf("panel.Children.Add(forget)", forget, StringComparison.Ordinal);
+        Assert.True(begin >= 0 && forget > begin && end > forget);
+        string role = view[begin..forget], forgotten = view[forget..end];
+        Assert.Contains("ConsoleDisplaysList.Children.Contains(currentCard)", role);
+        Assert.Contains("if (updatingRole || !OwnsCard()", role);
+        int commit = role.IndexOf("if (!TryCommitExplicitTvChoice(proposed, snapshot))", StringComparison.Ordinal);
+        int redraw = role.IndexOf("_dispatcher.TryEnqueue", StringComparison.Ordinal);
+        Assert.True(commit >= 0 && redraw > commit);
+        Assert.Contains("roleBox.SelectedIndex = current.Selected ? 1 : 0;", role[commit..redraw]);
+        Assert.Contains("revision == _consoleCurrentMonitorRevision && OwnsCard()", role[redraw..]);
+        Assert.Contains("if (!OwnsCard()) return;", forgotten);
+        Assert.Contains("TryCommitExplicitTvChoice(proposed, snapshot) && OwnsCard()", forgotten);
+        Assert.DoesNotContain("data.ConsoleTvs =", view[begin..end]);
+    }
+
     [Fact]
     public void Startup_migration_waits_for_complete_inventory_before_refreshing_saved_settings()
     {

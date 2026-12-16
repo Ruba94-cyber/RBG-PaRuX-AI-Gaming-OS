@@ -1,3 +1,5 @@
+- **Windows Playnite / per-display TV settings:** A failed display-role or Forget save keeps the prior routing and restores the dropdown selection. Removed cards cannot mutate remembered choices. Nineteen linked and seven inert handler checks passed; native Settings, save failures and Playnite were NOT RUN.
+
 - **Windows BIC-06 / native UI test preparation:** The existing collapsed-pane FlaUI matrix now requires real Ctrl+F to open history search and preserve search text and the unsent Chat draft. Forty-nine linked offline and seventy synthetic evidence-verifier checks passed. FlaUI, keyboard and native DPI were NOT RUN.
 
 - **Windows BIC-13 / Chat GLB:** Enter exact whole degrees for X, Y and Z (for example `17; -43; 6`) without modifying the original. Invalid values change nothing and the new draft needs its own preview. The 126 focused offline checks and three source parses passed. Native WinUI, preview and save were NOT RUN.

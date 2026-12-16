@@ -302,15 +302,6 @@ public sealed partial class SettingsView
         return false;
     }
 
-    /// <summary>Re-derives the older single-target fields from the TV list, saves, and redraws.</summary>
-    private void ApplyConsoleTvSelection(GamingDisplaySnapshotDto? snapshot)
-    {
-        var data = SettingsStore.Current.Data;
-        ConsoleTvSettingsSync.ApplyOwnerSelection(data, snapshot, DateTime.UtcNow);
-        SettingsStore.Current.Save();
-        RenderConsoleDisplays(snapshot);
-    }
-
     private static bool TvSettingsItalian => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "it";
     private static string TvT(string en, string it) => TvSettingsItalian ? it : en;
 
@@ -520,19 +511,35 @@ public sealed partial class SettingsView
             roleBox.Items.Add(new ComboBoxItem { Content = TvT("PC monitor", "Monitor PC"), Tag = ConsoleDisplaySelectionPolicy.MonitorRole });
             roleBox.Items.Add(new ComboBoxItem { Content = "TV", Tag = ConsoleDisplaySelectionPolicy.TvRole });
             roleBox.SelectedIndex = entry.Selected ? 1 : 0;
+            bool updatingRole = false;
+            bool OwnsCard() => panel.IsLoaded && panel.Parent is Border currentCard
+                && ConsoleDisplaysList.Children.Contains(currentCard);
             roleBox.SelectionChanged += (_, _) =>
             {
-                string chosen = (roleBox.SelectedItem as ComboBoxItem)?.Tag as string ?? ConsoleDisplaySelectionPolicy.MonitorRole;
-                if (!ConsoleDisplaySelectionPolicy.ValidRole(chosen)) return;
+                if (updatingRole || !OwnsCard()
+                    || (roleBox.SelectedItem as ComboBoxItem)?.Tag is not string chosen
+                    || !ConsoleDisplaySelectionPolicy.ValidRole(chosen)) return;
                 bool wantTv = chosen == ConsoleDisplaySelectionPolicy.TvRole;
                 var data = SettingsStore.Current.Data;
-                if (data.ConsoleTvs.FirstOrDefault(t => string.Equals(t.StableId, stableId, StringComparison.OrdinalIgnoreCase))?.Selected == wantTv) return;
-                _consoleCurrentMonitorRevision++;
-                data.ConsoleTvs = ConsoleTvRegistry.SetSelected(data.ConsoleTvs, stableId, wantTv);
-                // Retire migration before yielding so a pending passive refresh cannot undo an explicit opt-out.
-                data.ConsoleTvsMigrated = true;
-                // Defer rebuilding the list until WinUI has finished raising SelectionChanged for the ComboBox being removed.
-                _dispatcher.TryEnqueue(() => ApplyConsoleTvSelection(_lastConsoleDisplaySnapshot));
+                var current = data.ConsoleTvs.FirstOrDefault(t => string.Equals(t.StableId, stableId, StringComparison.OrdinalIgnoreCase));
+                if (current is null || current.Selected == wantTv) return;
+                int revision = ++_consoleCurrentMonitorRevision;
+                var proposed = ConsoleTvRegistry.SetSelected(data.ConsoleTvs, stableId, wantTv);
+                if (!TryCommitExplicitTvChoice(proposed, snapshot))
+                {
+                    if (!OwnsCard()) return;
+                    updatingRole = true;
+                    try { roleBox.SelectedIndex = current.Selected ? 1 : 0; }
+                    finally { updatingRole = false; }
+                    return;
+                }
+                // Save before yielding. Only redraw is deferred to avoid removing
+                // the ComboBox during its own SelectionChanged notification.
+                _dispatcher.TryEnqueue(() =>
+                {
+                    if (revision == _consoleCurrentMonitorRevision && OwnsCard())
+                        RenderConsoleDisplays(snapshot);
+                });
             };
             panel.Children.Add(roleBox);
 
@@ -540,10 +547,13 @@ public sealed partial class SettingsView
             AutomationProperties.SetAutomationId(forget, idPrefix + "_Forget");
             forget.Click += (_, _) =>
             {
+                if (!OwnsCard()) return;
                 var data = SettingsStore.Current.Data;
+                if (!data.ConsoleTvs.Any(t => string.Equals(t.StableId, stableId, StringComparison.OrdinalIgnoreCase))) return;
                 _consoleCurrentMonitorRevision++;
-                data.ConsoleTvs = ConsoleTvRegistry.Forget(data.ConsoleTvs, stableId);
-                ApplyConsoleTvSelection(_lastConsoleDisplaySnapshot);
+                var proposed = ConsoleTvRegistry.Forget(data.ConsoleTvs, stableId);
+                if (TryCommitExplicitTvChoice(proposed, snapshot) && OwnsCard())
+                    RenderConsoleDisplays(snapshot);
             };
             panel.Children.Add(forget);
 
