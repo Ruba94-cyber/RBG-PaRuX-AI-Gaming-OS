@@ -85,7 +85,7 @@ public sealed class RustModuleTopologyTests : IDisposable
         Assert.Equal(symbol, Assert.Single(_graph.ListEntities("symbol"), item => item.Name == "perform").Id);
         Assert.Contains(_graph.GetNeighborhood(caller.Id)!.OutgoingRelations, item => item.Id == manual.Id);
         sql.CommandText = "SELECT epoch FROM semantic_rust_module_topology WHERE alias='fixture';";
-        Assert.Equal(1L, sql.ExecuteScalar());
+        Assert.Equal(2L, sql.ExecuteScalar());
     }
 
     [Fact]
@@ -97,6 +97,65 @@ public sealed class RustModuleTopologyTests : IDisposable
         Write("util.rs", "pub fn value() {}");
         Sync();
         Assert.Empty(Imports());
+    }
+
+    [Theory]
+    [InlineData("/* outer\n/* inner */\nmod util;\n*/")]
+    [InlineData("const SAMPLE: &str = r###\"\nmod util;\n\"# not a terminator\nmod util;\n\"###;")]
+    [InlineData("const SAMPLE: &[u8] = br\"\nmod util;\n\";")]
+    [InlineData("const SAMPLE: &str = \"\nmod util;\n\";")]
+    public void Rust_module_looking_lines_in_literal_or_comment_are_not_fresh_dependencies(string fixture)
+    {
+        Write(Importer, fixture + "\nfn borrow<'a>(item: &'a str) {}\nconst C: char = '\"';\nfn r#type() {}\nmod real;");
+        Write(Flat, "pub fn value() {}");
+        Write("src/real.rs", "pub fn actual() {}");
+        Sync();
+        Assert.Equal(FileRow("src/real.rs").Id, Assert.Single(Imports()).ToEntityId);
+
+        Write(Importer, "mod util;\nmod real;");
+        Assert.False(Sync().FullRebuild);
+        Assert.Equal(2, Imports().Count);
+        Write(Importer, fixture + "\nmod real;");
+        Assert.False(Sync().FullRebuild);
+        Assert.Equal(FileRow("src/real.rs").Id, Assert.Single(Imports()).ToEntityId);
+    }
+
+    [Fact]
+    public void Epoch_two_repairs_a_stale_lexical_relation_on_unchanged_files_without_erasing_manual_links()
+    {
+        Write(Importer, "const SAMPLE: &str = r#\"\nmod util;\n\"#;\npub fn perform() {}");
+        Write(Flat, "pub fn value() {}");
+        Sync();
+        var caller = FileRow(Importer);
+        var target = FileRow(Flat);
+        var symbol = Assert.Single(_graph.ListEntities("symbol"), item => item.Name == "perform").Id;
+        if (Imports().Count == 0)
+            _graph.CreateRelation(new CreateContextRelationRequest
+                { FromEntityId = caller.Id, ToEntityId = target.Id,
+                    Source = caller.Source![..^Importer.Length], RelationType = "DEPENDS_ON" });
+        var manual = _graph.CreateRelation(new CreateContextRelationRequest
+            { FromEntityId = caller.Id, ToEntityId = target.Id, Source = "owner", RelationType = "DEPENDS_ON" });
+
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Path.Combine(_state, "semantic-index-v2.db"), Pooling = false }.ToString());
+        db.Open();
+        using var sql = db.CreateCommand();
+        sql.CommandText = "UPDATE semantic_rust_module_topology SET epoch=1 WHERE alias='fixture';";
+        Assert.Equal(1, sql.ExecuteNonQuery());
+
+        var projected = new List<string>();
+        _projector.AfterFileProjectedForTest = projected.Add;
+        var reopened = new SemanticIndexV2Service(_state, _projector);
+        var report = Assert.Single(reopened.Sync(_request).Repositories);
+        Assert.False(report.FullRebuild);
+        Assert.Equal(0, report.ChangedFiles);
+        Assert.Empty(projected);
+        Assert.Empty(Imports());
+        Assert.Equal(caller.Id, FileRow(Importer).Id);
+        Assert.Equal(symbol, Assert.Single(_graph.ListEntities("symbol"), item => item.Name == "perform").Id);
+        Assert.Contains(_graph.GetNeighborhood(caller.Id)!.OutgoingRelations, item => item.Id == manual.Id);
+        sql.CommandText = "SELECT epoch FROM semantic_rust_module_topology WHERE alias='fixture';";
+        Assert.Equal(2L, sql.ExecuteScalar());
     }
 
     private SemanticRepositorySyncResult Sync() => Assert.Single(_service.Sync(_request).Repositories);

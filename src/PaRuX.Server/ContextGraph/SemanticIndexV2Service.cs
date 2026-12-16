@@ -64,7 +64,7 @@ public sealed partial class SemanticIndexV2Service
     private const int TypeScriptTopologyEpoch = 1;
     private const int PythonTopologyEpoch = 2;
     private const int JvmImportTopologyEpoch = 3;
-    private const int RustModuleTopologyEpoch = 1;
+    private const int RustModuleTopologyEpoch = 2;
     private const int PythonProjectionEpoch = 2;
     private const string CSharpProjectionTable = "semantic_csharp_projection";
     private const string GoProjectionTable = "semantic_go_projection";

@@ -1424,6 +1424,70 @@ public sealed class RepoIndexService
         }
     }
 
+    // Restrict the existing one-line module heuristic to Rust source, not
+    // examples in nested comments, cooked strings or hash-delimited raw strings.
+    private sealed class RustModuleLexicalState
+    {
+        private int _commentDepth;
+        private int _rawHashes = -1;
+        private bool _quoted;
+        internal bool CanReadModule => _commentDepth == 0 && _rawHashes < 0 && !_quoted;
+
+        internal void Observe(ReadOnlySpan<char> line, CancellationToken ct)
+        {
+            int nextCancellationCheck = 0;
+            for (int i = 0; i < line.Length; i++)
+            {
+                if (i >= nextCancellationCheck)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    nextCancellationCheck = i + 1024;
+                }
+                char current = line[i];
+                char next = i + 1 < line.Length ? line[i + 1] : '\0';
+                if (_commentDepth > 0)
+                {
+                    if (current == '*' && next == '/') { _commentDepth--; i++; }
+                    else if (current == '/' && next == '*') { _commentDepth++; i++; }
+                    continue;
+                }
+
+                if (_rawHashes >= 0)
+                {
+                    if (current != '"') continue;
+                    int close = i + 1;
+                    while (close < line.Length && close - i <= _rawHashes && line[close] == '#') close++;
+                    if (close - i - 1 == _rawHashes) { _rawHashes = -1; i = close - 1; }
+                    continue;
+                }
+
+                if (_quoted)
+                {
+                    if (current == '\\') i++;
+                    else if (current == '"') _quoted = false;
+                    continue;
+                }
+
+                if (current == '/' && next == '/') return;
+                if (current == '/' && next == '*') { _commentDepth = 1; i++; }
+                else if (current == 'r' && (i == 0 || !IdentifierChar(line[i - 1])
+                    || (line[i - 1] is 'b' or 'c' && (i == 1 || !IdentifierChar(line[i - 2])))))
+                {
+                    int open = i + 1;
+                    // Rust allows at most 255 hashes. r#name is an identifier.
+                    while (open < line.Length && open - i <= 255 && line[open] == '#') open++;
+                    if (open < line.Length && line[open] == '"') { _rawHashes = open - i - 1; i = open; }
+                }
+                else if (current == '"') _quoted = true;
+                else if (current == '\'' && i + 2 < line.Length && line[i + 2] == '\'' && next != '\\') i += 2;
+                else if (current == '\'' && next == '\\' && i + 3 < line.Length && line[i + 3] == '\'') i += 3;
+                // Unmatched apostrophes are lifetimes, not multiline literals.
+            }
+        }
+
+        private static bool IdentifierChar(char value) => value == '_' || char.IsLetterOrDigit(value);
+    }
+
     private static readonly Regex CallIdentifier = new(
         @"\b([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>\r\n]{0,120}>)?\s*\(",
         RegexOptions.Compiled, TimeSpan.FromSeconds(1));
@@ -1438,6 +1502,7 @@ public sealed class RepoIndexService
         var specs = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         JvmImportLexicalState? jvm = extension is ".java" or ".kt" ? new(extension == ".kt") : null;
+        RustModuleLexicalState? rust = extension == ".rs" ? new() : null;
         foreach (string line in lines.Take(20_000))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -1446,6 +1511,12 @@ public sealed class RepoIndexService
                 bool canReadImport = jvm.CanReadImport;
                 jvm.Observe(line);
                 if (!canReadImport) continue;
+            }
+            if (rust is not null)
+            {
+                bool canReadModule = rust.CanReadModule;
+                rust.Observe(line, cancellationToken);
+                if (!canReadModule) continue;
             }
             Match match = Match.Empty;
             try
