@@ -6,7 +6,7 @@ $tokens = $null; $errors = $null
 $path = Join-Path $PSScriptRoot 'watch-media-assistant-idle.ps1'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "Watcher syntax error: $errors" }
-foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStampAfter', 'Get-SharedIdleTiming', 'Select-NvidiaAdapterSample', 'Test-SameIdleCycle', 'Test-ImageIdleCycle', 'Get-ObservedBusyPeak', 'Get-ExplicitIdleStartTransition', 'Test-QuiescentBaselinePair', 'Test-PostReleaseVramSample')) {
+foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStampAfter', 'Get-SharedIdleTiming', 'Select-NvidiaAdapterSample', 'Test-SameIdleCycle', 'Test-ImageIdleCycle', 'Test-SecondImageCycle', 'Get-ObservedBusyPeak', 'Get-ExplicitIdleStartTransition', 'Test-QuiescentBaselinePair', 'Test-PostReleaseVramSample')) {
     $definition = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
@@ -262,4 +262,57 @@ Check 'cadence wrapper stops and preserves existing bounded observations' 1 ([in
     $null -ne $gapVerdict -and $gapVerdict.state -ceq 'NOT RUN' -and
     $gapVerdict.code -eq 2 -and $gapVerdict.reason -ceq 'observation-gap-or-clock-discontinuity' -and
     $gapVerdict.measured.baselineMib -eq 900))
+$firstArmed = '2026-01-01T10:01:00Z'
+$secondBusy = State busy '2026-01-01T10:01:30Z' 14
+Check 'accept new same-Core image well before the first timeout' 1 ([int](Test-SecondImageCycle $busy $secondBusy $firstArmed 30))
+Check 'same image cycle is never a second job' 0 ([int](Test-SecondImageCycle $busy (State busy $secondBusy.atUtc 12) $firstArmed 30))
+Check 'older image cycle is never the second job' 0 ([int](Test-SecondImageCycle $busy (State busy $secondBusy.atUtc 10) $firstArmed 30))
+Check 'Core restart cannot establish a second job' 0 ([int](Test-SecondImageCycle $busy (State busy $secondBusy.atUtc 14 $restart) $firstArmed 30))
+Check 'already armed is not proof the second job began' 0 ([int](Test-SecondImageCycle $busy (State armed $secondBusy.atUtc 14) $firstArmed 30))
+$otherJob = State busy $secondBusy.atUtc 14
+$otherJob.imageCycle = $false
+Check 'a second job must be an image' 0 ([int](Test-SecondImageCycle $busy $otherJob $firstArmed 30))
+Check 'the second job must follow the first arm' 0 ([int](Test-SecondImageCycle $busy $secondBusy $secondBusy.atUtc 30))
+Check 'too late to observe the second job in the short window' 0 ([int](Test-SecondImageCycle $busy (State busy '2026-01-01T10:02:01Z' 14) $firstArmed 61))
+Check 'wall and monotonic disagree for the second job' 0 ([int](Test-SecondImageCycle $busy $secondBusy $firstArmed 51))
+Check 'never accept a second observed image without explicit opt in' 1 ([int]($watchWhile.Contains('-not $TwoImageJobs -or $secondImageObserved')))
+Check 'discard first evaluation peak and timing for the final verdict' 1 ([int]($watchWhile -match '(?s)\$secondImageObserved = \$true.*\$busyAt = \$busyStamp = \$busyReceipt = \$armedAt = \$armedStamp = \$null.*\$peak = \$base'))
+Check 'first job cannot pass for a requested second job' 1 ([int]($watchWhile.Contains("'second-image-cycle-not-observed'")))
+# Run the exact polling loop against inert clocks, synthetic status rows and
+# memory samples. Nothing in this probe can start a watcher, runtime or helper.
+$polled = [scriptblock]::Create($watchWhile + [Environment]::NewLine +
+    '@{ peak = $peak; busyReceipt = $busyReceipt; armedStamp = $armedStamp; elapsed = ($seconds - $armedAt); second = $secondImageObserved }')
+$pollResult = & {
+    $TwoImageJobs = $true
+    $secondImageObserved = $false
+    $busyAt = $busyStamp = $busyReceipt = $armedAt = $armedStamp = $null
+    $clock = @{ Elapsed = @{ TotalSeconds = 0 } }
+    $checkpoint = $observationClock = $null
+    $device = 'synthetic'
+    $total = 16000
+    $base = 900
+    $peak = $base
+    $baselineAnchor = State idle
+    $statuses = [Collections.Generic.Queue[object]]::new()
+    $firstBusy = State busy '2026-01-01T10:00:00Z' 12
+    $secondBusy = State busy '2026-01-01T10:00:04Z' 14
+    foreach ($row in @($firstBusy, $firstBusy, (State armed '2026-01-01T10:00:02Z' 12),
+            $secondBusy, $secondBusy, (State armed '2026-01-01T10:00:06Z' 14), (State released '2026-01-01T10:10:06Z' 14))) {
+        $statuses.Enqueue($row)
+    }
+    function Read-IdleStatus { return $statuses.Dequeue() }
+    function Read-Vram {
+        $used = switch ($clock.Elapsed.TotalSeconds) { 0 { 3500 }; 4 { 1350 }; default { 900 } }
+        return @{ identity = $device; total = $total; used = $used }
+    }
+    function Update-ObservationCheckpoint($previous, $ignored) { return $previous }
+    function Start-Sleep([int]$Seconds) {
+        $clock.Elapsed.TotalSeconds += $(if ($clock.Elapsed.TotalSeconds -eq 6) { 600 } else { $Seconds })
+    }
+    function Write-Information($MessageData, $InformationAction) {}
+    & $polled
+}
+Check 'exact observer transitions from first arm to second using only the second peak and timeout' 1 ([int](
+    $pollResult.second -and $pollResult.peak -eq 1350 -and $pollResult.busyReceipt.cycle -eq 14 -and
+    $pollResult.armedStamp -ceq '2026-01-01T10:00:06Z' -and $pollResult.elapsed -eq 600))
 Write-Output "Passed $count offline VRAM phase checks."

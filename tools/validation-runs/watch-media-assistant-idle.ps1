@@ -3,7 +3,8 @@
 param(
     [string]$BootstrapPath,
     [ValidateRange(-1, 15)][int]$GpuIndex = -1,
-    [switch]$ConfiguredForTest
+    [switch]$ConfiguredForTest,
+    [switch]$TwoImageJobs
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -128,6 +129,22 @@ function Test-ImageIdleCycle($expected, $observed) {
     return ((Test-SameIdleCycle $expected $observed) -and
         $expected.imageCycle -is [bool] -and $expected.imageCycle -and
         $observed.imageCycle -is [bool] -and $observed.imageCycle)
+}
+
+# The second job must begin under the same Core before the first timer
+# could expire. Require a genuinely new image cycle, not a replay/counter reset.
+function Test-SecondImageCycle($first, $next, $firstArmedStamp, [double]$observedSeconds) {
+    if ($null -eq $first -or $null -eq $next -or $first.state -cne 'busy' -or $next.state -cne 'busy' -or
+        $first.observationScope -cne $next.observationScope -or
+        -not (Test-ImageIdleCycle $first $first) -or -not (Test-ImageIdleCycle $next $next) -or
+        $next.cycle -le $first.cycle -or -not (Test-IdleStampAfter $firstArmedStamp $first.atUtc) -or
+        -not (Test-IdleStampAfter $next.atUtc $firstArmedStamp) -or
+        -not [double]::IsFinite($observedSeconds) -or $observedSeconds -lt 0 -or $observedSeconds -gt 80) {
+        return $false
+    }
+    $seconds = ((Get-IdleStampTicks $next.atUtc) - (Get-IdleStampTicks $firstArmedStamp)) /
+        [double][TimeSpan]::TicksPerSecond
+    return ($seconds -le 60 -and [Math]::Abs($seconds - $observedSeconds) -le 20)
 }
 
 function Get-ObservedBusyPeak([int]$peak, [int]$used, $busyStamp, $before, $after) {
@@ -316,14 +333,19 @@ try {
     if (($ordered[-1] - $ordered[0]) -gt 128) { Complete-Observation 'NOT RUN' 'unstable-vram-baseline' 2 }
     $base = [int]$ordered[2]
     $peak = $base
-    Write-Information 'ARMED. Start one local image job through PaRuX now, then leave PaRuX and the GPU idle.' -InformationAction Continue
+    if ($TwoImageJobs) {
+        Write-Information 'ARMED. Start the first local image job in PaRuX. Wait for SECOND IMAGE before starting another job.' -InformationAction Continue
+    } else {
+        Write-Information 'ARMED. Start one local image job through PaRuX now, then leave PaRuX and the GPU idle.' -InformationAction Continue
+    }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $busyAt = $null
     $busyStamp = $null
     $busyReceipt = $null
     $armedAt = $null
     $armedStamp = $null
-    while ($clock.Elapsed.TotalSeconds -lt 1250) {
+    $secondImageObserved = $false
+    while ($clock.Elapsed.TotalSeconds -lt $(if ($TwoImageJobs) { 1700 } else { 1250 })) {
         $checkpoint = Update-ObservationCheckpoint $checkpoint $observationClock
         $seconds = $clock.Elapsed.TotalSeconds
         $state = Read-IdleStatus
@@ -333,7 +355,16 @@ try {
             Complete-Observation 'NOT RUN' 'adapter-changed' 2
         }
         if ($state.state -ceq 'busy') {
-            if ($null -ne $armedAt) { Complete-Observation 'NOT RUN' 'another-media-job-started' 2 }
+            if ($null -ne $armedAt) {
+                if (-not $TwoImageJobs -or $secondImageObserved -or
+                    -not (Test-SecondImageCycle $busyReceipt $state $armedStamp ($seconds - $armedAt))) {
+                    Complete-Observation 'NOT RUN' 'another-media-job-started' 2
+                }
+                $secondImageObserved = $true
+                $busyAt = $busyStamp = $busyReceipt = $armedAt = $armedStamp = $null
+                # Only the last job may supply the VRAM rise for the final verdict.
+                $peak = $base
+            }
             if ($null -eq $busyAt) {
                 $busyAt = $seconds
                 $busyStamp = $state.atUtc
@@ -360,15 +391,22 @@ try {
             if ($null -eq $armedAt) {
                 $armedAt = $seconds
                 $armedStamp = $state.atUtc
+                if ($TwoImageJobs -and -not $secondImageObserved) {
+                    Write-Information 'SECOND IMAGE. Start exactly one more local image job within 60 seconds, then leave PaRuX and the GPU idle.' -InformationAction Continue
+                }
             } elseif (-not (Test-ExactIdleStamp $armedStamp $state.atUtc)) {
                 Complete-Observation 'NOT RUN' 'idle-window-replaced' 2
             }
         } elseif ($null -ne $armedAt) {
+            if ($TwoImageJobs -and -not $secondImageObserved) {
+                Complete-Observation 'NOT RUN' 'second-image-cycle-not-observed' 2
+            }
             if ($state.state -cin @('failed', 'not-released', 'partially-released', 'released')) { break }
             Complete-Observation 'NOT RUN' 'release-not-observed' 2
         }
         if (($null -eq $busyAt -and $seconds -gt 180) -or
             ($null -ne $busyAt -and $null -eq $armedAt -and ($seconds - $busyAt) -gt 360) -or
+            ($null -ne $armedAt -and $TwoImageJobs -and -not $secondImageObserved -and ($seconds - $armedAt) -gt 80) -or
             ($null -ne $armedAt -and ($seconds - $armedAt) -gt 720)) {
             Complete-Observation 'NOT RUN' 'phase-timeout' 2
         }
@@ -384,7 +422,8 @@ try {
     $timing = Get-SharedIdleTiming $armedStamp $state.atUtc $elapsed
     $sample = @{
         baselineMib = $base; peakMib = $peak; observedIdleSeconds = [int][Math]::Floor($elapsed)
-        receiptIdleSeconds = $timing.seconds; vramScope = 'whole-adapter-only'; assistantProcessVram = 'NOT RUN'
+        receiptIdleSeconds = $timing.seconds; imageCycles = $(if ($secondImageObserved) { 2 } else { 1 })
+        vramScope = 'whole-adapter-only'; assistantProcessVram = 'NOT RUN'
     }
     if ($state.assistantUnloaded -eq $false -or $state.cachedModelsReleased -eq $false -or $state.state -ceq 'failed') {
         Complete-Observation 'FAIL' 'core-did-not-confirm-both-releases' 1 $sample
