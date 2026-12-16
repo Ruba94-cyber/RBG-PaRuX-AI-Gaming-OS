@@ -58,6 +58,34 @@ public sealed class PlayniteLauncherSurfaceTests
     }
 
     [Fact]
+    public void Launcher_opens_controller_settings_only_after_an_explicit_owned_close()
+    {
+        const string relative = "src/PaRuX.App/Views/PlayniteLauncherSurface.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string launcher = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/MainWindow.PlayniteLauncher.cs"));
+        Assert.Contains("if (!_disposed && _page == Page.Settings) _openControllerSettings();", view);
+        int request = launcher.IndexOf("void RequestControllerSettings()", StringComparison.Ordinal);
+        Assert.True(request >= 0);
+        string action = launcher[request..launcher.IndexOf("surface = new PlayniteLauncherSurface(", request, StringComparison.Ordinal)];
+        Assert.Contains("ReferenceEquals(_plSurface, surface)", action);
+        Assert.Contains("ReferenceEquals(_plDialog, dialog)", action);
+        Assert.Contains("Volatile.Read(ref _playniteLauncherClosing) != 0", action);
+        Assert.Contains("CorporateMode.IsActive || !CanChangePlayniteForeground()", action);
+        Assert.Contains("dialog.Hide()", action);
+        Assert.Contains("if (!openControllerSettings && args.Result == ContentDialogResult.None && surface.TryBack())", launcher);
+        int cleanup = launcher.IndexOf("CleanupPlayniteLauncherSurface(surface, clearOwner: true);", request, StringComparison.Ordinal);
+        int navigation = launcher.IndexOf("ShowPadControllerSettings();", request, StringComparison.Ordinal);
+        Assert.True(navigation > cleanup && cleanup > request);
+        string handoff = launcher[cleanup..navigation];
+        Assert.Contains("dialogCompleted && openControllerSettings", handoff);
+        Assert.Contains("_pendingLauncherAction is null", handoff);
+        Assert.Contains("!CorporateMode.IsActive && CanChangePlayniteForeground()", handoff);
+    }
+
+    [Fact]
     public void Launcher_status_labels_and_values_wrap_within_the_dialog_without_renaming_accessible_rows()
     {
         const string relative = "src/PaRuX.App/Views/PlayniteLauncherSurface.cs";

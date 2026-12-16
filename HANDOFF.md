@@ -1,3 +1,5 @@
+- **Windows Playnite / controller settings:** The optional launcher settings can open the PaRuX Controller buttons view after its exact dialog closes and releases the pad owner. No launches or mapping changes are added. Seventy-three focused offline checks and ten inert dialog scenarios passed; native WinUI focus, Playnite and physical controller were NOT RUN.
+
 - **Windows BIC-05 / Python Ollama acceptance:** The probe now checks the exact requested public alias and explicit SDK lifecycle on every response used for buffered, streamed and active-close evidence. Six offline tests passed; the upstream wheel case was not run and live Python SDK/native runtime were NOT RUN.
 
 - **Windows BIC-04 / Runtime Manager:** The Advisor displays the exact selected AMD/Intel Vulkan adapter's fresh dedicated-budget observation with UTC label and distinguishes measured zero from unknown. No allocation, routing or admission logic changed. Seventy linked offline checks passed; native DXGI, WinUI and GPU behavior were NOT RUN.

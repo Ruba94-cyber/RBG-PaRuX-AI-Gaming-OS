@@ -129,9 +129,25 @@ public sealed partial class MainWindow
                 CloseButtonText = PadT("Close", "Chiudi"),
                 DefaultButton = ContentDialogButton.None
             };
+            bool openControllerSettings = false;
+            void RequestControllerSettings()
+            {
+                if (openControllerSettings || surface is null || !ReferenceEquals(_plSurface, surface)
+                    || !ReferenceEquals(_plDialog, dialog) || Volatile.Read(ref _playniteLauncherClosing) != 0
+                    || CorporateMode.IsActive || !CanChangePlayniteForeground()) return;
+                openControllerSettings = true;
+                try { dialog.Hide(); }
+                catch (Exception ex)
+                {
+                    openControllerSettings = false;
+                    Log.Write("Playnite launcher controller settings close failed: " + ex.GetType().Name);
+                }
+            }
+
             surface = new PlayniteLauncherSurface(DispatcherQueue, large, settingsOnly,
                 () => { try { dialog.Hide(); } catch (Exception ex) { Log.Write("Playnite launcher close failed: " + ex.GetType().Name); } },
-                onSubPage => dialog.CloseButtonText = onSubPage ? PadT("Back", "Indietro") : PadT("Close", "Chiudi"));
+                onSubPage => dialog.CloseButtonText = onSubPage ? PadT("Back", "Indietro") : PadT("Close", "Chiudi"),
+                RequestControllerSettings);
             ownsSurface = true;
             dialog.Resources["ContentDialogMaxWidth"] = large ? 740d : 620d;
             dialog.Content = new ScrollViewer
@@ -146,7 +162,7 @@ public sealed partial class MainWindow
             dialog.Closing += (_, args) =>
             {
                 if (!ReferenceEquals(_plSurface, surface) || !ReferenceEquals(_plDialog, dialog)) return;
-                if (args.Result == ContentDialogResult.None && surface.TryBack()) args.Cancel = true;
+                if (!openControllerSettings && args.Result == ContentDialogResult.None && surface.TryBack()) args.Cancel = true;
                 // The dialog has accepted closing but ShowAsync may not have resumed yet.
                 if (!args.Cancel) Interlocked.Exchange(ref _playniteLauncherClosing, 1);
             };
@@ -167,7 +183,12 @@ public sealed partial class MainWindow
                 if (surface is not null && ReferenceEquals(_plSurface, surface)) surface.SetWindowWidth(args.NewSize.Width);
             }
             RootGrid.SizeChanged += ResizeLauncher;
-            try { await dialog.ShowAsync(); }
+            bool dialogCompleted = false;
+            try
+            {
+                await dialog.ShowAsync();
+                dialogCompleted = true;
+            }
             catch (InvalidOperationException)
             {
                 // Another dialog is already open: never stack two; say so instead of failing silently.
@@ -179,6 +200,11 @@ public sealed partial class MainWindow
                 Interlocked.Exchange(ref _playniteLauncherClosing, 1);
                 CleanupPlayniteLauncherSurface(surface, clearOwner: true);
             }
+            // Only a completed close initiated by this exact Settings visit may
+            // open the existing PaRuX settings after the raw-pad owner is torn down.
+            if (dialogCompleted && openControllerSettings && _plSurface is null && _plDialog is null
+                && _pendingLauncherAction is null && !CorporateMode.IsActive && CanChangePlayniteForeground())
+                ShowPadControllerSettings();
         }
         catch (Exception ex)
         {

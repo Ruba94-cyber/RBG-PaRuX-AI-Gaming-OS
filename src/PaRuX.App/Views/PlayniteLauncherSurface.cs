@@ -33,6 +33,7 @@ namespace PaRuX.Views
         private readonly DispatcherQueueTimer _timer;
         private readonly bool _large;
         private readonly Action _closeDialog;
+        private readonly Action _openControllerSettings;
         private readonly Action<bool> _titleBack;
 
         private readonly StackPanel _root = new() { Spacing = 12 };
@@ -74,12 +75,13 @@ namespace PaRuX.Views
         public FrameworkElement Root => _root;
         public bool IsOnSubPage => _page == Page.Shortcuts || (_page == Page.Settings && !_settingsOnly);
 
-        public PlayniteLauncherSurface(DispatcherQueue queue, bool large, bool settingsOnly, Action closeDialog, Action<bool> titleBack)
+        public PlayniteLauncherSurface(DispatcherQueue queue, bool large, bool settingsOnly, Action closeDialog, Action<bool> titleBack, Action openControllerSettings)
         {
             _settingsOnly = settingsOnly;
             _queue = queue;
             _large = large;
             _closeDialog = closeDialog;
+            _openControllerSettings = openControllerSettings;
             _titleBack = titleBack;
             _timer = queue.CreateTimer();
             _timer.Interval = TimeSpan.FromMilliseconds(2500);
@@ -279,6 +281,12 @@ namespace PaRuX.Views
             _yield = Toggle("AiYield", T("Free the graphics card and stop PaRuX AI while a Playnite game runs", "Libera la scheda video e ferma l'IA di PaRuX mentre un gioco di Playnite è in corso"));
             _settingsPage.Children.Add(Note(T("Which screen is your TV, and what the controller buttons do, are chosen in PaRuX Settings > Gaming > Console / TV and Controller buttons.",
                                               "Quale schermo è la tua TV, e cosa fanno i pulsanti del controller, si sceglie in Impostazioni PaRuX > Gaming > Console / TV e Pulsanti del controller.")));
+            _settingsPage.Children.Add(Plain("ControllerSettings", T("Open controller button settings",
+                "Apri impostazioni pulsanti del controller"), () =>
+                {
+                    if (!_disposed && _page == Page.Settings) _openControllerSettings();
+                    return Task.CompletedTask;
+                }));
             var checkControllers = Plain("CheckXInput", T("Check controller connections", "Verifica controller collegati"), CheckXInputAsync);
             _settingsPage.Children.Add(checkControllers);
             _controllerObservation = Note(string.Empty);
