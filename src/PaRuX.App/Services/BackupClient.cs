@@ -1,8 +1,11 @@
 using System;
 using System.Net.Http;
+using System.Collections.Generic;
+using System.Net.Http.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
+using PaRuX.Server;
 
 namespace PaRuX.Services
 {
@@ -62,6 +65,60 @@ namespace PaRuX.Services
         internal Task<BackupImportResponsePolicy.RestoreSuccessEvidence> ImportWithReceiptAsync(
             BackupRestoreUpload archive, CancellationToken ct, bool allowIncompleteRollbackSnapshot = false) =>
             ImportWithReceiptAsync(archive.CreateContent, ct, allowIncompleteRollbackSnapshot);
+
+        internal async Task<BackupImportResponsePolicy.RestoreSuccessEvidence> ImportReviewedWithReceiptAsync(
+            WorkflowQueueIdentity core, BackupRestoreUpload archive, string expectedDigest, Func<bool> ownsReview,
+            CancellationToken ct, bool allowIncompleteRollbackSnapshot = false)
+        {
+            if (!ownsReview() || PaRuXServerController.TryReadReviewedCoreIdentity() != core)
+                throw new BackupRestoreReviewRetiredException();
+            string currentDigest = await archive.ReadDigestAsync(ct);
+            if (!ownsReview() || PaRuXServerController.TryReadReviewedCoreIdentity() != core
+                || !string.Equals(currentDigest, expectedDigest, StringComparison.Ordinal))
+                throw new BackupRestoreReviewRetiredException();
+            using var client = new HttpClient(CreateReviewedCoreHandler(core, ct))
+            {
+                Timeout = TimeSpan.FromMinutes(30),
+                MaxResponseContentBufferSize = MaximumRestoreReceiptBytes
+            };
+            // Cancelling validation is safe. Once the actual restore starts, do
+            // not cancel merely because the Settings view was left.
+            ct.ThrowIfCancellationRequested();
+            return await SendReviewedImportForReceiptAsync(core, PaRuXServerController.TryReadReviewedCoreIdentity,
+                client, () => archive.CreateReviewedContent(expectedDigest), CancellationToken.None,
+                allowIncompleteRollbackSnapshot).ConfigureAwait(false);
+        }
+
+        private static SocketsHttpHandler CreateReviewedCoreHandler(WorkflowQueueIdentity core, CancellationToken preflight)
+        {
+            var peer = new ExpectedPeerIdentity(core.ProcessId, core.ProcessStartUtcTicks, core.ImagePath);
+            return AttestedLoopbackHttp.CreateHandler(
+                endpoint => !preflight.IsCancellationRequested && endpoint.Port == core.Endpoint.Port
+                    && PaRuXServerController.TryReadReviewedCoreIdentity() == core
+                    ? new[] { peer } : Array.Empty<ExpectedPeerIdentity>(),
+                allowUnattestedWhenPlatformUnsupported: false);
+        }
+
+        internal Task<List<MemoryEntryDto>> ReadReviewedMemoryAsync(WorkflowQueueIdentity core, CancellationToken ct) =>
+            ReadReviewedRestoreListAsync<MemoryEntryDto>(core, "/api/v1/memory", ct);
+
+        internal Task<List<RagSourceDto>> ReadReviewedRagSourcesAsync(WorkflowQueueIdentity core, CancellationToken ct) =>
+            ReadReviewedRestoreListAsync<RagSourceDto>(core, "/api/v1/rag/sources", ct);
+
+        private static async Task<List<T>> ReadReviewedRestoreListAsync<T>(
+            WorkflowQueueIdentity core, string path, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != core)
+                throw new OperationCanceledException("The reviewed Core changed.");
+            using var client = new HttpClient(CreateReviewedCoreHandler(core, ct)) { Timeout = TimeSpan.FromSeconds(15) };
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(core.Endpoint, path));
+            request.Headers.Add("X-PaRuX-Token", core.OwnerToken);
+            using HttpResponseMessage response = await client.SendAsync(request, ct).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadFromJsonAsync<List<T>>(cancellationToken: ct).ConfigureAwait(false)
+                ?? throw new LocalAiException("The reviewed Core returned an empty response.");
+        }
 
         private async Task<BackupImportResponsePolicy.RestoreSuccessEvidence> ImportWithReceiptAsync(
             Func<HttpContent> createContent, CancellationToken ct, bool allowIncompleteRollbackSnapshot)

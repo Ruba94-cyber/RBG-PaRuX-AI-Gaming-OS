@@ -12,6 +12,22 @@ namespace PaRuX.Services
     // The portable contract tests link this exact production implementation.
     public sealed partial class BackupClient
     {
+        internal static async Task<BackupImportResponsePolicy.RestoreSuccessEvidence> SendReviewedImportForReceiptAsync(
+            WorkflowQueueIdentity core, Func<WorkflowQueueIdentity?> readIdentity, HttpMessageInvoker transport,
+            Func<HttpContent> createContent, CancellationToken ct, bool allowIncompleteRollbackSnapshot)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (readIdentity() != core) throw new BackupRestoreReviewRetiredException();
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(core.Endpoint,
+                "/api/v2/backup/import" + (allowIncompleteRollbackSnapshot ? "?allowIncompleteRollbackSnapshot=true" : string.Empty)));
+            request.Headers.Add("X-PaRuX-Token", core.OwnerToken);
+            request.Content = createContent();
+            request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/zip");
+            if (readIdentity() != core) throw new BackupRestoreReviewRetiredException();
+            try { return await SendImportForReceiptAsync(transport, request, ct).ConfigureAwait(false); }
+            catch (PaRuX.Server.PeerAttestationException) { throw new BackupRestoreUnconfirmedException(); }
+        }
+
         internal static async Task<BackupImportResponsePolicy.RestoreSuccessEvidence> SendImportForReceiptAsync(
             HttpMessageInvoker transport, HttpRequestMessage request, CancellationToken ct)
         {
@@ -154,6 +170,12 @@ namespace PaRuX.Services
                 throw new BackupRestoreUnconfirmedException();
             }
         }
+    }
+
+    /// <summary>The exact reviewed destination is no longer available, before opening the request.</summary>
+    internal sealed class BackupRestoreReviewRetiredException : LocalAiException
+    {
+        internal BackupRestoreReviewRetiredException() : base("The reviewed restore destination changed.") { }
     }
 
     /// <summary>The request may have reached Core, but completion was not confirmed.</summary>

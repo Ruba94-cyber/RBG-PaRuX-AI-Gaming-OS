@@ -98,11 +98,15 @@ namespace PaRuX.Views
                 LoadFromSettings();
                 UpdateSettingsLayout(SettingsLayoutGrid.ActualWidth);
             };
+            RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible) RetireBackupRestoreReview();
+            });
             Unloaded += (_, _) =>
             {
                 _diagnosticRefresh?.Cancel();
                 _diagTimer.Stop();
-                _backupRestoreViewRevision++;
+                RetireBackupRestoreReview();
                 RetireBackupExport();
                 _consoleCurrentMonitorRevision++;
                 RetireBenchmarkTargetDisplay();
@@ -805,7 +809,7 @@ namespace PaRuX.Views
         // RAG (server-owned - see RagClient)
         // ------------------------------------------------------------------
 
-        private async Task RefreshRagSourcesAsync(Func<bool>? restoreViewIsCurrent = null)
+        private async Task RefreshRagSourcesAsync(Func<bool>? restoreViewIsCurrent = null, Func<Task<List<RagSourceDto>>>? readReviewed = null)
         {
             if (RagSourcesList == null)
             {
@@ -813,7 +817,7 @@ namespace PaRuX.Views
                 return;
             }
             List<RagSourceDto> sources;
-            try { sources = await RagClient.Current.ListSourcesAsync(CancellationToken.None); }
+            try { sources = await (readReviewed?.Invoke() ?? RagClient.Current.ListSourcesAsync(CancellationToken.None)); }
             catch (Exception ex) when (restoreViewIsCurrent == null) { Log.Write("RefreshRagSourcesAsync failed: " + ex.Message); return; }
 
             if (restoreViewIsCurrent?.Invoke() == false) throw new OperationCanceledException();
@@ -1092,7 +1096,7 @@ namespace PaRuX.Views
         // Memory (server-owned - see MemoryClient)
         // ------------------------------------------------------------------
 
-        private async Task RefreshMemoryListAsync(string? filter = null, Func<bool>? restoreViewIsCurrent = null)
+        private async Task RefreshMemoryListAsync(string? filter = null, Func<bool>? restoreViewIsCurrent = null, Func<Task<List<MemoryEntryDto>>>? readReviewed = null)
         {
             if (MemoryList == null)
             {
@@ -1100,7 +1104,7 @@ namespace PaRuX.Views
                 return;
             }
             List<MemoryEntryDto> entries;
-            try { entries = await MemoryClient.Current.ListAsync(CancellationToken.None); }
+            try { entries = await (readReviewed?.Invoke() ?? MemoryClient.Current.ListAsync(CancellationToken.None)); }
             catch (Exception ex) when (restoreViewIsCurrent == null) { Log.Write("RefreshMemoryListAsync failed: " + ex.Message); return; }
 
             if (restoreViewIsCurrent?.Invoke() == false) throw new OperationCanceledException();
@@ -1536,22 +1540,38 @@ namespace PaRuX.Views
 
         private int _backupRestoreViewRevision;
         private bool _backupRestoreInProgress;
+        private CancellationTokenSource? _backupRestorePreflight;
+
+        private void RetireBackupRestoreReview()
+        {
+            _backupRestoreViewRevision++;
+            _backupRestorePreflight?.Cancel();
+        }
 
         private async void ImportBackup_Click(object sender, RoutedEventArgs e)
         {
             if (_backupRestoreInProgress) return;
             _backupRestoreInProgress = true;
-            try { await RestoreSelectedBackupAsync(); }
-            finally { _backupRestoreInProgress = false; }
+            using var preflight = new CancellationTokenSource();
+            _backupRestorePreflight = preflight;
+            try { await RestoreSelectedBackupAsync(preflight.Token); }
+            finally
+            {
+                _backupRestorePreflight = null;
+                _backupRestoreInProgress = false;
+            }
         }
 
-        private async Task RestoreSelectedBackupAsync()
+        private async Task RestoreSelectedBackupAsync(CancellationToken preflight)
         {
             RetireBackupExport();
             XamlRoot? origin = XamlRoot;
             int revision = _backupRestoreViewRevision;
             bool IsCurrent() => origin != null && IsLoaded && Visibility == Visibility.Visible
                 && ReferenceEquals(XamlRoot, origin) && revision == _backupRestoreViewRevision;
+            WorkflowQueueIdentity core;
+            bool OwnsRestore() => !preflight.IsCancellationRequested && IsCurrent()
+                && PaRuXServerController.TryReadReviewedCoreIdentity() == core;
             BackupImportResponsePolicy.RestoreSuccessEvidence result;
             try
             {
@@ -1561,20 +1581,34 @@ namespace PaRuX.Views
                 Windows.Storage.StorageFile file = await picker.PickSingleFileAsync();
                 if (file == null || !IsCurrent()) return;
 
+                core = PaRuXServerController.TryReadReviewedCoreIdentity()
+                    ?? throw new BackupRestoreReviewRetiredException();
                 using var zip = BackupRestoreUpload.Open(file.Path);
+                ShowBackupStatus("Checking the selected backup…");
+                string digest = await zip.ReadDigestAsync(preflight);
+                if (!OwnsRestore()) throw new BackupRestoreReviewRetiredException();
                 var confirm = BackupRestoreDecisionPresenter.ConfirmRestore(file.Name);
-                if (await ShowBackupDialogAsync(confirm) != ContentDialogResult.Primary || !IsCurrent()) return;
+                ContentDialogResult firstReview = await ShowBackupDialogAsync(confirm);
+                if (!IsCurrent()) return;
+                if (firstReview != ContentDialogResult.Primary)
+                {
+                    ShowBackupStatus("Restore cancelled. Nothing was changed.");
+                    return;
+                }
 
                 ShowBackupStatus("Restoring…");
                 try
                 {
-                    result = await BackupClient.Current.ImportWithReceiptAsync(zip, CancellationToken.None);
+                    result = await BackupClient.Current.ImportReviewedWithReceiptAsync(core, zip, digest,
+                        OwnsRestore, preflight);
                 }
                 catch (IncompleteRollbackSnapshotException refusal)
                 {
                     // Nothing was changed. Some live stores are missing or corrupt, so a failed restore could
                     // not return them to their previous state. Proceed only on explicit confirmation.
                     if (!IsCurrent()) return;
+                    if (!OwnsRestore() || await zip.ReadDigestAsync(preflight) != digest || !OwnsRestore())
+                        throw new BackupRestoreReviewRetiredException();
                     var risk = BackupRestoreDecisionPresenter.RestoreRefusedIncompleteSnapshot(refusal.UnsnapshottableStores);
                     ContentDialogResult retry = await ShowBackupDialogAsync(risk);
                     if (!IsCurrent()) return;
@@ -1584,9 +1618,17 @@ namespace PaRuX.Views
                         return;
                     }
                     ShowBackupStatus("Restoring…");
-                    result = await BackupClient.Current.ImportWithReceiptAsync(zip, CancellationToken.None, allowIncompleteRollbackSnapshot: true);
+                    result = await BackupClient.Current.ImportReviewedWithReceiptAsync(core, zip, digest,
+                        OwnsRestore, preflight, allowIncompleteRollbackSnapshot: true);
                 }
 
+            }
+            catch (BackupRestoreReviewRetiredException)
+            {
+                if (IsCurrent()) ShowBackupStatus(UiText.IsItalian
+                    ? "Il backup o il Core è cambiato. Nessun nuovo ripristino è stato avviato."
+                    : "The backup or Core changed. No new restore was started.");
+                return;
             }
             catch (LocalAiException ex) when (ex is BackupRestoreUnconfirmedException or BackupRestoreServerFailureException)
             {
@@ -1618,7 +1660,7 @@ namespace PaRuX.Views
             {
                 ShowBackupStatus(confirmed.Body);
                 var presentation = await BackupRestoreDecisionPresenter.RefreshAfterConfirmedRestoreAsync(
-                    confirmed, IsCurrent,
+                    confirmed, OwnsRestore,
                     () =>
                     {
                         if (!SettingsStore.Current.ReloadPrimaryAfterRestore())
@@ -1626,8 +1668,10 @@ namespace PaRuX.Views
                         LoadFromSettings();
                         return Task.CompletedTask;
                     },
-                    () => RefreshMemoryListAsync(restoreViewIsCurrent: IsCurrent),
-                    () => RefreshRagSourcesAsync(restoreViewIsCurrent: IsCurrent),
+                    () => RefreshMemoryListAsync(restoreViewIsCurrent: OwnsRestore,
+                        readReviewed: () => BackupClient.Current.ReadReviewedMemoryAsync(core, preflight)),
+                    () => RefreshRagSourcesAsync(restoreViewIsCurrent: OwnsRestore,
+                        readReviewed: () => BackupClient.Current.ReadReviewedRagSourcesAsync(core, preflight)),
                     UiText.IsItalian);
                 if (!IsCurrent()) return;
                 ShowBackupStatus(presentation.Body);

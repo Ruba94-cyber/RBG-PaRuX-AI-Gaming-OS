@@ -3,6 +3,7 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
@@ -35,33 +36,70 @@ internal sealed class BackupRestoreUpload : IDisposable
         catch { file.Dispose(); throw; }
     }
 
-    internal HttpContent CreateContent() => new UploadContent(this);
+    internal HttpContent CreateContent() => new UploadContent(this, null);
+
+    internal HttpContent CreateReviewedContent(string digest) => new UploadContent(this, digest);
+
+    internal async Task<string> ReadDigestAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (Interlocked.CompareExchange(ref _writing, 1, 0) != 0)
+            throw new IOException("The backup file is already being read.");
+        try
+        {
+            if (_file.Length != _length) throw new IOException("The selected backup length changed.");
+            _file.Position = 0;
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var buffer = new byte[64 * 1024];
+            for (long remaining = _length; remaining > 0;)
+            {
+                int read = await _file.ReadAsync(buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length)), ct)
+                    .ConfigureAwait(false);
+                if (read == 0) throw new EndOfStreamException("The selected backup ended before its recorded length.");
+                hash.AppendData(buffer, 0, read);
+                remaining -= read;
+            }
+            ct.ThrowIfCancellationRequested();
+            if (_file.Length != _length) throw new IOException("The selected backup length changed.");
+            return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+        }
+        finally { Volatile.Write(ref _writing, 0); }
+    }
 
     public void Dispose() => _file.Dispose();
 
-    private async Task WriteAsync(Stream destination, CancellationToken ct)
+    private async Task WriteAsync(Stream destination, CancellationToken ct, string? digest)
     {
         ct.ThrowIfCancellationRequested();
         if (Interlocked.CompareExchange(ref _writing, 1, 0) != 0)
             throw new IOException("The backup file already has an active upload.");
-        try { await CopyExactAsync(_file, _length, destination, ct).ConfigureAwait(false); }
+        try { await CopyExactAsync(_file, _length, destination, ct, digest).ConfigureAwait(false); }
         finally { Volatile.Write(ref _writing, 0); }
     }
 
-    internal static async Task CopyExactAsync(Stream source, long length, Stream destination, CancellationToken ct)
+    internal static async Task CopyExactAsync(Stream source, long length, Stream destination, CancellationToken ct,
+        string? expectedDigest = null)
     {
         ct.ThrowIfCancellationRequested();
         if (length <= 0 || length > BackupTransferLimits.MaximumCompressedImportBytes || source.Length != length)
             throw new InvalidDataException("The selected backup length cannot be verified.");
         source.Position = 0;
         var buffer = new byte[64 * 1024];
+        using var hash = expectedDigest is null ? null : IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         for (long remaining = length; remaining > 0;)
         {
             int read = await source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length)), ct)
                 .ConfigureAwait(false);
             if (read == 0) throw new EndOfStreamException("The selected backup ended before its recorded length.");
-            await destination.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
             remaining -= read;
+            hash?.AppendData(buffer, 0, read);
+            // Keep the final chunk until the complete compressed body matches
+            // the reviewed digest. A changed upload never completes at Core.
+            if (remaining == 0 && hash is not null && (source.Length != length
+                || !string.Equals(Convert.ToHexString(hash.GetHashAndReset()), expectedDigest,
+                    StringComparison.OrdinalIgnoreCase)))
+                throw new IOException("The selected backup no longer matches the reviewed archive.");
+            await destination.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
         }
         ct.ThrowIfCancellationRequested();
         if (source.Length != length) throw new IOException("The selected backup length changed.");
@@ -72,11 +110,13 @@ internal sealed class BackupRestoreUpload : IDisposable
     private sealed class UploadContent : HttpContent
     {
         private readonly BackupRestoreUpload _owner;
+        private readonly string? _expectedDigest;
         private int _sent;
 
-        internal UploadContent(BackupRestoreUpload owner)
+        internal UploadContent(BackupRestoreUpload owner, string? digest)
         {
             _owner = owner;
+            _expectedDigest = digest;
             Headers.ContentType = new MediaTypeHeaderValue("application/zip");
             Headers.ContentLength = owner._length;
         }
@@ -94,7 +134,7 @@ internal sealed class BackupRestoreUpload : IDisposable
         {
             if (Interlocked.Exchange(ref _sent, 1) != 0)
                 throw new IOException("A backup upload cannot be replayed automatically.");
-            return _owner.WriteAsync(stream, ct);
+            return _owner.WriteAsync(stream, ct, _expectedDigest);
         }
     }
 }
