@@ -667,7 +667,7 @@ public sealed class RuntimeManagerService
         await PrepareExclusiveTextTransitionAsync(ct).ConfigureAwait(false);
         if (_process.GamingActive)
             return new RuntimeLoadResult { Success = false, Role = normalizedRole, Message = "Gaming hard-off is active; exact Candidate routing is blocked." };
-        bool freshRuntimeStarted = false;
+        TextLaunchBinding? ownedLaunch = null;
         try
         {
             bool residentAtExactPath = await IsExactCandidateActiveAsync(normalizedRole, filePath, ct).ConfigureAwait(false);
@@ -711,36 +711,45 @@ public sealed class RuntimeManagerService
                 filePath, RoleDisplayLabel(normalizedRole), ct).ConfigureAwait(false);
             if (!launched.Success)
                 return new RuntimeLoadResult { Success = false, Role = normalizedRole, Message = launched.Message };
-            freshRuntimeStarted = true;
+            ownedLaunch = launched.OwnedTextLaunch;
+            if (ownedLaunch is null)
+                return new RuntimeLoadResult { Success = false, Role = normalizedRole,
+                    Message = "The new exact Candidate launch identity could not be verified. It may still be running; no unverified process was stopped." };
 
-            bool sameBytes = await MatchesExpectedHashAsync(lease, expectedSha256, ct).ConfigureAwait(false);
-            bool sameRuntime = await IsExactCandidateActiveAsync(normalizedRole, filePath, ct).ConfigureAwait(false);
-            bool sameCandidate = await stillCurrent(ct).ConfigureAwait(false);
-            using FileStream? currentManagedPath = acquireManagedFileReadLease();
-            if (!sameBytes || !sameRuntime || !sameCandidate || currentManagedPath is null)
+            bool stillOwnsLaunch = ReferenceEquals(ownedLaunch, _process.GetVerifiedCurrentTextLaunchBinding());
+            bool sameBytes = stillOwnsLaunch && await MatchesExpectedHashAsync(lease, expectedSha256, ct).ConfigureAwait(false);
+            // Inspect the active runtime without changing another launch's recorded role.
+            TextRuntimeResidency? residency = sameBytes ? await GetTextResidencyAsync(ct).ConfigureAwait(false) : null;
+            bool sameCandidate = residency is { Healthy: true, ActiveModelPath: { } path }
+                && PathsEqualLocal(path, filePath)
+                && await stillCurrent(ct).ConfigureAwait(false);
+            using FileStream? currentManagedPath = sameCandidate ? acquireManagedFileReadLease() : null;
+            ct.ThrowIfCancellationRequested();
+            if (currentManagedPath is null
+                || !MediaExecutionCoordinator.Current.IsCurrentMediaWriter(transition, "text-")
+                || !_process.TryRecordExactTextModelIdentity(ownedLaunch, filePath, expectedSha256,
+                    () => WriteActiveRole(normalizedRole)))
             {
-                if (!_process.StopText() || await _process.IsTextHealthyAsync(ct).ConfigureAwait(false))
+                if (!await _process.TryStopFailedScopedTextLaunchAsync(ownedLaunch).ConfigureAwait(false))
                     return new RuntimeLoadResult { Success = false, Role = normalizedRole,
-                        Message = "Exact Candidate verification failed and the runtime could not be confirmed stopped." };
+                        Message = "Exact Candidate verification failed; its original runtime could not be confirmed stopped. No replacement was targeted." };
                 return new RuntimeLoadResult { Success = false, Role = normalizedRole,
                     Message = "Exact Candidate bytes or loaded runtime changed during fresh load." };
             }
-            WriteActiveRole(normalizedRole);
-            _process.RecordExactTextModelIdentity(filePath, expectedSha256);
             return new RuntimeLoadResult { Success = true, Role = normalizedRole, ModelPath = filePath,
                 Message = "Fresh exact Candidate load completed." };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            if (freshRuntimeStarted && !_process.StopText())
-                Trace.TraceWarning("A fresh exact load failed, and its text runtime did not stop; the next start refuses beside it.");
+            if (ownedLaunch is not null && !await _process.TryStopFailedScopedTextLaunchAsync(ownedLaunch).ConfigureAwait(false))
+                Trace.TraceWarning("A fresh exact load failed, and its original text runtime could not be confirmed stopped.");
             return new RuntimeLoadResult { Success = false, Role = normalizedRole,
                 Message = "Exact Candidate file or runtime is unavailable." };
         }
         catch
         {
-            if (freshRuntimeStarted && !_process.StopText())
-                Trace.TraceWarning("A fresh exact load failed, and its text runtime did not stop; the next start refuses beside it.");
+            if (ownedLaunch is not null && !await _process.TryStopFailedScopedTextLaunchAsync(ownedLaunch).ConfigureAwait(false))
+                Trace.TraceWarning("A fresh exact load failed, and its original text runtime could not be confirmed stopped.");
             throw;
         }
     }

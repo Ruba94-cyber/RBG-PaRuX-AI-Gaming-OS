@@ -197,6 +197,7 @@ public sealed class LocalAiProcessManager
     private static readonly HttpClient OutputSanityHttp = new(ManagedRuntimePeers.CreateHandler()) { Timeout = Timeout.InfiniteTimeSpan };
 
     private static TextLaunchBinding? _textLaunchIdentity;
+    private static readonly object TextLaunchProofGate = new();
 
     /// <summary>
     /// The identity (PID + creation time + image path) of the text runtime PaRuX itself launched, captured
@@ -212,12 +213,18 @@ public sealed class LocalAiProcessManager
     /// descriptor are published as one immutable record, so a reader can never pair one launch's
     /// identity with another launch's arguments.
     /// </summary>
-    internal static void RecordTextLaunchIdentity(int processId, TextLaunchDescriptor? descriptor,
-        IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries = null, string? descriptorRefusal = null) =>
-        Volatile.Write(
-            ref _textLaunchIdentity,
-            ConnectedPeerAttestation.TryCaptureIdentity(processId) is { } captured
-                ? new TextLaunchBinding(captured, descriptor, launchedPoolEntries, descriptorRefusal) : null);
+    internal static TextLaunchBinding? RecordTextLaunchIdentity(int processId, TextLaunchDescriptor? descriptor,
+        IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries = null, string? descriptorRefusal = null)
+    {
+        TextLaunchBinding? started = ConnectedPeerAttestation.TryCaptureIdentity(processId) is { } captured
+            ? new TextLaunchBinding(captured, descriptor, launchedPoolEntries, descriptorRefusal) : null;
+        lock (TextLaunchProofGate)
+        {
+            Volatile.Write(ref _verifiedTextModelProof, null);
+            Volatile.Write(ref _textLaunchIdentity, started);
+        }
+        return started;
+    }
 
     /// <summary>
     /// The launch descriptor of the text runtime THIS Core session launched, returned only while that
@@ -296,9 +303,13 @@ public sealed class LocalAiProcessManager
 
     internal static void ClearTextLaunchIdentity()
     {
-        Volatile.Write(ref _textLaunchIdentity, null);
-        // SEC-F01: the key belongs to the launch it was issued for; a stopped or failed runtime has none.
-        ManagedRuntimeCredentials.RetireText();
+        lock (TextLaunchProofGate)
+        {
+            Volatile.Write(ref _textLaunchIdentity, null);
+            Volatile.Write(ref _verifiedTextModelProof, null);
+            // SEC-F01: the key belongs to the launch it was issued for; a stopped or failed runtime has none.
+            ManagedRuntimeCredentials.RetireText();
+        }
     }
 
     /// <summary>
@@ -366,6 +377,7 @@ public sealed class LocalAiProcessManager
     public sealed record RuntimeResult(bool Success, string Message)
     {
         internal ManagedProcessRecord? PrewarmStartedProcess { get; init; }
+        internal TextLaunchBinding? OwnedTextLaunch { get; init; }
         internal Func<bool>? ExplicitMediaIdleStillOwned { get; init; }
     }
 
@@ -1016,13 +1028,20 @@ public sealed class LocalAiProcessManager
     /// caller-supplied "the role should be serving X" claim can.</summary>
     public string GetActiveTextModelPath() => ReadTrimmed(LocalAiPaths.ActiveModelPathFile);
 
-    internal void RecordExactTextModelIdentity(string modelPath, string sha256)
+    internal bool TryRecordExactTextModelIdentity(TextLaunchBinding expected, string modelPath, string sha256,
+        Action recordActiveRole)
     {
-        ExactTextModelProof? proof = ExactTextModelProof.Create(GetVerifiedTextLaunchBinding(),
-            modelPath, GetActiveTextModelPath(), sha256);
-        if (proof is null)
-            throw new InvalidDataException("The verified model bytes do not match the owned active text launch.");
-        Volatile.Write(ref _verifiedTextModelProof, proof);
+        if (GamingActive || !ReferenceEquals(expected, GetVerifiedCurrentTextLaunchBinding())) return false;
+        lock (TextLaunchProofGate)
+        {
+            if (GamingActive) return false;
+            ExactTextModelProof? proof = ExactTextModelProof.CreateForCurrentLaunch(
+                expected, ReadTextLaunchBinding(), modelPath, GetActiveTextModelPath(), sha256);
+            if (proof is null) return false;
+            recordActiveRole();
+            Volatile.Write(ref _verifiedTextModelProof, proof);
+            return true;
+        }
     }
 
     internal bool IsActiveTextModelIdentity(bool runtimeHealthy, string? requestedPath,
@@ -1047,7 +1066,7 @@ public sealed class LocalAiProcessManager
 
     private static void ClearExactTextModelIdentity()
     {
-        Volatile.Write(ref _verifiedTextModelProof, null);
+        lock (TextLaunchProofGate) Volatile.Write(ref _verifiedTextModelProof, null);
         TryDelete(LocalAiPaths.ActiveModelSha256File); // Retire the obsolete marker from older Core builds.
     }
 
@@ -2295,9 +2314,12 @@ public sealed class LocalAiProcessManager
                     _lastTextLaunchTrace = launchTrace.ToArray();
                     // The busy verdict is about this PC's system RAM, so it is reported for the GPU engine too, not only for CPU.
                     _corporateBusyAdmission = memory.Busy;
-                    return new RuntimeResult(true, gpuResult.Message + gpuNotice + fallbackNotice
-                        + (memory.Busy ? " " + CorporateMemoryMessages.Busy : string.Empty)
-                        + (fallbackReported && smallModelNotice is not null ? " " + smallModelNotice.Combined : string.Empty));
+                    return gpuResult with
+                    {
+                        Message = gpuResult.Message + gpuNotice + fallbackNotice
+                            + (memory.Busy ? " " + CorporateMemoryMessages.Busy : string.Empty)
+                            + (fallbackReported && smallModelNotice is not null ? " " + smallModelNotice.Combined : string.Empty)
+                    };
                 }
                 // Cancellation (or a runtime that would not stop) is not a GPU fault: no CPU launch behind the caller's back.
                 if (ct.IsCancellationRequested) return gpuResult;
@@ -2373,7 +2395,7 @@ public sealed class LocalAiProcessManager
             smallMemory.Forget();
             CorporateSmallModelFallback.ClearPublished();
         }
-        if (result.Success && gpuNotice.Length > 0) result = new RuntimeResult(true, result.Message + gpuNotice);
+        if (result.Success && gpuNotice.Length > 0) result = result with { Message = result.Message + gpuNotice };
         // Tell the user what changed, rather than claiming a 4096-token context
         // while a memory-constrained 2048/3072-token instance is running.
         string contextNotice = result.Success && memory.Reduced
@@ -2388,7 +2410,7 @@ public sealed class LocalAiProcessManager
                 + idleUnloadSeconds + " seconds to reduce PaRuX RAM use between requests.";
         if (fallbackReported && smallModelNotice is not null) contextNotice += " " + smallModelNotice.Combined;
         return result.Success && (choice.RecoveredFromSavedChoice || contextNotice.Length > 0)
-            ? new RuntimeResult(true, result.Message + contextNotice + fallbackNotice)
+            ? result with { Message = result.Message + contextNotice + fallbackNotice }
             : result;
     }
 
@@ -2767,13 +2789,25 @@ public sealed class LocalAiProcessManager
                 () => process.HasExited);
             GC.KeepAlive(handle);
             if (!exited) return false;
-            if (ReferenceEquals(launch, ReadTextLaunchBinding()))
-                ClearStoppedTextRuntime();
+            lock (TextLaunchProofGate)
+                if (ReferenceEquals(launch, ReadTextLaunchBinding()))
+                    ClearStoppedTextRuntime();
             return true;
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException
             or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
         { return false; }
+    }
+
+    internal async Task<bool> TryStopFailedScopedTextLaunchAsync(TextLaunchBinding expected)
+    {
+        if (!await _gate.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false)) return false;
+        try
+        {
+            return ReferenceEquals(expected, ReadTextLaunchBinding())
+                && TryStopObservedAssistant(expected, () => ReferenceEquals(expected, ReadTextLaunchBinding()));
+        }
+        finally { _gate.Release(); }
     }
 
     private static bool TryStopExactPrewarmedMedia(ManagedProcessRecord expected)
@@ -3469,8 +3503,8 @@ public sealed class LocalAiProcessManager
             && ReadExactPrewarmIdentity(process) is { } mediaRecord)
             onMediaProcessRecorded(mediaRecord);
         // Bound to the verified PID record above, so the launch fence never describes a process PaRuX did not track.
-        if (pidFile == LocalAiPaths.TextPidFile)
-            RecordTextLaunchIdentity(process.Id, launchDescriptor, launchedPoolEntries, descriptorRefusal);
+        TextLaunchBinding? ownedTextLaunch = pidFile == LocalAiPaths.TextPidFile
+            ? RecordTextLaunchIdentity(process.Id, launchDescriptor, launchedPoolEntries, descriptorRefusal) : null;
         if (profileToRecord != null)
         {
             try { WriteStateFile(LocalAiPaths.ActiveProfileFile, profileToRecord); }
@@ -3514,7 +3548,8 @@ public sealed class LocalAiProcessManager
                 if (!GamingActive)
                 {
                     if (pidFile == LocalAiPaths.TextPidFile) ScheduleStartupCachePrewarm();
-                    return new RuntimeResult(true, "Started: " + (profileToRecord ?? Path.GetFileName(exe)));
+                    return new RuntimeResult(true, "Started: " + (profileToRecord ?? Path.GetFileName(exe)))
+                    { OwnedTextLaunch = ownedTextLaunch };
                 }
                 if (!TryTerminate(process, TimeSpan.FromSeconds(15)))
                     return new RuntimeResult(false, "A game started while " + Path.GetFileName(exe)

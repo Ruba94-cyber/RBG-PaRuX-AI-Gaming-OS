@@ -750,7 +750,11 @@ public sealed class CapabilityRoutingPreferenceTests : IDisposable
         File.WriteAllText(LocalAiPaths.ActiveModelSha256File, digest + Environment.NewLine + "123" + Environment.NewLine + "456");
 
         Assert.False(process.IsActiveTextModelIdentity(true, path, path, digest));
-        Assert.Throws<InvalidDataException>(() => process.RecordExactTextModelIdentity(path, digest));
+        var unowned = new TextLaunchBinding(new ExpectedPeerIdentity(123, 456, path),
+            TextLaunchDescriptor.Create("text-vulkan", ["--model", path], null).Descriptor);
+        bool wroteRole = false;
+        Assert.False(process.TryRecordExactTextModelIdentity(unowned, path, digest, () => wroteRole = true));
+        Assert.False(wroteRole);
         Assert.True(File.Exists(LocalAiPaths.ActiveModelSha256File));
 
         LocalAiProcessManager.RecordActiveTextRuntime(new[] { "--model", otherPath });

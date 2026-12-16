@@ -26,6 +26,12 @@ internal sealed class ExactTextModelProof
         return new ExactTextModelProof(launch, Path.GetFullPath(modelPath), normalized);
     }
 
+    // Compare the captured launch object inside the caller's publication gate.
+    // Equal argv, PID or model paths cannot transfer the earlier read to a new launch.
+    internal static ExactTextModelProof? CreateForCurrentLaunch(TextLaunchBinding expected, TextLaunchBinding? current,
+        string modelPath, string activePath, string sha256) =>
+        ReferenceEquals(expected, current) ? Create(expected, modelPath, activePath, sha256) : null;
+
     internal string? DigestFor(TextLaunchBinding current) => ReferenceEquals(_launch, current) ? _sha256 : null;
 
     internal bool Matches(TextLaunchBinding? current, string? requestedPath, string? activePath, string? expectedSha256) =>
