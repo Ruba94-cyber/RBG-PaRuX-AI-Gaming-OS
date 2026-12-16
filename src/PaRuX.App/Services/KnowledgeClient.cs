@@ -53,7 +53,10 @@ namespace PaRuX.Services
     }
 
     public sealed record KnowledgeSourceStatus(string State, int Files, int Chunks, int Indexed, int Failed, int Problems,
-        string? Current, int? CurrentPage = null, int? TotalPages = null, Guid? ControlRevision = null);
+        string? Current, int? CurrentPage = null, int? TotalPages = null, Guid? ControlRevision = null)
+    {
+        internal DocumentIndexStatusEvidence? IndexEvidence { get; init; }
+    }
 
     /// <summary>Client of the Core's local knowledge index (search, per-folder index jobs). Local loopback only.</summary>
     public sealed class KnowledgeClient
@@ -186,7 +189,10 @@ namespace PaRuX.Services
                 }
             }
             int problems = e.TryGetProperty("problems", out JsonElement pr) && pr.ValueKind == JsonValueKind.Array ? pr.GetArrayLength() : 0;
-            return new KnowledgeSourceStatus(state, Int(e, "files"), Int(e, "chunks"), indexed, failed, problems, current, currentPage, totalPages, revision);
+            return new KnowledgeSourceStatus(state, Int(e, "files"), Int(e, "chunks"), indexed, failed, problems, current, currentPage, totalPages, revision)
+            {
+                IndexEvidence = DocumentIndexStatusEvidence.Read(e, id)
+            };
         }
 
         public async Task<KnowledgeFullStatus> FullStatusAsync(string id, CancellationToken ct)

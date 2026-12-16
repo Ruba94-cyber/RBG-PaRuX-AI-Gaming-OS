@@ -73,7 +73,7 @@ namespace PaRuX.Views
         private readonly DispatcherTimer _poll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         private List<RagSourceDto> _sources = new List<RagSourceDto>();
         private readonly Dictionary<string, FolderRowUi> _rows = new Dictionary<string, FolderRowUi>();
-        private readonly Dictionary<string, KnowledgeSourceStatus> _statusCache = new Dictionary<string, KnowledgeSourceStatus>();
+        private readonly Dictionary<string, (DocumentSearchSourceIdentity Identity, KnowledgeSourceStatus Status)> _statusCache = new();
         private readonly List<DocumentSearchSourceIdentity> _rowOrder = new();
         private bool _refreshingFolders;
         private bool _folderRefreshRequestedByAction;
@@ -93,6 +93,7 @@ namespace PaRuX.Views
         {
             public Border Container = null!;
             public TextBlock Status = null!;
+            public TextBlock UpdateEvidence = null!;
             public TextBlock ControlStatus = null!;
             public ProgressBar Progress = null!;
             public StackPanel Actions = null!;
@@ -469,7 +470,8 @@ namespace PaRuX.Views
                 // for running jobs until the next explicit refresh.
                 var pending = page.Visible.Where(source => reload
                     || !_statusCache.TryGetValue(source.Id, out var cached)
-                    || cached.State is "running" or "paused").ToArray();
+                    || cached.Identity != DocumentSearchSourceIdentity.Capture(source)
+                    || cached.Status.State is "running" or "paused").ToArray();
                 using var limiter = new SemaphoreSlim(4);
                 var updated = await Task.WhenAll(pending.Select(async source =>
                 {
@@ -482,9 +484,10 @@ namespace PaRuX.Views
                     finally { limiter.Release(); }
                 }));
                 foreach (var item in updated)
-                    _statusCache[item.Source.Id] = item.Status;
-                var states = page.Visible.Where(source => _statusCache.ContainsKey(source.Id))
-                    .Select(source => (Source: source, Status: _statusCache[source.Id])).ToArray();
+                    _statusCache[item.Source.Id] = (DocumentSearchSourceIdentity.Capture(item.Source), item.Status);
+                var states = page.Visible.Where(source => _statusCache.TryGetValue(source.Id, out var cached)
+                        && cached.Identity == DocumentSearchSourceIdentity.Capture(source))
+                    .Select(source => (Source: source, Status: _statusCache[source.Id].Status)).ToArray();
                 // Rebuild a row if its ID is reused for another path or registration.
                 // Its click handler must never carry the older displayed identity.
                 DocumentSearchSourceIdentity[] newOrder = states.Select(item =>
@@ -563,6 +566,8 @@ namespace PaRuX.Views
             });
             row.Status = new TextBlock { FontSize = 12, Opacity = 0.8, TextWrapping = TextWrapping.Wrap };
             AutomationProperties.SetAutomationId(row.Status, "DocSearch_FolderStatus_" + source.Id);
+            row.UpdateEvidence = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+            AutomationProperties.SetAutomationId(row.UpdateEvidence, "DocSearch_FolderUpdateEvidence_" + source.Id);
             row.ControlStatus = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
             AutomationProperties.SetAutomationId(row.ControlStatus, "DocSearch_FolderControlStatus_" + source.Id);
             AutomationProperties.SetLiveSetting(row.ControlStatus, AutomationLiveSetting.Polite);
@@ -570,6 +575,7 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(row.Progress, "DocSearch_FolderProgress_" + source.Id);
             row.Actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             panel.Children.Add(row.Status);
+            panel.Children.Add(row.UpdateEvidence);
             panel.Children.Add(row.Progress);
             panel.Children.Add(row.Actions);
             panel.Children.Add(row.ControlStatus);
@@ -593,10 +599,10 @@ namespace PaRuX.Views
             {
                 "running" => T("Indexing", "Indicizzazione"),
                 "paused" => T("Paused", "In pausa"),
-                "done" => T("Up to date", "Aggiornata"),
+                "done" => DocumentIndexStatusEvidence.CompletedLabel(st.Failed, st.Problems, st.IndexEvidence, UiText.IsItalian),
                 "cancelled" => T("Stopped", "Interrotta"),
                 "failed" => T("Failed", "Non riuscita"),
-                _ => T("Not indexed yet", "Non ancora indicizzata")
+                _ => DocumentIndexStatusEvidence.IdleLabel(st.Files, st.Chunks, st.IndexEvidence, UiText.IsItalian)
             };
             string page = st.CurrentPage is > 0 && st.TotalPages is > 0
                 ? T(" · PDF page ", " · PDF pagina ") + st.CurrentPage.Value.ToString("N0")
@@ -609,6 +615,9 @@ namespace PaRuX.Views
                 + " · " + st.Chunks + T(" passages", " passaggi")
                 + (st.Problems > 0 ? " · " + st.Problems + T(" need attention", " da controllare") : string.Empty)
                 + page;
+            string? evidence = st.IndexEvidence?.Summary(st.State == "done", UiText.IsItalian);
+            row.UpdateEvidence.Text = evidence ?? string.Empty;
+            row.UpdateEvidence.Visibility = evidence is null ? Visibility.Collapsed : Visibility.Visible;
             row.Search.IsEnabled = source.Enabled;
             row.Progress.Visibility = st.State == "running" ? Visibility.Visible : Visibility.Collapsed;
             bool hasPages = st.CurrentPage is > 0 && st.TotalPages is > 0;
