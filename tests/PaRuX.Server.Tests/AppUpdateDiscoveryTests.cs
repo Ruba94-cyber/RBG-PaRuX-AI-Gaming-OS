@@ -236,8 +236,9 @@ public sealed class AppUpdateDiscoveryTests
     [InlineData("""{"tag_name":" v1.8.0 ","draft":false,"prerelease":false}""")]
     [InlineData("""{"tag_name":"v1.9.0","draft":true,"prerelease":false}""")]
     [InlineData("""{"tag_name":"v1.7.0","draft":false,"prerelease":true}""")]
-    [InlineData("""{"tag_name":"v1.9.0","draft":true,"draft":false}""")]
-    [InlineData("""{"tag_name":"v1.9.0","PreRelease":true,"prerelease":false}""")]
+    [InlineData("""{"tag_name":"v1.9.0","draft":true,"draft":false,"prerelease":false}""")]
+    [InlineData("""{"tag_name":"v1.9.0","draft":false,"PreRelease":true,"prerelease":false}""")]
+    [InlineData("""{"tag_name":"v1.8.0","draft":false,"Draft":false,"prerelease":false}""")]
     public async Task Nonstable_or_invalid_release_metadata_cannot_confirm_update_availability(string body)
     {
         int calls = 0;
@@ -255,6 +256,30 @@ public sealed class AppUpdateDiscoveryTests
         Assert.Null(release.LatestVersion);
         Assert.Equal("invalid-release-metadata", release.DiscoveryState);
         Assert.DoesNotContain("not older", release.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("v1.7.0")]
+    [InlineData("v1.8.0")]
+    [InlineData("v1.9.0")]
+    public async Task A_correct_tag_never_substitutes_for_explicit_stable_flags(string tag)
+    {
+        string[] invalid =
+        [
+            "", ",\"draft\":false", ",\"prerelease\":false",
+            ",\"draft\":null,\"prerelease\":false", ",\"draft\":false,\"prerelease\":null",
+            ",\"draft\":\"false\",\"prerelease\":false", ",\"draft\":false,\"prerelease\":0"
+        ];
+        foreach (string flags in invalid)
+        {
+            string body = "{\"tag_name\":\"" + tag + "\"" + flags + "}";
+            AppReleaseStatus release = await Check((_, _) => Respond(HttpStatusCode.OK, body));
+            Assert.False(release.CheckSucceeded, $"Version {tag} with flags '{flags}' must not certify publication.");
+            Assert.False(release.UpdateAvailable);
+            Assert.False(release.SecureInstallerReady);
+            Assert.Null(release.LatestVersion);
+            Assert.Equal("invalid-release-metadata", release.DiscoveryState);
+        }
     }
 
     [Theory]
@@ -327,7 +352,7 @@ public sealed class AppUpdateDiscoveryTests
     [Fact]
     public async Task Verified_current_release_is_the_only_success_without_update()
     {
-        AppReleaseStatus r = await Check((_, _) => Respond(HttpStatusCode.OK, "{\"tag_name\":\"v1.8.0\",\"name\":\"x\"}"));
+        AppReleaseStatus r = await Check((_, _) => Respond(HttpStatusCode.OK, """{"tag_name":"v1.8.0","name":"x","draft":false,"prerelease":false}"""));
         Assert.True(r.CheckSucceeded);
         Assert.False(r.UpdateAvailable);
         Assert.Equal("verified-release", r.DiscoveryState);

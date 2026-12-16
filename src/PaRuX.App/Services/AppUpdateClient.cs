@@ -614,8 +614,10 @@ namespace PaRuX.Services
         private sealed class ReleaseResponse
         {
             [JsonPropertyName("tag_name")] public string TagName { get; set; } = string.Empty;
-            [JsonPropertyName("draft")] public bool Draft { get; set; }
-            [JsonPropertyName("prerelease")] public bool Prerelease { get; set; }
+            // Default false is not publication evidence. Both fields must be
+            // present as booleans before either version comparison can succeed.
+            [JsonRequired, JsonPropertyName("draft")] public bool Draft { get; set; }
+            [JsonRequired, JsonPropertyName("prerelease")] public bool Prerelease { get; set; }
             [JsonPropertyName("name")] public string Name { get; set; } = string.Empty;
             [JsonPropertyName("html_url")] public string? HtmlUrl { get; set; }
             [JsonPropertyName("published_at")] public DateTime? PublishedAt { get; set; }

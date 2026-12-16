@@ -112,6 +112,7 @@ public sealed class AppUpdateAssetIdentityTests
             string body = System.Text.Json.JsonSerializer.Serialize(new
             {
                 tag_name = "v" + Version,
+                draft = false, prerelease = false,
                 assets = new[] { Msi(), Envelope(), Msi() }.Select(asset => new
                 {
                     name = asset.Name, url = asset.ApiUrl, browser_download_url = asset.BrowserDownloadUrl, size = asset.Size
