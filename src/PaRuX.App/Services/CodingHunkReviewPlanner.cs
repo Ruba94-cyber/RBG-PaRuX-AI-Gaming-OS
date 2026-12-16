@@ -473,6 +473,14 @@ namespace PaRuX.Services
             return found;
         }
 
+        // A whole file can exceed the numbered-preview budget while a selected
+        // block still fits. Use the same numbering/validation on just that block.
+        internal static string? FocusNumberedSnapshotLine(PickerHunkText display, CodingReviewHunk source,
+            int line, bool oldSide) =>
+            NumberPickerHunks([display], [source]) is { Count: 1 } selected
+                ? FocusNumberedSnapshotLine(selected[0], line, oldSide)
+                : null;
+
         /// <summary>Add display-only old/new coordinates to already escaped, admitted hunks.</summary>
         internal static IReadOnlyList<NumberedPickerHunk>? NumberPickerHunks(
             IReadOnlyList<PickerHunkText> display, IReadOnlyList<CodingReviewHunk> source)

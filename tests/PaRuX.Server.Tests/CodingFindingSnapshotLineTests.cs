@@ -103,6 +103,28 @@ public sealed class CodingFindingSnapshotLineTests
     }
 
     [Fact]
+    public void A_short_exact_row_can_be_focused_when_the_aggregate_numbered_preview_is_too_large()
+    {
+        string Context() => string.Concat(Enumerable.Repeat(" context\n", 739));
+        var hunks = CodingHunkReviewPlanner.Parse(
+            "diff --git a/main.cs b/main.cs\nindex 1234..5678 100644\n--- a/main.cs\n+++ b/main.cs\n"
+            + "@@ -1,740 +1,740 @@\n" + Context() + "-before\n+after\n"
+            + "@@ -1001,740 +1001,740 @@\n" + Context() + "-other before\n+other after\n");
+        Assert.Equal(2, hunks.Count);
+        var display = Assert.IsAssignableFrom<IReadOnlyList<CodingHunkReviewPlanner.PickerHunkText>>(
+            CodingHunkReviewPlanner.FormatPickerHunks(hunks));
+        Assert.Null(CodingHunkReviewPlanner.NumberPickerHunks(display, hunks));
+        int chosen = Assert.IsType<CodingHunkReviewPlanner.SnapshotBlock>(
+            CodingHunkReviewPlanner.LocateSnapshotLine(hunks, [1], 1740, oldSide: false)).OriginalIndex;
+        Assert.Equal("".PadLeft(10) + " " + "1740".PadLeft(10) + "  | +other after",
+            CodingHunkReviewPlanner.FocusNumberedSnapshotLine(display[chosen], hunks[chosen], 1740, oldSide: false));
+        Assert.Null(CodingHunkReviewPlanner.FocusNumberedSnapshotLine(display[chosen], hunks[chosen], 740, oldSide: false));
+        Assert.Null(CodingHunkReviewPlanner.FocusNumberedSnapshotLine(
+            display[chosen] with { Body = display[chosen].Body.Replace("+other after", "invalid row") },
+            hunks[chosen], 1740, oldSide: false));
+    }
+
+    [Fact]
     public void Locator_is_inside_the_verified_immutable_preview_and_only_changes_visible_snapshot_navigation()
     {
         string relative = Path.Combine("src", "PaRuX.App", "Views", "ChatView.SelectiveHunkReview.cs");
@@ -120,7 +142,9 @@ public sealed class CodingFindingSnapshotLineTests
         Assert.Contains("selectedBlock = found.OriginalIndex;", locator);
         Assert.Contains("if (oneBlock.IsChecked == true) RenderFindingDiffSelection(0);", locator);
         Assert.Contains("else oneBlock.IsChecked = true;", locator);
-        Assert.Contains("FocusNumberedSnapshotLine(", locator);
+        Assert.Contains("FocusNumberedSnapshotLine(numbered[found.OriginalIndex]", locator);
+        Assert.Contains("FocusNumberedSnapshotLine(hunks[found.OriginalIndex]", locator);
+        Assert.Contains("repeated.Hunks[found.OriginalIndex], line, oldSide)", locator);
         Assert.Contains("focusedLine.Text = focus;", locator);
         Assert.Contains("ClearLocatedLine();", locator);
         Assert.Contains("locateLine.TextChanged += (_, _) => ClearLocatedLine();", view);

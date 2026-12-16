@@ -854,8 +854,12 @@ namespace PaRuX.Views
                 else oneBlock.IsChecked = true;
                 locateStatus.Text = GameUi.T($"Line {line} is in snapshot block {found.OriginalIndex + 1}.",
                     $"La riga {line} è nel blocco {found.OriginalIndex + 1} dell’istantanea.");
-                if (numbered is not null && CodingHunkReviewPlanner.FocusNumberedSnapshotLine(
-                        numbered[found.OriginalIndex], line, oldSide: locateSide.SelectedIndex == 1) is { } focus)
+                bool oldSide = locateSide.SelectedIndex == 1;
+                string? exactRow = numbered is not null
+                    ? CodingHunkReviewPlanner.FocusNumberedSnapshotLine(numbered[found.OriginalIndex], line, oldSide)
+                    : CodingHunkReviewPlanner.FocusNumberedSnapshotLine(hunks[found.OriginalIndex],
+                        repeated.Hunks[found.OriginalIndex], line, oldSide);
+                if (exactRow is { } focus)
                 {
                     locateStatus.Text += "\n" + GameUi.T("Old line · New line · Exact row",
                         "Riga prima · Riga dopo · Riga esatta");
