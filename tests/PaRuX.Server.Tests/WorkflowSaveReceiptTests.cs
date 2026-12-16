@@ -102,7 +102,32 @@ public sealed class WorkflowSaveReceiptTests
         int assignment = view.IndexOf("created = receipt;", validation, StringComparison.Ordinal);
         Assert.True(assignment > validation);
         Assert.Contains("submittedCopy.Text = JsonSerializer.Serialize(request, JsonOptions);", view);
-        Assert.Contains("dialog.IsPrimaryButtonEnabled = !refreshRequired;", view);
+        Assert.Contains("dialog.IsPrimaryButtonEnabled = !refreshRequired && OwnsSaveVisit();", view);
         Assert.Contains("Content = submittedCopy, Visibility = Visibility.Collapsed", view);
     }
+    [Fact]
+    public void A_retired_editor_cannot_submit_or_adopt_a_receipt_and_keeps_recovery_text()
+    {
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "PaRuX.sln")))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, "src", "PaRuX.App", "Views", "WorkflowWorkspaceView.cs"));
+        int a = view.IndexOf("private async Task CreateOrReviseAsync(", StringComparison.Ordinal);
+        int b = view.IndexOf("private void ClearRetainedRunReview()", a, StringComparison.Ordinal);
+        Assert.True(a >= 0 && b > a);
+        string editor = view[a..b];
+        int dispatch = editor.IndexOf("await WorkflowClient.Current.CreateAsync", StringComparison.Ordinal);
+        int before = editor.IndexOf("if (!OwnsSaveVisit())", StringComparison.Ordinal);
+        int after = editor.IndexOf("if (!OwnsSaveVisit())", dispatch, StringComparison.Ordinal);
+        int adopt = editor.IndexOf("created = receipt;", StringComparison.Ordinal);
+        Assert.True(before >= 0 && dispatch > before && after > dispatch && adopt > after);
+        Assert.Contains("CancellationTokenSource.CreateLinkedTokenSource(saveVisit.Token)", editor);
+        Assert.Contains("if (Visibility != Visibility.Visible) RetireEditorVisit();", editor);
+        Assert.Contains("OnRangeUnloaded(object sender, RoutedEventArgs args) => RetireEditorVisit()", editor);
+        Assert.Contains("saveVisit.Cancel();", editor);
+        Assert.Contains("if (!ownsReturn) return;", editor);
+        Assert.Contains("submittedCopy.Text = JsonSerializer.Serialize(request, JsonOptions);", editor);
+    }
+
 }

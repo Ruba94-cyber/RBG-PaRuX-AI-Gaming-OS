@@ -1900,7 +1900,9 @@ namespace PaRuX.Views
         private async Task CreateOrReviseAsync(WorkflowDto? previous, WorkflowDto? copyFrom = null,
             CreateWorkflowRequest? imported = null, WorkflowDto? restoreStepsFrom = null)
         {
-            XamlRoot? editorRoot = XamlRoot;
+            if (!IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } editorRoot) return;
+            bool EditorWorkspaceCurrent() => IsLoaded && Visibility == Visibility.Visible
+                && ReferenceEquals(XamlRoot, editorRoot);
             bool RestoreIsCurrent() => restoreStepsFrom is null || (previous is not null && editorRoot is not null
                 && IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, editorRoot)
                 && WorkflowStepEditor.CanRestorePreviousSteps(_snapshot, previous, restoreStepsFrom));
@@ -3369,6 +3371,8 @@ namespace PaRuX.Views
                 Header = T("Review or select submitted draft text", "Rivedi o seleziona il testo della bozza inviata"),
                 Content = submittedCopy, Visibility = Visibility.Collapsed
             };
+            using var saveVisit = new CancellationTokenSource();
+            bool OwnsSaveVisit() => !saveVisit.IsCancellationRequested && ReconnectVisitCurrent();
             var dialog = new ContentDialog
             {
                 Title = imported is not null ? T("Review imported template", "Rivedi modello importato")
@@ -3400,6 +3404,14 @@ namespace PaRuX.Views
                     args.Cancel = true;
                     return;
                 }
+                if (!OwnsSaveVisit())
+                {
+                    dialog.IsPrimaryButtonEnabled = false;
+                    error.Text = T("This editor visit ended. Open a new editor to save; this draft was not submitted.",
+                        "Questa sessione dell’editor è terminata. Apri un nuovo editor per salvare; questa bozza non è stata inviata.");
+                    args.Cancel = true;
+                    return;
+                }
                 string draftName = name.Text.Trim();
                 string? draftDescription = string.IsNullOrWhiteSpace(description.Text) ? null : description.Text.Trim();
                 string? failure = WorkflowStepEditor.ValidateForSave(draftName, draftDescription, steps, T("en", "it") == "it");
@@ -3425,8 +3437,11 @@ namespace PaRuX.Views
                 try
                 {
                     error.Text = T("Saving…", "Salvataggio…");
-                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(saveVisit.Token);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(30));
                     WorkflowDto receipt = await WorkflowClient.Current.CreateAsync(request, timeout.Token);
+                    if (!OwnsSaveVisit())
+                        throw new OperationCanceledException(saveVisit.Token);
                     bool confirmed = sourceId is null ? WorkflowStepEditor.ConfirmsSavedVersion(request, previous, receipt)
                         : WorkflowStepEditor.ConfirmsIndependentCopy(request, sourceId, receipt);
                     if (!confirmed)
@@ -3448,19 +3463,26 @@ namespace PaRuX.Views
                 {
                     saving = false;
                     scroll.IsEnabled = true;
-                    dialog.IsPrimaryButtonEnabled = !refreshRequired;
+                    dialog.IsPrimaryButtonEnabled = !refreshRequired && OwnsSaveVisit();
                     deferral.Complete();
                 }
             };
 
             ContentDialogResult result;
+            bool ownsReturn = false;
             long? starterVisibility = null;
             void OnStarterUnloaded(object sender, RoutedEventArgs args) => RetireStarterVisit();
-            void OnRangeUnloaded(object sender, RoutedEventArgs args) => RetireRangeVisit();
+            void RetireEditorVisit()
+            {
+                dialog.IsPrimaryButtonEnabled = false;
+                saveVisit.Cancel();
+                RetireRangeVisit();
+            }
+            void OnRangeUnloaded(object sender, RoutedEventArgs args) => RetireEditorVisit();
             Unloaded += OnRangeUnloaded;
             long rangeVisibility = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
             {
-                if (Visibility != Visibility.Visible) RetireRangeVisit();
+                if (Visibility != Visibility.Visible) RetireEditorVisit();
             });
 
             try
@@ -3474,6 +3496,7 @@ namespace PaRuX.Views
                     });
                 }
                 result = await dialog.ShowAsync();
+                ownsReturn = !saveVisit.IsCancellationRequested && EditorWorkspaceCurrent();
             }
             finally
             {
@@ -3487,6 +3510,7 @@ namespace PaRuX.Views
                     RetireStarterVisit();
                 }
             }
+            if (!ownsReturn) return;
             if (result != ContentDialogResult.Primary || created is null)
             {
                 if (refreshRequired) await RefreshAsync();
