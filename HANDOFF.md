@@ -1,3 +1,5 @@
+- **Windows BIC-10 / benchmark evidence:** The opt-in 50,000-file diagnostic now requires exact declared TRX run/execution identities and a case time inside the same invocation. Sixty synthetic checks and the generic TRX fixtures passed. Actual Windows, LSP and the 50,000-file workload were NOT RUN.
+
 - **Windows BIC-15 / offline packet evidence:** An inconclusive egress receipt can retain its positive operator-reported count without upgrading the verdict or certifying scope. Fifteen synthetic tests passed. No capture, traffic, packet data or native Windows was used.
 
 - **Windows BIC-08 / Chat sources:** Copy the exact final displayed source labels of an ordinary Chat reply without copying answer text, requerying or opening documents. The explicit action requests clipboard history and roaming off and has no ordinary fallback. Sixty-six focused checks and eight inert clipboard cases passed; native WinUI and Windows clipboard were NOT RUN.

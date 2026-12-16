@@ -89,8 +89,20 @@ function Read-PaRuXSemanticBenchmarkMetrics {
     [pscustomobject]$metrics
 }
 
+# Require declared wall-clock attribution, not proof of the host or report authenticity.
+function Read-PaRuXSemanticBenchmarkTime([string]$Text) {
+    $time = [DateTimeOffset]::MinValue
+    if ($Text -cmatch '\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,7})?(?:Z|[+-][0-9]{2}:[0-9]{2})\z' -and
+        !$Text.EndsWith('-00:00', [StringComparison]::Ordinal) -and
+        [DateTimeOffset]::TryParse($Text, [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::None, [ref]$time)) { return $time }
+    return $null
+}
+
 function Read-PaRuXSemanticBenchmarkProof {
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Spec, [ref]$Diagnostic)
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Spec,
+        [Parameter(Mandatory)][DateTimeOffset]$InvocationStart,
+        [Parameter(Mandatory)][DateTimeOffset]$InvocationFinish, [ref]$Diagnostic)
     $reason = 'TRX_UNAVAILABLE'
     try {
         $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
@@ -127,9 +139,27 @@ function Read-PaRuXSemanticBenchmarkProof {
         $reason = 'TRX_EXACT_METHOD_NOT_PASSED'
         $proof = Read-PaRuXTrxEvidenceDocument -Document $doc -RequiredTests @($Spec.Method) -RequiredMethods @($Spec.Method)
         if ($proof.status -cne 'PASS' -or $proof.passed -ne 1 -or $proof.notExecuted -ne 0) { return $null }
-        $reason = 'TRX_EXACT_ROW_OUTPUT_MISSING_OR_AMBIGUOUS'
         $ns = [Xml.XmlNamespaceManager]::new($doc.NameTable)
         $ns.AddNamespace('trx', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
+        $reason = 'TRX_INVOCATION_IDENTITY_UNCONFIRMED'
+        $run = $doc.SelectSingleNode('/trx:TestRun', $ns)
+        $row = $run.SelectSingleNode('trx:Results/trx:UnitTestResult', $ns)
+        $runId = $executionId = [Guid]::Empty
+        if (![Guid]::TryParseExact($run.GetAttribute('id'), 'D', [ref]$runId) -or $runId -eq [Guid]::Empty -or
+            $proof.executionIdentity -cne 'UNIQUE' -or
+            ![Guid]::TryParseExact($row.GetAttribute('executionId'), 'D', [ref]$executionId) -or
+            $executionId -eq [Guid]::Empty) { return $null }
+        $reason = 'TRX_INVOCATION_TIME_UNCONFIRMED'
+        $times = $run.SelectNodes('trx:Times', $ns)
+        if ($times.Count -ne 1 -or $InvocationStart -ge $InvocationFinish) { return $null }
+        $runStart = Read-PaRuXSemanticBenchmarkTime ($times[0].GetAttribute('start'))
+        $runFinish = Read-PaRuXSemanticBenchmarkTime ($times[0].GetAttribute('finish'))
+        $caseStart = Read-PaRuXSemanticBenchmarkTime ($row.GetAttribute('startTime'))
+        $caseFinish = Read-PaRuXSemanticBenchmarkTime ($row.GetAttribute('endTime'))
+        if ($null -eq $runStart -or $null -eq $runFinish -or $null -eq $caseStart -or $null -eq $caseFinish -or
+            $runStart -lt $InvocationStart -or $runFinish -gt $InvocationFinish -or $runStart -ge $runFinish -or
+            $caseStart -lt $runStart -or $caseStart -ge $caseFinish -or $caseFinish -gt $runFinish) { return $null }
+        $reason = 'TRX_EXACT_ROW_OUTPUT_MISSING_OR_AMBIGUOUS'
         $output = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult/trx:Output/trx:StdOut', $ns)
         if ($output.Count -ne 1 -or $output[0].ChildNodes.Count -ne 1 -or
             $output[0].FirstChild.NodeType -notin @([Xml.XmlNodeType]::Text, [Xml.XmlNodeType]::CDATA)) { return $null }

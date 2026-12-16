@@ -203,16 +203,19 @@ try {
         Save-RunSummary 'IN_PROGRESS' 'results'
         $result = Join-Path $out "$($batch.Name).log"
         $hangTimeout = if ($null -ne $benchmark) { '45m' } else { '8m' }
+        $invocationStart = [DateTimeOffset]::UtcNow
         dotnet test $project -c $Configuration @platformProperties --no-build --nologo --filter $batch.Filter --blame-hang-timeout $hangTimeout --results-directory $out `
             --logger "trx;LogFileName=$($batch.Name).trx" -- "xUnit.MaxParallelThreads=$threadsUsed" *> $result
         $code = $LASTEXITCODE
+        $invocationFinish = [DateTimeOffset]::UtcNow
         $summary = (Select-String -LiteralPath $result -Pattern 'Superato!|Non superato!|Passed!|Failed!' | Select-Object -Last 1).Line
         Write-Progressline "BATCH $($batch.Name) exit=$code $summary"
         Assert-RunSource $runSummary.stage
         $benchmarkDiagnostic = if ($code -eq 0) { 'TRX_UNAVAILABLE' } else { 'TEST_PROCESS_NONZERO' }
         $proof = if ($code -eq 0) {
             if ($null -ne $benchmark) {
-                Read-PaRuXSemanticBenchmarkProof -Path $report -Spec $benchmark -Diagnostic ([ref]$benchmarkDiagnostic)
+                Read-PaRuXSemanticBenchmarkProof -Path $report -Spec $benchmark -InvocationStart $invocationStart `
+                    -InvocationFinish $invocationFinish -Diagnostic ([ref]$benchmarkDiagnostic)
             }
             else { Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected -RequiredMethods $batch.Methods }
         }

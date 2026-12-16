@@ -25,6 +25,8 @@ function MetricsText($Spec) {
     return $lines -join "`r`n"
 }
 
+$PSDefaultParameterValues['Read-PaRuXSemanticBenchmarkProof:InvocationStart'] = [DateTimeOffset]'2026-01-01T10:00:00Z'
+$PSDefaultParameterValues['Read-PaRuXSemanticBenchmarkProof:InvocationFinish'] = [DateTimeOffset]'2026-01-01T10:05:00Z'
 $work = Join-Path ([IO.Path]::GetTempPath()) ('parux-semantic-proof-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
@@ -35,8 +37,9 @@ try {
         $name = $Method.Substring($lastDot + 1)
         $encoded = [Security.SecurityElement]::Escape($Text)
         @"
-<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
-  <Results><UnitTestResult outcome="$Outcome" testName="$Method" testId="01"><Output><StdOut>$encoded</StdOut></Output></UnitTestResult></Results>
+<TestRun id="a1234567-0000-0000-0000-000000000001" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times start="2026-01-01T11:00:01.1234567+01:00" finish="2026-01-01T10:04:59Z" />
+  <Results><UnitTestResult executionId="a1234567-0000-0000-0000-000000000002" startTime="2026-01-01T10:00:02Z" endTime="2026-01-01T10:04:58Z" outcome="$Outcome" testName="$Method" testId="01"><Output><StdOut>$encoded</StdOut></Output></UnitTestResult></Results>
   <TestDefinitions><UnitTest id="01"><TestMethod className="$class" name="$name" /></UnitTest></TestDefinitions>
   <ResultSummary outcome="Completed"><Counters total="1" executed="1" passed="1" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" notExecuted="0" /></ResultSummary>
 </TestRun>
@@ -102,6 +105,14 @@ try {
         @{ Path = $trx; Xml = TestXml $spec.Method $text 'NotExecuted'; Expected = 'TRX_EXACT_METHOD_NOT_PASSED' },
         @{ Path = $trx; Xml = $original.Replace('<Output>', '<NotRowOutput>').Replace('</Output>', '</NotRowOutput>'); Expected = 'TRX_EXACT_ROW_OUTPUT_MISSING_OR_AMBIGUOUS' },
         @{ Path = $trx; Xml = TestXml $spec.Method "$text`nBENCH50K unexpected=$canary"; Expected = 'BENCHMARK_METRICS_REJECTED' },
+        @{ Path = $trx; Xml = $original.Replace(' id="a1234567-0000-0000-0000-000000000001"', ''); Expected = 'TRX_INVOCATION_IDENTITY_UNCONFIRMED' },
+        @{ Path = $trx; Xml = $original.Replace(' executionId="a1234567-0000-0000-0000-000000000002"', ''); Expected = 'TRX_INVOCATION_IDENTITY_UNCONFIRMED' },
+        @{ Path = $trx; Xml = $original.Replace('11:00:01.1234567+01:00', '11:00:01.1234567'); Expected = 'TRX_INVOCATION_TIME_UNCONFIRMED' },
+        @{ Path = $trx; Xml = $original.Replace('2026-01-01T11:00:01.1234567+01:00', '2026-01-01T09:59:59Z'); Expected = 'TRX_INVOCATION_TIME_UNCONFIRMED' },
+        @{ Path = $trx; Xml = $original.Replace('10:04:59Z', '10:05:01Z'); Expected = 'TRX_INVOCATION_TIME_UNCONFIRMED' },
+        @{ Path = $trx; Xml = $original.Replace('10:00:02Z', '10:00:01Z'); Expected = 'TRX_INVOCATION_TIME_UNCONFIRMED' },
+        @{ Path = $trx; Xml = $original.Replace('10:04:58Z', '10:05:00Z'); Expected = 'TRX_INVOCATION_TIME_UNCONFIRMED' },
+        @{ Path = $trx; Xml = $original.Replace('<Times', '<MissingTimes'); Expected = 'TRX_INVOCATION_TIME_UNCONFIRMED' },
         @{ Path = $trx; Xml = $original; Expected = 'VERIFIED' }
     )
     foreach ($fixture in $classificationFixtures) {
@@ -137,4 +148,6 @@ Check ($runner.Contains('$null -eq $benchmark -and $source.Clean -and -not $Rest
 Check ($runner.Contains("evidenceDiagnostic = 'NOT_RUN'") -and
     $runner.Contains('$runSummary.benchmark.evidenceDiagnostic = $benchmarkDiagnostic') -and
     $runner.Contains('TEST_PROCESS_NONZERO')) 'existing runner persists only fixed benchmark-stage diagnostics'
+Check ($runner.Contains('Read-PaRuXSemanticBenchmarkProof -Path $report -Spec $benchmark -InvocationStart $invocationStart') -and
+    $runner.Contains('-InvocationFinish $invocationFinish -Diagnostic')) 'dedicated benchmark proof uses invocation boundaries'
 Write-Host "Semantic index benchmark: $count synthetic receipt checks PASS. 50k execution and Windows acceptance NOT RUN."
