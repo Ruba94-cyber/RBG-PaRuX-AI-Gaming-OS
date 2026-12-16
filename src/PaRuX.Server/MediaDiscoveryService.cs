@@ -691,25 +691,50 @@ internal sealed class MediaDiscoveryService
         foreach (string capability in Queries.SelectMany(q => MediaDiscoveryPolicy.CapabilitiesForPipelineTag(q.PipelineTag))
                      .Distinct(StringComparer.Ordinal))
         {
-            foreach (var f in eligible.Where(e => MediaDiscoveryPolicy.CapabilitiesForPipelineTag(e.Tag).Contains(capability, StringComparer.Ordinal))
-                         .OrderByDescending(e => e.Repo.Downloads).Take(CapabilityInspectionSlots))
+            var forCapability = ByPopularity(eligible.Where(e =>
+                MediaDiscoveryPolicy.CapabilitiesForPipelineTag(e.Tag).Contains(capability, StringComparer.Ordinal)));
+            int start = candidatesToInspect.Count;
+            if (capability == ModelCapabilityIds.VideoGenerate)
             {
-                if (candidatesToInspect.Count >= MaxRepositoryInspections) break;
+                // Both publisher-declared video pipelines enter the same broad
+                // capability. Keep a slot for each before popularity can exhaust
+                // it, without assuming that any listed file passes graph admission.
+                foreach (string videoPipeline in new[] { "text-to-video", "image-to-video" })
+                {
+                    if (candidatesToInspect.Count >= MaxRepositoryInspections) break;
+                    var lane = forCapability.Where(f => f.Tag == videoPipeline
+                        && f.Repo.PipelineTag == videoPipeline && !selected.Contains(f.Repo.Id));
+                    var choice = lane.FirstOrDefault(f => f.Trending);
+                    if (choice.Repo is null) choice = lane.FirstOrDefault();
+                    if (choice.Repo is not null && selected.Add(choice.Repo.Id))
+                        candidatesToInspect.Add((choice.Repo, choice.Tag));
+                }
+            }
+            foreach (var f in forCapability)
+            {
+                if (candidatesToInspect.Count >= MaxRepositoryInspections
+                    || candidatesToInspect.Count - start >= CapabilityInspectionSlots) break;
                 if (selected.Add(f.Repo.Id)) candidatesToInspect.Add((f.Repo, f.Tag));
             }
         }
-        foreach (var f in eligible.Where(e => e.Trending && candidatesToInspect.All(c => c.Repo.Id != e.Repo.Id)).OrderByDescending(e => e.Repo.Downloads))
+        foreach (var f in ByPopularity(eligible.Where(e => e.Trending)))
         {
             if (candidatesToInspect.Count >= MaxRepositoryInspections) break;
             if (selected.Add(f.Repo.Id)) candidatesToInspect.Add((f.Repo, f.Tag));
         }
-        foreach (var f in eligible.OrderByDescending(e => e.Repo.Downloads))
+        foreach (var f in ByPopularity(eligible))
         {
             if (candidatesToInspect.Count >= MaxRepositoryInspections) break;
             if (selected.Add(f.Repo.Id)) candidatesToInspect.Add((f.Repo, f.Tag));
         }
 
         return candidatesToInspect;
+
+        static IOrderedEnumerable<(MediaRepoSummary Repo, string Tag, bool Trending)> ByPopularity(
+            IEnumerable<(MediaRepoSummary Repo, string Tag, bool Trending)> rows) =>
+            rows.OrderByDescending(row => row.Repo.Downloads)
+                .ThenByDescending(row => row.Repo.LastModifiedUtc is { Kind: DateTimeKind.Utc } updated ? updated : DateTime.MinValue)
+                .ThenBy(row => row.Repo.Id, StringComparer.Ordinal);
     }
 
     private bool ReviewStillMatches(MediaDiscoveryCatalog catalog, MediaRepoSummary repo,

@@ -1,3 +1,5 @@
+- **Windows BIC-13 / Media discovery:** Inside the unchanged inspection cap, the video cohort preserves a slot for each publisher-declared text-to-video and image-to-video lane. Ranking uses available provider signals; artifact admission and download authority are unchanged. Seventy-eight offline checks passed. Live discovery, transfer and native Windows were NOT RUN.
+
 - **Windows Incognito / Chat:** The privacy badge follows the current local conversation visit even if Core status is unavailable or late, with a localized accessibility label for Chat history and sync. Ten scoped offline checks and seven exact inert lifecycle assertions passed. Native WinUI, Narrator and paired history isolation were NOT RUN.
 
 - **Windows BIC-13 / Chat storyboard:** Ordinary Chat can change only the motion description of a uniquely named saved pinned-storyboard scene, using its quoted exact title. The title, still prompt and prior media are not overwritten. One hundred focused linked policy and source-wiring checks passed; no actual saved-history transaction, native WinUI or render ran.
