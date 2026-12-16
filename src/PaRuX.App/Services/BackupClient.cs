@@ -32,6 +32,14 @@ namespace PaRuX.Services
             return await SendExportForArchiveAsync(Http, request, ct).ConfigureAwait(false);
         }
 
+        internal async Task<long> ExportToStageAsync(System.IO.Stream destination, CancellationToken ct)
+        {
+            ServerBootstrap bootstrap = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
+            using var request = new HttpRequestMessage(HttpMethod.Get, bootstrap.Endpoint.TrimEnd('/') + "/api/v2/backup/export");
+            request.Headers.Add("X-PaRuX-Token", bootstrap.Token);
+            return await SendExportToStageAsync(Http, request, destination, ct).ConfigureAwait(false);
+        }
+
         /// <summary>Deletes the automatic pre-restore safety snapshots. Returns how many were removed.</summary>
         public async Task<int> ClearSafetySnapshotsAsync(CancellationToken ct)
         {

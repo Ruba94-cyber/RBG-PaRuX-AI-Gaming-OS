@@ -1448,8 +1448,8 @@ namespace PaRuX.Views
                 }
 
                 ShowBackupStatus(T("Preparing a new local backup copy…", "Preparazione di una nuova copia di backup locale…"));
-                string? published = await CorporateBackupExportCopy.PrepareAndSaveAsync(
-                    destination, BackupClient.Current.ExportAsync, DateTime.UtcNow, Guid.NewGuid(), OwnsVisit, lifetime.Token);
+                string? published = await CorporateBackupExportCopy.SaveStreamedCopyAsync(
+                    destination, BackupClient.Current.ExportToStageAsync, DateTime.UtcNow, Guid.NewGuid(), OwnsVisit, lifetime.Token);
                 if (!OwnsVisit()) return;
                 if (published is null)
                 {

@@ -162,14 +162,24 @@ public sealed class BackupService
 
     public Task<byte[]> ExportAsync(CancellationToken ct) => ExportCoreAsync(ct, null);
 
+    private async Task<byte[]> ExportCoreAsync(CancellationToken ct, List<string>? unsnapshottable)
+    {
+        using var buffer = new MemoryStream();
+        await WriteArchiveAsync(buffer, ct, unsnapshottable).ConfigureAwait(false);
+        return buffer.ToArray();
+    }
+
     /// <summary>
     /// Exports every store. With <paramref name="unsnapshottable"/> == null any failing store aborts the export
     /// (the user-facing backup must never silently omit data). With a list, a store that cannot be exported
     /// (missing/corrupt) is recorded by name and omitted from the archive and manifest instead; this is used only
     /// for the pre-restore safety snapshot, which must work even when the live data is what is being repaired.
     /// </summary>
-    private async Task<byte[]> ExportCoreAsync(CancellationToken ct, List<string>? unsnapshottable)
+    internal async Task WriteArchiveAsync(Stream destination, CancellationToken ct,
+        List<string>? unsnapshottable = null, ExecutionProfileStatus? profiles = null)
     {
+        if (profiles is not null) ExecutionProfileStore.ValidateBackupForImport(profiles);
+
         bool TrySnapshot(string label, Action snapshot)
         {
             if (unsnapshottable == null) { snapshot(); return true; }
@@ -372,10 +382,19 @@ public sealed class BackupService
             RemoteAccessService.RemoteAccessSettingsBackup? remoteAccessSettings = _remoteAccess.ExportSettingsForBackup();
             manifest.Contents.RemoteAccessSettingsIncluded = remoteAccessSettings != null;
 
-            using var zipStream = new MemoryStream();
-            using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Create, leaveOpen: true))
+            if (profiles is not null)
+            {
+                manifest.Contents.ExecutionProfilesIncluded = true;
+                manifest.Contents.VisualContextIncluded = false;
+                manifest.Contents.VisualContextBackupPolicy = ExecutionProfileBackupService.VisualContextBackupPolicy;
+            }
+
+            ct.ThrowIfCancellationRequested();
+            using (var archive = new ZipArchive(destination, ZipArchiveMode.Create, leaveOpen: true))
             {
                 await WriteJsonEntryAsync(archive, "manifest.json", manifest, ct).ConfigureAwait(false);
+                if (profiles is not null)
+                    await WriteJsonEntryAsync(archive, ExecutionProfileBackupService.EntryName, profiles, ct).ConfigureAwait(false);
                 if (conversationsOk) await WriteFileEntryAsync(archive, "conversations.db", conversationsTemp, ct).ConfigureAwait(false);
                 if (memoryOk) await WriteFileEntryAsync(archive, "memory.db", memoryTemp, ct).ConfigureAwait(false);
                 if (ragSources != null) await WriteJsonEntryAsync(archive, "rag-sources.json", ragSources, ct).ConfigureAwait(false);
@@ -405,7 +424,7 @@ public sealed class BackupService
                 if (autoFallbackSetting.HasValue) await WriteJsonEntryAsync(archive, "auto-fallback.json", autoFallbackSetting.Value, ct).ConfigureAwait(false);
                 if (remoteAccessSettings != null) await WriteJsonEntryAsync(archive, "remote-access-settings.json", remoteAccessSettings, ct).ConfigureAwait(false);
             }
-            return zipStream.ToArray();
+            ct.ThrowIfCancellationRequested();
         }
         finally
         {

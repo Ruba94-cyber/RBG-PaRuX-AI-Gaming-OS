@@ -46,10 +46,11 @@ public static class ProductV2Endpoints
             if (!IsDesktopOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
             try
             {
-                byte[] bytes = await new ExecutionProfileBackupService(backups, ExecutionProfileStore.Current)
-                    .ExportAsync(ct).ConfigureAwait(false);
-                BackupImportGuardMiddleware.EnsureRestorable(bytes);
-                return Results.File(bytes, "application/zip", "PaRuX-backup-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + ".zip");
+                FileStream archive = await new ExecutionProfileBackupService(backups, ExecutionProfileStore.Current)
+                    .PrepareExportAsync(ct).ConfigureAwait(false);
+                context.Response.RegisterForDispose(archive);
+                return Results.File(archive, "application/zip",
+                    "PaRuX-backup-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + ".zip", enableRangeProcessing: false);
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
             {

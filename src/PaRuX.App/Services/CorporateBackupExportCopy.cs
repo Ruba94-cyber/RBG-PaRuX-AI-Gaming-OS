@@ -81,16 +81,28 @@ internal static class CorporateBackupExportCopy
         }
         return new FileStream(staging, new FileStreamOptions
         {
-            Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,
+            Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.None,
             BufferSize = 64 * 1024, Options = options, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
         });
     }
 
-    internal static async Task<string?> SaveCopyAsync(Destination destination, ReadOnlyMemory<byte> admittedArchive,
+    internal static Task<string?> SaveCopyAsync(Destination destination, ReadOnlyMemory<byte> admittedArchive,
         DateTime utc, Guid nonce, Func<bool> ownsVisit, CancellationToken ct)
     {
-        if (admittedArchive.IsEmpty || utc.Kind != DateTimeKind.Utc || nonce == Guid.Empty)
-            throw new ArgumentException("A verified nonempty backup and new copy name are required.");
+        if (admittedArchive.IsEmpty) throw new ArgumentException("A verified nonempty backup is required.");
+        return SaveStreamedCopyAsync(destination, async (stage, token) =>
+        {
+            await stage.WriteAsync(admittedArchive, token);
+            return admittedArchive.Length;
+        }, utc, nonce, ownsVisit, ct);
+    }
+
+    internal static async Task<string?> SaveStreamedCopyAsync(Destination destination,
+        Func<Stream, CancellationToken, Task<long>> writeAdmittedArchive, DateTime utc, Guid nonce,
+        Func<bool> ownsVisit, CancellationToken ct)
+    {
+        if (utc.Kind != DateTimeKind.Utc || nonce == Guid.Empty)
+            throw new ArgumentException("A new UTC backup copy name is required.");
         if (!Current()) return null;
 
         string name = NewName(utc, nonce);
@@ -98,6 +110,7 @@ internal static class CorporateBackupExportCopy
         string staging = Path.Combine(destination.DirectoryPath, name + ".partial");
         bool created = false;
         DateTime? stagedUtc = null;
+        long verifiedLength = 0;
         try
         {
             await using (var stream = CreatePrivateStage(staging))
@@ -105,13 +118,16 @@ internal static class CorporateBackupExportCopy
                 created = true;
                 if (!Current()) return null;
                 stagedUtc = OperatingSystem.IsWindows() ? File.GetCreationTimeUtc(staging) : null;
-                await stream.WriteAsync(admittedArchive, ct);
+                verifiedLength = await writeAdmittedArchive(stream, ct);
+                if (!Current() || verifiedLength <= 0 || verifiedLength > BackupTransferLimits.MaximumCompressedImportBytes
+                    || stream.Length != verifiedLength)
+                    return null;
                 await stream.FlushAsync(ct);
             }
             if (!Current()) return null;
             var partial = new FileInfo(staging);
             if ((partial.Attributes & (FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath)) != 0
-                || partial.Length != admittedArchive.Length
+                || partial.Length != verifiedLength
                 || (stagedUtc is { } createdTime && partial.CreationTimeUtc != createdTime))
                 return null;
             if (!ownsVisit() || ct.IsCancellationRequested) return null;

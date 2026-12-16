@@ -32,10 +32,29 @@ public sealed class ExecutionProfileBackupService
         _profiles = profiles ?? throw new ArgumentNullException(nameof(profiles));
     }
 
-    public async Task<byte[]> ExportAsync(CancellationToken ct)
+    internal async Task<FileStream> PrepareExportAsync(CancellationToken ct)
     {
-        byte[] archive = await _backups.ExportAsync(ct).ConfigureAwait(false);
-        return AddProfiles(archive, _profiles.ExportForBackup());
+        ct.ThrowIfCancellationRequested();
+        var staging = new FileStream(
+            Path.Combine(CorporateTempFiles.Root, "parux-v2-backup-" + Guid.NewGuid().ToString("N") + ".zip"),
+            FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 64 * 1024,
+            FileOptions.DeleteOnClose | FileOptions.Asynchronous | FileOptions.SequentialScan);
+        try
+        {
+            using (var bounded = new BoundedBackupArchiveWriter(staging,
+                BackupTransferLimits.MaximumCompressedImportBytes, ct))
+                await _backups.WriteArchiveAsync(bounded, ct, profiles: _profiles.ExportForBackup()).ConfigureAwait(false);
+            await staging.FlushAsync(ct).ConfigureAwait(false);
+            staging.Position = 0;
+            BackupImportGuardMiddleware.EnsureRestorable(staging, ct);
+            ct.ThrowIfCancellationRequested();
+            return staging;
+        }
+        catch
+        {
+            await staging.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     internal async Task<BackupImportResult> ImportAdmittedAsync(

@@ -69,6 +69,26 @@ public sealed class CorporateBackupExportCopyTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_root.FullName, Name + ".partial")));
     }
 
+    [Theory]
+    [InlineData("bad-framing")]
+    [InlineData("bad-count")]
+    [InlineData("retired")]
+    public async Task Stream_failure_does_not_publish_or_retain_its_own_partial(string scenario)
+    {
+        bool owns = true;
+        async Task<long> Write(Stream stage, CancellationToken ct)
+        {
+            await stage.WriteAsync(Zip("synthetic staged bytes"), ct);
+            if (scenario == "bad-framing") throw new IOException("synthetic refusal");
+            if (scenario == "retired") owns = false;
+            return scenario == "bad-count" ? stage.Length + 1 : stage.Length;
+        }
+        var task = CorporateBackupExportCopy.SaveStreamedCopyAsync(Destination, Write, Utc, Nonce, () => owns, default);
+        if (scenario == "bad-framing") await Assert.ThrowsAsync<IOException>(() => task);
+        else Assert.Null(await task);
+        Assert.Empty(_root.GetFileSystemInfos());
+    }
+
     [Fact]
     public async Task A_stage_name_collision_never_truncates_or_deletes_the_existing_partial()
     {
@@ -176,7 +196,9 @@ public sealed class CorporateBackupExportCopyTests : IDisposable
         Assert.Contains("new FileSavePicker", view[a..b]);
         string corporate = view[b..c];
         Assert.Contains("new FolderPicker", corporate);
-        Assert.Contains("destination, BackupClient.Current.ExportAsync,", corporate);
+        Assert.Contains("destination, BackupClient.Current.ExportToStageAsync,", corporate);
+        Assert.Contains("CorporateBackupExportCopy.SaveStreamedCopyAsync", corporate);
+        Assert.DoesNotContain("BackupClient.Current.ExportAsync", corporate);
         Assert.Contains("if (!OwnsVisit()) return;", corporate);
         Assert.DoesNotContain("WriteBytesAsync", corporate);
         Assert.DoesNotContain("+ folder.Path", corporate);

@@ -85,6 +85,34 @@ public sealed class BackupResilienceTests : IDisposable
         return new Instance(mcp) { Conversations = conversations, Memory = memory, Backups = backups };
     }
 
+    [Fact]
+    public async Task V2_streamed_export_has_the_legacy_members_and_a_single_valid_profile_sidecar()
+    {
+        using var app = Start();
+        var profiles = new ExecutionProfileStore(ServerDir);
+        profiles.SetQuality(ExecutionQualityProfile.Overnight);
+        using var legacy = new MemoryStream(await app.Backups.ExportAsync(default), writable: false);
+        using var original = new ZipArchive(legacy, ZipArchiveMode.Read);
+        var service = new ExecutionProfileBackupService(app.Backups, profiles);
+        string staging;
+        await using (FileStream prepared = await service.PrepareExportAsync(default))
+        {
+            staging = prepared.Name;
+            Assert.Equal(0, prepared.Position);
+            var sidecar = ExecutionProfileBackupService.InspectAdmittedArchive(prepared, default);
+            Assert.NotNull(sidecar);
+            Assert.Equal(ExecutionQualityProfile.Overnight, sidecar.ActiveQualityProfile);
+            Assert.Equal(0, prepared.Position);
+            using var archive = new ZipArchive(prepared, ZipArchiveMode.Read, leaveOpen: true);
+            Assert.Equal(original.Entries.Select(e => e.FullName).Append(ExecutionProfileBackupService.EntryName)
+                    .OrderBy(x => x, StringComparer.Ordinal),
+                archive.Entries.Select(e => e.FullName).OrderBy(x => x, StringComparer.Ordinal));
+            Assert.Single(archive.Entries.Where(e => e.FullName == "manifest.json"));
+            Assert.DoesNotContain(archive.Entries, e => e.FullName == "visual-context-v2.db");
+        }
+        Assert.False(File.Exists(staging));
+    }
+
     private RepoIndexStageEvidence.PreparedRepoProjection PrepareRepository(string name)
     {
         string root = Path.Combine(_root, name);

@@ -138,10 +138,15 @@ public sealed class BackupImportGuardMiddleware
     /// </summary>
     internal static void EnsureRestorable(byte[] archive)
     {
-        if (archive.LongLength > MaximumCompressedBytes)
-            throw new InvalidDataException("This backup would exceed the 8 GiB import limit, so PaRuX could not restore it.");
         using var stream = new MemoryStream(archive, writable: false);
-        ValidateArchive(stream, long.MaxValue);
+        EnsureRestorable(stream, CancellationToken.None);
+    }
+
+    internal static void EnsureRestorable(Stream archive, CancellationToken ct)
+    {
+        if (!archive.CanSeek || archive.Position != 0 || archive.Length <= 0 || archive.Length > MaximumCompressedBytes)
+            throw new InvalidDataException("This backup is not a complete archive within the 8 GiB import limit.");
+        ValidateArchive(archive, long.MaxValue, ct);
     }
 
     /// <summary>Free space on the volume restores are unpacked to, less a safety headroom.</summary>

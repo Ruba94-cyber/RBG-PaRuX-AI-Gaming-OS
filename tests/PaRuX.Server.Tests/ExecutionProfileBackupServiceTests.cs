@@ -86,6 +86,22 @@ public sealed class ExecutionProfileBackupServiceTests
         Assert.Throws<InvalidDataException>(() => ExecutionProfileBackupService.ReadAndValidateProfiles(archive));
     }
 
+    [Fact]
+    public async Task Sequential_archive_writer_bounds_sync_and_async_writes_without_owning_the_file()
+    {
+        using var stage = new MemoryStream();
+        using (var bounded = new BoundedBackupArchiveWriter(stage, 7, default))
+        {
+            bounded.Write(new byte[3]);
+            await bounded.WriteAsync(new byte[3]);
+            Assert.Throws<InvalidDataException>(() => bounded.Write(new byte[2]));
+            await Assert.ThrowsAsync<InvalidDataException>(() => bounded.WriteAsync(new byte[2]).AsTask());
+            bounded.WriteByte(42);
+        }
+        Assert.Equal(7, stage.Length);
+        Assert.Equal(42, stage.ToArray()[^1]);
+    }
+
     private static byte[] CreateLegacyArchive(bool executionProfilesIncluded = false)
     {
         using var stream = new MemoryStream();
