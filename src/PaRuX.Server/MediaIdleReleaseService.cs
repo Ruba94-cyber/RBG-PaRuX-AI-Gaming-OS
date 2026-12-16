@@ -32,10 +32,17 @@ public sealed class MediaIdleReleaseService
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         long? ExplicitIdleStartTransition = null);
 
+    internal sealed record AssistantReleaseAttempt(bool? Confirmed,
+        Func<CancellationToken, Task<AssistantReleaseAttempt>>? RetryBeforeProbe = null, bool ProcessGateBusy = false)
+    {
+        internal static AssistantReleaseAttempt BusyBeforeProbe(
+            Func<CancellationToken, Task<AssistantReleaseAttempt>>? retry) => new(false, retry, true);
+    }
+
     internal sealed record Hooks(
         Func<bool> GamingActive,
         Func<CancellationToken, Func<bool>?, Task<bool>> Free,
-        Func<CancellationToken, Func<bool>?, Task<bool?>> ReleaseAssistant,
+        Func<CancellationToken, Func<bool>?, Task<AssistantReleaseAttempt>> ReleaseAssistant,
         Func<long, (MediaExecutionCoordinator.IdleReleaseAdmission Outcome, MediaExecutionCoordinator.Lease? Lease)> TryAcquireLease,
         Func<TimeSpan, CancellationToken, Task> Delay,
         Func<DateTime> UtcNow,
@@ -57,7 +64,7 @@ public sealed class MediaIdleReleaseService
         : this(new Hooks(
             () => runtime.GamingMode,
             process.TryFreeOwnedIdleMediaCacheAsync,
-            process.TryReleaseIdleMediaAssistantAsync,
+            process.AttemptIdleMediaAssistantReleaseAsync,
             MediaExecutionCoordinator.Current.TryAcquireIdleRelease,
             (delay, ct) => Task.Delay(delay, ct),
             () => DateTime.UtcNow,
@@ -273,49 +280,71 @@ public sealed class MediaIdleReleaseService
                 await _hooks.Delay(BusyRetryDelay, timer.Token).ConfigureAwait(false);
             }
 
-            await using MediaExecutionCoordinator.Lease lease = acquired;
-            timer.Token.ThrowIfCancellationRequested();
-            if (!IsCurrent(timer)) return;
-            if (GamingBlocksCleanup())
-            {
-                Publish(timer, "skipped", "Gaming Mode interrupted this idle cycle; the timer did not attempt release.");
-                return;
-            }
-
-            if (ExplicitScopeRetired())
-            {
-                Publish(timer, "skipped", explicitRetired);
-                return;
-            }
-
             bool freed = false;
             string? freeError = null;
-            try { freed = await _hooks.Free(timer.Token, actionScope).ConfigureAwait(false); }
-            catch (Exception ex) when (IsStepFailure(ex, timer.Token))
-            { freeError = ex.GetType().Name; }
-
-            timer.Token.ThrowIfCancellationRequested();
-            if (!IsCurrent(timer)) return;
-            if (GamingBlocksCleanup())
-            {
-                Publish(timer, "skipped", "Gaming Mode interrupted the idle cycle during cache release; the timer did not touch the media assistant.", freed);
-                return;
-            }
-
-            if (ExplicitScopeRetired())
-            {
-                Publish(timer, "skipped", explicitRetired, freed);
-                return;
-            }
-
-            // The cache endpoint and the dedicated assistant have separate ownership and failure modes.
-            bool? assistantReleased;
             string? assistantError = null;
-            try { assistantReleased = await _hooks.ReleaseAssistant(timer.Token, actionScope).ConfigureAwait(false); }
-            catch (Exception ex) when (IsStepFailure(ex, timer.Token))
+            AssistantReleaseAttempt assistant = new(null);
+            await using (acquired)
             {
-                assistantReleased = false;
-                assistantError = ex.GetType().Name;
+                if (!CanContinue("Gaming Mode interrupted this idle cycle; the timer did not attempt release.", null))
+                    return;
+
+                try { freed = await _hooks.Free(timer.Token, actionScope).ConfigureAwait(false); }
+                catch (Exception ex) when (IsStepFailure(ex, timer.Token))
+                { freeError = ex.GetType().Name; }
+
+                if (!CanContinue("Gaming Mode interrupted the idle cycle during cache release; the timer did not touch the media assistant.", freed))
+                    return;
+
+                // The first callback captures the exact launch. Only an
+                // unattempted probe with a retained launch can be resumed.
+                assistant = await AttemptAssistant(ct => _hooks.ReleaseAssistant(ct, actionScope)).ConfigureAwait(false);
+            }
+
+            for (int attempt = 0; assistant.ProcessGateBusy && assistant.RetryBeforeProbe is { } retry
+                && attempt < BusyRetryCount; attempt++)
+            {
+                // Do not hold maintenance capacity while the foreground
+                // transition settles. Re-admit the same ended job, never ComfyUI.
+                await _hooks.Delay(BusyRetryDelay, timer.Token).ConfigureAwait(false);
+                if (!CanContinue(GamingInterruptedObservation, freed)) return;
+                var admission = _hooks.TryAcquireLease(endedTransition);
+                if (admission.Outcome is MediaExecutionCoordinator.IdleReleaseAdmission.Superseded
+                    or MediaExecutionCoordinator.IdleReleaseAdmission.Quarantined)
+                    break;
+                if (admission.Outcome != MediaExecutionCoordinator.IdleReleaseAdmission.Acquired || admission.Lease is null)
+                    continue;
+                await using (admission.Lease)
+                {
+                    if (!CanContinue(GamingInterruptedObservation, freed)) return;
+                    assistant = await AttemptAssistant(retry).ConfigureAwait(false);
+                }
+            }
+
+            bool? assistantReleased = assistant.Confirmed;
+
+            bool CanContinue(string gamingMessage, bool? cache)
+            {
+                timer.Token.ThrowIfCancellationRequested();
+                if (!IsCurrent(timer)) return false;
+                if (GamingBlocksCleanup())
+                {
+                    Publish(timer, "skipped", gamingMessage, cache);
+                    return false;
+                }
+                if (!ExplicitScopeRetired()) return true;
+                Publish(timer, "skipped", explicitRetired, cache);
+                return false;
+            }
+
+            async Task<AssistantReleaseAttempt> AttemptAssistant(Func<CancellationToken, Task<AssistantReleaseAttempt>> attempt)
+            {
+                try { return await attempt(timer.Token).ConfigureAwait(false); }
+                catch (Exception ex) when (IsStepFailure(ex, timer.Token))
+                {
+                    assistantError = ex.GetType().Name;
+                    return new(false);
+                }
             }
 
             timer.Token.ThrowIfCancellationRequested();
@@ -328,17 +357,18 @@ public sealed class MediaIdleReleaseService
             string media = freed ? "ComfyUI acknowledged the cache unload request; memory recovery is not measured."
                 : freeError is not null ? "ComfyUI cache release failed: " + freeError + "."
                 : "The current ComfyUI listener did not confirm the cache unload request.";
-            string assistant = assistantReleased switch
+            string assistantMessage = assistantReleased switch
             {
                 true => " The verified media assistant process exited; memory recovery is not measured.",
                 false when assistantError is not null => " Media assistant release failed: " + assistantError + ".",
+                false when assistant.ProcessGateBusy => " No media assistant probe was admitted; its process gate was busy.",
                 false => " The media assistant could not be safely unloaded.",
                 null => " No media assistant stop was confirmed."
             };
             string state = freed && assistantReleased == true ? "released"
                 : freed || assistantReleased == true ? "partially-released"
                 : freeError is not null || assistantError is not null ? "failed" : "not-released";
-            Publish(timer, state, media + assistant, freed, assistantReleased);
+            Publish(timer, state, media + assistantMessage, freed, assistantReleased);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)

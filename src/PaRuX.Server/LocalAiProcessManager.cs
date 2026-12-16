@@ -2738,34 +2738,55 @@ public sealed class LocalAiProcessManager
     /// profile or starts a replacement. A bounded slot probe protects out-of-band loopback work.
     /// Null means no eligible assistant stop was observed; false means release was not confirmed.
     /// </summary>
-    internal async Task<bool?> TryReleaseIdleMediaAssistantAsync(CancellationToken ct, Func<bool>? explicitScope = null)
+    internal async Task<bool?> TryReleaseIdleMediaAssistantAsync(CancellationToken ct, Func<bool>? explicitScope = null) =>
+        (await AttemptIdleMediaAssistantReleaseAsync(ct, explicitScope).ConfigureAwait(false)).Confirmed;
+
+    internal Task<MediaIdleReleaseService.AssistantReleaseAttempt> AttemptIdleMediaAssistantReleaseAsync(
+        CancellationToken ct, Func<bool>? explicitScope)
     {
-        // The shared idle timer already holds the exclusive GPU lease. Never
-        // queue behind a foreground process transition while holding that lease.
-        if (!await _gate.WaitAsync(0, ct).ConfigureAwait(false)) return false;
-        try
+        // Pin only the launch already published before the first attempt, even
+        // when the process gate is busy. A retry cannot pick a later resident.
+        long lifecycle = TextLifecycleVersion;
+        int port = TextPort;
+        TextLaunchBinding? expected = ReadTextLaunchBinding();
+        bool MatchesRecorded() => !GamingActive && HasMediaAssistantProfile && TextPort == port
+            && TextLifecycleVersion == lifecycle && ReferenceEquals(expected, ReadTextLaunchBinding())
+            && explicitScope?.Invoke() != false;
+        bool pinned = expected is not null && MatchesRecorded();
+        return Attempt(ct, retry: false);
+
+        async Task<MediaIdleReleaseService.AssistantReleaseAttempt> Attempt(CancellationToken caller, bool retry)
         {
-            if (GamingActive || !HasMediaAssistantProfile ||
-                !ManagedRuntimeMayBeRunning(LocalAiPaths.TextPidFile, "llama-server")) return null;
+            caller.ThrowIfCancellationRequested();
+            if (retry && !MatchesRecorded()) return new(null);
+            // Never queue behind a foreground transition while holding the GPU lease.
+            if (!await _gate.WaitAsync(0, caller).ConfigureAwait(false))
+                return MediaIdleReleaseService.AssistantReleaseAttempt.BusyBeforeProbe(
+                    pinned && MatchesRecorded() ? token => Attempt(token, retry: true) : null);
+            try
+            {
+                caller.ThrowIfCancellationRequested();
+                if (GamingActive || !HasMediaAssistantProfile ||
+                    !ManagedRuntimeMayBeRunning(LocalAiPaths.TextPidFile, "llama-server")) return new(null);
 
-            TextLaunchBinding? launch = GetVerifiedCurrentTextLaunchBinding();
-            if (launch is null) return false;
-            int port = TextPort;
-            long lifecycle = TextLifecycleVersion;
-            bool IsCurrent() => !GamingActive && HasMediaAssistantProfile && TextPort == port
-                && TextLifecycleVersion == lifecycle && ReferenceEquals(launch, GetVerifiedCurrentTextLaunchBinding())
-                && explicitScope?.Invoke() != false;
-            bool StillOwned() => IsCurrent() && ManagedListenerOwnership.IsStrictlyOwnedBy(port, launch.Identity.ProcessId)
-                && IsCurrent();
+                TextLaunchBinding? launch = GetVerifiedCurrentTextLaunchBinding();
+                if (!pinned || launch is null || !ReferenceEquals(expected, launch) || !MatchesRecorded())
+                    return new(false);
+                bool IsCurrent() => MatchesRecorded() && ReferenceEquals(launch, GetVerifiedCurrentTextLaunchBinding())
+                    && MatchesRecorded();
+                bool StillOwned() => IsCurrent() && ManagedListenerOwnership.IsStrictlyOwnedBy(port, launch.Identity.ProcessId)
+                    && IsCurrent();
 
-            using var probeBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            TimeSpan limit = TimeSpan.FromSeconds(5);
-            probeBudget.CancelAfter(limit);
-            return await PassiveMediaAssistantRelease.TryStopAsync(
-                StillOwned, token => TextInferenceQuiescence.WaitForPassiveIdleAsync(limit, launch, port, IsCurrent, token),
-                canCommit => TryStopObservedAssistant(launch, canCommit), ct, probeBudget.Token).ConfigureAwait(false);
+                using var probeBudget = CancellationTokenSource.CreateLinkedTokenSource(caller);
+                TimeSpan limit = TimeSpan.FromSeconds(5);
+                probeBudget.CancelAfter(limit);
+                bool? confirmed = await PassiveMediaAssistantRelease.TryStopAsync(
+                    StillOwned, token => TextInferenceQuiescence.WaitForPassiveIdleAsync(limit, launch, port, IsCurrent, token),
+                    canCommit => TryStopObservedAssistant(launch, canCommit), caller, probeBudget.Token).ConfigureAwait(false);
+                return new(confirmed);
+            }
+            finally { _gate.Release(); }
         }
-        finally { _gate.Release(); }
     }
 
     private bool TryStopObservedAssistant(TextLaunchBinding launch, Func<bool> canCommit)

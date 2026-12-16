@@ -17,6 +17,7 @@ public sealed class MediaIdleReleaseServiceTests
         public Func<bool> FreeResult = () => true;
         public Func<bool?>? ReleaseAssistant;
         public Func<CancellationToken, Func<bool>?, Task<bool?>>? ReleaseAssistantAsync;
+        public Func<MediaIdleReleaseService.AssistantReleaseAttempt>? AssistantAttempt;
         public Func<bool>? FreeScope;
         public Func<bool>? AssistantScope;
         public Action? OnAcquiredMaintenance;
@@ -27,12 +28,13 @@ public sealed class MediaIdleReleaseServiceTests
             Service = new MediaIdleReleaseService(new MediaIdleReleaseService.Hooks(
                 () => Gaming,
                 (_, scope) => { FreeScope = scope; Interlocked.Increment(ref FreeCalls); return Task.FromResult(FreeResult()); },
-                (ct, scope) =>
+                async (ct, scope) =>
                 {
                     AssistantScope = scope;
                     Interlocked.Increment(ref AssistantCalls);
-                    return ReleaseAssistantAsync is { } asyncRelease ? asyncRelease(ct, scope)
-                        : Task.FromResult(ReleaseAssistant is { } release ? release() : AssistantResult);
+                    if (AssistantAttempt is { } attempt) return attempt();
+                    return new(ReleaseAssistantAsync is { } asyncRelease ? await asyncRelease(ct, scope)
+                        : ReleaseAssistant is { } release ? release() : AssistantResult);
                 },
                 transition =>
                 {
@@ -541,6 +543,51 @@ public sealed class MediaIdleReleaseServiceTests
             false => "assistant could not be safely unloaded",
             null => "No media assistant stop was confirmed"
         }, rig.Service.Snapshot().Message);
+    }
+
+    [Theory]
+    [InlineData("settled", 1, "released")]
+    [InlineData("failed", 1, "partially-released")]
+    [InlineData("gaming-epoch", 0, "skipped")]
+    [InlineData("canceled", 0, "armed")]
+    [InlineData("replacement", 1, "partially-released")]
+    [InlineData("exhausted", MediaIdleReleaseService.BusyRetryCount, "partially-released")]
+    public async Task Busy_process_gate_retries_only_the_retained_assistant_and_releases_maintenance(
+        string outcome, int expectedResumes, string state)
+    {
+        bool retired = false;
+        var rig = new Rig(captureEpoch: () => () => retired);
+        int resumes = 0;
+        var original = new object();
+        object current = original;
+        Task<MediaIdleReleaseService.AssistantReleaseAttempt> Resume(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            resumes++;
+            Assert.Equal("media-idle:release", rig.Coordinator.Snapshot().ActiveOwner);
+            return Task.FromResult(outcome == "exhausted"
+                ? MediaIdleReleaseService.AssistantReleaseAttempt.BusyBeforeProbe(Resume)
+                : new MediaIdleReleaseService.AssistantReleaseAttempt(
+                    ReferenceEquals(original, current) ? outcome == "settled" : null));
+        }
+        rig.AssistantAttempt = () => MediaIdleReleaseService.AssistantReleaseAttempt.BusyBeforeProbe(Resume);
+        (await rig.Coordinator.AcquireAsync("media:image", default)).Dispose();
+        (await rig.WaitForDelayAsync(0)).SetResult();
+        for (int i = 1; i <= (outcome == "exhausted" ? MediaIdleReleaseService.BusyRetryCount : 1); i++)
+        {
+            var delayed = await rig.WaitForDelayAsync(i);
+            // A foreground reader can enter between attempts. No queued maintenance.
+            using (var reader = await rig.Coordinator.AcquireTextAsync("foreground", default)) { }
+            if (outcome == "gaming-epoch") retired = true;
+            if (outcome == "replacement") current = new object();
+            if (outcome == "canceled") rig.Service.CancelPending();
+            delayed.SetResult();
+        }
+        await rig.Service.WhenIdleForTests();
+        Assert.Equal(expectedResumes, resumes);
+        Assert.Equal(1, rig.FreeCalls);
+        Assert.Equal(1, rig.AssistantCalls);
+        Assert.Equal(state, rig.Service.Snapshot().State);
     }
 
     [Fact]
