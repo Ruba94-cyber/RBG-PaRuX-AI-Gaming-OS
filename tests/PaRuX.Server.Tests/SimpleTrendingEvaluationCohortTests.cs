@@ -215,6 +215,38 @@ public sealed class SimpleTrendingEvaluationCohortTests
         Assert.Null(f.Batch.RecommendationReview);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Progress_reports_exact_selected_files_and_only_observed_completions(bool repeated)
+    {
+        var f = new Fixture([1, 0], repeated);
+        int perFile = repeated ? CandidateEvaluationScope.GeneralChatMinimumFreshProcessRuns : 1;
+        string Progress(int b, int a) =>
+            $"Completed evaluations in this batch: {a + b}/{2 * perFile}\nfixture/b · b.gguf: {b}/{perFile}\nfixture/a · a.gguf: {a}/{perFile}";
+
+        Assert.Equal(Progress(0, 0), f.Batch.DescribeProgress(false));
+        Assert.Equal("accepted", await f.Start());
+        Assert.Equal("running", await f.Check());
+        Assert.Equal(Progress(0, 0), f.Batch.DescribeProgress(false));
+        f.Terminal("Completed");
+        f.DropStatus = true;
+        Assert.Equal("status_unavailable", await f.Check());
+        Assert.Equal(Progress(0, 0), f.Batch.DescribeProgress(false));
+        f.DropStatus = false;
+        Assert.Equal("next_ready", await f.Check());
+        Assert.Equal(Progress(1, 0), f.Batch.DescribeProgress(false));
+        Assert.Equal(Progress(1, 0).Replace("Completed evaluations in this batch", "Valutazioni completate in questo gruppo"),
+            f.Batch.DescribeProgress(true));
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Failed");
+        Assert.Equal("batch_incomplete", await f.Check());
+        Assert.Equal(Progress(1, 0), f.Batch.DescribeProgress(false));
+        Assert.False(f.Batch.CanCompare);
+        Assert.Equal(2, f.Starts.Count);
+        Assert.Equal(0, f.CompareCount);
+    }
+
     [Fact]
     public async Task Duplicate_acknowledgement_cannot_advance_a_repeated_batch()
     {

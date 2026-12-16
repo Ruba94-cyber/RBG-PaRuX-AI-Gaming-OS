@@ -29,6 +29,28 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
     internal int RunsPerFile => repeatCandidateRuns ? CandidateEvaluationScope.GeneralChatMinimumFreshProcessRuns : 1;
     internal int CompletedRuns => _completed.Count;
     internal int PlannedRuns => RunsPerFile * FileCount;
+
+    // Counts describe the accepted, observed receipts in this review, not model
+    // qualification or evidence that Core will accept in a later comparison.
+    internal string DescribeProgress(bool italian)
+    {
+        var lines = new List<string>(FileCount + 1)
+        {
+            italian
+                ? $"Valutazioni completate in questo gruppo: {CompletedRuns}/{PlannedRuns}"
+                : $"Completed evaluations in this batch: {CompletedRuns}/{PlannedRuns}"
+        };
+        for (int i = 0; i < FileCount; i++)
+        {
+            var file = Review.ReviewedAt(i)!;
+            int completed = 0;
+            foreach (var run in _completed)
+                if (run.File == file) completed++;
+            lines.Add($"{file.File.RepoId} · {file.File.LocalFile.FileName}: {completed}/{RunsPerFile}");
+        }
+        return string.Join("\n", lines);
+    }
+
     internal bool Waiting => _pending is not null && !_blocked;
     internal GeneralChatCandidateReview? Next => _blocked || Waiting || CompletedRuns >= PlannedRuns
         ? null : Review.ReviewedAt(CompletedRuns % FileCount);
