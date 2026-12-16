@@ -255,6 +255,8 @@ internal sealed record DocumentSearchSourceIdentity(string Id, string Path, Date
     internal static DocumentSearchSourceIdentity Capture(PaRuX.Contracts.RagSourceDto source) =>
         new(source.Id, source.FolderPath, source.AddedUtc);
 
+    internal string? RegistrationFingerprint => PaRuX.Contracts.ReviewedDocumentSearchScope.Fingerprint(Id, Path, AddedUtc);
+
     internal bool IsAvailable(IEnumerable<PaRuX.Contracts.RagSourceDto> observed)
     {
         if (string.IsNullOrWhiteSpace(Id) || string.IsNullOrWhiteSpace(Path)) return false;

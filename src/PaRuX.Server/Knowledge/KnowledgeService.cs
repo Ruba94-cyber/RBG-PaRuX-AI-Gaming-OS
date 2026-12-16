@@ -258,6 +258,28 @@ public sealed partial class KnowledgeJobService : IDisposable
         return _sources.IsEnabledSource(sourceId) ? hits : null;
     }
 
+    internal IReadOnlyList<KnowledgeHit>? SearchReviewedSource(string sourceId, string registration, string query,
+        KnowledgeSearchMode mode, int topK, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!IsExplicitSearchSourceId(sourceId)) return null;
+        return _sources.WithReviewedDocumentSource<IReadOnlyList<KnowledgeHit>>(sourceId, registration, folder =>
+        {
+            if (!Path.IsPathFullyQualified(folder)) return null;
+            var hits = Index.Search(query, mode, Math.Clamp(topK, 1, 50), [sourceId], ct);
+            foreach (var hit in hits)
+            {
+                // A retained projection from a different registered root must not be published.
+                if (!Path.IsPathFullyQualified(hit.FilePath)) return null;
+                string relative = Path.GetRelativePath(folder, hit.FilePath);
+                if (relative is "." or ".." || Path.IsPathRooted(relative)
+                    || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                    || relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal)) return null;
+            }
+            return hits;
+        }, ct);
+    }
+
     // Progress<T> posts callbacks asynchronously; a late callback can overwrite
     // a terminal job state. Indexing reports sequentially, so publish inline.
     private sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
@@ -732,6 +754,27 @@ public static class KnowledgeEndpoints
             return svc.SearchSingleSource(sourceId!, q, m, k ?? 10, ct) is { } hits
                 ? SearchResult(hits, web, returnedDocumentGroups == true)
                 : Results.Conflict(new { error = "That folder is no longer available for search. No other folder was searched." });
+        }).RequireDesktopOwner();
+
+        // A reviewed request must never degrade to the older ID-only route. The path
+        // is not sent by the client; the Core verifies the commitment using its own registry.
+        app.MapPost("/api/v1/knowledge/search-in-reviewed-source", (ReviewedDocumentSearchRequest request,
+            HttpContext http, KnowledgeJobService svc, WebKnowledgeSources web, CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            ct.ThrowIfCancellationRequested();
+            if (!KnowledgeJobService.IsExplicitSearchSourceId(request.SourceId)
+                || !ReviewedDocumentSearchScope.IsCanonicalFingerprint(request.Registration)
+                || request.Query is not { Length: > 0 and <= 4000 } || string.IsNullOrWhiteSpace(request.Query)
+                || request.Limit is < 1 or > 50)
+                return Results.BadRequest(new { error = "Choose one reviewed indexed folder." });
+            var mode = Enum.TryParse(request.Mode, true, out KnowledgeSearchMode parsed) && Enum.IsDefined(parsed)
+                ? parsed : KnowledgeSearchMode.Auto;
+            if (mode == KnowledgeSearchMode.Auto) mode = svc.ResolveSearch(null).Mode;
+            return svc.SearchReviewedSource(request.SourceId!, request.Registration!, request.Query,
+                mode, request.Limit, ct) is { } hits
+                ? SearchResult(hits, web, returnedDocumentGroups: true)
+                : Results.Conflict(new { error = "The reviewed folder changed. No other folder was searched." });
         }).RequireDesktopOwner();
 
         static IResult SearchResult(IReadOnlyList<KnowledgeHit> hits, WebKnowledgeSources web, bool returnedDocumentGroups)

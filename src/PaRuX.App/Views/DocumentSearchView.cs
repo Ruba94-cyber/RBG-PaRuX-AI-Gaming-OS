@@ -1302,9 +1302,10 @@ namespace PaRuX.Views
             try
             {
                 string mode = (_mode.SelectedItem as ComboBoxItem)?.Tag as string ?? "Auto";
-                List<KnowledgeHitView> hits = await KnowledgeClient.Current.SearchAsync(q, mode, requested, search.Token, sourceId);
+                var (hits, reviewedCore) = await KnowledgeClient.Current.SearchAsync(q, mode, requested, search.Token, scope);
                 if (!ReferenceEquals(_activeSearch, search)) return;
-                if (scope is not null && !scope.IsAvailable(_sources))
+                if (scope is not null && (!scope.IsAvailable(_sources) || reviewedCore is null
+                    || PaRuXServerController.TryReadReviewedCoreIdentity() != reviewedCore))
                 {
                     ShowUnavailableSearchScope();
                     return;
@@ -1409,7 +1410,11 @@ namespace PaRuX.Views
             catch (OperationCanceledException) when (search.IsCancellationRequested) { }
             catch (Exception ex)
             {
-                if (ReferenceEquals(_activeSearch, search)) _status.Text = T("Search failed: ", "Ricerca non riuscita: ") + ex.Message;
+                if (ReferenceEquals(_activeSearch, search))
+                    _status.Text = scope is not null
+                        ? T("Search in the reviewed folder could not be verified. No other folder was searched. Refresh and reselect the folder to try again.",
+                            "Non è stato possibile verificare la ricerca nella cartella scelta. Nessun’altra cartella è stata cercata. Aggiorna e seleziona di nuovo la cartella.")
+                        : T("Search failed: ", "Ricerca non riuscita: ") + ex.Message;
             }
             finally
             {

@@ -31,9 +31,24 @@ public sealed class DocumentSearchSourceIdentityTests
         int before = search.IndexOf("!scope.IsAvailable(_sources)", StringComparison.Ordinal);
         int request = search.IndexOf("await KnowledgeClient.Current.SearchAsync", StringComparison.Ordinal);
         int after = search.LastIndexOf("!scope.IsAvailable(_sources)", StringComparison.Ordinal);
+        int currentCore = search.IndexOf("TryReadReviewedCoreIdentity() != reviewedCore", StringComparison.Ordinal);
         int publish = search.IndexOf("_openFeedback.BeginResults()", StringComparison.Ordinal);
-        Assert.True(0 <= before && before < request && request < after && after < publish);
-        Assert.Contains("string? sourceId = scope?.Id;", search);
+        Assert.True(0 <= before && before < request && request < after && after < currentCore && currentCore < publish);
+        Assert.Contains("SearchAsync(q, mode, requested, search.Token, scope)", search);
+        string client = File.ReadAllText("src/PaRuX.App/Services/KnowledgeClient.cs");
+        Assert.Contains("source.RegistrationFingerprint", client);
+        Assert.Contains("/api/v1/knowledge/search-in-reviewed-source", client);
+        Assert.DoesNotContain("/api/v1/knowledge/search-in-source", client);
+        Assert.DoesNotContain("EscapeDataString(source.Path)", client);
+        int start = client.IndexOf("private static async Task<(JsonElement Hits, WorkflowQueueIdentity Core)> SearchReviewedSourceAttestedAsync", StringComparison.Ordinal);
+        int end = client.IndexOf("// A null selection deliberately", start, StringComparison.Ordinal);
+        string exactSender = client[start..end];
+        Assert.Contains("allowUnattestedWhenPlatformUnsupported: false", exactSender);
+        Assert.DoesNotContain("EnsureRunningAsync", exactSender);
+        int dispatch = exactSender.IndexOf("await http.SendAsync(request, ct)", StringComparison.Ordinal);
+        int parse = exactSender.IndexOf("await JsonDocument.ParseAsync", StringComparison.Ordinal);
+        int postFence = exactSender.LastIndexOf("TryReadReviewedCoreIdentity() != core", StringComparison.Ordinal);
+        Assert.True(dispatch >= 0 && dispatch < parse && parse < postFence);
         Assert.DoesNotContain("SetSearchScope(null)", search);
     }
 

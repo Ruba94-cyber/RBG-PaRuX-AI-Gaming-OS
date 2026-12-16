@@ -9,6 +9,26 @@ public sealed class KnowledgeSingleSourceSearchTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "parux-single-source-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
+    public async Task The_reviewed_search_returns_only_the_exact_folder_and_rejects_a_replacement_root()
+    {
+        var (rag, index, service, first, second) = await IndexTwoFoldersAsync();
+        using (service)
+        {
+            var registration = Assert.Single(rag.ListSources(), s => s.Id == first);
+            string pin = PaRuX.Contracts.ReviewedDocumentSearchScope.Fingerprint(first, registration.FolderPath, registration.AddedUtc)!;
+            var hit = Assert.Single(service.SearchReviewedSource(first, pin, "PARUX_SCOPE_42", KnowledgeSearchMode.Exact, 10, default)!);
+            Assert.Equal("first.txt", hit.FileName);
+            Assert.Empty(service.SearchReviewedSource(first, pin, "PARUX_SECOND_90", KnowledgeSearchMode.Exact, 10, default)!);
+            Assert.Null(service.SearchReviewedSource(second, pin, "PARUX_SCOPE_42", KnowledgeSearchMode.Exact, 10, default));
+
+            // Give the same exact registration a stale indexed projection from a different root.
+            string competingRoot = Path.Combine(_root, "second");
+            Assert.True((await index.IndexFolderAsync(first, competingRoot)).Indexed > 0);
+            Assert.Null(service.SearchReviewedSource(first, pin, "PARUX_SECOND_90", KnowledgeSearchMode.Exact, 10, default));
+        }
+    }
+
+    [Fact]
     public async Task Single_source_search_never_uses_another_source_to_fill_results()
     {
         var (rag, index, service, first, second) = await IndexTwoFoldersAsync();

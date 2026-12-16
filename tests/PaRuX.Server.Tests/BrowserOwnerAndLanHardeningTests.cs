@@ -122,6 +122,7 @@ public sealed class BrowserOwnerAndLanHardeningTests : IClassFixture<ApiSecurity
     [InlineData("GET", "/api/v1/remote/status", null)]
     [InlineData("GET", "/api/v1/gaming/playnite/controller-session", null)]
     [InlineData("GET", "/api/v1/knowledge/search-in-source?q=fixture&sourceId=fixture", null)]
+    [InlineData("POST", "/api/v1/knowledge/search-in-reviewed-source", "{}")]
     [InlineData("GET", "/api/v1/backup/export", null)]
     [InlineData("POST", "/api/v1/backup/import", null)]
     [InlineData("POST", "/api/v1/remote/config", "{}")]
