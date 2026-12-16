@@ -50,14 +50,14 @@ public sealed class ComicStoryDirectTextEditorTests
 
         string editor = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/ChatView.ComicStoryTextEditor.cs"));
         Assert.Contains("session.PrepareComicPanelEdit(message) is not { } selection", editor);
-        Assert.Contains("draft.EditStoryText(fields[selected], box.Text.Trim())", editor);
+        Assert.Contains("changes.ApplyTo(draft) is not null", editor);
         int primary = editor.IndexOf("dialog.PrimaryButtonClick", StringComparison.Ordinal);
         int accept = editor.IndexOf("result != ContentDialogResult.Primary || !OwnsConfirmedReview()", StringComparison.Ordinal);
-        int save = editor.IndexOf("session.SavePreparedComicStoryText(selection, accepted.Field, accepted.Text, OwnsConfirmedReview)", StringComparison.Ordinal);
+        int save = editor.IndexOf("session.SavePreparedComicStoryTextChanges(selection, accepted, OwnsConfirmedReview)", StringComparison.Ordinal);
         Assert.True(primary >= 0 && accept > primary && save > accept);
         Assert.Contains("XamlRoot == root && trigger.XamlRoot == root", editor);
-        Assert.Contains("accepted.Field == fields[selected] && accepted.Text == box.Text", editor);
-        Assert.Contains("bool OwnsConfirmedReview() => OwnsReview() && selected >= 0 && OtherScratchField() < 0", editor);
+        Assert.Contains("accepted == CurrentChanges()", editor);
+        Assert.Contains("bool OwnsConfirmedReview() => OwnsReview() && selected >= 0", editor);
         Assert.DoesNotContain("SendAsync", editor);
 
         string service = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.ComicPanelEdit.cs"));
@@ -94,22 +94,74 @@ public sealed class ComicStoryDirectTextEditorTests
     }
 
     [Fact]
-    public void Saving_one_field_cannot_silently_discard_scratch_text_in_another_field()
+    public void All_changed_fields_are_reviewed_and_saved_to_one_parent_revision()
     {
         const string relative = "src/PaRuX.App/Views/ChatView.ComicStoryTextEditor.cs";
         DirectoryInfo? root = new(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root.FullName, relative));
-        Assert.Contains("i != selected && !string.Equals(replacements[i].Trim(), original[i], StringComparison.Ordinal)", view);
         string refresh = view.Split("void RefreshActions()", StringSplitOptions.None)[1]
             .Split("field.SelectionChanged", StringSplitOptions.None)[0];
         Assert.Contains("dialog.IsPrimaryButtonEnabled = false;", refresh);
-        int check = refresh.IndexOf("if (other >= 0)", StringComparison.Ordinal);
-        int valid = refresh.IndexOf("dialog.IsPrimaryButtonEnabled = draft.EditStoryText", StringComparison.Ordinal);
-        Assert.True(check >= 0 && valid > check);
-        Assert.Contains("string pending = fieldLabels[other]", refresh);
+        Assert.Contains("for (int i = 0; i < replacements.Length; i++)", refresh);
+        Assert.Contains("fieldLabels[i]", refresh);
+        Assert.Contains("original[i]", refresh);
+        Assert.Contains("replacement", refresh);
+        Assert.Contains("T(\"Before: \", \"Prima: \")", refresh);
+        Assert.Contains("T(\"After: \", \"Dopo: \")", refresh);
+        Assert.Contains("if (changes.ApplyTo(draft) is not null)", refresh);
         Assert.Contains("box.Text = replacements[selected]", view);
+        Assert.Contains("accepted == CurrentChanges()", view);
+        Assert.DoesNotContain("OtherScratchField", view);
+
+        string service = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.ComicPanelEdit.cs"));
+        Assert.Contains("ownsPreparedStoryReview: ownsReview, preparedStoryChanges: changes", service);
+        Assert.Contains("ComicStoryBatchFields = preparedStoryChanges?.FieldMask", service);
+        Assert.Contains("ComicStoryBatchFields = target.ComicStoryBatchFields", service);
+        string transaction = service.Split("private bool ApplyLiteralComicPanelEdit", StringSplitOptions.None)[1]
+            .Split("if (ownsPreparedStoryReview is not null)", StringSplitOptions.None)[0];
+        Assert.Contains("CharacterStoryPromptEditId = parentId", transaction);
+        Assert.Contains("owner.Messages.Add(request)", transaction);
+        Assert.Contains("owner.Messages.Add(revision)", transaction);
+        Assert.Contains("if (PreparedReviewCurrent())", transaction);
+        Assert.Contains("HistoryStore.Save(owner, localCheckpoint: true)", transaction);
+        Assert.Contains("if (!saved)", transaction);
+        Assert.Contains("owner.Messages.Remove(revision)", transaction);
+        Assert.Contains("owner.Messages.Remove(request)", transaction);
+    }
+
+    [Fact]
+    public void Atomic_changes_keep_panel_instances_and_leave_the_original_untouched()
+    {
+        var before = CreateDraft();
+        var changes = new ComicStoryTextChanges("Returning home", "The last train arrived early.", null);
+        var after = Assert.IsType<ComicStoryDraft>(changes.ApplyTo(before));
+        Assert.Equal(ComicStoryTextChanges.TitleField | ComicStoryTextChanges.NarrativeField, changes.FieldMask);
+        Assert.Equal("Returning home", after.Title);
+        Assert.Equal("The last train arrived early.", after.Narrative);
+        Assert.Equal(before.Continuity, after.Continuity);
+        Assert.Equal(before.Panels, after.Panels);
+        Assert.NotSame(before.Panels, after.Panels);
+        Assert.Same(before.Panels[0], after.Panels[0]);
+        Assert.Same(before.Panels[1], after.Panels[1]);
+        Assert.Equal("Original", before.Title);
+        Assert.Equal("A story.", before.Narrative);
+    }
+
+    [Theory]
+    [InlineData("***", "A different story.", null)]
+    [InlineData("A new title", "A different story.", "")]
+    [InlineData("A new title", "Two\nlines", null)]
+    [InlineData("Original", "A different story.", null)]
+    [InlineData(null, null, null)]
+    public void A_noop_or_any_invalid_field_refuses_the_whole_revision(string? title, string? narrative, string? notes)
+    {
+        var before = CreateDraft();
+        Assert.Null(new ComicStoryTextChanges(title, narrative, notes).ApplyTo(before));
+        Assert.Equal("Original", before.Title);
+        Assert.Equal("A story.", before.Narrative);
+        Assert.Equal("Red coat.", before.Continuity);
     }
 
     private static ComicStoryDraft CreateDraft() => new("Original", "A story.", "Red coat.",

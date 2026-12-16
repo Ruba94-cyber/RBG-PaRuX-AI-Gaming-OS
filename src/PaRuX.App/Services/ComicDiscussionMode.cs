@@ -37,7 +37,7 @@ internal sealed class ComicDiscussionMode(Conversation owner, ChatMessage draftM
         && live.Messages.Count > 0 && ReferenceEquals(live.Messages[^1], revision) && live.Messages.Contains(draftMessage)
         && revision.CharacterStoryPromptEditId == _draftId && ChatCharacterReferencePolicy.IsOwnedBy(live, revision)
         && revision.CharacterStoryLifecycleParentId == pinAttachmentId && revision.CharacterReferenceDigest == pinDigest
-        && revision.ComicStory is { } updated && ComicDraftRevisionShape.Matches(draft, updated)
+        && revision.ComicStory is { } updated && ComicDraftRevisionShape.Matches(draft, updated, revision.ComicStoryBatchFields)
         ? new(live, revision, updated, livePin, attachmentId, digest) : null;
 
     internal ComicStoryDiscussionTurn[] Recent() => _recent.ToArray();
@@ -107,7 +107,7 @@ internal static class ComicPreviousDraft
             || prior is null || prior.MessageId != previousId
             || prior.CharacterStoryLifecycleParentId != current.CharacterStoryLifecycleParentId
             || prior.CharacterReferenceDigest != current.CharacterReferenceDigest
-            || prior.ComicStory is not { } previous || !ComicDraftRevisionShape.Matches(previous, currentDraft))
+            || prior.ComicStory is not { } previous || !ComicDraftRevisionShape.Matches(previous, currentDraft, current.ComicStoryBatchFields))
             return null;
 
         return prior;
@@ -146,16 +146,19 @@ internal static class ComicPreviousDraft
 
 internal static class ComicDraftRevisionShape
 {
-    internal static bool Matches(ComicStoryDraft former, ComicStoryDraft latter)
+    internal static bool Matches(ComicStoryDraft former, ComicStoryDraft latter, int? reviewedBatchFields = null)
     {
         if (!former.IsValid(former.Panels?.Length ?? 0) || !latter.IsValid(latter.Panels?.Length ?? 0)) return false;
         var before = former.Panels!;
         var after = latter.Panels!;
-        int storyFieldsChanged = (former.Title != latter.Title ? 1 : 0)
-            + (former.Continuity != latter.Continuity ? 1 : 0)
-            + (former.Narrative != latter.Narrative ? 1 : 0);
-        // Each stored story-text operation writes one field and leaves all panels alone.
-        if (storyFieldsChanged != 0) return storyFieldsChanged == 1 && before.SequenceEqual(after);
+        int fields = ComicStoryTextChanges.Mask(former.Title != latter.Title,
+            former.Narrative != latter.Narrative, former.Continuity != latter.Continuity);
+        // Multi-field history is eligible only if it records the exact original
+        // text-only review (or its inverse), never a guessed multi-edit.
+        if (reviewedBatchFields is int reviewed)
+            return ComicStoryTextChanges.IsBatchMask(reviewed) && fields == reviewed && before.SequenceEqual(after);
+        if (fields != 0)
+            return !ComicStoryTextChanges.IsBatchMask(fields) && before.SequenceEqual(after);
 
         int difference = before.Length - after.Length;
         if (difference != 0)

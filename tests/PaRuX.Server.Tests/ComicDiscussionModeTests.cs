@@ -396,8 +396,11 @@ public sealed class ComicDiscussionModeTests
         string view = File.ReadAllText(Path.Combine(root.FullName, relative));
         int edit = view.IndexOf("Chat_EditComicPanelText", StringComparison.Ordinal);
         int start = view.IndexOf("Chat_RestorePreviousComicDraft", edit, StringComparison.Ordinal);
-        int end = view.IndexOf("else if (!ChatCharacterReferencePolicy.IsComicTurn(message))", start, StringComparison.Ordinal);
-        Assert.True(edit >= 0 && start > edit && end > start);
+        int end = view.IndexOf("else if (!ChatCharacterReferencePolicy.IsComicTurn(message)", start, StringComparison.Ordinal);
+        int draft = view.LastIndexOf("message.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft && message.ComicStory is not null",
+            edit, StringComparison.Ordinal);
+        Assert.True(draft >= 0 && edit > draft && start > edit && end > start);
+        Assert.Contains("IsCanonicalId(message.CharacterStoryPromptEditId)", view[edit..start]);
         Assert.Contains("TryRestorePreviousComicDraft(message)", view[start..end]);
         Assert.DoesNotContain("InputBox", view[start..end]);
         string source = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.ComicPanelEdit.cs"));
@@ -405,6 +408,7 @@ public sealed class ComicDiscussionModeTests
         end = source.IndexOf("private bool ApplyLiteralComicPanelEdit", start, StringComparison.Ordinal);
         Assert.Contains("lock (_persistGate)", source[start..end]);
         Assert.Contains("HistoryStore.Save(owner, localCheckpoint: true)", source[start..end]);
+        Assert.Contains("requireUnchangedPinEvent: target.ComicStoryBatchFields is not null", source[start..end]);
         Assert.DoesNotContain("RequestComicStoryAsync", source[start..end]);
     }
 
@@ -497,12 +501,56 @@ public sealed class ComicDiscussionModeTests
         Assert.Null(liveDiscussion.RebindAfterSavedRevision(owner, revision, null, null, null));
     }
 
-    private static Conversation ReopenHistory(ComicStoryDraft prior, ComicStoryDraft revision)
+    [Theory]
+    [InlineData(3, false, true)]
+    [InlineData(3, true, false)]
+    [InlineData(5, false, false)]
+    [InlineData(7, false, false)]
+    [InlineData(8, false, false)]
+    [InlineData(null, false, false)]
+    public void A_reopened_batch_and_its_inverse_require_the_exact_fields_and_unchanged_panels(
+        int? receipt, bool changePanel, bool accepted)
+    {
+        var before = FourPanels();
+        var patch = new ComicStoryTextChanges("A new title", "The dock is empty.", null);
+        var after = Assert.IsType<ComicStoryDraft>(patch.ApplyTo(before));
+        if (changePanel)
+            after = Assert.IsType<ComicStoryDraft>(after.EditPanel(1, ComicPanelField.Caption, "Other caption."));
+        foreach (var (original, revised) in new[] { (before, after), (after, before) })
+        {
+            var owner = ReopenHistory(original, revised, receipt, throughSqlite: true);
+            var prior = owner.Messages[0];
+            var current = owner.Messages[^1];
+            Assert.Equal(receipt, current.ComicStoryBatchFields);
+            var resolved = ComicPreviousDraft.Resolve(owner, current);
+            var discussion = new ComicDiscussionMode(owner, prior, prior.ComicStory!, null, null, null);
+            Assert.Equal(accepted, discussion.RebindAfterSavedRevision(owner, current, null, null, null) is not null);
+            if (!accepted) Assert.Null(resolved);
+            else Assert.True(ComicStoryChat.MatchesRequestDraft(resolved, original));
+        }
+    }
+
+    private static Conversation ReopenHistory(ComicStoryDraft prior, ComicStoryDraft revision,
+        int? batchFields = null, bool throughSqlite = false)
     {
         var (owner, previous, current) = RevisionPair();
         previous.ComicStory = prior;
         current.ComicStory = revision;
-        return JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(owner))!;
+        current.ComicStoryBatchFields = batchFields;
+        string document = JsonSerializer.Serialize(owner);
+        if (!throughSqlite) return JsonSerializer.Deserialize<Conversation>(document)!;
+
+        // Round-trip the same conversation JSON shape in a private SQLite fixture.
+        // This does not start the Desktop session or exercise its native history path.
+        SQLitePCL.Batteries_V2.Init();
+        using var db = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:");
+        db.Open();
+        using var command = db.CreateCommand();
+        command.CommandText = "CREATE TABLE history(document TEXT NOT NULL); INSERT INTO history VALUES($document);";
+        command.Parameters.AddWithValue("$document", document);
+        Assert.Equal(1, command.ExecuteNonQuery());
+        command.CommandText = "SELECT document FROM history;";
+        return JsonSerializer.Deserialize<Conversation>(Assert.IsType<string>(command.ExecuteScalar()))!;
     }
 
     private static ComicStoryDraft FourPanels() => Draft()

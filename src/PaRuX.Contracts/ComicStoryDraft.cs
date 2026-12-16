@@ -4,6 +4,31 @@ namespace PaRuX.Contracts;
 
 public enum ComicPanelField { None, Caption, ImagePrompt }
 
+/// <summary>One reviewed text-only change set. Null leaves that story field unchanged.</summary>
+public sealed record ComicStoryTextChanges(string? Title, string? Narrative, string? Continuity)
+{
+    public const int TitleField = 1;
+    public const int NarrativeField = 2;
+    public const int ContinuityField = 4;
+    public int FieldMask => Mask(Title is not null, Narrative is not null, Continuity is not null);
+
+    public static int Mask(bool title, bool narrative, bool continuity) =>
+        (title ? TitleField : 0) | (narrative ? NarrativeField : 0) | (continuity ? ContinuityField : 0);
+
+    public static bool IsBatchMask(int mask) =>
+        mask is (TitleField | NarrativeField) or (TitleField | ContinuityField)
+            or (NarrativeField | ContinuityField) or (TitleField | NarrativeField | ContinuityField);
+
+    public ComicStoryDraft? ApplyTo(ComicStoryDraft? draft)
+    {
+        if (FieldMask == 0) return null;
+        if (Title is not null) draft = draft?.EditStoryText(ComicStoryTextField.Title, Title);
+        if (Narrative is not null) draft = draft?.EditStoryText(ComicStoryTextField.Narrative, Narrative);
+        if (Continuity is not null) draft = draft?.EditStoryText(ComicStoryTextField.Continuity, Continuity);
+        return draft;
+    }
+}
+
 public enum ComicStoryTextField { Title, Narrative, Continuity }
 
 public sealed record ComicRoutingRefusal(string RequestId, string Reason)

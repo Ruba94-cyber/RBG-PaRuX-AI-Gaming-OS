@@ -22,6 +22,19 @@ public sealed partial class ChatSession
             discussionMode: _comicDiscussion, expectedDraft: selection, ownsPreparedStoryReview: ownsReview);
     }
 
+    internal bool SavePreparedComicStoryTextChanges(ComicDiscussionMode selection, ComicStoryTextChanges changes, Func<bool> ownsReview) =>
+        changes.FieldMask switch
+        {
+            ComicStoryTextChanges.TitleField => SavePreparedComicStoryText(selection, ComicStoryTextField.Title, changes.Title!, ownsReview),
+            ComicStoryTextChanges.NarrativeField => SavePreparedComicStoryText(selection, ComicStoryTextField.Narrative, changes.Narrative!, ownsReview),
+            ComicStoryTextChanges.ContinuityField => SavePreparedComicStoryText(selection, ComicStoryTextField.Continuity, changes.Continuity!, ownsReview),
+            int batch when ComicStoryTextChanges.IsBatchMask(batch) => ApplyLiteralComicPanelEdit(
+                new(string.Empty, 0, Discuss: false, Valid: true), incompatibleInput: false,
+                discussionMode: _comicDiscussion, expectedDraft: selection,
+                ownsPreparedStoryReview: ownsReview, preparedStoryChanges: changes),
+            _ => false
+        };
+
     internal bool SavePreparedComicPanelEdit(ComicDiscussionMode selection, int number, ComicPanelField field, string text) =>
         ApplyLiteralComicPanelEdit(new(text.Trim(), number, Discuss: false, Valid: true, EditPanelField: field),
             incompatibleInput: false, discussionMode: _comicDiscussion, expectedDraft: selection);
@@ -82,7 +95,8 @@ public sealed partial class ChatSession
             if (!ReferenceEquals(owner, Conversation) || CaptureComicDraft(target) is not { } exact
                 || !ReferenceEquals(_comicDiscussion, expectedDiscussion)
                 || (expectedDiscussion is { } active && !MatchesComicDiscussion(active))
-                || ComicPreviousDraft.Resolve(owner, target) is not { } restored)
+                || ComicPreviousDraft.Resolve(owner, target, requireUnchangedPinEvent: target.ComicStoryBatchFields is not null)
+                    is not { } restored)
                 return false;
             var pin = ChatCharacterReferencePolicy.CurrentComicPin(owner);
             var (image, digest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
@@ -102,6 +116,7 @@ public sealed partial class ChatSession
                 CharacterReferenceAction = ChatCharacterReferencePolicy.StoryComicDraft,
                 CharacterReferenceOwnerId = owner.Id, CharacterStoryPromptEditId = target.MessageId,
                 CharacterStoryLifecycleParentId = image?.Id, CharacterReferenceDigest = digest, ComicStory = restored,
+                ComicStoryBatchFields = target.ComicStoryBatchFields,
                 Content = FormatComicDraft(restored, textOnlyNotice: T(
                     "Restored the previous text as a new local draft. No images changed.",
                     "Il testo precedente è stato ripristinato in una nuova bozza locale. Nessuna immagine è stata modificata."))
@@ -142,7 +157,7 @@ public sealed partial class ChatSession
 
     private bool ApplyLiteralComicPanelEdit(ComicStoryCommand command, bool incompatibleInput,
         ComicDiscussionMode? discussionMode, ComicDiscussionMode? expectedDraft = null, string? pairedImagePrompt = null,
-        Func<bool>? ownsPreparedStoryReview = null)
+        Func<bool>? ownsPreparedStoryReview = null, ComicStoryTextChanges? preparedStoryChanges = null)
     {
         Conversation owner = Conversation;
         long ownerRevision = ConversationRevision;
@@ -228,7 +243,8 @@ public sealed partial class ChatSession
         ComicStoryDraft? restorePrevious = restorePanelField && parent is not null
             ? ComicPreviousDraft.Resolve(owner, parent, requireUnchangedPinEvent: true) : null;
         bool matchesSavedCharacter = false;
-        ComicStoryDraft? updated = command.RequireSavedCharacter
+        ComicStoryDraft? updated = preparedStoryChanges is not null ? preparedStoryChanges.ApplyTo(draft)
+            : command.RequireSavedCharacter
             ? ComicStoryChat.EditPanelWithSavedCharacter(pairSnapshot, command.Count, command.Text, pairedImagePrompt,
                 pin is not null && LocalStoryboardRenderArchive.IsCanonicalId(pinId)
                 && ChatCharacterReferencePolicy.IsDigest(digest), pinId, digest,
@@ -310,7 +326,13 @@ public sealed partial class ChatSession
 
         bool caption = command.EditPanelField == ComicPanelField.Caption;
         string label = caption ? T("caption", "didascalia") : T("image description", "descrizione dell’immagine");
-        string notice = restorePanelField
+        string notice = preparedStoryChanges is not null
+            ? (preparedStoryChanges.Narrative is not null
+                ? T("Saved the reviewed story changes in one revision. Images are unchanged. Existing panels may no longer fit the story.",
+                    "Modifiche confermate salvate in un’unica revisione. Le immagini non cambiano. Le vignette esistenti potrebbero non corrispondere al nuovo racconto.")
+                : T("Saved the reviewed story changes in one revision. The reference, panels and images are unchanged.",
+                    "Modifiche confermate salvate in un’unica revisione. Riferimento, vignette e immagini non cambiano."))
+            : restorePanelField
             ? (caption
                 ? T($"Restored only the previous caption for panel {command.Count}. Other text, history and images were kept.",
                     $"Ripristinata solo la didascalia precedente della vignetta {command.Count}. Gli altri testi, la cronologia e le immagini sono rimasti invariati.")
@@ -365,7 +387,9 @@ public sealed partial class ChatSession
             $"Modificata solo la {label} della vignetta {command.Count}. La bozza precedente e le eventuali immagini sono rimaste invariate. Nessuna immagine è stata generata o modificata.");
         var request = new ChatMessage
         {
-            Role = "user", Content = restorePanelField
+            Role = "user", Content = preparedStoryChanges is not null
+                ? T("Save the reviewed story text changes.", "Salva le modifiche confermate al testo della storia.")
+                : restorePanelField
                 ? (caption
                     ? T($"Restore the previous caption for comic panel {command.Count}.",
                         $"Ripristina la didascalia precedente della vignetta {command.Count}.")
@@ -421,7 +445,8 @@ public sealed partial class ChatSession
             Role = "assistant", Content = FormatComicDraft(updated, textOnlyNotice: notice),
             MessageId = Guid.NewGuid().ToString("N"), CharacterReferenceAction = ChatCharacterReferencePolicy.StoryComicDraft,
             CharacterReferenceOwnerId = owner.Id, CharacterStoryPromptEditId = parentId,
-            CharacterStoryLifecycleParentId = pinId, CharacterReferenceDigest = digest, ComicStory = updated
+            CharacterStoryLifecycleParentId = pinId, CharacterReferenceDigest = digest, ComicStory = updated,
+            ComicStoryBatchFields = preparedStoryChanges?.FieldMask
         };
 
         lock (_persistGate)
@@ -439,7 +464,7 @@ public sealed partial class ChatSession
                         ComicPreviousDraft.Resolve(owner, parent, requireUnchangedPinEvent: true), restorePrevious)))
                 || ((moveTo.HasValue || swapWith.HasValue || copyCaptionTo.HasValue || command.RemovePanel || command.AppendPanel
                     || command.InsertBefore.HasValue || insertCopiedCaption.HasValue || command.RenameTitle || command.EditContinuity
-                    || command.ReplaceNarrative || pairedImagePrompt is not null)
+                    || command.ReplaceNarrative || pairedImagePrompt is not null || preparedStoryChanges is not null)
                     && owner.Messages.Count(message => message.MessageId == parentId) != 1)
                 || !ReferenceEquals(pin, ChatCharacterReferencePolicy.CurrentComicPin(owner))
                 || currentImage?.Id != pinId || currentDigest != digest

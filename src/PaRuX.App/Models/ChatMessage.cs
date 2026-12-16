@@ -109,6 +109,10 @@ namespace PaRuX.Models
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public PaRuX.Contracts.ComicStoryDraft? ComicStory { get; set; }
 
+        /// <summary>Exact fields in a local atomic text revision, or its inverse. Not media authorization.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public int? ComicStoryBatchFields { get; set; }
+
         /// <summary>Optional local managed text backend observed for this exact comic reply.</summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public string? ComicTextRuntimeBackend { get; set; }
