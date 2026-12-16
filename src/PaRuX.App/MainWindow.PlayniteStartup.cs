@@ -15,6 +15,7 @@ public sealed partial class MainWindow
 {
     private int _playniteWatchRunning;
     private long _playniteConsoleEpoch;
+    private long _retiredPlayniteForegroundEpoch;
     private readonly SemaphoreSlim _consoleLaunchAdmission = new(1, 1);
     private readonly ConsoleSupportAppLifecycle _consoleSupportApps = new(Log.Write);
 
@@ -159,9 +160,9 @@ public sealed partial class MainWindow
                 return ConsolePlayniteStartResult.Unavailable;
 
             _playniteConsoleHandoffActive = true;
-            Interlocked.Increment(ref _playniteConsoleEpoch);
+            long foregroundEpoch = Interlocked.Increment(ref _playniteConsoleEpoch);
             // The automatic route never raises an unrelated Playnite window by process name.
-            if (automaticTv == null) RaisePlayniteFullscreen();
+            if (automaticTv == null) RaisePlayniteFullscreen(foregroundEpoch);
             _ = ApplyConsolePowerProfileAsync();
             _ = ApplyConsoleGameBarBlockAsync();
             Guid supportSession = Guid.NewGuid();
@@ -329,6 +330,7 @@ public sealed partial class MainWindow
                         ? () => support.TryEndAfterStartupAsync(() => CanReturn() && !GamingManager.Current.IsActive)
                         : null,
                     expectedLauncherEpoch: expectedLauncherEpoch);
+                if (consoleHandoffWatcher) Volatile.Write(ref _retiredPlayniteForegroundEpoch, consoleEpoch);
                 confirmedConsoleExit = consoleHandoffWatcher && CanReturn() &&
                     outcome is PlayniteReturnWatchOutcome.Returned or PlayniteReturnWatchOutcome.SettledNoReturn;
                 if (outcome == PlayniteReturnWatchOutcome.Returned && CanReturn())
@@ -340,6 +342,7 @@ public sealed partial class MainWindow
             {
                 if (consoleHandoffWatcher)
                 {
+                    Volatile.Write(ref _retiredPlayniteForegroundEpoch, consoleEpoch);
                     try
                     {
                         _ = RestoreConsolePowerProfileAsync();
@@ -388,14 +391,18 @@ public sealed partial class MainWindow
     /// Raises Playnite Fullscreen above the windows that were already open (an Explorer window must not stay in front of the
     /// Console). Nothing is minimized and nothing is done while a game is running.
     /// </summary>
-    private void RaisePlayniteFullscreen()
+    private void RaisePlayniteFullscreen(long consoleEpoch)
     {
+        bool MayRaise() => _playniteConsoleHandoffActive
+            && consoleEpoch == Volatile.Read(ref _playniteConsoleEpoch)
+            && consoleEpoch != Volatile.Read(ref _retiredPlayniteForegroundEpoch)
+            && CanChangePlayniteForeground();
         _ = Task.Run(async () =>
         {
             try
             {
                 bool ok = await ForegroundWindowHelper.BringProcessWindowForwardAsync("Playnite.FullscreenApp",
-                    CanChangePlayniteForeground, TimeSpan.FromSeconds(12));
+                    MayRaise, TimeSpan.FromSeconds(12));
                 Log.Write(ok ? "Playnite Fullscreen raised to the foreground." : "Playnite Fullscreen could not be raised (Windows kept the focus or a game is active).");
             }
             catch (Exception ex) { Log.Write("Playnite Fullscreen raise failed: " + ex.GetType().Name); }

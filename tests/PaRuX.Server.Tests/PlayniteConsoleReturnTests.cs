@@ -583,11 +583,36 @@ public sealed class PlayniteConsoleReturnTests
         Assert.Contains("PlayniteReturnWatcher.RunAsync", src);
         Assert.Contains("GetLiveStatusAsync", src);
         Assert.Contains("ReturnToPaRuXAfterPlaynite", src);
-        Assert.Contains("RaisePlayniteFullscreen();", src);
+        Assert.Contains("if (automaticTv == null) RaisePlayniteFullscreen(foregroundEpoch);", src);
         string returnMethod = src.Split("private void ReturnToPaRuXAfterPlaynite()", StringSplitOptions.None)[1]
-            .Split("private void RaisePlayniteFullscreen()", StringSplitOptions.None)[0];
+            .Split("private void RaisePlayniteFullscreen(", StringSplitOptions.None)[0];
         Assert.Contains("GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive()", returnMethod);
         Assert.Contains("PadBringForward();", src);
+    }
+
+    [Fact]
+    public void A_fullscreen_focus_retry_requires_the_exact_unretired_console_handoff()
+    {
+        string view = Src("src", "PaRuX.App", "MainWindow.PlayniteStartup.cs");
+        string raise = view.Split("private void RaisePlayniteFullscreen(long consoleEpoch)", StringSplitOptions.None)[1];
+        Assert.Contains("bool MayRaise() => _playniteConsoleHandoffActive", raise);
+        Assert.Contains("consoleEpoch == Volatile.Read(ref _playniteConsoleEpoch)", raise);
+        Assert.Contains("consoleEpoch != Volatile.Read(ref _retiredPlayniteForegroundEpoch)", raise);
+        Assert.Contains("&& CanChangePlayniteForeground();", raise);
+        Assert.Contains("MayRaise, TimeSpan.FromSeconds(12)", raise);
+        int observed = view.IndexOf("expectedLauncherEpoch: expectedLauncherEpoch);", view.IndexOf("await PlayniteReturnWatcher.RunAsync", StringComparison.Ordinal), StringComparison.Ordinal);
+        int retire = view.IndexOf("Volatile.Write(ref _retiredPlayniteForegroundEpoch, consoleEpoch);", observed, StringComparison.Ordinal);
+        int enqueue = view.IndexOf("_dispatcher.TryEnqueue", observed, StringComparison.Ordinal);
+        Assert.True(observed >= 0 && retire > observed && enqueue > retire);
+
+        string helper = Src("src", "PaRuX.App", "Services", "ForegroundWindowHelper.cs");
+        string loop = helper.Split("public static async Task<bool> BringProcessWindowForwardAsync", StringSplitOptions.None)[1];
+        int candidate = loop.IndexOf("IntPtr hwnd = p.MainWindowHandle;", StringComparison.Ordinal);
+        int allow = loop.IndexOf("AllowSetForegroundWindow((uint)p.Id)", StringComparison.Ordinal);
+        int raiseWindow = loop.IndexOf("BringToForeground(hwnd)", StringComparison.Ordinal);
+        Assert.True(candidate >= 0 && allow > candidate && raiseWindow > allow);
+        Assert.Contains("if (ct.IsCancellationRequested || !mayTakeFocus()) return false;", loop[candidate..allow]);
+        Assert.Contains("if (ct.IsCancellationRequested || !mayTakeFocus()) return false;", loop[allow..raiseWindow]);
     }
 
     [Fact]

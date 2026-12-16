@@ -71,7 +71,9 @@ namespace PaRuX.Services
                             p.Refresh();
                             IntPtr hwnd = p.MainWindowHandle;
                             if (hwnd == IntPtr.Zero) continue;
+                            if (ct.IsCancellationRequested || !mayTakeFocus()) return false;
                             try { AllowSetForegroundWindow((uint)p.Id); } catch { }
+                            if (ct.IsCancellationRequested || !mayTakeFocus()) return false;
                             if (BringToForeground(hwnd)) return true;
                         }
                         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
