@@ -2990,12 +2990,12 @@ namespace PaRuX.Services
             }
             catch (LocalAiException ex)
             {
-                Log.Write("Continue turn refused: " + ex.Message);
+                if (!turnConversation.IsIncognito) Log.Write("Continue turn refused: " + ex.Message);
                 targetAssistant.TextInterruption = "failed";
             }
             catch (Exception ex)
             {
-                Log.Write("Continue turn failed: " + ex);
+                if (!turnConversation.IsIncognito) Log.Write("Continue turn failed: " + ex);
                 targetAssistant.TextInterruption = "failed";
             }
             finally

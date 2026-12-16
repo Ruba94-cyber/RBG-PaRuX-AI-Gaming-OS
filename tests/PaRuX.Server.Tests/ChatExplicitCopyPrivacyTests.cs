@@ -7,6 +7,34 @@ namespace PaRuX.Server.Tests;
 public sealed class ChatExplicitCopyPrivacyTests
 {
     [Fact]
+    public void Private_transport_refuses_before_reading_any_rejection_body()
+    {
+        string client = ReadChatService("ChatClient.cs");
+        string rejection = Member(client, "if (!resp.IsSuccessStatusCode)", "// The upstream model never sees");
+        InOrder(rejection, "if (incognito)", "throw new LocalAiException(PrivateRefusalMessage(resp.StatusCode, italian));",
+            "string body", "resp.Content.ReadAsStringAsync", "ModalityRefusalPresenter.TryParse(body)", "Trim(body)");
+        string note = Member(client, "internal static string PrivateRefusalMessage(", "public async Task StreamAsync(");
+        Assert.Contains("HttpStatusCode.NotFound", note);
+        Assert.Contains("request was not sent to ordinary Chat", note);
+        Assert.Contains("HttpStatusCode.ServiceUnavailable", note);
+        Assert.DoesNotContain("Trim(body)", note);
+    }
+
+    [Fact]
+    public void Private_continuation_does_not_log_provider_or_transport_exception_details()
+    {
+        string session = ReadChatService("ChatSession.cs");
+        string continuation = Member(session, "private async Task RunContinueTurnAsync(", "private void AddComputerUseApproval(");
+        InOrder(continuation, "incognito: turnConversation.IsIncognito", "catch (LocalAiException ex)",
+            """if (!turnConversation.IsIncognito) Log.Write("Continue turn refused: " + ex.Message);""",
+            """targetAssistant.TextInterruption = "failed";""", "catch (Exception ex)",
+            """if (!turnConversation.IsIncognito) Log.Write("Continue turn failed: " + ex);""",
+            """targetAssistant.TextInterruption = "failed";""");
+    }
+
+    private static string ReadChatService(string name) => ReadRepoSource("src/PaRuX.App/Services/" + name);
+
+    [Fact]
     public void Earlier_message_paging_keeps_exact_chat_visit_and_keyboard_focus()
     {
         string render = ReadView(".RenderWindow.cs");

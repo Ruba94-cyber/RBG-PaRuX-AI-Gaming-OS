@@ -158,6 +158,18 @@ namespace PaRuX.Services
                 conversationId: conversationId, preferLowLatency: false, continueFinalMessage: true,
                 structuredOutput: null, ct, incognito: incognito);
 
+        internal static string PrivateRefusalMessage(System.Net.HttpStatusCode status, bool italian) => status switch
+        {
+            System.Net.HttpStatusCode.NotFound => italian
+                ? "Aggiorna PaRuX Core per usare la chat in incognito. La richiesta non è stata inviata alla chat normale."
+                : "Update PaRuX Core to use Incognito Chat. The request was not sent to ordinary Chat.",
+            System.Net.HttpStatusCode.ServiceUnavailable => italian
+                ? "PaRuX Core non ha potuto servire la richiesta in incognito. Verifica che sia disponibile un modello locale gestito da PaRuX."
+                : "PaRuX Core could not serve the Incognito request. Check that a PaRuX-managed local model is available.",
+            _ => italian ? $"PaRuX Core ha rifiutato la richiesta in incognito (HTTP {(int)status})."
+                : $"PaRuX Core rejected the Incognito request (HTTP {(int)status})."
+        };
+
         public async Task StreamAsync(
             IReadOnlyList<Models.ChatMessage> history,
             string systemPrompt,
@@ -316,8 +328,13 @@ namespace PaRuX.Services
                 .SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
-                if (incognito && resp.StatusCode == System.Net.HttpStatusCode.NotFound)
-                    throw new LocalAiException("Update PaRuX Core to use Incognito Chat. The request was not sent to ordinary Chat.");
+                if (incognito)
+                {
+                    // A refusal body is not diagnostics for a private turn. It could
+                    // include echoed request data; leave it unread and unobserved.
+                    bool italian = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "it";
+                    throw new LocalAiException(PrivateRefusalMessage(resp.StatusCode, italian));
+                }
                 string body = string.Empty;
                 try { body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false); } catch { }
                 // Typed modality refusals (no engine, unverified tools, Gaming, consent) get plain-English text and a next action.
