@@ -40,7 +40,7 @@ public sealed class DocumentSearchSourceIdentityTests
         Assert.Contains("/api/v1/knowledge/search-in-reviewed-source", client);
         Assert.DoesNotContain("/api/v1/knowledge/search-in-source", client);
         Assert.DoesNotContain("EscapeDataString(source.Path)", client);
-        int start = client.IndexOf("private static async Task<(JsonElement Hits, WorkflowQueueIdentity Core)> SearchReviewedSourceAttestedAsync", StringComparison.Ordinal);
+        int start = client.IndexOf("private static async Task<JsonElement> ReadReviewedSearchAsync", StringComparison.Ordinal);
         int end = client.IndexOf("// A null selection deliberately", start, StringComparison.Ordinal);
         string exactSender = client[start..end];
         Assert.Contains("allowUnattestedWhenPlatformUnsupported: false", exactSender);
@@ -50,6 +50,21 @@ public sealed class DocumentSearchSourceIdentityTests
         int postFence = exactSender.LastIndexOf("TryReadReviewedCoreIdentity() != core", StringComparison.Ordinal);
         Assert.True(dispatch >= 0 && dispatch < parse && parse < postFence);
         Assert.DoesNotContain("SetSearchScope(null)", search);
+    }
+
+    [Fact]
+    public void Corporate_search_omits_proof_and_selected_source_keeps_attested_identity()
+    {
+        string client = File.ReadAllText("src/PaRuX.App/Services/KnowledgeClient.cs");
+        int flag = client.IndexOf("bool requestPositionProof = !CorporateMode.IsActive;", StringComparison.Ordinal);
+        int regular = client.IndexOf("if (requestPositionProof && PaRuXServerController.TryReadReviewedCoreIdentity()", StringComparison.Ordinal);
+        int selected = client.IndexOf("if (source.RegistrationFingerprint", StringComparison.Ordinal);
+        int exact = client.IndexOf("ReadReviewedSearchAsync(existing, HttpMethod.Post,", selected, StringComparison.Ordinal);
+        int proof = client.IndexOf("(requestPositionProof ? \"?positionProof=true\" : string.Empty)", exact, StringComparison.Ordinal);
+        int parse = client.IndexOf("!requestPositionProof || CorporateMode.IsActive || peer is null ? null", proof, StringComparison.Ordinal);
+        Assert.True(0 <= flag && flag < regular && regular < selected && selected < exact && exact < proof && proof < parse);
+        Assert.Contains("TryReadReviewedCoreIdentity()", client[selected..exact]);
+        Assert.DoesNotContain("EnsureRunningAsync", client[selected..parse]);
     }
 
     private static RagSourceDto Item(string id, string path, bool later = false, bool enabled = true) => new()

@@ -1367,7 +1367,8 @@ namespace PaRuX.Views
             _searchStop.Visibility = Visibility.Visible;
         }
 
-        private async Task<string?> ReviewOriginalAsync(string path, Func<bool> isCurrent, bool previousIndexedVersion)
+        private async Task<string?> ReviewOriginalAsync(string path, Func<bool> isCurrent, bool previousIndexedVersion,
+            bool positionUnconfirmed = false)
         {
             if (!isCurrent()) return null;
             if (DocumentOpener.ReviewCorporateOriginal(path) is not { } reviewed)
@@ -1377,7 +1378,7 @@ namespace PaRuX.Views
             var dialog = new ContentDialog
             {
                 XamlRoot = XamlRoot,
-                Title = previousIndexedVersion
+                Title = previousIndexedVersion || positionUnconfirmed
                     ? T("Open the current file in Windows?", "Aprire il file attuale in Windows?")
                     : T("Open the original in Windows?", "Aprire l'originale in Windows?"),
                 Content = new TextBlock
@@ -1385,6 +1386,9 @@ namespace PaRuX.Views
                     Text = previousIndexedVersion
                         ? T("This citation belongs to a previous indexed version. Windows will open the file now at this path, not that version. It will not jump to the old citation. The external app may allow edits or use the network. Follow your organization's policy.",
                             "Questo riferimento appartiene a una versione indicizzata precedente. Windows aprirà il file attualmente presente in questo percorso, non quella versione, e non salterà al vecchio riferimento. L’app esterna potrebbe consentire modifiche o usare la rete. Segui le regole della tua organizzazione.")
+                        : positionUnconfirmed
+                        ? T("PaRuX could not verify the current file against the indexed citation. This opens the current file outside PaRuX without jumping to the citation. The external app may allow edits or use the network. Follow your organization's policy.",
+                            "PaRuX non ha potuto verificare il file attuale rispetto al riferimento indicizzato. Windows aprirà il file attuale fuori da PaRuX, senza saltare al riferimento. L’app esterna potrebbe consentire modifiche o usare la rete. Segui le regole della tua organizzazione.")
                         : T("Windows will open this document in its associated app, outside PaRuX. There is no automatic jump to the citation. PaRuX cannot guarantee the external app stays offline. Follow your organization's policy.",
                         "Windows aprirà il documento nell'app associata, fuori da PaRuX. Non verrà aperto direttamente al riferimento. PaRuX non può garantire che l'app esterna resti offline. Segui le regole della tua organizzazione."),
                     TextWrapping = TextWrapping.Wrap
@@ -1439,22 +1443,26 @@ namespace PaRuX.Views
             item.Children.Add(status);
         }
 
-        private void AddOpenAction(StackPanel item, KnowledgeHitView hit, DocumentSearchOpenFeedback.ResultList displayed, Func<bool> canUseRow)
+        private void AddOpenAction(StackPanel item, KnowledgeHitView hit, DocumentSearchOpenFeedback.ResultList displayed,
+            Func<bool> canUseRow, WorkflowQueueIdentity? reviewedCore)
         {
             bool previous = hit.IsPreviousIndexedVersion;
             bool corporate = CorporateMode.IsActive;
-            bool reviewOriginal = previous || corporate;
-            string where = reviewOriginal ? string.Empty
-                : DocumentOpenPlanner.Describe(hit.Page, hit.Sheet, hit.CellRange, hit.Slide, hit.Heading);
+            string where = DocumentOpenPlanner.Describe(hit.Page, hit.Sheet, hit.CellRange, hit.Slide, hit.Heading);
+            bool canVerifyPosition = !previous && !corporate && where.Length > 0 && reviewedCore is not null
+                && DocumentPositionHandoff.ReadDigest(hit.IndexedPositionSha256) is not null
+                && CorporateDocumentHandoff.CanReview(hit.FilePath);
+            bool positionUnconfirmed = !previous && !corporate && where.Length > 0 && !canVerifyPosition;
+            bool reviewOriginal = previous || corporate || positionUnconfirmed;
             bool available = !reviewOriginal || CorporateDocumentHandoff.CanReview(hit.FilePath);
             var open = new Button
             {
-                Content = previous ? T("Review opening the current file", "Valuta l’apertura del file attuale")
+                Content = previous || positionUnconfirmed ? T("Review opening the current file", "Valuta l’apertura del file attuale")
                     : corporate ? T("Review opening the original", "Valuta l'apertura dell'originale")
                     : where.Length == 0 ? T("Open file", "Apri file") : T("Open at ", "Apri a ") + where,
                 HorizontalAlignment = HorizontalAlignment.Left
             };
-            AutomationProperties.SetName(open, previous
+            AutomationProperties.SetName(open, previous || positionUnconfirmed
                 ? T("Review opening the current file: ", "Valuta l’apertura del file attuale: ") + hit.FileName
                 : corporate
                 ? T("Review opening ", "Valuta l'apertura di ") + hit.FileName
@@ -1468,16 +1476,53 @@ namespace PaRuX.Views
                     {
                         if (!canUseRow()) return;
                         await _openFeedback.OpenReviewedAsync(displayed,
-                            isCurrent => ReviewOriginalAsync(captured.FilePath, () => canUseRow() && isCurrent(), previous),
+                            isCurrent => ReviewOriginalAsync(captured.FilePath, () => canUseRow() && isCurrent(), previous, positionUnconfirmed),
                             status => _status.Text = status);
+                    };
+                else if (canVerifyPosition && reviewedCore is { } core)
+                    open.Click += async (_, _) =>
+                    {
+                        if (!canUseRow()) return;
+                        await _openFeedback.OpenReviewedAsync(displayed, async isCurrent =>
+                        {
+                            bool OwnsClick() => canUseRow() && isCurrent();
+                            bool CoreUnchanged() => PaRuXServerController.TryReadReviewedCoreIdentity() == core;
+                            bool Current() => OwnsClick() && !CorporateMode.IsActive && CoreUnchanged();
+                            string? NoLongerVerified() => !OwnsClick() ? null : CorporateMode.IsActive
+                                ? T("Positional verification is unavailable in Corporate mode. No file was opened. Search again to review the original.",
+                                    "La verifica della posizione non è disponibile in modalità Corporate. Nessun file è stato aperto. Ripeti la ricerca per valutare l’apertura dell’originale.")
+                                : T("The reviewed local Core changed or is no longer available. The citation position is unconfirmed and no file was opened. Search again to refresh the citation.",
+                                    "Il Core locale verificato è cambiato o non è più disponibile. La posizione del riferimento non è confermata e nessun file è stato aperto. Ripeti la ricerca per aggiornare il riferimento.");
+                            if (!Current()) return NoLongerVerified();
+                            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                            DocumentPositionHandoff.VerifiedRead? verified = null;
+                            try
+                            {
+                                verified = await DocumentPositionHandoff.VerifyAsync(captured.FilePath, captured.IndexedPositionSha256,
+                                    DocumentOpener.ReviewCorporateOriginal, deadline.Token);
+                            }
+                            catch (OperationCanceledException) when (deadline.IsCancellationRequested) { }
+                            using (verified)
+                            {
+                                if (!Current()) return NoLongerVerified();
+                                if (verified is not null && await verified.OpenCurrentAsync(Current,
+                                    () => DocumentOpener.OpenAsync(captured.FilePath, captured.Page, captured.Sheet,
+                                        captured.CellRange, captured.Slide, captured.Heading)) is { } opened)
+                                    return opened;
+                            }
+
+                            if (!Current()) return NoLongerVerified();
+                            string? review = await ReviewOriginalAsync(captured.FilePath, Current,
+                                previousIndexedVersion: false, positionUnconfirmed: true);
+                            return review ?? (Current() ? null : NoLongerVerified());
+                        }, status => _status.Text = status);
                     };
                 else
                     open.Click += async (_, _) =>
                     {
                         if (!canUseRow()) return;
                         await _openFeedback.OpenAsync(displayed,
-                            () => DocumentOpener.OpenAsync(captured.FilePath, captured.Page, captured.Sheet,
-                                captured.CellRange, captured.Slide, captured.Heading),
+                            () => DocumentOpener.OpenAsync(captured.FilePath, null, null, null, null, null),
                             status => _status.Text = status);
                     };
                 item.Children.Add(open);
@@ -1488,6 +1533,9 @@ namespace PaRuX.Views
                     Text = previous
                         ? T("Opening the current file is not available for this result. The previous indexed excerpt remains above.",
                             "Non è possibile proporre l’apertura del file attuale per questo risultato. L’estratto indicizzato precedente rimane qui sopra.")
+                        : positionUnconfirmed
+                        ? T("PaRuX could not verify this citation's current file. No open was offered.",
+                            "PaRuX non ha potuto verificare il file attuale del riferimento. Non è stata proposta alcuna apertura.")
                         : T("Corporate did not offer to open this original. The citation remains available above.",
                         "Corporate non offre l'apertura di questo originale. Il riferimento resta disponibile qui sopra."),
                     TextWrapping = TextWrapping.Wrap, Opacity = 0.8
@@ -1584,7 +1632,7 @@ namespace PaRuX.Views
                         item.Children.Add(compare);
                     }
                     AddCitationCopyAction(item, hit.Citation, hit.IsPreviousIndexedVersion, CanUseRow);
-                    AddOpenAction(item, hit, displayed, CanUseRow);
+                    AddOpenAction(item, hit, displayed, CanUseRow, reviewedCore);
                     Button? restrictToGroup = null;
                     if (hit.ReturnedDocumentGroup is { } group)
                     {

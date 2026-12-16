@@ -110,6 +110,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ModelArenaPresenter.cs" Link="Linked\ModelArenaPresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\DocumentOpenPlanner.cs" Link="Linked\DocumentOpenPlanner.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CorporateDocumentHandoff.cs" Link="Linked\CorporateDocumentHandoff.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\DocumentPositionHandoff.cs" Link="Linked\DocumentPositionHandoff.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\DocumentIndexStatusEvidence.cs" Link="Linked\DocumentIndexStatusEvidence.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\DocumentSearchOpenFeedback.cs" Link="Linked\DocumentSearchOpenFeedback.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\PlayniteTvProbeBinding.cs" Link="Linked\PlayniteTvProbeBinding.cs" />

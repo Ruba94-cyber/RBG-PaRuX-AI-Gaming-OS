@@ -241,7 +241,7 @@ public sealed class DocumentSearchOpenFeedbackTests
         Assert.True(search.IndexOf("RetireDisplayedResults();", StringComparison.Ordinal) <
             search.IndexOf("KnowledgeClient.Current.SearchAsync(", StringComparison.Ordinal));
         Assert.Contains("card.Visibility == Visibility.Visible", search);
-        Assert.Contains("AddOpenAction(item, hit, displayed, CanUseRow);", search);
+        Assert.Contains("AddOpenAction(item, hit, displayed, CanUseRow, reviewedCore);", search);
         int openStart = view.IndexOf("private void AddOpenAction(", StringComparison.Ordinal);
         Assert.True(openStart >= 0);
         Assert.Contains("canUseRow() && isCurrent()", view[openStart..view.IndexOf("private async Task SearchAsync()", openStart, StringComparison.Ordinal)]);
@@ -437,8 +437,9 @@ public sealed class DocumentSearchOpenFeedbackTests
 
         string open = view[action..search];
         Assert.Contains("bool previous = hit.IsPreviousIndexedVersion;", open);
-        Assert.Contains("bool reviewOriginal = previous || corporate;", open);
-        Assert.Contains("string where = reviewOriginal ? string.Empty", open);
+        Assert.Contains("bool reviewOriginal = previous || corporate || positionUnconfirmed;", open);
+        Assert.Contains("bool canVerifyPosition = !previous && !corporate", open);
+        Assert.Contains("verified.OpenCurrentAsync(Current,", open);
         Assert.Contains("!reviewOriginal || CorporateDocumentHandoff.CanReview(hit.FilePath)", open);
         int guarded = open.IndexOf("if (reviewOriginal)", StringComparison.Ordinal);
         int fallback = open.IndexOf("else", guarded, StringComparison.Ordinal);
@@ -450,4 +451,26 @@ public sealed class DocumentSearchOpenFeedbackTests
         Assert.Contains("Text = hit.Citation", view[search..]);
         Assert.Contains("DocumentSearchExcerpt.FromReturnedText(hit.Text)", view[search..]);
     }
+    [Fact]
+    public void Retired_core_at_click_or_after_file_verification_has_status_but_no_launch()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "DocumentSearchView.cs"));
+        int status = view.IndexOf("string? NoLongerVerified() => !OwnsClick() ? null", StringComparison.Ordinal);
+        int before = view.IndexOf("if (!Current()) return NoLongerVerified();", status, StringComparison.Ordinal);
+        int verify = view.IndexOf("await DocumentPositionHandoff.VerifyAsync", before, StringComparison.Ordinal);
+        int after = view.IndexOf("if (!Current()) return NoLongerVerified();", verify, StringComparison.Ordinal);
+        int launch = view.IndexOf("await verified.OpenCurrentAsync(Current,", after, StringComparison.Ordinal);
+        int beforeReview = view.IndexOf("if (!Current()) return NoLongerVerified();", launch, StringComparison.Ordinal);
+        int review = view.IndexOf("await ReviewOriginalAsync(captured.FilePath, Current,", beforeReview, StringComparison.Ordinal);
+        Assert.True(0 <= status && status < before && before < verify && verify < after
+            && after < launch && launch < beforeReview && beforeReview < review);
+        Assert.Contains("citation position is unconfirmed and no file was opened", view[status..before]);
+        Assert.Contains("The external app may allow edits or use the network", view[
+            view.IndexOf("PaRuX could not verify the current file against the indexed citation", StringComparison.Ordinal)..][..260]);
+        Assert.Contains("return review ?? (Current() ? null : NoLongerVerified());", view[review..]);
+    }
+
 }

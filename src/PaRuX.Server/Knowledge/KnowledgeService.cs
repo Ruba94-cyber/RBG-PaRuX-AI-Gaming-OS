@@ -749,7 +749,7 @@ public static class KnowledgeEndpoints
                 return Results.Json(new { state = "unknown" }, statusCode: StatusCodes.Status503ServiceUnavailable);
             }
         }).RequireDesktopOwner();
-        app.MapGet("/api/v1/knowledge/search", (string q, string? mode, int? k, string? workspace, bool? returnedDocumentGroups,
+        app.MapGet("/api/v1/knowledge/search", (string q, string? mode, int? k, string? workspace, bool? returnedDocumentGroups, bool? positionProof,
             HttpContext http, KnowledgeJobService svc, WebKnowledgeSources web, CancellationToken ct) =>
         {
             ct.ThrowIfCancellationRequested();
@@ -758,7 +758,7 @@ public static class KnowledgeEndpoints
             // An explicit mode is honoured; "auto" (the default) follows the workspace's chosen retrieval mode.
             if (string.IsNullOrWhiteSpace(mode) || m == KnowledgeSearchMode.Auto) m = svc.ResolveSearch(workspace).Mode;
             return svc.SearchEnabledSources(q ?? string.Empty, m, k ?? 10, ct) is { } hits
-                ? SearchResult(hits, web, returnedDocumentGroups == true)
+                ? SearchResult(hits, web, returnedDocumentGroups == true, SearchPositionProof.IsRequested(http, positionProof))
                 : Results.Conflict(new { error = "The enabled folders changed. Run the search again." });
         });
         // A separate route prevents an older Core from ignoring the selected source and searching everything.
@@ -779,7 +779,7 @@ public static class KnowledgeEndpoints
 
         // A reviewed request must never degrade to the older ID-only route. The path
         // is not sent by the client; the Core verifies the commitment using its own registry.
-        app.MapPost("/api/v1/knowledge/search-in-reviewed-source", (ReviewedDocumentSearchRequest request,
+        app.MapPost("/api/v1/knowledge/search-in-reviewed-source", (ReviewedDocumentSearchRequest request, bool? positionProof,
             HttpContext http, KnowledgeJobService svc, WebKnowledgeSources web, CancellationToken ct) =>
         {
             http.Response.Headers.CacheControl = "no-store";
@@ -794,20 +794,16 @@ public static class KnowledgeEndpoints
             if (mode == KnowledgeSearchMode.Auto) mode = svc.ResolveSearch(null).Mode;
             return svc.SearchReviewedSource(request.SourceId!, request.Registration!, request.Query,
                 mode, request.Limit, ct) is { } hits
-                ? SearchResult(hits, web, returnedDocumentGroups: true)
+                ? SearchResult(hits, web, returnedDocumentGroups: true, positionProof: SearchPositionProof.IsRequested(http, positionProof))
                 : Results.Conflict(new { error = "The reviewed folder changed. No other folder was searched." });
         }).RequireDesktopOwner();
 
-        static IResult SearchResult(IReadOnlyList<KnowledgeHit> hits, WebKnowledgeSources web, bool returnedDocumentGroups)
+        static IResult SearchResult(IReadOnlyList<KnowledgeHit> hits, WebKnowledgeSources web, bool returnedDocumentGroups,
+            bool positionProof = false)
         {
             string?[]? tokens = returnedDocumentGroups ? ReturnedDocumentGroups.Create(hits) : null;
-            return Results.Ok(hits.Select((h, i) => new
-            {
-                h.FileName, h.FilePath, citation = h.Citation, text = h.Text, match = h.Match, score = h.Score, sourceUrl = web.TryGetUrl(h.FilePath),
-                h.IsPreviousIndexedVersion,
-                page = h.Position.Page, sheet = h.Position.Sheet, cellRange = h.Position.CellRange, slide = h.Position.Slide, heading = h.Position.Heading,
-                returnedDocumentGroup = tokens?[i]
-            }));
+            return Results.Ok(hits.Select((h, i) =>
+                SearchPositionProof.Project(h, web.TryGetUrl(h.FilePath), tokens?[i], positionProof)));
         }
 
         app.MapPost("/api/v1/knowledge/sources/{id}/index", (string id, KnowledgeJobService svc) =>

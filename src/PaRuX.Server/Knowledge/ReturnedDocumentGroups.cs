@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace PaRuX.Server.Knowledge;
 
 /// <summary>Project only response-local equivalence of already admitted hits, not any index or archive identity.</summary>
@@ -25,5 +27,43 @@ internal static class ReturnedDocumentGroups
             foreach (int i in group) result[i] = token;
         }
         return result;
+    }
+}
+
+/// <summary>Optional desktop position proof, absent from the shared response shape.</summary>
+internal static class SearchPositionProof
+{
+    internal static bool IsRequested(HttpContext context, bool? flag) =>
+        flag == true && context.Request.Query["positionProof"].Count == 1
+        && !Tunnel.TunnelBoundaryMiddleware.IsTunnel(context) && DesktopOwnerRouteExtensions.IsDesktopOwner(context);
+
+    internal static object Project(KnowledgeHit hit, string? sourceUrl, string? returnedDocumentGroup, bool admitted) =>
+        new SearchHitProjection(hit.FileName, hit.FilePath, hit.Citation, hit.Text, hit.Match, hit.Score, sourceUrl,
+            hit.IsPreviousIndexedVersion, hit.Position.Page, hit.Position.Sheet, hit.Position.CellRange,
+            hit.Position.Slide, hit.Position.Heading, returnedDocumentGroup, GetDigest(hit, admitted));
+
+    private sealed record SearchHitProjection(string FileName, string FilePath, string Citation, string Text, string Match,
+        double Score, string? SourceUrl, bool IsPreviousIndexedVersion, int? Page, string? Sheet, string? CellRange,
+        int? Slide, string? Heading, string? ReturnedDocumentGroup,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IndexedPositionSha256);
+
+    internal static string? GetDigest(KnowledgeHit hit, bool admitted)
+    {
+        if (!admitted || hit.IsPreviousIndexedVersion || hit.IndexedFileId <= 0
+            || hit.IndexedFileHash is not { Length: 64 } hash || !hash.All(char.IsAsciiHexDigit)
+            || !hit.Position.ArchiveMemberPath.IsDefaultOrEmpty || string.IsNullOrWhiteSpace(hit.FilePath))
+            return null;
+
+        // Only existing single native positions; an archive's outer bytes do
+        // not establish the current identity of a styled/nested member.
+        string extension = Path.GetExtension(hit.FilePath).ToLowerInvariant();
+        bool positioned = extension switch
+        {
+            ".pdf" => hit.Position.Page is > 0 && hit.Position.Sheet is null && hit.Position.Slide is null,
+            ".xlsx" => !string.IsNullOrWhiteSpace(hit.Position.Sheet) && hit.Position.Page is null && hit.Position.Slide is null,
+            ".pptx" => hit.Position.Slide is > 0 && hit.Position.Page is null && hit.Position.Sheet is null,
+            _ => false
+        };
+        return positioned ? hash : null;
     }
 }

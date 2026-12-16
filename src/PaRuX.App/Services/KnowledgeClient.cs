@@ -10,7 +10,7 @@ namespace PaRuX.Services
 {
     public sealed record KnowledgeHitView(string FileName, string FilePath, string Citation, string Text, string Match,
         int? Page = null, string? Sheet = null, string? CellRange = null, int? Slide = null, string? Heading = null,
-        bool IsPreviousIndexedVersion = false, string? ReturnedDocumentGroup = null);
+        bool IsPreviousIndexedVersion = false, string? ReturnedDocumentGroup = null, string? IndexedPositionSha256 = null);
 
     public sealed record KnowledgeProblem(string RelativePath, string Kind, string Reason);
 
@@ -72,16 +72,27 @@ namespace PaRuX.Services
         {
             JsonElement array;
             WorkflowQueueIdentity? peer = null;
+            bool requestPositionProof = !CorporateMode.IsActive;
             if (source is null)
-                array = await SendAsync(HttpMethod.Get, "/api/v1/knowledge/search?q=" + Uri.EscapeDataString(query)
-                    + "&mode=" + Uri.EscapeDataString(mode) + "&k=" + k + "&returnedDocumentGroups=true", ct,
-                    enabledSourcesSearch: true).ConfigureAwait(false);
+            {
+                string path = "/api/v1/knowledge/search?q=" + Uri.EscapeDataString(query)
+                    + "&mode=" + Uri.EscapeDataString(mode) + "&k=" + k + "&returnedDocumentGroups=true";
+                if (requestPositionProof && PaRuXServerController.TryReadReviewedCoreIdentity() is { } existing)
+                    (array, peer) = (await ReadReviewedSearchAsync(existing, HttpMethod.Get, path + "&positionProof=true",
+                        null, enabledSourcesSearch: true, ct).ConfigureAwait(false), existing);
+                else
+                    array = await SendAsync(HttpMethod.Get, path, ct, enabledSourcesSearch: true).ConfigureAwait(false);
+            }
             else
             {
                 if (source.RegistrationFingerprint is not { } registration)
                     throw new LocalAiException("The selected document source cannot be verified.");
-                (array, peer) = await SearchReviewedSourceAttestedAsync(
-                    new ReviewedDocumentSearchRequest(source.Id, registration, query, mode, k), ct).ConfigureAwait(false);
+                WorkflowQueueIdentity existing = PaRuXServerController.TryReadReviewedCoreIdentity()
+                    ?? throw new LocalAiException("The selected document source has no reviewed local Core.");
+                (array, peer) = (await ReadReviewedSearchAsync(existing, HttpMethod.Post,
+                    "/api/v1/knowledge/search-in-reviewed-source" + (requestPositionProof ? "?positionProof=true" : string.Empty),
+                    new ReviewedDocumentSearchRequest(source.Id, registration, query, mode, k),
+                    enabledSourcesSearch: false, ct).ConfigureAwait(false), existing);
             }
             var hits = new List<KnowledgeHitView>();
             if (array.ValueKind != JsonValueKind.Array) return (hits, peer);
@@ -89,26 +100,28 @@ namespace PaRuX.Services
                 hits.Add(new KnowledgeHitView(Str(e, "fileName"), Str(e, "filePath"), Str(e, "citation"), Str(e, "text"), Str(e, "match"),
                     NullableInt(e, "page"), NullableStr(e, "sheet"), NullableStr(e, "cellRange"), NullableInt(e, "slide"), NullableStr(e, "heading"),
                     e.TryGetProperty("isPreviousIndexedVersion", out JsonElement previous) && previous.ValueKind == JsonValueKind.True,
-                    DocumentSearchResultFilter.ParseReturnedDocumentGroup(NullableStr(e, "returnedDocumentGroup"))));
+                    DocumentSearchResultFilter.ParseReturnedDocumentGroup(NullableStr(e, "returnedDocumentGroup")),
+                    !requestPositionProof || CorporateMode.IsActive || peer is null ? null : DocumentPositionHandoff.ReadDigest(NullableStr(e, "indexedPositionSha256"))));
             return (hits, peer);
         }
 
-        private static async Task<(JsonElement Hits, WorkflowQueueIdentity Core)> SearchReviewedSourceAttestedAsync(ReviewedDocumentSearchRequest body, CancellationToken ct)
+        private static async Task<JsonElement> ReadReviewedSearchAsync(WorkflowQueueIdentity core, HttpMethod method,
+            string path, object? body, bool enabledSourcesSearch, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            WorkflowQueueIdentity core = PaRuXServerController.TryReadReviewedCoreIdentity()
-                ?? throw new LocalAiException("The selected document source has no reviewed local Core.");
             var peer = new PaRuX.Server.ExpectedPeerIdentity(core.ProcessId, core.ProcessStartUtcTicks, core.ImagePath);
             using var http = new HttpClient(PaRuX.Server.AttestedLoopbackHttp.CreateHandler(
                 endpoint => endpoint.Port == core.Endpoint.Port ? new[] { peer } : Array.Empty<PaRuX.Server.ExpectedPeerIdentity>(),
                 allowUnattestedWhenPlatformUnsupported: false))
                 { Timeout = TimeSpan.FromMinutes(2), MaxResponseContentBufferSize = 8 * 1024 * 1024 };
-            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(core.Endpoint, "/api/v1/knowledge/search-in-reviewed-source"));
+            using var request = new HttpRequestMessage(method, new Uri(core.Endpoint, path));
             request.Headers.Add("X-PaRuX-Token", core.OwnerToken);
-            request.Content = System.Net.Http.Json.JsonContent.Create(body);
+            if (body is not null) request.Content = System.Net.Http.Json.JsonContent.Create(body);
             if (PaRuXServerController.TryReadReviewedCoreIdentity() != core)
                 throw new LocalAiException("The reviewed local Core changed.");
             using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
+            if (enabledSourcesSearch && response.StatusCode == System.Net.HttpStatusCode.Conflict)
+                throw new EnabledDocumentSourcesChangedException();
             if (!response.IsSuccessStatusCode)
                 throw new LocalAiException("The reviewed document source could not be verified.");
             await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
@@ -116,7 +129,7 @@ namespace PaRuX.Services
             ct.ThrowIfCancellationRequested();
             if (PaRuXServerController.TryReadReviewedCoreIdentity() != core || document.RootElement.ValueKind != JsonValueKind.Array)
                 throw new LocalAiException("The reviewed local Core changed or returned an invalid result.");
-            return (document.RootElement.Clone(), core);
+            return document.RootElement.Clone();
         }
 
         // A null selection deliberately means all enabled folders; an empty explicit list is never allowed.
