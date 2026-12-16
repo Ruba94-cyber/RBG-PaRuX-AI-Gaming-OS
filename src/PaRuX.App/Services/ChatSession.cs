@@ -1197,9 +1197,9 @@ namespace PaRuX.Services
                 await CopyStoryNarrationAsync(command.Number, command.Destination);
                 return;
             }
-            if (command.Operation == "narration-restore")
+            if (command.Operation is "narration-restore" or "narration-restore-previous")
             {
-                await RestoreStoryNarrationAsync(command.Number);
+                await RestoreStoryNarrationAsync(command.Number, replacing: command.Operation == "narration-restore-previous");
                 return;
             }
             if (command.Operation == "narration-gain")

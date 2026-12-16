@@ -12,6 +12,9 @@ public sealed class ChatStoryNarrationRestoreTests
     [InlineData("Restore narration for storyboard scene 2.", "narration-restore", 2)]
     [InlineData("Ripristina la narrazione della scena 1 dello storyboard", "narration-restore", 1)]
     [InlineData("Restore narration for storyboard scene 13.", "invalid", 0)]
+    [InlineData("Restore the previous narration for storyboard scene 2.", "narration-restore-previous", 2)]
+    [InlineData("Ripristina la narrazione precedente della scena 1 dello storyboard", "narration-restore-previous", 1)]
+    [InlineData("Restore the previous narration for storyboard scene 13.", "invalid", 0)]
     public void Normal_chat_names_the_exact_current_scene_without_a_file_path(string text, string operation, int number)
     {
         var route = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal);
@@ -19,6 +22,56 @@ public sealed class ChatStoryNarrationRestoreTests
         var command = ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt);
         Assert.Equal((operation, number), (command.Operation, command.Number));
         Assert.Null(ChatCharacterReferencePolicy.Parse("Can you " + text, RouteKind.ChatNormal).Action);
+    }
+
+    [Fact]
+    public async Task Prior_track_can_replace_an_edited_track_without_rewriting_either_wav_or_toggling()
+    {
+        using var root = new Fixture();
+        var story = new Story();
+        var target = ChatCharacterReferencePolicy.MakeNarrationTarget(story.Chat, 1)!;
+        string folder = StoryNarrationWav.ScopedDirectory(root.Root, target);
+        byte[] initialBytes = Wave(), editedBytes = Wave();
+        editedBytes[^1]++;
+        var initial = await StoryNarrationWav.SaveAsync(folder, StoryNarrationWav.Parse(initialBytes), default);
+        var edited = await StoryNarrationWav.SaveAsync(folder, StoryNarrationWav.Parse(editedBytes), default);
+        story.Attach(initial.Receipt);
+        Assert.Null(ChatCharacterReferencePolicy.CaptureNarrationRestore(story.Chat, 1, replacing: true));
+        story.Attach(edited.Receipt);
+        var chat = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(story.Chat))!;
+        Assert.Null(ChatCharacterReferencePolicy.CaptureNarrationRestore(chat, 1));
+        var plan = Assert.IsType<ChatCharacterReferencePolicy.NarrationRestore>(
+            ChatCharacterReferencePolicy.CaptureNarrationRestore(chat, 1, replacing: true));
+        Assert.Equal(initial.Receipt, plan.Receipt);
+        await StoryNarrationWav.VerifyRestoreAsync(root.Root, chat, plan, default);
+        Assert.Equal(edited.Receipt, ChatCharacterReferencePolicy.ActiveNarration(chat, target)?.CharacterStoryNarration);
+        await File.WriteAllBytesAsync(initial.FullPath, editedBytes);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            StoryNarrationWav.VerifyRestoreAsync(root.Root, chat, plan, default));
+        await File.WriteAllBytesAsync(initial.FullPath, initialBytes);
+
+        Attach(chat, target, plan.Receipt);
+        var reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        Assert.Equal(initial.Receipt, ChatCharacterReferencePolicy.ActiveNarration(reopened, target)?.CharacterStoryNarration);
+        Assert.Null(ChatCharacterReferencePolicy.CaptureNarrationRestore(reopened, 1, replacing: true));
+        Assert.False(ChatCharacterReferencePolicy.MatchesNarrationRestore(chat, plan));
+        Assert.Equal(initialBytes, await File.ReadAllBytesAsync(initial.FullPath));
+        Assert.Equal(editedBytes, await File.ReadAllBytesAsync(edited.FullPath));
+        Assert.Equal(2, Directory.GetFiles(folder).Length);
+    }
+
+    [Fact]
+    public void Edited_track_restore_does_not_skip_a_detach_or_treat_identical_audio_as_a_previous_track()
+    {
+        var story = new Story();
+        var one = new StoryNarrationReceipt(Guid.NewGuid().ToString("N"), new string('A', 64), 46, 1, 24_000, 1);
+        var two = one with { AssetId = Guid.NewGuid().ToString("N"), Sha256 = new string('B', 64) };
+        story.Attach(one);
+        story.Detach();
+        story.Attach(two);
+        Assert.Null(ChatCharacterReferencePolicy.CaptureNarrationRestore(story.Chat, 1, replacing: true));
+        story.Attach(two with { AssetId = Guid.NewGuid().ToString("N") });
+        Assert.Null(ChatCharacterReferencePolicy.CaptureNarrationRestore(story.Chat, 1, replacing: true));
     }
 
     [Fact]

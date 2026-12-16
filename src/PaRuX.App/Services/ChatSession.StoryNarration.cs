@@ -454,46 +454,53 @@ public sealed partial class ChatSession
         return new(selection, parts);
     }
 
-    private async Task RestoreStoryNarrationAsync(int number)
+    private async Task RestoreStoryNarrationAsync(int number, bool replacing)
     {
         Conversation owner = Conversation;
-        if (IsBusy || _characterIntake) return;
-        var restore = ChatCharacterReferencePolicy.CaptureNarrationRestore(owner, number);
+        if (IsBusy || _characterIntake || GamingManager.Current.IsActive) return;
+        long visit = ConversationRevision;
+        var restore = ChatCharacterReferencePolicy.CaptureNarrationRestore(owner, number, replacing);
         if (restore is null)
         {
-            RecordStoryNotice(T("This current scene has no detached narration that can be restored.",
-                "Questa scena corrente non ha una narrazione scollegata che possa essere ripristinata."), error: true);
+            RecordStoryNotice(replacing
+                ? T("No earlier narration can replace the current track in this scene.",
+                    "Nessuna narrazione precedente può sostituire la traccia corrente di questa scena.")
+                : T("This current scene has no detached narration that can be restored.",
+                    "Questa scena corrente non ha una narrazione scollegata che possa essere ripristinata."), error: true);
             return;
         }
 
         using var cts = new CancellationTokenSource();
+        bool IsCurrentRestore() => ReferenceEquals(owner, Conversation) && ConversationRevision == visit
+            && ReferenceEquals(_cts, cts);
+        bool OwnsRestore() => IsCurrentRestore() && !cts.IsCancellationRequested && !GamingManager.Current.IsActive;
         _cts = cts;
         IsBusy = true;
         Status = T("Verifying the previous narration…", "Verifica della narrazione precedente…");
         try
         {
             RaiseState();
-            if (!ReferenceEquals(owner, Conversation) || !ReferenceEquals(_cts, cts)) return;
+            if (!OwnsRestore()) return;
             await StoryNarrationWav.VerifyRestoreAsync(StoryNarrationRoot, owner, restore, cts.Token);
             cts.Token.ThrowIfCancellationRequested();
-            if (!ReferenceEquals(owner, Conversation) || !ReferenceEquals(_cts, cts)) return;
+            if (!OwnsRestore()) return;
             if (!PersistStoryNarrationMarker(owner, restore.Target, restore.Receipt,
                     T("The previous narration was restored to this scene. The WAV was not changed.",
                         "La narrazione precedente è stata ripristinata in questa scena. Il WAV non è stato modificato."),
-                    writeOperation: cts, restore: restore))
+                    writeOperation: cts, restore: restore, ownsIntake: OwnsRestore) && OwnsRestore())
                 RecordStoryNotice(T("The narration could not be restored. Nothing was changed.",
                     "Non è stato possibile ripristinare la narrazione. Non è stato modificato nulla."), error: true);
         }
         catch (OperationCanceledException)
         {
-            if (ReferenceEquals(owner, Conversation))
+            if (IsCurrentRestore())
                 RecordStoryNotice(T("Narration restore stopped. Nothing was changed.",
                     "Ripristino della narrazione interrotto. Non è stato modificato nulla."));
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
             or ArgumentException or NotSupportedException or System.Security.SecurityException)
         {
-            if (ReferenceEquals(owner, Conversation))
+            if (IsCurrentRestore())
                 RecordStoryNotice(T("The previous WAV or its scene could not be verified. No narration was restored.",
                     "Non è stato possibile verificare il WAV precedente o la scena. Nessuna narrazione è stata ripristinata."), error: true);
         }

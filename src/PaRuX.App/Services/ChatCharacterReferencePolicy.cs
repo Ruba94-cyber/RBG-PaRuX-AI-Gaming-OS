@@ -272,6 +272,10 @@ internal static class ChatCharacterReferencePolicy
         @"^(?:restore narration for storyboard scene (?<number>-?[0-9]+)|ripristina la narrazione della scena (?<number>-?[0-9]+) dello storyboard)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex RestorePreviousSceneNarrationFollowUp = new(
+        @"^(?:restore the previous narration for storyboard scene (?<number>-?[0-9]+)|ripristina la narrazione precedente della scena (?<number>-?[0-9]+) dello storyboard)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static readonly Regex DetachSceneNarrationFollowUp = new(
         @"^(?:detach narration from storyboard scene (?<number>-?[0-9]+)|scollega la narrazione dalla scena (?<number>-?[0-9]+) dello storyboard)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -397,6 +401,10 @@ internal static class ChatCharacterReferencePolicy
         if (video.Success)
             return TrySceneNumber(video.Groups["number"].Value, out int videoScene)
                 ? FormattableString.Invariant($"video {videoScene}") : "invalid";
+        Match previous = RestorePreviousSceneNarrationFollowUp.Match(text);
+        if (previous.Success)
+            return TrySceneNumber(previous.Groups["number"].Value, out int priorScene)
+                ? FormattableString.Invariant($"narration-restore-previous {priorScene}") : "invalid";
         Match restore = RestoreSceneNarrationFollowUp.Match(text);
         if (restore.Success)
             return TrySceneNumber(restore.Groups["number"].Value, out int sceneToRestore)
@@ -1689,7 +1697,7 @@ internal static class ChatCharacterReferencePolicy
         }
         if ((command is "show-scene" or "check-scene" or "assemble-narrated-except") && !input.Any(char.IsControl) && TrySceneNumber(value, out int sceneToShow))
             return new(command, string.Empty, sceneToShow);
-        if ((command is "image" or "video" or "narration" or "narration-clear" or "narration-restore" or "remove") && TrySceneNumber(value, out int number))
+        if ((command is "image" or "video" or "narration" or "narration-clear" or "narration-restore" or "narration-restore-previous" or "remove") && TrySceneNumber(value, out int number))
             return new(command, string.Empty, number);
         return new("invalid", string.Empty);
     }
@@ -2112,29 +2120,44 @@ internal static class ChatCharacterReferencePolicy
         selection.MarkerAction == StoryNarration && StoryNarrationWav.IsReceipt(selection.Receipt)
         && !HasActiveStoryJobs(chat) && MatchesNarrationPickerSelection(chat, selection);
 
-    internal sealed record NarrationRestore(NarrationPickerSelection Selection, ChatMessage Detach, ChatMessage Prior, StoryNarrationReceipt Receipt)
+    internal sealed record NarrationRestore(NarrationPickerSelection Selection, ChatMessage Current,
+        ChatMessage Prior, StoryNarrationReceipt Receipt, bool Replacing)
     {
         internal NarrationTarget Target => Selection.Target;
     }
 
-    internal static NarrationRestore? CaptureNarrationRestore(Conversation chat, int number)
+    internal static NarrationRestore? CaptureNarrationRestore(Conversation chat, int number, bool replacing = false)
     {
         if (HasActiveStoryJobs(chat) || CaptureNarrationPickerSelection(chat, number) is not { } selection
-            || selection.Marker is not { CharacterReferenceAction: StoryNarrationClear, CharacterStoryNarration: null } detach)
+            || selection.Marker is not { } current)
             return null;
-        var prior = NarrationMarkerBefore(chat, selection.Target, chat.Messages.IndexOf(detach));
-        return prior is { CharacterReferenceAction: StoryNarration, CharacterStoryNarration: { } receipt }
-            && StoryNarrationWav.IsReceipt(receipt) ? new(selection, detach, prior, receipt) : null;
+        int currentIndex = chat.Messages.IndexOf(current);
+        var prior = NarrationMarkerBefore(chat, selection.Target, currentIndex);
+        if (prior is not { CharacterReferenceAction: StoryNarration, CharacterStoryNarration: { } receipt }
+            || !StoryNarrationWav.IsReceipt(receipt)) return null;
+        if (!replacing)
+            return current is { CharacterReferenceAction: StoryNarrationClear, CharacterStoryNarration: null }
+                ? new(selection, current, prior, receipt, false) : null;
+
+        if (current.CharacterReferenceAction != StoryNarration || current.IsError || current.IsStreaming
+            || prior.IsError || prior.IsStreaming || current.CharacterStoryNarration is not { } attached || !StoryNarrationWav.IsReceipt(attached)
+            || attached.AssetId == receipt.AssetId || string.Equals(attached.Sha256, receipt.Sha256, StringComparison.OrdinalIgnoreCase))
+            return null;
+        // A -> B -> A is already a return to the earlier WAV. Do not turn a
+        // repeated restore into a hidden toggle back to B. A clear (or any
+        // invalid receipt) remains a barrier rather than being skipped.
+        var beforePrior = NarrationMarkerBefore(chat, selection.Target, chat.Messages.IndexOf(prior));
+        if (beforePrior is { CharacterReferenceAction: StoryNarration, CharacterStoryNarration: { } before }
+            && (before.AssetId == attached.AssetId || string.Equals(before.Sha256, attached.Sha256, StringComparison.OrdinalIgnoreCase)))
+            return null;
+        return new(selection, current, prior, receipt, true);
     }
 
     internal static bool MatchesNarrationRestore(Conversation chat, NarrationRestore restore) =>
-        !HasActiveStoryJobs(chat) && MatchesNarrationPickerSelection(chat, restore.Selection)
-        && ReferenceEquals(restore.Selection.Marker, restore.Detach)
-        && restore.Detach is { CharacterReferenceAction: StoryNarrationClear, CharacterStoryNarration: null }
-        && ReferenceEquals(NarrationMarkerBefore(chat, restore.Target, chat.Messages.IndexOf(restore.Detach)), restore.Prior)
-        && restore.Prior.CharacterReferenceAction == StoryNarration
-        && ReferenceEquals(restore.Prior.CharacterStoryNarration, restore.Receipt)
-        && StoryNarrationWav.IsReceipt(restore.Receipt);
+        MatchesNarrationPickerSelection(chat, restore.Selection)
+        && CaptureNarrationRestore(chat, restore.Selection.Number, restore.Replacing) is { } current
+        && ReferenceEquals(current.Current, restore.Current) && ReferenceEquals(current.Prior, restore.Prior)
+        && ReferenceEquals(current.Receipt, restore.Receipt);
 
     internal sealed record NarrationCopy(NarrationTarget Source, NarrationTarget Destination, ChatMessage Marker, StoryNarrationReceipt Receipt);
 
