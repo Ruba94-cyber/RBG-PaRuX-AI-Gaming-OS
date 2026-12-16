@@ -299,7 +299,7 @@ internal static class CorporateSmallModelFallback
         try
         {
             if (!CorporateMode.IsActive) return false;
-            if (!string.IsNullOrWhiteSpace(LocalAiPaths.GetRoleOverride("standard"))) return false;
+            if (LocalAiPaths.HasRecordedRoleOverride("standard")) return false;
             string? bundled = LocalAiPaths.FindBundledCorporateModel();
             return bundled != null && string.Equals(Path.GetFullPath(bundled), Path.GetFullPath(modelPath), StringComparison.OrdinalIgnoreCase);
         }

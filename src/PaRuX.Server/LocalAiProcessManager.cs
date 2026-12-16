@@ -2093,6 +2093,13 @@ public sealed class LocalAiProcessManager
         bool allowSmallFallback = false)
     {
         bool corporate = CorporateMode.IsActive;
+        if (corporate && modelPathOverride is null && LocalAiPaths.TryReadCorporatePortableChatPin(out string? portablePin))
+        {
+            if (portablePin is null)
+                return new RuntimeResult(false, LocalAiPaths.CorporatePortableChatPinRecovery);
+            // Treat a resolved library pin as exact, not as the old saved-path fallback lane.
+            modelPathOverride = portablePin;
+        }
         CorporateCpuBundleObservation? bundle = corporate ? LocalAiPaths.ObserveBundledCorporateCpuRuntime() : null;
         string? runtime = bundle is null ? LocalAiPaths.FindBundledCpuRuntime() : bundle.Directory;
         if (runtime == null) return new RuntimeResult(false,

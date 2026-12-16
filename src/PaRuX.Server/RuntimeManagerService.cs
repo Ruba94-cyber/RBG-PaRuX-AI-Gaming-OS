@@ -355,7 +355,9 @@ public sealed class RuntimeManagerService
                     Message = "Bundled Corporate CPU runtime missing. Re-extract the signed portable package."
                 });
             string model = LocalAiPaths.StandardModel;
-            if (!File.Exists(model))
+            if (LocalAiPaths.CorporatePortableChatPinUnavailable())
+                issues.Add(new RuntimeDiagnosticIssue { Severity = "warning", Message = LocalAiPaths.CorporatePortableChatPinRecovery });
+            else if (!File.Exists(model))
                 issues.Add(new RuntimeDiagnosticIssue
                 {
                     Severity = "warning",
@@ -469,9 +471,19 @@ public sealed class RuntimeManagerService
         if (normalizedRole == null)
             return new RuntimeLoadResult { Success = false, Role = trimmedRole, Message = "Unknown role. Known text roles: " + string.Join(", ", LocalAiPaths.KnownTextRoles) + "; media roles: " + string.Join(", ", ModelRoleCatalog.MediaRoles) + "." };
 
-        string? path = LocalAiPaths.GetRoleModelPathOrNull(normalizedRole);
+        string? portablePath = null;
+        bool portablePin = normalizedRole == "standard" && LocalAiPaths.TryReadCorporatePortableChatPin(out portablePath);
+        RuntimeLoadResult PortablePinUnavailable() =>
+            new() { Success = false, Role = normalizedRole, Message = LocalAiPaths.CorporatePortableChatPinRecovery };
+        if (portablePin && portablePath is null) return PortablePinUnavailable();
+        string? path = portablePin ? portablePath : LocalAiPaths.GetRoleModelPathOrNull(normalizedRole);
         if (path == null || !File.Exists(path))
             return new RuntimeLoadResult { Success = false, Role = normalizedRole, Message = path == null ? "No model is assigned to role \"" + normalizedRole + "\" yet." : "The model assigned to role \"" + normalizedRole + "\" is missing on disk: " + path };
+
+        bool StillOwnsPortablePin() => !portablePin || (LocalAiPaths.TryReadCorporatePortableChatPin(out string? current)
+            && string.Equals(current, path, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
+        Task<bool> IsSelectedRoleActiveAsync() => portablePin
+            ? IsExactCandidateActiveAsync(normalizedRole, path, ct) : IsRoleActiveAsync(normalizedRole, ct);
 
         // Nothing was requested but the package default: it may be replaced by a smaller bundled model when memory is short.
         bool smallFallback = normalizedRole == "standard" && CorporateMode.IsActive
@@ -479,24 +491,27 @@ public sealed class RuntimeManagerService
         if (smallFallback && await TryReuseRememberedSmallFallbackAsync(normalizedRole, path, ct).ConfigureAwait(false) is { } reused)
             return reused;
 
-        if (await IsRoleActiveAsync(normalizedRole, ct).ConfigureAwait(false))
+        if (await IsSelectedRoleActiveAsync().ConfigureAwait(false))
         {
             // A writer that queued just after the status sample gets priority. Waiting here and
             // rechecking prevents a same-model request from racing onto a resident that is already
             // scheduled to be replaced, while the no-writer common case returns immediately.
             await MediaExecutionCoordinator.Current.WaitForMediaAvailabilityAsync(ct).ConfigureAwait(false);
-            if (await IsRoleActiveAsync(normalizedRole, ct).ConfigureAwait(false))
+            if (!StillOwnsPortablePin()) return PortablePinUnavailable();
+            if (await IsSelectedRoleActiveAsync().ConfigureAwait(false))
                 return new RuntimeLoadResult { Success = true, Role = normalizedRole, ModelPath = path, Message = "Already loaded (reused, no swap)." };
         }
 
         await using MediaExecutionCoordinator.Lease transition = await MediaExecutionCoordinator.Current
             .AcquireAsync("text-transition:role:" + normalizedRole, ct).ConfigureAwait(false);
         await PrepareExclusiveTextTransitionAsync(ct).ConfigureAwait(false);
-        if (await IsRoleActiveAsync(normalizedRole, ct).ConfigureAwait(false))
+        if (!StillOwnsPortablePin()) return PortablePinUnavailable();
+        if (await IsSelectedRoleActiveAsync().ConfigureAwait(false))
             return new RuntimeLoadResult { Success = true, Role = normalizedRole, ModelPath = path, Message = "Already loaded after transition wait (duplicate swap avoided)." };
 
+        if (!StillOwnsPortablePin()) return PortablePinUnavailable();
         return await LoadTextRoleCoreAsync(
-            normalizedRole, path, persistRoleAssignment: false, useRequestedModelPath: false,
+            normalizedRole, path, persistRoleAssignment: false, useRequestedModelPath: portablePin,
             transition: transition, ct: ct, allowSmallFallback: smallFallback).ConfigureAwait(false);
     }
 

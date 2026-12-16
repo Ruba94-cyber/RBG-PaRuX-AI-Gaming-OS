@@ -536,6 +536,21 @@ public sealed class SmartRouterService : IRoleRouter
         bool scopedForce = !scopedPrefer && (!string.IsNullOrWhiteSpace(request.ScopedCandidateKey)
             || !string.IsNullOrWhiteSpace(request.ScopedCandidateRevision));
         bool exactForced = exactRegisteredForced || exactManagedForced || scopedForce;
+        if (normalizedTextRole == "standard" && !exactForced && !scopedPrefer
+            && LocalAiPaths.CorporatePortableChatPinUnavailable())
+        {
+            var unavailable = new RouteDecisionDto
+            {
+                Mode = mode, RequestedRole = request.Role, TaskType = request.TaskType, ResolvedRole = normalizedTextRole,
+                Success = false, FellBackToStandard = false, Swapped = false,
+                Message = LocalAiPaths.CorporatePortableChatPinRecovery,
+                DurationMs = stopwatch.ElapsedMilliseconds, DecidedUtc = DateTime.UtcNow,
+                FailureReasonCode = "portable_chat_model_unavailable"
+            };
+            _decisions.Enqueue(unavailable);
+            while (_decisions.Count > MaxDecisionHistory) _decisions.TryDequeue(out _);
+            return unavailable;
+        }
         string autoProfile = AutoIntelligenceProfile.Normalize(request.AutoProfile);
         AutoRoutingTuningDto? autoTuning = mode == RouteMode.Auto
             && autoProfile == AutoIntelligenceProfile.Custom

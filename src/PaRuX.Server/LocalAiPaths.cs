@@ -729,11 +729,40 @@ public static class LocalAiPaths
     public static string? GetRoleOverride(string role)
     {
         string? normalized = NormalizeTextRole(role);
-        if (normalized == null) return null;
-        if (!LoadOverrides(RoleOverridesPath).TryGetValue(normalized, out string? path) || string.IsNullOrWhiteSpace(path))
-            return null;
-        return normalized == "standard" && !CorporateMode.IsActive && IsFallbackOnlyModel(path) ? null : path;
+        if (normalized is null || ReadStoredRoleOverride(normalized) is not { } value) return null;
+        if (CorporatePortableRolePin.IsToken(value))
+            return normalized == "standard" && CorporateMode.IsActive
+                ? CorporatePortableRolePin.Resolve(ModelDownloadService.ModelsDirectory, value) : null;
+        return normalized == "standard" && !CorporateMode.IsActive && IsFallbackOnlyModel(value) ? null : value;
     }
+
+    private static string? ReadStoredRoleOverride(string normalized) =>
+        LoadOverrides(RoleOverridesPath).TryGetValue(normalized, out string? value) && !string.IsNullOrWhiteSpace(value)
+            ? value : null;
+
+    internal static bool HasRecordedRoleOverride(string role)
+    {
+        string? normalized = NormalizeTextRole(role);
+        if (normalized is null) return false;
+        string? stored = ReadStoredRoleOverride(normalized);
+        return (stored is not null && CorporatePortableRolePin.IsToken(stored)) || GetRoleOverride(normalized) is not null;
+    }
+
+    internal static bool TryReadCorporatePortableChatPin(out string? path)
+    {
+        path = null;
+        if (!CorporateMode.IsActive || ReadStoredRoleOverride("standard") is not { } value
+            || !CorporatePortableRolePin.IsToken(value)) return false;
+        path = CorporatePortableRolePin.Resolve(ModelDownloadService.ModelsDirectory, value);
+        return true;
+    }
+
+    internal static bool CorporatePortableChatPinUnavailable() =>
+        TryReadCorporatePortableChatPin(out string? path) && path is null;
+
+    internal const string CorporatePortableChatPinRecovery =
+        "The saved portable Chat model is unavailable in this library. Reconnect its library or select the intended model in Model Hub. No replacement was started. / "
+        + "Il modello Chat portable salvato non è disponibile in questa libreria. Ricollega la sua libreria o seleziona il modello nel Centro modelli. Nessun sostituto è stato avviato.";
 
     /// <summary>The file currently backing a role, or null if unassigned. Unlike
     /// <see cref="StandardModel"/>/<see cref="UncensoredModel"/> (which always resolve to a real
@@ -745,6 +774,7 @@ public static class LocalAiPaths
         return normalized switch
         {
             null => null,
+            "standard" when TryReadCorporatePortableChatPin(out string? portable) => portable,
             "standard" => StandardModel,
             "uncensored" => UncensoredModel,
             _ => GetRoleOverride(normalized)
@@ -797,12 +827,15 @@ public static class LocalAiPaths
             return;
         }
 
+        string stored = normalized == "standard" && origin == RoleOverrideOrigin.User && CorporateMode.IsActive
+            ? CorporatePortableRolePin.EncodeManagedChoice(ModelDownloadService.ModelsDirectory, modelPath) ?? modelPath
+            : modelPath;
         lock (OverrideWriteGate)
         {
             // Origin first: a crash between the two writes then leaves an override that is at worst labelled
             // more strictly (user), never a user pin labelled as auto-assigned.
-            MutateOverrides(RoleOverrideOriginsPath, working => { working[normalized] = OriginTag(origin, modelPath); return true; });
-            MutateOverrides(RoleOverridesPath, working => { working[normalized] = modelPath; return true; });
+            MutateOverrides(RoleOverrideOriginsPath, working => { working[normalized] = OriginTag(origin, stored); return true; });
+            MutateOverrides(RoleOverridesPath, working => { working[normalized] = stored; return true; });
         }
     }
 
@@ -814,7 +847,12 @@ public static class LocalAiPaths
     internal static string OriginTag(string origin, string modelPath)
     {
         string normalized;
-        try { normalized = Path.GetFullPath(modelPath).ToLowerInvariant(); } catch (Exception) { normalized = modelPath.ToLowerInvariant(); }
+        if (CorporatePortableRolePin.IsToken(modelPath)) normalized = modelPath;
+        else
+        {
+            try { normalized = Path.GetFullPath(modelPath).ToLowerInvariant(); }
+            catch (Exception) { normalized = modelPath.ToLowerInvariant(); }
+        }
         return origin + ":" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(normalized)))[..32].ToLowerInvariant();
     }
@@ -831,7 +869,9 @@ public static class LocalAiPaths
     {
         string? normalized = NormalizeTextRole(role);
         if (normalized is null) return null;
-        return GetRoleOverrideOrigin(normalized, GetRoleOverride(normalized));
+        string? stored = ReadStoredRoleOverride(normalized);
+        return GetRoleOverrideOrigin(normalized, stored is not null && CorporatePortableRolePin.IsToken(stored)
+            ? stored : GetRoleOverride(normalized));
     }
 
     private static string? GetRoleOverrideOrigin(string normalized, string? currentOverridePath)
@@ -859,10 +899,9 @@ public static class LocalAiPaths
             using ManualSelectionGate.WriteLease writeLease = ManualSelectionGate.AcquireWrite();
             lock (OverrideWriteGate)
             {
-                string? currentOverridePath = GetRoleOverride(normalized);
-                if (currentOverridePath is not null)
+                if (HasRecordedRoleOverride(normalized))
                 {
-                    string? currentOrigin = GetRoleOverrideOrigin(normalized, currentOverridePath);
+                    string? currentOrigin = GetRoleOverrideOrigin(normalized);
                     if (currentOrigin != RoleOverrideOrigin.AutoAssigned)
                     {
                         skippedReason = currentOrigin == RoleOverrideOrigin.UnknownLegacy
