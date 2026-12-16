@@ -136,18 +136,21 @@ namespace PaRuX.Services
         {
             if (found.Kind == DetectedKind.Axis)
             {
-                bool signed = found.Rest < -0.5;
+                bool inverted = found.Direction < 0;
+                bool signed = (inverted ? -found.Rest : found.Rest) < -0.5;
                 if (left)
                 {
                     mapping.LeftTriggerAxis = found.Index;
                     mapping.LeftTriggerButton = null;
                     mapping.LeftTriggerAxisIsSigned = signed;
+                    mapping.InvertLeftTriggerAxis = inverted;
                 }
                 else
                 {
                     mapping.RightTriggerAxis = found.Index;
                     mapping.RightTriggerButton = null;
                     mapping.RightTriggerAxisIsSigned = signed;
+                    mapping.InvertRightTriggerAxis = inverted;
                 }
             }
             else if (found.Kind == DetectedKind.Button)
@@ -157,12 +160,14 @@ namespace PaRuX.Services
                     mapping.LeftTriggerButton = found.Index;
                     mapping.LeftTriggerAxis = null;
                     mapping.LeftTriggerAxisIsSigned = null;
+                    mapping.InvertLeftTriggerAxis = false;
                 }
                 else
                 {
                     mapping.RightTriggerButton = found.Index;
                     mapping.RightTriggerAxis = null;
                     mapping.RightTriggerAxisIsSigned = null;
+                    mapping.InvertRightTriggerAxis = false;
                 }
             }
         }

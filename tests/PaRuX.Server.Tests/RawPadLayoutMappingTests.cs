@@ -157,6 +157,53 @@ public sealed class RawPadLayoutMappingTests
     public void An_unknown_switch_sample_is_not_center_and_cannot_complete_a_dpad_step(int before, int after) =>
         Assert.True(RawMappingWizardModel.Detect(WizardControl.Dpad, State(2, 2, before), State(2, 2, after)).IsNone);
 
+    [Theory]
+    [InlineData(true, 1.0)]
+    [InlineData(false, 1.0)]
+    [InlineData(true, 0.0)]
+    [InlineData(false, 0.0)]
+    public void Guided_reversed_trigger_preserves_rest_full_travel_and_the_other_trigger(bool leftFirst, double invertedRest)
+    {
+        var rest = State(4, 2, moved: [(0, invertedRest), (1, -1.0)]);
+        var left = State(4, 2, moved: [(0, -1.0), (1, -1.0)]);
+        var right = State(4, 2, moved: [(0, invertedRest), (1, 1.0)]);
+        var map = new PadMapping();
+        var leftHit = RawMappingWizardModel.Detect(WizardControl.Trigger, rest, left);
+        var rightHit = RawMappingWizardModel.Detect(WizardControl.Trigger, rest, right);
+        RawMappingWizardModel.ApplyTrigger(map, leftFirst, leftFirst ? leftHit : rightHit);
+        RawMappingWizardModel.ApplyTrigger(map, !leftFirst, leftFirst ? rightHit : leftHit);
+
+        string dir = Path.Combine(Path.GetTempPath(), "parux-trigger-polarity-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new RawPadMappingStore(dir);
+            Assert.True(store.Save("fixture-pad", map, out string? saveError), saveError);
+            PadMapping? restored = new RawPadMappingStore(dir).Load("fixture-pad", out string? loadError);
+            Assert.Null(loadError);
+            Assert.NotNull(restored);
+            foreach (var candidate in new[] { map, map.Clone(), restored! })
+            {
+                Assert.Equal((0, 0), Pressures(rest, candidate));
+                Assert.Equal((255, 0), Pressures(left, candidate));
+                Assert.Equal((0, 255), Pressures(right, candidate));
+                Assert.Equal((128, 0), Pressures(State(4, 2, moved: [(0, (invertedRest - 1) / 2), (1, -1.0)]), candidate));
+                Assert.Equal((0, 0), Pressures(State(4, 2, moved: [(0, double.NaN), (1, -1.0)]), candidate));
+            }
+
+            // Switching this trigger to a digital button must clear its stored analogue polarity.
+            RawMappingWizardModel.ApplyTrigger(map, true, new(DetectedKind.Button, 0));
+            Assert.Equal((255, 0), Pressures(State(4, 2, pressed: [0], moved: [(1, -1.0)]), map));
+            Assert.Equal((0, 0), Pressures(rest, map));
+        }
+        finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+
+        static (int, int) Pressures(RawGamepadState state, PadMapping mapping)
+        {
+            Xbox360Report report = GenericPadMapper.Map(state, mapping);
+            return (report.LeftTrigger, report.RightTrigger);
+        }
+    }
+
     private static RawGamepadState State(int buttons, int axes, int hat = -1, double axisRest = 0, int[]? pressed = null,
         (int Index, double Value)[]? moved = null)
     {

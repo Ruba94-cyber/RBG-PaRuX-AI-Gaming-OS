@@ -88,8 +88,8 @@ internal sealed class GamingDevicesPanel : StackPanel
     // The existing normalized Windows fallback remains the default. Keep
     // learned side-specific observations bound to their physical axis index.
     private bool _triggerSigned = true;
-    private (int? Axis, bool? Signed) _leftTriggerRange;
-    private (int? Axis, bool? Signed) _rightTriggerRange;
+    private (int? Axis, bool? Signed, bool Inverted) _leftTriggerRange;
+    private (int? Axis, bool? Signed, bool Inverted) _rightTriggerRange;
     private readonly CheckBox _rawInvertX = new() { IsChecked = false };
     private readonly CheckBox _rawInvertRightX = new() { IsChecked = false };
     private readonly ComboBox _rawHatTarget = new();
@@ -1150,8 +1150,8 @@ internal sealed class GamingDevicesPanel : StackPanel
         _rawInvertDpadX.IsChecked = loaded.InvertDpadX;
         _rawInvertDpadY.IsChecked = loaded.InvertDpadY;
         _triggerSigned = loaded.TriggerAxisIsSigned;
-        _leftTriggerRange = (loaded.LeftTriggerAxis, loaded.LeftTriggerAxisIsSigned);
-        _rightTriggerRange = (loaded.RightTriggerAxis, loaded.RightTriggerAxisIsSigned);
+        _leftTriggerRange = (loaded.LeftTriggerAxis, loaded.LeftTriggerAxisIsSigned, loaded.InvertLeftTriggerAxis);
+        _rightTriggerRange = (loaded.RightTriggerAxis, loaded.RightTriggerAxisIsSigned, loaded.InvertRightTriggerAxis);
         _rawDeadzone.Value = loaded.StickDeadzone;
         _rawInvertY.IsChecked = loaded.InvertLeftY;
         _rawInvertRightY.IsChecked = loaded.InvertRightY;
@@ -1176,7 +1176,9 @@ internal sealed class GamingDevicesPanel : StackPanel
             LeftTriggerButton = SelectedIndex(_rawLtButton), RightTriggerButton = SelectedIndex(_rawRtButton),
             TriggerAxisIsSigned = _triggerSigned,
             LeftTriggerAxisIsSigned = leftTriggerAxis.HasValue && leftTriggerAxis == _leftTriggerRange.Axis ? _leftTriggerRange.Signed : null,
+            InvertLeftTriggerAxis = leftTriggerAxis.HasValue && leftTriggerAxis == _leftTriggerRange.Axis && _leftTriggerRange.Inverted,
             RightTriggerAxisIsSigned = rightTriggerAxis.HasValue && rightTriggerAxis == _rightTriggerRange.Axis ? _rightTriggerRange.Signed : null,
+            InvertRightTriggerAxis = rightTriggerAxis.HasValue && rightTriggerAxis == _rightTriggerRange.Axis && _rightTriggerRange.Inverted,
             DpadXAxis = SelectedIndex(_rawDpadX), DpadYAxis = SelectedIndex(_rawDpadY),
             InvertDpadX = _rawInvertDpadX.IsChecked == true, InvertDpadY = _rawInvertDpadY.IsChecked == true,
             InvertLeftY = _rawInvertY.IsChecked == true,

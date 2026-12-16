@@ -44,6 +44,9 @@ public sealed class PadMapping
     /// <summary>An independently observed range, or null to retain the legacy default.</summary>
     public bool? LeftTriggerAxisIsSigned { get; set; }
     public bool? RightTriggerAxisIsSigned { get; set; }
+    /// <summary>Negative-going trigger axes are reversed before the configured range is applied.</summary>
+    public bool InvertLeftTriggerAxis { get; set; }
+    public bool InvertRightTriggerAxis { get; set; }
     public double StickDeadzone { get; set; } = 0.1;
     /// <summary>Hat routing is enabled (historic name; the destination is <see cref="HatTarget"/>).</summary>
     public bool HatIsDpad { get; set; } = true;
@@ -66,7 +69,8 @@ public sealed class PadMapping
         LeftTriggerAxis = LeftTriggerAxis, RightTriggerAxis = RightTriggerAxis,
         LeftTriggerButton = LeftTriggerButton, RightTriggerButton = RightTriggerButton,
         TriggerAxisIsSigned = TriggerAxisIsSigned, LeftTriggerAxisIsSigned = LeftTriggerAxisIsSigned,
-        RightTriggerAxisIsSigned = RightTriggerAxisIsSigned, StickDeadzone = StickDeadzone,
+        RightTriggerAxisIsSigned = RightTriggerAxisIsSigned, InvertLeftTriggerAxis = InvertLeftTriggerAxis,
+        InvertRightTriggerAxis = InvertRightTriggerAxis, StickDeadzone = StickDeadzone,
         HatIsDpad = HatIsDpad, HatTarget = HatTarget,
         DpadXAxis = DpadXAxis, DpadYAxis = DpadYAxis, InvertDpadX = InvertDpadX, InvertDpadY = InvertDpadY
     };
@@ -111,9 +115,9 @@ public static class GenericPadMapper
             else { rx = hat.X; ry = hat.Y; }
         }
         byte lt = Trigger(state, mapping.LeftTriggerAxis, mapping.LeftTriggerButton,
-            mapping.LeftTriggerAxisIsSigned ?? mapping.TriggerAxisIsSigned);
+            mapping.LeftTriggerAxisIsSigned ?? mapping.TriggerAxisIsSigned, mapping.InvertLeftTriggerAxis);
         byte rt = Trigger(state, mapping.RightTriggerAxis, mapping.RightTriggerButton,
-            mapping.RightTriggerAxisIsSigned ?? mapping.TriggerAxisIsSigned);
+            mapping.RightTriggerAxisIsSigned ?? mapping.TriggerAxisIsSigned, mapping.InvertRightTriggerAxis);
         return new Xbox360Report(buttons, lt, rt, lx, ly, rx, ry);
     }
 
@@ -175,7 +179,7 @@ public static class GenericPadMapper
         return (short)Math.Clamp(Math.Round(scaled * 32767.0), -32767, 32767);
     }
 
-    private static byte Trigger(RawGamepadState state, int? axis, int? button, bool signed)
+    private static byte Trigger(RawGamepadState state, int? axis, int? button, bool signed, bool inverted)
     {
         if (button is { } b && b >= 0 && b < state.Buttons.Count && state.Buttons[b]) return 255;
         // A missing/disconnected/non-finite signed axis must be released, not
@@ -183,6 +187,7 @@ public static class GenericPadMapper
         if (axis is not { } i || i < 0 || i >= state.Axes.Count ||
             !double.IsFinite(state.Axes[i])) return 0;
         double v = Math.Clamp(state.Axes[i], -1.0, 1.0);
+        if (inverted) v = -v;
         double unit = signed ? (v + 1.0) / 2.0 : Math.Max(0.0, v);
         return (byte)Math.Clamp(Math.Round(unit * 255.0), 0, 255);
     }
