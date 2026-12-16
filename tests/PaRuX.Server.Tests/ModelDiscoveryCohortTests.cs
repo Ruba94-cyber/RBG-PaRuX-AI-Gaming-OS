@@ -293,6 +293,79 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
     }
 
     [Theory]
+    [InlineData("unavailable", false, true)]
+    [InlineData("malformed", false, true)]
+    [InlineData("unavailable", true, false)]
+    [InlineData("wrong-id", false, true)]
+    [InlineData("missing-pin", false, true)]
+    [InlineData("missing-roster", false, true)]
+    [InlineData("non-gguf", false, false)]
+    [InlineData("empty-roster", false, false)]
+    [InlineData("gated", false, false)]
+    public async Task Detail_failures_cannot_masquerade_as_a_confirmed_empty_cohort(
+        string detail, bool includeHealthyTrending, bool expectUnavailable)
+    {
+        using var online = ModelNetworkPolicy.OverrideForTests(false);
+        var feeds = new Dictionary<string, string[]>
+        {
+            ["downloads"] = ["org/popular"],
+            ["lastModified"] = ["org/affected"],
+            ["trendingScore"] = includeHealthyTrending ? ["org/affected", "org/healthy"] : ["org/affected"]
+        };
+        var handler = new RecordingHandler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/models/org/affected")
+                return detail switch
+                {
+                    "unavailable" => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
+                    "malformed" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{") },
+                    "wrong-id" => Reply(new HttpRequestMessage(HttpMethod.Get,
+                        "https://huggingface.co/api/models/org/wrong"), feeds),
+                    "missing-pin" => new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""{"id":"org/affected","siblings":[{"rfilename":"model.gguf"}]}""")
+                    },
+                    "missing-roster" => new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent($$"""{"id":"org/affected","sha":"{{Revision}}"}""")
+                    },
+                    "non-gguf" => new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent($$"""{"id":"org/affected","sha":"{{Revision}}","siblings":[{"rfilename":"README.md"}]}""")
+                    },
+                    "empty-roster" => new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent($$"""{"id":"org/affected","sha":"{{Revision}}","siblings":[]}""")
+                    },
+                    _ => new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""{"id":"org/affected","gated":"manual"}""")
+                    }
+                };
+            return Reply(request, feeds);
+        });
+        using var http = new HttpClient(handler);
+        DateTime now = new(2026, 12, 10, 10, 0, 0, DateTimeKind.Utc);
+        var service = new ModelDiscoveryService(new HuggingFaceModelDiscoveryProvider(http),
+            new ModelDiscoveryCatalogStore(_directory), () => now);
+
+        ModelDiscoveryRefreshResult result = await service.RefreshAsync(CancellationToken.None);
+
+        Assert.Equal("refreshed", result.Outcome);
+        Assert.Equal(now, result.ObservedUtc);
+        bool expectAffectedUnavailable = detail is not ("gated" or "non-gguf" or "empty-roster");
+        Assert.Equal(expectAffectedUnavailable ? "catalogue_feeds_unavailable" : null, result.ReasonCode);
+        Assert.Equal(expectUnavailable, result.UnavailableCohorts?.Contains("trending") == true);
+        Assert.Equal(expectAffectedUnavailable, result.UnavailableCohorts?.Contains("recently_updated") == true);
+        ModelDiscoveryCatalog saved = service.GetCatalog();
+        Assert.Contains(saved.Candidates, candidate => candidate.RepoId == "org/popular");
+        Assert.DoesNotContain(saved.Candidates, candidate => candidate.RepoId == "org/affected");
+        Assert.Equal(includeHealthyTrending, saved.Candidates.Any(candidate =>
+            candidate.RepoId == "org/healthy" && candidate.DiscoveryCohorts.Contains("trending")));
+        Assert.Single(handler.Requests, uri => uri.Contains("/api/models/org/affected?", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData("weights/model.gguf", "WEIGHTS/Model.GGUF", false, false)]
     [InlineData("weights/model.gguf", "weights/Model.gguf", true, false)]
     [InlineData("weights/model.gguf", "weights/model.gguf", false, false)]

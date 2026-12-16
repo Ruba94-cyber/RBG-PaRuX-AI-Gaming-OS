@@ -88,6 +88,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         // identity (repo+revision+file) with every cohort label that listed it.
         var byKey = new Dictionary<string, ModelDiscoveryCandidate>(StringComparer.Ordinal);
         var detailsByRepo = new Dictionary<string, List<ModelDiscoveryCandidate>>(StringComparer.OrdinalIgnoreCase);
+        var failedDetailsByRepo = new Dictionary<string, ModelDiscoveryFetchException>(StringComparer.OrdinalIgnoreCase);
         var cohortRepositories = new List<List<string>>(Cohorts.Length);
         ModelDiscoveryFetchException? firstFailure = null;
         var unavailableCohorts = new List<string>(Cohorts.Length);
@@ -106,6 +107,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                     throw new ModelDiscoveryFetchException("invalid_feed");
 
                 var seenRepositories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                ModelDiscoveryFetchException? firstDetailFailure = null;
                 foreach (JsonElement item in feed.RootElement.EnumerateArray().Take(limit))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -130,9 +132,12 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                             // A single deleted or malformed public repository must not discard otherwise
                             // valid candidates. Do not swallow rate limits, redirects, timeouts or cancellation.
                             repoCandidates.Clear();
+                            failedDetailsByRepo.Add(repoId!, ex);
                         }
                         detailsByRepo[repoId!] = repoCandidates;
                     }
+                    if (failedDetailsByRepo.TryGetValue(repoId!, out ModelDiscoveryFetchException? failure))
+                        firstDetailFailure ??= failure;
                     if (repoCandidates.Count > 0) repositories.Add(repoId!);
                     foreach (ModelDiscoveryCandidate candidate in repoCandidates)
                     {
@@ -143,6 +148,10 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 }
                 if (feed.RootElement.GetArrayLength() > 0 && seenRepositories.Count == 0)
                     throw new ModelDiscoveryFetchException("invalid_feed");
+                // A feed whose candidate details could not be resolved is not evidence
+                // of an empty cohort. Independently admitted rows still keep their labels.
+                if (repositories.Count == 0 && firstDetailFailure is not null)
+                    throw firstDetailFailure;
                 succeededCohorts++;
             }
             catch (ModelDiscoveryFetchException ex) when (ex.Code is not ("rate_limited" or "redirect_rejected"
@@ -197,10 +206,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         string? actualId = ReadString(root, "id", 193);
         if (root.ValueKind != JsonValueKind.Object || !ModelDiscoveryIdentity.IsSafeRepoId(actualId)
             || !string.Equals(actualId, repoId, StringComparison.OrdinalIgnoreCase))
-        {
-            if (required) throw new ModelDiscoveryFetchException("invalid_repository_details");
-            return;
-        }
+            throw new ModelDiscoveryFetchException(required ? "invalid_repository_details" : "invalid_feed");
         // These declarations control public/ungated and lane eligibility. A
         // differently cased alias cannot be ignored as unrelated metadata.
         if (HasNoncanonicalField(root, ["private", "gated", "disabled", "tags"]))
@@ -224,11 +230,9 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         string? revision = ModelRevisionIdentity.Normalize(ReadString(root, "sha", 64));
         if (revision is null || !root.TryGetProperty("siblings", out JsonElement siblings)
             || siblings.ValueKind != JsonValueKind.Array
-            || siblings.GetArrayLength() is < 1 or > MaxFilesPerRepository)
-        {
-            if (required) throw new ModelDiscoveryFetchException("invalid_repository_details");
-            return;
-        }
+            || siblings.GetArrayLength() > MaxFilesPerRepository
+            || required && siblings.GetArrayLength() == 0)
+            throw new ModelDiscoveryFetchException(required ? "invalid_repository_details" : "invalid_feed");
 
         var tags = new List<string>();
         if (root.TryGetProperty("tags", out JsonElement tagArray)
