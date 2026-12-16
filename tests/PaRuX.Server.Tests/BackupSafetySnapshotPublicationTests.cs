@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -109,6 +110,123 @@ public sealed class BackupSafetySnapshotPublicationTests : IDisposable
         if (!OperatingSystem.IsWindows())
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
     }
+
+    [Fact]
+    public async Task Streaming_callback_failure_after_writing_preserves_foreign_files_and_publishes_nothing()
+    {
+        Guid nonce = Guid.NewGuid();
+        string unrelated = Stage(Guid.NewGuid());
+        File.WriteAllBytes(unrelated, Previous);
+        var original = new IOException("Synthetic archive writer failure.");
+
+        var failure = await Assert.ThrowsAsync<IOException>(() => PublishStream(nonce, async (stream, ct) =>
+        {
+            await stream.WriteAsync(Snapshot, ct);
+            Assert.True(File.Exists(Stage(nonce)));
+            Assert.False(File.Exists(Final));
+            throw original;
+        }));
+
+        Assert.Same(original, failure);
+        Assert.False(File.Exists(Final));
+        Assert.False(File.Exists(Stage(nonce)));
+        Assert.Equal(unrelated, Assert.Single(Directory.GetFiles(_root)));
+        Assert.Equal(Previous, File.ReadAllBytes(unrelated));
+    }
+
+    [Fact]
+    public async Task Cancellation_after_partial_write_cannot_publish_even_when_callback_returns_normally()
+    {
+        Guid nonce = Guid.NewGuid();
+        using var cts = new CancellationTokenSource();
+        string unrelated = Stage(Guid.NewGuid());
+        File.WriteAllBytes(unrelated, Previous);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => PublishStream(nonce, async (stream, ct) =>
+        {
+            await stream.WriteAsync(Snapshot, ct);
+            Assert.True(File.Exists(Stage(nonce)));
+            cts.Cancel();
+            // The archive writer returns normally despite cancellation.
+        }, cts.Token));
+
+        Assert.False(File.Exists(Final));
+        Assert.False(File.Exists(Stage(nonce)));
+        Assert.Equal(unrelated, Assert.Single(Directory.GetFiles(_root)));
+        Assert.Equal(Previous, File.ReadAllBytes(unrelated));
+    }
+
+    [Fact]
+    public async Task A_foreign_stage_blocks_the_streaming_callback_and_keeps_its_bytes()
+    {
+        Guid nonce = Guid.NewGuid();
+        File.WriteAllBytes(Stage(nonce), Previous);
+        bool called = false;
+
+        await Assert.ThrowsAnyAsync<IOException>(() => PublishStream(nonce, (_, _) =>
+        {
+            called = true;
+            return Task.CompletedTask;
+        }));
+
+        Assert.False(called);
+        Assert.False(File.Exists(Final));
+        Assert.Equal(Stage(nonce), Assert.Single(Directory.GetFiles(_root)));
+        Assert.Equal(Previous, File.ReadAllBytes(Stage(nonce)));
+    }
+
+    [Fact]
+    public async Task Final_path_claimed_during_streaming_never_gets_replaced()
+    {
+        Guid nonce = Guid.NewGuid();
+        await Assert.ThrowsAnyAsync<IOException>(() => PublishStream(nonce, async (stream, ct) =>
+        {
+            await stream.WriteAsync(Snapshot, ct);
+            await File.WriteAllBytesAsync(Final, Previous, ct);
+        }));
+
+        Assert.False(File.Exists(Stage(nonce)));
+        Assert.Equal(Final, Assert.Single(Directory.GetFiles(_root)));
+        Assert.Equal(Previous, File.ReadAllBytes(Final));
+    }
+
+    [Fact]
+    public async Task Finished_stream_publishes_one_complete_readable_private_zip()
+    {
+        Guid nonce = Guid.NewGuid();
+        await PublishStream(nonce, async (stream, ct) =>
+        {
+            using var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
+            await using Stream member = archive.CreateEntry("synthetic.bin").Open();
+            await member.WriteAsync(Snapshot, ct);
+            await member.WriteAsync(Previous, ct);
+            Assert.False(File.Exists(Final));
+        });
+
+        Assert.Equal(Final, Assert.Single(Directory.GetFiles(_root)));
+        using ZipArchive result = ZipFile.OpenRead(Final);
+        var entry = Assert.Single(result.Entries);
+        Assert.Equal("synthetic.bin", entry.FullName);
+        await using Stream payload = entry.Open();
+        using var memory = new MemoryStream();
+        await payload.CopyToAsync(memory);
+        Assert.Equal(Snapshot.Concat(Previous).ToArray(), memory.ToArray());
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(Final));
+    }
+
+    [Fact]
+    public async Task A_callback_returning_no_archive_never_publishes_an_empty_snapshot()
+    {
+        Guid nonce = Guid.NewGuid();
+        await Assert.ThrowsAnyAsync<IOException>(() => PublishStream(nonce, (_, _) => Task.CompletedTask));
+        Assert.Empty(Directory.GetFiles(_root));
+    }
+
+    private string Stage(Guid nonce) => Final + "." + nonce.ToString("N") + ".tmp";
+
+    private Task PublishStream(Guid nonce, Func<Stream, CancellationToken, Task> writer, CancellationToken ct = default) =>
+        BackupService.PublishPreRestoreSnapshotAsync(Final, nonce, writer, true, () => { }, ct);
 
     private static Task Publish(string path, Guid nonce) =>
         BackupService.PublishPreRestoreSnapshotAsync(path, nonce, Snapshot, true, () => { }, default);

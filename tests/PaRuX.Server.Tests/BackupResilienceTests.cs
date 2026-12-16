@@ -794,6 +794,11 @@ public sealed class BackupResilienceTests : IDisposable
             Assert.True(result.Success);
             Assert.Contains("model-benchmarks.db", result.UnsnapshottableStores);
             Assert.True(File.Exists(result.RollbackSnapshotPath));
+            using var rollback = ZipFile.OpenRead(result.RollbackSnapshotPath!);
+            Assert.NotNull(rollback.GetEntry("manifest.json"));
+            Assert.NotNull(rollback.GetEntry("conversations.db"));
+            Assert.Null(rollback.GetEntry("model-benchmarks.db"));
+            Assert.Null(rollback.GetEntry("execution-profiles.json")); // Not a public v2 export.
             Assert.Equal("in-archive", app.Conversations.Get("a")!.Title);
         }
     }

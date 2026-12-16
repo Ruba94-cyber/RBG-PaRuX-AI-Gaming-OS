@@ -160,12 +160,10 @@ public sealed class BackupService
     }
     private string ClientSettingsPath => Path.Combine(_clientRoot, "settings.json");
 
-    public Task<byte[]> ExportAsync(CancellationToken ct) => ExportCoreAsync(ct, null);
-
-    private async Task<byte[]> ExportCoreAsync(CancellationToken ct, List<string>? unsnapshottable)
+    public async Task<byte[]> ExportAsync(CancellationToken ct)
     {
         using var buffer = new MemoryStream();
-        await WriteArchiveAsync(buffer, ct, unsnapshottable).ConfigureAwait(false);
+        await WriteArchiveAsync(buffer, ct).ConfigureAwait(false);
         return buffer.ToArray();
     }
 
@@ -628,10 +626,14 @@ public sealed class BackupService
         string finalPath = Path.Combine(PreRestoreDirectory, "pre-restore-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfff") + "Z.zip");
         try
         {
-            byte[] snapshot = await ExportCoreAsync(ct, missing).ConfigureAwait(false);
-            if (missing.Count > 0 && !allowIncomplete) throw new IncompleteRollbackSnapshotException(missing.ToList());
-            await PublishPreRestoreSnapshotAsync(finalPath, Guid.NewGuid(), snapshot, CorporateMode.IsActive,
-                EnsurePrivateSnapshotDirectory, ct).ConfigureAwait(false);
+            await PublishPreRestoreSnapshotAsync(finalPath, Guid.NewGuid(), async (stage, token) =>
+            {
+                // Keep the private rollback archive, including its private rows
+                // and explicit missing-store policy, separate from public export.
+                await WriteArchiveAsync(stage, token, missing).ConfigureAwait(false);
+                if (missing.Count > 0 && !allowIncomplete)
+                    throw new IncompleteRollbackSnapshotException(missing.ToList());
+            }, CorporateMode.IsActive, EnsurePrivateSnapshotDirectory, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -653,12 +655,20 @@ public sealed class BackupService
         return (finalPath, missing);
     }
 
-    internal static async Task PublishPreRestoreSnapshotAsync(string finalPath, Guid nonce, ReadOnlyMemory<byte> snapshot,
-        bool requireOrdinaryDirectory, Action preparePrivateDirectory, CancellationToken ct)
+    internal static Task PublishPreRestoreSnapshotAsync(string finalPath, Guid nonce, ReadOnlyMemory<byte> snapshot,
+        bool requireOrdinaryDirectory, Action preparePrivateDirectory, CancellationToken ct) =>
+        PublishPreRestoreSnapshotAsync(finalPath, nonce,
+            (stage, token) => stage.WriteAsync(snapshot, token).AsTask(),
+            requireOrdinaryDirectory, preparePrivateDirectory, ct);
+
+    internal static async Task PublishPreRestoreSnapshotAsync(string finalPath, Guid nonce,
+        Func<Stream, CancellationToken, Task> writeSnapshot, bool requireOrdinaryDirectory,
+        Action preparePrivateDirectory, CancellationToken ct)
     {
         string directory = Path.GetDirectoryName(finalPath)!;
         string temp = finalPath + "." + nonce.ToString("N") + ".tmp";
         bool created = false;
+        DateTime? stagedUtc = null;
 
         // A metadata observation is not an OS identity lease. It prevents
         // following already observable redirects or deferred folders.
@@ -684,18 +694,26 @@ public sealed class BackupService
             };
             if (!OperatingSystem.IsWindows())
                 options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            long stagedLength;
             await using (var stream = new FileStream(temp, options))
             {
                 created = true;
-                await stream.WriteAsync(snapshot, ct).ConfigureAwait(false);
+                stagedUtc = OperatingSystem.IsWindows() ? File.GetCreationTimeUtc(temp) : null;
+                using (var bounded = new BoundedBackupArchiveWriter(stream,
+                    BackupTransferLimits.MaximumCompressedImportBytes, ct))
+                    await writeSnapshot(bounded, ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                stagedLength = stream.Length;
+                if (stagedLength <= 0) throw new IOException("The safety snapshot stage is empty.");
                 stream.Flush(flushToDisk: true);
             }
             ct.ThrowIfCancellationRequested();
             RequireOrdinary();
             var staged = new FileInfo(temp);
             if ((staged.Attributes & (FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath)) != 0
-                || staged.Length != snapshot.Length)
+                || staged.Length != stagedLength || (stagedUtc is { } time && staged.CreationTimeUtc != time))
                 throw new IOException("The safety snapshot stage could not be verified.");
+            ct.ThrowIfCancellationRequested();
             File.Move(temp, finalPath, overwrite: false);
             created = false;
         }
@@ -705,9 +723,13 @@ public sealed class BackupService
             {
                 try
                 {
-                    if (Observe() == DirectoryObservation.Ordinary
-                        && (File.GetAttributes(temp) & (FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath)) == 0)
-                        File.Delete(temp);
+                    if (Observe() == DirectoryObservation.Ordinary)
+                    {
+                        var staged = new FileInfo(temp);
+                        if ((staged.Attributes & (FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath)) == 0
+                            && (stagedUtc is null || staged.CreationTimeUtc == stagedUtc))
+                            File.Delete(temp);
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
