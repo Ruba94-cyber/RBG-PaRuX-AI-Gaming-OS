@@ -293,20 +293,8 @@ public sealed partial class ChatView
             string path = Path.GetFullPath(selectedPath);
             if (!ChatVideoRangePolicy.IsOrdinaryWindowsMp4Path(path)
                 || new DriveInfo(Path.GetPathRoot(path)!).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram)
-                || (story is null && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)))
-                throw new InvalidDataException("Redirected or network video is not previewed here.");
-            if (story is not null)
-            {
-                if (PaRuX.Contracts.CorporatePackagePathObservation.InspectDirectoryChain(Path.GetDirectoryName(path)!)
-                        != PaRuX.Contracts.DirectoryObservation.Ordinary
-                    || (File.GetAttributes(path) & (PaRuX.Contracts.CorporatePackagePathObservation.UnavailableLocalPath
-                        | FileAttributes.Directory)) != 0)
-                    throw new InvalidDataException("The recorded video is not available as an ordinary local file.");
-            }
-            else
-                for (DirectoryInfo? directory = new(Path.GetDirectoryName(path)!); directory != null; directory = directory.Parent)
-                    if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                        throw new InvalidDataException("The selected video directory is redirected.");
+                || !ChatVideoRangePolicy.HasOrdinarySourceMetadata(path))
+                throw new InvalidDataException("The selected video is not available as an ordinary local file.");
             if (attachment != null)
             {
                 string configured = SettingsStore.Current.Data.GeneratedVideosFolder;
@@ -347,6 +335,8 @@ public sealed partial class ChatView
             // Player and media source dispose before the stream adapter and its file lease.
             using var storyStream = story is null ? null : checkedSource.AsRandomAccessStream();
             if (!OriginallySelected()) return;
+            if (story is null && !ChatVideoRangePolicy.HasOrdinarySourceMetadata(path))
+                throw new InvalidDataException("The selected video is no longer available as an ordinary local file.");
             using var source = storyStream is null ? MediaSource.CreateFromStorageFile(file!)
                 : MediaSource.CreateFromStream(storyStream, "video/mp4");
             using var player = new MediaPlayer { AutoPlay = false };

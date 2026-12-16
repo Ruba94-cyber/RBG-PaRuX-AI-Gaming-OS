@@ -58,6 +58,8 @@ public sealed partial class ChatView
             RequireCurrent();
             panel = ShowProgressAsync();
             RequireCurrent();
+            if (!ChatVideoRangePolicy.HasOrdinarySourceMetadata(input.Path))
+                throw new InvalidDataException("The selected video is no longer available as an ordinary local file.");
             MediaClip clip = await MediaClip.CreateFromFileAsync(input);
             RequireCurrent();
             if (!ChatVideoRangePolicy.MatchesFrameTimeline(request, clip.OriginalDuration))

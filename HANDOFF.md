@@ -1,3 +1,5 @@
+- **Windows BIC-13 / ordinary MP4 source admission:** Picked and attached video use the existing ancestor-first metadata policy before source open and recheck before preview and edit decoders. One hundred eight linked policy and wiring cases passed. This does not certify local residency, Windows storage providers, codec playback or export; native checks were NOT RUN.
+
 - **Windows BIC-04 / GPU sample age:** The two-second ceiling now includes capture elapsed time. Expired or invalid monotonic samples cannot publish or reappear through the nonblocking guard. Twelve linked tests passed (six passed and six failed on the parent with new cases). Native Windows and real GPU probes were NOT RUN.
 
 - **Windows BIC-03 / independent-stack runtime evidence:** Shared or ambiguous completion targets can no longer pass the mandatory runtime gate. Exact cell metrics are preserved as diagnostics; different URLs do not establish which process or hardware served them. One hundred forty-two extracted PowerShell checks passed, with four false runtime wins reproduced on the parent. Live runtimes and Windows were NOT RUN.

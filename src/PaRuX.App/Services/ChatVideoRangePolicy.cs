@@ -1,8 +1,10 @@
 using System;
 using System.Buffers.Binary;
 using System.Globalization;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
@@ -208,6 +210,17 @@ internal static class ChatVideoRangePolicy
         && (path[0] is >= 'A' and <= 'Z' or >= 'a' and <= 'z') && path[1] == ':'
         && (path[2] is '\\' or '/') && path.IndexOf(':', 2) < 0
         && path.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase);
+
+    // Metadata only: fail before opening an observed redirect or deferred file.
+    // This does not certify local residency or lock path identity.
+    internal static bool HasOrdinarySourceMetadata(string fullPath, Func<string, FileAttributes>? readAttributes = null)
+    {
+        readAttributes ??= File.GetAttributes;
+        string? parent = Path.GetDirectoryName(fullPath);
+        return parent is not null
+            && CorporatePackagePathObservation.InspectDirectoryChain(parent, readAttributes) == DirectoryObservation.Ordinary
+            && (readAttributes(fullPath) & (CorporatePackagePathObservation.UnavailableLocalPath | FileAttributes.Directory)) == 0;
+    }
 
     internal const int Mp4InspectionBytes = 16;
 
