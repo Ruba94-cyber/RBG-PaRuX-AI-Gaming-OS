@@ -1,3 +1,5 @@
+- **Windows BIC-07 / packaging evidence:** The offline collector can gate explicitly requested report lanes while keeping full collection and release status separate. An additional supplied inconsistency prevents scoped success. Sixty-eight synthetic checks passed, including fail-closed default behavior. No installer, native Windows or signing ran.
+
 - **Windows BIC-10 / Saved Symbols:** Go to the previous or next indexed declaration range in the exact reviewed file, without typing line numbers or opening source. Ninety-nine linked offline checks and four source parses passed; native WinUI, transport and LSP acceptance were NOT RUN.
 
 - **Windows Corporate audit:** The checkpoint-verified Recent window can filter locally by exact entry number, observed UTC day and category, without a new log read or any change to permissions or copying. Sixty-four focused checks and eight exact inert-control assertions passed. Native WinUI and live audit acceptance were NOT RUN.

@@ -40,6 +40,7 @@ CORPORATE_WRAPPER_FIELDS = (
     "expectedZipSha256", "expectedSourceCommit", "corporate",
 )
 CORPORATE_WRAPPER_SUMMARY_FIELDS = ("runId", "summaryFile", "summarySha256", "stages")
+EXIT_LANES = {"msi-clean": "msiClean", "msi-upgrade": "msiUpgrade", "corporate": "corporateSyntheticPackage"}
 RUN_ID = re.compile(r"([0-9]{8}T[0-9]{6}Z)-([0-9a-f]{32})\Z")
 
 
@@ -507,7 +508,14 @@ def main():
     parser.add_argument("--msi-not-before-utc", help="optional cutoff for both MSI lanes: YYYY-MM-DDTHH:MM:SSZ")
     parser.add_argument("--rehash-candidate-artifacts", action="store_true",
                         help="reread exact Windows candidate bytes for supplied lanes (slower, not atomic)")
+    parser.add_argument("--require-lane", action="append", choices=EXIT_LANES, metavar="LANE",
+                        help="opt into a scoped exit code: msi-clean, msi-upgrade, or corporate (repeatable); "
+                             "all supplied reports still count, and full collectionStatus does not change")
     args = parser.parse_args()
+    if args.require_lane and len(args.require_lane) != len(set(args.require_lane)):
+        parser.error("--require-lane cannot repeat the same lane")
+    if args.require_lane and args.corporate_lane_receipt is not None and args.corporate is None:
+        parser.error("scoped collection requires --corporate with --corporate-lane-receipt")
     if args.corporate_prerequisites is not None and (args.corporate is None or args.corporate_lane_receipt is None):
         parser.error("--corporate-prerequisites requires --corporate and --corporate-lane-receipt")
     if (args.msi_repair_report is None) != (args.msi_repair_lane is None):
@@ -544,8 +552,23 @@ def main():
         print(json.dumps({"schemaVersion": 1, "collectionStatus": "BLOCKED",
                           "reason": "candidate plan is missing, unreadable, or invalid"}))
         return 2
+    passed = result["collectionStatus"] == "REPORTS MATCHED"
+    if args.require_lane:
+        requested = [EXIT_LANES[name] for name in args.require_lane]
+        supplied = {key for key, path in (("msiClean", args.msi_clean), ("msiUpgrade", args.msi_upgrade),
+                    ("corporateSyntheticPackage", args.corporate), ("msiRepairObservation", args.msi_repair_report))
+                    if path is not None}
+        checked = [key for key in result["lanes"] if key in supplied or key in requested]
+        states = {result["lanes"][key]["status"] for key in checked}
+        passed = states == {"PASS"}
+        result["requestedExitScope"] = {
+            "scope": "requested and additionally supplied report consistency only",
+            "requestedLanes": requested,
+            "checkedLanes": checked,
+            "status": "REQUESTED REPORTS MATCHED" if passed else "INCONSISTENT" if "FAIL" in states else "BLOCKED",
+        }
     print(json.dumps(result, indent=2))
-    return 0 if result["collectionStatus"] == "REPORTS MATCHED" else 1
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":

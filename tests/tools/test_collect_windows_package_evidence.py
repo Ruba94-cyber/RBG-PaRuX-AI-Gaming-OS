@@ -62,6 +62,12 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         if names:
             for flag, default in (("msi-clean", "clean.json"), ("msi-upgrade", "upgrade.json"), ("corporate", "corp.json")):
                 arguments.extend(["--" + flag, changes.get(flag, default)])
+        else:
+            for flag in ("msi-clean", "msi-upgrade", "corporate"):
+                if flag in changes:
+                    arguments.extend(["--" + flag, changes[flag]])
+        for lane in changes.get("require_lanes", ()):
+            arguments.extend(["--require-lane", lane])
         if "historical" in changes:
             arguments.extend(["--msi-baseline", changes["historical"]])
         if baseline:
@@ -97,6 +103,61 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.assertEqual("DECLARED; NO CUTOFF REQUESTED", report["lanes"]["msiClean"]["timestampEvidence"])
         self.assertEqual("NOT VERIFIED", report["outsideScope"]["cleanOfflineCorporateHost"])
         self.assertEqual("NOT EVALUATED", report["outsideScope"]["releaseReadiness"])
+
+    def test_requested_clean_report_can_gate_its_own_scope_without_completing_collection(self):
+        selected = {"msi-clean": "clean.json"}
+        code, report = self.run_collector(names=False, baseline=False, **selected)
+        self.assertEqual(1, code)
+        self.assertEqual("BLOCKED", report["collectionStatus"])
+        self.assertNotIn("requestedExitScope", report)
+
+        code, scoped = self.run_collector(names=False, baseline=False, require_lanes=["msi-clean"], **selected)
+        self.assertEqual(0, code)
+        details = scoped.pop("requestedExitScope")
+        self.assertEqual(report, scoped)
+        self.assertEqual(["msiClean"], details["requestedLanes"])
+        self.assertEqual(["msiClean"], details["checkedLanes"])
+        self.assertEqual("REQUESTED REPORTS MATCHED", details["status"])
+        self.assertEqual("NOT EVALUATED", scoped["outsideScope"]["releaseReadiness"])
+
+    def test_requested_multi_lane_scope_does_not_ignore_missing_or_unexpected_failed_reports(self):
+        selections = {"msi-clean": "clean.json", "corporate": "corp.json"}
+        required = ["corporate", "msi-clean"]
+        code, report = self.run_collector(names=False, baseline=False, require_lanes=required, **selections)
+        self.assertEqual(0, code)
+        self.assertEqual(["corporateSyntheticPackage", "msiClean"], report["requestedExitScope"]["requestedLanes"])
+        self.assertEqual(["msiClean", "corporateSyntheticPackage"], report["requestedExitScope"]["checkedLanes"])
+
+        code, report = self.run_collector(names=False, baseline=False, require_lanes=required,
+                                          **{"msi-clean": "clean.json"})
+        self.assertEqual(1, code)
+        self.assertEqual("BLOCKED", report["requestedExitScope"]["status"])
+        self.assertEqual("NOT RUN", report["lanes"]["corporateSyntheticPackage"]["status"])
+
+        self.emit("corp.json", self.offline | {"status": "FAIL"})
+        code, report = self.run_collector(names=False, baseline=False, require_lanes=["msi-clean"], **selections)
+        self.assertEqual(1, code)
+        self.assertEqual("INCONSISTENT", report["requestedExitScope"]["status"])
+        self.assertEqual(["msiClean", "corporateSyntheticPackage"], report["requestedExitScope"]["checkedLanes"])
+        self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+
+    def test_scoped_run_cannot_hide_a_supplied_blocked_sidecar(self):
+        code, report = self.run_collector(names=False, baseline=False, require_lanes=["msi-clean"],
+                                          repair="repair.json", repair_lane="upgrade",
+                                          **{"msi-clean": "clean.json"})
+        self.assertEqual(1, code)
+        self.assertEqual("BLOCKED", report["requestedExitScope"]["status"])
+        self.assertEqual(["msiClean", "msiRepairObservation"], report["requestedExitScope"]["checkedLanes"])
+
+    def test_malformed_scoped_invocation_fails_as_argument_error(self):
+        for args in (["--require-lane", "msi"],
+                     ["--require-lane", "msi-clean", "--require-lane", "msi-clean"],
+                     ["--require-lane", "msi-clean", "--corporate-lane-receipt", "wrapper.json"]):
+            with self.subTest(args=args):
+                attempt = subprocess.run([sys.executable, str(SCRIPT), str(self.root / "candidate.json"), *args],
+                                         capture_output=True, check=False, text=True, timeout=10)
+                self.assertEqual(2, attempt.returncode)
+                self.assertEqual("", attempt.stdout)
 
     def test_candidate_product_version_mismatch_affects_upgrade_lane_only(self):
         for version, code in (("4.10.1", 0), ("4.10.2", 1)):
