@@ -9,7 +9,8 @@ $cases = @(
     @{ Method = 'Every_workspace_is_reachable_by_mouse_and_keyboard_at_each_window_size'
         Bounds = $regular; Phases = @('after initial resize', 'after advanced resize', 'after keyboard traversal') },
     @{ Method = 'Collapsed_navigation_pane_keeps_every_workspace_reachable_and_can_be_reopened'
-        Bounds = [ordered]@{ tiny = '420x480'; compact = '800x720' }; Phases = @('after initial resize', 'after reopening pane') },
+        Bounds = [ordered]@{ tiny = '420x480'; compact = '800x720' }; Phases = @('after initial resize', 'after focusing composer', 'after focusing history search', 'after reopening pane')
+        LegacyPhases = @('after initial resize', 'after reopening pane') },
     @{ Method = 'Corporate_workspaces_are_reachable_in_the_same_window_matrix'
         Bounds = $regular; Phases = @('after Corporate resize', 'after Corporate keyboard traversal') }
 )
@@ -58,9 +59,28 @@ function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$Ru
                 $caseId = $testIds[0]
                 $emitDefinition = $ordinal -eq 0
             }
-            $body = ($case.Phases | ForEach-Object {
-                "  ${_}: owned Per-Monitor V2 window; DPI=$Dpi; test-host bounds=$size"
-            }) -join "`n"
+            $phases = $case.Phases
+            $focus = 'Native DPI history search focus: Ctrl+F; exact Edit; keyboard focus; inside owned window; draft unchanged'
+            $focusCase = $case.ContainsKey('LegacyPhases')
+            $focusFault = if ($focusCase -and $ordinal -eq 3) { $Defect } else { '' }
+            if ($focusCase -and ($Defect -eq 'legacy-focus' -or $focusFault -eq 'unbracketed-focus')) {
+                $phases = $case.LegacyPhases
+            }
+            $body = ($phases | ForEach-Object {
+                if ($_ -ne 'after focusing composer' -or $focusFault -ne 'missing-focus-bracket') {
+                    "  ${_}: owned Per-Monitor V2 window; DPI=$Dpi; test-host bounds=$size"
+                }
+                if (($_ -eq 'after focusing history search' -and $focusFault -notin @('missing-focus', 'early-focus')) -or
+                    ($_ -eq 'after focusing composer' -and $focusFault -eq 'early-focus')) {
+                    if ($focusFault -eq 'wrong-focus-label') { $focus.Replace('Ctrl+F', 'Ctrl+G') }
+                    elseif ($focusFault -eq 'focus-draft-changed') { $focus.Replace('draft unchanged', 'draft changed') }
+                    else { $focus }
+                    if ($focusFault -eq 'duplicate-focus') { $focus }
+                }
+            }) -join [Environment]::NewLine
+            if (($Defect -eq 'foreign-focus' -and $ordinal -eq 1) -or $focusFault -eq 'unbracketed-focus') {
+                $body += [Environment]::NewLine + $focus
+            }
             $artifact = "Native DPI artifact: executableSha256=$('a' * 64); assemblySha256=$AssemblyHash"
             if (-not $Unbound -and -not ($Defect -eq 'missing-artifact-row' -and $ordinal -eq 1)) {
                 if ($Defect -eq 'different-artifact-row' -and $ordinal -eq 1) {
@@ -186,7 +206,9 @@ try {
     $proof = (& $checker $a $b $c) | ConvertFrom-Json
     if ($proof.status -cne 'EVIDENCE_COMPLETE' -or $proof.nativeExecutionIndependentlyAttested -or
         $proof.artifactSourceIndependentlyAttested -or $proof.scales.Count -ne 3 -or
-        ($proof.scales.cases | Measure-Object -Sum).Sum -ne 24) { throw 'Synthetic complete matrix was misreported.' }
+        ($proof.scales.cases | Measure-Object -Sum).Sum -ne 24 -or
+        ($proof.scales.historySearchFocusCases | Measure-Object -Sum).Sum -ne 6 -or
+        $proof.recordedHistorySearchFocus -cne 'COMPLETE') { throw 'Synthetic complete matrix was misreported.' }
     for ($i = 0; $i -lt 3; $i++) {
         $observed = (Get-FileHash -LiteralPath (@($a, $b, $c)[$i]) -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($proof.scales[$i].trxSha256 -cne $observed) { throw 'Recorded proof hash is not the input snapshot.' }
@@ -234,6 +256,15 @@ try {
         if (-not $refused) { $failures.Add('different or unbound native scale run passed') }
         $checked++
     }
+    $legacyFocus = New-Fixture 'legacy-navigation-focus.trx' 120 'legacy-focus'
+    $LASTEXITCODE = -1
+    $withoutFocus = (& $checker $a $legacyFocus $c) | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 2 -or $withoutFocus.status -cne 'INCOMPLETE_FOCUS_BINDING' -or
+        $withoutFocus.recordedHistorySearchFocus -cne 'INCOMPLETE OR NOT REPORTED' -or
+        $withoutFocus.scales[1].cases -ne 8 -or $withoutFocus.scales[1].historySearchFocusCases -ne 0) {
+        $failures.Add('older navigation receipt must remain readable without satisfying the focus case')
+    }
+    $checked++
     $parameterized = New-Fixture 'parameterized.trx' 120 -ParameterizedDefinitions
     $sharedMethod = New-Fixture 'shared-method-id.trx' 120 -ShareFirstMethodDefinition
     $unrelatedOutput = New-Fixture 'unrelated-output.trx' 120 'unrelated-output'
@@ -252,7 +283,9 @@ try {
         'wrong-definition-case', 'duplicate-definition-id', 'missing-definition-execution', 'wrong-definition-execution',
         'non-guid-result-test', 'undefined-result-test', 'wrong-result-test', 'wrong-entry-test', 'duplicate-entry-execution',
         'missing-entry', 'native-not-run', 'row-error-info', 'duplicate-output', 'nested-result',
-        'missing-artifact-row', 'different-artifact-row', 'malformed-artifact', 'duplicate-artifact')) {
+        'missing-artifact-row', 'different-artifact-row', 'malformed-artifact', 'duplicate-artifact',
+        'missing-focus', 'duplicate-focus', 'wrong-focus-label', 'focus-draft-changed', 'early-focus',
+        'foreign-focus', 'unbracketed-focus', 'missing-focus-bracket')) {
         $path = New-Fixture "$bad.trx" 120 $bad
         $refused = $false
         try { $null = & $checker $a $path $c } catch { $refused = $true }

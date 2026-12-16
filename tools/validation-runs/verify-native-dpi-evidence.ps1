@@ -16,7 +16,9 @@ $expectedCases = @{
     }
     Collapsed_navigation_pane_keeps_every_workspace_reachable_and_can_be_reopened = @{
         Cases = @{ tiny = '420x480'; compact = '800x720' }
-        Phases = @('after initial resize', 'after reopening pane')
+        Phases = @('after initial resize', 'after focusing composer', 'after focusing history search', 'after reopening pane')
+        LegacyPhases = @('after initial resize', 'after reopening pane')
+        FocusPhaseIndex = 3
     }
     Corporate_workspaces_are_reachable_in_the_same_window_matrix = @{
         Cases = @{ narrow = '560x560'; compact = '800x720'; wide = '1400x900' }
@@ -178,6 +180,7 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $artifact = $null
     $artifactCases = 0
+    $focusCases = 0
     # The pinned xUnit adapter includes the theory argument names and values.
     # An otherwise complete matrix of stdout dimensions cannot stand in for
     # a missing theory row or be attached to a different case.
@@ -208,7 +211,17 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
         # only well-formed lines would hide a contradictory malformed duplicate.
         $phaseRecords = [Collections.Generic.List[Text.RegularExpressions.Match]]::new()
         $caseArtifact = $null
+        $focusObserved = $false
         foreach ($line in ($outputs[0].InnerText -split '\r?\n')) {
+            if ($line.TrimStart().StartsWith('Native DPI history search focus', [StringComparison]::OrdinalIgnoreCase)) {
+                if (!$case.ContainsKey('FocusPhaseIndex') -or $focusObserved -or
+                    $phaseRecords.Count -ne $case.FocusPhaseIndex -or
+                    $line.Trim() -cne 'Native DPI history search focus: Ctrl+F; exact Edit; keyboard focus; inside owned window; draft unchanged') {
+                    throw 'Invalid, duplicate or unscoped native DPI keyboard focus observation.'
+                }
+                $focusObserved = $true
+                continue
+            }
             if ($line -match '^[ \t]*Native DPI artifact(?:[ \t]*:|[ \t]*$)') {
                 if ($null -ne $caseArtifact -or $line -cnotmatch '\A[ \t]*Native DPI artifact: executableSha256=([a-f0-9]{64}); assemblySha256=([a-f0-9]{64})[ \t]*\z') {
                     throw 'Invalid or ambiguous native DPI artifact observation.'
@@ -236,14 +249,20 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
                 throw 'Native DPI cases do not report matching desktop artifact files.'
             }
         }
-        if ($phaseRecords.Count -ne $case.Phases.Count) { throw 'Incomplete native DPI window observations.' }
+        $requiredPhases = $case.Phases
+        if ($case.ContainsKey('FocusPhaseIndex') -and !$focusObserved) {
+            # Previous navigation receipts remain readable, but cannot count as keyboard-focus evidence.
+            $requiredPhases = $case.LegacyPhases
+        }
+        if ($phaseRecords.Count -ne $requiredPhases.Count) { throw 'Incomplete native DPI window or keyboard focus observations.' }
         for ($i = 0; $i -lt $phaseRecords.Count; $i++) {
             $entry = $phaseRecords[$i].Groups
-            if ($entry[1].Value -cne $case.Phases[$i] -or [int]$entry[2].Value -ne $ExpectedDpi -or
+            if ($entry[1].Value -cne $requiredPhases[$i] -or [int]$entry[2].Value -ne $ExpectedDpi -or
                 $entry[3].Value -cne $configuredBounds) {
                 throw 'Native DPI case changed scale, phase or window dimensions.'
             }
         }
+        if ($focusObserved) { $focusCases++ }
         if (-not $seen.Add("$method/$label")) { throw 'Duplicate native DPI method and bounds case.' }
         # A fresh TestRun ID does not make a copied result an independent
         # observation. Use the logger's per-result execution ID, not testId:
@@ -272,6 +291,7 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
     [pscustomobject]@{
         observedDesktopFiles = $artifact
         scalePercent = $Scale; observedDpi = $ExpectedDpi; cases = $seen.Count; trxSha256 = $digest
+        historySearchFocusCases = $focusCases
         runStartedUtc = if ($null -ne $declaredStart) { $declaredStart.UtcDateTime.ToString('o', [Globalization.CultureInfo]::InvariantCulture) } else { $null }
         runFinishedUtc = if ($null -ne $declaredFinish) { $declaredFinish.UtcDateTime.ToString('o', [Globalization.CultureInfo]::InvariantCulture) } else { $null }
     }
@@ -309,20 +329,22 @@ try {
             }
         }
     }
+    $focusComplete = @($records | Where-Object { $_.historySearchFocusCases -eq 2 }).Count -eq $records.Count
     [ordered]@{
-        schemaVersion = 1
+        schemaVersion = 2
         status = if ($dated.Count -eq 0) { 'INCOMPLETE_TIMELINE' }
-            elseif ($bound.Count -eq 0) { 'INCOMPLETE_ARTIFACT_BINDING' } else { 'EVIDENCE_COMPLETE' }
-        scope = 'BIC-06 operator-recorded navigation tests only'
+            elseif ($bound.Count -eq 0) { 'INCOMPLETE_ARTIFACT_BINDING' }
+            elseif (!$focusComplete) { 'INCOMPLETE_FOCUS_BINDING' } else { 'EVIDENCE_COMPLETE' }
+        scope = 'BIC-06 operator-recorded navigation and history search focus tests only'
         nativeExecutionIndependentlyAttested = $false
         artifactSourceIndependentlyAttested = $false
         recordedDesktopFiles = if ($bound.Count -eq 0) { 'NOT REPORTED' } else { 'MATCHING DECLARED FILE DIGESTS' }
+        recordedHistorySearchFocus = if ($focusComplete) { 'COMPLETE' } else { 'INCOMPLETE OR NOT REPORTED' }
         recordedTimeline = if ($dated.Count -eq 0) { 'NOT REPORTED' } else { 'DISJOINT DECLARED WINDOWS' }
         scales = $records
     } | ConvertTo-Json -Depth 4
-    # Keep an explicit diagnostic for old undated reports without letting
-    # callers that inspect only the exit code treat it as acceptance evidence.
-    if ($dated.Count -eq 0 -or $bound.Count -eq 0) { exit 2 }
+    # Incomplete old receipts describe missing evidence, not a native UI failure.
+    if ($dated.Count -eq 0 -or $bound.Count -eq 0 -or !$focusComplete) { exit 2 }
     exit 0
 } catch {
     throw 'The BIC-06 evidence is incomplete or inconsistent; no DPI matrix result was issued.'

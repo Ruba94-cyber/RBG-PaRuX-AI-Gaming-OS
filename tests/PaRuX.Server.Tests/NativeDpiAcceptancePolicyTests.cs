@@ -55,6 +55,39 @@ public sealed class NativeDpiAcceptancePolicyTests
         // A different theory row can explicitly establish its own baseline.
         Assert.True(Observe(NewCell(), 3, 4, 4));
     }
+    [Theory]
+    [InlineData("exact")]
+    [InlineData("touches-boundary")]
+    [InlineData("clipped-left")]
+    [InlineData("clipped-right")]
+    [InlineData("clipped-top")]
+    [InlineData("clipped-bottom")]
+    [InlineData("zero-width")]
+    [InlineData("inverted-window")]
+    [InlineData("not-edit")]
+    [InlineData("not-focused")]
+    [InlineData("disabled")]
+    [InlineData("offscreen")]
+    public void Native_focus_requires_exact_rendered_control_geometry_without_screen_coordinates_in_the_receipt(string scenario)
+    {
+        var window = new NativeDpiAcceptance.FocusBounds(-500, -300, -100, 200);
+        NativeDpiAcceptance.FocusBounds edit = scenario switch
+        {
+            "touches-boundary" => new(-500, -300, -100, 200),
+            "clipped-left" => new(-501, -200, -200, 150),
+            "clipped-right" => new(-400, -200, -99, 150),
+            "clipped-top" => new(-400, -301, -200, 150),
+            "clipped-bottom" => new(-400, -200, -200, 201),
+            "zero-width" => new(-400, -200, -400, 150),
+            _ => new(-400, -200, -200, 150)
+        };
+        if (scenario == "inverted-window") window = new(-100, -300, -500, 200);
+        Assert.Equal(scenario is "exact" or "touches-boundary", NativeDpiAcceptance.IsOwnedHistorySearchFocus(window, edit,
+            scenario != "not-edit", scenario != "not-focused", scenario != "disabled", scenario != "offscreen"));
+        Assert.Equal("Native DPI history search focus: Ctrl+F; exact Edit; keyboard focus; inside owned window; draft unchanged",
+            NativeDpiAcceptance.HistorySearchFocusWitness);
+    }
+
     // Keep the same fixtures runnable against source before the cell policy was introduced.
     private static object NewCell()
     {

@@ -10,6 +10,21 @@ internal static class NativeDpiAcceptance
 {
     internal const string ScaleVariable = "PARUX_BIC06_EXPECTED_DPI_SCALE";
 
+    internal const string HistorySearchFocusWitness =
+        "Native DPI history search focus: Ctrl+F; exact Edit; keyboard focus; inside owned window; draft unchanged";
+
+    internal readonly record struct FocusBounds(int Left, int Top, int Right, int Bottom);
+
+    // Both rectangles come from the same UIA coordinate source. Keep only the
+    // validated property names in recorded evidence, never coordinates or text.
+    internal static bool IsOwnedHistorySearchFocus(FocusBounds window, FocusBounds edit,
+        bool exactEdit, bool keyboardFocus, bool enabled, bool onScreen) =>
+        exactEdit && keyboardFocus && enabled && onScreen
+        && window.Right > window.Left && window.Bottom > window.Top
+        && edit.Right > edit.Left && edit.Bottom > edit.Top
+        && edit.Left >= window.Left && edit.Top >= window.Top
+        && edit.Right <= window.Right && edit.Bottom <= window.Bottom;
+
     internal static uint? GetExpectedDpi() => ParseExpectedDpi(Environment.GetEnvironmentVariable(ScaleVariable));
 
     internal static uint? ParseExpectedDpi(string? configured) => configured switch

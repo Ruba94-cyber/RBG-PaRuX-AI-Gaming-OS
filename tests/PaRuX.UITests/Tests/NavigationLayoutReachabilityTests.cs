@@ -127,7 +127,9 @@ public sealed class NavigationLayoutReachabilityTests
             CheckNativeDpi(app, nativeCell, expectedDpi, width, height, "after initial resize");
             bool nativeInput = expectedDpi.HasValue;
             SetNavigationPane(app, open: false);
-            AssertCtrlFReopensChatSearchWithoutChangingDraft(app);
+            AssertCtrlFReopensChatSearchWithoutChangingDraft(app,
+                nativeInput ? () => CheckNativeDpi(app, nativeCell, expectedDpi, width, height, "after focusing composer") : null,
+                nativeInput ? () => CheckNativeDpi(app, nativeCell, expectedDpi, width, height, "after focusing history search") : null);
             AssertAllReachable(app, AdvancedWorkspaces, "collapsed-pane", nativeInput);
             SetNavigationPane(app, open: true);
             AssertAllReachable(app, AdvancedWorkspaces, "reopened-pane", nativeInput);
@@ -173,7 +175,8 @@ public sealed class NavigationLayoutReachabilityTests
             ? "navigation pane open with chat search visible" : "navigation pane collapsed with chat search hidden");
     }
 
-    private static void AssertCtrlFReopensChatSearchWithoutChangingDraft(UiTestApplication app)
+    private void AssertCtrlFReopensChatSearchWithoutChangingDraft(UiTestApplication app,
+        Action? observeNativeComposer, Action? observeNativeFocus)
     {
         const string searchId = "MainWindow_ChatSearch_TextBox";
         const string query = "0007";
@@ -194,6 +197,7 @@ public sealed class NavigationLayoutReachabilityTests
         prompt.Focus();
         UiWait.ForStable(() => !IsPaneOpen(app) && prompt.Properties.HasKeyboardFocus.ValueOrDefault,
             "collapsed history pane and focused unsent Chat composer");
+        observeNativeComposer?.Invoke();
 
         // No UIA invocation or focus fallback can satisfy this keyboard assertion.
         bool SearchHasFocus() => FindSearchEdit() is { } edit && !edit.Properties.IsOffscreen.ValueOrDefault
@@ -208,6 +212,34 @@ public sealed class NavigationLayoutReachabilityTests
         Assert.True(bounds.Width > 0 && bounds.Height > 0 && bounds.Left >= window.Left
             && bounds.Right <= window.Right && bounds.Top >= window.Top && bounds.Bottom <= window.Bottom,
             "Focused history search must fit inside the owned window.");
+
+        if (observeNativeFocus is not null)
+        {
+            // Refetch around the native observation. A lost/replaced focus cannot
+            // borrow either the earlier wait or an observation after pane cleanup.
+            bool HasOwnedFocus()
+            {
+                var focused = FindSearchEdit();
+                return focused is not null
+                    && focused.Properties.ControlType.TryGetValue(out var controlType)
+                    && focused.Properties.HasKeyboardFocus.TryGetValue(out bool keyboardFocus)
+                    && focused.Properties.IsEnabled.TryGetValue(out bool enabled)
+                    && focused.Properties.IsOffscreen.TryGetValue(out bool offscreen)
+                    && focused.Properties.BoundingRectangle.TryGetValue(out var currentEdit)
+                    && app.MainWindow.Properties.BoundingRectangle.TryGetValue(out var currentWindow)
+                    && NativeDpiAcceptance.IsOwnedHistorySearchFocus(
+                        new(currentWindow.Left, currentWindow.Top, currentWindow.Right, currentWindow.Bottom),
+                        new(currentEdit.Left, currentEdit.Top, currentEdit.Right, currentEdit.Bottom),
+                        controlType == ControlType.Edit, keyboardFocus, enabled, !offscreen);
+            }
+            const string failure = "BLOCKED: the exact history search Edit was not provably enabled, focused and inside the owned window.";
+            Assert.Equal(draft, chat.Prompt.Text);
+            Assert.True(HasOwnedFocus(), failure);
+            observeNativeFocus();
+            Assert.True(HasOwnedFocus(), failure);
+            Assert.Equal(draft, chat.Prompt.Text);
+            _output.WriteLine(NativeDpiAcceptance.HistorySearchFocusWitness);
+        }
 
         search.Text = string.Empty;
         SetNavigationPane(app, open: false);
