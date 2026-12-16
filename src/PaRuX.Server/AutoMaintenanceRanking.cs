@@ -1,4 +1,5 @@
 ﻿using PaRuX.Contracts;
+using PaRuX.Intelligence;
 
 namespace PaRuX.Server;
 
@@ -70,11 +71,16 @@ internal static class MaintenanceCandidateRanker
         {
             if (c.Disposition != "active" || c.IgnoredUtc is not null || c.LastSeenUtc != observedUtc) continue;
             if (alreadyProposed.TryGetValue(c.Key, out string? rev) && rev == c.Revision) continue;
-            // Hashless observations remain visible in Discover, but exact Candidate
-            // downloads cannot use them. Do not spend a limited proposal slot on one.
-            if (c.DeclaredSizeBytes is not > 0 || !VerifiedDownload.IsValidSha256(c.DeclaredSha256)) continue;
+            // These are optional hardware-fit suggestions, not the manual Discover inventory.
+            // Unknown access or terms require review before a model is suggested by default.
+            // Compare whole runnable files, never the size of one shard of a split model.
+            if (!c.PublicUngatedVerified
+                || ModelLicenseReviewRules.RequiresReview(c.DeclaredLicense, metadataRetrieved: true)
+                || c.DeclaredSizeBytes is not > 0
+                || !VerifiedDownload.IsValidSha256(c.DeclaredSha256)) continue;
             string file = Path.GetFileName(c.RepoFilePath);
-            if (file.Contains("mmproj", StringComparison.OrdinalIgnoreCase)) continue;
+            if (file.Contains("mmproj", StringComparison.OrdinalIgnoreCase)
+                || GgufFileNaming.TryParseSplitPart(file, out _)) continue;
 
             ModelSuitability fit = Fit(c.DeclaredSizeBytes.Value);
             int rank = FitRank(fit);

@@ -94,7 +94,7 @@ public sealed class AutoMaintenanceTests : IDisposable
     private static ModelDiscoveryCandidate Cand(string key, string repo, long size, string rev = "r1", params string[] cohorts) => new()
     {
         Key = key, RepoId = repo, Revision = rev, RepoFilePath = "m-Q4.gguf", DeclaredSizeBytes = size, DeclaredSha256 = new string('a', 64),
-        DeclaredLicense = "apache-2.0", DiscoveryCohorts = cohorts.ToList()
+        DeclaredLicense = "apache-2.0", PublicUngatedVerified = true, DiscoveryCohorts = cohorts.ToList()
     };
 
     [Fact]

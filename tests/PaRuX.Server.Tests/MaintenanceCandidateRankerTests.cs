@@ -85,6 +85,48 @@ public sealed class MaintenanceCandidateRankerTests
     }
 
     [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("other")]
+    [InlineData("cc-by-nc-4.0")]
+    [InlineData("MIT OR LicenseRef-custom")]
+    public void Terms_requiring_manual_review_do_not_become_hardware_suggestions(string? license)
+    {
+        ModelDiscoveryCandidate candidate = Candidate("review-coder.gguf", []);
+        candidate.DeclaredLicense = license;
+        Assert.Empty(Rank(candidate, Installed("already.gguf")));
+    }
+
+    [Fact]
+    public void Unknown_public_access_does_not_become_a_hardware_suggestion()
+    {
+        ModelDiscoveryCandidate candidate = Candidate("review-coder.gguf", []);
+        candidate.PublicUngatedVerified = false;
+        Assert.Empty(Rank(candidate, Installed("already.gguf")));
+    }
+
+    [Fact]
+    public void Split_part_sizes_cannot_beat_an_installed_model_or_fill_the_single_file_cohort()
+    {
+        var rows = Enumerable.Range(1, MaintenanceCandidateRanker.MaxPerLaneCapability)
+            .Select(i =>
+            {
+                var shard = Candidate($"q4/large-coder-{i:00000}-of-00005.gguf", []);
+                shard.Key = $"shard-{i}";
+                return shard;
+            }).ToList();
+        var single = Candidate("whole-coder.gguf", []);
+        single.Key = "whole";
+        single.DiscoveryCohorts = ["popular"];
+        rows.Add(single);
+        var incumbent = Installed("local-coder.gguf");
+        incumbent.SizeBytes = 18 * GiB;
+        var proposal = Assert.Single(Rank(rows, incumbent));
+        Assert.Equal(single.Key, proposal.Key);
+        Assert.Equal("FitsOnGpu", proposal.FitClass);
+    }
+
+    [Theory]
     [InlineData(false, null, null, "CpuOnly")]
     [InlineData(false, null, "text-cuda", "CpuOnly")]
     [InlineData(true, "dxgi_error", "text-cuda", "CpuOnly")]
@@ -167,7 +209,8 @@ public sealed class MaintenanceCandidateRankerTests
     {
         Key = "fixture", RepoId = "fixture/model", RepoFilePath = file,
         Revision = new string('a', 40), DeclaredSizeBytes = 4 * GiB, DeclaredSha256 = new string('a', 64), LastSeenUtc = Now,
-        DeclaredTags = tags, DiscoveryCohorts = ["trending"]
+        DeclaredTags = tags, DiscoveryCohorts = ["trending"],
+        DeclaredLicense = "apache-2.0", PublicUngatedVerified = true
     };
 
     private static ManagedModelInfo Installed(string file) => new() { FileName = file, SizeBytes = 4 * GiB };
