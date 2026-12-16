@@ -1,3 +1,5 @@
+- **Windows BIC-13 / STL gap profile:** Compare two selected heights and their midpoint on the same inspected original and measurement axis. The 109 linked geometry checks include an ordinary cable clip and two off-center bores; the original is unchanged. Native WinUI, slicer and physical printing were NOT RUN; sampled sections are not proof of fit or continuity.
+
 - **Windows BIC-10 / JVM imports:** The Java/Kotlin topology refresh removes false explicit import links originating inside comments and multiline strings without changing file/symbol IDs or manual relationships. The expanded linked suite passed all 45 cases including SQLite regressions and the now-exact existing C# qualified indexer assertion. Native compiler/LSP and 50,000-file benchmarks were NOT RUN.
 
 - **Windows BIC-03 / inference pairing report:** Separate warmup and measurement explanations distinguish why exact benchmark samples could not be paired without exposing raw provider data or changing winner gates. The 137 inert PowerShell checks passed. Physical GPU, real providers and model-quality equivalence were NOT RUN.

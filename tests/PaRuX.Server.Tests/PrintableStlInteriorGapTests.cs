@@ -178,6 +178,60 @@ public sealed class PrintableStlInteriorGapTests
             scene.MeasureGapAtPoint(bytes, 2.23, PrintableGapAxis.X, -7, 3, new CancellationToken(canceled: true)));
     }
 
+    [Fact]
+    public void Cable_clip_profile_measures_throat_and_mouth_from_the_same_generated_mesh()
+    {
+        byte[] source = Clip();
+        string before = Digest(source);
+        var scene = PrintableStlViewport.Read(source);
+        var profile = Assert.IsType<PrintableGapProfile>(
+            scene.MeasureGapProfile(source, 5.7, 9.5, PrintableGapAxis.X, null, default));
+        Assert.Equal(5.7, profile.Lower.HeightMm);
+        Assert.Equal(7.6, profile.Middle.HeightMm, 10);
+        Assert.Equal(9.5, profile.Upper.HeightMm);
+        Assert.InRange(Assert.IsType<double>(profile.Lower.GapMm), 5.57, 5.62);
+        Assert.InRange(Assert.IsType<double>(profile.Upper.GapMm), 3.73, 3.78);
+        Assert.Equal(scene.MeasureCenteredGap(source, profile.Middle.HeightMm, PrintableGapAxis.X, default), profile.Middle.GapMm);
+        Assert.Equal(before, Digest(source));
+    }
+
+    [Fact]
+    public void Off_center_profile_does_not_average_or_substitute_the_other_bore()
+    {
+        byte[] source = PlateFixture.Value;
+        var scene = PrintableStlViewport.Read(source);
+        var profile = Assert.IsType<PrintableGapProfile>(
+            scene.MeasureGapProfile(source, 2.17, 2.29, PrintableGapAxis.X, (-7, 3), default));
+        Assert.InRange(Assert.IsType<double>(profile.Lower.GapMm), 4.93, 5.07);
+        Assert.InRange(Assert.IsType<double>(profile.Middle.GapMm), 4.93, 5.07);
+        Assert.InRange(Assert.IsType<double>(profile.Upper.GapMm), 4.93, 5.07);
+        Assert.Equal(2.23, profile.Middle.HeightMm, 10);
+    }
+
+    [Fact]
+    public void Profile_keeps_an_unobserved_section_explicit_and_never_promotes_it_to_a_gap()
+    {
+        byte[] source = Clip();
+        var scene = PrintableStlViewport.Read(source);
+        var profile = Assert.IsType<PrintableGapProfile>(
+            scene.MeasureGapProfile(source, 1, 5.7, PrintableGapAxis.X, null, default));
+        Assert.Null(profile.Lower.GapMm);
+        Assert.NotNull(profile.Upper.GapMm);
+    }
+
+    [Fact]
+    public void Invalid_interval_truncated_mesh_and_cancelled_profile_do_not_produce_results()
+    {
+        byte[] source = Clip();
+        var scene = PrintableStlViewport.Read(source);
+        Assert.Null(scene.MeasureGapProfile(source, 9.5, 5.7, PrintableGapAxis.X, null, default));
+        Assert.Null(scene.MeasureGapProfile(source, 5.7, 5.7, PrintableGapAxis.X, null, default));
+        Assert.Null(scene.MeasureGapProfile(source, 5.7, scene.SizeMm.Z, PrintableGapAxis.X, null, default));
+        Assert.Null(scene.MeasureGapProfile(source.AsSpan(0, source.Length - 1), 5.7, 9.5, PrintableGapAxis.X, null, default));
+        Assert.Throws<OperationCanceledException>(() =>
+            scene.MeasureGapProfile(source, 5.7, 9.5, PrintableGapAxis.X, null, new CancellationToken(canceled: true)));
+    }
+
     private static readonly Lazy<byte[]> PlateFixture = new(PerforatedPlate);
 
     private static byte[] PerforatedPlate()
@@ -208,6 +262,9 @@ public sealed class PrintableStlInteriorGapTests
         Assert.Contains("offsetX.TextChanged += (_, _) => RetireMeasurement()", view);
         Assert.Contains("offsetY.TextChanged += (_, _) => RetireMeasurement()", view);
         Assert.Contains("scene.MeasureGapAtPoint(heldBytes, z, direction, x, y, ct)", view);
+        Assert.Contains("upper.TextChanged += (_, _) => RetireMeasurement()", view);
+        Assert.Contains("scene.MeasureGapProfile(heldBytes, z, endHeight, direction,", view);
+        Assert.Contains("they do not prove a continuous opening, diameter or fit", view);
     }
 
     internal static string Digest(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));

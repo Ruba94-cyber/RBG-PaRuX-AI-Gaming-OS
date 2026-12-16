@@ -15,6 +15,9 @@ internal enum PrintableTopologyObservation { NotChecked, Closed, Issue }
 internal enum PrintableGapAxis { X, Y }
 internal enum PrintableBuildVolumeFit { InvalidVolume, CurrentAxes, QuarterTurnOnBed, ExceedsVolume }
 
+internal readonly record struct PrintableGapSection(double HeightMm, double? GapMm);
+internal readonly record struct PrintableGapProfile(PrintableGapSection Lower, PrintableGapSection Middle, PrintableGapSection Upper);
+
 /// <summary>A bounded, local binary-STL wireframe for inspection. This is not a mesh edit or validation result.</summary>
 internal sealed class PrintableStlViewport
 {
@@ -254,15 +257,39 @@ internal sealed class PrintableStlViewport
         PrintableGapAxis axis, double xOffsetMm, double yOffsetMm, CancellationToken ct) =>
         MeasureGapAtPoint(bytes, heightAboveBaseMm, axis, xOffsetMm, yOffsetMm, requireSingleGap: false, ct);
 
+    /// <summary>Three sampled sections only. Does not prove a continuous opening, diameter or printable fit.</summary>
+    internal PrintableGapProfile? MeasureGapProfile(ReadOnlySpan<byte> bytes, double lowerHeightMm, double upperHeightMm,
+        PrintableGapAxis axis, (double X, double Y)? offsets, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        double middle = lowerHeightMm + (upperHeightMm - lowerHeightMm) / 2;
+        if (!(0 < lowerHeightMm && lowerHeightMm < middle && middle < upperHeightMm
+            && upperHeightMm < (double)_max.Z - _min.Z)
+            || axis is not (PrintableGapAxis.X or PrintableGapAxis.Y) || !HasGapTriangleInventory(bytes)
+            || (offsets is { } point && (!double.IsFinite(point.X) || !double.IsFinite(point.Y)))) return null;
+
+        var lower = new PrintableGapSection(lowerHeightMm, MeasureGapAtPoint(bytes, lowerHeightMm, axis,
+            offsets?.X ?? 0, offsets?.Y ?? 0, requireSingleGap: offsets is null, ct));
+        var center = new PrintableGapSection(middle, MeasureGapAtPoint(bytes, middle, axis,
+            offsets?.X ?? 0, offsets?.Y ?? 0, requireSingleGap: offsets is null, ct));
+        var upper = new PrintableGapSection(upperHeightMm, MeasureGapAtPoint(bytes, upperHeightMm, axis,
+            offsets?.X ?? 0, offsets?.Y ?? 0, requireSingleGap: offsets is null, ct));
+        ct.ThrowIfCancellationRequested();
+        return new(lower, center, upper);
+    }
+
+    private bool HasGapTriangleInventory(ReadOnlySpan<byte> bytes) =>
+        TriangleCount is > 0 and <= MaximumTopologyTriangles
+        && bytes.Length == Prefix + TriangleBytes * TriangleCount
+        && BinaryPrimitives.ReadUInt32LittleEndian(bytes.Slice(80, 4)) == TriangleCount;
+
     private double? MeasureGapAtPoint(ReadOnlySpan<byte> bytes, double heightAboveBaseMm,
         PrintableGapAxis axis, double xOffsetMm, double yOffsetMm, bool requireSingleGap, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (axis is not (PrintableGapAxis.X or PrintableGapAxis.Y) || !double.IsFinite(heightAboveBaseMm) || heightAboveBaseMm <= 0 ||
             heightAboveBaseMm >= (double)_max.Z - _min.Z ||
-            TriangleCount > MaximumTopologyTriangles ||
-            bytes.Length != Prefix + TriangleBytes * TriangleCount ||
-            BinaryPrimitives.ReadUInt32LittleEndian(bytes.Slice(80, 4)) != TriangleCount) return null;
+            !HasGapTriangleInventory(bytes)) return null;
 
         double probeX = ((double)_min.X + _max.X) / 2 + xOffsetMm;
         double probeY = ((double)_min.Y + _max.Y) / 2 + yOffsetMm;

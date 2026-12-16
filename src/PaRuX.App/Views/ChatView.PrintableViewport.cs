@@ -878,6 +878,12 @@ public sealed partial class ChatView
             MaxLength = 12
         };
         AutomationProperties.SetAutomationId(height, "Chat_Printable_GapHeight");
+        var upper = new TextBox
+        {
+            Header = T("Second height for comparison (optional, mm)", "Seconda quota da confrontare (opzionale, mm)"),
+            MaxLength = 12
+        };
+        AutomationProperties.SetAutomationId(upper, "Chat_Printable_GapUpperHeight");
         var axis = new ComboBox
         {
             Header = T("Measurement direction", "Direzione di misura"),
@@ -901,6 +907,7 @@ public sealed partial class ChatView
             TextWrapping = TextWrapping.Wrap
         });
         panel.Children.Add(height);
+        panel.Children.Add(upper);
         panel.Children.Add(axis);
         panel.Children.Add(offsetX);
         panel.Children.Add(offsetY);
@@ -909,6 +916,7 @@ public sealed partial class ChatView
         int inputRevision = 0;
         void RetireMeasurement() { inputRevision++; result.Text = string.Empty; }
         height.TextChanged += (_, _) => RetireMeasurement();
+        upper.TextChanged += (_, _) => RetireMeasurement();
         offsetX.TextChanged += (_, _) => RetireMeasurement();
         offsetY.TextChanged += (_, _) => RetireMeasurement();
         axis.SelectionChanged += (_, _) => RetireMeasurement();
@@ -924,6 +932,20 @@ public sealed partial class ChatView
                 result.Text = T("Enter a height in mm strictly above the base and below the top.",
                     "Inserisci una quota in mm sopra la base e sotto la sommità.");
                 return;
+            }
+            double? upperHeight = null;
+            string upperEntry = upper.Text.Trim();
+            if (upperEntry.Length != 0)
+            {
+                if (!(double.TryParse(upperEntry, style, CultureInfo.CurrentCulture, out double end)
+                        || double.TryParse(upperEntry, style, CultureInfo.InvariantCulture, out end))
+                    || !(z < end && end < scene.SizeMm.Z))
+                {
+                    result.Text = T("The second height must be higher than the first and below the mesh top.",
+                        "La seconda quota deve essere sopra la prima e sotto la sommità della mesh.");
+                    return;
+                }
+                upperHeight = end;
             }
             if (axis.SelectedIndex is not (0 or 1)) return;
             var direction = axis.SelectedIndex == 0 ? PrintableGapAxis.X : PrintableGapAxis.Y;
@@ -942,13 +964,26 @@ public sealed partial class ChatView
             result.Text = T("Checking the opened mesh snapshot…", "Controllo dell’istantanea della mesh aperta…");
             try
             {
+                string position = selected
+                    ? T($"X offset {x:G}, Y offset {y:G} mm", $"spostamento X {x:G}, Y {y:G} mm")
+                    : T($"{fixedAxis} center", $"centro {fixedAxis}");
+                if (upperHeight is double endHeight)
+                {
+                    var profile = await Task.Run(() => scene.MeasureGapProfile(heldBytes, z, endHeight, direction,
+                        selected ? (x, y) : null, ct), ct);
+                    if (!ownsView() || ct.IsCancellationRequested || revision != inputRevision) return;
+                    result.Text = profile is { } samples
+                        ? T($"Three {gapAxis} gap samples ({position}):", $"Tre misure del varco in {gapAxis} ({position}):")
+                            + "\n" + Describe(samples.Lower) + "\n" + Describe(samples.Middle) + "\n" + Describe(samples.Upper)
+                            + "\n" + T("Samples only; they do not prove a continuous opening, diameter or fit.",
+                                "Sono misure puntuali: non dimostrano un passaggio continuo, il diametro o la compatibilità.")
+                        : T("No sectional comparison was available.", "Non è disponibile un confronto delle sezioni.");
+                    return;
+                }
                 var width = await Task.Run(() => selected
                     ? scene.MeasureGapAtPoint(heldBytes, z, direction, x, y, ct)
                     : scene.MeasureCenteredGap(heldBytes, z, direction, ct), ct);
                 if (!ownsView() || ct.IsCancellationRequested || revision != inputRevision) return;
-                string position = selected
-                    ? T($"X offset {x:G}, Y offset {y:G} mm", $"spostamento X {x:G}, Y {y:G} mm")
-                    : T($"{fixedAxis} center", $"centro {fixedAxis}");
                 result.Text = width is double gap
                     ? T($"Inner {gapAxis} gap: ≈ {gap:0.00} mm at {z:G} mm above the base ({position}).",
                         $"Varco interno in {gapAxis}: ≈ {gap:0.00} mm a {z:G} mm sopra la base ({position}).")
@@ -961,6 +996,10 @@ public sealed partial class ChatView
                 if (ownsView()) measure.IsEnabled = true;
             }
         };
+        static string Describe(PrintableGapSection sample) => FormattableString.Invariant($"{sample.HeightMm:G6} mm: ")
+            + (sample.GapMm is double gap
+                ? FormattableString.Invariant($"≈ {gap:0.00} mm")
+                : T("No unambiguous opening", "Nessun varco non ambiguo"));
         static bool TryOffset(string text, out double value)
         {
             value = 0;
