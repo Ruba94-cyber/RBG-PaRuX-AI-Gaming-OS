@@ -42,29 +42,7 @@ public static class OllamaCompatibilityEndpoints
         {
             string? body = await ReadBodyAsync(request, httpResponse, ct);
             if (body == null) return Results.Empty;
-            if (!TryReadShowModel(body, out string name))
-                return Results.BadRequest(new
-                {
-                    error = "a single non-empty model selector is required",
-                    parux_ollama_compatibility = CompatibilitySchemaVersion
-                });
-            LocalApiServerService.LocalApiModel? model = localApi.GetModel(name);
-            if (model == null)
-                return Results.NotFound(new { error = "model '" + name + "' not found" });
-
-            return Results.Ok(new
-            {
-                license = string.Empty,
-                modelfile = string.Empty,
-                parameters = string.Empty,
-                template = string.Empty,
-                // Official SDKs require this key even when the logical alias has no exposed
-                // architecture metadata. Do not invent physical-model parameters for an alias.
-                model_info = new Dictionary<string, object>(),
-                details = OllamaShowDetails.ForConfiguredRoute(model.ModelPath,
-                    string.Equals(model.id, LocalApiEmbeddingsService.ModelId, StringComparison.Ordinal)),
-                capabilities = BuildShowCapabilities(name, model)
-            });
+            return BuildShowResult(body, localApi.ListCatalogModels);
         });
 
         app.MapPost("/api/chat", async (
@@ -111,6 +89,43 @@ public static class OllamaCompatibilityEndpoints
             string? body = await ReadBodyAsync(request, response, ct);
             if (body == null) return Results.Empty;
             return HandleEmbed(body, embeddingsApi, ct);
+        });
+    }
+
+    internal static IResult BuildShowResult(string body,
+        Func<IReadOnlyList<LocalApiServerService.LocalApiModel>> listCatalog)
+    {
+        if (!TryReadShowModel(body, out string name))
+            return Results.BadRequest(new
+            {
+                error = "a single non-empty model selector is required",
+                parux_ollama_compatibility = CompatibilitySchemaVersion
+            });
+        // Reuse only the advertised catalogue, and require a unique match
+        // even when one colliding spelling is identical to the input.
+        LocalApiServerService.LocalApiModel? model = null;
+        foreach (LocalApiServerService.LocalApiModel candidate in listCatalog())
+        {
+            if (!string.Equals(candidate.id, name, StringComparison.OrdinalIgnoreCase)) continue;
+            if (model is not null)
+                return Results.NotFound(new { error = "model '" + name + "' not found" });
+            model = candidate;
+        }
+        if (model == null)
+            return Results.NotFound(new { error = "model '" + name + "' not found" });
+
+        return Results.Ok(new
+        {
+            license = string.Empty,
+            modelfile = string.Empty,
+            parameters = string.Empty,
+            template = string.Empty,
+            // Official SDKs require this key even when the logical alias has no exposed
+            // architecture metadata. Do not invent physical-model parameters for an alias.
+            model_info = new Dictionary<string, object>(),
+            details = OllamaShowDetails.ForConfiguredRoute(model.ModelPath,
+                string.Equals(model.id, LocalApiEmbeddingsService.ModelId, StringComparison.Ordinal)),
+            capabilities = BuildShowCapabilities(model.id, model)
         });
     }
 
