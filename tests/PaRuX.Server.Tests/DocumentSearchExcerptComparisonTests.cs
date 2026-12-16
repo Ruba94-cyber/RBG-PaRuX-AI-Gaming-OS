@@ -143,6 +143,26 @@ public sealed class DocumentSearchExcerptComparisonTests
         Assert.Contains("!CanUseRow() || !item.Children.Contains(compare)", view);
     }
 
+    [Fact]
+    public void Excerpt_remove_preserves_keyboard_focus_before_rebuilding_only_the_current_comparison()
+    {
+        const string file = "src/PaRuX.App/Views/DocumentSearchView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, file))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, file));
+        int a = view.IndexOf("private void RemoveComparedExcerpt(", StringComparison.Ordinal);
+        Assert.True(a >= 0);
+        string remove = view[a..view.IndexOf("private void CancelPendingSearch(", a, StringComparison.Ordinal)];
+        Assert.Contains("ReferenceEquals(XamlRoot, root) && ReferenceEquals(_displayedResults, shown)", remove);
+        Assert.Contains("remove.FocusState == FocusState.Keyboard", remove);
+        Assert.Contains("ReferenceEquals(FocusManager.GetFocusedElement(root), remove)", remove);
+        Assert.Contains("remaining is null ? _resultFilter : _clearExcerptComparison", remove);
+        int focus = remove.IndexOf("target.Focus(FocusState.Keyboard)", StringComparison.Ordinal);
+        int refresh = remove.IndexOf("if (OwnsRemove()) RefreshExcerptComparison();", StringComparison.Ordinal);
+        Assert.True(focus >= 0 && refresh > focus);
+    }
+
     private static DocumentSearchExcerptComparison.Row Item(DocumentSearchOpenFeedback.ResultList displayed,
         string text, string citation, bool prior = false) =>
         new(displayed, new object(), citation, DocumentSearchExcerpt.FromReturnedText(text), prior);

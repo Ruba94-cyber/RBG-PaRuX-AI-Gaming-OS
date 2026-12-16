@@ -105,9 +105,10 @@ public sealed class DocumentSearchUiTests
         UiWait.ById(app.MainWindow, "DocSearch_Query_TextBox", ControlType.Edit);
     }
 
-    /// <summary>The UI follows the OS language (English or Italian): "Up to date / Aggiornata · 2 documents / documenti".</summary>
-    private static bool IsUpToDate(string t) =>
-        (t.StartsWith("Up to date", StringComparison.Ordinal) || t.StartsWith("Aggiornata", StringComparison.Ordinal)) && t.Contains("2 doc");
+    /// <summary>The UI follows the OS language (English or Italian) and reports the scan, not file freshness.</summary>
+    private static bool IsUpdateFinished(string t) =>
+        (t.StartsWith("Update finished", StringComparison.Ordinal)
+         || t.StartsWith("Aggiornamento terminato", StringComparison.Ordinal)) && t.Contains("2 doc");
 
     private static bool IsNothingFound(string t) =>
         t.StartsWith("Nothing found", StringComparison.Ordinal) || t.StartsWith("Nessun risultato", StringComparison.Ordinal);
@@ -123,7 +124,7 @@ public sealed class DocumentSearchUiTests
         core.IndexAndWait(id);
         OpenDocumentSearch(app);
         UiWait.For(() => AllText(app).Any(t => t.Contains(folder, StringComparison.OrdinalIgnoreCase)), "the folder row");
-        UiWait.For(() => AllText(app).Any(t => IsUpToDate(t)), "the index status line");
+        UiWait.For(() => AllText(app).Any(t => IsUpdateFinished(t)), "the index status line");
 
         var query = UiWait.ById(app.MainWindow, "DocSearch_Query_TextBox", ControlType.Edit).AsTextBox();
         query.Text = "ZQ_4242";
@@ -141,6 +142,54 @@ public sealed class DocumentSearchUiTests
         UiWait.ById(app.MainWindow, "DocSearch_Search_Button", ControlType.Button).AsButton().Invoke();
         UiWait.For(() => AllText(app).Any(text => text.Contains("warranty.txt", StringComparison.Ordinal)),
             "a newly submitted search to show the gearbox warranty");
+    });
+
+    [Fact, Trait("Category", "DocSearch"), Trait("Category", "FlaUI"), Trait("Category", "BIC06")]
+    public void Removing_compared_excerpts_with_the_keyboard_keeps_focus_on_a_surviving_control() => Run(
+        nameof(Removing_compared_excerpts_with_the_keyboard_keeps_focus_on_a_surviving_control), (app, core, folder) =>
+    {
+        const string marker = "comparekeyboardfixture";
+        foreach (string file in Directory.EnumerateFiles(folder)) File.AppendAllText(file, "\n" + marker);
+        string id = core.AddFolder(folder);
+        core.IndexAndWait(id);
+        OpenDocumentSearch(app);
+        UiWait.ById(app.MainWindow, "DocSearch_Query_TextBox", ControlType.Edit).AsTextBox().Text = marker;
+        UiWait.ById(app.MainWindow, "DocSearch_Search_Button", ControlType.Button).AsButton().Invoke();
+        AutomationElement[] compare = [];
+        UiWait.For(() =>
+        {
+            compare = app.MainWindow.FindAllDescendants(cf => cf.ByAutomationId("DocSearch_CompareExcerpt"));
+            return compare.Length == 2;
+        }, "two exact returned document excerpts");
+        compare[0].AsButton().Invoke();
+        compare[1].AsButton().Invoke();
+
+        KeyboardRemove("B");
+        AssertFocused("DocSearch_ClearExcerptComparison_Button");
+        Assert.NotNull(UiWait.ById(app.MainWindow, "DocSearch_ShowComparedResult_A", ControlType.Button));
+        Assert.Null(app.MainWindow.FindFirstDescendant(cf => cf.ByAutomationId("DocSearch_RemoveComparedExcerpt_B")));
+
+        KeyboardRemove("A");
+        AssertFocused("DocSearch_ResultFilter_TextBox");
+        Assert.Null(app.MainWindow.FindFirstDescendant(cf => cf.ByAutomationId("DocSearch_RemoveComparedExcerpt_A")));
+        Assert.Equal(2, app.MainWindow.FindAllDescendants(cf => cf.ByAutomationId("DocSearch_CompareExcerpt")).Length);
+
+        void KeyboardRemove(string label)
+        {
+            // UIA sets the starting point only. Navigate to Remove with real Tab,
+            // so the target has WinUI keyboard focus, then activate with Space.
+            UiWait.ById(app.MainWindow, "DocSearch_ShowComparedResult_" + label, ControlType.Button).Focus();
+            AssertFocused("DocSearch_ShowComparedResult_" + label);
+            Keyboard.Type(VirtualKeyShort.TAB);
+            AssertFocused("DocSearch_RemoveComparedExcerpt_" + label);
+            Keyboard.Type(VirtualKeyShort.SPACE);
+        }
+
+        void AssertFocused(string automationId)
+        {
+            var target = UiWait.ById(app.MainWindow, automationId);
+            UiWait.For(() => target.Properties.HasKeyboardFocus.ValueOrDefault, $"keyboard focus on {automationId}");
+        }
     });
 
     [Fact, Trait("Category", "DocSearch")]
@@ -235,7 +284,9 @@ public sealed class DocumentSearchUiTests
         main.OpenSettings();
         new SettingsCategoriesPage(app.MainWindow).SelectCategory("Chat Behavior");
         var status = UiWait.ById(app.MainWindow, "Settings_Rag_Status_" + id, ControlType.Text);
-        UiWait.For(() => IsUpToDate(status.Name), "the per-folder status");
+        UiWait.For(() => (status.Name.StartsWith("Up to date", StringComparison.Ordinal)
+            || status.Name.StartsWith("Aggiornata", StringComparison.Ordinal)) && status.Name.Contains("2 doc"),
+            "the per-folder status");
         var ocr = UiWait.ById(app.MainWindow, "Settings_Rag_Ocr_Switch", ControlType.Button);
         Assert.Equal(ToggleState.Off, ocr.Patterns.Toggle.Pattern.ToggleState.Value);   // OCR is opt-in
         UiWait.ById(app.MainWindow, "Settings_Rag_Profile_ComboBox", ControlType.ComboBox);

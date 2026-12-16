@@ -1,3 +1,5 @@
+- **Windows BIC-06 / Documents keyboard focus:** Removing an excerpt moves keyboard focus to a stable comparison or filter control before removing the focused row. Seventeen linked offline scenarios and three source parses passed. Added a native FlaUI keyboard regression; WinUI, index and DPI acceptance were NOT RUN.
+
 - **Windows BIC-13 / synthetic Cutout acceptance:** The offline checker fingerprints the source and verifies decoded PNG alpha for explicitly chosen synthetic foreground and background regions. It also checks unchanged visible RGB and preservation of existing transparency. Eight portable tests passed. Native Cutout output, model identity and physical GPU behavior were NOT RUN.
 
 - **Windows BIC-05 / repetition history:** Native Ollama Chat and Generate now forward bounded explicit `repeat_last_n` windows, including zero, without changing defaults or residency. The unsupported full-context sentinel and invalid values are rejected before backend dispatch. Eight linked in-memory HTTP and 102 sampler checks passed; the full application factory suite, real SDKs, local inference and native Windows were NOT RUN.

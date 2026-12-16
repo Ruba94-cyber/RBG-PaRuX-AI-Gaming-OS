@@ -52,6 +52,7 @@ namespace PaRuX.Views
         };
         private readonly DocumentSearchExcerptComparison _comparison = new();
         private readonly StackPanel _comparisonPanel = new() { Spacing = 8, Visibility = Visibility.Collapsed };
+        private readonly Button _clearExcerptComparison = new();
         private readonly StackPanel _comparisonRows = new() { Spacing = 8 };
         private readonly TextBlock _comparisonStatus = new() { TextWrapping = TextWrapping.Wrap };
         private readonly StackPanel _results = new StackPanel { Spacing = 10 };
@@ -326,8 +327,9 @@ namespace PaRuX.Views
             root.Children.Add(_returnedResultOrder);
             AutomationProperties.SetAutomationId(_comparisonPanel, "DocSearch_ExcerptComparison");
             AutomationProperties.SetLiveSetting(_comparisonStatus, AutomationLiveSetting.Polite);
-            var clearComparison = new Button { Content = T("Clear excerpt comparison", "Azzera confronto estratti") };
-            clearComparison.Click += (_, _) =>
+            _clearExcerptComparison.Content = T("Clear excerpt comparison", "Azzera confronto estratti");
+            AutomationProperties.SetAutomationId(_clearExcerptComparison, "DocSearch_ClearExcerptComparison_Button");
+            _clearExcerptComparison.Click += (_, _) =>
             {
                 if (!_shown || _displayedResults is not { } displayed || !_openFeedback.IsDisplayed(displayed)) return;
                 _comparison.Clear();
@@ -335,7 +337,7 @@ namespace PaRuX.Views
                 _resultFilter.Focus(FocusState.Programmatic);
             };
             _comparisonPanel.Children.Add(_comparisonStatus);
-            _comparisonPanel.Children.Add(clearComparison);
+            _comparisonPanel.Children.Add(_clearExcerptComparison);
             _comparisonPanel.Children.Add(_comparisonRows);
             root.Children.Add(_comparisonPanel);
             root.Children.Add(_results);
@@ -1164,16 +1166,32 @@ namespace PaRuX.Views
                 var remove = new Button { Content = removeLabel };
                 AutomationProperties.SetAutomationId(remove, "DocSearch_RemoveComparedExcerpt_" + label);
                 AutomationProperties.SetName(remove, removeLabel + " " + label + ": " + row.Citation);
-                remove.Click += (_, _) =>
-                {
-                    if (!_shown || !_comparisonRows.Children.Contains(remove)
-                        || _displayedResults is not { } shown || !_openFeedback.IsDisplayed(shown))
-                        return;
-                    if (!_comparison.TryRemove(shown, row, IsVisibleComparisonCard)) return;
-                    RefreshExcerptComparison();
-                };
+                remove.Click += (_, _) => RemoveComparedExcerpt(remove, row);
                 _comparisonRows.Children.Add(remove);
             }
+        }
+
+        private void RemoveComparedExcerpt(Button remove, DocumentSearchExcerptComparison.Row row)
+        {
+            if (XamlRoot is not { } root || _displayedResults is not { } shown || !OwnsRemove()) return;
+            bool OwnsRemove() => _shown && IsLoaded && Visibility == Visibility.Visible
+                && ReferenceEquals(XamlRoot, root) && ReferenceEquals(_displayedResults, shown)
+                && _openFeedback.IsDisplayed(shown) && _comparisonRows.Children.Contains(remove);
+            if (!_comparison.TryRemove(shown, row, IsVisibleComparisonCard)) return;
+
+            // Focus the stable anchor before rebuilding the selected rows. A mouse
+            // action, passive update or another focused control never transfers focus.
+            if (OwnsRemove() && ReferenceEquals(remove.XamlRoot, root) && remove.FocusState == FocusState.Keyboard
+                && ReferenceEquals(FocusManager.GetFocusedElement(root), remove))
+            {
+                var (remaining, _) = _comparison.RetainVisible(shown, IsVisibleComparisonCard);
+                Control target = remaining is null ? _resultFilter : _clearExcerptComparison;
+                if (target.IsLoaded && target.IsEnabled && target.Visibility == Visibility.Visible
+                    && ReferenceEquals(target.XamlRoot, root))
+                    target.Focus(FocusState.Keyboard);
+            }
+            // Focus changes can synchronously close or replace this result list.
+            if (OwnsRemove()) RefreshExcerptComparison();
         }
 
         private void CancelPendingSearch()
