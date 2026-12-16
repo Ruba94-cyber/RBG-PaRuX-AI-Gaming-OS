@@ -9,6 +9,8 @@ namespace PaRuX.Services;
 public enum StartReadiness { Checking, Ready, NeedsSetup, Installing, Problem }
 
 public enum StartStepState { Unknown, Done, Todo, Running, Queued, Failed, Blocked, Starting, Paused }
+public enum StartChatOfferPresentation { Current, SavedDiscovery, OfflineExample }
+
 public enum StartChatTransferState { None, Queued, Downloading, Retrying, Paused, Failed }
 
 public enum StartActionKind
@@ -70,7 +72,8 @@ public sealed record StartModelInput(
     bool DownloadedNotInstalled,
     bool InstalledAvailable = false,
     StartChatTransferState ChatTransfer = StartChatTransferState.None,
-    string? ChatTransferFileName = null);
+    string? ChatTransferFileName = null,
+    StartChatOfferPresentation ChatOfferPresentation = StartChatOfferPresentation.Current);
 
 /// <summary>Facts for one capability. A null engine/model means the capability has no such requirement.</summary>
 public sealed record StartCapabilityInput(string Id, StartEngineInput? Engine, StartModelInput? Model);
@@ -283,6 +286,10 @@ public static class ModelHubStartPresenter
         if (m.DownloadedNotInstalled) return it ? "Scaricato, manca solo l'attivazione" : "Downloaded, just needs activating";
         if (string.IsNullOrWhiteSpace(m.OfferTitle))
             return it ? "Nessun modello adatto trovato per ora" : "No suitable model found yet";
+        if (id == "chat" && m.ChatOfferPresentation is not StartChatOfferPresentation.Current)
+            return (m.ChatOfferPresentation == StartChatOfferPresentation.SavedDiscovery
+                ? (it ? "Da una ricerca salvata (offline): " : "From saved discovery (offline): ")
+                : (it ? "Solo un esempio (offline): " : "Example only (offline): ")) + m.OfferTitle;
         var parts = new List<string> { m.OfferTitle! };
         string size = FormatSize(m.OfferBytes);
         if (size.Length > 0) parts.Add(size);
@@ -338,7 +345,8 @@ public static class ModelHubStartPresenter
                         it ? "Scegli un modello installato" : "Choose an installed model"), null);
                 if (m!.DownloadedNotInstalled)
                     return (new StartAction(StartActionKind.UseDownloadedModel, it ? "Completa e usa" : "Finish and use"), null);
-                if (!string.IsNullOrWhiteSpace(m.OfferTitle) && m.OfferDownloadable)
+                if (!string.IsNullOrWhiteSpace(m.OfferTitle) && m.OfferDownloadable
+                    && (c.Id != "chat" || m.ChatOfferPresentation == StartChatOfferPresentation.Current))
                 {
                     string size = FormatSize(m.OfferBytes);
                     return (new StartAction(StartActionKind.DownloadModel,

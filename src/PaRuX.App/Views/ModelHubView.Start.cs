@@ -332,7 +332,9 @@ namespace PaRuX.Views
             RecommendedModel? offer = _startRecommended.FirstOrDefault();
             FirstModelCandidate? advised = offer == null ? null : _firstAdvice?.Candidates
                 .FirstOrDefault(candidate => ReferenceEquals(candidate.Model, offer));
-            string? fitWords = advised?.Suitability switch
+            StartChatOfferPresentation? presentation =
+                FirstModelRecommendationPresenter.ClassifyStartChatOffer(_firstAdvice, offer, DateTime.UtcNow);
+            string? fitWords = (presentation == StartChatOfferPresentation.Current ? advised?.Suitability : null) switch
             {
                 "FitsOnGpu" => T("estimated to fit on the graphics card", "compatibilità stimata con la scheda video"),
                 "SplitWithRam" => T("uses graphics and system memory", "usa memoria video e di sistema"),
@@ -347,10 +349,12 @@ namespace PaRuX.Views
                 ? StartChatTransferReview.Find(offer, _downloadJobs) : null;
             _startChatTransfer = exact is null ? null : StartChatTransferReview.From(exact);
             double progress = exact is null ? 0 : (double)exact.BytesDownloaded / exact.TotalBytes;
-            return new StartModelInput(true, active, offer?.Title, offer?.EstimatedSizeBytes ?? 0, fitWords,
-                offer != null && _firstAdvice?.OfflineMode == false, exact is not null && IsActive(exact),
+            return new StartModelInput(true, active, presentation is null ? null : offer?.Title,
+                presentation == StartChatOfferPresentation.Current ? offer?.EstimatedSizeBytes ?? 0 : 0, fitWords,
+                presentation == StartChatOfferPresentation.Current, exact is not null && IsActive(exact),
                 progress, false, InstalledAvailable: installed, ChatTransfer: StartChatTransferReview.State(exact),
-                ChatTransferFileName: exact?.FileName);
+                ChatTransferFileName: exact?.FileName,
+                ChatOfferPresentation: presentation ?? StartChatOfferPresentation.Current);
         }
 
         /// <summary>Null when the capability has no model of its own to choose (image-to-3D).</summary>

@@ -31,6 +31,16 @@ public sealed class StartChatOfferReviewWiringTests
         Assert.Contains("ChooseQuantChoiceAsync(selected.RepoId, selected.Choice, recommendation, RecommendationIsCurrent)", hub);
     }
 
+    [Fact]
+    public void Start_classifies_historical_and_current_offers_before_showing_download_or_fit()
+    {
+        string start = Read("ModelHubView.Start.cs");
+        Assert.Contains("ClassifyStartChatOffer(_firstAdvice, offer, DateTime.UtcNow)", start);
+        Assert.Contains("presentation == StartChatOfferPresentation.Current ? advised?.Suitability : null", start);
+        Assert.Contains("presentation == StartChatOfferPresentation.Current, exact is not null", start);
+        Assert.Contains("ChatOfferPresentation: presentation ?? StartChatOfferPresentation.Current", start);
+    }
+
     private static string Read(string name)
     {
         string relative = Path.Combine("src", "PaRuX.App", "Views", name);

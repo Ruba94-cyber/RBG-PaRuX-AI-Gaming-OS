@@ -237,6 +237,29 @@ namespace PaRuX.Services
                 + observed.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture) + ".";
         }
 
+        // A saved discovery or a first-offline example can be shown as context,
+        // never as a new recommendation or a basis for a publisher review.
+        internal static StartChatOfferPresentation? ClassifyStartChatOffer(
+            FirstModelAdvice? advice, RecommendedModel? displayed, DateTime utcNow)
+        {
+            if (advice is null || displayed is null
+                || !PickDiscoveryHints(advice, utcNow).Any(candidate => ReferenceEquals(candidate.Model, displayed)))
+                return null;
+
+            if (!advice.OfflineMode)
+                return ModelHubSplitSetPresentation.IsCurrentDiscoveryRecommendation(advice, advice, displayed, new DateTimeOffset(utcNow))
+                    ? StartChatOfferPresentation.Current : null;
+
+            if (displayed.SourceKind == "curated" && advice.DiscoveryLastSuccessUtc is null)
+                return StartChatOfferPresentation.OfflineExample;
+            return advice.DiscoveryLastSuccessUtc is { } savedUtc
+                && SavedDiscoveryDate(advice, italian: false, utcNow) is not null
+                && displayed is { SourceKind: "discovered", PublicUngatedVerified: true,
+                    ProviderObservedUtc: { Kind: DateTimeKind.Utc } observedUtc }
+                && observedUtc != default && observedUtc <= savedUtc
+                    ? StartChatOfferPresentation.SavedDiscovery : null;
+        }
+
         public static string OfflineDiscoveryDate(FirstModelAdvice advice, bool italian, DateTime utcNow) =>
             SavedDiscoveryDate(advice, italian, utcNow) ?? (italian
                 ? "Nessuna data verificata per una ricerca modelli salvata."

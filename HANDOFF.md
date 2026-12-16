@@ -1,3 +1,5 @@
+- **Windows BIC-16 / Simple Start:** Dated saved discovery and initial offline examples are informational, without live fit labels or new download actions. Only a current reviewed discovery can offer a new download; existing reviewed transfers are unchanged. The 134 linked tests and six syntax parses passed. WinUI, live publisher and transfers were NOT RUN.
+
 - **Windows BIC-09 / finding diff:** The read-only review filters complete snapshot blocks by additions only, removals only or mixed changes alongside the existing text and line filters. Context and write authority do not change. The 145 focused linked checks passed; native WinUI and live Git integration were NOT RUN.
 
 - **Windows UAI-07 / Command Center:** Explicit action-signature verification stays on one already-running attested Core and requires refresh if it changes. No dispatch or signing change was made; this does not verify operating-system effects. One hundred twenty-five offline checks and seven inert transport scenarios passed. Native WinUI/transport/CNG remain NOT RUN.

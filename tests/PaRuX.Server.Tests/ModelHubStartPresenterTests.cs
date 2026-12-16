@@ -18,6 +18,18 @@ public sealed class ModelHubStartPresenterTests
     private static StartCard Card(StartEngineInput? engine, StartModelInput? model, string id = "image", bool it = false) =>
         ModelHubStartPresenter.Build(new[] { new StartCapabilityInput(id, engine, model) }, it).Single();
 
+    [Theory]
+    [InlineData(StartChatOfferPresentation.SavedDiscovery, false, "From saved discovery (offline): Fixture")]
+    [InlineData(StartChatOfferPresentation.OfflineExample, true, "Solo un esempio (offline): Fixture")]
+    public void An_offline_card_is_context_only_even_if_a_stale_flag_says_downloadable(
+        StartChatOfferPresentation presentation, bool italian, string expected)
+    {
+        var offer = Model(offer: "Fixture") with { ChatOfferPresentation = presentation };
+        StartCard card = Card(null, offer, id: "chat", it: italian);
+        Assert.Equal(expected, card.Steps.Last().Detail);
+        Assert.Equal(StartActionKind.OpenModels, card.Primary.Kind);
+    }
+
     [Fact]
     public void Everything_in_place_is_ready_and_offers_to_change_the_model()
     {

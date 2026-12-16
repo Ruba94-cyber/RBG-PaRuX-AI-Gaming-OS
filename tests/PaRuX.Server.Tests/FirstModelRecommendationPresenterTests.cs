@@ -331,6 +331,45 @@ public sealed class FirstModelRecommendationPresenterTests
         Assert.Empty(FirstModelRecommendationPresenter.PickDiscoveryHints(advice, HintNow));
     }
 
+    [Fact]
+    public void Start_distinguishes_a_current_exact_review_from_saved_discovery_and_an_offline_example()
+    {
+        FirstModelCandidate live = Hint("fixture/live", "discovered");
+        FirstModelCandidate seed = Hint("fixture/seed", "curated");
+        live.Model.Id = "live";
+        seed.Model.Id = "seed";
+        var advice = new FirstModelAdvice
+        {
+            DiscoveryFirst = true, CatalogFreshness = "live", DiscoveryLastSuccessUtc = HintNow,
+            Candidates = [live, seed]
+        };
+
+        Assert.Equal(StartChatOfferPresentation.Current,
+            FirstModelRecommendationPresenter.ClassifyStartChatOffer(advice, live.Model, HintNow));
+        Assert.Null(FirstModelRecommendationPresenter.ClassifyStartChatOffer(advice, seed.Model, HintNow));
+        Assert.Null(FirstModelRecommendationPresenter.ClassifyStartChatOffer(advice, live.Model, HintNow.AddDays(2)));
+        advice.OfflineMode = true;
+        advice.CatalogFreshness = "stale";
+        Assert.Equal(StartChatOfferPresentation.SavedDiscovery,
+            FirstModelRecommendationPresenter.ClassifyStartChatOffer(advice, live.Model, HintNow.AddDays(2)));
+        Assert.Null(FirstModelRecommendationPresenter.ClassifyStartChatOffer(advice, seed.Model, HintNow.AddDays(2)));
+        // Offline Core intentionally does not bind publisher parts into a
+        // download plan. The still-dated observation may remain a hint only.
+        live.Model.ProviderFiles.Clear();
+        live.Model.ProviderRevision = null;
+        Assert.Equal(StartChatOfferPresentation.SavedDiscovery,
+            FirstModelRecommendationPresenter.ClassifyStartChatOffer(advice, live.Model, HintNow.AddDays(2)));
+        live.Model.ProviderObservedUtc = HintNow.AddTicks(1);
+        Assert.Null(FirstModelRecommendationPresenter.ClassifyStartChatOffer(advice, live.Model, HintNow.AddDays(2)));
+        live.Model.ProviderObservedUtc = HintNow.AddMinutes(-5);
+        advice.CatalogFreshness = "unknown";
+        Assert.Null(FirstModelRecommendationPresenter.ClassifyStartChatOffer(advice, live.Model, HintNow));
+        advice.DiscoveryLastSuccessUtc = null;
+        Assert.Equal(StartChatOfferPresentation.OfflineExample,
+            FirstModelRecommendationPresenter.ClassifyStartChatOffer(advice, seed.Model, HintNow));
+        Assert.Null(FirstModelRecommendationPresenter.ClassifyStartChatOffer(advice, live.Model, HintNow));
+    }
+
     private static FirstModelCandidate Hint(string repo, string source) => new()
     {
         Rank = 100, Suitability = "FitsOnGpu", LicenseStatus = "permissive",
