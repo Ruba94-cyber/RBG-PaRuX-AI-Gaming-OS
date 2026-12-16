@@ -182,10 +182,13 @@ public static class MobileControlEndpoints
                 if (string.Equals(request.Mode?.Trim(), ScopedRouteMode.Force, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(request.Mode?.Trim(), ScopedRouteMode.Prefer, StringComparison.OrdinalIgnoreCase))
                 {
-                    CandidateEvidenceIdentity? candidate = await evidence.TryCaptureSnapshotAsync(
+                    using CandidateEvidenceIdentityReadLease? observed = await evidence.TryCaptureSnapshotReadLeaseAsync(
                         request.CandidateKey ?? string.Empty, request.ManagedFileName ?? string.Empty, ct).ConfigureAwait(false);
-                    if (candidate == null || candidate.Revision != request.Revision)
+                    if (observed is null || observed.Identity.Revision != request.Revision)
                         return Results.Conflict(new { error = "The selected Candidate is no longer active or its installed bytes do not match provenance." });
+                    ct.ThrowIfCancellationRequested();
+                    return Results.Ok(CapabilityRoutingPreferenceStore.Set(normalizedRole, normalizedProfile, request,
+                        installedFilePin: new(observed.Identity.LocalSha256, observed.Identity.SizeBytes)));
                 }
                 return Results.Ok(CapabilityRoutingPreferenceStore.Set(normalizedRole, normalizedProfile, request));
             }

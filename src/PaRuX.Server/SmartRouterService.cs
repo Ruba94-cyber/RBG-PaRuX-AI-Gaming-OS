@@ -792,7 +792,8 @@ public sealed class SmartRouterService : IRoleRouter
                 Mode = RouteMode.Manual,
                 ExactManagedModelFileName = request.PreferredManagedFileName,
                 ScopedCandidateKey = request.PreferredCandidateKey,
-                ScopedCandidateRevision = request.PreferredCandidateRevision
+                ScopedCandidateRevision = request.PreferredCandidateRevision,
+                ScopedInstalledFilePin = request.ScopedInstalledFilePin
             }, normalizedTextRole, ct).ConfigureAwait(false);
             if (preferred.Success)
             {
@@ -1094,6 +1095,10 @@ public sealed class SmartRouterService : IRoleRouter
         string file = request.ExactManagedModelFileName!;
         CandidateEvidenceIdentity? initial = _candidateEvidence.TryCaptureProvenanceSnapshot(
             request.ScopedCandidateKey!, file);
+        // A saved byte pin expires rather than becoming a different user's choice by location.
+        // This refusal is terminal even for Prefer; automatic routing could select the same changed file.
+        if (request.ScopedInstalledFilePin is { } pin && !pin.Matches(initial))
+            return Failure(normalizedRole, ScopedInstalledFileChangedMessage);
         if (initial is null || initial.Revision != request.ScopedCandidateRevision)
             return Failure(normalizedRole, "The scoped Force Candidate is no longer active or exact; no model was substituted.");
         // The key describes the publisher location, not the current file bytes.
@@ -1116,6 +1121,14 @@ public sealed class SmartRouterService : IRoleRouter
                         && _candidateEvidence.IsProvenanceSnapshotCurrent(initial)
                         && _candidateEvidence.IsManagedFilePathCurrent(file, initial.SizeBytes);
                 }, ct).ConfigureAwait(false);
+            if (!loaded.Success && request.ScopedInstalledFilePin is { } saved
+                && (!saved.Matches(_candidateEvidence.TryCaptureProvenanceSnapshot(request.ScopedCandidateKey!, file))
+                    || IsScopedByteIdentityChange(loaded.Message)
+                    || loaded.Message.Contains("Candidate file is missing or unsafe", StringComparison.OrdinalIgnoreCase)
+                    || loaded.Message.Contains("Candidate file or runtime is unavailable", StringComparison.OrdinalIgnoreCase)
+                    || loaded.Message.Contains("verification failed", StringComparison.OrdinalIgnoreCase)
+                    || loaded.Message.Contains("changed during fresh load", StringComparison.OrdinalIgnoreCase)))
+                return Failure(normalizedRole, ScopedInstalledFileChangedMessage);
             return loaded.Success ? loaded : Failure(normalizedRole,
                 "The scoped Force Candidate could not be safely loaded because "
                 + ExplainScopedForceFailure(loaded.Message) + ". No model was substituted.");
@@ -1123,15 +1136,24 @@ public sealed class SmartRouterService : IRoleRouter
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
             or InvalidOperationException)
         {
-            return Failure(normalizedRole, "The scoped Force Candidate could not be safely loaded; no model was substituted.");
+            return Failure(normalizedRole, request.ScopedInstalledFilePin is not null
+                ? ScopedInstalledFileChangedMessage
+                : "The scoped Force Candidate could not be safely loaded; no model was substituted.");
         }
     }
+
+    internal const string ScopedInstalledFileChangedMessage =
+        "The installed model could not be verified against the saved selection. Review it in Model Routing. No model was substituted. / "
+        + "Non è stato possibile verificare che il modello installato corrisponda alla scelta salvata. Controllalo in Instradamento modelli. Nessun modello è stato sostituito.";
+
+    private static bool IsScopedByteIdentityChange(string message) =>
+        message.Contains("Candidate bytes changed", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("Candidate identity changed", StringComparison.OrdinalIgnoreCase);
 
     private static string ExplainScopedForceFailure(string message)
     {
         if (message.Contains("Gaming hard-off", StringComparison.OrdinalIgnoreCase)) return "Gaming hard-off is active";
-        if (message.Contains("Candidate bytes changed", StringComparison.OrdinalIgnoreCase)
-            || message.Contains("Candidate identity changed", StringComparison.OrdinalIgnoreCase))
+        if (IsScopedByteIdentityChange(message))
             return "the Candidate identity or bytes changed after selection";
         if (message.Contains("not loadable on current hardware", StringComparison.OrdinalIgnoreCase))
             return "the Candidate does not fit the current hardware budget";

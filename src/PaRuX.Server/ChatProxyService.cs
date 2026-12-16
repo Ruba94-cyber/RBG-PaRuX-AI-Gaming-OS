@@ -983,7 +983,8 @@ public sealed class ChatProxyService
                 Role = scoped.RouteRole, Mode = RouteMode.Manual,
                 ExactManagedModelFileName = scoped.ManagedFileName,
                 ScopedCandidateKey = scoped.CandidateKey,
-                ScopedCandidateRevision = scoped.Revision
+                ScopedCandidateRevision = scoped.Revision,
+                ScopedInstalledFilePin = scoped.InstalledFilePin
             };
         if (profileRole is null && scoped?.Mode == ScopedRouteMode.Prefer)
             return new RouteRequest
@@ -991,7 +992,8 @@ public sealed class ChatProxyService
                 Mode = RouteMode.Auto, AutoProfile = preference.AutoProfile, PromptText = lastUserPrompt,
                 PreferredCandidateKey = scoped.CandidateKey,
                 PreferredCandidateRevision = scoped.Revision,
-                PreferredManagedFileName = scoped.ManagedFileName
+                PreferredManagedFileName = scoped.ManagedFileName,
+                ScopedInstalledFilePin = scoped.InstalledFilePin
             };
         // An absent or Automatic row retains the original Role=null AUTO pool behavior.
         return new RouteRequest

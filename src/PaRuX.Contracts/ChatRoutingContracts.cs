@@ -46,6 +46,15 @@ public sealed class ScopedRoutingOverrideDto
     public string? CandidateKey { get; set; }
     public string? Revision { get; set; }
     public string? ManagedFileName { get; set; }
+    /// <summary>Exact installed file observed by Core when the owner saved the choice. Null denotes a legacy row.</summary>
+    public ScopedRoutingFilePin? InstalledFilePin { get; set; }
+}
+
+public sealed record ScopedRoutingFilePin(string Sha256, long SizeBytes)
+{
+    public bool IsValid() => CandidateUtilityReviewedPublisherPin.IsCanonical(Sha256, SizeBytes);
+    public bool Matches(CandidateEvidenceIdentity? identity) =>
+        identity is not null && IsValid() && Sha256 == identity.LocalSha256 && SizeBytes == identity.SizeBytes;
 }
 
 public sealed class SetScopedRoutingOverrideRequest

@@ -32,7 +32,7 @@ internal static partial class CapabilityRoutingPreferenceStore
     }
 
     internal static ScopedRoutingOverrideDto Set(string routeRole, string autoProfile,
-        SetScopedRoutingOverrideRequest request, string? root = null)
+        SetScopedRoutingOverrideRequest request, string? root = null, ScopedRoutingFilePin? installedFilePin = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         (string role, string profile) = Scope(routeRole, autoProfile);
@@ -42,7 +42,7 @@ internal static partial class CapabilityRoutingPreferenceStore
             RouteRole = role, AutoProfile = profile, Mode = mode,
             CandidateKey = request.CandidateKey,
             Revision = request.Revision,
-            ManagedFileName = request.ManagedFileName
+            ManagedFileName = request.ManagedFileName, InstalledFilePin = installedFilePin
         };
         ValidateRow(row);
         using ManualSelectionGate.WriteLease writeLease = ManualSelectionGate.AcquireWrite(root);
@@ -102,14 +102,16 @@ internal static partial class CapabilityRoutingPreferenceStore
             throw new InvalidDataException("Invalid scoped routing role, profile or mode.");
         if (row.Mode == ScopedRouteMode.Automatic)
         {
-            if (row.CandidateKey is not null || row.Revision is not null || row.ManagedFileName is not null)
+            if (row.CandidateKey is not null || row.Revision is not null || row.ManagedFileName is not null
+                || row.InstalledFilePin is not null)
                 throw new InvalidDataException("Automatic routing cannot lock a Candidate.");
             return;
         }
         if (!ModelDiscoveryIdentity.IsSafeKey(row.CandidateKey)
             || ModelRevisionIdentity.Normalize(row.Revision) != row.Revision
             || !ModelDownloadProvenanceManifestStore.IsSafeFileName(row.ManagedFileName)
-            || !row.ManagedFileName!.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
+            || !row.ManagedFileName!.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+            || row.InstalledFilePin is { } pin && !pin.IsValid())
             throw new InvalidDataException("Scoped Candidate identity must be exact and safe.");
     }
 
@@ -169,6 +171,7 @@ internal static partial class CapabilityRoutingPreferenceStore
     private static ScopedRoutingOverrideDto Clone(ScopedRoutingOverrideDto row) => new()
     {
         RouteRole = row.RouteRole, AutoProfile = row.AutoProfile, Mode = row.Mode,
-        CandidateKey = row.CandidateKey, Revision = row.Revision, ManagedFileName = row.ManagedFileName
+        CandidateKey = row.CandidateKey, Revision = row.Revision, ManagedFileName = row.ManagedFileName,
+        InstalledFilePin = row.InstalledFilePin
     };
 }

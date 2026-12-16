@@ -46,6 +46,9 @@ public sealed class RouteRequest
     public string? ExactManagedModelFileName { get; set; }
     public string? ScopedCandidateKey { get; set; }
     public string? ScopedCandidateRevision { get; set; }
+    // Server-owned selection state; a request body cannot claim prior owner review.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ScopedRoutingFilePin? ScopedInstalledFilePin { get; set; }
     /// <summary>Optional soft scoped candidate preference. Unlike ScopedCandidateKey, this never forces a route.</summary>
     public string? PreferredCandidateKey { get; set; }
     public string? PreferredCandidateRevision { get; set; }
