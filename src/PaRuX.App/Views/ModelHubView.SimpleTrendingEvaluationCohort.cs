@@ -219,7 +219,7 @@ public sealed partial class ModelHubView
             }
             else if (action == "check")
             {
-                string observed = await batch.CheckAsync(ports, batch.Stoppable is null ? OwnsStop : Owns, operation.Token);
+                string observed = await batch.CheckAsync(ports, OwnsStop, Owns, operation.Token);
                 message = DescribeSimpleCohortResult(observed);
             }
             else if (action == "compare" && batch.CanCompare)
@@ -273,6 +273,12 @@ public sealed partial class ModelHubView
         "accepted" => T("Core accepted this one evaluation. Check it here; no other run was requested.",
             "Core ha accettato questa sola valutazione. Controllala qui; nessun’altra prova richiesta."),
         "running" => T("This evaluation is still active. No next run was requested.", "La valutazione è ancora attiva. Nessuna prova successiva richiesta."),
+        "running_observation_only" => T("Core reports this exact evaluation is still active. The Trending review is no longer current, so this check does not update batch progress.",
+            "Il Core indica che questa valutazione è ancora attiva. Le Tendenze esaminate non sono più attuali: il controllo non aggiorna l’avanzamento del gruppo."),
+        "completed_observation_only" => T("Core reports this exact evaluation completed, but the Trending review is no longer current. This batch ended without counting the run. Refresh Model Hub before choosing another batch.",
+            "Il Core indica che questa valutazione è terminata, ma le Tendenze esaminate non sono più attuali. Il gruppo si è chiuso senza conteggiare la prova. Aggiorna il Centro modelli prima di scegliere un altro gruppo."),
+        "stop_finished_observation_only" => T("This evaluation completed before Stop was confirmed. The Trending review is no longer current, so the batch ended without counting the run.",
+            "La valutazione si è conclusa prima della conferma dello stop. Le Tendenze esaminate non sono più attuali: il gruppo si è chiuso senza conteggiare la prova."),
         "next_ready" => T("This evaluation completed. Review the next file; it will not start by itself.",
             "Questa valutazione è completata. Esamina il prossimo file; non partirà da solo."),
         "batch_complete" => T("The planned evaluations are complete. You can now request a comparison of saved measurements; this is not qualification.",

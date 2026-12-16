@@ -1,3 +1,5 @@
+- **Windows BIC-16 / stale Trending status:** An owner may check an already accepted evaluation after its discovery review expires, on the same attested Core with the exact receipt. A stale completion is visible but closes the batch without counting or triggering another action. The 282 linked checks and three source parses passed. Native WinUI, live evaluation and promotion were NOT RUN; AUTO authority is unchanged.
+
 - **Windows BIC-06 / Discover transfer focus:** A still-owned focused action in Discover hands off to its surviving card control or the existing search before being removed. No transfer or authorization is changed. Twenty-six linked layout and inert-control tests passed. Native WinUI, accessibility devices, DPI and downloads were NOT RUN.
 
 - **Windows BIC-13 / narration timing:** The existing receipt-bound check now reports exact PCM timing before and after the first/last nonzero frames, alongside peak. No audio is played, mixed or saved. The full linked set passed all 136 checks, including the updated existing shared trim/copy lifetime assertion. Native WinUI and audio/video fit were NOT RUN.

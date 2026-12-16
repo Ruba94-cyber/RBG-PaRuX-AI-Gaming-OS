@@ -102,7 +102,7 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
             // A lost response is not proof that Core did not stop the job. No retry.
             _stopDispatched = displayed;
             var status = await send(displayed, ct);
-            if (!Current(ports, owns, ct) || !MatchesStopStatus(displayed, status))
+            if (!Current(ports, owns, ct) || !MatchesAcceptedJobStatus(displayed, status))
                 return "stop_unconfirmed";
             if (IsConfirmedStopped(status, ports.NowUtc()))
             {
@@ -116,7 +116,7 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
         finally { Volatile.Write(ref _busy, 0); }
     }
 
-    private static bool MatchesStopStatus(SimpleCandidateEvaluation.Receipt receipt, CandidateEvaluationJobStatus? job) =>
+    private static bool MatchesAcceptedJobStatus(SimpleCandidateEvaluation.Receipt receipt, CandidateEvaluationJobStatus? job) =>
         receipt.Matches(job) && job is not null
         && job.Capability == CandidateEvaluationScope.GeneralChatCapability
         && job.QualitySuiteId == CandidateEvaluationScope.GeneralChatSuiteId
@@ -128,29 +128,44 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
             StartedUtc: { Kind: DateTimeKind.Utc } start, CompletedUtc: { Kind: DateTimeKind.Utc } end }
         && start > DateTime.UnixEpoch && end >= start && end <= now;
 
-    internal async Task<string> CheckAsync(Ports ports, Func<bool> owns, CancellationToken ct)
+    internal Task<string> CheckAsync(Ports ports, Func<bool> owns, CancellationToken ct) =>
+        CheckAsync(ports, owns, owns, ct);
+
+    // Reading the exact accepted receipt needs its original owner/Core, not
+    // fresh Trending metadata. Only current review evidence may credit it
+    // toward this batch or unlock the next candidate.
+    internal async Task<string> CheckAsync(Ports ports, Func<bool> ownsReceipt, Func<bool> ownsCurrentCohort,
+        CancellationToken ct)
     {
-        if (!Waiting || _pending is not { } receipt || !Current(ports, owns, ct)
+        if (!Waiting || _pending is not { } receipt || !Current(ports, ownsReceipt, ct)
             || Interlocked.Exchange(ref _busy, 1) != 0)
             return "status_unavailable";
         try
         {
-            var status = await ReadJobAsync(receipt, ports, owns, ct);
-            if (!receipt.Matches(status)) return "status_unavailable";
+            bool currentBeforeRead = ownsCurrentCohort();
+            var status = await ReadJobAsync(receipt, ports, ownsReceipt, ct);
+            if (!MatchesAcceptedJobStatus(receipt, status)) return "status_unavailable";
+            bool currentForCredit = currentBeforeRead && ownsCurrentCohort();
+            if (!Current(ports, ownsReceipt, ct)) return "status_unavailable";
             bool stopDispatched = _stopDispatched == receipt;
-            if (stopDispatched && MatchesStopStatus(receipt, status) && IsConfirmedStopped(status, ports.NowUtc()))
+            if (stopDispatched && IsConfirmedStopped(status, ports.NowUtc()))
             {
                 _blocked = true;
                 return "stop_confirmed";
             }
             if (SimpleEvaluationComparison.Capture(receipt, status, ports.NowUtc()) is { } completed)
             {
-                _completed.Add(completed);
                 _pending = null;
+                if (currentForCredit) _completed.Add(completed);
                 if (stopDispatched)
                 {
                     _blocked = true;
-                    return "stop_finished_first";
+                    return currentForCredit ? "stop_finished_first" : "stop_finished_observation_only";
+                }
+                if (!currentForCredit)
+                {
+                    _blocked = true;
+                    return "completed_observation_only";
                 }
                 return CanCompare ? "batch_complete" : "next_ready";
             }
@@ -159,7 +174,9 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
                 _blocked = true;
                 return "batch_incomplete";
             }
-            return status?.Status is "Queued" or "Running" or "Cancelling" ? "running" : "status_unavailable";
+            return status is { Status: "Queued" or "Running" or "Cancelling", CompletedUtc: null, ErrorCode: null }
+                ? currentForCredit ? "running" : "running_observation_only"
+                : "status_unavailable";
         }
         catch (Exception) { return "status_unavailable"; }
         finally { Volatile.Write(ref _busy, 0); }

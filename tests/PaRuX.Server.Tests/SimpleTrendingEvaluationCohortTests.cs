@@ -176,6 +176,103 @@ public sealed class SimpleTrendingEvaluationCohortTests
     }
 
     [Fact]
+    public async Task A_stale_Trending_review_can_read_the_same_accepted_job_without_advancing_or_unlocking_anything()
+    {
+        var f = new Fixture(0, 1);
+        Assert.Equal("accepted", await f.Start());
+        var receipt = Assert.IsType<SimpleCandidateEvaluation.Receipt>(f.Batch.Stoppable);
+
+        Assert.Equal("running_observation_only", await f.Batch.CheckAsync(f.Ports, () => f.Owned, () => false, default));
+        Assert.Equal(1, f.Checks);
+        Assert.Equal(receipt, f.Batch.Stoppable);
+        Assert.True(f.Batch.Waiting);
+        Assert.Equal(0, f.Batch.CompletedRuns);
+
+        f.Terminal("Completed");
+        Assert.Equal("completed_observation_only", await f.Batch.CheckAsync(f.Ports, () => f.Owned, () => false, default));
+        Assert.Equal(2, f.Checks);
+        Assert.False(f.Batch.Waiting);
+        Assert.Null(f.Batch.Stoppable);
+        Assert.Null(f.Batch.Next);
+        Assert.False(f.Batch.CanCompare);
+        Assert.Equal(0, f.Batch.CompletedRuns);
+        Assert.Null(f.Batch.RecommendationReview);
+        Assert.Single(f.Starts);
+        Assert.Equal(0, f.CompareCount);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Credit_requires_current_Trending_evidence_both_before_and_after_the_exact_receipt_read(bool currentBefore)
+    {
+        var f = new Fixture(0, 1);
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        bool current = currentBefore;
+        var ports = f.Ports with { Check = (receipt, _) =>
+        {
+            current = !currentBefore;
+            return Task.FromResult(f.Jobs[receipt.JobId]);
+        } };
+        Assert.Equal("completed_observation_only", await f.Batch.CheckAsync(ports, () => f.Owned, () => current, default));
+        Assert.Equal(0, f.Batch.CompletedRuns);
+        Assert.Null(f.Batch.Next);
+        Assert.False(f.Batch.CanCompare);
+        Assert.Equal("status_unavailable", await f.Batch.CheckAsync(f.Ports, () => f.Owned, () => true, default));
+        Assert.Single(f.Starts);
+    }
+
+    [Theory]
+    [InlineData("replacement Core")]
+    [InlineData("retired view")]
+    [InlineData("different job")]
+    [InlineData("different suite")]
+    public async Task A_stale_receipt_read_still_refuses_replaced_peer_visit_or_job_identity(string change)
+    {
+        var f = new Fixture(0, 1);
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        var ports = f.Ports with { Check = (receipt, _) =>
+        {
+            var status = f.Jobs[receipt.JobId];
+            if (change == "replacement Core") f.Observed = Peer with { ProcessId = Peer.ProcessId + 1 };
+            if (change == "retired view") f.Owned = false;
+            if (change == "different job") status.JobId = new('c', 32);
+            if (change == "different suite") status.QualitySuiteVersion++;
+            return Task.FromResult(status);
+        } };
+        Assert.Equal("status_unavailable", await f.Batch.CheckAsync(ports, () => f.Owned, () => false, default));
+        Assert.True(f.Batch.Waiting);
+        Assert.Equal(0, f.Batch.CompletedRuns);
+        Assert.False(f.Batch.CanCompare);
+    }
+
+    [Theory]
+    [InlineData(true, "stop_confirmed")]
+    [InlineData(false, "stop_finished_observation_only")]
+    public async Task A_stale_receipt_distinguishes_confirmed_Stop_from_completion_without_credit(bool cancelled, string expected)
+    {
+        var f = new Fixture(0, 1);
+        Assert.Equal("accepted", await f.Start());
+        var receipt = Assert.IsType<SimpleCandidateEvaluation.Receipt>(f.Batch.Stoppable);
+        Assert.Equal("stop_requested", await f.Batch.StopAsync(receipt, true, f.Ports, (exact, _) =>
+        {
+            var returned = f.Jobs[exact.JobId];
+            returned.Status = "Cancelling";
+            return Task.FromResult(returned);
+        }, () => f.Owned, default));
+
+        Assert.Equal("running_observation_only", await f.Batch.CheckAsync(f.Ports, () => f.Owned, () => false, default));
+        f.Terminal(cancelled ? "Cancelled" : "Completed");
+        if (cancelled) f.Jobs[receipt.JobId].ErrorCode = "cancelled";
+        Assert.Equal(expected, await f.Batch.CheckAsync(f.Ports, () => f.Owned, () => false, default));
+        Assert.False(f.Batch.Waiting);
+        Assert.Equal(0, f.Batch.CompletedRuns);
+        Assert.False(f.Batch.CanCompare);
+    }
+
+    [Fact]
     public void The_stop_control_uses_only_the_reviewed_same_Core_transport_and_exact_displayed_receipt()
     {
         const string relative = "src/PaRuX.App/Views/ModelHubView.SimpleTrendingEvaluationCohort.cs";
@@ -193,6 +290,7 @@ public sealed class SimpleTrendingEvaluationCohortTests
         Assert.Contains("SendReviewedAsync<CandidateEvaluationJobStatus>(receipt.Peer,", view);
         Assert.Contains("+ Uri.EscapeDataString(receipt.JobId) + \"/cancel\"", view);
         Assert.DoesNotContain("CancelCandidateEvaluationJobAsync", view);
+        Assert.Contains("batch.CheckAsync(ports, OwnsStop, Owns, operation.Token)", view);
     }
 
     [Fact]
