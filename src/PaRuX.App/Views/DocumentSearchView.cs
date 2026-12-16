@@ -46,6 +46,10 @@ namespace PaRuX.Views
         private readonly TextBox _query = new TextBox { MinWidth = 0, MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Stretch };
         private readonly ComboBox _mode = new ComboBox { MinWidth = 0, MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Stretch };
         private readonly ComboBox _resultLimit = new() { MinWidth = 0, MinHeight = 40, HorizontalAlignment = HorizontalAlignment.Stretch };
+        private readonly ComboBox _returnedResultOrder = new()
+        {
+            MinWidth = 0, MinHeight = 40, HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed
+        };
         private readonly DocumentSearchExcerptComparison _comparison = new();
         private readonly StackPanel _comparisonPanel = new() { Spacing = 8, Visibility = Visibility.Collapsed };
         private readonly StackPanel _comparisonRows = new() { Spacing = 8 };
@@ -307,6 +311,18 @@ namespace PaRuX.Views
             root.Children.Add(_clearDocumentGroup);
             root.Children.Add(_hidePreviousVersions);
             root.Children.Add(_resultFilterStatus);
+            string orderLabel = T("Order returned results", "Ordina i risultati restituiti");
+            _returnedResultOrder.Header = orderLabel;
+            AutomationProperties.SetName(_returnedResultOrder, orderLabel);
+            AutomationProperties.SetAutomationId(_returnedResultOrder, "DocSearch_ResultOrder_Combo");
+            AutomationProperties.SetHelpText(_returnedResultOrder, T(
+                "Changes only the display order of these results. It does not search the index again.",
+                "Cambia solo l’ordine di questi risultati. Non esegue un’altra ricerca nell’indice."));
+            _returnedResultOrder.Items.Add(T("As returned by search", "Ordine della ricerca"));
+            _returnedResultOrder.Items.Add(T("File name (A–Z)", "Nome file (A–Z)"));
+            _returnedResultOrder.SelectedIndex = 0;
+            _returnedResultOrder.SelectionChanged += (_, _) => ApplyReturnedResultOrder();
+            root.Children.Add(_returnedResultOrder);
             AutomationProperties.SetAutomationId(_comparisonPanel, "DocSearch_ExcerptComparison");
             AutomationProperties.SetLiveSetting(_comparisonStatus, AutomationLiveSetting.Polite);
             var clearComparison = new Button { Content = T("Clear excerpt comparison", "Azzera confronto estratti") };
@@ -385,6 +401,7 @@ namespace PaRuX.Views
         {
             _shown = true;
             _openFeedback.Resume();
+            ApplyReturnedResultOrder();
             ApplyReturnedResultFilter();
             await RefreshFoldersAsync(true);
         }
@@ -977,6 +994,8 @@ namespace PaRuX.Views
         {
             _openFeedback.RetireResults();
             _displayedResults = null;
+            _returnedResultOrder.Visibility = Visibility.Collapsed;
+            _returnedResultOrder.SelectedIndex = 0;
             _comparison.Clear();
             RefreshExcerptComparison();
             _selectedDocumentGroup = null;
@@ -994,6 +1013,28 @@ namespace PaRuX.Views
             _clearResultFilter.Visibility = Visibility.Collapsed;
             _resultFilterStatus.Text = string.Empty;
             _resultFilterStatus.Visibility = Visibility.Collapsed;
+        }
+
+        private void ApplyReturnedResultOrder()
+        {
+            if (!_shown || _displayedResults is not { } displayed || !_openFeedback.IsDisplayed(displayed)
+                || _resultRows.Count < 2 || _results.Children.Count != _resultRows.Count
+                || (_returnedResultOrder.SelectedIndex is not (0 or 1))) return;
+
+            var order = DocumentSearchResultOrder.Project(_resultRows, row => row.FileName,
+                _returnedResultOrder.SelectedIndex == 1);
+            // Move existing cards so the exact comparison rows, excerpt expansion,
+            // filter visibility and per-card actions survive the local reordering.
+            bool changed = false;
+            for (int i = 0; i < order.Count; i++)
+            {
+                Border card = order[i].Card;
+                if (ReferenceEquals(_results.Children[i], card)) continue;
+                if (!changed) _openFeedback.RetirePendingOpen();
+                changed = true;
+                _results.Children.Remove(card);
+                _results.Children.Insert(i, card);
+            }
         }
 
         private void ApplyReturnedResultFilter()
@@ -1403,6 +1444,7 @@ namespace PaRuX.Views
                         hit.IsPreviousIndexedVersion));
                     _results.Children.Add(card);
                 }
+                _returnedResultOrder.Visibility = _resultRows.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
                 _resultFilter.Visibility = _filterByExcerpt.Visibility = _resultRows.Count > 0
                     ? Visibility.Visible : Visibility.Collapsed;
                 ApplyReturnedResultFilter();

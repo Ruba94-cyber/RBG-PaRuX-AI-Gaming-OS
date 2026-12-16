@@ -1,3 +1,5 @@
+- **Windows BIC-08 / Documents:** Search results already on screen can be ordered by file name or reset to the original search order. Filters, excerpts and comparison rows are retained and no search is repeated. Fifty-four focused tests and six inert-control assertions on the exact handler passed; native WinUI and keyboard acceptance were NOT RUN.
+
 - **Windows BIC-13 / Chat GLB:** Selecting an original part now shows its three dimensions and scene-axis bounds using only transformed vertices referenced by that part. The original, read-only inspection and material eligibility stay intact. One hundred thirteen synthetic GLB and wiring checks passed; native WinUI, reference measurement and rendering were NOT RUN.
 
 - **Windows BIC-06 / Playnite launcher:** Status labels and values now wrap in bounded columns at narrow widths instead of using a fixed label minimum and unlimited horizontal measurement. Existing launch, focus and accessibility identifiers are unchanged. Sixty-seven focused offline checks passed; native WinUI, Narrator, DPI and Playnite were NOT RUN.

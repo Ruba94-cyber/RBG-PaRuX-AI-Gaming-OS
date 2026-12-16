@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -96,6 +98,20 @@ internal static class DocumentSearchCitationCopy
         }
         // Keep the exact returned label and mark retained citations without exporting any other metadata.
         return !previous ? citation : citation + "\n" + (italian ? "Versione indicizzata precedente." : "Previous indexed version.");
+    }
+}
+
+/// <summary>Orders only an already returned result snapshot, never the index or a file path.</summary>
+internal static class DocumentSearchResultOrder
+{
+    internal static IReadOnlyList<T> Project<T>(IReadOnlyList<T> returned, Func<T, string?> fileName, bool byFileName)
+    {
+        if (!byFileName) return returned;
+        // OrderBy is stable: same names retain Core's order, with no attempt
+        // to infer that two same-name results refer to the same document.
+        return returned.OrderBy(row => string.IsNullOrWhiteSpace(fileName(row)) ? 1 : 0)
+            .ThenBy(fileName, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
     }
 }
 

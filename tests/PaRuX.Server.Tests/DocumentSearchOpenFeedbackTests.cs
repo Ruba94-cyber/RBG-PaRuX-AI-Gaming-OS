@@ -1,3 +1,5 @@
+using System.IO;
+using System;
 using PaRuX.Services;
 using Xunit;
 
@@ -11,6 +13,45 @@ public sealed class DocumentSearchOpenFeedbackTests
     [InlineData(true, true, "Report.pdf, page 7\nVersione indicizzata precedente.")]
     public void Copied_citation_preserves_its_displayed_label_and_previous_version_warning(bool previous, bool italian, string expected) =>
         Assert.Equal(expected, DocumentSearchCitationCopy.ReadDisplayedLabel("Report.pdf, page 7", previous, italian));
+
+    [Fact]
+    public void Returned_results_can_sort_by_file_name_without_changing_original_order_or_ties()
+    {
+        (string? FileName, int Ordinal)[] returned =
+            [("zeta", 0), ("Alpha", 1), (null, 2), ("alpha", 3), ("Beta", 4)];
+        var byName = DocumentSearchResultOrder.Project(returned, row => row.FileName, true);
+
+        Assert.Collection(byName, row => Assert.Equal(1, row.Ordinal), row => Assert.Equal(3, row.Ordinal),
+            row => Assert.Equal(4, row.Ordinal), row => Assert.Equal(0, row.Ordinal), row => Assert.Equal(2, row.Ordinal));
+        var asReturned = DocumentSearchResultOrder.Project(returned,
+            _ => throw new InvalidOperationException("The default order must not read names."), false);
+        Assert.Same(returned, asReturned);
+        Assert.Collection(returned, row => Assert.Equal(0, row.Ordinal), row => Assert.Equal(1, row.Ordinal),
+            row => Assert.Equal(2, row.Ordinal), row => Assert.Equal(3, row.Ordinal), row => Assert.Equal(4, row.Ordinal));
+    }
+
+    [Fact]
+    public void Result_order_changes_only_the_displayed_cards_and_resets_on_new_results()
+    {
+        const string relative = "src/PaRuX.App/Views/DocumentSearchView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int retire = view.IndexOf("private void RetireDisplayedResults()", StringComparison.Ordinal);
+        int start = view.IndexOf("private void ApplyReturnedResultOrder()", StringComparison.Ordinal);
+        int after = view.IndexOf("private void ApplyReturnedResultFilter()", StringComparison.Ordinal);
+        Assert.True(retire >= 0 && start > retire && after > start);
+        string order = view[start..after];
+        Assert.Contains("_openFeedback.IsDisplayed(displayed)", order);
+        Assert.Contains("_openFeedback.RetirePendingOpen()", order);
+        Assert.Contains("DocumentSearchResultOrder.Project(_resultRows, row => row.FileName", order);
+        Assert.Contains("_results.Children.Remove(card)", order);
+        Assert.Contains("_results.Children.Insert(i, card)", order);
+        Assert.DoesNotContain("SearchAsync", order);
+        Assert.DoesNotContain("_comparison", order);
+        Assert.Contains("_returnedResultOrder.SelectedIndex = 0", view[retire..start]);
+    }
 
     [Fact]
     public void Citation_copy_rejects_empty_multiline_malformed_or_oversized_labels_without_rewriting_them()
