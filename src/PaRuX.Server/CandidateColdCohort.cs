@@ -23,6 +23,12 @@ internal sealed record ColdCohortFile
             && reviewed.Matches(identity.Revision, identity.LocalSha256, identity.SizeBytes)
             ? new(identity.CandidateKey, identity.ManagedFileName, reviewed) : null;
 
+    // Decoding only: the caller must still observe and hash the current file before native use.
+    internal static ColdCohortFile? TryRestore(string key, string file, CandidateEvaluationReviewedPublisherPin? pin) =>
+        pin?.IsValid() == true && CandidateColdCohort.HasDigest(key)
+        && ModelDownloadProvenanceManifestStore.IsSafeFileName(file)
+        && ExactTextModelProof.IsEligibleManagedFileName(file) ? new(key, file, pin) : null;
+
     internal bool Matches(CandidateEvidenceIdentity? identity) => Capture(identity, Pin) == this;
 }
 
@@ -90,6 +96,78 @@ internal sealed class CandidateColdCohort
         return new(id, nowUtc, deadlineUtc, CandidateColdPerformanceRecipe.V1.Sha256, witness,
             new(referenceAttempt, ColdCohortPhase.Reserved), new(challengerAttempt, ColdCohortPhase.Reserved));
     }
+
+    internal bool IsReserved => Reference.Phase == ColdCohortPhase.Reserved && Challenger.Phase == ColdCohortPhase.Reserved;
+    internal bool IsTerminal => Challenger.Phase is not (ColdCohortPhase.Reserved or ColdCohortPhase.Running);
+
+    internal bool SameAdmission(CandidateColdCohort other) => CohortId == other.CohortId && ReservedUtc == other.ReservedUtc
+        && DeadlineUtc == other.DeadlineUtc && RecipeSha256 == other.RecipeSha256 && AdmittedWitness == other.AdmittedWitness
+        && Reference.AttemptId == other.Reference.AttemptId && Challenger.AttemptId == other.Challenger.AttemptId;
+
+    internal bool SameState(CandidateColdCohort other) => SameAdmission(other)
+        && Reference == other.Reference && Challenger == other.Challenger;
+
+    internal bool IsImmediateSuccessorOf(CandidateColdCohort prior)
+    {
+        if (!SameAdmission(prior) || prior.IsTerminal) return false;
+        if (Reference != prior.Reference)
+            return Advances(prior.Reference, Reference)
+                && (Challenger == prior.Challenger || (prior.Challenger.Phase == ColdCohortPhase.Reserved
+                    && IsFailure(Reference.Phase) && Challenger.Phase == ColdCohortPhase.NotRun
+                    && Challenger.TerminalUtc == Reference.TerminalUtc));
+        return Reference.Phase == ColdCohortPhase.Observed && Advances(prior.Challenger, Challenger);
+
+        static bool Advances(ColdCohortSlot before, ColdCohortSlot after) => before.Phase switch
+        {
+            ColdCohortPhase.Reserved => after.Phase == ColdCohortPhase.Running || (CanAbandon(after.Phase) && after.StartedUtc is null),
+            ColdCohortPhase.Running => (after.Phase == ColdCohortPhase.Observed || IsFailure(after.Phase))
+                && after.StartedUtc == before.StartedUtc,
+            _ => false
+        };
+    }
+
+    internal static CandidateColdCohort? TryRestore(Guid id, DateTime reservedUtc, DateTime deadlineUtc,
+        string recipeSha256, ColdCohortWitness? witness, ColdCohortSlot? reference, ColdCohortSlot? challenger)
+    {
+        if (reference is null || challenger is null
+            || TryReserve(id, reference.AttemptId, challenger.AttemptId, reservedUtc, deadlineUtc, witness) is not { } initial
+            || initial.RecipeSha256 != recipeSha256
+            || !ValidSlot(reference) || !ValidSlot(challenger)
+            || reference.Phase == ColdCohortPhase.NotRun)
+            return null;
+        if (reference.Phase is ColdCohortPhase.Reserved or ColdCohortPhase.Running)
+        {
+            if (challenger.Phase != ColdCohortPhase.Reserved) return null;
+        }
+        else if (IsFailure(reference.Phase))
+        {
+            if (challenger.Phase != ColdCohortPhase.NotRun || challenger.TerminalUtc != reference.TerminalUtc) return null;
+        }
+        else if (challenger.Phase == ColdCohortPhase.NotRun || challenger.StartedUtc < reference.TerminalUtc
+            || challenger.TerminalUtc < reference.TerminalUtc)
+            return null;
+        return new(id, reservedUtc, deadlineUtc, recipeSha256, witness!, reference, challenger);
+
+        bool ValidSlot(ColdCohortSlot slot)
+        {
+            bool started = slot.StartedUtc is { } start && Utc(start) && start >= reservedUtc && start <= deadlineUtc;
+            bool ended = slot.TerminalUtc is { } end && Utc(end) && end >= reservedUtc && (slot.StartedUtc is null || end >= slot.StartedUtc);
+            return slot.Phase switch
+            {
+                ColdCohortPhase.Reserved => slot.StartedUtc is null && slot.TerminalUtc is null && slot.ReceiptSha256 is null,
+                ColdCohortPhase.Running => started && slot.TerminalUtc is null && slot.ReceiptSha256 is null,
+                ColdCohortPhase.Observed => started && ended && slot.TerminalUtc <= deadlineUtc && HasDigest(slot.ReceiptSha256),
+                ColdCohortPhase.NotRun => slot.StartedUtc is null && ended && slot.ReceiptSha256 is null,
+                _ => IsFailure(slot.Phase) && ended && slot.ReceiptSha256 is null
+                    && (started || (slot.StartedUtc is null && CanAbandon(slot.Phase)))
+            };
+        }
+    }
+
+    private static bool CanAbandon(ColdCohortPhase phase) =>
+        phase is ColdCohortPhase.Cancelled or ColdCohortPhase.Interrupted or ColdCohortPhase.Unavailable;
+    private static bool IsFailure(ColdCohortPhase phase) => CanAbandon(phase)
+        || phase is ColdCohortPhase.Failed or ColdCohortPhase.Unverifiable;
 
     internal CandidateColdCohort? TryStart(ColdCohortSide side, Guid attemptId, DateTime nowUtc, ColdCohortWitness? witness)
     {
