@@ -106,6 +106,8 @@ public sealed partial class ChatView
             {
                 Spacing = 6, Visibility = Visibility.Collapsed, Children = { fileScope, fileInput, fileSearch, lineInput, lineSearch }
             };
+            var lineNavigation = new StackPanel { Spacing = 6 };
+            fileActions.Children.Add(lineNavigation);
             string? activeFile = null;
             SavedRepoSymbolSearchResult? previousOutline = null;
             var backToOutline = new Button
@@ -158,6 +160,7 @@ public sealed partial class ChatView
             {
                 visibleResult = null;
                 orderOutline.Visibility = Visibility.Collapsed;
+                lineNavigation.Children.Clear();
                 copyFeedback.Text = "";
                 matchedPaths = [];
                 exactFiles.ItemsSource = null;
@@ -259,6 +262,35 @@ public sealed partial class ChatView
                 e.Handled = true;
                 if (!e.KeyStatus.WasKeyDown) await SubmitSavedLineWindowAsync();
             };
+
+            void PresentSavedLineMove(SavedRepoSymbolSearchResult response, string? exactPath, bool forward)
+            {
+                if (exactPath is null || SavedRepoSymbolSearchPolicy.AdjacentIndexedLineWindow(
+                    visibleResult, response, key, exactPath, forward) is not { } target) return;
+                int firstLine = target.StartLine;
+                int lastLine = target.EndLineExclusive - 1;
+                var button = new Button
+                {
+                    Content = forward
+                        ? T($"Next saved lines: {firstLine}–{lastLine}", $"Righe salvate successive: {firstLine}–{lastLine}")
+                        : T($"Previous saved lines: {firstLine}–{lastLine}", $"Righe salvate precedenti: {firstLine}–{lastLine}")
+                };
+                AutomationProperties.SetAutomationId(button, forward
+                    ? "Chat_SavedRepoSymbol_NextLineWindow" : "Chat_SavedRepoSymbol_PreviousLineWindow");
+                button.Click += async (_, _) =>
+                {
+                    if (!IsCurrent() || currentRead is not null || !lineNavigation.Children.Contains(button)
+                        || activeFile != exactPath || lineCore is null
+                        || lineCore != PaRuXServerController.TryReadReviewedCoreIdentity()
+                        || SavedRepoSymbolSearchPolicy.AdjacentIndexedLineWindow(
+                            visibleResult, response, key, exactPath, forward) != target) return;
+
+                    // Editing the start retires the displayed rows before the existing reviewed read.
+                    lineInput.Text = firstLine.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    await SubmitSavedLineWindowAsync();
+                };
+                lineNavigation.Children.Add(button);
+            }
 
             void RestoreSearchButtons()
             {
@@ -550,6 +582,9 @@ public sealed partial class ChatView
                     }
                 }
                 visibleResult = response;
+                lineNavigation.Children.Clear();
+                PresentSavedLineMove(response, exactPath, forward: false);
+                PresentSavedLineMove(response, exactPath, forward: true);
                 outlineByLine = orderedOutline is not null;
                 orderOutline.Visibility = exactPath is not null && !filterFile && response.LineWindow is null && response.Status == "indexed"
                     && response.Symbols.Count > 1 && response.Symbols.Any(symbol => symbol.IndexedLine is not null)

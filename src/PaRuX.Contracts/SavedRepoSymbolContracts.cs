@@ -43,6 +43,17 @@ public static class SavedRepoSymbolSearchPolicy
             ? new(startLine, Math.Min(startLine + LineWindowSize, MaximumIndexedLine + 1)) : null;
 
 
+    public static SavedRepoSymbolLineWindow? AdjacentIndexedLineWindow(SavedRepoSymbolSearchResult? displayed,
+        SavedRepoSymbolSearchResult captured, string scopeKey, string exactPath, bool forward)
+    {
+        if (!ReferenceEquals(displayed, captured) || captured.Status != "indexed"
+            || captured.LineWindow is not { } current
+            || !ConfirmsLineWindow(captured, scopeKey, exactPath, current.StartLine))
+            return null;
+        int target = forward ? current.EndLineExclusive : Math.Max(1, current.StartLine - LineWindowSize);
+        return target == current.StartLine ? null : WindowForStart(target);
+    }
+
     public static string? NormalizeQuery(string? input)
     {
         if (input is not { Length: > 0 and <= MaximumQueryLength } || !IsSafeText(input)) return null;

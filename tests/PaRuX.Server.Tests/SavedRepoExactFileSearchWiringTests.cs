@@ -79,6 +79,50 @@ public sealed class SavedRepoExactFileSearchWiringTests
         Assert.Contains("ConfirmsResult(response, key, query, exactPath, filterFile)", read);
     }
 
+    [Theory]
+    [InlineData(1, null, 101)]
+    [InlineData(42, 1, 142)]
+    [InlineData(101, 1, 201)]
+    [InlineData(195, 95, 295)]
+    [InlineData(PaRuX.Contracts.SavedRepoSymbolSearchPolicy.MaximumIndexedLine, PaRuX.Contracts.SavedRepoSymbolSearchPolicy.MaximumIndexedLine - 100, null)]
+    public void Adjacent_windows_advance_only_from_the_exact_reviewed_scope(int start, int? previous, int? next)
+    {
+        const string key = "test-repo";
+        const string path = "src/file.cs";
+        var response = new PaRuX.Contracts.SavedRepoSymbolSearchResult(
+            PaRuX.Contracts.SavedRepoSymbolSearchPolicy.ScopeTag(key), "indexed", [], false, path)
+        {
+            LineWindow = PaRuX.Contracts.SavedRepoSymbolSearchPolicy.WindowForStart(start)
+        };
+        static int? Read(PaRuX.Contracts.SavedRepoSymbolSearchResult? shown,
+            PaRuX.Contracts.SavedRepoSymbolSearchResult captured, string exactPath, bool forward) =>
+            PaRuX.Contracts.SavedRepoSymbolSearchPolicy.AdjacentIndexedLineWindow(
+                shown, captured, key, exactPath, forward)?.StartLine;
+
+        Assert.Equal(previous, Read(response, response, path, false));
+        Assert.Equal(next, Read(response, response, path, true));
+        Assert.Null(Read(response with { }, response, path, true));
+        Assert.Null(Read(response, response, "src/other.cs", true));
+        var replaced = response with { Status = "not_indexed" };
+        Assert.Null(Read(replaced, replaced, path, true));
+        var malformed = response with { LineWindow = new(start, start) };
+        Assert.Null(Read(malformed, malformed, path, true));
+    }
+
+    [Fact]
+    public void Adjacent_window_button_uses_the_existing_reviewed_read_and_retires_with_its_result()
+    {
+        string view = Read("src/PaRuX.App/Views/ChatView.SavedRepoSymbols.cs");
+        string action = Between(view, "void PresentSavedLineMove(", "void RestoreSearchButtons()");
+        Assert.Contains("!lineNavigation.Children.Contains(button)", action);
+        Assert.Contains("activeFile != exactPath", action);
+        Assert.Contains("lineCore != PaRuXServerController.TryReadReviewedCoreIdentity()", action);
+        Assert.Contains("visibleResult, response, key, exactPath, forward) != target", action);
+        Assert.Contains("await SubmitSavedLineWindowAsync();", action);
+        Assert.DoesNotContain("RepoIndexClient", action);
+        Assert.Contains("lineNavigation.Children.Clear();", Between(view, "void RetireMatches()", "void RetireFileSearch()"));
+    }
+
     private static string Between(string text, string first, string last)
     {
         int begin = text.IndexOf(first, StringComparison.Ordinal);

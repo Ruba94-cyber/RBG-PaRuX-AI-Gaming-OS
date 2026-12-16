@@ -1,3 +1,5 @@
+- **Windows BIC-10 / Saved Symbols:** Go to the previous or next indexed declaration range in the exact reviewed file, without typing line numbers or opening source. Ninety-nine linked offline checks and four source parses passed; native WinUI, transport and LSP acceptance were NOT RUN.
+
 - **Windows Corporate audit:** The checkpoint-verified Recent window can filter locally by exact entry number, observed UTC day and category, without a new log read or any change to permissions or copying. Sixty-four focused checks and eight exact inert-control assertions passed. Native WinUI and live audit acceptance were NOT RUN.
 
 - **Windows BIC-11 / EXL3:** The rendered prompt count used for budget admission must be a positive integer in an unambiguous terminal from the exact request. Generation parsing and worker reset behavior remain separate. Forty-two linked offline parser tests passed; the native worker, live tokenizer and MCP parity were NOT RUN.
