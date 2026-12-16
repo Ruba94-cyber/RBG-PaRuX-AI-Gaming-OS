@@ -1,4 +1,5 @@
 using PaRuX.Contracts;
+using PaRuX.Models;
 using PaRuX.Services;
 using Xunit;
 
@@ -12,6 +13,73 @@ public sealed class StreamingDisplayChoiceTests
 {
     private static readonly StreamingDisplayMode Hz120 = StreamingDisplayMode.Options.First(m => m.Value == "120");
     private static readonly StreamingDisplayMode Uhd = StreamingDisplayMode.Options.First(m => m.Value == "3840x2160");
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Runtime_display_permission_reflects_only_a_saved_opt_in(bool persisted)
+    {
+        var settings = new AppSettings
+        {
+            StreamingScreenStableId = "A",
+            StreamingModeKind = Hz120.Kind,
+            StreamingModeValue = Hz120.Value,
+        };
+        Assert.Equal(persisted, StreamingDisplaySettings.TryCommit(settings, "A", Hz120, true, () =>
+        {
+            Assert.True(settings.StreamingDisplayConsent);
+            return persisted;
+        }));
+        Assert.Equal(persisted, settings.StreamingDisplayConsent);
+        var choice = StreamingDisplayChoice.Build(new[] { Tv("A") }, settings.StreamingScreenStableId,
+            Hz120, settings.StreamingDisplayConsent);
+        Assert.Equal(persisted, choice.AllowDisplayChange);
+    }
+
+    [Fact]
+    public void Failed_new_display_choice_preserves_the_prior_tuple_without_reusing_its_consent()
+    {
+        var settings = new AppSettings
+        {
+            StreamingScreenStableId = "A", StreamingModeKind = Hz120.Kind,
+            StreamingModeValue = Hz120.Value, StreamingDisplayConsent = true
+        };
+        Assert.False(StreamingDisplaySettings.TryCommit(settings, "B", Uhd, false, () =>
+        {
+            Assert.Equal("B", settings.StreamingScreenStableId);
+            Assert.Equal(Uhd.Value, settings.StreamingModeValue);
+            Assert.False(settings.StreamingDisplayConsent);
+            return false;
+        }));
+        Assert.Equal(("A", Hz120.Kind, Hz120.Value, true), (settings.StreamingScreenStableId,
+            settings.StreamingModeKind, settings.StreamingModeValue, settings.StreamingDisplayConsent));
+        Assert.False(StreamingDisplayChoice.Build(new[] { Tv("A"), Tv("B") }, "B", Uhd,
+            displayChangeConsent: false).AllowDisplayChange);
+    }
+
+    [Fact]
+    public void No_mode_or_no_display_cannot_create_consent()
+    {
+        var settings = new AppSettings();
+        Assert.True(StreamingDisplaySettings.TryCommit(settings, null, Hz120, true, () => true));
+        Assert.False(settings.StreamingDisplayConsent);
+        Assert.True(StreamingDisplaySettings.TryCommit(settings, "A", null, true, () => true));
+        Assert.False(settings.StreamingDisplayConsent);
+    }
+
+    [Fact]
+    public void Failed_explicit_revocation_keeps_the_current_session_off()
+    {
+        var settings = new AppSettings
+        {
+            StreamingScreenStableId = "A", StreamingModeKind = Hz120.Kind,
+            StreamingModeValue = Hz120.Value, StreamingDisplayConsent = true
+        };
+        Assert.False(StreamingDisplaySettings.TryCommit(settings, "A", Hz120, false,
+            () => false, revokeForSessionOnFailure: true));
+        Assert.False(settings.StreamingDisplayConsent);
+        Assert.Equal("A", settings.StreamingScreenStableId);
+    }
 
     private static ConsoleTvEntry Tv(string stable, bool selected = true, string? lastDisplay = null, string? name = null) => new()
     {

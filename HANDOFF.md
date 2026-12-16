@@ -1,3 +1,5 @@
+- **Windows Streaming display consent:** A failed settings write restores the previous confirmed tuple rather than retaining unsaved consent. A failed explicit revocation still stays off for this process and reports it was not saved. Seventeen focused offline checks passed; native Settings, Core and display transitions were NOT RUN.
+
 - **Windows BIC-08 / OpenDocument:** Visible literal XML text now survives extraction while preserving heading, cell and slide citations and existing content exclusions. Previously indexed affected files need reindexing. Nineteen synthetic ZIP container checks passed; native Office/RAG and user indexing were NOT RUN.
 
 - **Windows BIC-16 / saved evaluation receipts:** Contradictory duplicate, case-aliased or noncanonical numeric fields are refused without rewriting the existing history. Eight exact temporary-file tests passed; native model execution and measured qualification were NOT RUN.

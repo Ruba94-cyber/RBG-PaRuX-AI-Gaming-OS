@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using PaRuX.Contracts;
+using PaRuX.Models;
 
 namespace PaRuX.Services
 {
@@ -18,6 +19,36 @@ namespace PaRuX.Services
             new StreamingDisplayMode("Hdr", "on", "HDR on (Windows 11 24H2+)", "HDR attivo (Windows 11 24H2+)"),
             new StreamingDisplayMode("Hdr", "off", "HDR off (Windows 11 24H2+)", "HDR disattivo (Windows 11 24H2+)"),
         };
+    }
+
+    /// <summary>One saved screen, mode and consent choice. Unconfirmed writes restore the prior tuple, except deliberate revocation remains off for this process.</summary>
+    internal static class StreamingDisplaySettings
+    {
+        internal static bool TryCommit(AppSettings settings, string? screen, StreamingDisplayMode? mode, bool consent,
+            Func<bool> save, bool revokeForSessionOnFailure = false)
+        {
+            var previous = (settings.StreamingScreenStableId, settings.StreamingModeKind,
+                settings.StreamingModeValue, settings.StreamingDisplayConsent);
+            var proposed = (screen ?? string.Empty, mode?.Kind ?? string.Empty, mode?.Value ?? string.Empty,
+                consent && screen is not null && mode is not null);
+            if (previous == proposed) return true;
+            (settings.StreamingScreenStableId, settings.StreamingModeKind,
+                settings.StreamingModeValue, settings.StreamingDisplayConsent) = proposed;
+            bool saved = false;
+            try
+            {
+                saved = save();
+                return saved;
+            }
+            finally
+            {
+                if (!saved && proposed == (settings.StreamingScreenStableId, settings.StreamingModeKind,
+                    settings.StreamingModeValue, settings.StreamingDisplayConsent))
+                    (settings.StreamingScreenStableId, settings.StreamingModeKind,
+                        settings.StreamingModeValue, settings.StreamingDisplayConsent) = (previous.Item1, previous.Item2,
+                            previous.Item3, previous.Item4 && !(revokeForSessionOnFailure && !proposed.Item4));
+            }
+        }
     }
 
     /// <summary>A display the server may try, in owner order, when the chosen one is not connected.</summary>

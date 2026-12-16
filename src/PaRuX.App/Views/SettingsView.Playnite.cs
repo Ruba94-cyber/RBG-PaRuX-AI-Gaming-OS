@@ -510,11 +510,7 @@ namespace PaRuX.Views
             get => StreamingDisplayMode.Options.FirstOrDefault(m =>
                 m.Kind == SettingsStore.Current.Data.StreamingModeKind && m.Value == SettingsStore.Current.Data.StreamingModeValue);
         }
-        private static bool _streamConsentGiven
-        {
-            get => SettingsStore.Current.Data.StreamingDisplayConsent;
-            set { SettingsStore.Current.Data.StreamingDisplayConsent = value; SettingsStore.Current.Save(); }
-        }
+        private static bool _streamConsentGiven => SettingsStore.Current.Data.StreamingDisplayConsent;
         private ComboBox? _stScreen, _stMode;
         private CheckBox? _stConsent;
 
@@ -549,8 +545,8 @@ namespace PaRuX.Views
                 IsChecked = _streamConsentGiven
             };
             AutomationProperties.SetAutomationId(_stConsent, "Settings_Streaming_DisplayConsent_Check");
-            _stConsent.Checked += (_, _) => { if (!_plApplying) _streamConsentGiven = true; };
-            _stConsent.Unchecked += (_, _) => { if (!_plApplying) _streamConsentGiven = false; };
+            _stConsent.Checked += (_, _) => { if (!_plApplying) SaveStreamingConsent(true); };
+            _stConsent.Unchecked += (_, _) => { if (!_plApplying) SaveStreamingConsent(false); };
             card.Children.Insert(card.Children.Count - 1, _stConsent);
 
             RebuildStreamingScreenItems();
@@ -560,27 +556,43 @@ namespace PaRuX.Views
         {
             bool changed = !string.Equals(_streamScreenStableId, screen, StringComparison.OrdinalIgnoreCase)
                 || _streamMode != mode;
-            bool canConsent = screen is not null && mode is not null;
-            if (changed || (!canConsent && _streamConsentGiven))
-            {
-                // Persist the new choice and its revoked consent together.
-                var data = SettingsStore.Current.Data;
-                data.StreamingScreenStableId = screen ?? string.Empty;
-                data.StreamingModeKind = mode?.Kind ?? string.Empty;
-                data.StreamingModeValue = mode?.Value ?? string.Empty;
-                data.StreamingDisplayConsent = false;
-                SettingsStore.Current.Save();
-            }
+            CommitStreamingChoice(screen, mode, consent: !changed && _streamConsentGiven);
+        }
 
-            if (_stConsent is null) return;
+        private void SaveStreamingConsent(bool consent) =>
+            CommitStreamingChoice(_streamScreenStableId, _streamMode, consent, revokeForSessionOnFailure: !consent);
+
+        private void CommitStreamingChoice(string? screen, StreamingDisplayMode? mode, bool consent, bool revokeForSessionOnFailure = false)
+        {
+            var settings = SettingsStore.Current;
+            bool saved = StreamingDisplaySettings.TryCommit(settings.Data, screen, mode, consent, settings.TrySave, revokeForSessionOnFailure);
             bool applying = _plApplying;
             _plApplying = true;
             try
             {
-                _stConsent.IsChecked = canConsent && _streamConsentGiven;
-                _stConsent.IsEnabled = canConsent;
+                if (_stScreen is not null)
+                {
+                    var choices = _stScreen.Items.OfType<ComboBoxItem>();
+                    _stScreen.SelectedItem = choices.FirstOrDefault(item =>
+                        string.Equals(item.Tag as string, _streamScreenStableId, StringComparison.OrdinalIgnoreCase))
+                        ?? choices.FirstOrDefault();
+                }
+                if (_stMode is not null)
+                    _stMode.SelectedIndex = _streamMode is null ? 0 : StreamingDisplayMode.Options.ToList().IndexOf(_streamMode) + 1;
+                if (_stConsent is not null)
+                {
+                    bool canConsent = _stScreen?.SelectedItem is ComboBoxItem { Tag: string } && _streamMode is not null;
+                    _stConsent.IsChecked = canConsent && _streamConsentGiven;
+                    _stConsent.IsEnabled = canConsent;
+                }
             }
             finally { _plApplying = applying; }
+            if (!saved && revokeForSessionOnFailure)
+                SetPlayniteStatus(T("Display consent is off in this session, but the change could not be saved.",
+                    "Il consenso allo schermo è disattivato in questa sessione, ma non è stato possibile salvarlo."));
+            else if (!saved)
+                SetPlayniteStatus(T("Display preferences could not be saved. The previous choice is unchanged.",
+                    "Impossibile salvare le preferenze dello schermo. La scelta precedente non è stata modificata."));
         }
 
         /// <summary>Refills the screen list from the TVs the owner selected, keeping the session choice when that TV is still there.</summary>
