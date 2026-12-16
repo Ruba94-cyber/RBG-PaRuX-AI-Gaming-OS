@@ -223,6 +223,59 @@ public sealed class RawPadLayoutMappingTests
         Assert.Equal(((short)32767, (short)32767), (output.LeftY, output.RightY));
     }
 
+    [Theory]
+    [InlineData(DpadDirection.Up, Xbox360Report.DpadUp)]
+    [InlineData(DpadDirection.Down, Xbox360Report.DpadDown)]
+    [InlineData(DpadDirection.Left, Xbox360Report.DpadLeft)]
+    [InlineData(DpadDirection.Right, Xbox360Report.DpadRight)]
+    public void Relearning_a_dpad_button_replaces_old_bindings_for_only_that_direction(DpadDirection direction, ushort bit)
+    {
+        ushort other = direction == DpadDirection.Up ? Xbox360Report.DpadRight : Xbox360Report.DpadUp;
+        var mapping = new PadMapping { HatIsDpad = false };
+        mapping.Buttons[12] = bit;
+        mapping.Buttons[13] = bit;
+        mapping.Buttons[10] = other;
+        mapping.Buttons[0] = Xbox360Report.A;
+        var before = State(16, 0);
+        var after = State(16, 0, pressed: [15]);
+        var learned = RawMappingWizardModel.Detect(WizardControl.Dpad, before, after);
+        for (int i = 0; i < 2; i++)
+            Assert.False(RawMappingWizardModel.ApplyDpad(mapping, direction, learned));
+
+        Assert.Equal(15, Assert.Single(mapping.Buttons.Where(entry => entry.Value == bit)).Key);
+        Assert.Equal(other, mapping.Buttons[10]);
+        Assert.Equal(Xbox360Report.A, mapping.Buttons[0]);
+        Assert.Equal(0, GenericPadMapper.Map(State(16, 0, pressed: [12, 13]), mapping).Buttons);
+        Assert.Equal(bit, GenericPadMapper.Map(after, mapping.Clone()).Buttons);
+        string dir = Path.Combine(Path.GetTempPath(), "parux-dpad-relearn-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Assert.True(new RawPadMappingStore(dir).Save("test-pad", mapping, out string? saveError), saveError);
+            PadMapping? restored = new RawPadMappingStore(dir).Load("test-pad", out string? loadError);
+            Assert.Null(loadError);
+            Assert.NotNull(restored);
+            Assert.Equal(15, Assert.Single(restored!.Buttons.Where(entry => entry.Value == bit)).Key);
+            Assert.Equal(bit, GenericPadMapper.Map(after, restored).Buttons);
+        }
+        finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void Relearning_a_dpad_button_preserves_the_existing_one_target_per_physical_button_rule()
+    {
+        var mapping = new PadMapping { HatIsDpad = false };
+        mapping.Buttons[9] = Xbox360Report.DpadLeft;
+        mapping.Buttons[10] = Xbox360Report.DpadRight;
+        mapping.Buttons[11] = Xbox360Report.DpadUp;
+
+        RawMappingWizardModel.ApplyDpad(mapping, DpadDirection.Left, new(DetectedKind.Button, 10));
+
+        Assert.False(mapping.Buttons.ContainsKey(9));
+        Assert.Equal(Xbox360Report.DpadLeft, mapping.Buttons[10]);
+        Assert.Equal(Xbox360Report.DpadUp, mapping.Buttons[11]);
+        Assert.DoesNotContain(mapping.Buttons, entry => entry.Value == Xbox360Report.DpadRight);
+    }
+
     private static RawGamepadState State(int buttons, int axes, int hat = -1, double axisRest = 0, int[]? pressed = null,
         (int Index, double Value)[]? moved = null)
     {

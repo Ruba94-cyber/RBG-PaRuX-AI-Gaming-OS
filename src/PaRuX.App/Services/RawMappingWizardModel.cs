@@ -221,19 +221,25 @@ namespace PaRuX.Services
                         return false;
                     }
                 case DetectedKind.Button:
-                    mapping.HatIsDpad = false;
-                    mapping.Buttons[found.Index] = DpadBit(direction);
-                    return false;
+                    {
+                        mapping.HatIsDpad = false;
+                        ushort bit = DpadBit(direction);
+                        // A relearn replaces this control. Keeping the old key would
+                        // also make the editor's first matching key hide the new one.
+                        RemoveDpadButtons(mapping, bit);
+                        mapping.Buttons[found.Index] = bit;
+                        return false;
+                    }
             }
             return false;
         }
 
-        private static void RemoveDpadButtons(PadMapping mapping)
+        private static void RemoveDpadButtons(PadMapping mapping,
+            ushort mask = Xbox360Report.DpadUp | Xbox360Report.DpadDown | Xbox360Report.DpadLeft | Xbox360Report.DpadRight)
         {
-            const ushort all = Xbox360Report.DpadUp | Xbox360Report.DpadDown | Xbox360Report.DpadLeft | Xbox360Report.DpadRight;
             var remove = new List<int>();
             foreach (var (index, bit) in mapping.Buttons)
-                if ((bit & all) != 0) remove.Add(index);
+                if ((bit & mask) != 0) remove.Add(index);
             foreach (int i in remove) mapping.Buttons.Remove(i);
         }
 
