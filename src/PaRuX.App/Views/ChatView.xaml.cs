@@ -169,8 +169,10 @@ namespace PaRuX.Views
 
             Loaded += OnLoaded;
             Unloaded += (_, _) => StopReadAloud();
+            Unloaded += (_, _) => StopChatAttachmentAudio();
             RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
             {
+                if (Visibility != Visibility.Visible) StopChatAttachmentAudio();
                 if (Visibility != Visibility.Visible) StopHiddenStoryNarration();
             });
             SizeChanged += OnChatViewSizeChanged;
@@ -473,6 +475,7 @@ namespace PaRuX.Views
             // Revoke the request immediately, including when a chat changes on
             // another thread. Only that retired attempt may own the queued UI stop.
             RetireReadAloudForUi(Volatile.Read(ref _readAloudAttempt));
+            RetireChatAttachmentAudioForUi();
             _dispatcher.TryEnqueue(() =>
             {
                 Conversation current = ChatSession.Current.Conversation;
@@ -1059,18 +1062,7 @@ namespace PaRuX.Views
                     if (attachment.MediaType != null
                         && attachment.MediaType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase))
                     {
-                        var audioPlayer = new MediaPlayerElement
-                        {
-                            Source = MediaSource.CreateFromUri(new Uri(attachment.LocalPath)),
-                            AreTransportControlsEnabled = true,
-                            AutoPlay = false,
-                            Width = 520,
-                            Height = 110,
-                            HorizontalAlignment = alignment,
-                            Margin = new Thickness(0, 8, 0, 4)
-                        };
-                        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(audioPlayer, T("Audio player: ", "Lettore audio: ") + attachment.FileName);
-                        panel.Children.Add(audioPlayer);
+                        panel.Children.Add(BuildChatAttachmentAudio(message, attachment, alignment));
                         continue;
                     }
                     if (attachment.MediaType == null
@@ -3392,6 +3384,7 @@ namespace PaRuX.Views
         private void ObserveVoiceGaming(bool gaming)
         {
             _voiceGamingTransition.Observe(gaming);
+            if (gaming) StopChatAttachmentAudio();
             // No polling, model admission or microphone capture is started here.
             // Keep the existing voice UI unavailable while Gaming has priority.
             MicButton.IsEnabled = !gaming;
@@ -3407,7 +3400,9 @@ namespace PaRuX.Views
         private void OnVoiceGamingStateChanged(object? sender, EventArgs e)
         {
             bool IsGaming() => GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive();
-            DictationAttempt? attempt = IsGaming() ? Volatile.Read(ref _dictationAttempt) : null;
+            bool gaming = IsGaming();
+            if (gaming) RetireChatAttachmentAudioForUi();
+            DictationAttempt? attempt = gaming ? Volatile.Read(ref _dictationAttempt) : null;
             attempt?.Retire();
             _dispatcher.TryEnqueue(() =>
             {
