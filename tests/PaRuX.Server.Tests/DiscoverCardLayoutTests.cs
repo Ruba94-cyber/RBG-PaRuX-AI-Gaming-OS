@@ -72,6 +72,39 @@ public sealed class DiscoverCardLayoutTests
     }
 
     [Fact]
+    public void Transfer_actions_rescue_only_owned_focus_before_controls_become_unavailable()
+    {
+        const string relative = "src/PaRuX.App/Views/ModelHubView.Discover.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative)))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+
+        int polling = view.IndexOf("private void UpdateDiscoverCard(", StringComparison.Ordinal);
+        int helper = view.IndexOf("private void PreserveDiscoverTransferFocus(", StringComparison.Ordinal);
+        int fit = view.IndexOf("private void UpdateDiscoverFit(", StringComparison.Ordinal);
+        Assert.True(polling >= 0 && helper > polling && fit > helper);
+        string update = view[polling..helper];
+        int rescue = update.IndexOf("PreserveDiscoverTransferFocus(v,", StringComparison.Ordinal);
+        Assert.True(rescue >= 0 && rescue < update.IndexOf("v.Primary.IsEnabled = enabled", StringComparison.Ordinal)
+            && rescue < update.IndexOf("v.Cancel.Visibility = canCancel", StringComparison.Ordinal));
+
+        string move = view[helper..fit];
+        Assert.Contains("!OwnsDiscoverOnlineView()", move);
+        Assert.Contains("ReferenceEquals(visible, card)", move);
+        Assert.Contains("ReferenceEquals(focused, card.Cancel)", move);
+        Assert.Contains("ReferenceEquals(focused, card.Primary)", move);
+        Assert.Contains("ReferenceEquals(control.XamlRoot, root)", move);
+        Assert.Contains("CanFocus(_discoverSearch)", move);
+        Assert.DoesNotContain("card.Cancel.Focus", move);
+        Assert.DoesNotContain("DownloadAsync", move);
+        Assert.DoesNotContain("Invoke", move);
+        Assert.Contains("PreserveDiscoverTransferFocus(v, primaryAvailable: false, cancelAvailable: true);", view);
+        Assert.Contains("PreserveDiscoverTransferFocus(v, primaryAvailable: true, cancelAvailable: false, preferSearch: true);", view);
+    }
+
+    [Fact]
     public void Media_search_reuses_the_measured_layout_without_changing_the_action()
     {
         const string relative = "src/PaRuX.App/Views/ModelHubView.MediaCatalogue.cs";

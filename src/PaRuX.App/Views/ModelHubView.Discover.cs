@@ -828,7 +828,7 @@ namespace PaRuX.Views
             }
         }
 
-        /// <summary>Refreshes one card in place from the current job list, so polling never rebuilds the page or steals focus.</summary>
+        /// <summary>Refreshes one card in place. Focus moves only if that exact card is about to lose its focused action.</summary>
         private void UpdateDiscoverCard(DiscoverCardView v)
         {
             bool it = StartItalian;
@@ -880,11 +880,38 @@ namespace PaRuX.Views
             if (e.Task == DiscoverTask.Uncensored && state.Primary == ModelDiscoverPolicy.CardAction.Download)
                 label = T("Download (unfiltered)", "Scarica (senza filtri)") + (e.SizeBytes > 0 ? " · " + ModelDiscoverPolicy.FormatSize(e.SizeBytes) : string.Empty);
             v.PrimaryLabel.Text = label;
-            v.Primary.IsEnabled = enabled;
             AutomationProperties.SetName(v.Primary, label + " " + e.Title);
             bool canCancel = job != null && (ModelDownloadStatusPolicy.IsActive(job.Status) || job.Status == "paused");
+            PreserveDiscoverTransferFocus(v, primaryAvailable: enabled, cancelAvailable: canCancel);
+            v.Primary.IsEnabled = enabled;
             v.Cancel.Visibility = canCancel ? Visibility.Visible : Visibility.Collapsed;
             AutomationProperties.SetName(v.Cancel, T("Cancel the download of ", "Annulla il download di ") + e.Title);
+        }
+
+        private void PreserveDiscoverTransferFocus(DiscoverCardView card, bool primaryAvailable, bool cancelAvailable,
+            bool preferSearch = false)
+        {
+            if (primaryAvailable && cancelAvailable || !OwnsDiscoverOnlineView()
+                || XamlRoot is not { } root || !card.Root.IsLoaded || !ReferenceEquals(card.Root.XamlRoot, root)
+                || !_discoverCards.TryGetValue(card.Entry.Id, out DiscoverCardView? visible) || !ReferenceEquals(visible, card))
+                return;
+
+            bool CanFocus(Control control) => control.IsLoaded && control.IsEnabled
+                && control.Visibility == Visibility.Visible && ReferenceEquals(control.XamlRoot, root);
+
+            object? focused = FocusManager.GetFocusedElement(root);
+            bool retiringCancel = !cancelAvailable && ReferenceEquals(focused, card.Cancel) && CanFocus(card.Cancel);
+            if (!retiringCancel && (primaryAvailable || !ReferenceEquals(focused, card.Primary) || !CanFocus(card.Primary)))
+                return;
+
+            // During an in-place update the primary action can remain on the
+            // same card. Explicit transfers can refresh the entire result set:
+            // use the retained search and never select a destructive action.
+            if (retiringCancel && !preferSearch && primaryAvailable && CanFocus(card.Primary)
+                && card.Primary.Focus(FocusState.Programmatic))
+                return;
+            if (ReferenceEquals(FocusManager.GetFocusedElement(root), focused) && CanFocus(_discoverSearch))
+                _discoverSearch.Focus(FocusState.Programmatic);
         }
 
         private void UpdateDiscoverFit(DiscoverCardView card, DateTime nowUtc)
@@ -1118,6 +1145,7 @@ namespace PaRuX.Views
                         DiscoverDiskCheck disk = ModelDiscoverPolicy.CheckDisk(v.Entry.SizeBytes > 0 ? v.Entry.SizeBytes : v.Job.TotalBytes,
                             v.Job.BytesDownloaded, _storageBudget?.DestinationFreeBytes, _storageBudget?.QuotaHeadroomBytes);
                         if (!disk.CanStart) { _discoverStatus.Text = ModelDiscoverPolicy.DiskText(disk, StartItalian); break; }
+                        PreserveDiscoverTransferFocus(v, primaryAvailable: false, cancelAvailable: true);
                         v.Primary.IsEnabled = false;
                         await ModelDownloadClient.Current.StartDownloadAsync(
                             new ModelDownloadRequest { ResumeFromDownloadId = v.Job.Id }, CancellationToken.None);
@@ -1150,6 +1178,7 @@ namespace PaRuX.Views
             if (v.Job == null || !OwnsDiscoverTransfer(v)) return;
             try
             {
+                PreserveDiscoverTransferFocus(v, primaryAvailable: true, cancelAvailable: false, preferSearch: true);
                 v.Cancel.IsEnabled = false;
                 await ModelDownloadClient.Current.CancelDownloadAsync(v.Job.Id, CancellationToken.None);
                 _discoverStatus.Text = T("Cancelled. You can resume it later from where it stopped.", "Annullato. Puoi riprenderlo più tardi da dove si è fermato.");

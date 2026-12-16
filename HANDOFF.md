@@ -1,3 +1,5 @@
+- **Windows BIC-06 / Discover transfer focus:** A still-owned focused action in Discover hands off to its surviving card control or the existing search before being removed. No transfer or authorization is changed. Twenty-six linked layout and inert-control tests passed. Native WinUI, accessibility devices, DPI and downloads were NOT RUN.
+
 - **Windows BIC-13 / narration timing:** The existing receipt-bound check now reports exact PCM timing before and after the first/last nonzero frames, alongside peak. No audio is played, mixed or saved. The full linked set passed all 136 checks, including the updated existing shared trim/copy lifetime assertion. Native WinUI and audio/video fit were NOT RUN.
 
 - **Windows PRX-AUTO-003 / watch an exact run:** An owner may briefly watch one already reviewed run using the existing owner-bound read, at most five reads in 20 seconds. Cancel Watch never stops research, and explicit Stop retires the watch before dispatch. The 75 linked checks and four parses passed. Native WinUI, loopback scheduling, Gaming and physical recovery were NOT RUN.
