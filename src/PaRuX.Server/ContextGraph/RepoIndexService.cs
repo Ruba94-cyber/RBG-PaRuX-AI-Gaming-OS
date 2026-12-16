@@ -875,10 +875,16 @@ public sealed class RepoIndexService
                 tests++;
         }
 
+        // The full topology pass owns one immutable path snapshot. Build a
+        // JVM leaf view only on its first explicit import, not once per import.
+        JvmModuleLeafLookup? jvmModules = null;
+        string? ResolveJvmLeaf(string extension, string leaf) =>
+            (jvmModules ??= new JvmModuleLeafLookup(allPaths, cancellationToken)).Find(extension, leaf);
+
         void Process(string sourcePath, IndexedFile source, IEnumerable<string> specs, IReadOnlyList<string> callNames)
         {
             int dependencyBudget = MaximumDependencyRelationsPerFile;
-            foreach (string targetPath in ResolveImportSpecs(root, sourcePath, specs, allPaths))
+            foreach (string targetPath in ResolveImportSpecs(root, sourcePath, specs, allPaths, ResolveJvmLeaf))
             {
                 if (dependencyBudget-- <= 0) break;
                 if (string.Equals(targetPath, sourcePath, StringComparison.OrdinalIgnoreCase)) continue;
@@ -1479,7 +1485,8 @@ public sealed class RepoIndexService
         string root,
         string sourcePath,
         IEnumerable<string> specs,
-        IReadOnlySet<string> allPaths)
+        IReadOnlySet<string> allPaths,
+        Func<string, string, string?>? scopedJvmLeafLookup = null)
     {
         string extension = Path.GetExtension(sourcePath).ToLowerInvariant();
         bool moduleName = extension is ".rs" or ".java" or ".kt";
@@ -1487,7 +1494,7 @@ public sealed class RepoIndexService
         foreach (string spec in specs)
         {
             string? target = moduleName
-                ? ResolveModuleName(sourcePath, spec, extension, allPaths)
+                ? ResolveModuleName(sourcePath, spec, extension, allPaths, scopedJvmLeafLookup)
                 : ResolvePathImport(root, sourcePath, spec, extension, allPaths);
             if (target != null) resolved.Add(target);
             if (resolved.Count >= MaximumDependencyRelationsPerFile) break;
@@ -1517,7 +1524,8 @@ public sealed class RepoIndexService
         string sourcePath,
         string spec,
         string extension,
-        IReadOnlySet<string> allPaths)
+        IReadOnlySet<string> allPaths,
+        Func<string, string, string?>? scopedJvmLeafLookup)
     {
         string sourceDirectory = Path.GetDirectoryName(sourcePath)?.Replace('\\', '/') ?? string.Empty;
         if (extension == ".rs")
@@ -1540,11 +1548,37 @@ public sealed class RepoIndexService
         string simpleName = spec.Split('.').LastOrDefault() ?? string.Empty;
         if (simpleName.Length == 0 || simpleName == "*") return null;
         string expectedExtension = extension == ".kt" ? ".kt" : ".java";
+        if (scopedJvmLeafLookup is not null) return scopedJvmLeafLookup(expectedExtension, simpleName);
         List<string> matches = allPaths.Where(path =>
                 string.Equals(Path.GetExtension(path), expectedExtension, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(Path.GetFileNameWithoutExtension(path), simpleName, StringComparison.Ordinal))
             .Take(2).ToList();
         return matches.Count == 1 ? matches[0] : null;
+    }
+
+    // Only the full-pass caller supplies this view. The scoped incremental
+    // path continues to load and resolve only the relevant candidates.
+    internal sealed class JvmModuleLeafLookup
+    {
+        private readonly Dictionary<(bool Kotlin, string Leaf), string?> _unique = new();
+
+        internal JvmModuleLeafLookup(IEnumerable<string> paths, CancellationToken ct)
+        {
+            foreach (string path in paths)
+            {
+                ct.ThrowIfCancellationRequested();
+                string extension = Path.GetExtension(path);
+                bool kotlin = extension.Equals(".kt", StringComparison.OrdinalIgnoreCase);
+                if (!kotlin && !extension.Equals(".java", StringComparison.OrdinalIgnoreCase)) continue;
+                // The tuple's string key is ordinal, like ResolveModuleName.
+                // Keep ambiguity even when a third matching path is present.
+                var key = (kotlin, Path.GetFileNameWithoutExtension(path));
+                if (!_unique.TryAdd(key, path)) _unique[key] = null;
+            }
+        }
+
+        internal string? Find(string extension, string leaf) =>
+            _unique.GetValueOrDefault((extension == ".kt", leaf));
     }
 
     private static string? ResolvePathImport(

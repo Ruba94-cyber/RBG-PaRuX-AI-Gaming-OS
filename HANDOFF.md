@@ -1,3 +1,5 @@
+- **Windows BIC-10 / full JVM topology:** Reuse one lazy leaf map for exact Java and Kotlin imports during a full topology pass, preserving ambiguity and existing incremental reads. Sixty-three linked SQLite/resolver tests passed. A 1,005-path fixture confirmed one enumeration, not a timing result. Native 50,000-file Windows and LSP acceptance were NOT RUN.
+
 - **Windows BIC-13 / image-copy acceptance:** Added an isolated ordinary Chat FlaUI test for the original comparison, reviewed 90-degree rotation, one generated copy and independent decoded alpha/color checks. The synthetic fixture and portable expected transform were verified; native Windows, WIC and FlaUI were NOT RUN. Run this case separately on interactive Windows x64 when authorized.
 
 - **Windows Corporate / backup ACL test preparation:** The focused local validation now selects the synthetic backup-copy cases. On Windows the success fixture inspects the actual published ZIP's protected access list without emitting account identifiers. Eleven portable linked tests and the static architecture/filter checks passed; Windows ACL and Corporate clean-PC acceptance were NOT RUN.
