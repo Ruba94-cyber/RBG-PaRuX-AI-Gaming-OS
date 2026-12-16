@@ -19,6 +19,7 @@ namespace PaRuX.Services
         public static string DescribeStatus(ModelDownloadStatus job)
         {
             if (job == null) throw new ArgumentNullException(nameof(job));
+            if (job.RequiresGgufPlanReview) return T("new plan review required", "serve una nuova revisione del piano");
             return DescribeStatus(job.Status, job.Error);
         }
 
@@ -229,7 +230,7 @@ namespace PaRuX.Services
         }
 
         public static bool CanResume(ModelDownloadStatus? job) =>
-            job != null && CanResume(job.Status, job.RetryRecommended, job.FailureClass);
+            job != null && !job.RequiresGgufPlanReview && CanResume(job.Status, job.RetryRecommended, job.FailureClass);
 
         public static bool IsRetryableFailure(string? failureClass)
         {

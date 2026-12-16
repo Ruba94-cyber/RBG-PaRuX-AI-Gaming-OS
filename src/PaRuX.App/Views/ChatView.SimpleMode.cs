@@ -368,7 +368,7 @@ namespace PaRuX.Views
             {
                 PickerTransferAction.Pause => !ModelDownloadResumeCatalog.IsSyntheticId(job.Id)
                     && ModelDownloadStatusPolicy.CanPause(job.Status),
-                PickerTransferAction.Resume => ModelDownloadStatusPolicy.CanResume(job.Status),
+                PickerTransferAction.Resume => ModelDownloadStatusPolicy.CanResume(job),
                 PickerTransferAction.Cancel => !ModelDownloadResumeCatalog.IsSyntheticId(job.Id)
                     && (ModelDownloadStatusPolicy.IsActive(job.Status) || job.Status == "paused"),
                 _ => false

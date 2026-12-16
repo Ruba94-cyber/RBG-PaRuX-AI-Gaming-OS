@@ -1133,6 +1133,11 @@ public static class ModelDiscoverPolicy
                 : (italian ? "Download in corso" : "Downloading") + percent;
             return new CardState(head, string.Empty, CardAction.Pause, p, false);
         }
+        if (job?.RequiresGgufPlanReview == true)
+            return new CardState(italian ? "Serve una nuova revisione del piano" : "New plan review required",
+                italian ? "Rivedi il piano di download GGUF completo. Gli eventuali byte parziali sono stati conservati."
+                    : "Review the complete GGUF download plan again. Any partial bytes were kept.",
+                CardAction.None, ProgressOf(job), true);
         if (job != null && job.Status == "paused")
             return new CardState(italian ? "In pausa" : "Paused",
                 italian ? "Il file parziale è conservato: riprendi quando vuoi." : "The partial file is kept: resume whenever you like.",

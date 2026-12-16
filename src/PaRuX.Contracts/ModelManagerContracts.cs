@@ -398,6 +398,9 @@ public sealed class ModelDownloadStatus
     /// token ..."). Null when there is nothing to act on.</summary>
     public string? Remediation { get; set; }
 
+    /// <summary>This GGUF transfer needs a newly reviewed whole plan, not an individual retry or remove.</summary>
+    public bool RequiresGgufPlanReview { get; set; }
+
     /// <summary>Numeric HTTP status of the refusal that ended or delayed the job, kept machine-readable.</summary>
     public int? HttpStatusCode { get; set; }
 

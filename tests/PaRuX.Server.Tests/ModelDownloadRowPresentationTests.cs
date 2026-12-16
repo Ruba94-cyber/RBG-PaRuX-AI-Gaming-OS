@@ -15,6 +15,25 @@ public sealed class ModelDownloadRowPresentationTests : IDisposable
 
     public void Dispose() => CultureInfo.CurrentUICulture = _previousUiCulture;
 
+    [Theory]
+    [InlineData("paused")]
+    [InlineData("failed")]
+    [InlineData("cancelled")]
+    public void Retired_guided_plan_does_not_offer_an_individual_resume(string state)
+    {
+        var job = new ModelDownloadStatus
+        {
+            Status = state, Error = "Paused for Gaming", RetryRecommended = true, RequiresGgufPlanReview = true
+        };
+        Assert.False(ModelDownloadStatusPolicy.CanResume(job));
+        Assert.False(ModelDownloadRowPresentation.CanResume(job));
+        Assert.Equal("new plan review required", ModelDownloadPresentationPolicy.DescribeStatus(job));
+        Assert.Contains("Any partial bytes were kept.", ModelDownloadPresentationPolicy.FormatDetails(job));
+        CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("it-IT");
+        Assert.Equal("serve una nuova revisione del piano", ModelDownloadRowPresentation.DescribeStatus(job));
+        Assert.Contains("byte parziali sono stati conservati", ModelDownloadPresentationPolicy.FormatDetails(job));
+    }
+
     [Fact]
     public void Speed_eta_and_status_have_an_Italian_version()
     {

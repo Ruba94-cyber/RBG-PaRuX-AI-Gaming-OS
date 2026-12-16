@@ -1493,6 +1493,11 @@ public sealed class ModelDiscoverPolicyTests
 
         ModelDiscoverPolicy.CardState paused = ModelDiscoverPolicy.DescribeCard(entry, Job("paused"), true, null, false);
         Assert.Equal(ModelDiscoverPolicy.CardAction.Resume, paused.Primary);
+        ModelDownloadStatus revoked = Job("paused");
+        revoked.RequiresGgufPlanReview = true;
+        ModelDiscoverPolicy.CardState retired = ModelDiscoverPolicy.DescribeCard(entry, revoked, true, null, false);
+        Assert.Equal(ModelDiscoverPolicy.CardAction.None, retired.Primary);
+        Assert.Contains("complete GGUF download plan", retired.Fix);
 
         ModelDiscoverPolicy.CardState failedDisk = ModelDiscoverPolicy.DescribeCard(entry, Job("failed", failure: "disk"), true, null, false);
         Assert.True(failedDisk.IsProblem);

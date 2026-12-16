@@ -249,7 +249,7 @@ namespace PaRuX.Views
                     };
                     actions.Children.Add(pause);
                 }
-                else if (ModelDownloadStatusPolicy.CanResume(job.Status))
+                else if (ModelDownloadStatusPolicy.CanResume(job))
                 {
                     var resume = new Button { Content = T("Resume", "Riprendi"), MinHeight = 40, MinWidth = 76, FontSize = 13, Padding = new Thickness(12, 6, 12, 6) };
                     Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(resume,

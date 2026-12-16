@@ -14,6 +14,7 @@ namespace PaRuX.Services
         public static string DescribeStatus(ModelDownloadStatus job)
         {
             if (job == null) throw new ArgumentNullException(nameof(job));
+            if (job.RequiresGgufPlanReview) return T("new plan review required", "serve una nuova revisione del piano");
             return job.Status switch
             {
                 "queued" => T("queued", "in coda"),
@@ -32,6 +33,9 @@ namespace PaRuX.Services
         {
             if (job == null) throw new ArgumentNullException(nameof(job));
             var details = new List<string>();
+            if (job.RequiresGgufPlanReview)
+                details.Add(T("Review the complete GGUF download plan again. Any partial bytes were kept.",
+                    "Rivedi il piano di download GGUF completo. Gli eventuali byte parziali sono stati conservati."));
 
             if (ModelDownloadStatusPolicy.IsActive(job.Status))
             {

@@ -53,6 +53,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         public Func<bool>? PairedPermit;
         public Func<bool>? PairedContinue;
         public CancellationToken PairedNetworkCancellation;
+        public RuntimeDependencyInternetAdmission? PlanInternet;
+        public string? ScopedPlanKey;
+        public Task? DispatchTask;
         /// <summary>The set request this file belongs to, or null for a single file.</summary>
         public SplitSetCompletionTracker? SplitSet { get; init; }
         public Entry(ModelDownloadStatus status, ModelDownloadRequest request,
@@ -103,11 +106,18 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         foreach (var pair in _jobs)
             lock (pair.Value.Gate)
                 if (pair.Value.PairedContinue is null && pair.Value.PausedForGaming
-                    && pair.Value.Status.Status == "paused") candidates.Add(pair.Key);
+                    && pair.Value.Status.Status == "paused" && !PlanInternetRevoked(pair.Value)) candidates.Add(pair.Key);
         int resumed = 0;
         foreach (string id in candidates)
         {
             if (!_jobs.TryGetValue(id, out Entry? e)) continue;
+            if (e.PlanInternet is not null)
+            {
+                try { if (await ResumeScopedPlanMemberAsync(e, gamingResume: true, ct) is not null) resumed++; }
+                catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException && !ct.IsCancellationRequested)
+                { /* Retired or superseded reviews cannot auto-resume. */ }
+                continue;
+            }
             lock (e.Gate) { if (!e.PausedForGaming) continue; e.PausedForGaming = false; }
             try
             {
@@ -928,7 +938,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
 
     private const int MaxHubApiRedirects = 3;
 
-    private async Task<HfModelDetail?> FetchHfModelDetailAsync(string repoId, CancellationToken ct)
+    private async Task<HfModelDetail?> FetchHfModelDetailAsync(string repoId, CancellationToken ct,
+        RuntimeDependencyInternetAdmission? planInternet = null)
     {
         // Redirects are followed by hand (the client disables them for the file transfer). Hugging Face
         // answers a renamed repository (for example Comfy-Org/Qwen-Image_ComfyUI) with 307 and a relative
@@ -939,7 +950,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         {
             using HttpRequestMessage request = new(HttpMethod.Get, uri);
             request.Headers.UserAgent.ParseAdd("PaRuX/1.0");
-            using HttpResponseMessage response = await _http.SendAsync(request, ct);
+            using HttpResponseMessage response = await StartPlanOperation(planInternet,
+                () => _http.SendAsync(request, ct), ct);
             if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
             {
                 Uri next = location.IsAbsoluteUri ? location : new Uri(uri, location);
@@ -962,16 +974,21 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     /// downloaded or written. The plan lists every part with its size and digest, and says which
     /// parts are missing when the set is incomplete.
     /// </summary>
-    public async Task<ModelDownloadPlan> PlanModelDownloadAsync(
+    public Task<ModelDownloadPlan> PlanModelDownloadAsync(
         string repoId, string? quantization, CancellationToken ct, string? setName = null,
-        string? directory = null, int? partCount = null)
+        string? directory = null, int? partCount = null) =>
+        ReadDownloadPlanAsync(repoId, quantization, ct, setName, directory, partCount, null);
+
+    private async Task<ModelDownloadPlan> ReadDownloadPlanAsync(
+        string repoId, string? quantization, CancellationToken ct, string? setName,
+        string? directory, int? partCount, RuntimeDependencyInternetAdmission? planInternet)
     {
         string[] repoParts = (repoId ?? string.Empty).Trim().Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (repoParts.Length != 2 || repoParts.Any(part => !IsSafeRepoPart(part)))
             throw new InvalidDataException("repoId must be a simple Hugging Face owner/repository id.");
         string safeRepoId = repoParts[0] + "/" + repoParts[1];
 
-        HfModelDetail? detail = await FetchHfModelDetailAsync(safeRepoId, ct);
+        HfModelDetail? detail = await FetchHfModelDetailAsync(safeRepoId, ct, planInternet);
         if (detail != null && !string.Equals(detail.Id, safeRepoId, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("The publisher listing did not identify the requested repository.");
         string? revision = ModelRevisionIdentity.Normalize(detail?.Sha);
@@ -1006,15 +1023,28 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     /// selected parts and the projector. A successful empty result means all bytes were verified
     /// in place. If a transfer cannot be queued, jobs already queued by this request are cancelled.
     /// </summary>
-    public async Task<IReadOnlyList<ModelDownloadStatus>> StartModelDownloadPlanAsync(
+    public Task<IReadOnlyList<ModelDownloadStatus>> StartModelDownloadPlanAsync(
         string repoId, string? quantization, ModelDownloadLicenseEvidence? licenseEvidence, CancellationToken ct,
         string? setName = null, string? expectedRevision = null, string? directory = null, int? partCount = null,
-        IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles = null)
+        IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles = null) =>
+        StartModelDownloadPlanAsync(repoId, quantization, licenseEvidence, ct, setName, expectedRevision,
+            directory, partCount, expectedPublisherFiles, null);
+
+    internal Task<IReadOnlyList<ModelDownloadStatus>> StartPublisherPinnedDownloadPlanAsync(
+        ModelDownloadPlanRequest request, RuntimeDependencyInternetAdmission internet, CancellationToken ct) =>
+        StartModelDownloadPlanAsync(request.RepoId, request.Quantization, request.LicenseEvidence, ct,
+            request.SetName, request.Revision, request.Directory, request.PartCount,
+            request.ExpectedPublisherFiles ?? throw new InvalidDataException("A reviewed publisher file inventory is required."), internet);
+
+    private async Task<IReadOnlyList<ModelDownloadStatus>> StartModelDownloadPlanAsync(
+        string repoId, string? quantization, ModelDownloadLicenseEvidence? licenseEvidence, CancellationToken ct,
+        string? setName, string? expectedRevision, string? directory, int? partCount,
+        IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles, RuntimeDependencyInternetAdmission? planInternet)
     {
         if (!ModelRevisionIdentity.IsValid(expectedRevision))
             throw new InvalidDataException("A valid reviewed repository revision is required before downloading this set.");
         var expectedPins = expectedPublisherFiles == null ? null : SnapshotExpectedPublisherPins(expectedPublisherFiles);
-        ModelDownloadPlan plan = await PlanModelDownloadAsync(repoId, quantization, ct, setName, directory, partCount);
+        ModelDownloadPlan plan = await ReadDownloadPlanAsync(repoId, quantization, ct, setName, directory, partCount, planInternet);
         if (!string.Equals(ModelRevisionIdentity.Normalize(expectedRevision), plan.Revision, StringComparison.Ordinal))
             throw new InvalidDataException("The repository revision changed after review. Refresh the plan and review the current terms before downloading.");
         if (!plan.Complete)
@@ -1052,7 +1082,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         // just the matching prefix from repository details. Legacy/manual starts
         // without reviewed publisher pins keep their existing behavior.
         if (expectedPins != null)
-            await GuidedGgufPublisherTree.VerifyAsync(_metadataProbe, plan, ct).ConfigureAwait(false);
+            await GuidedGgufPublisherTree.VerifyAsync(_metadataProbe, plan, ct,
+                planInternet is null ? null : send => StartPlanOperation(planInternet, send, ct)).ConfigureAwait(false);
 
         string planKey = CreatePlanDownloadKey(plan, files) + ":verified";
         PlanStartSlot startSlot = AcquirePlanStartSlot(planKey);
@@ -1061,9 +1092,10 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             await startSlot.Gate.WaitAsync(ct);
             try
             {
-                if (FindInFlightPlanJobs(planKey) is { } existingJobs) return existingJobs;
+                CheckPlanInternet(planInternet, ct);
+                if (FindInFlightPlanJobs(planKey, planInternet) is { } existingJobs) return existingJobs;
                 _planDownloadJobs.TryRemove(planKey, out _);
-                return await StartModelDownloadPlanCoreAsync(plan, files, planKey, licenseEvidence, ct);
+                return await StartModelDownloadPlanCoreAsync(plan, files, planKey, licenseEvidence, ct, planInternet);
             }
             finally { startSlot.Gate.Release(); }
         }
@@ -1128,7 +1160,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
 
     private async Task<IReadOnlyList<ModelDownloadStatus>> StartModelDownloadPlanCoreAsync(
         ModelDownloadPlan plan, IReadOnlyList<ModelDownloadPlanFile> files, string planKey,
-        ModelDownloadLicenseEvidence? licenseEvidence, CancellationToken ct)
+        ModelDownloadLicenseEvidence? licenseEvidence, CancellationToken ct, RuntimeDependencyInternetAdmission? planInternet)
     {
         List<ModelDownloadPlanFile> toFetch;
         IReadOnlyList<string> alreadyLanded;
@@ -1136,6 +1168,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             .ConfigureAwait(false))
         {
             reuse.RequireCurrentPaths();
+            CheckPlanInternet(planInternet, ct);
             if (reuse.Missing.Count == 0) return Array.Empty<ModelDownloadStatus>();
             toFetch = reuse.Missing;
             alreadyLanded = reuse.ExistingNames;
@@ -1152,7 +1185,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         // weight transfer is queued. Missing optional HEAD fields do not erase the API pins.
         string? token = ResolveHubToken();
         foreach (ModelDownloadPlanFile part in toFetch)
-            await CheckPlannedFileHeadAsync(part, token, ct).ConfigureAwait(false);
+            await CheckPlannedFileHeadAsync(part, token, ct, planInternet).ConfigureAwait(false);
 
         // One callback for the whole set, fired when its last started file lands, naming the first part. A set
         // with a file that never lands (failed or cancelled) never fires it, so a partial set is not a model.
@@ -1186,9 +1219,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 started.Add(await CreateDownloadCoreAsync(request, ct, triggerCompletionHandler: false,
                     candidateKey: null, exactSizeBytes: part.SizeBytes,
                     requireAuthoritativeSize: false, splitSet: setCompletion, createOnlyPublication: true,
-                    plannedHeadPreflight: true));
+                    plannedHeadPreflight: true, planInternet: planInternet, scopedPlanKey: planKey));
             }
-            ct.ThrowIfCancellationRequested();
+            CheckPlanInternet(planInternet, ct);
         }
         catch
         {
@@ -1199,13 +1232,14 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         return started;
     }
 
-    private async Task CheckPlannedFileHeadAsync(ModelDownloadPlanFile part, string? token, CancellationToken ct)
+    private async Task CheckPlannedFileHeadAsync(ModelDownloadPlanFile part, string? token, CancellationToken ct,
+        RuntimeDependencyInternetAdmission? planInternet)
     {
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Head, part.DownloadUrl);
             AttachHubAuthorization(request, token);
-            using HttpResponseMessage response = await _metadataProbe.SendAsync(request, ct).ConfigureAwait(false);
+            using HttpResponseMessage response = await StartPlanOperation(planInternet, () => _metadataProbe.SendAsync(request, ct), ct).ConfigureAwait(false);
             ValidatePublisherHeadPin(response, part.SizeBytes, part.Sha256!);
             if (IsRedirect(response.StatusCode) && response.Headers.Location is { } location)
             {
@@ -1214,14 +1248,14 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     throw new InvalidDataException("The selected model plan redirected outside trusted model hosts.");
                 using var redirected = new HttpRequestMessage(HttpMethod.Head, target);
                 AttachHubAuthorization(redirected, token);
-                using HttpResponseMessage followed = await _metadataProbe.SendAsync(redirected, ct).ConfigureAwait(false);
+                using HttpResponseMessage followed = await StartPlanOperation(planInternet, () => _metadataProbe.SendAsync(redirected, ct), ct).ConfigureAwait(false);
                 ValidatePublisherHeadPin(followed, part.SizeBytes, part.Sha256!);
             }
         }
         // Some publishers do not provide HEAD; exact API pins still protect every byte.
         catch (HttpRequestException) when (!ct.IsCancellationRequested) { }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
-        ct.ThrowIfCancellationRequested();
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && planInternet?.IsCurrent != false) { }
+        CheckPlanInternet(planInternet, ct);
     }
 
     private static void EnsureGuidedLibraryIsNotLinked()
@@ -1363,7 +1397,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         return Convert.ToHexString(SHA256.HashData(identity));
     }
 
-    private IReadOnlyList<ModelDownloadStatus>? FindInFlightPlanJobs(string planKey)
+    private IReadOnlyList<ModelDownloadStatus>? FindInFlightPlanJobs(string planKey, RuntimeDependencyInternetAdmission? planInternet)
     {
         if (!_planDownloadJobs.TryGetValue(planKey, out string[]? ids)) return null;
 
@@ -1375,7 +1409,13 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
 
             ModelDownloadStatus status = Snapshot(entry);
             existing.Add(status);
-            if (status.Status is not ("completed" or "failed" or "cancelled")) hasInFlightJob = true;
+            if (status.Status is "completed" or "failed" or "cancelled" || entry.PlanInternet?.IsCurrent == false)
+                continue;
+            // A paused exact file is not independent authority to resume one member of a set.
+            if (entry.PlanInternet is not null && status.Status == "paused") continue;
+            if (entry.PlanInternet?.Epoch != planInternet?.Epoch)
+                throw new InvalidOperationException("Another transfer already owns this set. Wait for it or cancel it before reviewing this set again.");
+            hasInFlightJob = true;
         }
 
         if (hasInFlightJob)
@@ -1438,10 +1478,20 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     internal bool IsCandidateDownload(string? id) => !string.IsNullOrEmpty(id)
         && _jobs.TryGetValue(id, out Entry? entry) && entry.CandidateKey is not null;
 
+    internal bool IsPublisherPinnedPlanDownload(string? id) => !string.IsNullOrEmpty(id)
+        && _jobs.TryGetValue(id, out Entry? entry) && entry.PlanInternet is not null;
+
     public async Task<ModelDownloadStatus> CreateDownloadAsync(ModelDownloadRequest request, CancellationToken ct)
     {
         Entry? resumedEntry;
         request = ResolveDownloadRequest(request, out resumedEntry);
+        if (resumedEntry?.PlanInternet is not null)
+        {
+            if (request.ReplaceExisting || request.DiscardPartial)
+                throw new InvalidOperationException("A verified GGUF plan cannot replace or discard existing files during resume.");
+            return await ResumeScopedPlanMemberAsync(resumedEntry, gamingResume: false, ct).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("This reviewed download is no longer paused or retryable.");
+        }
         if (resumedEntry?.PairedPermit is not null)
             throw new InvalidOperationException("This paired transfer requires a new verified offer; the old job cannot resume.");
         return await CreateDownloadCoreAsync(request, ct,
@@ -1454,6 +1504,58 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             requiredSha256: resumedEntry?.DeferGuidedMediaPlacement == true ? resumedEntry.Status.Sha256 : null,
             deferGuidedMediaPlacement: resumedEntry?.DeferGuidedMediaPlacement ?? false,
             createOnlyPublication: resumedEntry?.CreateOnlyPublication ?? false);
+    }
+
+    // Continue the exact original entry; cloning it into CreateDownloadCoreAsync would lose
+    // ownership of the plan's epoch, dedupe roster and current split completion tracker.
+    private async Task<ModelDownloadStatus?> ResumeScopedPlanMemberAsync(Entry entry,
+        bool gamingResume, CancellationToken ct)
+    {
+        const string reviewRequired = "Review the complete GGUF download plan again. Any partial bytes were kept.";
+        var internet = entry.PlanInternet!;
+        string key = entry.ScopedPlanKey!;
+        if (!internet.IsCurrent) throw new InvalidOperationException(reviewRequired);
+        Task? previous;
+        lock (entry.Gate) previous = entry.DispatchTask;
+        if (previous is not null) await previous.WaitAsync(ct).ConfigureAwait(false);
+
+        PlanStartSlot slot = AcquirePlanStartSlot(key);
+        try
+        {
+            using var caller = CancellationTokenSource.CreateLinkedTokenSource(ct, internet.Epoch);
+            await slot.Gate.WaitAsync(caller.Token).ConfigureAwait(false);
+            try
+            {
+                if (!_planDownloadJobs.TryGetValue(key, out string[]? ids) || !ids.Contains(entry.Status.Id)
+                    || !_jobs.TryGetValue(entry.Status.Id, out Entry? current) || !ReferenceEquals(current, entry))
+                    throw new InvalidOperationException(reviewRequired);
+                lock (entry.Gate)
+                {
+                    if (RequiresPlanReview(entry)) throw new InvalidOperationException(reviewRequired);
+                    if (entry.DispatchTask != previous || entry.RunCancellation is not null
+                        || entry.Status.Status is not ("paused" or "failed")
+                        || (gamingResume && (!entry.PausedForGaming || entry.Status.Status != "paused" || GamingActive())))
+                        return null;
+                    StartPlanOperation(internet, () =>
+                    {
+                        entry.PauseRequested = false;
+                        entry.PausedForGaming = false;
+                        entry.Status.Status = "queued";
+                        entry.Status.Error = null;
+                        entry.Status.FailureClass = null;
+                        entry.Status.Remediation = null;
+                        entry.Status.UpdatedUtc = DateTime.UtcNow;
+                        entry.DispatchTask = Task.Run(() => DispatchDownloadAsync(entry, entry.Request));
+                        return true;
+                    }, caller.Token);
+                }
+                return Snapshot(entry);
+            }
+            finally { slot.Gate.Release(); }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && !internet.IsCurrent)
+        { throw new InvalidOperationException(reviewRequired); }
+        finally { ReleasePlanStartSlot(key, slot); }
     }
 
     /// <summary>Internal pinned companion path. The ordinary download API never grants the
@@ -1633,8 +1735,10 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         bool createOnlyPublication = false,
         bool plannedHeadPreflight = false, Func<bool>? pairedPermit = null, Func<bool>? pairedContinue = null,
         CancellationToken pairedNetworkCancellation = default,
-        CancellationToken? discoveredCandidateAdmissionEpoch = null)
+        CancellationToken? discoveredCandidateAdmissionEpoch = null,
+        RuntimeDependencyInternetAdmission? planInternet = null, string? scopedPlanKey = null)
     {
+        CheckPlanInternet(planInternet, ct);
         discoveredCandidateAdmissionEpoch?.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(request);
         CheckPairedPermit(pairedPermit);
@@ -1658,7 +1762,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         {
             // A paired request that fails before its restricted entry exists cannot create
             // an untagged rejected job on the old generic model surfaces.
-            if (pairedPermit is not null)
+            if (pairedPermit is not null || planInternet is not null)
                 throw new InvalidOperationException("The selected model destination is occupied and was left unchanged.");
             return RecordRejectedDownload(request, replacementFailure, triggerCompletionHandler, candidateKey, exactSizeBytes);
         }
@@ -1791,14 +1895,29 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             CreateOnlyPublication = createOnlyPublication,
             PairedPermit = pairedPermit,
             PairedContinue = pairedContinue,
-            PairedNetworkCancellation = pairedNetworkCancellation
+            PairedNetworkCancellation = pairedNetworkCancellation,
+            PlanInternet = planInternet,
+            ScopedPlanKey = planInternet is null ? null : scopedPlanKey
         };
         ct.ThrowIfCancellationRequested();
         CheckPairedPermit(pairedPermit);
         discoveredCandidateAdmissionEpoch?.ThrowIfCancellationRequested();
-        _jobs[status.Id] = entry;
-        if (candidateKey != null) _candidateDownloadJobs[candidateKey] = status.Id;
-        _ = Task.Run(() => DispatchDownloadAsync(entry, request));
+        if (planInternet is not null)
+        {
+            lock (entry.Gate)
+                StartPlanOperation(planInternet, () =>
+                {
+                    _jobs[status.Id] = entry;
+                    entry.DispatchTask = Task.Run(() => DispatchDownloadAsync(entry, request));
+                    return true;
+                }, ct);
+        }
+        else
+        {
+            _jobs[status.Id] = entry;
+            if (candidateKey != null) _candidateDownloadJobs[candidateKey] = status.Id;
+            _ = Task.Run(() => DispatchDownloadAsync(entry, request));
+        }
         return Snapshot(entry);
     }
 
@@ -2514,7 +2633,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         if (!_jobs.TryGetValue(id, out Entry? entry)) return false;
         lock (entry.Gate)
         {
-            if (entry.Status.Status is not ("cancelled" or "failed" or "paused")) return false;
+            if (RequiresPlanReview(entry) || entry.Status.Status is not ("cancelled" or "failed" or "paused")) return false;
         }
         SemaphoreSlim destinationSlot = GetDestinationDownloadSlot(entry.Request.FileName);
         // Bounded, so a transfer holding this destination cannot pin the request thread for as long as it runs. A busy
@@ -2524,8 +2643,15 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         {
             string partialPath = ModelPartialPath(Path.Combine(ModelsDirectory, entry.Request.FileName),
                 entry.CreateOnlyPublication, entry.CandidateKey, entry.PairedPermit is not null);
-            if (!_jobs.TryRemove(id, out _)) return false;
-            if (PartialBelongsToSource(partialPath, entry.Request)) DeletePartialArtifacts(partialPath);
+            // Resume can continue the same exact scoped entry. Recheck under its lock
+            // after taking the destination slot, and don't delete a retired plan's reusable input.
+            lock (entry.Gate)
+            {
+                if (entry.PlanInternet is not null && (RequiresPlanReview(entry)
+                    || entry.Status.Status is not ("cancelled" or "failed" or "paused"))) return false;
+                if (!_jobs.TryRemove(id, out _)) return false;
+                if (PartialBelongsToSource(partialPath, entry.Request)) DeletePartialArtifacts(partialPath);
+            }
         }
         catch { /* best-effort partial cleanup; the job entry is already gone either way */ }
         finally { destinationSlot.Release(); }
@@ -2538,7 +2664,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         bool destinationAcquired = false;
         bool downloadSlotAcquired = false;
         // One run-scoped token: a pause stops queueing, the transfer and any retry wait; a cancel stops all of them.
-        using var run = CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, entry.PairedNetworkCancellation);
+        using var run = entry.PlanInternet is { } internet
+            ? CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, internet.Epoch)
+            : CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, entry.PairedNetworkCancellation);
         using var monitorLifetime = new CancellationTokenSource();
         Task monitor = entry.PairedContinue is { } stillAllowed
             ? WatchPairedAuthorityAsync(stillAllowed, run, monitorLifetime.Token) : Task.CompletedTask;
@@ -2553,12 +2681,15 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             destinationAcquired = true;
             await _downloadSlots.WaitAsync(run.Token);
             downloadSlotAcquired = true;
+            CheckPlanInternet(entry.PlanInternet, run.Token);
             await RunDownloadAsync(entry, request, run);
         }
         catch (OperationCanceledException)
         {
             if (entry.Cancellation.IsCancellationRequested)
                 MarkTerminal(entry, "cancelled", ModelDownloadFailureClass.Cancelled, null, null, null);
+            else if (PlanInternetRevoked(entry))
+                MarkPlanInternetRevoked(entry);
             else if (PairedAuthorityRevoked(entry))
                 MarkPairedAuthorityRevoked(entry);
             else
@@ -2596,6 +2727,33 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         try { return authority(); }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
         { return false; }
+    }
+
+    private static bool PlanInternetRevoked(Entry entry) => entry.PlanInternet?.IsCurrent == false;
+
+    private bool RequiresPlanReview(Entry entry) => entry.PlanInternet is not null
+        && entry.Status.Status is "paused" or "failed" or "cancelled"
+        && (entry.Status.Status == "cancelled" || entry.Status.FailureClass == ModelDownloadFailureClass.Permanent
+            || PlanInternetRevoked(entry)
+            || !_planDownloadJobs.TryGetValue(entry.ScopedPlanKey!, out string[]? ids) || !ids.Contains(entry.Status.Id));
+
+    private static void MarkPlanInternetRevoked(Entry entry) => MarkTerminal(entry, "failed",
+        ModelDownloadFailureClass.Permanent, "Internet permission ended during the guided GGUF transfer.",
+        "Enable Internet and review the complete GGUF download plan again. Any partial bytes were kept.", null);
+
+    private static void CheckPlanInternet(RuntimeDependencyInternetAdmission? admission, CancellationToken ct)
+    {
+        if (admission is null) return;
+        ct.ThrowIfCancellationRequested();
+        if (!admission.IsCurrent) throw new OperationCanceledException(admission.Epoch);
+    }
+
+    private static T StartPlanOperation<T>(RuntimeDependencyInternetAdmission? admission, Func<T> start, CancellationToken ct)
+    {
+        if (admission is null) return start();
+        try { return admission.Start(() => { ct.ThrowIfCancellationRequested(); return start(); }); }
+        catch (InvalidOperationException) when (!admission.IsCurrent)
+        { throw new OperationCanceledException(admission.Epoch); }
     }
 
     private static bool PairedAuthorityRevoked(Entry entry) => entry.PairedContinue is { } check
@@ -2646,6 +2804,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
 
         for (int attempt = 1; ; attempt++)
         {
+            CheckPlanInternet(entry.PlanInternet, run.Token);
             // Queued or retrying jobs never start while Gaming Mode holds the gate.
             if (GamingActive())
             {
@@ -2703,6 +2862,11 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             catch (OperationCanceledException) when (entry.Cancellation.IsCancellationRequested)
             {
                 MarkTerminal(entry, "cancelled", ModelDownloadFailureClass.Cancelled, null, null, null);
+                return;
+            }
+            catch (OperationCanceledException) when (PlanInternetRevoked(entry))
+            {
+                MarkPlanInternetRevoked(entry);
                 return;
             }
             catch (OperationCanceledException) when (PairedAuthorityRevoked(entry))
@@ -2774,6 +2938,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 {
                     if (entry.Cancellation.IsCancellationRequested)
                         MarkTerminal(entry, "cancelled", ModelDownloadFailureClass.Cancelled, null, null, null);
+                    else if (PlanInternetRevoked(entry))
+                        MarkPlanInternetRevoked(entry);
                     else if (PairedAuthorityRevoked(entry))
                         MarkPairedAuthorityRevoked(entry);
                     else
@@ -2833,7 +2999,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 // whole new file instead of a tail that would be appended to a stale prefix.
                 EntityTagHeaderValue? savedValidator = ResumeValidator.Read(partialPath);
                 HttpResponseMessage rangeResponse = await SendTransferRequestAsync(request.DownloadUrl, alreadyDownloaded, hubToken, ct, entry.LoraLane,
-                    savedValidator, entry.PairedPermit);
+                    savedValidator, entry.PairedPermit, entry.PlanInternet);
                 if (rangeResponse.StatusCode == HttpStatusCode.PartialContent &&
                     (savedValidator is null || rangeResponse.Headers.ETag is not { } reportedTag || savedValidator.Equals(reportedTag)) &&
                     TryReadCompleteModelTail(rangeResponse.Content.Headers, alreadyDownloaded, out long completeRangeTotal))
@@ -2865,7 +3031,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 }
             }
 
-            response ??= await SendTransferRequestAsync(request.DownloadUrl, 0, hubToken, ct, entry.LoraLane, pairedPermit: entry.PairedPermit);
+            response ??= await SendTransferRequestAsync(request.DownloadUrl, 0, hubToken, ct, entry.LoraLane, pairedPermit: entry.PairedPermit, planInternet: entry.PlanInternet);
             if (!response.IsSuccessStatusCode)
                 throw StatusFailure(response, entry.LoraLane ? ResolveLoraToken() is not null : hubToken is not null, entry.LoraLane);
 
@@ -3008,7 +3174,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     /// headers and is released before the body is read. Redirects are followed by hand so each hop is checked
     /// against the hub allow-list before any connection is made to it.</summary>
     private async Task<HttpResponseMessage> SendTransferRequestAsync(string url, long rangeFrom, string? hubToken, CancellationToken ct, bool loraLane = false,
-        EntityTagHeaderValue? ifRangeValidator = null, Func<bool>? pairedPermit = null)
+        EntityTagHeaderValue? ifRangeValidator = null, Func<bool>? pairedPermit = null,
+        RuntimeDependencyInternetAdmission? planInternet = null)
     {
         // In the LoRA lane the Hugging Face token is never used; the optional CivitAI token goes to the exact source host only.
         string? loraToken = loraLane ? ResolveLoraToken() : null;
@@ -3032,9 +3199,10 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 try
                 {
                     CheckPairedPermit(pairedPermit);
-                    response = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, connectBound.Token);
+                    response = await StartPlanOperation(planInternet,
+                        () => _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, connectBound.Token), ct);
                 }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested && planInternet?.IsCurrent != false)
                 {
                     throw new ModelDownloadFailure(ModelDownloadFailureClass.Transient,
                         "Connecting to Hugging Face timed out after " + FormatDuration(TransferPolicy.ConnectTimeout) + ".",
@@ -3261,7 +3429,11 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     throw new InvalidOperationException("The paired model download authorization ended before publication.");
                 ct.ThrowIfCancellationRequested();
             }
-            File.Move(partialPath, finalPath, overwrite: false);
+            StartPlanOperation(entry.PlanInternet, () =>
+            {
+                File.Move(partialPath, finalPath, overwrite: false);
+                return true;
+            }, ct);
             ModelDownloadProvenanceManifestStore.Remove(ModelsDirectory, request.FileName);
         }
         else
@@ -3475,7 +3647,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 SpeedBytesPerSecond = speed,
                 EtaSeconds = ModelDownloadSpeedMeter.EstimateSeconds(Math.Max(0, s.TotalBytes - s.BytesDownloaded), speed),
                 // Auth is worth retrying only once a token is saved; disk after freeing space; transient on its own.
-                RetryRecommended = s.Status == "failed"
+                RequiresGgufPlanReview = RequiresPlanReview(entry),
+                RetryRecommended = !RequiresPlanReview(entry) && s.Status == "failed"
                     && ((s.FailureClass is ModelDownloadFailureClass.Transient or ModelDownloadFailureClass.Disk)
                         || (s.FailureClass == ModelDownloadFailureClass.Auth && _hubTokenConfigured))
             };

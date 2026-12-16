@@ -15,7 +15,7 @@ internal static class GuidedGgufPublisherTree
     private const string Failure = "The complete verified publisher tree is unavailable. Nothing was downloaded.";
 
     internal static async Task<ModelDownloadPlan> VerifyAsync(HttpClient client, ModelDownloadPlan reviewed,
-        CancellationToken ct)
+        CancellationToken ct, Func<Func<Task<HttpResponseMessage>>, Task<HttpResponseMessage>>? start = null)
     {
         if (client.DefaultRequestHeaders.Authorization is not null
             || !ModelDiscoveryIdentity.IsSafeRepoId(reviewed.RepoId)
@@ -37,8 +37,9 @@ internal static class GuidedGgufPublisherTree
                 if (!visited.Add(requestUri.AbsoluteUri)) throw new InvalidDataException(Failure);
                 using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
                 request.Headers.UserAgent.ParseAdd("PaRuX/1.0");
-                using HttpResponseMessage response = await client.SendAsync(request,
-                    HttpCompletionOption.ResponseHeadersRead, budget.Token).ConfigureAwait(false);
+                Task<HttpResponseMessage> Send() => client.SendAsync(request,
+                    HttpCompletionOption.ResponseHeadersRead, budget.Token);
+                using HttpResponseMessage response = await (start is null ? Send() : start(Send)).ConfigureAwait(false);
                 if (response.StatusCode != HttpStatusCode.OK
                     || response.RequestMessage?.RequestUri is { } final && final != requestUri
                     || response.Content.Headers.ContentLength > MaxPageBytes)

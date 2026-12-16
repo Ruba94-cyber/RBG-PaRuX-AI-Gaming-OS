@@ -3885,7 +3885,7 @@ app.MapGet("/api/v1/models/downloads/{id}", (string id, ModelDownloadService mod
 app.MapPost("/api/v1/models/downloads", async (ModelDownloadRequest request, ModelDownloadService models,
     LocalRuntimeService runtime, HttpContext context, CancellationToken ct) =>
 {
-    if (models.IsCandidateDownload(request.ResumeFromDownloadId))
+    if (models.IsCandidateDownload(request.ResumeFromDownloadId) || models.IsPublisherPinnedPlanDownload(request.ResumeFromDownloadId))
     {
         if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context))
             return Results.StatusCode(StatusCodes.Status403Forbidden);
@@ -3939,18 +3939,23 @@ foreach ((string route, bool requirePublisherPins) in new[]
     RouteHandlerBuilder startPlan = app.MapPost(route, async (ModelDownloadPlanRequest request,
         ModelDownloadService models, InternetSettingsService internet, CancellationToken ct) =>
     {
-        CancellationToken epoch = requirePublisherPins ? internet.SwitchOffToken : default;
+        RuntimeDependencyInternetAdmission? transferInternet = requirePublisherPins
+            ? RuntimeDependencyInternetAdmission.Capture(internet) : null;
         if (requirePublisherPins && request.ExpectedPublisherFiles == null)
             return Results.BadRequest(new { error = "An exact reviewed publisher file set is required." });
-        if (requirePublisherPins && (epoch.IsCancellationRequested || ModelNetworkPolicy.IsOffline()))
+        if (requirePublisherPins && transferInternet is null)
             return Results.StatusCode(StatusCodes.Status403Forbidden);
 
-        using CancellationTokenSource? admission = requirePublisherPins
-            ? CancellationTokenSource.CreateLinkedTokenSource(ct, epoch) : null;
-        try { return Results.Ok(await models.StartModelDownloadPlanAsync(
-            request.RepoId, request.Quantization, request.LicenseEvidence, admission?.Token ?? ct,
-            request.SetName, request.Revision, request.Directory, request.PartCount, request.ExpectedPublisherFiles)); }
-        catch (OperationCanceledException) when (epoch.IsCancellationRequested && !ct.IsCancellationRequested)
+        using CancellationTokenSource? admission = transferInternet is not null
+            ? CancellationTokenSource.CreateLinkedTokenSource(ct, transferInternet.Epoch) : null;
+        try
+        {
+            return Results.Ok(transferInternet is not null
+                ? await models.StartPublisherPinnedDownloadPlanAsync(request, transferInternet, admission!.Token)
+                : await models.StartModelDownloadPlanAsync(request.RepoId, request.Quantization, request.LicenseEvidence, ct,
+                    request.SetName, request.Revision, request.Directory, request.PartCount, request.ExpectedPublisherFiles));
+        }
+        catch (OperationCanceledException) when (transferInternet?.IsCurrent == false && !ct.IsCancellationRequested)
         { return Results.StatusCode(StatusCodes.Status403Forbidden); }
         catch (InvalidDataException exception) { return Results.BadRequest(new { error = exception.Message }); }
         catch (Exception exception) when (exception is InvalidOperationException or IOException)

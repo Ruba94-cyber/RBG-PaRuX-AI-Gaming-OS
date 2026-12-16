@@ -6465,7 +6465,7 @@ namespace PaRuX.Views
                     };
                     Grid.SetColumn(pause, 1); row.Children.Add(pause);
                 }
-                else if (PaRuX.Services.ModelDownloadStatusPolicy.CanResume(job.Status))
+                else if (PaRuX.Services.ModelDownloadStatusPolicy.CanResume(job))
                 {
                     var resume = new Button { Content = T("Resume", "Riprendi") };
                     AutomationProperties.SetAutomationId(resume,

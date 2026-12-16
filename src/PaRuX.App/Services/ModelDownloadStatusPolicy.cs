@@ -1,4 +1,5 @@
 using System;
+using PaRuX.Contracts;
 
 namespace PaRuX.Services
 {
@@ -12,6 +13,9 @@ namespace PaRuX.Services
         public static bool CanPause(string status) => status is "queued" or "downloading" or "retrying";
 
         public static bool CanResume(string status) => status is "cancelled" or "failed" or "paused";
+
+        public static bool CanResume(ModelDownloadStatus job) =>
+            !job.RequiresGgufPlanReview && CanResume(job.Status);
 
         public static bool CanRemove(string status, string? id = null) =>
             status is "cancelled" or "failed" or "paused" && !ModelDownloadResumeCatalog.IsSyntheticId(id);

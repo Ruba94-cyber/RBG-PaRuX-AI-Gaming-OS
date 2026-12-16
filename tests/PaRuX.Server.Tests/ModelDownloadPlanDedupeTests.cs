@@ -14,6 +14,222 @@ public sealed class ModelDownloadPlanDedupeTests
     private const string Revision = "0123456789abcdef0123456789abcdef01234567";
 
     [Fact]
+    public async Task Guided_plan_keeps_its_internet_epoch_after_admission_and_requires_a_new_review()
+    {
+        using var library = new IsolatedLibrary();
+        const string model = "fixture-Q4_K_M.gguf";
+        byte[] body = Enumerable.Repeat((byte)42, 64).ToArray();
+        var files = new[] { (model, body) };
+        var releaseTransfers = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var handler = new PlanTransferHandler(Listing(files),
+            new Dictionary<string, byte[]> { [model] = body }, releaseTransfers.Task, expectedListings: 1)
+            { TreeJson = Tree(files) };
+        using var client = new HttpClient(handler);
+        var service = new ModelDownloadService(client, client);
+        var internet = new InternetSettingsService(Path.Combine(library.Root, "internet"));
+        var request = new ModelDownloadPlanRequest
+        {
+            RepoId = "acme/split", Quantization = "Q4_K_M", Revision = Revision,
+            ExpectedPublisherFiles = [PublisherPin(model, body)]
+        };
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        internet.SetEnabled(true);
+        var firstGrant = RuntimeDependencyInternetAdmission.Capture(internet)!;
+        ModelDownloadStatus first = Assert.Single(await StartAsync(firstGrant));
+        try
+        {
+            await handler.FirstTransferPerPartStarted.WaitAsync(timeout.Token);
+            Assert.Equal(first.Id, Assert.Single(await StartAsync(firstGrant)).Id);
+            Assert.Equal(1, handler.TransferCount(model));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.StartModelDownloadPlanAsync(request.RepoId, request.Quantization, null, timeout.Token,
+                    expectedRevision: request.Revision));
+
+            internet.SetEnabled(false);
+            // Do not wait for the worker to settle before creating a new Internet period.
+            internet.SetEnabled(true);
+            var secondGrant = RuntimeDependencyInternetAdmission.Capture(internet)!;
+            ModelDownloadStatus second = Assert.Single(await StartAsync(secondGrant));
+            Assert.NotEqual(first.Id, second.Id);
+            ModelDownloadStatus retired = await WaitForTerminalAsync(service, first.Id).WaitAsync(timeout.Token);
+            Assert.Equal("failed", retired.Status);
+            Assert.Contains("Internet permission ended", retired.Error);
+            Assert.True(retired.RequiresGgufPlanReview);
+            Assert.False(service.Remove(first.Id));
+            Assert.False(File.Exists(Path.Combine(library.Root, model)));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CreateDownloadAsync(new() { ResumeFromDownloadId = first.Id }, timeout.Token));
+            Assert.Equal(second.Id, Assert.Single(await StartAsync(secondGrant)).Id);
+
+            releaseTransfers.TrySetResult();
+            Assert.Equal("completed", (await WaitForTerminalAsync(service, second.Id).WaitAsync(timeout.Token)).Status);
+            Assert.Equal(body, File.ReadAllBytes(Path.Combine(library.Root, model)));
+            Assert.Equal(2, handler.TransferCount(model));
+        }
+        finally
+        {
+            releaseTransfers.TrySetResult();
+            foreach (ModelDownloadStatus job in service.List())
+                await WaitForTerminalAsync(service, job.Id);
+        }
+
+        async Task<IReadOnlyList<ModelDownloadStatus>> StartAsync(RuntimeDependencyInternetAdmission grant)
+        {
+            using var requestLifetime = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, grant.Epoch);
+            return await service.StartPublisherPinnedDownloadPlanAsync(request, grant, requestLifetime.Token);
+        }
+    }
+
+    [Fact]
+    public async Task Guided_plan_does_not_dispatch_a_queued_shard_after_internet_is_reenabled()
+    {
+        using var library = new IsolatedLibrary();
+        var files = Enumerable.Range(1, 4)
+            .Select(i => ($"queued-Q4_K_M-{i:00000}-of-00004.gguf", Enumerable.Repeat((byte)i, 64).ToArray()))
+            .ToArray();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var releaseTransfers = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var handler = new PlanTransferHandler(Listing(files),
+            files.ToDictionary(file => file.Item1, file => file.Item2, StringComparer.Ordinal),
+            releaseTransfers.Task, expectedListings: 1) { TreeJson = Tree(files) };
+        using var client = new HttpClient(handler);
+        var service = new ModelDownloadService(client, client);
+        var internet = new InternetSettingsService(Path.Combine(library.Root, "internet"));
+        internet.SetEnabled(true);
+        var grant = RuntimeDependencyInternetAdmission.Capture(internet)!;
+        var request = new ModelDownloadPlanRequest
+        {
+            RepoId = "acme/split", Quantization = "Q4_K_M", Revision = Revision,
+            ExpectedPublisherFiles = files.Select(file => PublisherPin(file.Item1, file.Item2)).ToList()
+        };
+
+        using var requestLifetime = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, grant.Epoch);
+        var jobs = await service.StartPublisherPinnedDownloadPlanAsync(request, grant, requestLifetime.Token);
+        try
+        {
+            Assert.Equal(4, jobs.Count);
+            while (files.Sum(file => handler.TransferCount(file.Item1)) < 3)
+                await Task.Delay(20, timeout.Token);
+            Assert.Equal(3, files.Sum(file => handler.TransferCount(file.Item1)));
+
+            internet.SetEnabled(false);
+            internet.SetEnabled(true);
+            foreach (ModelDownloadStatus job in jobs)
+                Assert.Equal("failed", (await WaitForTerminalAsync(service, job.Id).WaitAsync(timeout.Token)).Status);
+            Assert.Equal(3, files.Sum(file => handler.TransferCount(file.Item1)));
+            Assert.All(files, file => Assert.False(File.Exists(Path.Combine(library.Root, file.Item1))));
+        }
+        finally
+        {
+            releaseTransfers.TrySetResult();
+            foreach (ModelDownloadStatus job in jobs)
+                await WaitForTerminalAsync(service, job.Id);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Guided_gaming_pause_resumes_the_exact_entry_only_with_its_current_grant(bool revokeBeforeReturning)
+    {
+        using var library = new IsolatedLibrary();
+        const string model = "paused-Q4_K_M.gguf";
+        byte[] body = Enumerable.Repeat((byte)42, 64).ToArray();
+        var files = new[] { (model, body) };
+        var releaseTransfers = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var handler = new PlanTransferHandler(Listing(files),
+            new Dictionary<string, byte[]> { [model] = body }, releaseTransfers.Task, expectedListings: 1)
+            { TreeJson = Tree(files) };
+        using var client = new HttpClient(handler);
+        int gaming = 0;
+        var service = new ModelDownloadService(client, client) { GamingActive = () => Volatile.Read(ref gaming) != 0 };
+        var internet = new InternetSettingsService(Path.Combine(library.Root, "internet"));
+        var request = new ModelDownloadPlanRequest
+        {
+            RepoId = "acme/split", Quantization = "Q4_K_M", Revision = Revision,
+            ExpectedPublisherFiles = [PublisherPin(model, body)]
+        };
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        internet.SetEnabled(true);
+        var grant = RuntimeDependencyInternetAdmission.Capture(internet)!;
+        using var requestLifetime = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, grant.Epoch);
+        ModelDownloadStatus initial = Assert.Single(await service.StartPublisherPinnedDownloadPlanAsync(request, grant, requestLifetime.Token));
+        try
+        {
+            await handler.FirstTransferPerPartStarted.WaitAsync(timeout.Token);
+            Volatile.Write(ref gaming, 1);
+            while (service.Get(initial.Id)?.Status != "paused") await Task.Delay(20, timeout.Token);
+            Assert.False(service.Get(initial.Id)!.RequiresGgufPlanReview);
+            if (revokeBeforeReturning)
+            {
+                internet.SetEnabled(false);
+                internet.SetEnabled(true);
+            }
+            Volatile.Write(ref gaming, 0);
+            if (revokeBeforeReturning)
+            {
+                Assert.Equal(0, await service.ResumeGamingPausedAsync(timeout.Token));
+                Assert.True(service.Get(initial.Id)!.RequiresGgufPlanReview);
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    service.CreateDownloadAsync(new() { ResumeFromDownloadId = initial.Id }, timeout.Token));
+                Assert.Equal(1, handler.TransferCount(model));
+                Assert.False(File.Exists(Path.Combine(library.Root, model)));
+            }
+            else
+            {
+                Assert.Equal(1, await service.ResumeGamingPausedAsync(timeout.Token));
+                Assert.Equal(initial.Id, Assert.Single(service.List()).Id);
+                while (handler.TransferCount(model) < 2) await Task.Delay(20, timeout.Token);
+                releaseTransfers.TrySetResult();
+                Assert.Equal("completed", (await WaitForTerminalAsync(service, initial.Id).WaitAsync(timeout.Token)).Status);
+                Assert.Equal(2, handler.TransferCount(model));
+                Assert.Equal(body, File.ReadAllBytes(Path.Combine(library.Root, model)));
+            }
+        }
+        finally
+        {
+            releaseTransfers.TrySetResult();
+            if (service.Get(initial.Id)?.Status == "paused") service.Cancel(initial.Id);
+            await WaitForTerminalAsync(service, initial.Id);
+        }
+    }
+
+    [Fact]
+    public async Task Guided_permanent_verification_failure_needs_a_full_review_even_with_internet_still_on()
+    {
+        using var library = new IsolatedLibrary();
+        const string model = "inconsistent-Q4_K_M.gguf";
+        byte[] expected = Enumerable.Repeat((byte)31, 64).ToArray();
+        byte[] wrong = Enumerable.Repeat((byte)32, 64).ToArray();
+        var files = new[] { (model, expected) };
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var handler = new PlanTransferHandler(Listing(files),
+            new Dictionary<string, byte[]> { [model] = wrong }, Task.CompletedTask, expectedListings: 1) { TreeJson = Tree(files) };
+        using var client = new HttpClient(handler);
+        var service = new ModelDownloadService(client, client);
+        var internet = new InternetSettingsService(Path.Combine(library.Root, "internet"));
+        internet.SetEnabled(true);
+        var grant = RuntimeDependencyInternetAdmission.Capture(internet)!;
+        var request = new ModelDownloadPlanRequest
+        {
+            RepoId = "acme/split", Quantization = "Q4_K_M", Revision = Revision,
+            ExpectedPublisherFiles = [PublisherPin(model, expected)]
+        };
+        using var requestLifetime = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, grant.Epoch);
+        var job = Assert.Single(await service.StartPublisherPinnedDownloadPlanAsync(request, grant, requestLifetime.Token));
+        var failed = await WaitForTerminalAsync(service, job.Id).WaitAsync(timeout.Token);
+        Assert.Equal("failed", failed.Status);
+        Assert.Equal("permanent", failed.FailureClass);
+        Assert.True(failed.RequiresGgufPlanReview);
+        Assert.True(internet.GetEnabled());
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateDownloadAsync(new() { ResumeFromDownloadId = job.Id }, timeout.Token));
+        Assert.False(File.Exists(Path.Combine(library.Root, model)));
+        Assert.Equal(1, handler.TransferCount(model));
+    }
+
+    [Fact]
     public async Task Concurrent_plan_starts_reuse_in_flight_jobs_and_completed_restart_adds_no_jobs()
     {
         using var library = new IsolatedLibrary();
