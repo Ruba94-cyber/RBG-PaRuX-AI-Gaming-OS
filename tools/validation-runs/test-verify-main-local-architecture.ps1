@@ -43,6 +43,43 @@ if (-not $wrapper.Contains("'run-server-tests-throttled.ps1') -Configuration Rel
     throw 'The combined runner no longer delegates full server work to the checked Release/x64 throttle.'
 }
 
+# Verify the cross-process handoff without running either native phase.
+function Assert-ValidationPhaseLease([string]$Source) {
+    $parseErrors = $null
+    $tree = [System.Management.Automation.Language.Parser]::ParseInput($Source, [ref]$null, [ref]$parseErrors)
+    if (@($parseErrors).Count -ne 0) { throw 'Invalid validation leader syntax.' }
+    $commands = @($tree.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true))
+    $enter = @($commands | Where-Object { $_.GetCommandName() -ceq 'Enter-PaRuXThrottledRun' })
+    $leave = @($commands | Where-Object { $_.GetCommandName() -ceq 'Exit-PaRuXThrottledRun' })
+    $child = @($commands | Where-Object { $_.Extent.Text.Contains("'run-server-tests-throttled.ps1') -Configuration Release -InvocationId") })
+    $build = @($commands | Where-Object { $_.Extent.Text.StartsWith("Invoke-Checked 'Restore server tests'") })
+    $ui = @($commands | Where-Object { $_.Extent.Text.StartsWith("Invoke-Checked 'Restore WinUI UI tests'") })
+    $receipt = @($commands | Where-Object { $_.GetCommandName() -ceq 'Read-PaRuXCompletedThrottleSummary' })
+    if ($enter.Count -ne 2 -or $leave.Count -ne 2 -or $child.Count -ne 1 -or $build.Count -ne 1 -or
+        $ui.Count -ne 1 -or $receipt.Count -ne 1 -or
+        $enter[0].Extent.StartOffset -ge $build[0].Extent.StartOffset -or
+        $build[0].Extent.StartOffset -ge $leave[0].Extent.StartOffset -or
+        $leave[0].Extent.StartOffset -ge $child[0].Extent.StartOffset -or
+        $child[0].Extent.StartOffset -ge $enter[1].Extent.StartOffset -or
+        $enter[1].Extent.StartOffset -ge $receipt[0].Extent.StartOffset -or
+        $receipt[0].Extent.StartOffset -ge $ui[0].Extent.StartOffset -or
+        $ui[0].Extent.StartOffset -ge $leave[1].Extent.StartOffset -or
+        -not $receipt[0].Extent.Text.Contains('-ExpectedInvocationId $invocationId') -or
+        -not $Source.Contains("`$validationSlot = 'Global\PaRuX.ServerThrottled.Validation.v1'")) {
+        throw 'Prepare, child and continuation must share a guarded phase with an exact child receipt.'
+    }
+}
+Assert-ValidationPhaseLease $wrapper
+foreach ($mutant in @(
+    $wrapper.Replace('Enter-PaRuXThrottledRun -Name $validationSlot', 'Get-Date'),
+    $wrapper.Replace('-ExpectedInvocationId $invocationId', '')
+)) {
+    $accepted = $true
+    try { Assert-ValidationPhaseLease $mutant } catch { $accepted = $false }
+    if ($accepted) { throw 'Missing phase or receipt ownership was not detected.' }
+}
+Write-Host 'Shared validation phases and exact child invocation requirement verified without native execution.'
+
 # The local focused runner must exercise publication of an inert ZIP on Windows,
 # but that evidence must not remove the independent Corporate machine requirement.
 if ([regex]::Matches($wrapper, "'CorporateBackupExportCopyTests'").Count -ne 1 -or

@@ -64,3 +64,14 @@ function Enter-PaRuXThrottledRun {
         if (-not $ownsGate) { $gate.Dispose() }
     }
 }
+
+
+# Release the current phase once, even when an earlier handoff already cleared it.
+function Exit-PaRuXThrottledRun {
+    param([Parameter(Mandatory)][ref]$Lease)
+    $owned = $Lease.Value
+    $Lease.Value = $null
+    if ($null -eq $owned) { return }
+    try { $owned.ReleaseMutex() }
+    finally { $owned.Dispose() }
+}

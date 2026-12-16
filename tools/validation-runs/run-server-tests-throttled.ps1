@@ -15,7 +15,8 @@ param(
     [ValidateRange(0.5, 64)][double]$MinFreeRamGiB = 4,
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
     [switch]$Restart,
-    [ValidateSet('Legacy', 'JavaScript', 'TypeScript', 'MixedAst')][string]$SemanticIndex50k
+    [ValidateSet('Legacy', 'JavaScript', 'TypeScript', 'MixedAst')][string]$SemanticIndex50k,
+    [ValidatePattern('^[0-9a-f]{32}$')][string]$InvocationId
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'require-native-windows-amd64.ps1')
@@ -56,6 +57,8 @@ $runSummary = [ordered]@{
     status = 'IN_PROGRESS'; stage = 'cpu-preflight'; batches = @()
     nativeHardwareAcceptance = 'NOT RUN'
 }
+# Correlation only; the child never bypasses the shared admission gate.
+if ($InvocationId) { $runSummary.invocationId = $InvocationId }
 if ($null -ne $benchmark) {
     # A benchmark receipt cannot masquerade as a full-suite or native acceptance summary.
     $runSummary.kind = 'semantic-index-50k-diagnostic'

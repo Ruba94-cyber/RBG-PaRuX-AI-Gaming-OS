@@ -101,10 +101,16 @@ function Write-PaRuXThrottledSummary {
 function Read-PaRuXCompletedThrottleSummary {
     param([Parameter(Mandatory)][string]$Text,
         [Parameter(Mandatory)][string]$ExpectedCommit,
-        [Parameter(Mandatory)][DateTimeOffset]$NotBefore)
+        [Parameter(Mandatory)][DateTimeOffset]$NotBefore,
+        [string]$ExpectedInvocationId)
     try {
         if ($Text.Length -gt 262144 -or $ExpectedCommit -cnotmatch '^[0-9a-f]{40}$') { return $null }
         $summary = ConvertFrom-Json -InputObject $Text -ErrorAction Stop
+        if ($PSBoundParameters.ContainsKey('ExpectedInvocationId')) {
+            $identity = @($summary.PSObject.Properties | Where-Object { $_.Name -ceq 'invocationId' })
+            if ($ExpectedInvocationId -cnotmatch '^[0-9a-f]{32}$' -or $identity.Count -ne 1 -or
+                $identity[0].Value -isnot [string] -or $identity[0].Value -cne $ExpectedInvocationId) { return $null }
+        }
         if ($summary.schemaVersion -ne 1 -or $summary.kind -cne 'server-throttled-diagnostic' -or
             $summary.sourceCommit -cne $ExpectedCommit -or $summary.cleanSource -isnot [bool] -or -not $summary.cleanSource -or
             $summary.stage -cne 'results' -or $summary.status -cnotin @('PASS', 'PASS_WITH_SKIPS') -or

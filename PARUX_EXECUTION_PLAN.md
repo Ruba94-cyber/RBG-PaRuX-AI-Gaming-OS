@@ -309,7 +309,9 @@ is authorized. Revisit this scope with the owner only after Windows meets the ap
   full commit and a clean checkout, with a passing TRX and matching digest. Only nonempty batches
   from the compiled discovery snapshot are executed; its exact method inventory must match result definitions, with skips reported separately. A zero exit without evidence cannot advance progress.
   The integrated `verify-main-local.ps1 -FullSuite` delegates the full server diagnostic to this
-  runner in an isolated Release/x64 child and requires a fresh, complete, exact-source summary.
+  runner in an isolated Release/x64 child. Its preparation and post-child stages use the same slot;
+  a competing runner at a handoff blocks progress rather than running another heavy phase. The
+  wrapper verifies a fresh, complete, exact-source summary with its specific child invocation ID.
   Before that full-runner stage, the integrated wrapper also limits its own SDK restores, builds,
   discovery and focused tests to one MSBuild node and at most two logical .NET processors,
   preserving a stricter one-processor setting. It restores the calling environment and keeps

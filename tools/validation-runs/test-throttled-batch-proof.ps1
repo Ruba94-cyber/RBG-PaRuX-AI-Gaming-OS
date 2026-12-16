@@ -91,6 +91,18 @@ try {
         $aggregate.distinctDiscoveredMethods -eq 3 -and $aggregate.reusedBatches -eq 1) 'exact fresh child summary aggregates distinctly'
     Check ($null -eq (Read-PaRuXCompletedThrottleSummary -Text ($fresh | ConvertTo-Json -Depth 6) -ExpectedCommit ('b' * 40) -NotBefore $now.AddSeconds(-5))) 'wrong child SHA refused'
     Check ($null -eq (Read-PaRuXCompletedThrottleSummary -Text ($fresh | ConvertTo-Json -Depth 6) -ExpectedCommit $commit -NotBefore $now)) 'stale child summary refused'
+    $runId = 'a' * 32
+    function Read-FixtureInvocation {
+        Read-PaRuXCompletedThrottleSummary -Text ($fresh | ConvertTo-Json -Depth 6) -ExpectedCommit $commit -NotBefore $now.AddSeconds(-5) -ExpectedInvocationId $runId
+    }
+    Check ($null -eq (Read-FixtureInvocation)) 'a prior legacy child cannot satisfy a bound invocation'
+    $fresh.invocationId = 'b' * 32
+    Check ($null -eq (Read-FixtureInvocation)) 'another simultaneous invocation cannot supply the summary'
+    $fresh.invocationId = $runId
+    Check ($null -ne (Read-FixtureInvocation)) 'the exact independently guarded child receipt is accepted'
+    $fresh.invocationId = $runId.ToUpperInvariant()
+    Check ($null -eq (Read-FixtureInvocation)) 'noncanonical invocation is refused'
+    $fresh.Remove('invocationId')
     $fresh.cleanSource = $false
     Check ($null -eq (Read-FixtureAggregate)) 'dirty child summary refused'
     $fresh.cleanSource = $true

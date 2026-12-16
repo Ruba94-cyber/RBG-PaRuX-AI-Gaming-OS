@@ -79,8 +79,37 @@ try {
     & $pwsh -NoLogo -NoProfile -EncodedCommand $encoded
     Assert-Equal 3 $LASTEXITCODE 'concurrent process is refused promptly'
 } finally {
-    try { $gate.ReleaseMutex() } finally { $gate.Dispose() }
+    Exit-PaRuXThrottledRun -Lease ([ref]$gate)
+}
+Assert-Equal $null $gate 'release clears the phase guard'
+
+# Simulate an independently guarded child with a second inert contender
+# while the first caller waits synchronously, then resume the caller's phase.
+$child = @'
+$ErrorActionPreference = 'Stop'
+. '__HELPER__'
+$childLease = Enter-PaRuXThrottledRun -Name '__NAME__'
+try {
+    & '__PWSH__' -NoLogo -NoProfile -EncodedCommand '__PROBE__'
+    if ($LASTEXITCODE -ne 3) { throw 'Contender entered the child phase.' }
+} finally {
+    Exit-PaRuXThrottledRun -Lease ([ref]$childLease)
+}
+'@
+$child = $child.Replace('__HELPER__', $escapedHelper).Replace('__NAME__', $name).
+    Replace('__PWSH__', $pwsh.Replace("'", "''")).Replace('__PROBE__', $encoded)
+$childEncoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child))
+& $pwsh -NoLogo -NoProfile -EncodedCommand $childEncoded
+Assert-Equal 0 $LASTEXITCODE 'child acquires then excludes independent contenders during its phase'
+$gate = $null
+try {
+    $gate = Enter-PaRuXThrottledRun -Name $name
+    & $pwsh -NoLogo -NoProfile -EncodedCommand $encoded
+    Assert-Equal 3 $LASTEXITCODE 'wrapper continuation excludes contenders independently'
+} finally {
+    Exit-PaRuXThrottledRun -Lease ([ref]$gate)
+    Exit-PaRuXThrottledRun -Lease ([ref]$gate)
 }
 & $pwsh -NoLogo -NoProfile -EncodedCommand $encoded
-Assert-Equal 0 $LASTEXITCODE 'next process can acquire after release'
-'PASS: cross-process throttled run lease.'
+Assert-Equal 0 $LASTEXITCODE 'next process can acquire after both phases and cleanup'
+'PASS: cross-process validation phase handoff and exclusion.'
