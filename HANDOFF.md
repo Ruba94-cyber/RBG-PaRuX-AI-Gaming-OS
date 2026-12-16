@@ -1,3 +1,5 @@
+- **Windows BIC-15 / owner preflight:** The existing egress guide no longer suggests broad capture or changing machine filters. It points to the no-capture checklist and explains the private bounded aggregate assessor. Five plan-only PowerShell checks passed. No packet capture, elevation or firewall change was performed.
+
 - **Windows Corporate / backup export:** Choose an ordinary local folder before preparing a new backup ZIP. A restricted staging file and non-replacing publication avoid overwriting an earlier backup; leaving the view retires the export. Thirty-one linked temporary-filesystem and inert-transport checks passed. Native picker, Windows ACL, external sync behavior and restore were NOT RUN.
 
 - **Windows BIC-13 / STL height continuity evidence:** A read-only checker verifies the exact pre-edit synthetic STL and compares all ordered XY and scaled Z vertices on the raised copy. Six Python fixtures passed; a managed 5,496-triangle stand fixture preserved XY and rose 2.25 mm with maximum deviation under 0.001 mm. Bore diameter, topology, native Chat, slicer and printing were NOT RUN by this checker.

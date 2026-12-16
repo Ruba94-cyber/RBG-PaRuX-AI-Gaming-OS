@@ -29,13 +29,46 @@ Limits (stated in the result's `method` field): this is polling, not a capture. 
 effective sample period (about 0.4 s because the table query itself is slow) and individual UDP datagrams are
 invisible; UDP only reveals the local bind. A `LOOPBACK_ONLY_AT_SAMPLED_INSTANTS` verdict is evidence, not proof.
 
-## 3. Elevated packet capture (not yet run; needs the user to open an elevated shell)
+## 3. Owner-operated packet observation (NOT RUN)
 
-1. Elevated PowerShell. Start capture: `pktmon filter remove; pktmon start --capture --pkt-size 0 -f C:\path\egress.etl`
-   (or `netsh trace start capture=yes tracefile=C:\path\egress.etl report=disabled`).
-2. Run the same chat/agent workload against PaRuX Core with no internet-enabled tools.
-3. Stop: `pktmon stop` (or `netsh trace stop`); convert: `pktmon etl2txt egress.etl -o egress.txt`.
-4. Accept only if every packet attributed to the PaRuX runtime/server process has loopback source and
-   destination. Name resolution by other processes is out of scope and must be listed, not hidden.
-5. Optional hard proof: with the user's consent, add a Windows Firewall outbound block rule for the PaRuX
-   server and runtime executables, rerun the workload, and show chat/agent still complete; remove the rule.
+From the repository root, print the dry-run prerequisite checklist:
+
+```powershell
+pwsh -NoProfile -File tools/validation-runs/prepare-packet-capture.ps1
+```
+
+This prints a plan only. It does not inspect the machine, request elevation, start a capture, or certify
+readiness. Only the owner may operate Packet Monitor on an authorized disposable Windows system. Review
+the generated plan locally, one step at a time; do not evaluate its JSON as a script. Stop the
+experiment if another session or any filters are present, ownership is unclear, the intended component
+is absent, or that Windows build does not support the proposed metadata-only options. Do not remove
+filters, stop someone else's session, change firewall policy, or substitute a broader capture. Keep all
+raw observations in a private local directory outside the repository and outside shared/synced storage.
+
+For each separately observed component, family, transport, and path, take whole-second offsets from
+the same local time origin. The positive-control window must end strictly before the workload window
+starts, including when both are rounded to whole seconds. A loopback control can show visibility but
+cannot validate outbound observation. Record unobserved paths explicitly.
+
+After the owner has reviewed the metadata, prepare a **UTF-8 aggregate JSON summary** locally. Use
+only the exact keys below; never include hostnames, addresses, ports, file paths, raw metadata, or
+payloads. Do not guess missing counts or mark an unobserved control as observed.
+
+| JSON object | Exact fields |
+| --- | --- |
+| Root | `schema` (2), `observation` (`Egress` or `LoopbackControl`), `component`, `maximumWindowSeconds`, `samePathConfirmed`, `onlyIntendedActivity`, `control`, `workload` |
+| Both windows | `component`, `family` (`IPv4` or `IPv6`), `transport` (`TCP` or `UDP`), `pathKind` (`direct`, `vpn`, `virtual`, or `loopback`), `startSecond`, `endSecond`, `lost`, `wrapped` |
+| Control only | `positiveObserved`, `outboundPositiveObserved` |
+| Workload only | `attributedOutbound`, `unattributedOutbound`, `attributionComplete` |
+
+Feed only that summary to the offline assessor. On Windows, run from the repository root in Command
+Prompt, replacing the example filename with the private aggregate summary location:
+
+```cmd
+python tools\validation-runs\assess-packet-observation.py < "private-aggregate-summary.json"
+```
+
+A `NONE_DETECTED_IN_SCOPED_WINDOW` result requires a visible outbound positive control and adequate
+attribution on the matching path. It says nothing about unobserved paths, times, processes or
+enforced network isolation. `OUTBOUND_OBSERVED` is a finding, not a pass, even though both valid
+scoped findings return exit code 0. `INCONCLUSIVE` and `NOT RUN` return exit code 2.
