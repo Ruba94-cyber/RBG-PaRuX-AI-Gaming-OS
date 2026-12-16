@@ -14,6 +14,76 @@ public sealed class SemanticIndexV2InventoryEvidenceTests
         }
     }
 
+    [Theory]
+    [InlineData("growth")]
+    [InlineData("same-length-change")]
+    [InlineData("cancellation")]
+    public void Interrupted_fingerprint_preserves_published_index(string interruption)
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-semantic-fingerprint-");
+        try
+        {
+            DirectoryInfo repo = temp.CreateSubdirectory("repo");
+            DirectoryInfo state = temp.CreateSubdirectory("state");
+            string path = Path.Combine(repo.FullName, "target.cs");
+            const string original = "public class Original {}";
+            const string updated = "public class Updated {}";
+            File.WriteAllText(path, original);
+
+            var graph = new ContextGraphStore(state.FullName);
+            var index = new RepoIndexService(graph) { GitHistoryEvidenceProviderForTest = _ =>
+                new Dictionary<string, (int CommitCount, long LastCommitUnix)>() };
+            int publishes = 0;
+            var service = new SemanticIndexV2Service(state.FullName, index) { BeforePublishForTests = () => publishes++ };
+            service.Register(new RegisterSemanticRepositoryRequest { Alias = "fixture", RepositoryRoot = repo.FullName });
+            var request = new SemanticIndexSyncRequest { Aliases = ["fixture"] };
+            var initial = Assert.Single(service.Sync(request).Repositories);
+            var originalSymbol = Assert.Single(graph.ListEntities("symbol"), row => row.Name == "Original");
+
+            File.WriteAllText(path, updated + new string(' ', 128 * 1024));
+            using var cancellation = new CancellationTokenSource();
+            int chunks = 0;
+            publishes = 0;
+            service.BeforeFingerprintOpenForTests = () =>
+            {
+                if (interruption == "growth")
+                {
+                    using var stream = File.OpenWrite(path);
+                    stream.SetLength(SemanticIndexV2Service.MaximumIndexedFileBytes + 1);
+                }
+                else if (interruption == "same-length-change")
+                {
+                    File.SetLastWriteTimeUtc(path, new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+                }
+            };
+            service.AfterFingerprintChunkForTests = () =>
+            {
+                chunks++;
+                if (interruption == "cancellation") cancellation.Cancel();
+            };
+
+            if (interruption == "cancellation")
+                Assert.ThrowsAny<OperationCanceledException>(() => service.Sync(request, cancellationToken: cancellation.Token));
+            else
+                Assert.Equal("Repository scan was incomplete. Its previous index was kept.",
+                    Assert.Throws<IOException>(() => service.Sync(request)).Message);
+            Assert.Equal(interruption == "cancellation" ? 1 : 0, chunks);
+            Assert.Equal(0, publishes);
+            Assert.Equal(initial.SyncedUtc, Assert.Single(service.ListRepositories()).LastSyncedUtc);
+            Assert.Contains(graph.ListEntities("symbol"), row => row.Id == originalSymbol.Id);
+            Assert.DoesNotContain(graph.ListEntities("symbol"), row => row.Name == "Updated");
+
+            service.BeforeFingerprintOpenForTests = null;
+            service.AfterFingerprintChunkForTests = null;
+            File.WriteAllText(path, updated);
+            var settled = Assert.Single(service.Sync(request).Repositories);
+            Assert.Equal(1, settled.ChangedFiles);
+            Assert.False(settled.FullRebuild);
+            Assert.Contains(graph.ListEntities("symbol"), row => row.Name == "Updated");
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
     [UnixPermissionFact]
     public void Unreadable_subtree_is_not_removal_evidence_and_a_complete_retry_can_remove_files()
     {

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
 using PaRuX.Contracts;
@@ -86,6 +87,8 @@ public sealed partial class SemanticIndexV2Service
     private readonly string _databaseDirectory;
     internal Func<CancellationToken, ITypeScriptDeclarationSource?>? TypeScriptSourceForTests { get; set; }
     internal Func<CancellationToken, IPythonDeclarationSource?>? PythonSourceForTests { get; set; }
+    internal Action? BeforeFingerprintOpenForTests { get; set; }
+    internal Action? AfterFingerprintChunkForTests { get; set; }
     private bool MayHavePython => PythonSourceForTests != null || PythonSyntaxPack.AppPackMayBePresent;
     private bool MayHaveTypeScript => TypeScriptSourceForTests != null || TypeScriptSyntaxPack.AppPackMayBePresent;
     private bool _initialized;
@@ -504,7 +507,7 @@ ON CONFLICT(alias) DO UPDATE SET
             if (info.Length > MaximumIndexedFileBytes) continue;
             if (!previous.TryGetValue(relative, out FileFingerprint? old))
             {
-                current[relative] = Fingerprint(file, info);
+                current[relative] = Fingerprint(file, info, cancellationToken);
                 added++;
                 continue;
             }
@@ -520,7 +523,7 @@ ON CONFLICT(alias) DO UPDATE SET
                 continue;
             }
 
-            FileFingerprint fresh = Fingerprint(file, info);
+            FileFingerprint fresh = Fingerprint(file, info, cancellationToken);
             current[relative] = fresh;
             if (string.Equals(old.Sha256, fresh.Sha256, StringComparison.OrdinalIgnoreCase)) unchanged++;
             else changed++;
@@ -922,12 +925,55 @@ FROM semantic_repositories r ORDER BY r.alias COLLATE NOCASE;";
         return result;
     }
 
-    private static FileFingerprint Fingerprint(string path, FileInfo info)
+    private FileFingerprint Fingerprint(string path, FileInfo info, CancellationToken ct)
     {
-        using FileStream stream = new(path, FileMode.Open, FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.SequentialScan);
-        string sha = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
-        return new FileFingerprint(info.Length, info.LastWriteTimeUtc.Ticks, sha);
+        const int chunkSize = 64 * 1024;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            long expectedLength = info.Length;
+            DateTime expectedWrite = info.LastWriteTimeUtc;
+            DateTime expectedCreation = info.CreationTimeUtc;
+            BeforeFingerprintOpenForTests?.Invoke();
+            ct.ThrowIfCancellationRequested();
+            using FileStream stream = new(path, FileMode.Open, FileAccess.Read,
+                FileShare.Read, chunkSize, FileOptions.SequentialScan);
+            bool HandleMatches() => stream.Length == expectedLength
+                && File.GetLastWriteTimeUtc(stream.SafeFileHandle) == expectedWrite
+                && File.GetCreationTimeUtc(stream.SafeFileHandle) == expectedCreation;
+            if (expectedLength < 0 || expectedLength > MaximumIndexedFileBytes || !HandleMatches())
+                throw new InvalidDataException("Repository file changed before fingerprinting.");
+
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(chunkSize);
+            try
+            {
+                long remaining = expectedLength;
+                while (remaining > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    int read = stream.Read(buffer, 0, (int)Math.Min(chunkSize, remaining));
+                    if (read == 0) throw new InvalidDataException("Repository file changed while fingerprinting.");
+                    hash.AppendData(buffer, 0, read);
+                    remaining -= read;
+                    AfterFingerprintChunkForTests?.Invoke();
+                }
+            }
+            finally { ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
+
+            ct.ThrowIfCancellationRequested();
+            var after = new FileInfo(path);
+            if (!HandleMatches() || after.Length != expectedLength
+                || after.LastWriteTimeUtc != expectedWrite || after.CreationTimeUtc != expectedCreation)
+                throw new InvalidDataException("Repository file changed while fingerprinting.");
+            string sha = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+            return new FileFingerprint(expectedLength, expectedWrite.Ticks, sha);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or System.Security.SecurityException)
+        {
+            throw new IOException("Repository scan was incomplete. Its previous index was kept.", ex);
+        }
     }
 
     internal static bool IsIndexableFile(string path)
