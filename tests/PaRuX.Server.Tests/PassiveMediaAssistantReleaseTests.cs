@@ -69,6 +69,28 @@ public sealed class PassiveMediaAssistantReleaseTests
         Assert.Equal(stops, attempts);
     }
 
+    [Theory]
+    [InlineData("Busy", true, false, "DeferredBusy", 0)]
+    [InlineData("Busy", false, false, "Unconfirmed", 0)]
+    [InlineData("Busy", true, true, "Unconfirmed", 0)]
+    [InlineData("Unavailable", true, false, "Unconfirmed", 0)]
+    [InlineData("Idle", true, false, "Unconfirmed", 1)]
+    public async Task Only_a_current_busy_observation_defers_and_a_failed_stop_never_defers(
+        string state, bool ownedAfter, bool expires, string expected, int expectedStops)
+    {
+        using var budget = new CancellationTokenSource();
+        int stops = 0;
+        bool current = true;
+        var result = await PassiveMediaAssistantRelease.ObserveAndTryStopAsync(() => current, _ =>
+        {
+            current = ownedAfter;
+            if (expires) budget.Cancel();
+            return Task.FromResult(Enum.Parse<PassiveMediaAssistantRelease.Observation>(state));
+        }, canCommit => { Assert.True(canCommit()); stops++; return false; }, default, budget.Token);
+        Assert.Equal(expected, result.ToString());
+        Assert.Equal(expectedStops, stops);
+    }
+
     [Fact]
     public async Task Idle_answer_after_probe_budget_expires_does_not_authorize_stop()
     {

@@ -31,7 +31,7 @@ public static class TextInferenceQuiescence
 
     // A background retirement should not treat an unsupported probe or missing listener
     // as proof that a resident was idle. Explicit media swaps retain their own fallback.
-    internal static async Task WaitForPassiveIdleAsync(TimeSpan timeout, TextLaunchBinding launch, int port,
+    internal static async Task<PassiveMediaAssistantRelease.Observation> ObservePassiveAssistantAsync(TextLaunchBinding launch, int port,
         Func<bool> isCurrent, CancellationToken cancellationToken)
     {
         string endpoint = "http://127.0.0.1:" + port;
@@ -47,16 +47,35 @@ public static class TextInferenceQuiescence
         Task<HttpResponseMessage> ReadAsync(string path, CancellationToken token) =>
             client.GetAsync(endpoint + path, token);
 
-        await WaitForObservedIdleAsync(timeout, async token =>
+        return await ObservePassiveAssistantSlotsAsync(async token =>
         {
-            if (!isCurrent()) return new SlotProbe(SlotState.Unsupported, 0, 0);
             if (await IsSleepingAsync(token, ReadAsync, requireUnambiguous: true).ConfigureAwait(false))
                 return new SlotProbe(SlotState.Idle, 0, 0, ServerResponded: true);
-            return await ProbeSlotsEndpointAsync(endpoint + "/slots", port, token, ReadAsync)
-                .ConfigureAwait(false);
-        }, static _ => Task.FromResult(false),
-            static () => MediaExecutionCoordinator.Current.Snapshot().ActiveTextReaders > 0, cancellationToken,
-            requirePositiveIdle: true).ConfigureAwait(false);
+            return await ProbeSlotsEndpointAsync(endpoint + "/slots", port, token, ReadAsync).ConfigureAwait(false);
+        }, isCurrent, static () => MediaExecutionCoordinator.Current.Snapshot().ActiveTextReaders > 0,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<PassiveMediaAssistantRelease.Observation> ObservePassiveAssistantSlotsAsync(
+        Func<CancellationToken, Task<SlotProbe>> readSlots, Func<bool> isCurrent, Func<bool> hasCoreReaders,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!isCurrent()) return PassiveMediaAssistantRelease.Observation.Unavailable;
+        SlotProbe probe = await readSlots(ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (!isCurrent()) return PassiveMediaAssistantRelease.Observation.Unavailable;
+
+        // Only a fresh, valid Busy slot table on the authenticated listener
+        // may defer. Unknown/read failure/foreign listener cannot schedule a retry.
+        return probe switch
+        {
+            { State: SlotState.Busy, Processing: > 0 } when probe.Processing <= probe.Slots =>
+                PassiveMediaAssistantRelease.Observation.Busy,
+            { State: SlotState.Idle, Slots: >= 0, Processing: 0 } when !hasCoreReaders() =>
+                PassiveMediaAssistantRelease.Observation.Idle,
+            _ => PassiveMediaAssistantRelease.Observation.Unavailable
+        };
     }
 
     internal static async Task WaitForObservedIdleAsync(TimeSpan timeout,

@@ -33,10 +33,14 @@ public sealed class MediaIdleReleaseService
         long? ExplicitIdleStartTransition = null);
 
     internal sealed record AssistantReleaseAttempt(bool? Confirmed,
-        Func<CancellationToken, Task<AssistantReleaseAttempt>>? RetryBeforeProbe = null, bool ProcessGateBusy = false)
+        Func<CancellationToken, Task<AssistantReleaseAttempt>>? RetryBeforeStop = null,
+        bool ProcessGateBusy = false, bool SlotsBusy = false)
     {
         internal static AssistantReleaseAttempt BusyBeforeProbe(
-            Func<CancellationToken, Task<AssistantReleaseAttempt>>? retry) => new(false, retry, true);
+            Func<CancellationToken, Task<AssistantReleaseAttempt>>? retry) => new(false, retry, ProcessGateBusy: true);
+
+        internal static AssistantReleaseAttempt BusySlotsBeforeStop(
+            Func<CancellationToken, Task<AssistantReleaseAttempt>> retry) => new(false, retry, SlotsBusy: true);
     }
 
     internal sealed record Hooks(
@@ -296,12 +300,12 @@ public sealed class MediaIdleReleaseService
                 if (!CanContinue("Gaming Mode interrupted the idle cycle during cache release; the timer did not touch the media assistant.", freed))
                     return;
 
-                // The first callback captures the exact launch. Only an
-                // unattempted probe with a retained launch can be resumed.
+                // The first callback captures the exact launch. Deferral is
+                // allowed only before attempting its stop.
                 assistant = await AttemptAssistant(ct => _hooks.ReleaseAssistant(ct, actionScope)).ConfigureAwait(false);
             }
 
-            for (int attempt = 0; assistant.ProcessGateBusy && assistant.RetryBeforeProbe is { } retry
+            for (int attempt = 0; (assistant.ProcessGateBusy || assistant.SlotsBusy) && assistant.RetryBeforeStop is { } retry
                 && attempt < BusyRetryCount; attempt++)
             {
                 // Do not hold maintenance capacity while the foreground
@@ -362,6 +366,7 @@ public sealed class MediaIdleReleaseService
                 true => " The verified media assistant process exited; memory recovery is not measured.",
                 false when assistantError is not null => " Media assistant release failed: " + assistantError + ".",
                 false when assistant.ProcessGateBusy => " No media assistant probe was admitted; its process gate was busy.",
+                false when assistant.SlotsBusy => " The same media assistant still reported occupied text slots at the last check; no stop was attempted.",
                 false => " The media assistant could not be safely unloaded.",
                 null => " No media assistant stop was confirmed."
             };

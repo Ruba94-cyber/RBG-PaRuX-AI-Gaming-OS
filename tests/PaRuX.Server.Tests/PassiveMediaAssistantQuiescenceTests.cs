@@ -47,6 +47,29 @@ public sealed class PassiveMediaAssistantQuiescenceTests
         Assert.Equal(0, fallbackCalls);
     }
 
+    [Theory]
+    [InlineData("Busy", 2, 1, true, false, "Busy")]
+    [InlineData("Busy", 0, 1, true, false, "Unavailable")]
+    [InlineData("Busy", 2, 0, true, false, "Unavailable")]
+    [InlineData("Busy", 2, 1, false, false, "Unavailable")]
+    [InlineData("Malformed", 2, 1, true, false, "Unavailable")]
+    [InlineData("Unsupported", 2, 1, true, true, "Unavailable")]
+    [InlineData("TextServerAbsent", 0, 0, true, false, "Unavailable")]
+    [InlineData("Idle", 2, 0, true, true, "Unavailable")]
+    [InlineData("Idle", 2, 0, true, false, "Idle")]
+    public async Task A_passive_slot_result_must_be_fresh_positive_and_owned(
+        string state, int slots, int processing, bool currentAfter, bool reader, string expected)
+    {
+        bool current = true;
+        var result = await TextInferenceQuiescence.ObservePassiveAssistantSlotsAsync(_ =>
+        {
+            current = currentAfter;
+            return Task.FromResult(new TextInferenceQuiescence.SlotProbe(
+                Enum.Parse<TextInferenceQuiescence.SlotState>(state), slots, processing));
+        }, () => current, () => reader, default);
+        Assert.Equal(expected, result.ToString());
+    }
+
     [Fact]
     public async Task Cold_explicit_swap_still_accepts_no_listener_and_an_unsupported_responder()
     {

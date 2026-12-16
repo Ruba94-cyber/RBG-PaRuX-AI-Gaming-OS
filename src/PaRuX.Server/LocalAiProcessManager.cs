@@ -2786,10 +2786,12 @@ public sealed class LocalAiProcessManager
                 using var probeBudget = CancellationTokenSource.CreateLinkedTokenSource(caller);
                 TimeSpan limit = TimeSpan.FromSeconds(5);
                 probeBudget.CancelAfter(limit);
-                bool? confirmed = await PassiveMediaAssistantRelease.TryStopAsync(
-                    StillOwned, token => TextInferenceQuiescence.WaitForPassiveIdleAsync(limit, launch, port, IsCurrent, token),
+                var observed = await PassiveMediaAssistantRelease.ObserveAndTryStopAsync(
+                    StillOwned, token => TextInferenceQuiescence.ObservePassiveAssistantAsync(launch, port, IsCurrent, token),
                     canCommit => TryStopObservedAssistant(launch, canCommit), caller, probeBudget.Token).ConfigureAwait(false);
-                return new(confirmed);
+                if (observed == PassiveMediaAssistantRelease.StopOutcome.DeferredBusy && MatchesRecorded())
+                    return MediaIdleReleaseService.AssistantReleaseAttempt.BusySlotsBeforeStop(token => Attempt(token, retry: true));
+                return new(observed == PassiveMediaAssistantRelease.StopOutcome.Exited);
             }
             finally { _gate.Release(); }
         }

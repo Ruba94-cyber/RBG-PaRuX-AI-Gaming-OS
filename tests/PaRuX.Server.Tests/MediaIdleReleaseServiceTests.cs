@@ -590,6 +590,60 @@ public sealed class MediaIdleReleaseServiceTests
         Assert.Equal(state, rig.Service.Snapshot().State);
     }
 
+    [Theory]
+    [InlineData("drained", 1, 1, "released")]
+    [InlineData("unavailable", 1, 0, "partially-released")]
+    [InlineData("stop-failed", 1, 1, "partially-released")]
+    [InlineData("replacement", 0, 0, "partially-released")]
+    [InlineData("gaming", 0, 0, "skipped")]
+    [InlineData("cancelled", 0, 0, "armed")]
+    [InlineData("exhausted", MediaIdleReleaseService.BusyRetryCount, 0, "partially-released")]
+    public async Task Positive_busy_slots_defer_only_the_same_assistant_with_one_cache_release(
+        string outcome, int resumedProbes, int expectedStops, string state)
+    {
+        bool retired = false, current = true;
+        int probes = 0, stops = 0;
+        var rig = new Rig(captureEpoch: () => () => retired);
+        async Task<MediaIdleReleaseService.AssistantReleaseAttempt> Resume(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!current) return new(null);
+            Assert.Equal("media-idle:release", rig.Coordinator.Snapshot().ActiveOwner);
+            probes++;
+            var observe = outcome switch
+            {
+                "exhausted" => PassiveMediaAssistantRelease.Observation.Busy,
+                "unavailable" => PassiveMediaAssistantRelease.Observation.Unavailable,
+                _ => PassiveMediaAssistantRelease.Observation.Idle
+            };
+            var result = await PassiveMediaAssistantRelease.ObserveAndTryStopAsync(
+                () => current,
+                _ => Task.FromResult(observe),
+                fence => { Assert.True(fence()); stops++; return outcome == "drained"; },
+                token, default);
+            return result == PassiveMediaAssistantRelease.StopOutcome.DeferredBusy
+                ? MediaIdleReleaseService.AssistantReleaseAttempt.BusySlotsBeforeStop(Resume)
+                : new(result == PassiveMediaAssistantRelease.StopOutcome.Exited);
+        }
+        rig.AssistantAttempt = () => MediaIdleReleaseService.AssistantReleaseAttempt.BusySlotsBeforeStop(Resume);
+        (await rig.Coordinator.AcquireAsync("media:image", default)).Dispose();
+        (await rig.WaitForDelayAsync(0)).SetResult();
+        for (int i = 1; i <= (outcome == "exhausted" ? MediaIdleReleaseService.BusyRetryCount : 1); i++)
+        {
+            var delay = await rig.WaitForDelayAsync(i);
+            using (var reader = await rig.Coordinator.AcquireTextAsync("foreground", default)) { }
+            if (outcome == "replacement") current = false;
+            if (outcome == "gaming") retired = true;
+            if (outcome == "cancelled") rig.Service.CancelPending();
+            delay.SetResult();
+        }
+        await rig.Service.WhenIdleForTests();
+        Assert.Equal((resumedProbes, expectedStops, 1, 1, state),
+            (probes, stops, rig.FreeCalls, rig.AssistantCalls, rig.Service.Snapshot().State));
+        if (outcome == "exhausted")
+            Assert.Contains("still reported occupied text slots", rig.Service.Snapshot().Message);
+    }
+
     [Fact]
     public async Task Busy_idle_release_does_not_queue_a_writer_or_delay_new_text()
     {
