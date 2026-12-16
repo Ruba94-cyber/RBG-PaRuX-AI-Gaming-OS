@@ -2633,18 +2633,12 @@ namespace PaRuX.Services
                 return;
             }
 
-            // Preserve the existing ordinary alternate-selection path. It
-            // checks the saved digest at read time, not a held file lease.
-            string? actualDigest = source is null ? null : await CaptureCharacterImageAsync(source);
-            if (!ReferenceEquals(owner, Conversation) || revision != ConversationRevision || owner.Id != ownerId
-                || IsBusy || GamingManager.Current.IsActive || !ChatCharacterReferencePolicy.MaySwitchReferenceSet(owner, marker)) return;
-            if (actualDigest is null || !string.Equals(actualDigest, expectedDigest, StringComparison.OrdinalIgnoreCase))
+            if (source is null || !await TrySaveStoredCharacterReferenceSwitchAsync(owner, marker, index, revision))
             {
-                RecordCharacterNotice(T("That reference number is invalid, or the saved local image is missing or changed. Nothing was switched.",
-                    "Il numero del riferimento non è valido, oppure l’immagine locale manca o è cambiata. Il riferimento attivo non è cambiato."), error: true);
-                return;
+                ReportUnchanged(T("The reference could not be verified or saved. The active reference did not change.",
+                    "Non è stato possibile verificare o salvare il riferimento. Il riferimento attivo non è cambiato."), true,
+                    () => ChatCharacterReferencePolicy.MaySwitchReferenceSet(owner, marker));
             }
-            RecordCharacterReferenceSet(marker.Attachments, marker.CharacterReferenceDigests!, index);
 
             void ReportUnchanged(string text, bool error, Func<bool> stillApplies)
             {

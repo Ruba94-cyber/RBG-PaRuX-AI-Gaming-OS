@@ -63,23 +63,91 @@ public sealed class CharacterReferenceSwitchSelectionTests
         Assert.Equal((marker.Attachments[1].Id, Second, 2), (alternate.Image?.Id, alternate.Digest, alternate.Index));
         Assert.Equal((marker.Attachments[0].Id, First, 1), (current.Image?.Id, current.Digest, current.Index));
     }
-    [Fact]
-    public void Existing_command_answers_noops_before_reading_and_keeps_ordinary_switch_path()
+    [Theory]
+    [InlineData("order")]
+    [InlineData("same metadata replacement")]
+    [InlineData("digest")]
+    [InlineData("invalid duplicate")]
+    [InlineData("another active reference")]
+    public void Reviewed_target_rejects_changed_order_identity_digest_or_selection(string change)
     {
-        const string relative = "src/PaRuX.App/Services/ChatSession.cs";
-        DirectoryInfo? root = new(AppContext.BaseDirectory);
-        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
-        Assert.NotNull(root);
-        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        var (owner, marker) = Fixture();
+        var review = Assert.IsType<StoredReferenceSwitch>(CaptureStoredReferenceSwitch(owner, marker, 2, 1024));
+        Assert.Equal(marker.Attachments[1].Id, review.Selected.Id);
+        Assert.True(review.Matches(owner));
+        switch (change)
+        {
+            case "order":
+                marker.Attachments.Reverse();
+                marker.CharacterReferenceDigests!.Reverse();
+                marker.CharacterReferenceIndex = 2;
+                break;
+            case "same metadata replacement":
+                marker.Attachments[1] = review.Selected.CopyAttachment();
+                break;
+            case "digest":
+                marker.CharacterReferenceDigests![1] = new string('c', 64);
+                break;
+            case "invalid duplicate":
+                marker.Attachments[0].Id = marker.Attachments[1].Id;
+                break;
+            default:
+                marker.CharacterReferenceIndex = 2;
+                marker.CharacterReferenceDigest = Second;
+                break;
+        }
+        Assert.False(review.Matches(owner));
+    }
+
+    [Fact]
+    public void Closed_or_active_story_and_noop_never_admit_a_new_reference_marker()
+    {
+        foreach (string lifecycle in new[] { "closed", "active" })
+        {
+            var (owner, marker) = Fixture(lifecycle);
+            Assert.Null(CaptureStoredReferenceSwitch(owner, marker, 2, 1024));
+        }
+        var (chat, current) = Fixture();
+        Assert.Null(CaptureStoredReferenceSwitch(chat, current, 1, 1024));
+    }
+
+    [Fact]
+    public void Existing_command_answers_noops_before_reading_and_switches_only_after_a_held_lease_checkpoint()
+    {
+        string source = Read("ChatSession.cs");
         int begin = source.IndexOf("private async Task SendCharacterReferenceSetTurnAsync", StringComparison.Ordinal);
         int noOp = source.IndexOf("source is not null && index == marker.CharacterReferenceIndex", begin, StringComparison.Ordinal);
-        int read = source.IndexOf("await CaptureCharacterImageAsync(source)", begin, StringComparison.Ordinal);
-        int commit = source.IndexOf("RecordCharacterReferenceSet(marker.Attachments, marker.CharacterReferenceDigests!, index);", begin, StringComparison.Ordinal);
-        int notice = source.IndexOf("void ReportUnchanged", begin, StringComparison.Ordinal);
+        int guard = source.IndexOf("!ChatCharacterReferencePolicy.MaySwitchReferenceSet(owner, marker)", noOp, StringComparison.Ordinal);
+        int checkpoint = source.IndexOf("await TrySaveStoredCharacterReferenceSwitchAsync(owner, marker, index, revision)", guard, StringComparison.Ordinal);
+        int notice = source.IndexOf("void ReportUnchanged", checkpoint, StringComparison.Ordinal);
         int end = source.IndexOf("private void ReviewCharacterReferences", begin, StringComparison.Ordinal);
-        Assert.True(begin >= 0 && noOp > begin && read > noOp && commit > read && notice > commit && end > notice);
+        Assert.True(begin >= 0 && noOp > begin && guard > noOp && checkpoint > guard && notice > checkpoint && end > notice);
+        Assert.Contains("The active reference did not change", source[checkpoint..notice]);
         Assert.Contains("PublishWholeSceneEditRow(new(owner, ownerId, revision, message, null))", source[notice..end]);
         Assert.DoesNotContain("Persist(", source[notice..end]);
         Assert.DoesNotContain("HistoryStore.Save", source[notice..end]);
+
+        string file = Read("ChatSession.CharacterViewerPin.cs");
+        string method = file.Split("TrySaveStoredCharacterReferenceSwitchAsync", StringSplitOptions.None)[1]
+            .Split("TryPinCharacterImageAsync", StringSplitOptions.None)[0];
+        Assert.Contains("ConversationRevision == visit", method);
+        Assert.Contains("ConversationChanged += Retire", method);
+        Assert.Contains("gaming.StateChanged += RetireForGaming", method);
+        Assert.Contains("review.Matches(owner)", method);
+        Assert.Contains("using FileStream sourceLease = ChatCharacterReferencePolicy.OpenViewerPinSource", method);
+        Assert.Contains("CaptureViewerPinDigestAsync(", method);
+        Assert.Contains("string.Equals(digest, review.Selected.Digest", method);
+        Assert.Contains("owner.Messages.Remove(notice); owner.Messages.Remove(pin);", method);
+        Assert.True(method.IndexOf("saved = HistoryStore.Save(owner, localCheckpoint);", StringComparison.Ordinal)
+            < method.IndexOf("MessageAdded?.Invoke(pin);", StringComparison.Ordinal));
+    }
+
+    private static string Read(string file)
+    {
+        string relative = Path.Combine("src", "PaRuX.App", "Services", file);
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        return File.ReadAllText(Path.Combine(root.FullName, relative));
     }
 }

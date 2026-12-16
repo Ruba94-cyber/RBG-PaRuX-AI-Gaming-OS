@@ -3445,6 +3445,48 @@ internal static class ChatCharacterReferencePolicy
         return (SingleImage([marker.Attachments[number - 1]], limit), marker.CharacterReferenceDigests![number - 1], number);
     }
 
+    internal sealed record StoredReferenceEntry(ChatAttachment Attachment, string Id, string Name, string Path,
+        string MediaType, long Size, string? Job, string Digest)
+    {
+        internal ChatAttachment CopyAttachment() => new()
+        { Id = Id, FileName = Name, LocalPath = Path, MediaType = MediaType, SizeBytes = Size, MediaJobId = Job };
+
+        internal bool Matches(ChatAttachment image, string digest) =>
+            ReferenceEquals(Attachment, image) && Id == image.Id && Name == image.FileName && Path == image.LocalPath
+            && MediaType == image.MediaType && Size == image.SizeBytes && Job == image.MediaJobId && Digest == digest;
+    }
+
+    internal sealed record StoredReferenceSwitch(string OwnerId, ChatMessage Marker, string? MarkerId, int Active,
+        int Target, IReadOnlyList<StoredReferenceEntry> Entries)
+    {
+        internal StoredReferenceEntry Selected => Entries[Target - 1];
+
+        internal bool Matches(Conversation owner) =>
+            owner.Id == OwnerId && MaySwitchReferenceSet(owner, Marker) && Marker.MessageId == MarkerId
+            && Marker.CharacterReferenceIndex == Active && Marker.Attachments.Count == Entries.Count
+            && Marker.CharacterReferenceDigests is { } digests
+            && Entries.Select((entry, i) => entry.Matches(Marker.Attachments[i], digests[i])).All(matches => matches);
+    }
+
+    internal static StoredReferenceSwitch? CaptureStoredReferenceSwitch(Conversation owner, ChatMessage marker,
+        int target, long limit)
+    {
+        if (string.IsNullOrEmpty(owner.Id) || !MaySwitchReferenceSet(owner, marker)
+            || target < 1 || target > marker.Attachments.Count || target == marker.CharacterReferenceIndex)
+            return null;
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var entries = new List<StoredReferenceEntry>(marker.Attachments.Count);
+        for (int i = 0; i < marker.Attachments.Count; i++)
+        {
+            if (SingleImage([marker.Attachments[i]], limit) is not { } image || string.IsNullOrWhiteSpace(image.Id)
+                || !paths.Add(image.LocalPath) || !ids.Add(image.Id)) return null;
+            entries.Add(new(marker.Attachments[i], image.Id, image.FileName, image.LocalPath, image.MediaType, image.SizeBytes,
+                image.MediaJobId, marker.CharacterReferenceDigests![i]));
+        }
+        return new(owner.Id, marker, marker.MessageId, marker.CharacterReferenceIndex!.Value, target, entries);
+    }
+
     private static bool HasValidReferenceSet(ChatMessage marker) =>
         marker.CharacterReferenceDigests is { Count: >= 2 and <= MaximumReferenceSetCount } digests
         && marker.Attachments?.Count == digests.Count && marker.CharacterReferenceIndex is int index
