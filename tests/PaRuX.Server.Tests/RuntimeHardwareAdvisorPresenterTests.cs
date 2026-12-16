@@ -479,6 +479,75 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
             RuntimeHardwareAdvisorPresenter.Build(hardware, null, italian: false));
     }
 
+    [Theory]
+    [InlineData("amd", 0L, "0 MiB")]
+    [InlineData("intel", 1L, "<1 MiB")]
+    [InlineData("intel", 1073741824L, "1,024 MiB")]
+    public void Reports_a_verified_snapshot_as_budget_not_active_inference(string vendor, long remaining, string amount)
+    {
+        DateTime now = new(2026, 12, 16, 1, 10, 23, DateTimeKind.Utc);
+        var hardware = VulkanHardware(vendor, remaining, now.AddSeconds(-30));
+        string en = RuntimeHardwareAdvisorPresenter.Build(hardware, null, false, now);
+        string it = RuntimeHardwareAdvisorPresenter.Build(hardware, null, true, now);
+        Assert.Contains($"{amount} of remaining dedicated budget for the selected Vulkan adapter", en);
+        Assert.Contains("2026-12-16 01:09:53 UTC", en);
+        Assert.Contains("not a reservation or proof of active inference", en);
+        Assert.Contains("budget dedicato residuo", it);
+        Assert.DoesNotContain("666", en); // The unbound legacy observation is not used.
+    }
+
+    [Theory]
+    [InlineData("stale")]
+    [InlineData("future")]
+    [InlineData("local")]
+    [InlineData("null")]
+    [InlineData("negative")]
+    [InlineData("too-large")]
+    [InlineData("ambiguous")]
+    [InlineData("unplugged")]
+    [InlineData("capacity-changed")]
+    [InlineData("wrong-vendor")]
+    [InlineData("uma")]
+    public void Does_not_substitute_free_budget_if_the_exact_observation_is_unconfirmed(string difference)
+    {
+        DateTime now = new(2026, 12, 16, 1, 10, 23, DateTimeKind.Utc);
+        var hardware = VulkanHardware("amd", 1024, now);
+        var selected = hardware.AcceleratorProfile!;
+        switch (difference)
+        {
+            case "stale": selected.DedicatedHeadroom = new(1024, now.AddSeconds(-31)); break;
+            case "future": selected.DedicatedHeadroom = new(1024, now.AddTicks(1)); break;
+            case "local": selected.DedicatedHeadroom = new(1024, now.ToLocalTime()); break;
+            case "null": selected.DedicatedHeadroom = null; break;
+            case "negative": selected.DedicatedHeadroom = new(-1, now); break;
+            case "too-large": selected.DedicatedHeadroom = new(selected.DedicatedVideoMemoryBytes + 1, now); break;
+            case "ambiguous": hardware.GpuAdapters.Add(new() { Index = 1, Name = selected.AdapterName!, VendorId = 0x1002 }); break;
+            case "unplugged": hardware.GpuAdapters[0].Name = "Other adapter"; break;
+            case "capacity-changed": hardware.GpuAdapters[0].DedicatedVideoMemoryBytes--; break;
+            case "wrong-vendor": hardware.GpuAdapters[0].VendorId = 0x8086; break;
+            case "uma": hardware.GpuAdapters[0].Name = selected.AdapterName = "AMD Radeon 780M"; break;
+        }
+        string en = RuntimeHardwareAdvisorPresenter.Build(hardware, null, false, now);
+        Assert.Contains("remaining dedicated budget for the selected Vulkan adapter is not confirmed", en);
+        Assert.DoesNotContain("Windows reported ", en);
+        Assert.DoesNotContain("666", en);
+    }
+
+    private static RuntimeManagerHardwareStatus VulkanHardware(string vendor, long bytes, DateTime at)
+    {
+        const long capacity = 16L * 1024 * 1024 * 1024;
+        const string label = "General discrete adapter";
+        return new()
+        {
+            GpuInventoryAvailable = true, GpuInventorySource = "dxgi", VramFreeMib = 666,
+            GpuAdapters = [new() { Name = label, VendorId = vendor == "amd" ? 0x1002u : 0x8086u,
+                DedicatedVideoMemoryBytes = capacity }],
+            AcceleratorProfile = new() { AdapterName = label, Vendor = vendor,
+                GpuPresent = true, AcceleratorEligible = true, Backend = "text-vulkan", InventorySource = "dxgi",
+                DedicatedVideoMemoryBytes = capacity, DedicatedHeadroom = new(bytes, at) }
+        };
+    }
+
     private static RuntimeManagerHardwareStatus NvidiaHardware() => new()
     {
         GpuInventoryAvailable = true, GpuInventorySource = "dxgi",

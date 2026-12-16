@@ -61,6 +61,10 @@ internal static class RuntimeHardwareAdvisorPresenter
     }
 
     internal static string Build(RuntimeManagerHardwareStatus hardware, RuntimePerformanceProfileSelection? savedBenchmark, bool italian)
+        => Build(hardware, savedBenchmark, italian, DateTime.UtcNow);
+
+    internal static string Build(RuntimeManagerHardwareStatus hardware, RuntimePerformanceProfileSelection? savedBenchmark,
+        bool italian, DateTime nowUtc)
     {
         string T(string en, string it) => italian ? it : en;
         var culture = CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US");
@@ -132,6 +136,26 @@ internal static class RuntimeHardwareAdvisorPresenter
             recommendations.Add(T("Memory: dedicated VRAM usage is unavailable for this sample. That is not a measured zero or evidence of the active inference adapter.",
                 "Memoria: l’utilizzo della VRAM dedicata non è disponibile per questo campione. Non equivale a zero misurato e non identifica l’adattatore attivo."));
 
+        // A selected DXGI local-memory budget is independent of the adapter-wide
+        // usage above. Do not derive it by subtracting or use legacy free MB.
+        if (backend == "Vulkan" && accelerator is { InventorySource: "dxgi", Vendor: "amd" or "intel",
+            SharedMemoryPrimary: false, DedicatedVideoMemoryBytes: > 0 } selected)
+        {
+            if (TryReadExactDedicatedBudget(inventory!, selected, nowUtc) is { } sample)
+            {
+                const long mib = 1024L * 1024;
+                string amount = sample.RemainingBudgetBytes is > 0 and < mib
+                    ? "<1 MiB" : (sample.RemainingBudgetBytes / mib).ToString("N0", culture) + " MiB";
+                string time = sample.StatusCheckedUtc.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture);
+                recommendations.Add(T(
+                    $"Memory: Windows reported {amount} of remaining dedicated budget for the selected Vulkan adapter ({time}). This is a snapshot, not a reservation or proof of active inference.",
+                    $"Memoria: Windows ha riportato {amount} di budget dedicato residuo per l’adattatore Vulkan selezionato ({time}). È un’istantanea, non una riserva né una prova di inferenza attiva."));
+            }
+            else
+                recommendations.Add(T("Memory: remaining dedicated budget for the selected Vulkan adapter is not confirmed. This is not a measured zero.",
+                    "Memoria: il budget dedicato residuo per l’adattatore Vulkan selezionato non è confermato. Non equivale a zero misurato."));
+        }
+
         bool canRecommendGpuTuning = backend != null && !hardware.GamingActive && !hardware.GamingShutdownPending;
         if (savedBenchmark is { DecodeTokensPerSecond: > 0 } && double.IsFinite(savedBenchmark.DecodeTokensPerSecond))
         {
@@ -159,4 +183,22 @@ internal static class RuntimeHardwareAdvisorPresenter
             "Scelta del modello: mantieni Auto come impostazione predefinita. Usa Manuale quando serve la riproducibilità o un profilo di conformità fisso."));
         return string.Join("\n", recommendations.Select((item, index) => (index + 1).ToString(culture) + ". " + item));
     }
+
+    private static RuntimeDedicatedVramHeadroom? TryReadExactDedicatedBudget(IReadOnlyList<GpuAdapterStatus> inventory,
+        RuntimeAcceleratorProfile selected, DateTime nowUtc)
+    {
+        if (selected.AdapterName is not { Length: > 0 and <= 128 } name || string.IsNullOrWhiteSpace(name)
+            || selected.DedicatedHeadroom is not { StatusCheckedUtc: { Kind: DateTimeKind.Utc } checkedUtc } sample
+            || sample.RemainingBudgetBytes < 0 || sample.RemainingBudgetBytes > selected.DedicatedVideoMemoryBytes
+            || nowUtc.Kind != DateTimeKind.Utc || checkedUtc == default || checkedUtc > nowUtc
+            || nowUtc - checkedUtc > TimeSpan.FromSeconds(30))
+            return null;
+
+        uint vendor = selected.Vendor == "amd" ? 0x1002u : 0x8086u;
+        GpuAdapterStatus[] candidates = inventory.Where(adapter => !adapter.IsSoftware && adapter.VendorId == vendor
+            && string.Equals(adapter.Name?.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        return candidates is [var physical] && GpuMemoryTopology.IsNonNvidiaDiscreteMemoryTarget(physical)
+            && physical.DedicatedVideoMemoryBytes == selected.DedicatedVideoMemoryBytes ? sample : null;
+    }
+
 }
