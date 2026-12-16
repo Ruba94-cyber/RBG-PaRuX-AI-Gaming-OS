@@ -48,6 +48,8 @@ namespace PaRuX.Views
             public Button? EditButton;
             public FrameworkElement? SwitchBadge;
             public TextBlock? Sources;
+            public Button? CopyRetrievedSources;
+            public string? DisplayedSourceCopy;
             /// <summary>Model, locality and any fallback that produced this reply. Collapsed until Core reports them.</summary>
             public TextBlock? Provenance;
             /// <summary>Server-reported token usage of this reply (Advanced only). Collapsed when the server reported none.</summary>
@@ -1358,6 +1360,12 @@ namespace PaRuX.Views
                 else if (hasSources)
                     visuals.Sources.Text = T("Retrieved context: ", "Contesto recuperato: ") + string.Join(", ", sources!);
                 visuals.Sources.Visibility = (hasSources || hasSkill) ? Visibility.Visible : Visibility.Collapsed;
+                if (visuals.CopyRetrievedSources is { } copySources)
+                {
+                    visuals.DisplayedSourceCopy = !streaming && !message.IsError
+                        ? ChatRetrievedSourceCopy.Read(sources) : null;
+                    copySources.Visibility = visuals.DisplayedSourceCopy is null ? Visibility.Collapsed : Visibility.Visible;
+                }
             }
 
             if (visuals.Provenance != null)
@@ -1472,6 +1480,22 @@ namespace PaRuX.Views
                 visuals.Sources = sources;
                 AutomationProperties.SetAutomationId(sources, "Chat_Message_Sources_Text");
                 column.Children.Add(sources);
+                if (!owner.IsIncognito && message.Role == "assistant")
+                {
+                    var copySources = new Button
+                    {
+                        Content = T("Copy retrieved source labels", "Copia le fonti recuperate"),
+                        Visibility = Visibility.Collapsed
+                    };
+                    AutomationProperties.SetAutomationId(copySources, "Chat_Message_CopyRetrievedSources_Button");
+                    ToolTipService.SetToolTip(copySources, T(
+                        "Copies only the displayed labels, without Windows clipboard history or roaming. Other apps can read the clipboard.",
+                        "Copia solo le etichette mostrate, senza cronologia o sincronizzazione degli appunti Windows. Le altre app possono leggere gli appunti."));
+                    visuals.CopyRetrievedSources = copySources;
+                    ConfigureRetrievedSourceCopy(copySources, message, visuals, owner, visit);
+                    column.Children.Add(copySources);
+                }
+
 
                 var provenance = new TextBlock { Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
                 Style? provenanceStyle = LocalStyle("PaRuXMessageRouteTextStyle");
@@ -2469,6 +2493,46 @@ namespace PaRuX.Views
                 actions.Children.Add(checkReferenceFiles);
             actions.Children.Add(BuildMoreMessageActionsButton(message));
             return actions;
+        }
+
+        private void ConfigureRetrievedSourceCopy(Button button, ChatMessage message, MessageVisuals visuals,
+            Conversation owner, ComposerAttachmentVisit? visit)
+        {
+            long revision = ChatSession.Current.ConversationRevision;
+            button.Click += (_, _) =>
+            {
+                if (XamlRoot is not { } root) return;
+                bool OwnsSourceReceipt() => IsLoaded && button.IsLoaded && Visibility == Visibility.Visible
+                    && button.Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root)
+                    && ReferenceEquals(button.XamlRoot, root) && !owner.IsIncognito
+                    && ChatSession.Current.ConversationRevision == revision && OwnsComposerVisit(owner, visit)
+                    && _visuals.TryGetValue(message, out MessageVisuals? displayed) && ReferenceEquals(displayed, visuals)
+                    && ReferenceEquals(visuals.CopyRetrievedSources, button)
+                    && message.Role == "assistant" && !message.IsStreaming && !message.IsError
+                    && owner.Messages.Contains(message);
+                if (!OwnsSourceReceipt() || visuals.DisplayedSourceCopy is not { } text
+                    || ChatRetrievedSourceCopy.Read(message.RagSources) != text) return;
+                try
+                {
+                    var package = new DataPackage();
+                    package.SetText(text);
+                    if (!OwnsSourceReceipt() || visuals.DisplayedSourceCopy != text
+                        || ChatRetrievedSourceCopy.Read(message.RagSources) != text) return;
+                    bool copied = Clipboard.SetContentWithOptions(package, new ClipboardContentOptions
+                    {
+                        IsAllowedInHistory = false,
+                        IsRoamable = false
+                    });
+                    ShowTransientStatus(copied
+                        ? T("Retrieved source labels copied.", "Fonti recuperate copiate.")
+                        : T("Couldn't copy the source labels.", "Impossibile copiare le fonti."), OwnsSourceReceipt);
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("Retrieved source copy failed: " + ex.GetType().Name);
+                    ShowTransientStatus(T("Couldn't copy the source labels.", "Impossibile copiare le fonti."), OwnsSourceReceipt);
+                }
+            };
         }
 
         private void ConfigureMessageCopy(Button button, ChatMessage message, bool assistant)

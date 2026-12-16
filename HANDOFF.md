@@ -1,3 +1,5 @@
+- **Windows BIC-08 / Chat sources:** Copy the exact final displayed source labels of an ordinary Chat reply without copying answer text, requerying or opening documents. The explicit action requests clipboard history and roaming off and has no ordinary fallback. Sixty-six focused checks and eight inert clipboard cases passed; native WinUI and Windows clipboard were NOT RUN.
+
 - **Windows Playnite / per-display TV settings:** A failed display-role or Forget save keeps the prior routing and restores the dropdown selection. Removed cards cannot mutate remembered choices. Nineteen linked and seven inert handler checks passed; native Settings, save failures and Playnite were NOT RUN.
 
 - **Windows BIC-06 / native UI test preparation:** The existing collapsed-pane FlaUI matrix now requires real Ctrl+F to open history search and preserve search text and the unsent Chat draft. Forty-nine linked offline and seventy synthetic evidence-verifier checks passed. FlaUI, keyboard and native DPI were NOT RUN.

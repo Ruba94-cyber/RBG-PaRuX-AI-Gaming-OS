@@ -101,6 +101,19 @@ internal static class DocumentSearchCitationCopy
     }
 }
 
+/// <summary>Copies only the intact source-label receipt of an ordinary Chat reply.</summary>
+internal static class ChatRetrievedSourceCopy
+{
+    internal static string? Read(IReadOnlyList<string>? labels)
+    {
+        if (labels is not { Count: > 0 and <= 32 }) return null;
+        foreach (string label in labels)
+            if (DocumentSearchCitationCopy.ReadDisplayedLabel(label, previous: false, italian: false) is null)
+                return null;
+        return string.Join("\n", labels);
+    }
+}
+
 /// <summary>Orders only an already returned result snapshot, never the index or a file path.</summary>
 internal static class DocumentSearchResultOrder
 {
