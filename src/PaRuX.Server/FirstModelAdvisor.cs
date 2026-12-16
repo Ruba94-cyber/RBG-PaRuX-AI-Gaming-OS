@@ -190,6 +190,10 @@ public static class FirstModelAdvisor
         long? freeDisk = storage?.DestinationFreeBytes;
         long? quotaHeadroom = storage?.QuotaHeadroomBytes;
 
+        var installedPublisherRows = context is { DiscoveryFirst: true, DiscoveryCatalog: { Candidates: { } observedRows } }
+            ? observedRows.ToLookup(row => row.RepoId, StringComparer.OrdinalIgnoreCase)
+            : null;
+
         // 1. Already-installed local GGUF models (never force downloads when a fitting local model exists).
         if (context is { LocalModels: { } localModels } installedContext)
         {
@@ -241,6 +245,16 @@ public static class FirstModelAdvisor
                     rec, vram, ram, gpuName, sharedMemoryPrimary, usableSystemRamOverride,
                     installedContext.Runtime, storage, isStore, true, isAssigned, assignedRole,
                     isLocalFile: true, installedContext);
+                if (!isAssigned && contentProfile == ModelContentProfileIds.Standard && installedPublisherRows is not null
+                    && local.RepoId is { } installedRepoId
+                    && HasExactNonStandardPublisherHint(local, installedPublisherRows[installedRepoId],
+                        installedContext.DiscoveryCatalog?.LastSuccessUtc, utcNow))
+                {
+                    // A stored receipt and publisher tag can veto automatic setup,
+                    // not classify the current bytes or alter explicit routing/selection.
+                    candidate.Rank = 0;
+                    candidate.Reason += " Matching recorded publisher metadata marks this artifact as outside the Standard starter lane. Select it manually if appropriate.";
+                }
                 // The installed bonus is decided once every downloadable candidate is known (see below).
                 candidates.Add(candidate);
             }
@@ -1127,6 +1141,47 @@ public static class FirstModelAdvisor
                     && ModelLaneClassifier.Assign(file.RepoId, file.RepoFilePath, file.DeclaredTags).Lane == ModelContentProfileIds.Standard)
                     yield return file;
         }
+    }
+
+    private static bool HasExactNonStandardPublisherHint(ManagedModelInfo local,
+        IEnumerable<ModelDiscoveryCandidate> publisherRows, DateTime? lastSuccessUtc, DateTime nowUtc)
+    {
+        if (local.SplitSet is not null || local.Provenance is not { IntegrityStatus: "verified" } pin
+            || local.RepoId != pin.RepoId || !ModelDiscoveryIdentity.IsSafeRepoId(pin.RepoId)
+            || ModelRevisionIdentity.Normalize(pin.Revision) is not { } revision || pin.Revision != revision
+            || pin.RepoFilePath is not { } path || !ModelDiscoveryIdentity.IsSafeRepoFilePath(path)
+            || !path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) || path[(path.LastIndexOf('/') + 1)..] != local.FileName
+            || pin.SizeBytes <= 0 || pin.SizeBytes != local.SizeBytes
+            || local.LastWriteTimeUtc.Kind != DateTimeKind.Utc || local.LastWriteTimeUtc == default
+            || pin.FileLastWriteUtc.Kind != DateTimeKind.Utc || pin.FileLastWriteUtc != local.LastWriteTimeUtc
+            || ModelDiscoveryIdentity.NormalizeSha256(pin.ExpectedSha256) is not { } digest
+            || ModelDiscoveryIdentity.NormalizeSha256(pin.ComputedSha256) != digest
+            || lastSuccessUtc is not { Kind: DateTimeKind.Utc } lastSuccess || lastSuccess > nowUtc)
+            return false;
+
+        string url = ModelDiscoveryIdentity.PinnedUrl(pin.RepoId, revision, path);
+        if (pin.PinnedSourceUrl != url) return false;
+
+        ModelDiscoveryCandidate[] rows = publisherRows.Where(row =>
+            row.Provider == ModelDiscoveryIdentity.Provider && row.Lifecycle == "Candidate"
+            && row.Disposition == "active").ToArray();
+        if (rows.Length == 0) return false;
+        DateTime newest = rows.Max(row => row.LastSeenUtc);
+        if (newest.Kind != DateTimeKind.Utc || newest == default || newest > lastSuccess || newest > nowUtc
+            || nowUtc - newest > ProviderObservationTtl
+            || rows.Any(row => row.LastSeenUtc == newest && row.Revision != revision))
+            return false;
+
+        // Count aliases before comparing content evidence. One valid row may
+        // not resolve a duplicate or a case-aliased sibling on the same path.
+        ModelDiscoveryCandidate[] matches = rows.Where(row => row.LastSeenUtc == newest
+                && string.Equals(row.RepoFilePath, path, StringComparison.OrdinalIgnoreCase))
+            .Take(2).ToArray();
+        return matches is [var observed] && observed.RepoId == pin.RepoId && observed.RepoFilePath == path
+            && observed.Key == ModelDiscoveryIdentity.Key(pin.RepoId, revision, path)
+            && observed.PinnedUrl == url && observed.DeclaredSizeBytes == pin.SizeBytes
+            && ModelDiscoveryIdentity.NormalizeSha256(observed.DeclaredSha256) == digest
+            && ModelLaneClassifier.Assign(null, null, observed.DeclaredTags).Lane == ModelContentProfileIds.Uncensored;
     }
 
     private static List<RecommendedModelQuantVariant> ListingVariants(IEnumerable<ModelDiscoveryCandidate> files) =>

@@ -707,6 +707,87 @@ public sealed class FirstModelAdvisorTests
         Assert.Null(advice.RecommendedId);
     }
 
+    [Theory]
+    [InlineData("exact", false)]
+    [InlineData("different_revision", true)]
+    [InlineData("different_digest", true)]
+    [InlineData("different_url", true)]
+    [InlineData("different_write_time", true)]
+    [InlineData("disputed_digest", true)]
+    [InlineData("case_alias_duplicate", true)]
+    [InlineData("newer_revision", true)]
+    [InlineData("ordinary_tags", true)]
+    [InlineData("legacy", true)]
+    [InlineData("assigned", true)]
+    public void Installed_starter_veto_uses_only_exact_matching_publisher_lane_evidence(string evidence, bool canRecommend)
+    {
+        ModelDiscoveryCandidate observed = PublishedRow("fixture/llama-8b", 'a');
+        observed.Key = ModelDiscoveryIdentity.Key(observed.RepoId, observed.Revision, observed.RepoFilePath);
+        observed.PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(observed.RepoId, observed.Revision, observed.RepoFilePath);
+        observed.DeclaredTags = ["uncensored"];
+        const string fileName = "llama-8b.Q4_K_M.gguf";
+        var provenance = new ModelDownloadProvenance
+        {
+            RepoId = observed.RepoId, Revision = observed.Revision, RepoFilePath = observed.RepoFilePath,
+            PinnedSourceUrl = observed.PinnedUrl, SizeBytes = 2 * Gb, FileLastWriteUtc = PublishedDate.AddHours(-2),
+            ExpectedSha256 = observed.DeclaredSha256, ComputedSha256 = observed.DeclaredSha256, IntegrityStatus = "verified"
+        };
+        var local = new ManagedModelInfo
+        {
+            FileName = fileName, FilePath = Path.Combine("fixtures", fileName), RepoId = observed.RepoId,
+            SizeBytes = 2 * Gb, LastWriteTimeUtc = provenance.FileLastWriteUtc, Provenance = provenance
+        };
+        var rows = new List<ModelDiscoveryCandidate> { observed };
+        switch (evidence)
+        {
+            case "different_revision":
+                observed.Revision = new string('b', 40);
+                observed.Key = ModelDiscoveryIdentity.Key(observed.RepoId, observed.Revision, observed.RepoFilePath);
+                observed.PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(observed.RepoId, observed.Revision, observed.RepoFilePath);
+                break;
+            case "different_digest": observed.DeclaredSha256 = new string('b', 64); break;
+            case "different_url": provenance.PinnedSourceUrl += "?download=1"; break;
+            case "different_write_time": local.LastWriteTimeUtc = local.LastWriteTimeUtc.AddSeconds(1); break;
+            case "disputed_digest": provenance.ComputedSha256 = new string('b', 64); break;
+            case "case_alias_duplicate":
+                var duplicate = PublishedRow(observed.RepoId, 'a');
+                duplicate.RepoFilePath = observed.RepoFilePath.ToUpperInvariant();
+                duplicate.Key = ModelDiscoveryIdentity.Key(duplicate.RepoId, duplicate.Revision, duplicate.RepoFilePath);
+                duplicate.PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(duplicate.RepoId, duplicate.Revision, duplicate.RepoFilePath);
+                rows.Add(duplicate);
+                break;
+            case "newer_revision":
+                observed.LastSeenUtc = PublishedDate.AddHours(-1);
+                var newer = PublishedRow(observed.RepoId, 'b');
+                newer.DeclaredTags = ["uncensored"];
+                rows.Add(newer);
+                break;
+            case "ordinary_tags": observed.DeclaredTags = ["text-generation"]; break;
+            case "legacy": local.Provenance = null; break;
+        }
+
+        FirstModelAdvice Advise(bool setup) => FirstModelAdvisor.Advise(new FirstModelAdvisorContext
+        {
+            DiscoveryFirst = setup, DiscoveryCatalog = PublishedCatalog(rows.ToArray()), Clock = new FixedAdviceClock(),
+            Status = new RuntimeManagerStatus { RamTotalBytes = 16 * Gb },
+            Inventory = new GpuInventoryStatus { Available = true, Source = "test-no-gpu" },
+            LocalModels = [local], Catalog = [],
+            AssignedRolesByPath = evidence == "assigned" ? new Dictionary<string, string> { [local.FilePath] = "standard" } : null
+        });
+
+        FirstModelAdvice advice = Advise(true);
+        var installed = Assert.Single(advice.Candidates.Where(candidate => candidate.IsInstalled));
+        Assert.Equal(ModelContentProfileIds.Standard, installed.Model.ContentProfileId);
+        Assert.Equal(canRecommend, FirstModelStarterEligibility.CanRecommend(installed));
+        if (canRecommend) Assert.Equal(installed.Model.Id, advice.RecommendedId);
+        else
+        {
+            Assert.Null(advice.RecommendedId);
+            Assert.Contains("recorded publisher metadata", installed.Reason, StringComparison.Ordinal);
+        }
+        Assert.True(FirstModelStarterEligibility.CanRecommend(Assert.Single(Advise(false).Candidates.Where(candidate => candidate.IsInstalled))));
+    }
+
     private sealed class FixedAdviceClock : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => PublishedDate;
