@@ -2034,6 +2034,49 @@ namespace PaRuX.Views
             bool rangeVisitRetired = false;
             bool RangeVisitCurrent() => !saving && !rangeVisitRetired && ReconnectVisitCurrent();
 
+            var sampleInput = new TextBox
+            {
+                Header = T("Example input (not saved)", "Input di esempio (non salvato)"),
+                AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 120,
+                MaxLength = WorkflowRunExpansion.MaximumInputCharacters
+            };
+            var sampleCheck = new Button { Content = T("Check all draft steps", "Controlla tutti i passaggi della bozza") };
+            var sampleSummary = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = false };
+            var draftInputReview = new Expander
+            {
+                Header = T("Test an input across the draft", "Prova un input nell’intera bozza"),
+                Content = new StackPanel
+                {
+                    Spacing = 6, Children =
+                    {
+                        new TextBlock
+                        {
+                            TextWrapping = TextWrapping.Wrap,
+                            Text = T("Checks placeholder substitutions only. No step runs and the sample is not saved.",
+                                "Controlla solo le sostituzioni dei segnaposto. Nessun passaggio viene eseguito e l’esempio non viene salvato.")
+                        },
+                        sampleInput, sampleCheck, sampleSummary
+                    }
+                }
+            };
+            AutomationProperties.SetAutomationId(sampleInput, "Workflows_DraftInputReview_Input");
+            AutomationProperties.SetAutomationId(sampleCheck, "Workflows_DraftInputReview_Check");
+            AutomationProperties.SetAutomationId(sampleSummary, "Workflows_DraftInputReview_Summary");
+            AutomationProperties.SetLiveSetting(sampleSummary, AutomationLiveSetting.Polite);
+            void ClearDraftInputResult() => sampleSummary.Text = string.Empty;
+            void ClearDraftInputReview()
+            {
+                sampleInput.Text = string.Empty;
+                ClearDraftInputResult();
+            }
+            sampleInput.TextChanged += (_, _) => ClearDraftInputResult();
+            draftInputReview.Collapsed += (_, _) => ClearDraftInputReview();
+            sampleCheck.Click += (_, _) =>
+            {
+                if (!RangeVisitCurrent() || !draftInputReview.IsExpanded) return;
+                sampleSummary.Text = WorkflowStepEditor.ReviewDraftInputOverview(steps, sampleInput.Text, T("en", "it") == "it");
+            };
+
             WorkflowStepEditor.DuplicatedDraftRange? lastRangeCopy = null;
             var undoRangeCopy = new Button
             {
@@ -2043,6 +2086,9 @@ namespace PaRuX.Views
             void RetireRangeVisit()
             {
                 rangeVisitRetired = true;
+                draftInputReview.IsExpanded = false;
+                draftInputReview.IsEnabled = false;
+                ClearDraftInputReview();
                 stepFinder.IsExpanded = false;
                 stepFinder.IsEnabled = false;
                 finderQuery.Text = string.Empty;
@@ -2133,6 +2179,7 @@ namespace PaRuX.Views
                 bool focusGoal = false, int focusDependency = -1)
             {
                 long rendered = ++editorRender;
+                ClearDraftInputResult();
                 cards.Children.Clear();
                 draftTargets.Clear();
                 UpdateStarterUndo();
@@ -2304,6 +2351,7 @@ namespace PaRuX.Views
                     {
                         if (!OwnsRenderedStep() || step.Goal == goal.Text) return;
                         step.Goal = goal.Text;
+                        ClearDraftInputResult();
                         CheckInsertedDraft();
                     };
                     if (index == focusIndex && focusGoal)
@@ -2620,6 +2668,7 @@ namespace PaRuX.Views
                                     if (!step.DependsOnStepIndexes.Contains(dependency))
                                     {
                                         step.DependsOnStepIndexes.Add(dependency);
+                                        ClearDraftInputResult();
                                         reconnectDraftEpoch++;
                                     }
                                     if (steps.Count < WorkflowStepEditor.MaximumSteps) splice.Visibility = Visibility.Visible;
@@ -2629,7 +2678,11 @@ namespace PaRuX.Views
                                 check.Unchecked += (_, _) =>
                                 {
                                     if (!OwnsEdgeEditor()) return;
-                                    if (step.DependsOnStepIndexes.RemoveAll(value => value == dependency) > 0) reconnectDraftEpoch++;
+                                    if (step.DependsOnStepIndexes.RemoveAll(value => value == dependency) > 0)
+                                    {
+                                        reconnectDraftEpoch++;
+                                        ClearDraftInputResult();
+                                    }
                                     splice.Visibility = Visibility.Collapsed;
                                     UpdatePriorityActions();
                                     refreshDependencyImpact?.Invoke();
@@ -3214,6 +3267,7 @@ namespace PaRuX.Views
                         + previous.VersionNumber + T(" stays unchanged.", " rimane invariata."),
                 TextWrapping = TextWrapping.Wrap
             });
+            panel.Children.Add(draftInputReview);
             panel.Children.Add(stepFinder);
             panel.Children.Add(cards);
             panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { add, undoRemove } });
@@ -3298,6 +3352,7 @@ namespace PaRuX.Views
                     PreviousVersionId = previous?.Id
                 };
                 var deferral = args.GetDeferral();
+                ClearDraftInputReview();
                 saving = true;
                 scroll.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = false;

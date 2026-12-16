@@ -1,3 +1,5 @@
+- **Windows PRX-AUTO-001/004 / whole-draft input preview:** Test placeholder substitution across all current draft steps before saving; the review shows counts or the first blocking step without storing the sample or running the workflow. Forty linked preflight and regression checks passed. Native WinUI and real save/run were NOT RUN.
+
 - **Windows BIC-10 / Rust module topology:** The existing index no longer decides between competing module files in the same search tier. Addition/removal updates untouched importers, while migrated indexes preserve identities and manual links. Sixty-one linked SQLite checks passed, with four new failures reproduced on the preceding implementation. Native Windows, LSP and Cargo behavior were NOT RUN.
 
 - **Windows BIC-13 / interrupted Create video:** Check one already accepted job on its original Core using metadata only. Stopping observation no longer claims the Core confirmed cancellation; no new render, video retrieval or save is initiated by the review. Twelve linked cases and source parses passed. Native WinUI, IPC, render and restart were NOT RUN.

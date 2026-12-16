@@ -473,17 +473,25 @@ internal static class WorkflowStepEditor
         ReviewRunInputIssue(workflow, runInput, italian, out _);
 
     internal static string? ReviewRunInputIssue(WorkflowDto workflow, string? runInput, bool italian, out int? stepsUsingInput) =>
-        ReviewRunInputIssue(workflow, runInput, italian, out stepsUsingInput, Span<int>.Empty);
+        ReviewRunInputIssue(workflow.Steps, runInput, italian, out stepsUsingInput, Span<int>.Empty, draft: false);
 
     // An overview reports only ordinal and actual literal replacement counts.
     // It does not expose input, expanded goal text or possible runtime effects.
-    internal static string ReviewRunInputOverview(WorkflowDto workflow, string? runInput, bool italian)
+    internal static string ReviewRunInputOverview(WorkflowDto workflow, string? runInput, bool italian) =>
+        ReviewInputOverview(workflow.Steps, runInput, italian, draft: false);
+
+    internal static string ReviewDraftInputOverview(IReadOnlyList<WorkflowStepTemplate> steps, string? sample, bool italian) =>
+        ReviewInputOverview(steps, sample, italian, draft: true);
+
+    private static string ReviewInputOverview(IReadOnlyList<WorkflowStepTemplate>? steps, string? runInput,
+        bool italian, bool draft)
     {
-        if (workflow.Steps is not { Count: > 0 and <= MaximumSteps } steps)
-            return italian ? "Il workflow salvato contiene passaggi non validi."
-                : "The saved workflow contains invalid steps.";
+        if (steps is not { Count: > 0 and <= MaximumSteps })
+            return draft ? (italian ? "La bozza contiene passaggi non validi." : "The draft contains invalid steps.")
+                : (italian ? "Il workflow salvato contiene passaggi non validi."
+                    : "The saved workflow contains invalid steps.");
         Span<int> substitutions = stackalloc int[steps.Count];
-        if (ReviewRunInputIssue(workflow, runInput, italian, out int? usingInput, substitutions) is { } issue)
+        if (ReviewRunInputIssue(steps, runInput, italian, out int? usingInput, substitutions, draft) is { } issue)
             return issue;
 
         string summary = string.IsNullOrEmpty(runInput)
@@ -601,12 +609,12 @@ internal static class WorkflowStepEditor
         return string.Join("\n", lines);
     }
 
-    private static string? ReviewRunInputIssue(WorkflowDto workflow, string? runInput, bool italian, out int? stepsUsingInput,
-        Span<int> stepSubstitutions)
+    private static string? ReviewRunInputIssue(IReadOnlyList<WorkflowStepTemplate>? steps, string? runInput, bool italian, out int? stepsUsingInput,
+        Span<int> stepSubstitutions, bool draft)
     {
         stepsUsingInput = null;
         int usingInput = 0;
-        if (workflow.Steps is not { Count: > 0 and <= MaximumSteps } steps)
+        if (steps is not { Count: > 0 and <= MaximumSteps })
             return italian ? "Il workflow salvato contiene passaggi non validi."
                 : "The saved workflow contains invalid steps.";
 
@@ -624,13 +632,16 @@ internal static class WorkflowStepEditor
         for (int i = 0; i < steps.Count; i++)
         {
             if (steps[i] is not { Goal: { Length: <= MaximumGoalCharacters } goal } ||
-                string.IsNullOrWhiteSpace(goal))
-                return italian ? $"L’obiettivo salvato del passaggio {i + 1} non è valido."
-                    : $"Step {i + 1} has an invalid saved goal.";
+                string.IsNullOrWhiteSpace(goal) || (draft && !CanEncodeLiteralText(goal)))
+                return draft ? (italian ? $"Controlla l’obiettivo del passaggio {i + 1}." : $"Check the goal for step {i + 1}.")
+                    : (italian ? $"L’obiettivo salvato del passaggio {i + 1} non è valido."
+                        : $"Step {i + 1} has an invalid saved goal.");
 
-            if (!ValidRunDependencies(steps[i].DependsOnStepIndexes, i))
-                return italian ? $"Il passaggio {i + 1} contiene una dipendenza salvata non valida."
-                    : $"Step {i + 1} has an invalid saved dependency.";
+            if (!ValidRunDependencies(steps[i].DependsOnStepIndexes, i)
+                || (draft && steps[i].DependsOnStepIndexes.Distinct().Count() != steps[i].DependsOnStepIndexes.Count))
+                return draft ? (italian ? $"Controlla gli input del passaggio {i + 1}." : $"Check the inputs for step {i + 1}.")
+                    : (italian ? $"Il passaggio {i + 1} contiene una dipendenza salvata non valida."
+                        : $"Step {i + 1} has an invalid saved dependency.");
 
             try
             {
