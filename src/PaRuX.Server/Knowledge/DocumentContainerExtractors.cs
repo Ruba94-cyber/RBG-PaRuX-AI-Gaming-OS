@@ -240,7 +240,19 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
     public override void Read(Stream stream, string fileName, ExtractionSink sink)
     {
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
-        ZipArchiveEntry entry = zip.GetEntry("content.xml") ?? throw new InvalidDataException("No content.xml.");
+        // The root package member is authoritative only when its canonical
+        // spelling is unique. ZIP GetEntry would silently pick one duplicate.
+        if (zip.Entries.Count > 200_000) throw new InvalidDataException("Too many OpenDocument entries.");
+        ZipArchiveEntry? entry = null;
+        foreach (ZipArchiveEntry candidate in zip.Entries)
+        {
+            sink.Ct.ThrowIfCancellationRequested();
+            if (!candidate.FullName.Equals("content.xml", StringComparison.OrdinalIgnoreCase)) continue;
+            if (entry is not null || !candidate.FullName.Equals("content.xml", StringComparison.Ordinal))
+                throw new InvalidDataException("Ambiguous OpenDocument content.xml.");
+            entry = candidate;
+        }
+        if (entry is null) throw new InvalidDataException("No content.xml.");
         long cap = Math.Clamp(sink.Limits.MaxCharacters * 8, 64L * 1024 * 1024, 1024L * 1024 * 1024);
         using var bounded = new BoundedReadStream(entry.Open(), cap);
         var settings = XmlExtractor.SecureSettings();

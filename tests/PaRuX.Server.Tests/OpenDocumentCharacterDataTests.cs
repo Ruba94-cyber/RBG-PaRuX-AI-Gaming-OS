@@ -69,12 +69,51 @@ public sealed class OpenDocumentCharacterDataTests : IDisposable
         Assert.Equal("A < B & C", segment.Text);
     }
 
-    private ExtractedDocument Extract(string extension, string body)
+    [Theory]
+    [InlineData(".odt", "content.xml", "content.xml")]
+    [InlineData(".ods", "content.xml", "Content.xml")]
+    [InlineData(".odp", "CONTENT.XML", "content.xml")]
+    public void Ambiguous_root_content_is_rejected_before_publication(string extension, string first, string second)
+    {
+        string path = SavePackage(extension,
+            (first, "<office:text><text:p>First ambiguous body</text:p></office:text>"),
+            (second, "<office:text><text:p>Competing ambiguous body</text:p></office:text>"));
+        using var member = new ArchiveSourceLifetime(File.OpenRead(path));
+        var extractor = new OpenDocumentExtractor();
+        var sink = new ExtractionSink(ExtractionLimits.Default, default)
+        {
+            Prefix = "snapshot.zip!synthetic" + extension,
+            ArchiveMemberPath = ["synthetic" + extension]
+        };
+
+        Assert.Throws<InvalidDataException>(() => extractor.ReadOwned(member, "synthetic" + extension, sink));
+        Assert.Empty(sink.Build("snapshot.zip", extractor.Name).Segments);
+        Assert.Throws<InvalidDataException>(() => extractor.Extract(path, ExtractionLimits.Default, default));
+    }
+
+    [Fact]
+    public void Embedded_content_with_same_leaf_does_not_replace_the_canonical_root()
+    {
+        string path = SavePackage(".odt",
+            ("Object 1/content.xml", "<office:text><text:p>Unrelated embedded body</text:p></office:text>"),
+            ("content.xml", "<office:text><text:p>Canonical root body</text:p></office:text>"));
+
+        var document = new OpenDocumentExtractor().Extract(path, ExtractionLimits.Default, default);
+
+        Assert.Equal("Canonical root body", Assert.Single(document.Segments).Text);
+        Assert.False(document.Truncated);
+    }
+
+    private ExtractedDocument Extract(string extension, string body) =>
+        new OpenDocumentExtractor().Extract(SavePackage(extension, ("content.xml", body)), ExtractionLimits.Default, default);
+
+    private string SavePackage(string extension, params (string Name, string Body)[] entries)
     {
         string path = Path.Combine(_root, "synthetic" + extension);
-        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
-        using (var xml = new StreamWriter(zip.CreateEntry("content.xml").Open()))
+        using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+        foreach (var (name, body) in entries)
         {
+            using var xml = new StreamWriter(zip.CreateEntry(name).Open());
             xml.Write($$"""
                 <office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
                     xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
@@ -86,7 +125,7 @@ public sealed class OpenDocumentCharacterDataTests : IDisposable
                 """);
         }
 
-        return new OpenDocumentExtractor().Extract(path, ExtractionLimits.Default, default);
+        return path;
     }
 
     public void Dispose() => Directory.Delete(_root, true);

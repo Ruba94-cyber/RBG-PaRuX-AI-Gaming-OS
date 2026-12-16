@@ -1,3 +1,5 @@
+- **Windows BIC-08 / OpenDocument root integrity:** A new OpenDocument read refuses duplicate or case-ambiguous root content before producing text or citations. A nested embedded leaf cannot replace the root. Twenty-three linked synthetic tests passed (20 passed and three failed on the parent with the new cases). Unchanged legacy indexed copies require an explicit rebuild; Windows and real workspaces were NOT RUN.
+
 - **Windows BIC-13 / STL completion notice:** An ordinary saved STL copy describes the captured edit, including exact or relative height, restore and placed-bore operations. Unknown or invalid wording cannot claim geometry was verified. Twelve linked bilingual and source checks passed; the new wiring check failed on the parent. Native WinUI, slicer and printing were NOT RUN.
 
 - **Windows BIC-13 / STL review lifetime:** Hiding cached Chat immediately revokes the exact visible STL review and its unsent dialog. A later return does not revive it; GLB and already dispatched work are unchanged. Two linked contracts and seven extracted scope scenarios passed. Native WinUI, slicer and printing were NOT RUN.
