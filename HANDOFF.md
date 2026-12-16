@@ -1,3 +1,5 @@
+- **Windows BIC-03 / inference pairing report:** Separate warmup and measurement explanations distinguish why exact benchmark samples could not be paired without exposing raw provider data or changing winner gates. The 137 inert PowerShell checks passed. Physical GPU, real providers and model-quality equivalence were NOT RUN.
+
 - **Windows UAI-07 / explicit action signatures:** Normal Chat displays the existing verified run summary without automatically verifying each stored action signature. Explicit review checks the exact set and reports the verified attempt count without claiming OS effects. The 150 linked checks include managed P-256 signature checks and SQLite archive regressions. Native Windows CNG, WinUI and independent effects proof were NOT RUN.
 
 - **Windows Playnite / startup settings:** A failed write of either existing Console or TV-present startup preference restores that specific previous setting and control instead of leaving an unsaved preference armed. The 39 linked settings and inert-control checks passed. Native WinUI, Playnite, TV and controllers were NOT RUN.

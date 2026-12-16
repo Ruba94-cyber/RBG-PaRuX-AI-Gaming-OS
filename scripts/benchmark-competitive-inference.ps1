@@ -764,29 +764,63 @@ function Test-PositiveFiniteMetric($value) {
         -not [double]::IsInfinity([double]$value)
 }
 
-function Test-PairedCellEvidence($left, $right, [int]$runs, [int]$parallel,
+function New-PairingEvidenceIssue([string]$code, [string]$stack = '', $row = $null) {
+    $result = [ordered]@{code=$code}
+    if ($stack) { $result.stack = $stack }
+    # Expose only ordinary scheduled positions, never copy provider data or a
+    # raw diagnostic field as the explanation.
+    if ($null -ne $row -and $row.run -is [int] -and $row.run -ge 1 -and $row.run -le 20 -and
+        $row.requestIndex -is [int] -and $row.requestIndex -ge 1 -and $row.requestIndex -le 64) {
+        $result.round = $row.run
+        $result.requestIndex = $row.requestIndex
+    }
+    return [pscustomobject]$result
+}
+
+# One bounded first failure per phase. A null result is the exact same gate
+# that previously returned true: no comparable shortcut or estimated counts.
+function Get-PairedCellEvidenceIssue($left, $right, [int]$runs, [int]$parallel,
     [string]$leftModel, [string]$rightModel, [int]$outputLimit) {
-    if ($runs -le 0 -or $parallel -le 0 -or $outputLimit -le 1) { return $false }
+    if ($runs -le 0 -or $parallel -le 0 -or $outputLimit -le 1) {
+        return New-PairingEvidenceIssue 'invalid_schedule'
+    }
     $expected = [long]$runs * $parallel
-    if ($left.Count -ne $expected -or $right.Count -ne $expected) { return $false }
+    if ($left.Count -ne $expected -or $right.Count -ne $expected) {
+        $stack = if ($left.Count -ne $expected -and $right.Count -ne $expected) { 'both' }
+            elseif ($left.Count -ne $expected) { 'PaRuX' } else { 'Competitor' }
+        return New-PairingEvidenceIssue 'unexpected_slot_count' $stack
+    }
     $slots = @{}
     foreach ($row in $left) {
-        if (-not (Test-ComparableCellRow $row $runs $parallel $leftModel $outputLimit)) { return $false }
+        if (-not (Test-ComparableCellRow $row $runs $parallel $leftModel $outputLimit)) {
+            return New-PairingEvidenceIssue 'request_not_comparable' 'PaRuX' $row
+        }
         $slot = '{0}/{1}' -f $row.run,$row.requestIndex
-        if ($slots.ContainsKey($slot)) { return $false }
+        if ($slots.ContainsKey($slot)) { return New-PairingEvidenceIssue 'duplicate_slot' 'PaRuX' $row }
         $slots.Add($slot, $row)
     }
     foreach ($row in $right) {
-        if (-not (Test-ComparableCellRow $row $runs $parallel $rightModel $outputLimit)) { return $false }
+        if (-not (Test-ComparableCellRow $row $runs $parallel $rightModel $outputLimit)) {
+            return New-PairingEvidenceIssue 'request_not_comparable' 'Competitor' $row
+        }
         $slot = '{0}/{1}' -f $row.run,$row.requestIndex
-        if (-not $slots.ContainsKey($slot)) { return $false }
+        if (-not $slots.ContainsKey($slot)) { return New-PairingEvidenceIssue 'unmatched_or_duplicate_slot' 'Competitor' $row }
         $matched = $slots[$slot]
-        if ($matched.winnerPromptTokens -ne $row.winnerPromptTokens -or
-            $matched.winnerCachedPromptTokens -ne $row.winnerCachedPromptTokens -or
-            $matched.winnerCompletionTokens -ne $row.winnerCompletionTokens) { return $false }
+        if ($matched.winnerPromptTokens -ne $row.winnerPromptTokens) {
+            return New-PairingEvidenceIssue 'prompt_tokens_differ' '' $row
+        }
+        if ($matched.winnerCachedPromptTokens -ne $row.winnerCachedPromptTokens) {
+            return New-PairingEvidenceIssue 'cached_prompt_tokens_differ' '' $row
+        }
+        if ($matched.winnerCompletionTokens -ne $row.winnerCompletionTokens) {
+            return New-PairingEvidenceIssue 'completion_tokens_differ' '' $row
+        }
         $slots.Remove($slot)
     }
-    return $slots.Count -eq 0 -and (Test-WinnerBatches $left) -and (Test-WinnerBatches $right)
+    if ($slots.Count -ne 0) { return New-PairingEvidenceIssue 'unmatched_slot' }
+    if (-not (Test-WinnerBatches $left)) { return New-PairingEvidenceIssue 'inconsistent_batch' 'PaRuX' }
+    if (-not (Test-WinnerBatches $right)) { return New-PairingEvidenceIssue 'inconsistent_batch' 'Competitor' }
+    return $null
 }
 
 function Test-WinnerBatches($rows) {
@@ -850,15 +884,21 @@ foreach($context in $ContextTargets){
             }
         }
         $p=$stats['PaRuX'];$x=$stats['Competitor']
-        $warmupPaired = if ($WarmupRuns -eq 0) {
-            $warmups['PaRuX'].Count -eq 0 -and $warmups['Competitor'].Count -eq 0
+        $warmupIssue = if (-not $knownPhaseOnly) {
+            New-PairingEvidenceIssue 'unexpected_request_phase'
+        } elseif ($WarmupRuns -eq 0) {
+            if ($warmups['PaRuX'].Count -ne 0 -or $warmups['Competitor'].Count -ne 0) {
+                New-PairingEvidenceIssue 'unrequested_warmup'
+            }
         } else {
-            Test-PairedCellEvidence $warmups['PaRuX'] $warmups['Competitor'] $WarmupRuns $c $PaRuXModel $CompetitorModel $MaxOutputTokens
+            Get-PairedCellEvidenceIssue $warmups['PaRuX'] $warmups['Competitor'] $WarmupRuns $c $PaRuXModel $CompetitorModel $MaxOutputTokens
         }
-        $conditioning = if (-not $knownPhaseOnly -or -not $warmupPaired) { 'inconclusive' }
+        # A bad warmup still blocks the winner but should not obscure whether
+        # measurement pairing had its own problem or was otherwise complete.
+        $measurementIssue = Get-PairedCellEvidenceIssue $samples['PaRuX'] $samples['Competitor'] $RunsPerCell $c $PaRuXModel $CompetitorModel $MaxOutputTokens
+        $conditioning = if ($null -ne $warmupIssue) { 'inconclusive' }
             elseif ($WarmupRuns -gt 0) { 'requested_warmup_verified' } else { 'unconditioned' }
-        $paired = $conditioning -ne 'inconclusive' -and
-            (Test-PairedCellEvidence $samples['PaRuX'] $samples['Competitor'] $RunsPerCell $c $PaRuXModel $CompetitorModel $MaxOutputTokens)
+        $paired = $null -eq $warmupIssue -and $null -eq $measurementIssue
         $inconclusive = -not $paired
         $tie = $paired -and $p.p50DecodeTps -eq $x.p50DecodeTps -and
             $p.p50TtftMs -eq $x.p50TtftMs -and $p.meanAggregateTps -eq $x.meanAggregateTps
@@ -869,6 +909,10 @@ foreach($context in $ContextTargets){
                 $p.meanAggregateTps -gt $x.meanAggregateTps)
         $cells.Add([pscustomobject]@{contextTargetTokens=$context;concurrency=$c;conditioning=$conditioning;
             paRuXWarmupAttempts=$warmups['PaRuX'].Count;competitorWarmupAttempts=$warmups['Competitor'].Count;
+            pairingEvidence=[pscustomobject]@{
+                warmup=if($null -ne $warmupIssue){$warmupIssue}elseif($WarmupRuns -eq 0){[pscustomobject]@{code='not_requested'}}else{[pscustomobject]@{code='matched'}};
+                measurement=if($null -ne $measurementIssue){$measurementIssue}else{[pscustomobject]@{code='matched'}}
+            };
             parux=$p;competitor=$x;paRuXWin=$win;tied=$tie;inconclusive=$inconclusive})
     }
 }
@@ -877,7 +921,7 @@ $losses=@($cells|Where-Object{-not $_.inconclusive -and -not $_.paRuXWin -and -n
 $ties=@($cells|Where-Object{$_.tied})
 $inconclusive=@($cells|Where-Object{$_.inconclusive})
 $summary=[pscustomobject]@{
-    schemaVersion=11; benchmark='external-openai-compatible-same-hardware-v11';
+    schemaVersion=12; benchmark='external-openai-compatible-same-hardware-v12';
     evidenceRunId=$evidenceRunId;
     requestEvidence=[pscustomobject]@{fileName=$rawCsvName;sha256=$rawCsvSha256};
     startedUtc=$started.ToString('o');completedUtc=[DateTime]::UtcNow.ToString('o');
@@ -892,6 +936,7 @@ $summary=[pscustomobject]@{
     mandatoryCells=$cells.Count;paRuXWins=@($cells|Where-Object{$_.paRuXWin}).Count;paRuXLosses=$losses.Count;
     tiedCells=$ties.Count;inconclusiveCells=$inconclusive.Count;
     bestInClassRuntimeGatePassed=($cells.Count -gt 0 -and $losses.Count -eq 0 -and $ties.Count -eq 0 -and $inconclusive.Count -eq 0);
+    pairingEvidenceMeaning='The first fixed pairing issue per phase, with the schedule location when known. A matched measurement does not override an invalid warmup or certify a physical environment.';
     caveat='Runtime speed alone never proves overall product best-in-class; agent task completion and quality gates are independent mandatory gates.';
     cells=$cells.ToArray()
 }
@@ -904,5 +949,5 @@ Write-Host "JSON: $json"
 Write-Host "CSV : $csv"
 if($summary.paRuXLosses -gt 0){Write-Warning("PaRuX lost {0} conclusive mandatory cell(s). Do not claim runtime best-in-class from this run." -f $summary.paRuXLosses)}
 if($summary.tiedCells -gt 0){Write-Warning("{0} mandatory cell(s) tied. The runtime gate requires a win in every cell." -f $summary.tiedCells)}
-if($summary.inconclusiveCells -gt 0){Write-Warning("{0} mandatory cell(s) lack comparable evidence. The runtime gate did not pass." -f $summary.inconclusiveCells)}
+if($summary.inconclusiveCells -gt 0){Write-Warning("{0} mandatory cell(s) lack comparable evidence. The runtime gate did not pass. See pairingEvidence for each cell in the JSON report." -f $summary.inconclusiveCells)}
 if($FailIfPaRuXLosesMandatoryCell -and -not $summary.bestInClassRuntimeGatePassed){throw 'Competitive runtime gate failed or was inconclusive: PaRuX did not beat the competitor with valid evidence in every mandatory context/concurrency cell.'}

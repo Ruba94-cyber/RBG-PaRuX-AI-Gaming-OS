@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 $tokens = $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Source, [ref]$tokens, [ref]$errors)
 if ($errors.Count -ne 0) { throw ('Benchmark source parse failed: ' + $errors[0].Message) }
-$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','Test-PairedCellEvidence','Test-ComparableCellRow','New-ContextPrompt','Get-ReferenceSequenceLength','Write-CompetitiveEvidenceFile')
+$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','New-PairingEvidenceIssue','Get-PairedCellEvidenceIssue','Test-ComparableCellRow','New-ContextPrompt','Get-ReferenceSequenceLength','Write-CompetitiveEvidenceFile')
 foreach ($fn in $ast.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $names
@@ -244,7 +244,8 @@ function Cohort([int]$runs = 2, [int]$parallel = 2) {
 }
 
 $failed = $clockFailures; $passed = $clockChecks
-function Check($case, $all, $wantWin, $wantInconclusive, $RunsPerCell = 2, $parallel = 2, $wantTie = $false, $MaxOutputTokens = 512, $WarmupRuns = 0, $conditioning = $null) {
+function Check($case, $all, $wantWin, $wantInconclusive, $RunsPerCell = 2, $parallel = 2, $wantTie = $false, $MaxOutputTokens = 512, $WarmupRuns = 0, $conditioning = $null,
+    $warmupCode = $null, $measurementCode = $null, $measurementSlot = $null, $measurementStack = $null) {
     $ContextTargets = @(8192); $Concurrency = @($parallel)
     $PaRuXModel = 'parux-fixture'; $CompetitorModel = 'competitor-fixture'
     try {
@@ -253,7 +254,12 @@ function Check($case, $all, $wantWin, $wantInconclusive, $RunsPerCell = 2, $para
         if ($summary.Count -ne 1 -or $summary[0].paRuXWin -ne $wantWin -or
             $summary[0].inconclusive -ne $wantInconclusive -or $actualTie -ne $wantTie -or
             ($null -ne $conditioning -and ($null -eq $summary[0].PSObject.Properties['conditioning'] -or
-                $summary[0].conditioning -cne $conditioning))) {
+                $summary[0].conditioning -cne $conditioning)) -or
+            ($null -ne $warmupCode -and $summary[0].pairingEvidence.warmup.code -cne $warmupCode) -or
+            ($null -ne $measurementCode -and $summary[0].pairingEvidence.measurement.code -cne $measurementCode) -or
+            ($null -ne $measurementSlot -and
+                ('{0}/{1}' -f $summary[0].pairingEvidence.measurement.round, $summary[0].pairingEvidence.measurement.requestIndex) -cne $measurementSlot) -or
+            ($null -ne $measurementStack -and $summary[0].pairingEvidence.measurement.stack -cne $measurementStack)) {
             throw "Unexpected summary: $($summary | ConvertTo-Json -Compress -Depth 4)"
         }
         Write-Host "PASS $case"
@@ -285,14 +291,14 @@ $rows = @(Equal-MetricCohort)
 $rows[0].responseModelEvidence = 'missing'
 Check 'identical numeric values without full model evidence are inconclusive, not tied' $rows $false $true
 
-Check 'complete matched evidence; PaRuX dominates' @(Cohort) $true $false
+Check 'complete matched evidence; PaRuX dominates' @(Cohort) $true $false -warmupCode 'not_requested' -measurementCode 'matched'
 
 $cacheRows = @(Cohort); foreach($row in $cacheRows) { $row.winnerCachedPromptTokens = 4096 }
 Check 'positive cache work matches for every measured slot' $cacheRows $true $false
 $cacheRows[5].winnerCachedPromptTokens = 0
-Check 'equal total tokens with different cached work is inconclusive' $cacheRows $false $true
+Check 'equal total tokens with different cached work is inconclusive' $cacheRows $false $true -measurementCode 'cached_prompt_tokens_differ' -measurementSlot '1/2'
 $cacheRows[5].winnerCachedPromptTokens = $null
-Check 'no reported cache proof is not known zero' $cacheRows $false $true
+Check 'no reported cache proof is not known zero' $cacheRows $false $true -measurementCode 'request_not_comparable' -measurementSlot '1/2' -measurementStack 'Competitor'
 $cacheRows[5].winnerCachedPromptTokens = '4096'
 Check 'a string cache count does not certify matched work' $cacheRows $false $true
 $cacheRows[5].winnerCachedPromptTokens = 8193
@@ -302,16 +308,16 @@ Check 'negative cache amount cannot certify matched work' $cacheRows $false $tru
 
 
 $warm = @(foreach($stack in @('PaRuX','Competitor')) { foreach($slot in 1..2) { Row $stack 1 $slot 2 'warmup' } })
-Check 'requested warmup slots cannot be silently omitted' @(Cohort) $false $true -WarmupRuns 1
-Check 'matched warmup and measurement cohorts remain separate' (@(Cohort) + $warm) $true $false -WarmupRuns 1 -conditioning 'requested_warmup_verified'
+Check 'requested warmup slots cannot be silently omitted' @(Cohort) $false $true -WarmupRuns 1 -warmupCode 'unexpected_slot_count' -measurementCode 'matched'
+Check 'matched warmup and measurement cohorts remain separate' (@(Cohort) + $warm) $true $false -WarmupRuns 1 -conditioning 'requested_warmup_verified' -warmupCode 'matched' -measurementCode 'matched'
 Check 'zero requested warmups is unconditioned, not cold' @(Cohort) $true $false -conditioning 'unconditioned'
-Check 'unexpected warmup with zero configured remains inconclusive' (@(Cohort) + $warm) $false $true -conditioning 'inconclusive'
+Check 'unexpected warmup with zero configured remains inconclusive' (@(Cohort) + $warm) $false $true -conditioning 'inconclusive' -warmupCode 'unrequested_warmup' -measurementCode 'matched'
 Check 'one requested warmup slot missing remains inconclusive' (@(Cohort) + $warm[0..2]) $false $true -WarmupRuns 1 -conditioning 'inconclusive'
 $warm[3].exactVisibleOutput = $false
 Check 'warmup wrong output cannot condition the measured cohort' (@(Cohort) + $warm) $false $true -WarmupRuns 1 -conditioning 'inconclusive'
 $warm[3].exactVisibleOutput = $true
 $warm[3].winnerPromptTokens++
-Check 'warmup mismatch cannot certify an otherwise matched measurement' (@(Cohort) + $warm) $false $true -WarmupRuns 1 -conditioning 'inconclusive'
+Check 'warmup mismatch cannot certify an otherwise matched measurement' (@(Cohort) + $warm) $false $true -WarmupRuns 1 -conditioning 'inconclusive' -warmupCode 'prompt_tokens_differ' -measurementCode 'matched'
 $warm[3].winnerPromptTokens--
 foreach($fixture in $warm) {
     # Warmup latency heavily favors the competitor but must not affect the measured win.
@@ -323,7 +329,7 @@ foreach($fixture in $warm) {
 }
 Check 'warmup latency never affects measured winner metrics' (@(Cohort) + $warm) $true $false -WarmupRuns 1 -conditioning 'requested_warmup_verified'
 $unknown = @(Cohort); $unknown[0].phase = 'old-cache'
-Check 'unknown phase cannot certify a measured winner' $unknown $false $true -conditioning 'inconclusive'
+Check 'unknown phase cannot certify a measured winner' $unknown $false $true -conditioning 'inconclusive' -warmupCode 'unexpected_request_phase' -measurementCode 'unexpected_slot_count'
 
 Check 'exact cap with a natural stop remains eligible' @(Cohort) $true $false -MaxOutputTokens 100
 Check 'equal over-budget completion usage cannot earn a win' @(Cohort) $false $true -MaxOutputTokens 99
@@ -336,21 +342,25 @@ Check 'slot presentation order does not matter' $rows $true $false
 $rows = @(Cohort); foreach ($r in $rows) { if ($r.stack -eq 'PaRuX') { $r.winnerTtftMs += 2; $r.lastVisibleMs += 2; $r.endToEndMs += 2 } }
 Check 'complete matched evidence; real loss is conclusive' $rows $false $false
 $rows = @(Cohort); $rows[5].winnerPromptTokens++
-Check 'unequal prompt workload' $rows $false $true
+Check 'unequal prompt workload' $rows $false $true -measurementCode 'prompt_tokens_differ' -measurementSlot '1/2'
+$rows = @(Cohort); $rows[5].winnerCompletionTokens++
+$rows[5].winnerDecodeTps = Round3 (Get-ObservedVisibleDecodeTps $rows[5].winnerTtftMs $rows[5].lastVisibleMs $rows[5].endToEndMs $rows[5].winnerCompletionTokens)
+$rows[4].winnerBatchTps = $rows[5].winnerBatchTps = Round3 (Get-WinnerBatchTps 201 $rows[5].winnerBatchMs)
+Check 'different completion counts cannot compare even when each own rate is valid' $rows $false $true -measurementCode 'completion_tokens_differ' -measurementSlot '1/2'
 $rows = @(Cohort); $rows[5].winnerCompletionTokens++
 Check 'unequal completion workload' $rows $false $true
 $rows = @(Cohort); $rows[5].winnerCompletionTokens++; $rows[4].winnerCompletionTokens--
 Check 'equal batch token totals conceal unequal individual slots' $rows $false $true
 $rows = @(Cohort); $rows[5].requestIndex = 1
-Check 'duplicate competitor slot' $rows $false $true
+Check 'duplicate competitor slot' $rows $false $true -measurementCode 'unmatched_or_duplicate_slot' -measurementSlot '1/1' -measurementStack 'Competitor'
 $rows = @(Cohort); $rows[1].requestIndex = 1
-Check 'duplicate PaRuX slot' $rows $false $true
+Check 'duplicate PaRuX slot' $rows $false $true -measurementCode 'duplicate_slot' -measurementSlot '1/1' -measurementStack 'PaRuX'
 $rows = @(Cohort); $rows[1].run = 3
 Check 'unexpected round' $rows $false $true
 $rows = @(Cohort); $rows[1].requestIndex = 3
 Check 'unexpected request slot' $rows $false $true
 $rows = @(Cohort)
-Check 'missing competitor slot is not 100 percent evidence' $rows[0..6] $false $true
+Check 'missing competitor slot is not 100 percent evidence' $rows[0..6] $false $true -measurementCode 'unexpected_slot_count' -measurementStack 'Competitor'
 Check 'extra competitor slot' ($rows + $rows[-1]) $false $true
 $rows = @(Cohort -runs 20 -parallel 5); $rows[10].winnerComparable = $false
 Check '99 percent qualifying evidence omits a scheduled request' $rows $false $true 20 5
@@ -400,11 +410,21 @@ Check 'a late usage trailer does not change the visible decode proxy' $rows $tru
 $rows = @(Cohort); $rows[5].winnerFinishReason = $null
 Check 'legacy finish and counts cannot rescue missing typed finish' $rows $false $true
 $rows = @(Cohort); $rows[4].winnerBatchTps = $rows[5].winnerBatchTps = 77
-Check 'same reported batch rate must equal own exact token sum divided by elapsed time' $rows $false $true
+Check 'same reported batch rate must equal own exact token sum divided by elapsed time' $rows $false $true -measurementCode 'inconsistent_batch' -measurementStack 'Competitor'
 $rows = @(Cohort); $rows[5].winnerBatchMs += 1
 Check 'two requests in one batch must reference the same elapsed time' $rows $false $true
 $rows = @(Cohort); $rows[5].endToEndMs = $rows[5].winnerBatchMs + 1
 Check 'a request cannot finish after its own batch' $rows $false $true
+$rows = @(Cohort)
+$rows[5].winnerPromptTokens++
+$rows[5] | Add-Member -NotePropertyName error -NotePropertyValue 'private-raw-diagnostic-fixture'
+$fixed = Get-PairedCellEvidenceIssue $rows[0..3] $rows[4..7] 2 2 'parux-fixture' 'competitor-fixture' 512
+$fixedWire = $fixed | ConvertTo-Json -Compress
+if ($fixedWire -cne '{"code":"prompt_tokens_differ","round":1,"requestIndex":2}') {
+    throw 'The phase reason must disclose only fixed classification and scheduled coordinates.'
+}
+$passed++
+
 # Exercise actual row/batch projection only, never RunMany or the benchmark entrypoint.
 $rowStart = $text.IndexOf('                # Keep the independent whole-request batch diagnostic', [StringComparison]::Ordinal)
 $rowEnd = $text.IndexOf("            }`n        }`n    }`n    # `$rows.ToArray()", $rowStart, [StringComparison]::Ordinal)
