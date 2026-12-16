@@ -45,11 +45,17 @@ internal static class DocumentExactEvidence
 
     internal static bool IsPassage(KnowledgeHit hit)
     {
-        if (!hit.Text.StartsWith("File: ", StringComparison.OrdinalIgnoreCase))
-            return true;
-        // Both the synthetic searchable file-name chunk and the extractor's
-        // metadata-only fallback can contain a seemingly important identifier
-        // in a filename. Neither proves the meaning/value of that identifier.
+        // In the actual index, ordinal zero is the synthetic filename row.
+        // A body row from a text-bearing extractor is not metadata merely
+        // because the source uses the literal File/Type/Size labels.
+        if (hit.IndexedChunkOrdinal == 0) return false;
+        if (hit.IndexedChunkOrdinal > 0 && hit.IndexedDocumentTier is
+            (nameof(DocumentTier.Text) or nameof(DocumentTier.Structured))) return true;
+
+        // Metadata-only extraction, legacy tier labels and manually supplied
+        // hits have no positive text provenance. Preserve the conservative
+        // shape check without discarding unrelated positioned metadata.
+        if (!hit.Text.StartsWith("File: ", StringComparison.OrdinalIgnoreCase)) return true;
         return !string.Equals(hit.Position.Heading, "file name", StringComparison.OrdinalIgnoreCase)
             && !(hit.Text.Contains("\nType: ", StringComparison.OrdinalIgnoreCase)
                 && hit.Text.Contains("\nSize: ", StringComparison.OrdinalIgnoreCase));

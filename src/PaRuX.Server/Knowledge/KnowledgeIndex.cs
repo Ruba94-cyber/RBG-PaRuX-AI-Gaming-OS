@@ -23,6 +23,8 @@ public sealed record KnowledgeHit(long ChunkId, string FilePath, string FileName
 
     internal long IndexedFileId { get; init; }
     internal string? IndexedFileHash { get; init; }
+    internal long? IndexedChunkOrdinal { get; init; }
+    internal string? IndexedDocumentTier { get; init; }
 
     /// <summary>"Report.pdf, p. 4" - what a citation shows.</summary>
     public string Citation => FileName + ", " + Position.Describe();
@@ -1630,7 +1632,7 @@ FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f AND 
             // exclusion: its canonical file may have since been deleted,
             // replaced, or withheld. Use one live body from the same source
             // and digest, preferring a canonical body, before applying LIMIT.
-            cmd.CommandText = @"SELECT k.id,k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,k.archive_member_path,f.previous_indexed_version
+            cmd.CommandText = @"SELECT k.id,k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,k.archive_member_path,f.previous_indexed_version,k.ord,f.tier
 FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id
 WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
     SELECT 1 FROM kn_searchable_files prior
@@ -1647,7 +1649,12 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
                 {
                     ArchiveMemberPath = ArchiveMemberPathStorage.Decode(r.IsDBNull(10) ? null : r.GetString(10))
                 };
-                hits.Add(new KnowledgeHit(r.GetInt64(0), r.GetString(8), r.GetString(9), r.GetString(1), pos, 1.0, "scan") { IsPreviousIndexedVersion = r.GetInt64(11) != 0 });
+                hits.Add(new KnowledgeHit(r.GetInt64(0), r.GetString(8), r.GetString(9), r.GetString(1), pos, 1.0, "scan")
+                {
+                    IsPreviousIndexedVersion = r.GetInt64(11) != 0,
+                    IndexedChunkOrdinal = r.GetInt64(12),
+                    IndexedDocumentTier = r.IsDBNull(13) ? null : r.GetString(13)
+                });
             }
         }
         return hits;
@@ -2054,7 +2061,7 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
         ct.ThrowIfCancellationRequested();
         if (hits.TryGetValue(chunkId, out KnowledgeHit? known)) { hits[chunkId] = known with { Score = known.Score + score }; return; }
         using SqliteCommand cmd = c.CreateCommand();
-        cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,f.source_id,k.archive_member_path,f.previous_indexed_version,f.id,f.hash
+        cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,f.source_id,k.archive_member_path,f.previous_indexed_version,f.id,f.hash,k.ord,f.tier
 FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.id=$i" + AppendNamedFileRestriction(cmd, namedFile, "f") + ";";
         cmd.Parameters.AddWithValue("$i", chunkId);
         ct.ThrowIfCancellationRequested();
@@ -2070,7 +2077,9 @@ FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.id=$i" + A
         {
             IsPreviousIndexedVersion = r.GetInt64(11) != 0,
             IndexedFileId = r.GetInt64(12),
-            IndexedFileHash = r.GetString(13)
+            IndexedFileHash = r.GetString(13),
+            IndexedChunkOrdinal = r.GetInt64(14),
+            IndexedDocumentTier = r.IsDBNull(15) ? null : r.GetString(15)
         };
     }
 }
