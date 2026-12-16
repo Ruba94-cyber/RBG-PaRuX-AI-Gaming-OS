@@ -180,8 +180,65 @@ public sealed class CorporateBackupExportCopyTests : IDisposable
         Assert.Empty(_root.GetFileSystemInfos());
     }
 
+    [Theory]
+    [InlineData("revision 2.zip", true)]
+    [InlineData("Riepilogo attività.ZIP", true)]
+    [InlineData("folder/first.zip", false)]
+    [InlineData("folder\\first.zip", false)]
+    [InlineData("first.zip:alternate", false)]
+    [InlineData("CON.preview.zip", false)]
+    [InlineData("COM1.zip", false)]
+    [InlineData("hidden..zip", false)]
+    [InlineData(" first.zip", false)]
+    [InlineData("first.zip ", false)]
+    [InlineData("a\u2028b.zip", false)]
+    [InlineData("first.txt", false)]
+    public void Reviewed_standard_copy_name_is_one_unambiguous_zip_leaf(string name, bool allowed) =>
+        Assert.Equal(allowed, CorporateBackupExportCopy.IsReviewedZipName(name));
+
     [Fact]
-    public void Corporate_settings_use_the_new_copy_path_without_repurposing_standard_save_or_restore()
+    public async Task The_reviewed_standard_leaf_keeps_exact_bytes_and_never_opens_a_colliding_export()
+    {
+        const string leaf = "Riepilogo attività.zip";
+        byte[] zip = Zip("complete synthetic reviewed copy");
+        var writerCalls = 0;
+        async Task<long> Write(Stream stage, CancellationToken ct)
+        {
+            writerCalls++;
+            await stage.WriteAsync(zip.AsMemory(0, 7), ct);
+            await stage.WriteAsync(zip.AsMemory(7), ct);
+            return zip.Length;
+        }
+
+        Assert.Equal(leaf, await CorporateBackupExportCopy.SaveStreamedCopyAsync(
+            Destination, Write, Utc, Nonce, () => true, default, leaf));
+        string path = Path.Combine(_root.FullName, leaf);
+        Assert.Equal(zip, File.ReadAllBytes(path));
+        int before = writerCalls;
+        await Assert.ThrowsAsync<IOException>(() => CorporateBackupExportCopy.SaveStreamedCopyAsync(
+            Destination, Write, Utc, Guid.NewGuid(), () => true, default, leaf));
+        Assert.Equal(before, writerCalls);
+        Assert.Equal(zip, File.ReadAllBytes(path));
+        Assert.Equal(path, Assert.Single(_root.GetFileSystemInfos()).FullName);
+    }
+
+    [Fact]
+    public async Task A_review_retired_while_streaming_cannot_publish_its_confirmed_name()
+    {
+        bool owns = true;
+        async Task<long> Write(Stream stage, CancellationToken ct)
+        {
+            await stage.WriteAsync(Zip("synthetic staged bytes"), ct);
+            owns = false;
+            return stage.Length;
+        }
+        Assert.Null(await CorporateBackupExportCopy.SaveStreamedCopyAsync(Destination,
+            Write, Utc, Nonce, () => owns, default, "confirmed.zip"));
+        Assert.Empty(_root.GetFileSystemInfos());
+    }
+
+    [Fact]
+    public void Both_settings_editions_stream_and_only_standard_accepts_a_reviewed_name()
     {
         const string relative = "src/PaRuX.App/Views/SettingsView.xaml.cs";
         DirectoryInfo? root = new(AppContext.BaseDirectory);
@@ -189,21 +246,24 @@ public sealed class CorporateBackupExportCopyTests : IDisposable
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root.FullName, relative));
         int a = view.IndexOf("private async void ExportBackup_Click(", StringComparison.Ordinal);
-        int b = view.IndexOf("private async Task ExportCorporateBackupCopyAsync()", a, StringComparison.Ordinal);
+        int b = view.IndexOf("private async Task ExportLocalBackupCopyAsync(bool corporate)", a, StringComparison.Ordinal);
         int c = view.IndexOf("private async void ExportAllChats_Click(", b, StringComparison.Ordinal);
         Assert.True(a >= 0 && b > a && c > b);
-        Assert.Contains("if (CorporateMode.IsActive)", view[a..b]);
-        Assert.Contains("new FileSavePicker", view[a..b]);
-        string corporate = view[b..c];
-        Assert.Contains("new FolderPicker", corporate);
-        Assert.Contains("destination, BackupClient.Current.ExportToStageAsync,", corporate);
-        Assert.Contains("CorporateBackupExportCopy.SaveStreamedCopyAsync", corporate);
-        Assert.DoesNotContain("BackupClient.Current.ExportAsync", corporate);
-        Assert.Contains("if (!OwnsVisit()) return;", corporate);
-        Assert.DoesNotContain("WriteBytesAsync", corporate);
-        Assert.DoesNotContain("+ folder.Path", corporate);
-        Assert.DoesNotContain("ex.Message", corporate);
-        Assert.Contains("""if (_selectedSettingsCategory == "Data" && category != "Data") RetireCorporateBackupExport();""", view);
+        Assert.Contains("await ExportLocalBackupCopyAsync(CorporateMode.IsActive)", view[a..b]);
+        string export = view[b..c];
+        Assert.Contains("new FolderPicker", export);
+        Assert.Contains("if (!corporate)", export);
+        Assert.Contains("CorporateBackupExportCopy.IsReviewedZipName(name.Text)", export);
+        Assert.Contains("reviewedFileName != name.Text", export);
+        Assert.Contains("CorporateMode.IsActive == corporate", export);
+        Assert.Contains("destination, BackupClient.Current.ExportToStageAsync,", export);
+        Assert.Contains("OwnsVisit, lifetime.Token, reviewedFileName", export);
+        Assert.Contains("CorporateBackupExportCopy.SaveStreamedCopyAsync", export);
+        Assert.DoesNotContain("BackupClient.Current.ExportAsync", export);
+        Assert.Contains("if (!OwnsVisit()) return;", export);
+        Assert.DoesNotContain("WriteBytesAsync", export);
+        Assert.DoesNotContain("ex.Message", export);
+        Assert.Contains("""if (_selectedSettingsCategory == "Data" && category != "Data") RetireBackupExport();""", view);
     }
 
     private static byte[] Zip(string text)

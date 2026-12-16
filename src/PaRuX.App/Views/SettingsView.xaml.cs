@@ -103,7 +103,7 @@ namespace PaRuX.Views
                 _diagnosticRefresh?.Cancel();
                 _diagTimer.Stop();
                 _backupRestoreViewRevision++;
-                RetireCorporateBackupExport();
+                RetireBackupExport();
                 _consoleCurrentMonitorRevision++;
                 RetireBenchmarkTargetDisplay();
                 UnsubscribeFromTvConnectionObservation();
@@ -355,7 +355,7 @@ namespace PaRuX.Views
                 _benchmarkReviewVisit++;
                 RetireBenchmarkTargetDisplay();
             }
-            if (_selectedSettingsCategory == "Data" && category != "Data") RetireCorporateBackupExport();
+            if (_selectedSettingsCategory == "Data" && category != "Data") RetireBackupExport();
             _selectedSettingsCategory = category;
             if (category != "Advanced")
                 _diagnosticRefresh?.Cancel();
@@ -1340,7 +1340,7 @@ namespace PaRuX.Views
 
         private async void ClearSafetySnapshots_Click(object sender, RoutedEventArgs e)
         {
-            RetireCorporateBackupExport();
+            RetireBackupExport();
             try
             {
                 var confirm = BackupRestoreDecisionPresenter.ConfirmClearSafetySnapshots();
@@ -1366,62 +1366,35 @@ namespace PaRuX.Views
             }
         }
 
-        private async void ExportBackup_Click(object sender, RoutedEventArgs e)
+        private async void ExportBackup_Click(object sender, RoutedEventArgs e) =>
+            await ExportLocalBackupCopyAsync(CorporateMode.IsActive);
+
+        private CancellationTokenSource? _backupExport;
+
+        private void RetireBackupExport()
         {
-            if (CorporateMode.IsActive)
-            {
-                await ExportCorporateBackupCopyAsync();
-                return;
-            }
-            try
-            {
-                var picker = new FileSavePicker
-                {
-                    SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
-                    SuggestedFileName = "parux-backup-" + DateTime.Now.ToString("yyyy-MM-dd")
-                };
-                picker.FileTypeChoices.Add("PaRuX backup", new List<string> { ".zip" });
-                WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
-                Windows.Storage.StorageFile file = await picker.PickSaveFileAsync();
-                if (file == null) return;
-
-                ShowBackupStatus("Exporting…");
-                byte[] zip = await BackupClient.Current.ExportAsync(CancellationToken.None);
-                await Windows.Storage.FileIO.WriteBytesAsync(file, zip);
-                ShowBackupStatus("Exported " + FormatBytes(zip.Length) + " to " + file.Path);
-            }
-            catch (Exception ex)
-            {
-                Log.Write("ExportBackup failed: " + ex.Message);
-                ShowBackupStatus("Export failed: " + ex.Message);
-            }
-        }
-
-        private CancellationTokenSource? _corporateBackupExport;
-
-        private void RetireCorporateBackupExport()
-        {
-            var pending = _corporateBackupExport;
-            _corporateBackupExport = null;
+            var pending = _backupExport;
+            _backupExport = null;
             if (pending is null) return;
             try { pending.Cancel(); }
             catch (AggregateException) { /* The retired export cannot publish. */ }
             if (BackupStatus != null) BackupStatus.Text = string.Empty;
         }
 
-        private async Task ExportCorporateBackupCopyAsync()
+        private async Task ExportLocalBackupCopyAsync(bool corporate)
         {
             if (!IsLoaded || Visibility != Visibility.Visible || _selectedSettingsCategory != "Data"
-                || _corporateBackupExport is not null || XamlRoot is not { } root) return;
+                || _backupExport is not null || XamlRoot is not { } root) return;
             using var lifetime = new CancellationTokenSource();
-            _corporateBackupExport = lifetime;
+            _backupExport = lifetime;
             long visibility = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
             {
-                if (Visibility != Visibility.Visible && ReferenceEquals(_corporateBackupExport, lifetime))
-                    RetireCorporateBackupExport();
+                if (Visibility != Visibility.Visible && ReferenceEquals(_backupExport, lifetime))
+                    RetireBackupExport();
             });
-            bool OwnsVisit() => ReferenceEquals(_corporateBackupExport, lifetime) && !lifetime.IsCancellationRequested
-                && IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root) && _selectedSettingsCategory == "Data";
+            bool OwnsVisit() => ReferenceEquals(_backupExport, lifetime) && !lifetime.IsCancellationRequested
+                && IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root)
+                && _selectedSettingsCategory == "Data" && CorporateMode.IsActive == corporate;
             try
             {
                 ShowBackupStatus(T("Choose a local folder that is not shared or synced for a new backup ZIP. Existing files are never replaced.",
@@ -1447,14 +1420,70 @@ namespace PaRuX.Views
                     return;
                 }
 
+                string? reviewedFileName = null;
+                if (!corporate)
+                {
+                    var name = new TextBox
+                    {
+                        Header = T("ZIP file name", "Nome del file ZIP"),
+                        Text = "parux-backup-" + DateTime.Now.ToString("yyyy-MM-dd_HHmmss",
+                            System.Globalization.CultureInfo.InvariantCulture) + ".zip",
+                        MaxLength = 180
+                    };
+                    AutomationProperties.SetAutomationId(name, "Settings_BackupExport_FileName");
+                    var review = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = T("Save a new backup copy", "Salva una nuova copia di backup"),
+                        Content = new StackPanel
+                        {
+                            Spacing = 8,
+                            Children =
+                            {
+                                new TextBlock { Text = destination.DirectoryPath, TextWrapping = TextWrapping.Wrap },
+                                new TextBlock
+                                {
+                                    Text = T("Use a new ZIP name. Existing files are never replaced.",
+                                        "Usa un nuovo nome ZIP. I file esistenti non vengono sostituiti."),
+                                    TextWrapping = TextWrapping.Wrap
+                                },
+                                name
+                            }
+                        },
+                        PrimaryButtonText = T("Save new ZIP", "Salva nuovo ZIP"),
+                        CloseButtonText = T("Cancel", "Annulla"),
+                        DefaultButton = ContentDialogButton.Close
+                    };
+                    AutomationProperties.SetAutomationId(review, "Settings_BackupExport_ReviewName");
+                    name.TextChanged += (_, _) =>
+                    {
+                        reviewedFileName = null;
+                        review.IsPrimaryButtonEnabled = OwnsVisit() && CorporateBackupExportCopy.IsReviewedZipName(name.Text);
+                    };
+                    review.PrimaryButtonClick += (_, args) =>
+                    {
+                        if (!OwnsVisit() || !CorporateBackupExportCopy.IsReviewedZipName(name.Text))
+                            args.Cancel = true;
+                        else reviewedFileName = name.Text;
+                    };
+                    if (await review.ShowAsync() != ContentDialogResult.Primary || !OwnsVisit()
+                        || reviewedFileName is null || reviewedFileName != name.Text)
+                    {
+                        if (OwnsVisit())
+                            ShowBackupStatus(T("Backup cancelled. No ZIP was prepared.", "Backup annullato. Nessuno ZIP preparato."));
+                        return;
+                    }
+                }
+
                 ShowBackupStatus(T("Preparing a new local backup copy…", "Preparazione di una nuova copia di backup locale…"));
                 string? published = await CorporateBackupExportCopy.SaveStreamedCopyAsync(
-                    destination, BackupClient.Current.ExportToStageAsync, DateTime.UtcNow, Guid.NewGuid(), OwnsVisit, lifetime.Token);
+                    destination, BackupClient.Current.ExportToStageAsync, DateTime.UtcNow, Guid.NewGuid(),
+                    OwnsVisit, lifetime.Token, reviewedFileName);
                 if (!OwnsVisit()) return;
                 if (published is null)
                 {
-                    ShowBackupStatus(T("No backup ZIP was saved. Check that the selected folder is still available.",
-                        "Non è stato salvato alcuno ZIP. Verifica che la cartella selezionata sia ancora disponibile."));
+                    ShowBackupStatus(T("No backup ZIP was saved. Check that the folder is available and the name is not already in use.",
+                        "Nessuno ZIP salvato. Controlla che la cartella sia disponibile e il nome non sia già in uso."));
                     return;
                 }
 
@@ -1464,20 +1493,20 @@ namespace PaRuX.Views
             catch (Exception ex)
             {
                 if (!OwnsVisit()) return;
-                Log.Write("Corporate backup export failed: " + ex.GetType().Name);
+                Log.Write("Local backup export failed: " + ex.GetType().Name);
                 ShowBackupStatus(T("Could not confirm a new backup ZIP. Check the selected folder before trying again; no existing ZIP was replaced.",
                     "Impossibile confermare un nuovo ZIP di backup. Controlla la cartella prima di riprovare: nessuno ZIP esistente è stato sostituito."));
             }
             finally
             {
                 UnregisterPropertyChangedCallback(VisibilityProperty, visibility);
-                if (ReferenceEquals(_corporateBackupExport, lifetime)) _corporateBackupExport = null;
+                if (ReferenceEquals(_backupExport, lifetime)) _backupExport = null;
             }
         }
 
         private async void ExportAllChats_Click(object sender, RoutedEventArgs e)
         {
-            RetireCorporateBackupExport();
+            RetireBackupExport();
             try
             {
                 var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
@@ -1518,7 +1547,7 @@ namespace PaRuX.Views
 
         private async Task RestoreSelectedBackupAsync()
         {
-            RetireCorporateBackupExport();
+            RetireBackupExport();
             XamlRoot? origin = XamlRoot;
             int revision = _backupRestoreViewRevision;
             bool IsCurrent() => origin != null && IsLoaded && Visibility == Visibility.Visible

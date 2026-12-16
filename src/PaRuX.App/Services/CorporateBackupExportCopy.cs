@@ -97,16 +97,35 @@ internal static class CorporateBackupExportCopy
         }, utc, nonce, ownsVisit, ct);
     }
 
+    internal static bool IsReviewedZipName(string? name)
+    {
+        if (name is not { Length: > 4 and <= 180 } || name.Trim() != name
+            || !name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+            || name.Any(c => c is '/' or '\\' or ':' or '<' or '>' or '"' or '|' or '?' or '*'
+                || char.IsControl(c) || char.IsSurrogate(c)
+                || char.GetUnicodeCategory(c) is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator))
+            return false;
+        int extension = name.Length - 4;
+        string stem = name[..extension];
+        return stem.Trim() == stem && stem[^1] != '.' && stem[0] != '.'
+            && !AgentRepositoryAliasValidation.IsWindowsReservedDeviceName(stem.Split('.')[0].TrimEnd(' '));
+    }
+
     internal static async Task<string?> SaveStreamedCopyAsync(Destination destination,
         Func<Stream, CancellationToken, Task<long>> writeAdmittedArchive, DateTime utc, Guid nonce,
-        Func<bool> ownsVisit, CancellationToken ct)
+        Func<bool> ownsVisit, CancellationToken ct, string? reviewedFileName = null)
     {
         if (utc.Kind != DateTimeKind.Utc || nonce == Guid.Empty)
             throw new ArgumentException("A new UTC backup copy name is required.");
         if (!Current()) return null;
 
         string name = NewName(utc, nonce);
-        string fileName = name + ".zip";
+        string fileName = reviewedFileName ?? name + ".zip";
+        if (!IsReviewedZipName(fileName)) return null;
+        string final = Path.Combine(destination.DirectoryPath, fileName);
+        if (File.Exists(final) || Directory.Exists(final))
+            throw new IOException("A backup destination with that name already exists.");
+        // The temporary leaf is independent of the owner-entered name.
         string staging = Path.Combine(destination.DirectoryPath, name + ".partial");
         bool created = false;
         DateTime? stagedUtc = null;
@@ -132,7 +151,7 @@ internal static class CorporateBackupExportCopy
                 return null;
             if (!ownsVisit() || ct.IsCancellationRequested) return null;
             // Never replace an existing ZIP, and never fall back to writing into it.
-            File.Move(staging, Path.Combine(destination.DirectoryPath, fileName), overwrite: false);
+            File.Move(staging, final, overwrite: false);
             created = false;
             return fileName;
         }
