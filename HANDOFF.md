@@ -1,3 +1,5 @@
+- **Windows BIC-16 / saved offer pages:** All exact admitted saved offers can now be reached in read-only pages, without a new HTTP request or download/install authority. The old snapshot cannot be paged after Core or view replacement. Thirty linked tests and three source parses passed. Native keyboard, WinUI and live Core were NOT RUN.
+
 - **Windows controller / raw pass-through:** If saving a raw mapping fails, its control returns to the last confirmed value and a retired row cannot write. Two repository contracts and five extracted event scenarios passed. Native settings, controller forwarding and Playnite were NOT RUN.
 
 - **Windows BIC-15 / owner preflight:** The existing egress guide no longer suggests broad capture or changing machine filters. It points to the no-capture checklist and explains the private bounded aggregate assessor. Five plan-only PowerShell checks passed. No packet capture, elevation or firewall change was performed.

@@ -706,7 +706,12 @@ namespace PaRuX.Views
                     var response = await MediaCheckpointsClient.SendReviewedAsync<List<System.Text.Json.JsonElement>>(
                         reviewedCore, "/api/v1/updates", null, lifetime.Token, method: System.Net.Http.HttpMethod.Get,
                         maximumResponseBytes: 64 * 1024, timeout: TimeSpan.FromSeconds(4));
-                    if (!_session.IsCurrent(revision) || !review.IsLoaded || lifetime.IsCancellationRequested) return;
+                    if (!_session.IsCurrent(revision) || !review.IsLoaded) return;
+                    if (lifetime.IsCancellationRequested)
+                    {
+                        AddLine(unavailable);
+                        return;
+                    }
                     if (PaRuXServerController.TryReadReviewedCoreIdentity() != reviewedCore)
                     {
                         AddLine(unavailable);
@@ -715,7 +720,12 @@ namespace PaRuX.Views
                     var models = await MediaCheckpointsClient.SendReviewedAsync<List<ManagedModelInfo>>(
                         reviewedCore, "/api/v1/models/library", null, lifetime.Token, method: System.Net.Http.HttpMethod.Get,
                         maximumResponseBytes: 128 * 1024, timeout: TimeSpan.FromSeconds(4));
-                    if (!_session.IsCurrent(revision) || !review.IsLoaded || lifetime.IsCancellationRequested) return;
+                    if (!_session.IsCurrent(revision) || !review.IsLoaded) return;
+                    if (lifetime.IsCancellationRequested)
+                    {
+                        AddLine(unavailable);
+                        return;
+                    }
                     if (PaRuXServerController.TryReadReviewedCoreIdentity() != reviewedCore)
                     {
                         AddLine(unavailable);
@@ -726,17 +736,66 @@ namespace PaRuX.Views
                         ? T("No matching saved offer. This did not check online.", "Nessuna proposta salvata corrispondente. Non è stato fatto alcun controllo online.")
                         : T("Saved offers only. Availability was not rechecked. Nothing will download or install.",
                             "Solo proposte salvate. La disponibilità non è stata ricontrollata. Nulla verrà scaricato o installato."));
-                    foreach (var offer in offers.Take(SavedManagedModelOffers.MaximumVisible))
+                    if (offers.Count == 0) return;
+
+                    var cards = new StackPanel { Spacing = 6 };
+                    var navigation = new StackPanel { Spacing = 8, Orientation = Orientation.Horizontal };
+                    var previous = new Button { Content = T("Previous offers", "Proposte precedenti") };
+                    var next = new Button { Content = T("Next offers", "Proposte successive") };
+                    var position = new TextBlock { TextWrapping = TextWrapping.Wrap };
+                    results.Children.Add(position);
+                    if (offers.Count > SavedManagedModelOffers.PageSize)
                     {
-                        string savedDate = offer.DiscoveredUtc is { } discovered
-                            ? T("Offer first saved: ", "Proposta salvata la prima volta: ")
-                              + discovered.UtcDateTime.ToString("u", System.Globalization.CultureInfo.InvariantCulture)
-                            : T("Offer date unavailable.", "Data della proposta non disponibile.");
-                        AddLine(offer.FileName + " · " + offer.Repository + "\n" + savedDate + "\n"
-                            + SavedManagedModelOffers.DescribeRevisions(offer, UiText.IsItalian));
+                        navigation.Children.Add(previous);
+                        navigation.Children.Add(next);
+                        results.Children.Add(navigation);
                     }
-                    if (offers.Count > SavedManagedModelOffers.MaximumVisible)
-                        AddLine(T("Only the first 20 matching offers are shown.", "Sono mostrate solo le prime 20 proposte corrispondenti."));
+                    results.Children.Add(cards);
+
+                    int page = 0;
+                    previous.Click += (_, _) => RenderPage(page - 1);
+                    next.Click += (_, _) => RenderPage(page + 1);
+                    RenderPage(0);
+
+                    void RenderPage(int requestedPage)
+                    {
+                        if (!_session.IsCurrent(revision) || !review.IsLoaded || !results.Children.Contains(cards)) return;
+                        if (PaRuXServerController.TryReadReviewedCoreIdentity() != reviewedCore)
+                        {
+                            review.Focus(FocusState.Programmatic);
+                            results.Children.Clear();
+                            AddLine(unavailable);
+                            return;
+                        }
+                        var rows = SavedManagedModelOffers.Page(offers, requestedPage);
+                        if (rows.Count == 0) return;
+                        page = requestedPage;
+                        int first = page * SavedManagedModelOffers.PageSize + 1;
+                        int last = first + rows.Count - 1;
+                        position.Text = T($"Offers {first}–{last} of {offers.Count}", $"Proposte {first}–{last} di {offers.Count}");
+                        if (page > 0) previous.IsEnabled = true;
+                        if (last < offers.Count) next.IsEnabled = true;
+                        if (last == offers.Count && next.FocusState != FocusState.Unfocused)
+                            previous.Focus(FocusState.Programmatic);
+                        if (page == 0 && previous.FocusState != FocusState.Unfocused)
+                            next.Focus(FocusState.Programmatic);
+                        previous.IsEnabled = page > 0;
+                        next.IsEnabled = last < offers.Count;
+                        cards.Children.Clear();
+                        foreach (var offer in rows)
+                        {
+                            string savedDate = offer.DiscoveredUtc is { } discovered
+                                ? T("Offer first saved: ", "Proposta salvata la prima volta: ")
+                                  + discovered.UtcDateTime.ToString("u", System.Globalization.CultureInfo.InvariantCulture)
+                                : T("Offer date unavailable.", "Data della proposta non disponibile.");
+                            cards.Children.Add(new TextBlock
+                            {
+                                Text = offer.FileName + " · " + offer.Repository + "\n" + savedDate + "\n"
+                                    + SavedManagedModelOffers.DescribeRevisions(offer, UiText.IsItalian),
+                                TextWrapping = TextWrapping.Wrap
+                            });
+                        }
+                    }
                 }
                 catch (Exception)
                 {

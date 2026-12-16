@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Text.Json;
 using PaRuX.Contracts;
 using PaRuX.Services;
@@ -67,6 +68,34 @@ public sealed class SavedManagedModelOffersTests
         Assert.Contains("Nothing will download or install.", section);
         Assert.DoesNotContain("HttpMethod.Post", section);
         Assert.DoesNotContain("EnsureRunning", section);
+    }
+
+    [Fact]
+    public void Review_pages_reach_every_exact_matching_file_without_reordering()
+    {
+        string[] names = Enumerable.Range(1, 45).Select(i => $"model-{i:00}.gguf").ToArray();
+        JsonElement[] rows = names.Select(leaf => Parse(Row.Replace("model.gguf", leaf))).ToArray();
+        ManagedModelInfo[] inventory = names.Select(leaf =>
+        {
+            ManagedModelInfo model = Installed(leaf);
+            model.Provenance!.RepoFilePath = "sub/" + leaf;
+            return model;
+        }).ToArray();
+
+        // A duplicated row on a later page is excluded before positions are assigned.
+        var offers = SavedManagedModelOffers.Select(rows.Concat([rows[27]]), inventory);
+        var page0 = SavedManagedModelOffers.Page(offers, 0);
+        var page1 = SavedManagedModelOffers.Page(offers, 1);
+        var page2 = SavedManagedModelOffers.Page(offers, 2);
+        Assert.Equal(20, page0.Count);
+        Assert.Equal(20, page1.Count);
+        Assert.Equal(4, page2.Count);
+        Assert.Equal(names.Where((_, i) => i != 27),
+            page0.Concat(page1).Concat(page2).Select(offer => offer.FileName));
+        Assert.Empty(SavedManagedModelOffers.Page(offers, -1));
+        Assert.Empty(SavedManagedModelOffers.Page(offers, 3));
+        Assert.Empty(SavedManagedModelOffers.Page(offers, int.MaxValue));
+        Assert.Empty(SavedManagedModelOffers.Page([], 0));
     }
 
     [Fact]
@@ -162,7 +191,7 @@ public sealed class SavedManagedModelOffersTests
         string review = view[start..end];
         Assert.Contains("review.Click +=", review, StringComparison.Ordinal);
         Assert.Equal(2, review.Split("System.Net.Http.HttpMethod.Get", StringSplitOptions.None).Length - 1);
-        Assert.Equal(2, review.Split("TryReadReviewedCoreIdentity() != reviewedCore", StringSplitOptions.None).Length - 1);
+        Assert.Equal(3, review.Split("TryReadReviewedCoreIdentity() != reviewedCore", StringSplitOptions.None).Length - 1);
         Assert.Contains("reviewedCore, \"/api/v1/updates\", null, lifetime.Token", review, StringComparison.Ordinal);
         Assert.Contains("reviewedCore, \"/api/v1/models/library\", null, lifetime.Token", review, StringComparison.Ordinal);
         Assert.DoesNotContain("EnsureRunning", review, StringComparison.Ordinal);

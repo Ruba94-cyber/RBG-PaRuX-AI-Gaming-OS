@@ -16,7 +16,7 @@ internal sealed record SavedManagedModelOffer(string FileName, string Repository
 /// <summary>Read-only projection of saved update offers. Does not confer transport, install or activation authority.</summary>
 internal static class SavedManagedModelOffers
 {
-    internal const int MaximumVisible = 20;
+    internal const int PageSize = 20;
     private const int ModelKind = 3;
     private const int AvailableState = 0;
 
@@ -66,7 +66,15 @@ internal static class SavedManagedModelOffers
         // Never show a choice for a duplicate file identity, even when the displayed text agrees.
         return identified.GroupBy(offer => offer.FileName, StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count() == 1).Select(group => group.Single())
-            .Take(MaximumVisible + 1).ToArray();
+            .ToArray();
+    }
+
+    internal static IReadOnlyList<SavedManagedModelOffer> Page(
+        IReadOnlyList<SavedManagedModelOffer> offers, int number)
+    {
+        if (number < 0 || offers.Count == 0 || number > (offers.Count - 1) / PageSize)
+            return Array.Empty<SavedManagedModelOffer>();
+        return offers.Skip(number * PageSize).Take(PageSize).ToArray();
     }
 
     internal static string DescribeRevisions(SavedManagedModelOffer offer, bool italian)
