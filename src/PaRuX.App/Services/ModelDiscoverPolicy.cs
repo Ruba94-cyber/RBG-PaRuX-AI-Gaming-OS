@@ -144,6 +144,17 @@ internal sealed class DiscoverMeasuredShortlistScope
                 && AreDistinctFiles(first, target))
             .Select(item => item.Target!).ToArray();
 
+    // Expose the saved publisher pin being selected, not a local path or proof
+    // of which model a runtime used. The existing read still checks the exact file.
+    internal static string DescribeSelectedFile(DiscoverSpeedTarget target, bool italian)
+    {
+        string size = target.LocalFile.SizeBytes.ToString("D", CultureInfo.InvariantCulture);
+        return target.RepoId + " · " + target.LocalFile.FileName
+            + (italian ? "\nDimensione esatta: " : "\nExact size: ") + size + " bytes"
+            + (italian ? "\nRevisione del fornitore: " : "\nPublisher revision: ") + target.Revision
+            + "\nSHA-256: " + target.Sha256;
+    }
+
     private static bool AreDistinctFiles(DiscoverSpeedTarget first, DiscoverSpeedTarget second) =>
         !string.Equals(first.LocalFile.FileName, second.LocalFile.FileName, StringComparison.OrdinalIgnoreCase)
         && !string.Equals(first.Sha256, second.Sha256, StringComparison.OrdinalIgnoreCase);

@@ -3114,6 +3114,23 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(secondFilter, "ModelHub_MeasuredShortlist_SecondFilter");
             var choiceStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
             AutomationProperties.SetLiveSetting(choiceStatus, AutomationLiveSetting.Polite);
+            var firstDetails = new TextBlock
+            {
+                Text = (StartItalian ? "Primo candidato" : "First challenger") + "\n"
+                    + DiscoverMeasuredShortlistScope.DescribeSelectedFile(first, StartItalian),
+                TextWrapping = TextWrapping.Wrap
+            };
+            AutomationProperties.SetAutomationId(firstDetails, "ModelHub_MeasuredShortlist_FirstPin");
+            var secondDetails = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+            AutomationProperties.SetAutomationId(secondDetails, "ModelHub_MeasuredShortlist_SecondPin");
+            AutomationProperties.SetLiveSetting(secondDetails, AutomationLiveSetting.Polite);
+            void ShowSecondDetails()
+            {
+                secondDetails.Text = options.SelectedItem is ComboBoxItem { Tag: DiscoverSpeedTarget second }
+                    ? DiscoverMeasuredShortlistScope.DescribeSelectedFile(second, StartItalian) : string.Empty;
+                secondDetails.Visibility = secondDetails.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            }
+
             var noSecond = new ComboBoxItem { Content = StartItalian ? "Nessuno" : "None" };
             bool choiceInvalidated = false;
             bool updatingChoices = false;
@@ -3132,6 +3149,7 @@ namespace PaRuX.Views
                     });
                 // Editing the filter retires the old second selection; never submit an invisible one.
                 options.SelectedItem = choiceInvalidated ? null : noSecond;
+                ShowSecondDetails();
                 options.IsEnabled = matches.Length > 0 || choiceInvalidated;
                 updatingChoices = false;
                 if (dialog is not null)
@@ -3152,25 +3170,25 @@ namespace PaRuX.Views
                 PrimaryButtonText = StartItalian ? "Confronta le misure salvate" : "Compare stored measurements",
                 CloseButtonText = StartItalian ? "Annulla" : "Cancel",
                 DefaultButton = ContentDialogButton.Close,
-                Content = new StackPanel
+                Content = new ScrollViewer
                 {
-                    Spacing = 10,
-                    Children =
+                    MaxHeight = 450, HorizontalScrollMode = ScrollMode.Disabled,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    Content = new StackPanel
                     {
-                        new TextBlock
+                        Spacing = 10,
+                        Children =
                         {
-                            Text = (StartItalian ? "Primo candidato: " : "First challenger: ")
-                                + LimitDisplay(first.RepoId + " · " + first.LocalFile.FileName, 165),
-                            TextWrapping = TextWrapping.Wrap
-                        },
-                        new TextBlock
-                        {
-                            Text = StartItalian
-                                ? "Puoi scegliere il secondo candidato anche da un’altra pagina del filtro e della coorte correnti. Core confronta i modelli solo quando c’è un riferimento verificato. Altrimenti indica che il confronto non ha un vincitore. Non avvia test, non cambia modello e non effettua promozioni."
-                                : "The second challenger may come from another page of the current filter and cohort. Core compares only against a verified active reference. Otherwise it reports no comparison winner. This does not start benchmarks, switch models or promote anything.",
-                            TextWrapping = TextWrapping.Wrap
-                        },
-                        secondFilter, options, choiceStatus
+                            firstDetails,
+                            new TextBlock
+                            {
+                                Text = StartItalian
+                                    ? "Puoi scegliere il secondo candidato anche da un’altra pagina del filtro e della coorte correnti. Core confronta i modelli solo quando c’è un riferimento verificato. Altrimenti indica che il confronto non ha un vincitore. Non avvia test, non cambia modello e non effettua promozioni."
+                                    : "The second challenger may come from another page of the current filter and cohort. Core compares only against a verified active reference. Otherwise it reports no comparison winner. This does not start benchmarks, switch models or promote anything.",
+                                TextWrapping = TextWrapping.Wrap
+                            },
+                            secondFilter, options, choiceStatus, secondDetails
+                        }
                     }
                 }
             };
@@ -3178,6 +3196,7 @@ namespace PaRuX.Views
             {
                 if (updatingChoices) return;
                 if (options.SelectedItem is not null) choiceInvalidated = false;
+                ShowSecondDetails();
                 dialog.IsPrimaryButtonEnabled = options.SelectedItem is not null;
             };
             AutomationProperties.SetAutomationId(dialog, "ModelHub_MeasuredShortlist_Dialog");

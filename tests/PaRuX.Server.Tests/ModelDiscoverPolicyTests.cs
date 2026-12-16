@@ -177,6 +177,45 @@ public sealed class ModelDiscoverPolicyTests
         Assert.NotNull(DiscoverMeasuredShortlistScope.Capture([selected.Target], _ => selected));
     }
 
+    [Theory]
+    [InlineData(false, "Exact size:", "Publisher revision:")]
+    [InlineData(true, "Dimensione esatta:", "Revisione del fornitore:")]
+    public void Shortlist_picker_shows_the_full_publisher_pin_but_no_local_path_or_url(
+        bool italian, string sizeLabel, string revisionLabel)
+    {
+        var file = ShortlistReceipt("exact", 'a', "job").Target;
+        file = file with
+        {
+            LocalFile = file.LocalFile with { SizeBytes = 17_182_345_678, FilePath = "/fixture/private/exact.gguf" },
+            PinnedUrl = "https://fixture.invalid/checkpoint"
+        };
+        string actual = DiscoverMeasuredShortlistScope.DescribeSelectedFile(file, italian);
+        Assert.Equal(file.RepoId + " · " + file.LocalFile.FileName + "\n" + sizeLabel + " 17182345678 bytes"
+            + "\n" + revisionLabel + " " + file.Revision + "\nSHA-256: " + file.Sha256, actual);
+        Assert.DoesNotContain(file.LocalFile.FilePath, actual);
+        Assert.DoesNotContain(file.PinnedUrl, actual);
+    }
+
+    [Fact]
+    public void Shortlist_picker_retires_second_details_on_filter_and_refreshes_for_the_exact_selection()
+    {
+        const string relative = "src/PaRuX.App/Views/ModelHubView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int begin = view.IndexOf("private async Task<DiscoverSpeedTarget[]?> ChooseShortlistAsync(", StringComparison.Ordinal);
+        int end = view.IndexOf("private DiscoverMeasuredReviewReceipt?", begin, StringComparison.Ordinal);
+        Assert.True(begin >= 0 && end > begin);
+        string picker = view[begin..end];
+        Assert.Contains("DescribeSelectedFile(first, StartItalian)", picker);
+        Assert.Contains("options.SelectedItem is ComboBoxItem { Tag: DiscoverSpeedTarget second }", picker);
+        Assert.Contains("? DiscoverMeasuredShortlistScope.DescribeSelectedFile(second, StartItalian) : string.Empty;", picker);
+        Assert.Contains("options.SelectedItem = choiceInvalidated ? null : noSecond;\n                ShowSecondDetails();", picker);
+        Assert.Contains("if (options.SelectedItem is not null) choiceInvalidated = false;\n                ShowSecondDetails();", picker);
+        Assert.DoesNotContain("ModelDownloadClient", picker);
+    }
+
     [Fact]
     public void Shortlist_choice_filter_can_find_beyond_the_display_cap_without_substituting_files()
     {
