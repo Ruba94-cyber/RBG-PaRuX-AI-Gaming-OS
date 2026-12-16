@@ -1,3 +1,5 @@
+- **Windows BIC-08 / Documents:** From a compared excerpt, return to its exact still-visible result card without opening the file, repeating the search or changing the comparison. Sixty-three linked offline checks and eight inert navigation assertions passed. Native WinUI and keyboard acceptance were NOT RUN.
+
 - **Windows Controller mapping:** Retry this step restarts only the current transient capture on the same open device. Earlier draft mappings remain and nothing is saved. Fifty-one linked checks and seven inert handler assertions passed; native WinUI and the physical controller were NOT RUN.
 
 - **Windows PRX-AUTO / scheduled research:** Review, Check, Stop, Enable/Pause and the nested inactive draft revision use the original already-running attested Core. A changed Core requires reopening; no fallback or replay is sent. Fifty-four linked and six inert transport checks passed; native WinUI, live runtime and restart recovery were NOT RUN.

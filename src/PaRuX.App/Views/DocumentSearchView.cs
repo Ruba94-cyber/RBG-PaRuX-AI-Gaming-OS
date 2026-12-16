@@ -1136,6 +1136,21 @@ namespace PaRuX.Views
                 {
                     Text = row.Excerpt.Expanded ?? row.Excerpt.Summary, TextWrapping = TextWrapping.Wrap
                 });
+                string locateLabel = T("Show result card", "Mostra la scheda del risultato");
+                var locate = new Button { Content = locateLabel };
+                AutomationProperties.SetAutomationId(locate, "DocSearch_ShowComparedResult_" + label);
+                AutomationProperties.SetName(locate, locateLabel + " " + label + ": " + row.Citation);
+                locate.Click += (_, _) =>
+                {
+                    if (!_shown || !_comparisonRows.Children.Contains(locate)
+                        || _displayedResults is not { } shown || !_openFeedback.IsDisplayed(shown)
+                        || _comparison.FindVisibleResultControl(shown, row, IsVisibleComparisonCard) is not Button target
+                        || row.Card is not Border { Child: Panel resultCard } || !resultCard.Children.Contains(target)
+                        || !target.IsLoaded || !target.IsEnabled)
+                        return;
+                    FocusDocumentControl(target);
+                };
+                _comparisonRows.Children.Add(locate);
                 string removeLabel = T("Remove this excerpt", "Rimuovi questo estratto");
                 var remove = new Button { Content = removeLabel };
                 AutomationProperties.SetAutomationId(remove, "DocSearch_RemoveComparedExcerpt_" + label);
@@ -1397,10 +1412,10 @@ namespace PaRuX.Views
                     if (displayedCount >= 2 && !string.IsNullOrWhiteSpace(hit.Citation)
                         && !string.IsNullOrWhiteSpace(excerpt.Expanded ?? excerpt.Summary))
                     {
-                        var comparisonRow = new DocumentSearchExcerptComparison.Row(displayed, card, hit.Citation,
-                            excerpt, hit.IsPreviousIndexedVersion);
                         string compareLabel = T("Add to excerpt comparison", "Aggiungi al confronto estratti");
                         var compare = new Button { Content = compareLabel };
+                        var comparisonRow = new DocumentSearchExcerptComparison.Row(displayed, card, hit.Citation,
+                            excerpt, hit.IsPreviousIndexedVersion) { ResultControl = compare };
                         AutomationProperties.SetAutomationId(compare, "DocSearch_CompareExcerpt");
                         AutomationProperties.SetName(compare, compareLabel + ": " + hit.Citation);
                         compare.Click += (_, _) =>

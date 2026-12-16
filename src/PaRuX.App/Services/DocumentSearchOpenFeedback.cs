@@ -223,7 +223,10 @@ internal static class DocumentSearchResultLimit
 internal sealed class DocumentSearchExcerptComparison
 {
     internal sealed record Row(DocumentSearchOpenFeedback.ResultList Displayed, object Card, string Citation,
-        DocumentSearchExcerpt.Preview Excerpt, bool Previous);
+        DocumentSearchExcerpt.Preview Excerpt, bool Previous)
+    {
+        internal object? ResultControl { get; init; }
+    }
 
     private Row? _first;
     private Row? _second;
@@ -239,6 +242,19 @@ internal sealed class DocumentSearchExcerptComparison
         if (_second is not null || ReferenceEquals(_first.Card, row.Card)) return false;
         _second = row;
         return true;
+    }
+
+    // Navigation must resolve the exact still-visible selection, not an
+    // equal caption, a reused comparison slot or a newly returned card.
+    internal object? FindVisibleResultControl(DocumentSearchOpenFeedback.ResultList? active, Row expected,
+        Func<object, bool> cardVisible)
+    {
+        if ((!ReferenceEquals(_first, expected) && !ReferenceEquals(_second, expected))
+            || !ReferenceEquals(active, expected.Displayed) || !Visible(_first)
+            || (_second is not null && !Visible(_second))) return null;
+        return expected.ResultControl;
+
+        bool Visible(Row? row) => row is not null && ReferenceEquals(active, row.Displayed) && cardVisible(row.Card);
     }
 
     // The rendered comparison can remove exactly one selected row, not the

@@ -94,6 +94,26 @@ public sealed class DocumentSearchExcerptComparisonTests
     }
 
     [Fact]
+    public void Locate_returns_the_exact_visible_compared_control_even_when_labels_match()
+    {
+        var active = new DocumentSearchOpenFeedback.ResultList();
+        var stale = new DocumentSearchOpenFeedback.ResultList();
+        var first = Item(active, "First", "same") with { ResultControl = new object() };
+        var second = Item(active, "Second", "same", prior: true) with { ResultControl = new object() };
+        var comparison = new DocumentSearchExcerptComparison();
+        Assert.True(comparison.TryAdd(active, first, _ => true));
+        Assert.True(comparison.TryAdd(active, second, _ => true));
+        Assert.Same(first.ResultControl, comparison.FindVisibleResultControl(active, first, _ => true));
+        Assert.Same(second.ResultControl, comparison.FindVisibleResultControl(active, second, _ => true));
+        Assert.Null(comparison.FindVisibleResultControl(active, first with { }, _ => true));
+        Assert.Null(comparison.FindVisibleResultControl(stale, first, _ => true));
+        Assert.Null(comparison.FindVisibleResultControl(active, first, card => !ReferenceEquals(card, second.Card)));
+        Assert.True(comparison.TryRemove(active, first, _ => true));
+        Assert.Null(comparison.FindVisibleResultControl(active, first, _ => true));
+        Assert.Same(second.ResultControl, comparison.FindVisibleResultControl(active, second, _ => true));
+    }
+
+    [Fact]
     public void Windows_comparison_uses_only_displayed_rows_without_files_search_or_clipboard()
     {
         const string file = "src/PaRuX.App/Views/DocumentSearchView.cs";
@@ -110,6 +130,12 @@ public sealed class DocumentSearchExcerptComparisonTests
         Assert.Contains("if (row.Previous)", review);
         Assert.Contains("_comparisonRows.Children.Contains(remove)", review);
         Assert.Contains("_comparison.TryRemove(shown, row, IsVisibleComparisonCard)", review);
+        Assert.Contains("_comparisonRows.Children.Contains(locate)", review);
+        Assert.Contains("_comparison.FindVisibleResultControl(shown, row, IsVisibleComparisonCard) is not Button target", review);
+        Assert.Contains("!resultCard.Children.Contains(target)", review);
+        Assert.Contains("!target.IsLoaded || !target.IsEnabled", review);
+        Assert.Contains("FocusDocumentControl(target);", review);
+        Assert.Contains("{ ResultControl = compare };", view);
         Assert.DoesNotContain("KnowledgeClient", review);
         Assert.DoesNotContain("DocumentOpener", review);
         Assert.DoesNotContain("Clipboard", review);
