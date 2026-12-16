@@ -431,7 +431,7 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Offline_startup_never_steals_a_live_research_lease()
+    public async Task Offline_startup_retries_only_after_the_live_research_lease_releases()
     {
         var revision = Approve(true);
         _clock.Now = _clock.Now.AddHours(1);
@@ -444,8 +444,64 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         Assert.Null(Schedules.Read(revision)!.LastOutcome);
 
         claim.Dispose();
-        await host.TickAsync(default); // Closed gates do not trigger another disk sweep on every tick.
+        await host.TickAsync(default);
+        var ended = Schedules.Read(revision)!;
+        Assert.Null(ended.ActiveRun);
+        Assert.Equal(claim.Claim, ended.LastSettledRun);
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, ended.LastOutcome);
+    }
+
+    [Fact]
+    public async Task Offline_startup_retry_parks_the_exact_usable_checkpoint_without_dispatch()
+    {
+        string revision = ApproveDraft();
+        _clock.Now = _clock.Now.AddHours(1);
+        using var claim = Assert.IsType<GoalResearchScheduleStore.ClaimedGoalResearchRun>(
+            Schedules.TryClaim(revision, allowLocalDraft: true));
+        var page = new GoalResearchPage("https://one.example.com/article", "Source", Passage, false, _clock.Now,
+            new(_clock.Now.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), "date"));
+        Assert.True(claim.TryStageCollection(new([page], 1, 0, 0, 0)));
+        _available = false;
+        using var host = Host((_, _, _) => throw new Exception("Recovery must not search."),
+            (_, _) => throw new Exception("Recovery must not read."));
+        await host.TickAsync(default);
+        Assert.False(Schedules.Read(revision)!.ParkedForAvailability);
+        claim.Dispose();
+
+        await host.TickAsync(default);
+        var parked = Schedules.Read(revision)!;
+        Assert.Equal(claim.Claim, parked.ActiveRun);
+        Assert.True(parked.ParkedForAvailability);
+        Assert.Equal(page, Assert.Single(parked.StagedCollection!.Result.Pages));
+        Assert.Null(parked.LastCollection);
+        await host.TickAsync(default);
         Assert.Equal(claim.Claim, Schedules.Read(revision)!.ActiveRun);
+    }
+
+    [Fact]
+    public async Task Offline_startup_retry_never_settles_a_replacement_claim()
+    {
+        string revision = Approve(true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using var initial = Assert.IsType<GoalResearchScheduleStore.ClaimedGoalResearchRun>(Schedules.TryClaim(revision));
+        _available = false;
+        using var host = Host((_, _, _) => throw new Exception("Recovery must not dispatch."));
+        await host.TickAsync(default);
+        initial.Dispose();
+
+        Schedules.ReconcileInterruptedRun(revision);
+        _clock.Now = _clock.Now.AddHours(2);
+        GoalResearchRunClaim replacement;
+        using (var later = Assert.IsType<GoalResearchScheduleStore.ClaimedGoalResearchRun>(Schedules.TryClaim(revision)))
+            replacement = later.Claim;
+
+        await host.TickAsync(default);
+        await host.TickAsync(default);
+        var untouched = Schedules.Read(revision)!;
+        Assert.Equal(replacement, untouched.ActiveRun);
+        Assert.Null(untouched.LastSettledRun);
+        Assert.Null(untouched.LastOutcome);
+        Assert.False(untouched.ParkedForAvailability);
     }
 
     [Theory]
@@ -779,10 +835,11 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task Completed_extraction_resumes_only_synthesis_if_current_and_not_stopped(bool stopped, bool expired)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    public async Task Completed_extraction_resumes_only_synthesis_if_current_and_not_stopped(bool stopped, bool expired, bool unavailableRestart)
     {
         string revision = ApproveDraft();
         _clock.Now = _clock.Now.AddHours(1);
@@ -836,6 +893,7 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         });
         using var next = Host((_, _, _) => throw new InvalidOperationException("Research must not be repeated."),
             (_, _) => throw new InvalidOperationException("Reading must not be repeated."), drafts: secondPipeline);
+        if (unavailableRestart) _available = false;
         await next.TickAsync(default);
         var finished = Schedules.Read(revision)!;
         Assert.Equal(stopped || expired ? GoalResearchRunOutcome.Interrupted : GoalResearchRunOutcome.Completed, finished.LastOutcome);

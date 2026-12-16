@@ -19,9 +19,9 @@ internal sealed class GoalResearchHostedService : BackgroundService
     private readonly GoalResearchDraftPipeline? _drafts;
     private readonly Func<string, CancellationToken, Task<PrintableModelResponse>>? _design;
     private readonly SemaphoreSlim _tick = new(1, 1);
-    // Accessed only by the serialized tick. Gaming or Internet-off startup
-    // permits one bounded local repair; subsequent closed ticks do no disk work.
+    // Only the serialized tick owns this bounded set of claims observed at unavailable startup.
     private bool _initialRecoveryPending = true;
+    private readonly Dictionary<string, GoalResearchRunClaim> _startupRecovery = new(StringComparer.Ordinal);
 
     // One exact parked claim per saved revision (approval inventory is bounded).
     // Only the serialized host tick uses these in-process consent generations.
@@ -97,8 +97,12 @@ internal sealed class GoalResearchHostedService : BackgroundService
             if (linked.IsCancellationRequested || !IsAvailable())
             {
                 if (!stoppingToken.IsCancellationRequested)
-                    ReconcileWhileUnavailable(stoppingToken, stoppedOnly: !initial,
+                {
+                    ReconcileWhileUnavailable(stoppingToken,
                         globalStopObservedUtc: gates.Stop.IsCancellationRequested ? _clock.GetUtcNow() : null);
+                    if (initial) CaptureStartupRecovery(stoppingToken);
+                    if (!gates.Stop.IsCancellationRequested) RetryStartupRecovery(stoppingToken);
+                }
                 return;
             }
             var now = _clock.GetUtcNow();
@@ -132,6 +136,7 @@ internal sealed class GoalResearchHostedService : BackgroundService
                     using var run = _schedules.TryClaim(candidate.Revision, allowLocalDraft: _drafts is not null);
                     if (run is null) continue;
                     _parkedConsent.Remove(candidate.Revision);
+                    _startupRecovery.Remove(candidate.Revision);
                     admitted = true;
                     deadline.CancelAfter(_timeout);
                     await RunAsync(run, linked, deadline, stoppingToken, gates).ConfigureAwait(false);
@@ -160,16 +165,43 @@ internal sealed class GoalResearchHostedService : BackgroundService
         }
     }
 
-    // After startup only an exact Stop or a sampled Universal STOP advances durable state
-    // while unavailable. Recovery requires the exact lease and never runs search or drafting.
-    private void ReconcileWhileUnavailable(CancellationToken stoppingToken, bool stoppedOnly,
+    // Exact STOP or Universal STOP always runs before any startup orphan retry.
+    private void ReconcileWhileUnavailable(CancellationToken stoppingToken,
         DateTimeOffset? globalStopObservedUtc)
     {
         foreach (string revision in _schedules.ListRevisions())
         {
             if (stoppingToken.IsCancellationRequested) return;
-            try { _schedules.ReconcileInterruptedRun(revision, stoppedOnly, globalStopObservedUtc); }
+            try { _schedules.ReconcileInterruptedRun(revision, stoppedOnly: true, globalStopObservedUtc); }
             catch (Exception ex) when (IsStateFailure(ex)) { WarnState(); }
+        }
+    }
+
+    private void CaptureStartupRecovery(CancellationToken stoppingToken)
+    {
+        foreach (string revision in _schedules.ListRevisions())
+        {
+            if (stoppingToken.IsCancellationRequested) return;
+            try
+            {
+                if (_schedules.Read(revision) is { ActiveRun: { } claim })
+                    _startupRecovery.TryAdd(revision, claim);
+            }
+            catch (Exception ex) when (IsStateFailure(ex)) { WarnState(); }
+        }
+    }
+
+    private void RetryStartupRecovery(CancellationToken stoppingToken)
+    {
+        foreach (var (revision, claim) in _startupRecovery.ToArray())
+        {
+            // A newer Universal STOP takes precedence over ordinary checkpoint recovery.
+            if (stoppingToken.IsCancellationRequested || _capture().Stop.IsCancellationRequested) return;
+            try
+            {
+                if (_schedules.ReconcileStartupClaim(claim)) _startupRecovery.Remove(revision);
+            }
+            catch (Exception ex) when (IsStateFailure(ex)) { WarnState(); } // A busy lease keeps the exact retry.
         }
     }
 

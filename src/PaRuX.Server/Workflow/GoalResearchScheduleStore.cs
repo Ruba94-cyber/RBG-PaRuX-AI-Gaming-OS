@@ -180,14 +180,23 @@ internal sealed class GoalResearchScheduleStore
         return WithSchedule(exactClaim.Revision, create: false, (_, current) => current?.ActiveRun != exactClaim);
     }
 
+    internal bool ReconcileStartupClaim(GoalResearchRunClaim exactClaim)
+    {
+        TryClaim(exactClaim.Revision, allowLocalDraft: false, ReconciliationMode.AllOrphans,
+            exactStartupClaim: exactClaim);
+        return WithSchedule(exactClaim.Revision, create: false, (_, current) =>
+            current?.ActiveRun != exactClaim || current.ParkedForAvailability);
+    }
+
     private ClaimedGoalResearchRun? TryClaim(string revision, bool allowLocalDraft, ReconciliationMode reconciliation,
-        DateTimeOffset? globalStopObservedUtc = null, GoalResearchRunClaim? exactRetiredClaim = null)
+        DateTimeOffset? globalStopObservedUtc = null, GoalResearchRunClaim? exactRetiredClaim = null,
+        GoalResearchRunClaim? exactStartupClaim = null)
     {
         FileStream? cleanupLease = null;
         IReadOnlyList<GoalResearchPrintablePair>? cleanup = null;
         try
         {
-            var run = TryClaimWithSchedule(revision, allowLocalDraft, reconciliation, globalStopObservedUtc, exactRetiredClaim, (lease, pairs) =>
+            var run = TryClaimWithSchedule(revision, allowLocalDraft, reconciliation, globalStopObservedUtc, exactRetiredClaim, exactStartupClaim, (lease, pairs) =>
             {
                 cleanupLease = lease;
                 cleanup = pairs;
@@ -200,10 +209,13 @@ internal sealed class GoalResearchScheduleStore
     }
 
     private ClaimedGoalResearchRun? TryClaimWithSchedule(string revision, bool allowLocalDraft, ReconciliationMode reconciliation,
-        DateTimeOffset? globalStopObservedUtc, GoalResearchRunClaim? exactRetiredClaim, Action<FileStream, IReadOnlyList<GoalResearchPrintablePair>> deferCleanup) =>
+        DateTimeOffset? globalStopObservedUtc, GoalResearchRunClaim? exactRetiredClaim,
+        GoalResearchRunClaim? exactStartupClaim, Action<FileStream, IReadOnlyList<GoalResearchPrintablePair>> deferCleanup) =>
         WithSchedule<ClaimedGoalResearchRun?>(revision, create: false, (approval, state) =>
         {
             if (state is null || (reconciliation != ReconciliationMode.None && state.ActiveRun is null)) return null;
+            if (exactStartupClaim is not null && state.ActiveRun != exactStartupClaim)
+                return null;
             if (reconciliation == ReconciliationMode.StoppedOrphans
                 && (state.StopRequestedRunId is null || state.StopRequestedRunId != state.ActiveRun?.RunId))
                 return null;
