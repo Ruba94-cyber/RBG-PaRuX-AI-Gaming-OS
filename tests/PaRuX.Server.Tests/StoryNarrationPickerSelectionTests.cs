@@ -100,6 +100,45 @@ public sealed class StoryNarrationPickerSelectionTests
         Assert.False(Current(owner, reviewed));
     }
 
+    [Fact]
+    public void Contextual_check_verifies_the_displayed_track_not_a_replacement_or_other_scene()
+    {
+        var owner = Board();
+        var target = Assert.IsType<NarrationTarget>(MakeNarrationTarget(owner, 1));
+        var sibling = Assert.IsType<NarrationTarget>(MakeNarrationTarget(owner, 2));
+        var receipt = new StoryNarrationReceipt(Guid.NewGuid().ToString("N"), new string('A', 64), 46, 1, 24_000, 1);
+        var marker = Add(owner, "assistant", StoryNarration, "Exact", target.ScopeId, target.RevisionId);
+        marker.CharacterStoryNarration = receipt;
+        Assert.Equal(1, CaptureDisplayedNarrationVerification(owner, marker, receipt)?.Number);
+        Add(owner, "user", StoryMove, "1", sibling.ScopeId, sibling.SceneId);
+        Assert.Equal(2, CaptureDisplayedNarrationVerification(owner, marker, receipt)?.Number);
+        Assert.Null(CaptureDisplayedNarrationVerification(owner, marker, receipt with { }));
+        Assert.Null(CaptureDisplayedNarrationVerification(Board(), marker, receipt));
+        owner.IsIncognito = true;
+        Assert.Null(CaptureDisplayedNarrationVerification(owner, marker, receipt));
+        owner.IsIncognito = false;
+        Add(owner, "assistant", StoryNarration, "Replacement", target.ScopeId, target.RevisionId)
+            .CharacterStoryNarration = receipt with { AssetId = Guid.NewGuid().ToString("N") };
+        Assert.Null(CaptureDisplayedNarrationVerification(owner, marker, receipt));
+    }
+
+    [Fact]
+    public void The_contextual_action_passes_the_exact_row_and_visit_to_the_existing_read_only_check()
+    {
+        const string view = "src/PaRuX.App/Views/ChatView.StoryNarration.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, view))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, view));
+        string controls = source[source.IndexOf("private FrameworkElement BuildStoryNarrationActions(", StringComparison.Ordinal)
+            ..source.IndexOf("private async Task ToggleStoryNarrationAsync(", StringComparison.Ordinal)];
+        Assert.Contains("owner.IsIncognito || marker.CharacterStoryNarration is not { } receipt", controls);
+        Assert.Contains("check.IsLoaded && ReferenceEquals(check.XamlRoot, root) && OwnsComposerVisit(owner, visit)", controls);
+        Assert.Contains("CheckDisplayedStoryNarrationAsync(owner, revision, marker, receipt, Owns)", controls);
+        Assert.Contains("StoryNarrationPreview", controls);
+        Assert.Contains("StoryNarrationVerify", controls);
+    }
+
     private static NarrationPickerSelection? Capture(Conversation chat, int number) =>
         (NarrationPickerSelection?)Rule("CaptureNarrationVerification").Invoke(null, [chat, number]);
 

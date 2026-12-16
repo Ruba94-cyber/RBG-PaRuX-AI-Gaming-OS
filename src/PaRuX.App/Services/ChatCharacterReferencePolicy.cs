@@ -2007,6 +2007,20 @@ internal static class ChatCharacterReferencePolicy
             { MarkerAction: StoryNarration, Receipt: { } receipt } selection && StoryNarrationWav.IsReceipt(receipt)
                 ? selection : null;
 
+    internal static NarrationPickerSelection? CaptureDisplayedNarrationVerification(Conversation chat,
+        ChatMessage marker, StoryNarrationReceipt receipt)
+    {
+        if (chat.IsIncognito || !ReferenceEquals(marker.CharacterStoryNarration, receipt)
+            || ReadStoryboard(chat) is not { } board || board.ScopeId != marker.CharacterStoryScopeId)
+            return null;
+        for (int i = 0; i < board.Scenes.Count; i++)
+            if (board.Scenes[i].RevisionId == marker.CharacterStorySceneId)
+                return CaptureNarrationVerification(chat, i + 1) is { } selection
+                    && ReferenceEquals(selection.Marker, marker) && ReferenceEquals(selection.Receipt, receipt)
+                        ? selection : null;
+        return null;
+    }
+
     internal static bool MatchesNarrationVerification(Conversation chat, NarrationPickerSelection selection) =>
         selection.MarkerAction == StoryNarration && StoryNarrationWav.IsReceipt(selection.Receipt)
         && !HasActiveStoryJobs(chat) && MatchesNarrationPickerSelection(chat, selection);

@@ -101,9 +101,26 @@ public sealed partial class ChatView
     {
         Button play = BuildActionButton("", T("Play local narration", "Ascolta la narrazione locale"));
         AutomationProperties.SetAutomationId(play, "StoryNarrationPreview");
-        Conversation owner = ChatSession.Current.Conversation;
+        var session = ChatSession.Current;
+        Conversation owner = session.Conversation;
         play.Click += async (s, e) => await ToggleStoryNarrationAsync(play, owner, marker);
-        return play;
+        if (owner.IsIncognito || marker.CharacterStoryNarration is not { } receipt) return play;
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        row.Children.Add(play);
+        var check = BuildActionButton("", T("Verify local narration", "Verifica la narrazione locale"));
+        AutomationProperties.SetAutomationId(check, "StoryNarrationVerify");
+        row.Children.Add(check);
+        var visit = _boundAttachmentVisit;
+        long revision = session.ConversationRevision;
+        check.Click += async (_, _) =>
+        {
+            if (XamlRoot is not { } root) return;
+            bool Owns() => IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root)
+                && check.IsLoaded && ReferenceEquals(check.XamlRoot, root) && OwnsComposerVisit(owner, visit);
+            await session.CheckDisplayedStoryNarrationAsync(owner, revision, marker, receipt, Owns);
+        };
+        return row;
     }
 
     private async Task ToggleStoryNarrationAsync(Button button, Conversation owner, ChatMessage marker)

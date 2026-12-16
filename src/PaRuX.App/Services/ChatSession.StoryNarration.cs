@@ -75,13 +75,26 @@ public sealed partial class ChatSession
         }, voice, prior);
     }
 
-    private async Task CheckStoryNarrationAsync(int scene)
+    internal Task CheckDisplayedStoryNarrationAsync(Conversation owner, long visit, ChatMessage marker,
+        StoryNarrationReceipt receipt, Func<bool> ownsView)
+    {
+        if (!ReferenceEquals(owner, Conversation) || visit != ConversationRevision || !ownsView()
+            || !CanReviewStoryNarrationPicker
+            || ChatCharacterReferencePolicy.CaptureDisplayedNarrationVerification(owner, marker, receipt) is not { } exact)
+            return Task.CompletedTask;
+        return CheckStoryNarrationAsync(exact.Number, exact, ownsView);
+    }
+
+    private async Task CheckStoryNarrationAsync(int scene,
+        ChatCharacterReferencePolicy.NarrationPickerSelection? exact = null, Func<bool>? ownsView = null)
     {
         Conversation owner = Conversation;
         long visit = ConversationRevision;
         var gaming = GamingManager.Current;
-        if (owner.IsIncognito || IsBusy || _characterIntake) return;
-        if (gaming.IsActive || ChatCharacterReferencePolicy.CaptureNarrationVerification(owner, scene) is not { Receipt: { } receipt } selection)
+        if (owner.IsIncognito || IsBusy || _characterIntake || ownsView?.Invoke() == false) return;
+        var selection = exact ?? ChatCharacterReferencePolicy.CaptureNarrationVerification(owner, scene);
+        if (gaming.IsActive || selection?.Receipt is not { } receipt
+            || !ChatCharacterReferencePolicy.MatchesNarrationVerification(owner, selection))
         {
             RecordStoryNotice(T("Choose a current scene with saved narration, outside Gaming Mode. No audio was opened.",
                 "Scegli una scena corrente con una narrazione salvata, fuori dalla modalità Gaming. Nessun audio è stato aperto."),
@@ -95,6 +108,7 @@ public sealed partial class ChatSession
         Status = T("Verifying the saved narration locally…", "Verifica locale della narrazione salvata…");
         bool OwnsCheck() => ReferenceEquals(owner, Conversation) && ConversationRevision == visit && !owner.IsIncognito
             && ReferenceEquals(_cts, cts) && !cts.IsCancellationRequested && !gaming.IsActive
+            && ownsView?.Invoke() != false
             && ChatCharacterReferencePolicy.MatchesNarrationVerification(owner, selection);
         void Retire()
         {
