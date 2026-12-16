@@ -72,12 +72,6 @@ public sealed partial class GameSaveBackupService
         return normalized;
     }
 
-    private static async Task<string> HashFileAsync(string path, CancellationToken ct)
-    {
-        await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, FileOptions.Asynchronous);
-        return Convert.ToHexString(await SHA256.HashDataAsync(input, ct)).ToLowerInvariant();
-    }
-
     private sealed record RestoreReview(string Target, Manifest Manifest,
         IReadOnlyDictionary<string, RestoreDestination> Destinations);
 
@@ -559,9 +553,20 @@ public sealed partial class GameSaveBackupService
                     File.Move(stagedPath, dest, overwrite);
                     written++;
                     RequireRestoreIdle();
-                    string restoredDigest = await HashFileAsync(dest, linked.Token);
+                    // A writer may have replaced the destination after the move.
+                    // Check observed ancestry and size before opening it, and cap
+                    // the read to the exact admitted payload.
+                    CheckLocalDirectory(target);
+                    if (GetScopedDestinationLength(target, dest) != item.Bytes)
+                        return Stopped("A restored member changed before its post-restore SHA-256 check.");
+                    string restoredDigest;
+                    await using (var restored = OpenScopedRegularFile(dest))
+                        restoredDigest = await HashBoundedExactAsync(restored, item.Bytes,
+                            item.Bytes, RequireRestoreIdle, linked.Token);
                     RequireRestoreIdle();
-                    if (!string.Equals(restoredDigest, item.Sha256, StringComparison.OrdinalIgnoreCase))
+                    CheckLocalDirectory(target);
+                    if (GetScopedDestinationLength(target, dest) != item.Bytes ||
+                        !string.Equals(restoredDigest, item.Sha256, StringComparison.OrdinalIgnoreCase))
                         return Stopped("A restored file failed its post-restore SHA-256 check.");
                 }
                 // Files reviewed as unchanged were intentionally not written. Their earlier

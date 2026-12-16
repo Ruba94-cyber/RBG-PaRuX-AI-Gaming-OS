@@ -139,6 +139,42 @@ public sealed class GameSaveRestoreTests : IDisposable
     }
 
     [Fact]
+    public async Task A_regular_save_that_grows_after_move_keeps_the_safety_copy_and_stops_before_hashing()
+    {
+        var service = Make();
+        var backup = await BackupOfSampleAsync(service);
+        string restored = Path.Combine(_source, "settings.ini");
+        const string concurrentSave = "larger local progress saved by another writer";
+        await File.WriteAllTextAsync(restored, "earlier settings");
+        var plan = await service.PlanRestoreAsync(backup.Id, _source, default);
+        Assert.True(plan.Ok);
+        bool changed = false;
+        bool ObserveIdle()
+        {
+            if (!changed && File.ReadAllText(restored) == "saves=true")
+            {
+                changed = true;
+                File.WriteAllText(restored, concurrentSave);
+            }
+            return false;
+        }
+
+        var result = await service.ApplyReviewedRestoreAsync(backup.Id,
+            new GameSaveRestoreRequest(_source, true) { ReviewedFingerprint = plan.ReviewedFingerprint },
+            default, ObserveIdle);
+
+        Assert.True(changed);
+        Assert.False(result.Success);
+        Assert.Equal(1, result.FilesWritten);
+        Assert.Contains("changed before its post-restore SHA-256 check", result.Message);
+        Assert.Contains("No automatic rollback", result.Message);
+        string preserved = Assert.IsType<string>(result.PreRestoreBackupId);
+        Assert.True((await service.VerifyAsync(preserved, default)).Valid);
+        Assert.Equal(concurrentSave, File.ReadAllText(restored));
+        Assert.Empty(Directory.GetDirectories(_source, ".parux-restore-*"));
+    }
+
+    [Fact]
     public async Task Restore_into_empty_target_needs_no_pre_restore_backup()
     {
         var service = Make();
