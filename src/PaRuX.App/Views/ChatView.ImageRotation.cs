@@ -114,6 +114,10 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(reset, "Chat_ImageRotation_Reset");
             AutomationProperties.SetHelpText(reset, T("Restore the original preview without saving.",
                 "Ripristina l’anteprima originale senza salvare."));
+            var undo = new Button { Content = T("Undo edit", "Annulla modifica"), IsEnabled = false };
+            var redo = new Button { Content = T("Redo edit", "Ripeti modifica"), IsEnabled = false };
+            AutomationProperties.SetAutomationId(undo, "Chat_ImageRotation_Undo");
+            AutomationProperties.SetAutomationId(redo, "Chat_ImageRotation_Redo");
             var showOriginal = new CheckBox { Content = T("Show original", "Mostra originale") };
             AutomationProperties.SetAutomationId(showOriginal, "Chat_ImageRotation_ShowOriginal");
             AutomationProperties.SetHelpText(showOriginal, T("Compare without clearing any edits. Return to the edited preview before saving.",
@@ -130,6 +134,7 @@ public sealed partial class ChatView
             content.Children.Add(saturation);
             content.Children.Add(contrast);
             content.Children.Add(midtones);
+            content.Children.Add(ArrangeImageViewerCommands(2, undo, redo));
             content.Children.Add(reset);
             content.Children.Add(details);
             var dialog = new ContentDialog
@@ -143,6 +148,7 @@ public sealed partial class ChatView
                 IsPrimaryButtonEnabled = false
             };
             var review = new ChatImageQuarterTurn.Review();
+            var history = new ChatImageQuarterTurn.EditHistory();
             ChatImageQuarterTurn.Choice ReadChoice() => new(turns, mirror.IsChecked == true,
                 verticalMirror.IsChecked == true, grayscale.IsChecked == true, (int)Math.Round(brightness.Value),
                 (int)Math.Round(saturation.Value), (int)Math.Round(contrast.Value), (int)Math.Round(midtones.Value));
@@ -163,6 +169,8 @@ public sealed partial class ChatView
             showOriginal.Checked += (_, _) => RefreshFromControl();
             showOriginal.Unchecked += (_, _) => RefreshFromControl();
             reset.Click += (_, _) => ResetPendingEdits();
+            undo.Click += (_, _) => ApplyHistory(moveBack: true);
+            redo.Click += (_, _) => ApplyHistory(moveBack: false);
             dialog.PrimaryButtonClick += (_, args) =>
             {
                 if (resetting || showOriginal.IsChecked == true || !StillAllowed() || !review.TryConfirm(ReadChoice())) args.Cancel = true;
@@ -220,6 +228,26 @@ public sealed partial class ChatView
                 if (!resetting && StillAllowed()) Refresh();
             }
 
+            void ApplyHistory(bool moveBack)
+            {
+                if (resetting || !StillAllowed() || showOriginal.IsChecked == true || review.Accepted is not null) return;
+                if ((moveBack ? history.Undo() : history.Redo()) is not { } settings) return;
+                resetting = true;
+                try
+                {
+                    turns = settings.Turns;
+                    mirror.IsChecked = settings.Mirror;
+                    verticalMirror.IsChecked = settings.VerticalMirror;
+                    grayscale.IsChecked = settings.Grayscale;
+                    brightness.Value = settings.Brightness;
+                    saturation.Value = settings.Saturation;
+                    contrast.Value = settings.Contrast;
+                    midtones.Value = settings.Midtones;
+                }
+                finally { resetting = false; }
+                if (StillAllowed()) Refresh();
+            }
+
             void ResetPendingEdits()
             {
                 if (resetting || !reset.IsEnabled || !StillAllowed()) return;
@@ -242,6 +270,7 @@ public sealed partial class ChatView
             void Refresh()
             {
                 dialog.IsPrimaryButtonEnabled = false;
+                undo.IsEnabled = redo.IsEnabled = false;
                 if (!review.BeginPreview())
                 {
                     editLifetime.Cancel();
@@ -280,6 +309,9 @@ public sealed partial class ChatView
                         $"Anteprima originale · {width} × {height} px. Le modifiche restano. Disattiva Mostra originale per rivedere e salvare la copia modificata.");
                 if (!StillAllowed() || ReadChoice() != next || (showOriginal.IsChecked == true) != comparing) return;
                 review.MarkRendered(displayed);
+                history.Record(next);
+                undo.IsEnabled = !comparing && history.CanUndo;
+                redo.IsEnabled = !comparing && history.CanRedo;
                 dialog.IsPrimaryButtonEnabled = !comparing && !next.IsIdentity;
                 reset.IsEnabled = next.Turns != 0 || next.Mirror || next.VerticalMirror || next.Grayscale
                     || next.Brightness != ChatImageQuarterTurn.NeutralBrightness

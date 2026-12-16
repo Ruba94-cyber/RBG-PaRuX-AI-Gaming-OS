@@ -37,11 +37,7 @@ public sealed class ChatImageRotationApprovalTests
     [Fact]
     public void Original_preview_is_not_a_saveable_view_and_uses_the_same_sampler()
     {
-        const string relative = "src/PaRuX.App/Views/ChatView.ImageRotation.cs";
-        DirectoryInfo? root = new(AppContext.BaseDirectory);
-        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
-        Assert.NotNull(root);
-        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string view = ReadRotationSource();
         Assert.Contains("showOriginal.Checked += (_, _) => RefreshFromControl();", view);
         Assert.Contains("showOriginal.Unchecked += (_, _) => RefreshFromControl();", view);
         Assert.Contains("bool StillReviewed() => StillAllowed() && showOriginal.IsChecked != true && review.CanSave(ReadChoice());", view);
@@ -144,5 +140,91 @@ public sealed class ChatImageRotationApprovalTests
         Assert.True(review.CanSave(selected));
         Assert.False(review.CanSave(selected with { Contrast = 130 }));
         Assert.False(review.CanSave(original));
+    }
+
+    [Fact]
+    public void Undo_reset_restores_exact_reviewed_rotation_and_tones_without_touching_source()
+    {
+        byte[] source = [10, 20, 33, 255, 0, 0, 0, 0, 12, 39, 55, 100, 1, 21, 33, 250, 4, 5, 6, 9, 20, 25, 30, 60];
+        byte[] snapshot = source.ToArray();
+        var original = new ChatImageQuarterTurn.Choice(0, false, false, false, 100);
+        var adjusted = new ChatImageQuarterTurn.Choice(1, true, true, true, 110, 125, 120, 115);
+        var history = new ChatImageQuarterTurn.EditHistory();
+        var review = new ChatImageQuarterTurn.Review();
+        history.Record(original);
+        history.Record(adjusted);
+        history.Record(original); // Reset.
+        review.MarkRendered(original);
+
+        var restored = Assert.IsType<ChatImageQuarterTurn.Choice>(history.Undo());
+        Assert.Equal(adjusted, restored);
+        Assert.False(review.TryConfirm(restored));
+        history.Record(restored); // Applying Undo refreshes the same settings, without erasing Redo.
+        Assert.Equal(original, history.Redo());
+        Assert.Equal(restored, history.Undo());
+        var expected = ChatImageQuarterTurn.PreviewBgra(source, 3, 2, adjusted);
+        var actual = ChatImageQuarterTurn.PreviewBgra(source, 3, 2, restored);
+        Assert.Equal((expected.Width, expected.Height), (actual.Width, actual.Height));
+        Assert.Equal(expected.Pixels, actual.Pixels);
+        Assert.True(review.BeginPreview());
+        review.MarkRendered(restored);
+        Assert.True(review.TryConfirm(restored));
+        Assert.True(review.CanSave(adjusted));
+        Assert.Equal(snapshot, source);
+    }
+
+    [Fact]
+    public void History_drops_redo_only_for_a_distinct_valid_edit_and_keeps_at_most_32_choices()
+    {
+        var original = new ChatImageQuarterTurn.Choice(0, false, false, false, 100);
+        var rotated = original with { Turns = 1 };
+        var alternate = original with { Mirror = true };
+        var history = new ChatImageQuarterTurn.EditHistory();
+        Assert.Null(history.Undo());
+        Assert.Null(history.Redo());
+        history.Record(original);
+        history.Record(rotated);
+        Assert.Equal(original, history.Undo());
+        history.Record(original);
+        history.Record(original with { Turns = 4 });
+        Assert.True(history.CanRedo);
+        history.Record(alternate);
+        Assert.False(history.CanRedo);
+        Assert.Equal(original, history.Undo());
+        Assert.Equal(alternate, history.Redo());
+
+        history = new();
+        for (int i = 0; i < 80; i++) history.Record(original with { Turns = i % 4 });
+        for (int i = 78; i >= 49; i--) Assert.Equal(original with { Turns = i % 4 }, history.Undo());
+        Assert.Equal(original, history.Undo());
+        Assert.Null(history.Undo());
+        for (int i = 49; i < 80; i++) Assert.Equal(original with { Turns = i % 4 }, history.Redo());
+        Assert.Null(history.Redo());
+    }
+
+    [Fact]
+    public void History_buttons_are_local_to_exact_dialog_and_rerender_instead_of_saving()
+    {
+        string view = ReadRotationSource();
+        Assert.Contains("Chat_ImageRotation_Undo", view);
+        Assert.Contains("Chat_ImageRotation_Redo", view);
+        Assert.Contains("undo.IsEnabled = !comparing && history.CanUndo;", view);
+        Assert.Contains("redo.IsEnabled = !comparing && history.CanRedo;", view);
+        int start = view.IndexOf("void ApplyHistory(", StringComparison.Ordinal);
+        int end = view.IndexOf("void ResetPendingEdits()", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string apply = view[start..end];
+        Assert.Contains("!StillAllowed() || showOriginal.IsChecked == true || review.Accepted is not null", apply);
+        Assert.Contains("if (StillAllowed()) Refresh();", apply);
+        Assert.DoesNotContain("Save", apply);
+        Assert.DoesNotContain("BitmapEncoder", apply);
+    }
+    private static string ReadRotationSource()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.ImageRotation.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        return File.ReadAllText(Path.Combine(root.FullName, relative));
     }
 }

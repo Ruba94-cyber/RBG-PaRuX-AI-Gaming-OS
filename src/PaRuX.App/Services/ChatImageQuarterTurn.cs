@@ -43,6 +43,28 @@ internal static class ChatImageQuarterTurn
         internal bool IsValid => Turns is >= 0 and <= 3 && IsSupportedBrightness(Brightness) && IsSupportedSaturation(Saturation) && IsSupportedContrast(Contrast) && IsSupportedMidtones(Midtones);
     }
 
+    /// <summary>Bounded settings-only history for one open edit preview.</summary>
+    internal sealed class EditHistory
+    {
+        internal const int Limit = 32;
+        private readonly System.Collections.Generic.List<Choice> _choices = new(Limit);
+        private int _index = -1;
+        internal bool CanUndo => _index > 0;
+        internal bool CanRedo => _index + 1 < _choices.Count;
+
+        internal void Record(Choice choice)
+        {
+            if (!choice.IsValid || (_index >= 0 && _choices[_index] == choice)) return;
+            if (CanRedo) _choices.RemoveRange(_index + 1, _choices.Count - _index - 1);
+            if (_choices.Count == Limit) _choices.RemoveAt(0);
+            _choices.Add(choice);
+            _index = _choices.Count - 1;
+        }
+
+        internal Choice? Undo() => CanUndo ? _choices[--_index] : null;
+        internal Choice? Redo() => CanRedo ? _choices[++_index] : null;
+    }
+
     /// <summary>A save can use only the last rendered settings accepted by the user.</summary>
     internal sealed class Review
     {

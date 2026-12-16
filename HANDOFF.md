@@ -1,3 +1,5 @@
+- **Windows BIC-13 / Chat image editing:** Undo and Redo restore exact pending adjustments, including after Reset, without changing the original. The existing separate copy review and save approval still apply. Sixty-eight focused linked checks passed; native WinUI, WIC and actual save were NOT RUN.
+
 - **Windows PRX-AUTO / scheduled draft review:** Each saved proposal now has its own numbered card with exact text, uncertainty, route evidence and citations. Saved-at-opening and checked-run cards stay separate and read-only. The 118 linked checks and seven inert rendering scenarios passed. Native WinUI and live schedules were NOT RUN.
 
 - **Windows BIC-06 / Discover:** Task filters retain their control identity during selection and ignore redundant selection. Eight exact handler checks passed with inert controls. A native keyboard regression was added; WinUI, FlaUI and DPI were NOT RUN.
