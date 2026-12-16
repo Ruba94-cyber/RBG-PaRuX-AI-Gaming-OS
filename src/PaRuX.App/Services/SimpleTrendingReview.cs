@@ -117,15 +117,27 @@ internal sealed class SimpleTrendingReview
         var response = await CandidateUtilityReadFence.ReadAsync(cancel => read(requests, cancel), ct, ownsReview);
         if (response is null) return null;
         if (response.ReasonCode is "comparison_core_changed" or "trending_cohort_changed" or "not_current_trending_cohort"
-            or "comparison_scope_changed" or "comparison_environment_not_exact" or "measurement_time_inconsistent"
-            or "trending_publisher_pin_mismatch" or "publisher_pin_unavailable" or "installed_candidate_unavailable"
-            or "comparison_identity_changed")
-            return italian ? "Confronto non disponibile: dati cambiati o non più verificabili."
-                : "Comparison unavailable: evidence changed or could no longer be verified.";
+            or "comparison_scope_changed" or "trending_publisher_pin_mismatch" or "publisher_pin_unavailable"
+            or "installed_candidate_unavailable" or "comparison_identity_changed")
+            return Unconfirmed(italian);
+        if (response.ReasonCode is "comparison_environment_not_exact" or "measurement_time_inconsistent")
+        {
+            // Only the exact empty refusal can explain why this comparison
+            // couldn't name a winner; contradictory rows must not be shown.
+            return response is { Disposition: "NoWinner", Items.Count: 0, ReviewCandidateKey: null,
+                VerifiedUtc: null, WorkloadId: null, WorkloadVersion: null,
+                EvidenceRecovery: null, EvidenceRecoveryChallengerKey: null }
+                ? ModelDiscoverPolicy.MeasuredShortlistText(response, requests, DateTimeOffset.UtcNow, italian)
+                : Unconfirmed(italian);
+        }
         string summary = ModelDiscoverPolicy.MeasuredShortlistText(
             response, requests, DateTimeOffset.UtcNow, italian, out string? admittedCandidate);
         if (admittedCandidate is not null && ownsReview() && !ct.IsCancellationRequested)
             reviewCandidate?.Invoke(admittedCandidate);
         return summary;
     }
+
+    private static string Unconfirmed(bool italian) => italian
+        ? "Confronto non disponibile: dati cambiati o non più verificabili."
+        : "Comparison unavailable: evidence changed or could no longer be verified.";
 }

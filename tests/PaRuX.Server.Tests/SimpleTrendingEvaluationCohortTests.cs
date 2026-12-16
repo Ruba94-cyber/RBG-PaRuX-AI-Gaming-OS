@@ -425,7 +425,7 @@ public sealed class SimpleTrendingEvaluationCohortTests
             f.Batch.DescribeProgress(true));
         Assert.Equal("accepted", await f.Start());
         f.Terminal("Failed");
-        Assert.Equal("batch_incomplete", await f.Check());
+        Assert.Equal("batch_no_winner_failed", await f.Check());
         Assert.Equal(Progress(1, 0), f.Batch.DescribeProgress(false));
         Assert.False(f.Batch.CanCompare);
         Assert.Equal(2, f.Starts.Count);
@@ -476,18 +476,68 @@ public sealed class SimpleTrendingEvaluationCohortTests
     }
 
     [Theory]
-    [InlineData("Cancelled")]
-    [InlineData("Failed")]
-    [InlineData("Unavailable")]
-    public async Task AnIncompleteFirstRunNeverStartsSecondOrCompares(string terminal)
+    [InlineData("Cancelled", null, "batch_no_winner_cancelled")]
+    [InlineData("Failed", null, "batch_no_winner_failed")]
+    [InlineData("Interrupted", "core_restart_interrupted", "batch_no_winner_interrupted")]
+    [InlineData("Unavailable", null, "batch_no_winner_unavailable")]
+    [InlineData("Cancelled", "candidate_evaluation_on_battery", "batch_no_winner_power")]
+    [InlineData("Cancelled", "candidate_evaluation_power_unknown", "batch_no_winner_power")]
+    [InlineData("Failed", "quality_not_passed", "batch_no_winner_quality")]
+    [InlineData("Unavailable", "performance_not_completed", "batch_no_winner_performance")]
+    public async Task AnIncompleteFirstRunNeverStartsSecondOrCompares(string terminal, string? code, string expected)
     {
         var f = new Fixture(0, 1);
         var first = f.Batch.Next!;
         Assert.Equal("accepted", await f.Start());
         f.Terminal(terminal);
-        Assert.Equal("batch_incomplete", await f.Check());
+        f.Jobs.Values.Single().ErrorCode = code;
+        Assert.Equal(expected, await f.Check());
+        Assert.Equal(0, f.Batch.CompletedRuns);
+        Assert.Null(f.Batch.RecommendationReview);
         Assert.Equal("not_sent", await f.Batch.StartNextAsync(first, true, f.Ports, () => f.Owned, default));
         Assert.Null(await f.Compare());
+        Assert.Single(f.Starts);
+    }
+
+    [Theory]
+    [InlineData("equal to start", true)]
+    [InlineData("equal to observation", true)]
+    [InlineData("future", false)]
+    [InlineData("reversed", false)]
+    [InlineData("missing completion", false)]
+    [InlineData("invalid start", false)]
+    [InlineData("unspecified clock", false)]
+    [InlineData("wrong job", false)]
+    [InlineData("wrong candidate", false)]
+    [InlineData("wrong suite", false)]
+    public async Task NoWinnerRequiresTheExactReceiptAndPlausibleTerminalTimes(string scenario, bool affirmed)
+    {
+        var f = new Fixture(0, 1);
+        Assert.Equal("accepted", await f.Start());
+        var receipt = Assert.IsType<SimpleCandidateEvaluation.Receipt>(f.Batch.Stoppable);
+        f.Terminal("Failed");
+        var status = f.Jobs[receipt.JobId];
+        var ports = f.Ports;
+        switch (scenario)
+        {
+            case "equal to start": status.CompletedUtc = status.StartedUtc; break;
+            case "equal to observation": status.CompletedUtc = ports.NowUtc(); break;
+            case "future": status.CompletedUtc = ports.NowUtc().AddTicks(1); break;
+            case "reversed": status.CompletedUtc = status.StartedUtc.AddTicks(-1); break;
+            case "missing completion": status.CompletedUtc = null; break;
+            case "invalid start": status.StartedUtc = DateTime.UnixEpoch; break;
+            case "unspecified clock": ports = ports with { NowUtc = () => DateTime.SpecifyKind(Now.AddMinutes(1), DateTimeKind.Unspecified) }; break;
+            case "wrong job": status.JobId = new('7', 32); break;
+            case "wrong candidate": status.CandidateKey = new('1', 64); break;
+            case "wrong suite": status.QualitySuiteId = "other-suite"; break;
+        }
+        Assert.Equal(affirmed ? "batch_no_winner_failed" : "status_unavailable",
+            await f.Batch.CheckAsync(ports, () => f.Owned, default));
+        Assert.Equal(!affirmed, f.Batch.Waiting);
+        Assert.Null(f.Batch.Next);
+        Assert.False(f.Batch.CanCompare);
+        Assert.Null(f.Batch.RecommendationReview);
+        Assert.Equal(0, f.Batch.CompletedRuns);
         Assert.Single(f.Starts);
     }
 

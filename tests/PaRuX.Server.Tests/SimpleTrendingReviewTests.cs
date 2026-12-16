@@ -147,6 +147,45 @@ public sealed class SimpleTrendingReviewTests
         Assert.Equal(duringRead ? 1 : 0, calls);
     }
 
+    [Theory]
+    [InlineData("comparison_environment_not_exact", "comparison conditions do not match", false)]
+    [InlineData("measurement_time_inconsistent", "inconsistent with the local clock", false)]
+    [InlineData("comparison_environment_not_exact", "condizioni del confronto", true)]
+    [InlineData("measurement_time_inconsistent", "orari delle misurazioni", true)]
+    public async Task ExactEmptyNoWinnerExplainsUnavailableComparisonEvidence(string reason, string expected, bool italian)
+    {
+        var (catalog, rows) = Fixture();
+        var review = Assert.IsType<SimpleTrendingReview>(
+            SimpleTrendingReview.Capture(catalog, Now, Peer, rows.GetValueOrDefault));
+        string? message = await review.CompareAsync(true, () => true, (_, _) =>
+            Task.FromResult(new CandidateMeasuredShortlistRead("NoWinner", reason, [], null, null, null, null)),
+            italian, default, _ => throw new InvalidOperationException("No review allowed"));
+        Assert.StartsWith(italian ? "Nessun vincitore." : "No winner.", message);
+        Assert.Contains(expected, message);
+    }
+
+    [Theory]
+    [InlineData("nonempty")]
+    [InlineData("review key")]
+    [InlineData("time receipt")]
+    [InlineData("positive disposition")]
+    public async Task ContradictoryNoWinnerDoesNotShowRowsOrGrantAuthority(string malformed)
+    {
+        var (catalog, rows) = Fixture();
+        var review = Assert.IsType<SimpleTrendingReview>(
+            SimpleTrendingReview.Capture(catalog, Now, Peer, rows.GetValueOrDefault));
+        var receipt = new CandidateMeasuredShortlistRead(
+            malformed == "positive disposition" ? "ReviewOnly" : "NoWinner", "comparison_environment_not_exact",
+            malformed == "nonempty" ? [new(catalog.Candidates[0].Key, true, 5, Now.AddSeconds(-1), false)] : [],
+            malformed == "time receipt" ? Now : null, null, null,
+            malformed == "review key" ? catalog.Candidates[0].Key : null);
+        string? message = await review.CompareAsync(true, () => true, (_, _) => Task.FromResult(receipt),
+            false, default, _ => throw new InvalidOperationException("No review allowed"));
+        Assert.StartsWith("Comparison unavailable", message);
+        Assert.DoesNotContain("No winner", message);
+        Assert.DoesNotContain("5 tok/s", message);
+    }
+
     [Fact]
     public async Task StaleReadIsNotPresentedAsNoWinner()
     {
@@ -159,4 +198,22 @@ public sealed class SimpleTrendingReviewTests
         Assert.StartsWith("Comparison unavailable", message);
         Assert.DoesNotContain("No winner", message);
     }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NotCurrentTrendingCohortIsAlwaysUnconfirmed(bool contradictory)
+    {
+        var (catalog, rows) = Fixture();
+        var review = Assert.IsType<SimpleTrendingReview>(
+            SimpleTrendingReview.Capture(catalog, Now, Peer, rows.GetValueOrDefault));
+        string key = catalog.Candidates[0].Key;
+        var receipt = new CandidateMeasuredShortlistRead(
+            contradictory ? "ReviewOnly" : "NoWinner", "not_current_trending_cohort",
+            contradictory ? [new(key, true, 5, Now.AddSeconds(-1), false)] : [],
+            contradictory ? Now : null, null, null, contradictory ? key : null);
+        string? message = await review.CompareAsync(true, () => true, (_, _) => Task.FromResult(receipt),
+            false, default, _ => throw new InvalidOperationException("No review allowed"));
+        Assert.Equal("Comparison unavailable: evidence changed or could no longer be verified.", message);
+    }
+
 }

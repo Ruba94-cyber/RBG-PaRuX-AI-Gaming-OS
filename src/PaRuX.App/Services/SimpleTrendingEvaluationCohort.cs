@@ -123,10 +123,30 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
         && job.QualitySuiteVersion == CandidateEvaluationScope.GeneralChatSuiteVersion
         && job.QualityProfileVersion == CandidateEvaluationScope.GeneralChatQualityProfileVersion;
 
-    private static bool IsConfirmedStopped(CandidateEvaluationJobStatus? job, DateTime now) =>
-        now.Kind == DateTimeKind.Utc && job is { Status: "Cancelled", ErrorCode: "cancelled",
-            StartedUtc: { Kind: DateTimeKind.Utc } start, CompletedUtc: { Kind: DateTimeKind.Utc } end }
+    private static bool HasConfirmedTerminalTime(CandidateEvaluationJobStatus? job, DateTime now) =>
+        now.Kind == DateTimeKind.Utc && job is { StartedUtc: { Kind: DateTimeKind.Utc } start,
+            CompletedUtc: { Kind: DateTimeKind.Utc } end }
         && start > DateTime.UnixEpoch && end >= start && end <= now;
+
+    private static bool IsConfirmedStopped(CandidateEvaluationJobStatus? job, DateTime now) =>
+        job is { Status: "Cancelled", ErrorCode: "cancelled" } && HasConfirmedTerminalTime(job, now);
+
+    private static string? ConfirmedBatchNoWinner(CandidateEvaluationJobStatus? job, DateTime now)
+    {
+        if (!HasConfirmedTerminalTime(job, now)) return null;
+        return job switch
+        {
+            { Status: "Cancelled", ErrorCode: "candidate_evaluation_on_battery" or "candidate_evaluation_power_unknown" } =>
+                "batch_no_winner_power",
+            { Status: "Failed" or "Unavailable", ErrorCode: "quality_not_passed" } => "batch_no_winner_quality",
+            { Status: "Failed" or "Unavailable", ErrorCode: "performance_not_completed" } => "batch_no_winner_performance",
+            { Status: "Cancelled" } => "batch_no_winner_cancelled",
+            { Status: "Failed" } => "batch_no_winner_failed",
+            { Status: "Interrupted" } => "batch_no_winner_interrupted",
+            { Status: "Unavailable" } => "batch_no_winner_unavailable",
+            _ => null
+        };
+    }
 
     internal Task<string> CheckAsync(Ports ports, Func<bool> owns, CancellationToken ct) =>
         CheckAsync(ports, owns, owns, ct);
@@ -146,14 +166,15 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
             var status = await ReadJobAsync(receipt, ports, ownsReceipt, ct);
             if (!MatchesAcceptedJobStatus(receipt, status)) return "status_unavailable";
             bool currentForCredit = currentBeforeRead && ownsCurrentCohort();
+            DateTime observedUtc = ports.NowUtc();
             if (!Current(ports, ownsReceipt, ct)) return "status_unavailable";
             bool stopDispatched = _stopDispatched == receipt;
-            if (stopDispatched && IsConfirmedStopped(status, ports.NowUtc()))
+            if (stopDispatched && IsConfirmedStopped(status, observedUtc))
             {
                 _blocked = true;
                 return "stop_confirmed";
             }
-            if (SimpleEvaluationComparison.Capture(receipt, status, ports.NowUtc()) is { } completed)
+            if (SimpleEvaluationComparison.Capture(receipt, status, observedUtc) is { } completed)
             {
                 _pending = null;
                 if (currentForCredit) _completed.Add(completed);
@@ -169,10 +190,10 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
                 }
                 return CanCompare ? "batch_complete" : "next_ready";
             }
-            if (status?.Status is "Cancelled" or "Failed" or "Interrupted" or "Unavailable")
+            if (ConfirmedBatchNoWinner(status, observedUtc) is { } noWinner)
             {
                 _blocked = true;
-                return "batch_incomplete";
+                return noWinner;
             }
             return status is { Status: "Queued" or "Running" or "Cancelling", CompletedUtc: null, ErrorCode: null }
                 ? currentForCredit ? "running" : "running_observation_only"
