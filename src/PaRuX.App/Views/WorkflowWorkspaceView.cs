@@ -2199,6 +2199,18 @@ namespace PaRuX.Views
                 Content = T("Undo range copy", "Annulla copia intervallo"), Visibility = Visibility.Collapsed
             };
             AutomationProperties.SetAutomationId(undoRangeCopy, "Workflows_UndoRangeCopy_Button");
+            WorkflowStepEditor.MovedDraftRange? lastRangeMove = null;
+            var undoRangeMove = new Button
+            {
+                Content = T("Undo range move", "Annulla spostamento intervallo"), Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(undoRangeMove, "Workflows_UndoRangeMove_Button");
+            void UpdateRangeMoveUndo()
+            {
+                if (lastRangeMove is { } ticket && !ticket.CanUndo(steps)) lastRangeMove = null;
+                undoRangeMove.Visibility = lastRangeMove is null ? Visibility.Collapsed : Visibility.Visible;
+            }
+
             void RetireRangeVisit()
             {
                 rangeVisitRetired = true;
@@ -2216,6 +2228,8 @@ namespace PaRuX.Views
                 lastInputRemoval = null;
                 UpdateInputRemovalUndo();
                 undoRangeCopy.Visibility = Visibility.Collapsed;
+                lastRangeMove = null;
+                UpdateRangeMoveUndo();
             }
 
             void UpdateRangeUndo()
@@ -2370,6 +2384,91 @@ namespace PaRuX.Views
                             }
                         }
                     });
+                }
+                UpdateRangeMoveUndo();
+                if (!rangeVisitRetired && steps.Count >= 3)
+                {
+                    var first = new ComboBox { Header = T("First step", "Primo passaggio") };
+                    var last = new ComboBox { Header = T("Last step", "Ultimo passaggio") };
+                    var destination = new ComboBox { Header = T("First position after the move", "Prima posizione dopo lo spostamento") };
+                    var moveRange = new Button { Content = T("Move selected range", "Sposta intervallo selezionato"), IsEnabled = false };
+                    var reviewStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+                    AutomationProperties.SetAutomationId(first, "Workflows_MoveRange_First");
+                    AutomationProperties.SetAutomationId(last, "Workflows_MoveRange_Last");
+                    AutomationProperties.SetAutomationId(destination, "Workflows_MoveRange_Destination");
+                    AutomationProperties.SetAutomationId(moveRange, "Workflows_MoveRange_Apply");
+                    AutomationProperties.SetLiveSetting(reviewStatus, AutomationLiveSetting.Polite);
+                    WorkflowStepEditor.DraftRangeMoveReview? review = null;
+                    for (int i = 0; i < steps.Count - 1; i++)
+                        first.Items.Add(new ComboBoxItem { Content = WorkflowStepEditor.StepLabel(steps[i], i, UiText.IsItalian), Tag = i });
+                    first.SelectionChanged += (_, _) =>
+                    {
+                        last.SelectedIndex = -1;
+                        last.Items.Clear();
+                        if (!RangeVisitCurrent() || rendered != editorRender || first.SelectedIndex < 0) return;
+                        for (int i = first.SelectedIndex + 1; i < steps.Count; i++)
+                        {
+                            if (first.SelectedIndex == 0 && i == steps.Count - 1) continue;
+                            last.Items.Add(new ComboBoxItem { Content = WorkflowStepEditor.StepLabel(steps[i], i, UiText.IsItalian), Tag = i });
+                        }
+                    };
+                    void RefreshReview()
+                    {
+                        review = null;
+                        destination.SelectedIndex = -1;
+                        destination.Items.Clear();
+                        moveRange.IsEnabled = false;
+                        reviewStatus.Text = string.Empty;
+                        if (!RangeVisitCurrent() || rendered != editorRender
+                            || first.SelectedItem is not ComboBoxItem { Tag: int start }
+                            || last.SelectedItem is not ComboBoxItem { Tag: int end }) return;
+                        review = WorkflowStepEditor.ReviewRangeMove(steps, start, end);
+                        if (review is not { Destinations.Count: > 0 })
+                            reviewStatus.Text = T("No other position preserves the current dependencies.",
+                                "Nessun’altra posizione conserva le dipendenze attuali.");
+                        else
+                            foreach (int target in review.Destinations) destination.Items.Add(target + 1);
+                    }
+                    last.SelectionChanged += (_, _) => RefreshReview();
+                    destination.SelectionChanged += (_, _) => moveRange.IsEnabled = destination.SelectedItem is int;
+                    moveRange.Click += (_, _) =>
+                    {
+                        if (!RangeVisitCurrent() || rendered != editorRender || review is null
+                            || destination.SelectedItem is not int position) return;
+                        if (review.TryApply(steps, position - 1) is not { } moved)
+                        {
+                            RefreshReview();
+                            error.Text = T("The reviewed order or dependencies changed. Choose a position again. Nothing moved.",
+                                "L’ordine o le dipendenze sono cambiati. Scegli di nuovo una posizione. Nessun passaggio è stato spostato.");
+                            return;
+                        }
+                        lastRangeMove = moved;
+                        lastRemoval = null;
+                        lastMove = null;
+                        error.Text = T("Range moved in the draft. Nothing was saved or run.",
+                            "Intervallo spostato nella bozza. Nulla è stato salvato o eseguito.");
+                        RenderSteps(position - 1, focusGoal: true);
+                    };
+                    var rangeEditor = new Expander
+                    {
+                        Header = T("Move a range of steps", "Sposta un intervallo di passaggi"),
+                        Content = new StackPanel
+                        {
+                            Spacing = 6,
+                            Children =
+                            {
+                                new TextBlock
+                                {
+                                    Text = T("Move consecutive steps together. Positions that break dependencies are not offered.",
+                                        "Sposta insieme passaggi consecutivi. Le posizioni che interrompono le dipendenze non sono disponibili."),
+                                    TextWrapping = TextWrapping.Wrap
+                                },
+                                first, last, destination, moveRange, reviewStatus
+                            }
+                        }
+                    };
+                    rangeEditor.Expanding += (_, _) => RefreshReview();
+                    rangeActions.Children.Add(rangeEditor);
                 }
                 if (!rangeVisitRetired && steps.Count >= 2 && remaining >= 1)
                 {
@@ -2711,6 +2810,7 @@ namespace PaRuX.Views
                                 UpdateFollowUpUndo();
                                 if (lastRangeCopy is { } range && index >= range.FirstCopy) UpdateRangeUndo();
                                 UpdateReconnectUndo();
+                                UpdateRangeMoveUndo();
                                 var selected = step.DependsOnStepIndexes;
                                 if (!reviewedInputs.SequenceEqual(selected)) RefreshReplacementReview();
                                 order.Visibility = selected.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
@@ -3330,6 +3430,20 @@ namespace PaRuX.Views
                     "La dipendenza diretta è stata ripristinata nella bozza.");
                 RenderSteps(splice.Position, focusDependency: splice.Predecessor);
             };
+            undoRangeMove.Click += (_, _) =>
+            {
+                if (!RangeVisitCurrent() || lastRangeMove is not { } ticket) return;
+                lastRangeMove = null;
+                if (!ticket.TryUndo(steps))
+                {
+                    UpdateRangeMoveUndo();
+                    error.Text = T("The order or dependencies changed. No steps were moved.",
+                        "L’ordine o le dipendenze sono cambiati. Nessun passaggio è stato spostato.");
+                    return;
+                }
+                error.Text = T("Previous range order restored in the draft.", "Ordine precedente ripristinato nella bozza.");
+                RenderSteps(ticket.OriginalPosition, focusGoal: true);
+            };
             undoMove.Click += (_, _) =>
             {
                 if (lastMove is not { } ticket) return;
@@ -3427,6 +3541,7 @@ namespace PaRuX.Views
             panel.Children.Add(undoFollowUp);
             panel.Children.Add(rangeActions);
             panel.Children.Add(undoRangeCopy);
+            panel.Children.Add(undoRangeMove);
             RenderSteps();
 
             var scroll = new ScrollViewer

@@ -102,6 +102,11 @@ public sealed class WorkflowDuplicateRangeTests
         Assert.DoesNotContain("Async(", handler);
         Assert.Contains("panel.Children.Add(undoRangeCopy)", view);
         Assert.Contains("RangeVisitCurrent() => !saving && !rangeVisitRetired && ReconnectVisitCurrent()", view);
-        Assert.Contains("if (Visibility != Visibility.Visible) RetireRangeVisit();", view);
+        Assert.Contains("if (Visibility != Visibility.Visible) RetireEditorVisit();", view);
+        int retire = view.IndexOf("void RetireEditorVisit()", StringComparison.Ordinal);
+        Assert.True(retire >= 0);
+        string retireBody = view[retire..view.IndexOf("void OnRangeUnloaded", retire, StringComparison.Ordinal)];
+        Assert.Contains("RetireRangeVisit();", retireBody);
+        Assert.Contains("saveVisit.Cancel();", retireBody);
     }
 }

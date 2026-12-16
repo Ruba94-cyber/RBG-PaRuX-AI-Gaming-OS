@@ -1401,6 +1401,94 @@ internal static class WorkflowStepEditor
         return true;
     }
 
+    internal sealed class DraftRangeMoveReview
+    {
+        private readonly ReconnectDraftEdges _before;
+        internal int First { get; }
+        internal int Last { get; }
+        internal IReadOnlyList<int> Destinations { get; }
+
+        internal DraftRangeMoveReview(IReadOnlyList<WorkflowStepTemplate> steps, int first, int last)
+        {
+            _before = new(steps);
+            First = first;
+            Last = last;
+            Destinations = Array.AsReadOnly(Enumerable.Range(0, steps.Count - (last - first))
+                .Where(target => PlanRangeMove(steps, first, last, target) is not null).ToArray());
+        }
+
+        internal MovedDraftRange? TryApply(List<WorkflowStepTemplate> steps, int target)
+        {
+            if (!Destinations.Contains(target) || !_before.Matches(steps)
+                || PlanRangeMove(steps, First, Last, target) is not { } after) return null;
+            ApplyRangeMove(steps, after);
+            return new(steps, First, target, Last - First + 1);
+        }
+    }
+
+    internal sealed class MovedDraftRange
+    {
+        private readonly ReconnectDraftEdges _after;
+        private readonly int _target;
+        private readonly int _length;
+        private bool _restored;
+        internal int OriginalPosition { get; }
+
+        internal MovedDraftRange(IReadOnlyList<WorkflowStepTemplate> steps, int original, int target, int length)
+        {
+            _after = new(steps);
+            OriginalPosition = original;
+            _target = target;
+            _length = length;
+        }
+
+        internal bool CanUndo(IReadOnlyList<WorkflowStepTemplate> steps) => !_restored && _after.Matches(steps);
+
+        internal bool TryUndo(List<WorkflowStepTemplate> steps)
+        {
+            if (!CanUndo(steps) || PlanRangeMove(steps, _target, _target + _length - 1, OriginalPosition) is not { } before)
+                return false;
+            ApplyRangeMove(steps, before);
+            _restored = true;
+            return true;
+        }
+    }
+
+    internal static DraftRangeMoveReview? ReviewRangeMove(IReadOnlyList<WorkflowStepTemplate> steps, int first, int last) =>
+        first >= 0 && last > first && last < steps.Count && HasCanonicalEdges(steps)
+            ? new(steps, first, last) : null;
+
+    // Target is the first position of the range in the final order, not an
+    // insertion position in the old order. Preserve identity and input priority.
+    private static (WorkflowStepTemplate[] Cards, List<int>[] Inputs)? PlanRangeMove(
+        IReadOnlyList<WorkflowStepTemplate> steps, int first, int last, int target)
+    {
+        int length = last - first + 1;
+        if (target < 0 || target == first || target > steps.Count - length) return null;
+        var order = Enumerable.Range(0, steps.Count).Where(i => i < first || i > last).ToList();
+        order.InsertRange(target, Enumerable.Range(first, length));
+        int[] positions = new int[steps.Count];
+        for (int i = 0; i < order.Count; i++) positions[order[i]] = i;
+        var inputs = new List<int>[steps.Count];
+        for (int i = 0; i < order.Count; i++)
+        {
+            var remapped = steps[order[i]].DependsOnStepIndexes.Select(index => positions[index]).ToList();
+            if (remapped.Any(index => index >= i)) return null;
+            inputs[i] = remapped;
+        }
+        return (order.Select(index => steps[index]).ToArray(), inputs);
+    }
+
+    private static void ApplyRangeMove(List<WorkflowStepTemplate> steps,
+        (WorkflowStepTemplate[] Cards, List<int>[] Inputs) plan)
+    {
+        for (int i = 0; i < steps.Count; i++)
+        {
+            steps[i] = plan.Cards[i];
+            steps[i].DependsOnStepIndexes = plan.Inputs[i];
+        }
+    }
+
     internal sealed record MovedStep(int OriginalPosition, int NewPosition,
         IReadOnlyList<WorkflowStepTemplate> CurrentOrder);
 

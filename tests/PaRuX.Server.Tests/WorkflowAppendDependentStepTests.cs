@@ -160,7 +160,8 @@ public sealed class WorkflowAppendDependentStepTests
         Assert.Contains("Workflows_InsertNextDependentStep_", edit);
         Assert.Contains("AddDraftFollowUp(immediatelyAfter: true)", edit);
         Assert.Contains("RenderSteps(inserted.Added.Position, focusGoal: true)", edit);
-        Assert.Contains("!ReconnectVisitCurrent() || lastFollowUp is not { } ticket", view);
+        Assert.Contains("!RangeVisitCurrent() || lastFollowUp is not { } ticket", view);
+        Assert.Contains("RangeVisitCurrent() => !saving && !rangeVisitRetired && ReconnectVisitCurrent()", view);
         Assert.Contains("RenderSteps(ticket.Source, focusGoal: true)", view);
         Assert.DoesNotContain("await ", edit);
         Assert.DoesNotContain("SaveAsync", edit);
