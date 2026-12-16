@@ -1138,8 +1138,9 @@ public sealed class RepoIndexService
         // An added source candidate can make a previously unique alias ambiguous.
         // Rechecking only the winning target would leave the prior edge alive.
         // A Python module and a package initializer at the same stem also make
-        // the dependency ambiguous, so any exact candidate change can invalidate it.
-        if (sourceExtension == ".py" || TypeScriptAliasExtensions(spec, sourceExtension).Length > 0
+        // the dependency ambiguous. Rust's two module layouts are likewise
+        // competing candidates, even when the changed file was not the prior winner.
+        if (sourceExtension is ".py" or ".rs" || TypeScriptAliasExtensions(spec, sourceExtension).Length > 0
             || IsTypeScriptExtensionlessImport(spec, sourceExtension)) return true;
 
         List<string> existingPaths = _graph.ListFilePathsByRelativePaths(scope, candidates);
@@ -1522,14 +1523,17 @@ public sealed class RepoIndexService
         if (extension == ".rs")
         {
             string stem = spec.Replace("::", "/").Replace('.', '/');
-            foreach (string candidate in new[]
-                     {
-                         CombineRelative(sourceDirectory, stem + ".rs"),
-                         CombineRelative(sourceDirectory, stem + "/mod.rs"),
-                         stem + ".rs",
-                         stem + "/mod.rs"
-                     })
-                if (allPaths.Contains(candidate)) return candidate;
+            foreach (string directory in sourceDirectory.Length == 0 ? new[] { string.Empty } : new[] { sourceDirectory, string.Empty })
+            {
+                string flat = CombineRelative(directory, stem + ".rs");
+                string nested = CombineRelative(directory, stem + "/mod.rs");
+                bool hasFlat = allPaths.Contains(flat), hasNested = allPaths.Contains(nested);
+                // Keep the existing local-before-root heuristic, but Rust
+                // forbids both representations of the same outlined module.
+                // A competing local pair must not fall through to a root match.
+                if (hasFlat && hasNested) return null;
+                if (hasFlat || hasNested) return hasFlat ? flat : nested;
+            }
             return null;
         }
 

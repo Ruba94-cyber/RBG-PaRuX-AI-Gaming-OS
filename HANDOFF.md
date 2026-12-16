@@ -1,3 +1,5 @@
+- **Windows BIC-10 / Rust module topology:** The existing index no longer decides between competing module files in the same search tier. Addition/removal updates untouched importers, while migrated indexes preserve identities and manual links. Sixty-one linked SQLite checks passed, with four new failures reproduced on the preceding implementation. Native Windows, LSP and Cargo behavior were NOT RUN.
+
 - **Windows BIC-13 / interrupted Create video:** Check one already accepted job on its original Core using metadata only. Stopping observation no longer claims the Core confirmed cancellation; no new render, video retrieval or save is initiated by the review. Twelve linked cases and source parses passed. Native WinUI, IPC, render and restart were NOT RUN.
 
 - **Windows BIC-16 / saved offer pages:** All exact admitted saved offers can now be reached in read-only pages, without a new HTTP request or download/install authority. The old snapshot cannot be paged after Core or view replacement. Thirty linked tests and three source parses passed. Native keyboard, WinUI and live Core were NOT RUN.
