@@ -24,6 +24,15 @@ internal static class ChatImageViewerPolicy
         return found;
     }
 
+    internal static T? NavigationFocusTarget<T>(T? activated, T? keyboardFocused, T previous, T next, T fit,
+        bool previousEnabled, bool nextEnabled) where T : class
+    {
+        if (activated is null || !ReferenceEquals(keyboardFocused, activated)) return null;
+        if (ReferenceEquals(activated, previous) && !previousEnabled) return nextEnabled ? next : fit;
+        if (ReferenceEquals(activated, next) && !nextEnabled) return previousEnabled ? previous : fit;
+        return null;
+    }
+
     // Metadata and ownership as observed when the frame was selected.
     // This is not a byte hash of the on-disk file.
     internal sealed class FileSelection(Conversation owner, ChatAttachment image)

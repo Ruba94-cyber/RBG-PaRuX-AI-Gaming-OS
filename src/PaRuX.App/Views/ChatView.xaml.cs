@@ -2225,11 +2225,26 @@ namespace PaRuX.Views
             content.Children.Add(scroll);
             content.Children.Add(caption);
 
+            var dialog = new ContentDialog
+            {
+                Title = T("Image viewer", "Visualizzatore di immagini"),
+                Content = new ScrollViewer
+                {
+                    Content = content,
+                    MaxHeight = layout.PanelHeight,
+                    HorizontalScrollMode = ScrollMode.Disabled,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                },
+                CloseButtonText = T("Close", "Chiudi"),
+                XamlRoot = root
+            };
+
             long viewerSelection = 0;
             bool viewerClosed = false;
             bool viewerRetired = false;
             ChatImageViewerPolicy.FileSelection? fileSelection = null;
-            Action refresh = () =>
+            void Refresh(Button? activated = null)
             {
                 viewerSelection++;
                 ChatAttachment current = images[index];
@@ -2243,11 +2258,33 @@ namespace PaRuX.Views
                     ChatCharacterReferencePolicy.MaximumBytes) is not null ? Visibility.Visible : Visibility.Collapsed;
                 crop.IsEnabled = IsChatCropSource(current) && ChatSession.Current.CanEditChatMedia(cropOwner, current);
                 rotate.IsEnabled = cover.IsEnabled = canvas.IsEnabled = resize.IsEnabled = crop.IsEnabled && !GamingManager.Current.IsActive;
-                previous.IsEnabled = index > 0;
-                next.IsEnabled = index < images.Count - 1;
-            };
-            previous.Click += (s, e) => { if (index > 0) { index--; refresh(); } };
-            next.Click += (s, e) => { if (index < images.Count - 1) { index++; refresh(); } };
+                bool previousEnabled = index > 0;
+                bool nextEnabled = index < images.Count - 1;
+                bool OwnsNavigationFocus() => activated is { IsLoaded: true, FocusState: FocusState.Keyboard }
+                    && !viewerClosed && !viewerRetired && IsLoaded && dialog.IsLoaded
+                    && ReferenceEquals(XamlRoot, root) && ReferenceEquals(dialog.XamlRoot, root)
+                    && ReferenceEquals(activated.XamlRoot, root)
+                    && ReferenceEquals(cropOwner, ChatSession.Current.Conversation)
+                    && ReferenceEquals(FocusManager.GetFocusedElement(root), activated);
+                if (OwnsNavigationFocus())
+                {
+                    Button? target = ChatImageViewerPolicy.NavigationFocusTarget(activated,
+                        FocusManager.GetFocusedElement(root) as Button, previous, next, fit, previousEnabled, nextEnabled);
+                    if (target is { IsLoaded: true, Visibility: Visibility.Visible }
+                        && ReferenceEquals(target.XamlRoot, root))
+                    {
+                        // Keep the disabled boundary button from ejecting keyboard focus.
+                        target.IsEnabled = true;
+                        if (OwnsNavigationFocus() && target.IsLoaded && target.Visibility == Visibility.Visible
+                            && ReferenceEquals(target.XamlRoot, root))
+                            target.Focus(FocusState.Keyboard);
+                    }
+                }
+                previous.IsEnabled = previousEnabled;
+                next.IsEnabled = nextEnabled;
+            }
+            previous.Click += (s, e) => { if (index > 0) { index--; Refresh(previous); } };
+            next.Click += (s, e) => { if (index < images.Count - 1) { index++; Refresh(next); } };
             fit.Click += (s, e) =>
             {
                 viewerImage.Stretch = Stretch.Uniform;
@@ -2268,22 +2305,8 @@ namespace PaRuX.Views
             save.Click += async (_, _) => await RunViewerFileActionAsync(SaveMediaAsAsync);
             external.Click += async (_, _) => await RunViewerFileActionAsync(OpenMediaExternallyAsync);
             folder.Click += async (_, _) => await RunViewerFileActionAsync(OpenMediaFolderAsync);
-            refresh();
+            Refresh();
 
-            var dialog = new ContentDialog
-            {
-                Title = T("Image viewer", "Visualizzatore di immagini"),
-                Content = new ScrollViewer
-                {
-                    Content = content,
-                    MaxHeight = layout.PanelHeight,
-                    HorizontalScrollMode = ScrollMode.Disabled,
-                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-                },
-                CloseButtonText = T("Close", "Chiudi"),
-                XamlRoot = root
-            };
             dialog.Closing += (_, _) => viewerClosed = true;
             void RetireViewerOnUnload(object sender, RoutedEventArgs args) => viewerClosed = true;
             pinCharacter.Click += async (_, _) => await PinViewerCharacterAsync(append: false);

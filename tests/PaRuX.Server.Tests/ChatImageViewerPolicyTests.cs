@@ -30,17 +30,52 @@ public sealed class ChatImageViewerPolicyTests
             ChatImageViewerPolicy.Measure(width, height));
     }
 
+    [Theory]
+    [InlineData("previous", "previous", false, true, "next")]
+    [InlineData("next", "next", true, false, "previous")]
+    [InlineData("previous", "previous", false, false, "fit")]
+    [InlineData("next", "next", false, false, "fit")]
+    [InlineData("next", "next", true, true, null)]
+    [InlineData("next", "previous", true, false, null)]
+    [InlineData("next", null, true, false, null)]
+    [InlineData(null, "next", true, false, null)]
+    [InlineData("unrelated", "unrelated", false, false, null)]
+    public void Only_keyboard_owned_boundary_navigation_moves_to_an_existing_control(
+        string? activated, string? focused, bool previousEnabled, bool nextEnabled, string? expected)
+    {
+        object previous = new(), next = new(), fit = new(), unrelated = new();
+        object? Control(string? name) => name switch
+        {
+            "previous" => previous, "next" => next, "fit" => fit, "unrelated" => unrelated, _ => null
+        };
+        Assert.Same(Control(expected), ChatImageViewerPolicy.NavigationFocusTarget(Control(activated),
+            Control(focused), previous, next, fit, previousEnabled, nextEnabled));
+    }
+
+    [Fact]
+    public void Viewer_boundary_focus_is_transferred_before_disabling_its_exact_keyboard_button()
+    {
+        string viewer = ReadViewerSource();
+        Assert.Contains("index--; Refresh(previous);", viewer);
+        Assert.Contains("index++; Refresh(next);", viewer);
+        Assert.Contains("Refresh();", viewer);
+        Assert.Contains("activated is { IsLoaded: true, FocusState: FocusState.Keyboard }", viewer);
+        Assert.Contains("!viewerClosed && !viewerRetired && IsLoaded && dialog.IsLoaded", viewer);
+        Assert.Contains("ReferenceEquals(XamlRoot, root) && ReferenceEquals(dialog.XamlRoot, root)", viewer);
+        Assert.Contains("ReferenceEquals(activated.XamlRoot, root)", viewer);
+        Assert.Contains("ReferenceEquals(cropOwner, ChatSession.Current.Conversation)", viewer);
+        Assert.Contains("FocusManager.GetFocusedElement(root) as Button", viewer);
+        Assert.Contains("ReferenceEquals(target.XamlRoot, root)", viewer);
+        int move = viewer.IndexOf("target.Focus(FocusState.Keyboard);", StringComparison.Ordinal);
+        Assert.True(move >= 0);
+        Assert.True(move < viewer.IndexOf("previous.IsEnabled = previousEnabled;", StringComparison.Ordinal));
+        Assert.True(move < viewer.IndexOf("next.IsEnabled = nextEnabled;", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Viewer_file_actions_are_tied_to_the_displayed_attachment_and_retire_with_the_view()
     {
-        DirectoryInfo? root = new(AppContext.BaseDirectory);
-        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
-        Assert.NotNull(root);
-        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ChatView.xaml.cs"));
-        int begin = view.IndexOf("private async Task ShowImageViewerAsync(", StringComparison.Ordinal);
-        int end = view.IndexOf("private static Grid ArrangeImageViewerCommands(", begin, StringComparison.Ordinal);
-        Assert.True(begin >= 0 && end > begin);
-        string viewer = view[begin..end];
+        string viewer = ReadViewerSource();
         Assert.Contains("fileSelection = new ChatImageViewerPolicy.FileSelection(cropOwner, current)", viewer);
         Assert.Contains("ReferenceEquals(fileSelection, selected) && selected.IsOwnedBy(ChatSession.Current.Conversation)", viewer);
         Assert.Contains("!viewerClosed && !viewerRetired && IsLoaded && ReferenceEquals(XamlRoot, root)", viewer);
@@ -52,5 +87,17 @@ public sealed class ChatImageViewerPolicyTests
         Assert.Contains("RunViewerFileActionAsync(SaveMediaAsAsync)", viewer);
         Assert.Contains("RunViewerFileActionAsync(OpenMediaExternallyAsync)", viewer);
         Assert.Contains("RunViewerFileActionAsync(OpenMediaFolderAsync)", viewer);
+    }
+
+    private static string ReadViewerSource()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ChatView.xaml.cs"));
+        int begin = view.IndexOf("private async Task ShowImageViewerAsync(", StringComparison.Ordinal);
+        int end = view.IndexOf("private static Grid ArrangeImageViewerCommands(", begin, StringComparison.Ordinal);
+        Assert.True(begin >= 0 && end > begin);
+        return view[begin..end];
     }
 }
