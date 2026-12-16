@@ -231,8 +231,48 @@ internal sealed class AuditVerifiedRecentFilter
         return new(rows);
     }
 
-    internal IReadOnlyList<AuditEntry> RowsFor(AuditHistoryCategory? category) => category is { } selected
-        ? _rows.Where(row => AuditHistoryCategoryClassifier.Classify(row.Action) == selected).ToArray() : _rows;
+    internal IReadOnlyList<AuditEntry> RowsFor(AuditHistoryCategory? category, string? entryNumber = null, string? utcDay = null)
+    {
+        if (!AuditReviewRowSelection.TryParse(entryNumber, utcDay, out var filters)) return [];
+        if (category is null && filters == default) return _rows;
+        return _rows.Where(row => filters.Matches(row.Sequence, row.TimestampUtc)
+            && (category is null || AuditHistoryCategoryClassifier.Classify(row.Action) == category)).ToArray();
+    }
+}
+
+/// <summary>Exact local selectors for rows already returned by a verified audit read.</summary>
+internal readonly record struct AuditReviewRowSelection(long? Number, DateOnly? Day)
+{
+    internal static bool TryParse(string? entryNumber, string? utcDay, out AuditReviewRowSelection filters)
+    {
+        filters = default;
+        DateOnly? day = null;
+        if (!string.IsNullOrEmpty(utcDay))
+        {
+            if (utcDay.Length != 10 || !DateOnly.TryParseExact(utcDay, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out DateOnly parsed)) return false;
+            day = parsed;
+        }
+
+        long? number = null;
+        if (!string.IsNullOrEmpty(entryNumber))
+        {
+            ReadOnlySpan<char> digits = entryNumber.AsSpan();
+            if (digits[0] == '#') digits = digits[1..];
+            if (digits is not { Length: > 0 and <= 19 } || digits[0] == '0') return false;
+            foreach (char digit in digits)
+                if (digit is < '0' or > '9') return false;
+            if (!long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out long parsed)) return false;
+            number = parsed;
+        }
+
+        filters = new(number, day);
+        return true;
+    }
+
+    internal bool Matches(long sequence, DateTime timestamp) =>
+        (Number is null || sequence == Number)
+        && (Day is null || ActivityLogReviewWindow.HasObservedUtcTimestamp(timestamp) && DateOnly.FromDateTime(timestamp) == Day);
 }
 
 /// <summary>Read-only projection of one already verified redacted page.</summary>
@@ -278,25 +318,9 @@ internal sealed class AuditVerifiedPageFilter
 
     internal IReadOnlyList<AuditVerifiedHistoryRow> RowsFor(AuditHistoryCategory? category, string? entryNumber = null, string? utcDay = null)
     {
-        var rows = category is { } selected ? _rows.Where(row => row.Category == selected).ToArray() : _rows;
-        if (!string.IsNullOrEmpty(utcDay))
-        {
-            if (utcDay.Length != 10 || !DateOnly.TryParseExact(utcDay, "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out DateOnly day)) return [];
-            rows = rows.Where(row => ActivityLogReviewWindow.HasObservedUtcTimestamp(row.TimestampUtc)
-                && DateOnly.FromDateTime(row.TimestampUtc) == day).ToArray();
-        }
-        if (string.IsNullOrEmpty(entryNumber)) return rows;
-
-        // Entry numbers are the exact invariant labels shown in this verified
-        // page. Invalid or out-of-page selections never show/copy other rows.
-        ReadOnlySpan<char> sequenceText = entryNumber.AsSpan();
-        if (sequenceText[0] == '#') sequenceText = sequenceText[1..];
-        if (sequenceText is not { Length: > 0 and <= 10 } || sequenceText[0] == '0') return [];
-        foreach (char c in sequenceText)
-            if (c is < '0' or > '9') return [];
-        return int.TryParse(sequenceText, System.Globalization.NumberStyles.None,
-            System.Globalization.CultureInfo.InvariantCulture, out int number)
-            ? rows.Where(row => row.Sequence == number).ToArray() : [];
+        if (!AuditReviewRowSelection.TryParse(entryNumber, utcDay, out var filters)) return [];
+        if (category is null && filters == default) return _rows;
+        return _rows.Where(row => filters.Matches(row.Sequence, row.TimestampUtc)
+            && (category is null || row.Category == category)).ToArray();
     }
 }

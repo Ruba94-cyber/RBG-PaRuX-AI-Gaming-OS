@@ -1,3 +1,5 @@
+- **Windows Corporate audit:** The checkpoint-verified Recent window can filter locally by exact entry number, observed UTC day and category, without a new log read or any change to permissions or copying. Sixty-four focused checks and eight exact inert-control assertions passed. Native WinUI and live audit acceptance were NOT RUN.
+
 - **Windows BIC-11 / EXL3:** The rendered prompt count used for budget admission must be a positive integer in an unambiguous terminal from the exact request. Generation parsing and worker reset behavior remain separate. Forty-two linked offline parser tests passed; the native worker, live tokenizer and MCP parity were NOT RUN.
 
 - **Windows BIC-13 / Chat narration:** Verify one saved scene narration directly from its exact row, without playback, generation or writes. A stale attachment or retired Chat visit does not publish a result. Seventy-two linked tests and seven exact handler scenarios with inert WAV ports passed. Native WinUI and real narration playback were NOT RUN.

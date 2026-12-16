@@ -610,8 +610,7 @@ namespace PaRuX.Views
             if (_auditList is not { } host || _auditVisit.Current is not { } visit || !OwnsAuditVisit(visit)) return;
             host.Children.Clear();
 
-            if (!checkpointMatched || AuditVerifiedRecentFilter.Capture(entries) is not { } projection
-                || projection.Categories.Count < 2)
+            if (!checkpointMatched || AuditVerifiedRecentFilter.Capture(entries) is not { } projection)
             {
                 AddRows(host, entries);
                 return;
@@ -620,42 +619,68 @@ namespace PaRuX.Views
             var filter = new ComboBox
             {
                 Header = T("Category in recent verified entries", "Categoria nelle voci recenti verificate"),
-                HorizontalAlignment = HorizontalAlignment.Stretch
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Visibility = projection.Categories.Count > 1 ? Visibility.Visible : Visibility.Collapsed
             };
             AutomationProperties.SetAutomationId(filter, "Settings_AuditLog_Recent_Category");
             filter.Items.Add(T("All categories", "Tutte le categorie"));
             foreach (AuditHistoryCategory category in projection.Categories)
                 filter.Items.Add(AuditCategoryLabel(category));
             filter.SelectedIndex = 0;
+            string entryLabel = T("Find recent entry number", "Trova numero voce recente");
+            var entryNumber = new TextBox { Header = entryLabel, MaxLength = 64 };
+            AutomationProperties.SetName(entryNumber, entryLabel);
+            AutomationProperties.SetAutomationId(entryNumber, "Settings_AuditLog_Recent_EntryNumber");
+            AutomationProperties.SetHelpText(entryNumber, T(
+                "Enter the exact number shown after #, or clear this field to show all matching recent entries.",
+                "Inserisci il numero esatto mostrato dopo # o cancella il campo per mostrare tutte le voci recenti corrispondenti."));
+            string utcLabel = T("UTC day in recent entries (YYYY-MM-DD)", "Giorno UTC nelle voci recenti (AAAA-MM-GG)");
+            var utcDay = new TextBox { Header = utcLabel, MaxLength = 32 };
+            AutomationProperties.SetName(utcDay, utcLabel);
+            AutomationProperties.SetAutomationId(utcDay, "Settings_AuditLog_Recent_UtcDay");
+            AutomationProperties.SetHelpText(utcDay, T(
+                "Matches observed UTC times only. The date filter shows matching timestamps in UTC. Clear to show all dates.",
+                "Corrisponde solo alle ore UTC osservate. Il filtro data mostra gli orari corrispondenti in UTC. Cancella per mostrare tutte le date."));
             var count = Line(string.Empty, 0.8);
             AutomationProperties.SetLiveSetting(count, AutomationLiveSetting.Polite);
             var rows = new StackPanel { Spacing = 6 };
             host.Children.Add(filter);
+            host.Children.Add(entryNumber);
+            host.Children.Add(utcDay);
             host.Children.Add(count);
             host.Children.Add(rows);
             void ShowSelection()
             {
                 if (!OwnsAuditVisit(visit) || !ReferenceEquals(_auditList, host) || !host.Children.Contains(filter)
+                    || !host.Children.Contains(entryNumber) || !host.Children.Contains(utcDay)
                     || filter.SelectedIndex < 0 || filter.SelectedIndex > projection.Categories.Count) return;
                 AuditHistoryCategory? selected = filter.SelectedIndex == 0 ? null : projection.Categories[filter.SelectedIndex - 1];
-                var visible = projection.RowsFor(selected);
+                var visible = projection.RowsFor(selected, entryNumber.Text, utcDay.Text);
                 rows.Children.Clear();
-                AddRows(rows, visible);
+                AddRows(rows, visible, numbered: true, showUtc: utcDay.Text.Length > 0);
                 count.Text = T($"Showing {visible.Count} of {projection.Count} recent verified entries.",
                     $"Mostrate {visible.Count} di {projection.Count} voci recenti verificate.");
             }
             filter.SelectionChanged += (_, _) => ShowSelection();
+            entryNumber.TextChanged += (_, _) => ShowSelection();
+            utcDay.TextChanged += (_, _) => ShowSelection();
             ShowSelection();
 
-            void AddRows(StackPanel container, IReadOnlyList<AuditEntry> visible)
+            void AddRows(StackPanel container, IReadOnlyList<AuditEntry> visible, bool numbered = false, bool showUtc = false)
             {
-                if (visible.Count == 0)
+                if (visible.Count == 0 && !numbered)
                     container.Children.Add(Line(T("Nothing recorded yet.", "Ancora nulla registrato."), 0.7));
                 foreach (AuditEntry entry in visible)
-                    container.Children.Add(Line(ActivityLogReviewWindow.FormatRecentTimestamp(entry.TimestampUtc, CultureInfo.CurrentCulture, UiText.IsItalian)
+                {
+                    string timestamp = showUtc
+                        ? AuditVerifiedPageFilter.FormatObservedUtc(entry.TimestampUtc) ?? T("UTC time unavailable", "Ora UTC non disponibile")
+                        : ActivityLogReviewWindow.FormatRecentTimestamp(entry.TimestampUtc, CultureInfo.CurrentCulture, UiText.IsItalian);
+                    string sequence = numbered ? FormattableString.Invariant($"#{entry.Sequence} · ") : string.Empty;
+                    container.Children.Add(Line(sequence + timestamp
                         + " · " + entry.Action + (string.IsNullOrWhiteSpace(entry.Subject) ? "" : " · " + entry.Subject)
                         + (RoleAuditReviewText.Format(entry, checkpointMatched, UiText.IsItalian) is { } role
                             ? " · " + role : string.Empty), 0.9));
+                }
             }
         }
 
