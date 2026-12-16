@@ -1269,7 +1269,7 @@ public sealed class RepoIndexService
         return result;
     }
 
-    private static bool IsCppExtension(string extension) => extension is ".c" or ".cc" or ".cpp" or ".cxx" or ".h" or ".hh" or ".hpp" or ".hxx";
+    internal static bool IsCppExtension(string extension) => extension is ".c" or ".cc" or ".cpp" or ".cxx" or ".h" or ".hh" or ".hpp" or ".hxx";
 
     private void AddImportResolutionCandidates(
         string root,
@@ -1504,12 +1504,14 @@ public sealed class RepoIndexService
         string extension = Path.GetExtension(sourcePath).ToLowerInvariant();
         var specs = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        CppIncludeLexicalState? cpp = IsCppExtension(extension) ? new() : null;
         JvmImportLexicalState? jvm = extension is ".java" or ".kt" ? new(extension == ".kt") : null;
         RustLexicalState? rust = extension == ".rs" ? new() : null;
         PythonImportLexicalState? python = extension == ".py" ? new() : null;
         foreach (string line in lines.Take(20_000))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (cpp is not null && !cpp.Observe(line, cancellationToken)) continue;
             if (jvm is not null)
             {
                 bool canReadImport = jvm.CanReadImport;
@@ -1531,7 +1533,7 @@ public sealed class RepoIndexService
             Match match = Match.Empty;
             try
             {
-                if (extension is ".c" or ".h" or ".cc" or ".cpp" or ".cxx" or ".hh" or ".hpp" or ".hxx")
+                if (cpp is not null)
                     match = CppInclude.Match(line);
                 else if (extension is ".ts" or ".tsx" or ".js" or ".jsx" or ".mjs" or ".cjs" or ".mts" or ".cts")
                     match = JsRelativeImport.Match(line);
