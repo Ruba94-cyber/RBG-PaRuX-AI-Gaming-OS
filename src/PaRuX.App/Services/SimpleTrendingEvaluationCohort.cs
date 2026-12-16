@@ -6,8 +6,8 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-/// <summary>Visit-scoped, single-pass evaluation batch. Nothing is scheduled or resumed.</summary>
-internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review)
+/// <summary>Visit-scoped, bounded evaluation batch. Nothing is scheduled or resumed.</summary>
+internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review, bool repeatCandidateRuns = false)
 {
     internal sealed record Ports(
         Func<WorkflowQueueIdentity?> Observe,
@@ -25,11 +25,15 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
     internal SimpleTrendingReview Review { get; } = review;
     internal bool UnknownStart { get; private set; }
     internal SimpleEvaluationComparison? RecommendationReview { get; private set; }
+    private int FileCount => Review.ReviewedAt(1) is null ? 1 : 2;
+    internal int RunsPerFile => repeatCandidateRuns ? CandidateEvaluationScope.GeneralChatMinimumFreshProcessRuns : 1;
+    internal int CompletedRuns => _completed.Count;
+    internal int PlannedRuns => RunsPerFile * FileCount;
     internal bool Waiting => _pending is not null && !_blocked;
-    internal GeneralChatCandidateReview? Next => _blocked || Waiting ? null : Review.ReviewedAt(_completed.Count);
+    internal GeneralChatCandidateReview? Next => _blocked || Waiting || CompletedRuns >= PlannedRuns
+        ? null : Review.ReviewedAt(CompletedRuns % FileCount);
     internal bool CanCompare => !_blocked && !_comparisonDelivered && _comparisonReads < MaximumComparisonReads
-        && !Waiting && _completed.Count > 0
-        && Review.ReviewedAt(_completed.Count) is null;
+        && !Waiting && CompletedRuns == PlannedRuns;
 
     internal async Task<string> StartNextAsync(GeneralChatCandidateReview displayed, bool confirmed,
         Ports ports, Func<bool> owns, CancellationToken ct)
@@ -50,6 +54,8 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
                 }, ct);
             if (response?.Accepted is { } receipt)
             {
+                if (_completed.Exists(previous => previous.Receipt.JobId == receipt.JobId))
+                    return BlockUnknown(); // An accepted duplicate cannot prove a fresh evaluation.
                 _pending = receipt;
                 return "accepted";
             }
@@ -108,7 +114,7 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
 
             // Every new click needs its own consent and gets one read of the same frozen files.
             // This cannot restart a job, replace a row, or reuse a retired Core.
-            if (Review.Select(_completed.Count == 1 ? [0] : [0, 1]) is not { } readReview)
+            if (Review.Select(FileCount == 1 ? [0] : [0, 1]) is not { } readReview)
                 return null;
             bool timedOut = false;
             string? candidateKey = null;
@@ -126,7 +132,7 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
                 // This receipt only opens the existing independent manual proof
                 // review. It does not choose, schedule or promote anything.
                 if (candidateKey is not null)
-                    RecommendationReview = _completed.Find(job => job.File.File.CandidateKey == candidateKey);
+                    RecommendationReview = _completed.FindLast(job => job.File.File.CandidateKey == candidateKey);
             }
             return summary;
         }

@@ -1,3 +1,5 @@
+- **Windows BIC-16 / Simple:** A user can plan five separately reviewed evaluations per exact file in one batch, with alternating order for two files. Duplicate or stale evidence cannot credit completion or open comparison. The focused 260 offline linked checks and three source parses passed. Native model runs, measured qualification, WinUI and promotion were NOT RUN.
+
 - **Windows Playnite / TV:** Normal startup and sign-in now bind their TV-dependent request to the exact reviewed destination and refuse a changed selection or conflicting remembered substitute. Twenty-seven synthetic topology/source cases passed. No native Playnite launch, controller, TV hot-plug or Windows sign-in ran.
 
 - **Windows BIC-16 / Simple:** A valid measured batch leader now hands its exact completed file to the existing manual review, not to promotion. Two hundred fifty-six linked offline checks passed; no run, download, routing change or AUTO enablement is added. Real measured model evaluation, WinUI and confirmed promotion remain NOT RUN.

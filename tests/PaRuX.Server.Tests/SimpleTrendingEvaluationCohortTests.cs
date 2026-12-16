@@ -22,9 +22,11 @@ public sealed class SimpleTrendingEvaluationCohortTests
         internal IReadOnlyList<CandidateUtilityComparisonRequest>? Compared;
         internal int Checks, CompareCount;
         internal CandidateMeasuredShortlistRead? Comparison;
-        internal bool RetireDuringComparison;
+        internal bool RetireDuringComparison, ReuseJobId;
 
-        internal Fixture(params int[] selected)
+        internal Fixture(params int[] selected) : this(selected, false) { }
+
+        internal Fixture(int[] selected, bool repeated)
         {
             var catalog = new ModelDiscoveryCatalog { LastSuccessUtc = Now, LastBroadSuccessUtc = Now };
             var rows = new Dictionary<string, GeneralChatCandidateReview>();
@@ -44,7 +46,7 @@ public sealed class SimpleTrendingEvaluationCohortTests
             }
             var offered = Assert.IsType<SimpleTrendingReview>(
                 SimpleTrendingReview.Capture(catalog, Now, Peer, rows.GetValueOrDefault));
-            Batch = new(Assert.IsType<SimpleTrendingReview>(offered.Select(selected)));
+            Batch = new(Assert.IsType<SimpleTrendingReview>(offered.Select(selected)), repeated);
         }
 
         internal SimpleTrendingEvaluationCohort.Ports Ports => new(() => Observed,
@@ -58,7 +60,8 @@ public sealed class SimpleTrendingEvaluationCohortTests
                 Starts.Add(request);
                 if (CancelledStart) throw new InvalidOperationException("inert start uncertainty");
                 if (Refusal is not null) return Task.FromResult(new SimpleCandidateEvaluation.StartReply(null, Refusal));
-                var id = new string((char)('a' + Starts.Count), 32);
+                if (ReuseJobId) return Task.FromResult(new SimpleCandidateEvaluation.StartReply(Jobs.Keys.First()));
+                var id = Starts.Count.ToString("x32");
                 Jobs.Add(id, new()
                 {
                     JobId = id, CandidateKey = key, QualityProfileId = CandidateEvaluationScope.GeneralChatQualityProfileId,
@@ -184,6 +187,63 @@ public sealed class SimpleTrendingEvaluationCohortTests
         }
         else Assert.Null(f.Batch.RecommendationReview);
         Assert.Equal(2, f.Starts.Count); // The handoff neither runs nor retries an evaluation.
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Optional_repeated_batch_requires_separate_confirmed_checks_and_keeps_distinct_exact_files(int files)
+    {
+        var f = new Fixture(Enumerable.Range(0, files).ToArray(), true);
+        int planned = files * CandidateEvaluationScope.GeneralChatMinimumFreshProcessRuns;
+        Assert.Equal(planned, f.Batch.PlannedRuns);
+        for (int i = 0; i < planned; i++)
+        {
+            Assert.False(f.Batch.CanCompare);
+            Assert.Equal("not_sent", await f.Start(confirmed: false));
+            Assert.Equal(i, f.Starts.Count);
+            Assert.Equal("accepted", await f.Start());
+            Assert.Equal(i % files == 0 ? new string('a', 64) : new string('b', 64), f.Starts.Last().ReviewedPublisherSha256);
+            Assert.Equal(i, f.Batch.CompletedRuns);
+            f.Terminal("Completed");
+            Assert.Equal(i + 1 == planned ? "batch_complete" : "next_ready", await f.Check());
+        }
+        Assert.Null(f.Batch.Next);
+        _ = await f.Compare();
+        Assert.Equal(files, f.Compared!.Count);
+        Assert.Equal(planned, f.Starts.Count);
+        Assert.Null(f.Batch.RecommendationReview);
+    }
+
+    [Fact]
+    public async Task Duplicate_acknowledgement_cannot_advance_a_repeated_batch()
+    {
+        var f = new Fixture([0], true);
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("next_ready", await f.Check());
+        f.ReuseJobId = true;
+        Assert.Equal("start_unconfirmed", await f.Start());
+        Assert.Equal(1, f.Batch.CompletedRuns);
+        Assert.Null(f.Batch.Next);
+        Assert.False(f.Batch.CanCompare);
+    }
+
+    [Fact]
+    public async Task Comparison_rechecks_older_receipts_not_just_the_last_round()
+    {
+        var f = new Fixture([0], true);
+        for (int i = 0; i < f.Batch.PlannedRuns; i++)
+        {
+            Assert.Equal("accepted", await f.Start());
+            f.Terminal("Completed");
+            _ = await f.Check();
+        }
+        f.Jobs.Values.First().JobId = new string('8', 32);
+        Assert.Null(await f.Compare());
+        Assert.False(f.Batch.CanCompare);
+        Assert.Equal(0, f.CompareCount);
+        Assert.Null(f.Batch.RecommendationReview);
     }
 
     [Fact]

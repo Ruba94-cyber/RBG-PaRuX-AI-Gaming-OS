@@ -100,9 +100,14 @@ public sealed partial class ModelHubView
             content.Children.Add(new TextBlock
             {
                 TextWrapping = TextWrapping.Wrap,
-                Text = T("Choose one or two exact files. One evaluation per model is a first pass, not qualification. General Chat requires at least five separate fresh-process runs per exact configuration. You must confirm each run separately.",
-                    "Scegli uno o due file esatti. Una prova per modello è solo un primo passaggio, non la qualificazione. La Chat generale richiede almeno cinque prove su processi nuovi per configurazione esatta. Confermerai ogni prova separatamente.")
+                Text = T("Choose one or two exact files, with one run per file by default. Optionally plan five runs per file. Each run requires separate confirmation. Core still checks the reference model, evidence and policy independently.",
+                    "Scegli uno o due file esatti, con una prova per file come impostazione iniziale. Puoi pianificarne cinque per file. Ogni prova richiede una conferma separata. Il Core verifica a parte il riferimento, le evidenze e i criteri.")
             });
+            var repeat = new CheckBox
+            {
+                Content = T("Plan five separate runs per selected file", "Pianifica cinque prove separate per file selezionato")
+            };
+            content.Children.Add(repeat);
             var boxes = offered.Labels.Select(label => new CheckBox { Content = label }).ToArray();
             foreach (var box in boxes) content.Children.Add(box);
             var dialog = new ContentDialog
@@ -126,8 +131,8 @@ public sealed partial class ModelHubView
             { result.Text = DescribeSimpleCohortResult("not_sent"); return; }
 
             PublishSimpleEvaluationComparison(null);
-            _simpleCohort = new(batch);
-            result.Text = T("Batch ready; no evaluation started. Review the next exact file to start one run.",
+            _simpleCohort = new(batch, repeat.IsChecked == true);
+            result.Text = DescribeSimpleCohortProgress(_simpleCohort) + "\n" + T("Batch ready; no evaluation started. Review the next exact file to start one run.",
                 "Gruppo pronto; nessuna valutazione avviata. Esamina il prossimo file esatto per avviare una prova.");
             RenderSimpleCohort();
         }
@@ -170,7 +175,7 @@ public sealed partial class ModelHubView
                 var file = next.File;
                 if (!Owns() || _simpleEvaluationUnconfirmed) { result.Text = DescribeSimpleCohortResult("not_sent"); return; }
                 if (!await ConfirmSimpleCohortAsync(root, "Run one evaluation?", "Avviare una valutazione?",
-                    file.RepoId + " · " + file.LocalFile.FileName + "\n" + file.Revision + "\nSHA-256: " + file.Sha256 + "\n\n"
+                    DescribeSimpleCohortProgress(batch) + "\n" + file.RepoId + " · " + file.LocalFile.FileName + "\n" + file.Revision + "\nSHA-256: " + file.Sha256 + "\n\n"
                     + T("One 30-task local General Chat run. Connect external power and leave Gaming Mode. No download, promotion, or routing change.",
                         "Una prova Chat generale locale di 30 attività. Collega l’alimentazione ed esci dalla modalità Gaming. Nessun download, promozione o modifica dell’instradamento."),
                     "Run once", "Esegui una volta")) return;
@@ -187,8 +192,8 @@ public sealed partial class ModelHubView
             else if (action == "compare" && batch.CanCompare)
             {
                 if (!await ConfirmSimpleCohortAsync(root, "Compare these exact files?", "Confrontare questi file esatti?",
-                    string.Join("\n", batch.Review.Labels) + "\n\n" + T("Compare saved measurements against the verified active reference. One completed run per file is not a qualification or a recommendation.",
-                        "Confronta le misure salvate con il riferimento attivo verificato. Una prova completata per file non è una qualificazione o una raccomandazione."),
+                    string.Join("\n", batch.Review.Labels) + "\n\n" + T("Compare saved measurements against the verified active reference. Completing the planned runs does not qualify a model or change your recommendation.",
+                        "Confronta le misure salvate con il riferimento attivo verificato. Completare le prove pianificate non qualifica un modello né modifica la raccomandazione."),
                     "Compare", "Confronta")) return;
 
                 message = await batch.ReadMeasurementsAsync(true, ports, Owns, StartItalian, operation.Token)
@@ -198,7 +203,7 @@ public sealed partial class ModelHubView
                         "Ora puoi esaminare questo modello esatto per la chat. Serve una conferma separata.");
             }
             else return;
-            if (CanShow()) result.Text = message;
+            if (CanShow()) result.Text = action == "compare" ? message : DescribeSimpleCohortProgress(batch) + "\n" + message;
         }
         catch (Exception)
         {
@@ -224,6 +229,10 @@ public sealed partial class ModelHubView
         return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
 
+    private static string DescribeSimpleCohortProgress(SimpleTrendingEvaluationCohort batch) =>
+        T($"Completed evaluations in this batch: {batch.CompletedRuns}/{batch.PlannedRuns}",
+          $"Valutazioni completate in questo gruppo: {batch.CompletedRuns}/{batch.PlannedRuns}");
+
     private static string DescribeSimpleCohortResult(string result) => result switch
     {
         "accepted" => T("Core accepted this one evaluation. Check it here; no other run was requested.",
@@ -231,8 +240,8 @@ public sealed partial class ModelHubView
         "running" => T("This evaluation is still active. No next run was requested.", "La valutazione è ancora attiva. Nessuna prova successiva richiesta."),
         "next_ready" => T("This evaluation completed. Review the next file; it will not start by itself.",
             "Questa valutazione è completata. Esamina il prossimo file; non partirà da solo."),
-        "batch_complete" => T("One run completed per selected file. You can now request a comparison of saved measurements; this is not qualification.",
-            "Una prova completata per file selezionato. Ora puoi chiedere un confronto delle misure salvate; non è una qualificazione."),
+        "batch_complete" => T("The planned evaluations are complete. You can now request a comparison of saved measurements; this is not qualification.",
+            "Le valutazioni pianificate sono complete. Ora puoi chiedere un confronto delle misure salvate; non è una qualificazione."),
         "batch_incomplete" => T("This batch is incomplete. No next run or comparison was requested.",
             "Il gruppo è incompleto. Nessuna prova successiva o confronto richiesti."),
         "start_unconfirmed" => T("Start unconfirmed; a run could be active. No retry or next run. Check Advanced history.",
