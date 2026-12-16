@@ -52,6 +52,18 @@ internal static class CorporateAuditMiddleware
         ["POST /api/v1/models/library/import"] = "model.library.import.request",
         ["DELETE /api/v1/models/library/{fileName}"] = "model.library.delete.request",
         ["POST /api/v1/models/library/{fileName}/alias"] = "model.library.alias.request",
+        // Transfer controls record only the request outcome: no publisher, job, file or credential data.
+        ["POST /api/v1/models/downloads"] = "model.transfer.start.request",
+        ["POST /api/v1/models/downloads/verified-gguf"] = "model.transfer.start_verified.request",
+        ["POST /api/v1/models/download-plan/start"] = "model.transfer.plan_start.request",
+        ["POST /api/v1/models/download-plan/start-verified"] = "model.transfer.plan_start_verified.request",
+        ["POST /api/v1/models/download-plan/start-publisher-pinned"] = "model.transfer.plan_start_publisher_pinned.request",
+        ["POST /api/v1/models/downloads/{id}/pause"] = "model.transfer.pause.request",
+        ["POST /api/v1/models/downloads/{id}/cancel"] = "model.transfer.cancel.request",
+        ["DELETE /api/v1/models/downloads/{id}"] = "model.transfer.remove.request",
+        ["PUT /api/v1/models/download-credentials"] = "model.transfer.credential_set.request",
+        ["DELETE /api/v1/models/download-credentials"] = "model.transfer.credential_clear.request",
+        ["PUT /api/v1/models/download-settings"] = "model.transfer.settings.request",
         // A stored routing choice is not proof of a launch or an inference result.
         ["POST /api/v1/chat/model-routing"] = "model.routing.selection.request",
         ["POST /api/v1/chat/model-routing/reviewed-local"] = "model.routing.reviewed_local.request",
