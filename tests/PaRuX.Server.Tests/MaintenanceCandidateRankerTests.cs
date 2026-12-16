@@ -55,6 +55,18 @@ public sealed class MaintenanceCandidateRankerTests
         Assert.Contains("better than the best installed", proposal.Reason);
     }
 
+    [Fact]
+    public void Whole_file_suggestion_retains_the_exact_publisher_observation()
+    {
+        ModelDiscoveryCandidate candidate = Candidate("q4/review-coder.gguf", []);
+        var proposal = Assert.Single(Rank(candidate, Installed("already.gguf")));
+        Assert.Equal(candidate.RepoFilePath, proposal.RepoFilePath);
+        Assert.Equal(candidate.Revision, proposal.Revision);
+        Assert.Equal(candidate.DeclaredSha256, proposal.PublisherSha256);
+        Assert.Equal(candidate.DeclaredSizeBytes, proposal.SizeBytes);
+        Assert.Equal(candidate.LastSeenUtc, proposal.PublisherObservedUtc);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("aa")]

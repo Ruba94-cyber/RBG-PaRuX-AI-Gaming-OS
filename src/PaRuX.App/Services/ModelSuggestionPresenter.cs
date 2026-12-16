@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using PaRuX.Contracts;
+using PaRuX.Intelligence;
 
 namespace PaRuX.Services
 {
@@ -22,7 +24,59 @@ namespace PaRuX.Services
         bool CanIgnore,
         string Lane = "standard",
         string? LaneEvidenceText = null,
-        string CapabilityGroup = "chat");
+        string CapabilityGroup = "chat")
+    {
+        public ModelSuggestionFile? ExactFile { get; init; }
+    }
+
+    public sealed record ModelSuggestionFile(string RepoFilePath, string Revision, CandidateUtilityReviewedPublisherPin Pin, string? PublisherLicense, DateTime ObservedUtc)
+    {
+        internal static ModelSuggestionFile? From(SuggestionFeedProposalDto row) =>
+            ModelRevisionIdentity.Normalize(row.Revision) is { } revision && revision == row.Revision
+            && row.RepoFilePath is { Length: > 0 and <= 512 } path && !path.Contains('\\')
+            && path.Split('/').All(part => part is not ("" or "." or "..") && part == part.Trim()
+                && !part.Any(char.IsControl))
+            && path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+            && !path.Split('/')[^1].Contains("mmproj", StringComparison.OrdinalIgnoreCase)
+            && !GgufFileNaming.TryParseSplitPart(path.Split('/')[^1], out _)
+            && !ModelLicenseReviewRules.RequiresReview(row.License, metadataRetrieved: true)
+            && row.PublisherObservedUtc is { Kind: DateTimeKind.Utc } observedUtc && observedUtc != default
+            && row.PublisherSha256 is { } sha && row.SizeBytes is long bytes
+            && new CandidateUtilityReviewedPublisherPin(sha, bytes) is { } pin && pin.IsValid()
+                ? new(path, revision, pin, row.License, observedUtc) : null;
+
+        internal ModelDiscoveryCandidate? Bind(ModelSuggestionCard card, ModelDiscoveryCatalog? catalog, DateTime nowUtc)
+        {
+            if (card.ExactFile != this || !card.CanReviewAndDownload || catalog is null) return null;
+            var rows = catalog.Candidates.Where(item => item.Key == card.Key).Take(2).ToArray();
+            if (rows is not [var row] || row.RepoId != card.Repo || row.Revision != Revision
+                || row.RepoFilePath != RepoFilePath || row.Lifecycle != "Candidate" || row.Disposition != "active"
+                || row.IgnoredUtc is not null || !row.PublicUngatedVerified
+                || row.DeclaredSizeBytes is not long size || !Pin.Matches(row.DeclaredSha256, size)
+                || row.DeclaredLicense != PublisherLicense
+                || ModelLicenseReviewRules.RequiresReview(row.DeclaredLicense, metadataRetrieved: true)
+                || ModelDiscoveryObservation.CandidateMetadataUtc(catalog, row, nowUtc) != ObservedUtc)
+                return null;
+            return row;
+        }
+        internal string? ReadReceipt(ModelDownloadStatus? receipt, string managedFileName)
+        {
+            if (receipt is null || !Guid.TryParseExact(receipt.Id, "N", out _) || receipt.FileName != managedFileName
+                || receipt.Revision != Revision || receipt.TotalBytes != Pin.SizeBytes
+                || receipt.BytesDownloaded < 0 || receipt.BytesDownloaded > receipt.TotalBytes
+                || (receipt.Sha256 is not null && receipt.Sha256 != Pin.Sha256))
+                return null;
+            return receipt.Status switch
+            {
+                "queued" or "downloading" or "retrying" or "paused" => receipt.Status,
+                "failed" or "cancelled" => receipt.Status,
+                "completed" when receipt.VerificationStatus == "verified" && receipt.Sha256 == Pin.Sha256
+                    && receipt.BytesDownloaded == Pin.SizeBytes => "completed",
+                _ => null
+            };
+        }
+
+    }
 
     public sealed record ModelSuggestionSection(
         string Title,
@@ -150,28 +204,30 @@ namespace PaRuX.Services
         {
             bool needsRuntime = p.Kind == KindNeedsRuntime;
             string repo = p.Repo!.Trim();
+            ModelSuggestionFile? file = ModelSuggestionFile.From(p);
             return new ModelSuggestionCard(
                 p.Key.Trim(),
                 repo,
                 repo,
-                FormatSize(p.SizeBytes) + " · quantization chosen at review",
+                FormatSize(p.SizeBytes) + (file is null ? " · " + UiText.Pick("file not pinned", "file non identificato") : " · " + file.RepoFilePath),
                 "On this PC: " + FormatFit(p.FitClass),
                 CohortChips(p.Cohorts),
                 FormatCapability(p.Capability),
                 string.IsNullOrWhiteSpace(p.License) ? "Licence not declared" : "Publisher-declared licence: " + p.License.Trim() + " (unverified)",
                 string.IsNullOrWhiteSpace(p.Reason) ? p.Detail ?? string.Empty : p.Reason!,
                 provenance,
-                CanReviewAndDownload: !needsRuntime,
+                CanReviewAndDownload: !needsRuntime && file is not null,
                 RuntimeNoticeText: needsRuntime
                     ? "Needs a newer runtime before it can run. Update the runtime in Runtime Manager first; no download is offered."
-                    : null,
+                    : file is null ? UiText.Pick("This saved suggestion does not identify an exact file. Review a new check or open Discover.",
+                        "Questo suggerimento salvato non identifica un file preciso. Verifica un nuovo controllo o apri Scopri.") : null,
                 CanDefer: true,
                 CanIgnore: true,
                 Lane: ModelSuggestionLanePresenter.NormalizeLane(p.Lane) ?? ModelSuggestionLanePresenter.Standard,
                 LaneEvidenceText: ModelSuggestionLanePresenter.NormalizeLane(p.Lane) == ModelSuggestionLanePresenter.Uncensored
                     ? "Uncensored lane because the publisher declares it (" + (string.IsNullOrWhiteSpace(p.LaneEvidence) ? "marker not recorded" : p.LaneEvidence!.Trim()) + ")."
                     : null,
-                CapabilityGroup: ModelSuggestionLanePresenter.CapabilityGroupOf(p.Capability));
+                CapabilityGroup: ModelSuggestionLanePresenter.CapabilityGroupOf(p.Capability)) { ExactFile = file };
         }
     }
 

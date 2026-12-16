@@ -42,6 +42,9 @@ namespace PaRuX.Services
         public string Detail { get; set; } = string.Empty;
         public string? Repo { get; set; }
         public string? Revision { get; set; }
+        public string? RepoFilePath { get; set; }
+        public string? PublisherSha256 { get; set; }
+        public DateTime? PublisherObservedUtc { get; set; }
         public List<string> Cohorts { get; set; } = new();
         public long? SizeBytes { get; set; }
         /// <summary>FitsOnGpu | SplitWithRam | FitsSharedGpu | SharedGpuWithRam | CpuOnly.</summary>

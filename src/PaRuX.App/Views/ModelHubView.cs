@@ -2058,7 +2058,7 @@ namespace PaRuX.Views
                 {
                     var review = new Button { Content = StartItalian ? "Esamina e scarica" : "Review & download", IsEnabled = !anyBusy };
                     AutomationProperties.SetAutomationId(review, ModelSuggestionPresenter.CardAutomationId(cardModel.Key, "Review"));
-                    review.Click += async (_, _) => await ReviewSuggestionAsync(cardModel);
+                    review.Click += async (_, _) => await ReviewSuggestionAsync(cardModel, review);
                     actions.Children.Add(review);
                 }
                 if (cardModel.CanDefer)
@@ -2086,30 +2086,69 @@ namespace PaRuX.Views
             }
         }
 
-        /// <summary>Opens the existing revision-pinned plan + licence-consent flow; never downloads directly.</summary>
-        private async Task ReviewSuggestionAsync(ModelSuggestionCard card)
+        /// <summary>The fit estimate describes one exact file, not a new search for a variant.</summary>
+        private async Task ReviewSuggestionAsync(ModelSuggestionCard card, Button source)
         {
+            if (card.ExactFile is not { } exact || XamlRoot is not { } root
+                || _maintenanceStatus is not { } report || _suggestionBusyKeys.Count != 0) return;
+            if (TryGetShortlistInventoryPeer() is not { } peer)
+            {
+                _status.Text = T("Refresh Model Hub with the same local Core running before reviewing this suggestion.",
+                    "Aggiorna il Centro modelli con lo stesso Core locale in esecuzione prima di verificare il suggerimento.");
+                return;
+            }
+            int generation = _refreshGeneration;
+            ModelDiscoveryCandidate? Bind() => exact.Bind(card, _discoveryCatalog, DateTime.UtcNow) is { } candidate
+                && CandidateManagedFileName(candidate) is { } file && IsCandidatePinnedSourceValid(candidate, file)
+                ? candidate : null;
+            bool Owns() => IsLoaded && Visibility == Visibility.Visible && !CorporateMode.IsActive
+                && _activeTab == ModelHubTab.Text && source.IsLoaded && ReferenceEquals(root, source.XamlRoot)
+                && ReferenceEquals(root, XamlRoot) && generation == _refreshGeneration
+                && ReferenceEquals(report, _maintenanceStatus);
+            bool Current() => Owns() && !_catalogStale && !_maintenanceUnavailable && !_refreshBusy && !GamingManager.Current.IsActive
+                && TryGetShortlistInventoryPeer() == peer && PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
+            void Refuse() => _status.Text = T("The exact suggested file is no longer available for review. Refresh Model Hub; no download was started.",
+                "Il file esatto suggerito non è più disponibile per la verifica. Aggiorna il Centro modelli; nessun download avviato.");
+
+            if (!Current() || Bind() is not { } selected || _candidateDownloadUnknown.Contains(card.Key))
+            {
+                if (Owns()) Refuse();
+                return;
+            }
             if (!_suggestionBusyKeys.Add(card.Key)) return;
-            RenderSuggestions();
-            SetBusy(true, (StartItalian ? "Risoluzione di un set GGUF completo per " : "Resolving a complete GGUF set for ") + card.Repo + "…");
             try
             {
-                List<ModelSearchResult> matches = await ModelDownloadClient.Current.SearchAsync(card.Repo, 10, CancellationToken.None);
-                ModelHubSplitSetPresentation.RecommendedSetOption selected =
-                    ModelHubSplitSetPresentation.PickRecommendedSet(matches, card.Repo, null)
-                    ?? throw new InvalidOperationException(
-                        StartItalian
-                            ? "Questo repository non ha un set GGUF completo disponibile al momento. Nessun elemento scaricato."
-                            : "This repository has no complete GGUF set available right now. Nothing was downloaded.");
-                SetBusy(false, StartItalian ? "Esamina la quantizzazione, la licenza e il piano di download completo." : "Review the quantization, licence and complete download plan.");
-                await ChooseQuantChoiceAsync(selected.RepoId, selected.Choice);
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = root,
+                    Title = T("Review exact suggested file", "Verifica il file esatto suggerito"),
+                    Content = new TextBlock
+                    {
+                        Text = card.Repo + "\n" + exact.RepoFilePath + "\n"
+                            + T("Publisher revision: ", "Revisione del publisher: ") + exact.Revision + "\n"
+                            + T("Expected bytes: ", "Byte attesi: ") + exact.Pin.SizeBytes.ToString(CultureInfo.InvariantCulture)
+                            + "\nSHA-256: " + exact.Pin.Sha256 + "\n" + card.LicenceText + "\n"
+                            + T("This is an estimate, not a measured result. Only this file will be requested.",
+                                "È una stima, non una misurazione. Verrà richiesto solo questo file."),
+                        TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
+                    },
+                    PrimaryButtonText = T("Download this file", "Scarica questo file"),
+                    CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
+                };
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary || !Owns()) return;
+                bool ExactSelectionCurrent() => Current() && ReferenceEquals(selected, Bind())
+                    && !_candidateDownloadUnknown.Contains(card.Key);
+                if (!ExactSelectionCurrent()) { Refuse(); return; }
+                await DownloadCandidateAsync(selected, (exact, peer, ExactSelectionCurrent));
             }
-            catch (Exception ex) { _status.Text = (StartItalian ? "Impossibile aprire il suggerimento per l'esame: " : "Could not open the suggestion for review: ") + ex.Message; }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+            {
+                if (Owns()) Refuse();
+            }
             finally
             {
                 _suggestionBusyKeys.Remove(card.Key);
-                SetBusy(false, _status.Text);
-                RenderSuggestions();
+                if (Owns()) RenderSuggestions();
             }
         }
 
@@ -4090,8 +4129,10 @@ namespace PaRuX.Views
             return normalized.Length <= maximumLength ? normalized : normalized[..maximumLength] + "…";
         }
 
-        private async Task DownloadCandidateAsync(ModelDiscoveryCandidate selectedCandidate)
+        private async Task DownloadCandidateAsync(ModelDiscoveryCandidate selectedCandidate,
+            (ModelSuggestionFile File, WorkflowQueueIdentity Peer, Func<bool> Current)? suggestion = null)
         {
+            if (suggestion is { } reviewed && !reviewed.Current()) return;
             if (_candidateUtilityCompareInFlight.Count > 0)
             {
                 _status.Text = StartItalian
@@ -4117,7 +4158,9 @@ namespace PaRuX.Views
                     && item.Lifecycle == "Candidate" && item.Disposition == "active");
                 string? managedFileName = candidate == null ? null : CandidateManagedFileName(candidate);
                 if (candidate == null || managedFileName == null
-                    || !IsCandidatePinnedSourceValid(candidate, managedFileName))
+                    || !IsCandidatePinnedSourceValid(candidate, managedFileName)
+                    || (suggestion is { } exact && (!ReferenceEquals(candidate, selectedCandidate)
+                        || candidate.DeclaredSizeBytes is not long size || !exact.File.Pin.Matches(candidate.DeclaredSha256, size))))
                 {
                     _status.Text = StartItalian
                         ? "L'identità del candidato è cambiata o non è stato possibile verificarla. Aggiorna i candidati; nessun download avviato."
@@ -4139,6 +4182,8 @@ namespace PaRuX.Views
 #if DEBUG
                 _candidateStagingFixtureTransferAccepted = false;
 #endif
+                bool suggestionRetiredBeforeSend = false;
+                ModelDownloadStatus? suggestionReceipt = null;
                 bool queued = await ModelLicenseConsentPrompt.ConfirmAndStartAtRevisionAsync(
                     XamlRoot,
                     candidate.RepoId,
@@ -4160,12 +4205,20 @@ namespace PaRuX.Views
                         {
                             if (!string.Equals(revision, candidate.Revision, StringComparison.Ordinal))
                                 throw new InvalidDataException("The reviewed Candidate revision changed before the download started.");
-                            await ModelDownloadClient.Current.StartCandidateDownloadAsync(
-                                candidate.Key, licenseEvidence, CancellationToken.None);
+                            if (suggestion is { } exactSuggestion)
+                            {
+                                if (!exactSuggestion.Current()) { suggestionRetiredBeforeSend = true; return; }
+                                suggestionReceipt = await ModelDownloadClient.Current.StartReviewedCandidateDownloadAsync(
+                                    candidate.Key, licenseEvidence, exactSuggestion.File.Pin, exactSuggestion.Peer, CancellationToken.None);
+                            }
+                            else
+                                await ModelDownloadClient.Current.StartCandidateDownloadAsync(
+                                    candidate.Key, licenseEvidence, CancellationToken.None);
                         }
                         finally { SetBusy(false, string.Empty); }
                     });
 
+                if (suggestionRetiredBeforeSend || (suggestion is { } currentSuggestion && !currentSuggestion.Current())) return;
                 if (!queued)
                 {
                     _status.Text = StartItalian ? "Download del candidato annullato. Nessun trasferimento avviato." : "Candidate download cancelled. No transfer was started.";
@@ -4180,6 +4233,27 @@ namespace PaRuX.Views
                     return;
                 }
 #endif
+                if (suggestion is { } reviewedSuggestion)
+                {
+                    if (reviewedSuggestion.File.ReadReceipt(suggestionReceipt, managedFileName) is not { } state)
+                    {
+                        _candidateDownloadUnknown.Add(candidate.Key);
+                        _status.Text = T("Core did not confirm the exact download. Refresh Model Hub before retrying.",
+                            "Core non ha confermato il download esatto. Aggiorna il Centro modelli prima di riprovare.");
+                        return;
+                    }
+                    var receipt = suggestionReceipt!;
+                    _downloadJobs = _downloadJobs.Where(job => job.Id != receipt.Id).Append(receipt).ToList();
+                    RenderDownloads(_downloadJobs);
+                    UpdateDownloadPolling(_downloadJobs);
+                    _status.Text = state switch
+                    {
+                        "completed" => T("The exact candidate file is already complete and verified.", "Il file esatto è già completo e verificato."),
+                        "failed" or "cancelled" => T("The exact download did not start or did not complete. See Downloads.", "Il download esatto non è partito o non è terminato. Controlla Download."),
+                        _ => T("Core confirmed this exact transfer. See Downloads for its current status.", "Core ha confermato questo trasferimento esatto. Controlla Download per lo stato.")
+                    };
+                    return;
+                }
                 await RefreshAllAsync();
                 _status.Text = StartItalian
                     ? "Download del candidato bloccato in coda. La valutazione rimane disabilitata fino a quando la provenienza e i byte del file completato non corrispondono."
@@ -4187,6 +4261,14 @@ namespace PaRuX.Views
             }
             catch (Exception ex)
             {
+                if (suggestion is { } activeSuggestion)
+                {
+                    if (activeSuggestion.Current())
+                        _status.Text = T("Core did not confirm the exact download. Check Downloads or refresh Model Hub before retrying.",
+                            "Core non ha confermato il download esatto. Controlla Download o aggiorna il Centro modelli prima di riprovare.");
+                    _candidateDownloadUnknown.Add(selectedCandidate.Key);
+                    return;
+                }
                 bool reconciled = await ReconcileCandidateDownloadStateAsync(selectedCandidate.Key);
                 if (!reconciled)
                     _candidateDownloadUnknown.Add(selectedCandidate.Key);

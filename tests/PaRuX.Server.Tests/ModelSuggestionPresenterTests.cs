@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using PaRuX.Contracts;
 using PaRuX.Services;
 using Xunit;
 
@@ -13,6 +14,8 @@ namespace PaRuX.Server.Tests
             params string[] cohorts) => new()
         {
             Kind = kind, Key = key, Repo = "org/" + key, FitClass = fit, SizeBytes = 4L * 1073741824,
+            RepoFilePath = "Q4/model-Q4.gguf", Revision = new string('a', 40), PublisherSha256 = new string('b', 64),
+            PublisherObservedUtc = new DateTime(2026, 10, 1, 8, 30, 0, DateTimeKind.Utc),
             Cohorts = cohorts.ToList(), Capability = "general_chat", License = "apache-2.0", Reason = "Criterion: hardware fit."
         };
 
@@ -95,14 +98,184 @@ namespace PaRuX.Server.Tests
         }
 
         [Fact]
-        public void New_candidate_offers_review_and_missing_licence_is_stated()
+        public void New_candidate_missing_licence_stays_visible_without_a_download_action()
         {
             SuggestionFeedProposalDto p = Proposal("k", "FitsOnGpu");
             p.License = null;
             ModelSuggestionCard card = ModelSuggestionPresenter.Present(Status("ok", p), null).Cards.Single();
-            Assert.True(card.CanReviewAndDownload);
-            Assert.Null(card.RuntimeNoticeText);
+            Assert.False(card.CanReviewAndDownload);
+            Assert.NotNull(card.RuntimeNoticeText);
             Assert.Equal("Licence not declared", card.LicenceText);
+        }
+
+        [Fact]
+        public void Confirmed_suggestion_shows_the_exact_estimated_file_and_reviewed_publisher_bytes()
+        {
+            var proposal = Proposal("k", "FitsOnGpu");
+            var card = ModelSuggestionPresenter.Present(Status("ok", proposal), null).Cards.Single();
+            Assert.True(card.CanReviewAndDownload);
+            Assert.Contains(proposal.RepoFilePath!, card.SizeText);
+            Assert.Equal(new CandidateUtilityReviewedPublisherPin(proposal.PublisherSha256!, proposal.SizeBytes!.Value),
+                card.ExactFile?.Pin);
+        }
+
+        [Theory]
+        [InlineData("sha")]
+        [InlineData("size")]
+        [InlineData("revision")]
+        [InlineData("path")]
+        [InlineData("split")]
+        [InlineData("observation")]
+        public void Older_or_incomplete_suggestions_never_offer_review_of_a_replacement(string absent)
+        {
+            var proposal = Proposal("k", "FitsOnGpu");
+            switch (absent)
+            {
+                case "sha": proposal.PublisherSha256 = null; break;
+                case "size": proposal.SizeBytes = null; break;
+                case "revision": proposal.Revision = "main"; break;
+                case "path": proposal.RepoFilePath = null; break;
+                case "split": proposal.RepoFilePath = "q4/model-00001-of-00002.gguf"; break;
+                case "observation": proposal.PublisherObservedUtc = null; break;
+            }
+            var card = ModelSuggestionPresenter.Present(Status("ok", proposal), null).Cards.Single();
+            Assert.False(card.CanReviewAndDownload);
+        }
+
+        [Theory]
+        [InlineData("none")]
+        [InlineData("sha")]
+        [InlineData("size")]
+        [InlineData("revision")]
+        [InlineData("path")]
+        [InlineData("repo")]
+        [InlineData("key")]
+        [InlineData("access")]
+        [InlineData("license")]
+        [InlineData("duplicate")]
+        [InlineData("ignored")]
+        [InlineData("clock")]
+        [InlineData("observation")]
+        public void Saved_suggestion_binds_only_the_same_whole_file_in_the_current_catalogue(string changed)
+        {
+            var proposal = Proposal("k", "FitsOnGpu");
+            var card = ModelSuggestionPresenter.Present(Status("ok", proposal), null).Cards.Single();
+            var now = new DateTime(2026, 10, 1, 8, 30, 0, DateTimeKind.Utc);
+            var row = new ModelDiscoveryCandidate
+            {
+                Key = proposal.Key, RepoId = proposal.Repo!, RepoFilePath = proposal.RepoFilePath!,
+                Revision = proposal.Revision!, DeclaredSha256 = proposal.PublisherSha256,
+                DeclaredSizeBytes = proposal.SizeBytes, LastSeenUtc = now, PublicUngatedVerified = true,
+                DeclaredLicense = proposal.License
+            };
+            var catalogue = new ModelDiscoveryCatalog { LastSuccessUtc = now, Candidates = { row } };
+            switch (changed)
+            {
+                case "sha": row.DeclaredSha256 = new string('c', 64); break;
+                case "size": row.DeclaredSizeBytes++; break;
+                case "revision": row.Revision = new string('d', 40); break;
+                case "path": row.RepoFilePath = "other-Q4.gguf"; break;
+                case "repo": row.RepoId = "other/repo"; break;
+                case "key": row.Key = "other-key"; break;
+                case "access": row.PublicUngatedVerified = false; break;
+                case "license": row.DeclaredLicense = "mit"; break;
+                case "duplicate": catalogue.Candidates.Add(row); break;
+                case "ignored": row.IgnoredUtc = now; break;
+                case "clock": now = now.AddSeconds(-1); break;
+                case "observation": row.LastSeenUtc = now.AddSeconds(-1); break;
+            }
+            var match = card.ExactFile!.Bind(card, catalogue, now);
+            if (changed == "none") Assert.Same(row, match);
+            else Assert.Null(match);
+        }
+
+        [Theory]
+        [InlineData(true, 4096L, 'a', true)]
+        [InlineData(true, 4097L, 'a', false)]
+        [InlineData(true, 4096L, 'b', false)]
+        [InlineData(true, null, 'a', false)]
+        [InlineData(false, null, 'b', true)]
+        public void Candidate_request_roundtrip_only_accepts_reviewed_bytes_or_documented_legacy_shape(
+            bool pinned, long? actualSize, char actualDigest, bool expected)
+        {
+            var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+            var request = new StartCandidateDownloadRequest
+            {
+                ReviewedPublisherPin = pinned ? new(new string('a', 64), 4096) : null
+            };
+            string wire = System.Text.Json.JsonSerializer.Serialize(request, options);
+            Assert.Equal(pinned, wire.Contains("reviewedPublisherPin", StringComparison.Ordinal));
+            var parsed = System.Text.Json.JsonSerializer.Deserialize<StartCandidateDownloadRequest>(wire, options)!;
+            Assert.Equal(expected, parsed.MatchesReviewedPublisherBytes(new ModelDiscoveryCandidate
+            {
+                DeclaredSizeBytes = actualSize, DeclaredSha256 = new string(actualDigest, 64)
+            }));
+        }
+
+        [Theory]
+        [InlineData("queued", true, true, "queued")]
+        [InlineData("downloading", true, false, "downloading")]
+        [InlineData("failed", true, false, "failed")]
+        [InlineData("cancelled", true, false, "cancelled")]
+        [InlineData("completed", true, true, "completed")]
+        [InlineData("completed", true, false, null)]
+        [InlineData("completed", false, true, null)]
+        [InlineData("different", true, true, null)]
+        public void Download_receipt_never_mistakes_a_refusal_or_different_file_for_success(
+            string status, bool sameFile, bool verified, string? expected)
+        {
+            var proposal = Proposal("k", "FitsOnGpu");
+            var file = ModelSuggestionPresenter.Present(Status("ok", proposal), null).Cards.Single().ExactFile!;
+            var receipt = new ModelDownloadStatus
+            {
+                Id = new string('a', 32), FileName = sameFile ? "model-Q4.gguf" : "another.gguf",
+                Revision = file.Revision, Status = status, TotalBytes = file.Pin.SizeBytes,
+                BytesDownloaded = status == "completed" ? file.Pin.SizeBytes : 0,
+                Sha256 = verified ? file.Pin.Sha256 : null, VerificationStatus = verified ? "verified" : null
+            };
+            Assert.Equal(expected, file.ReadReceipt(receipt, "model-Q4.gguf"));
+        }
+
+        [Fact]
+        public void Suggestion_reviews_exact_file_and_uses_a_peer_bound_post_instead_of_repository_search()
+        {
+            string view = ReadSource("src/PaRuX.App/Views/ModelHubView.cs");
+            string review = Slice(view, "private async Task ReviewSuggestionAsync", "private async Task IgnoreSuggestionAsync");
+            Assert.DoesNotContain("SearchAsync(", review);
+            Assert.DoesNotContain("ChooseQuantChoiceAsync(", review);
+            Assert.Contains("await dialog.ShowAsync() != ContentDialogResult.Primary", review);
+            Assert.Contains("ReferenceEquals(selected, Bind())", review);
+            Assert.Contains("DownloadCandidateAsync(selected, (exact, peer, ExactSelectionCurrent))", review);
+            string client = Slice(ReadSource("src/PaRuX.App/Services/ModelDownloadClient.cs"),
+                "internal async Task<ModelDownloadStatus> StartReviewedCandidateDownloadAsync", "public Task CancelDownloadAsync");
+            Assert.Contains("RequireReviewedRecommendationCore(reviewedCore, ct)", client);
+            Assert.Contains("SendReviewedAsync<ModelDownloadStatus>(reviewedCore", client);
+            Assert.DoesNotContain("EnsureRunningAsync", client);
+            Assert.Contains("ReviewedPublisherPin = pin", client);
+
+            string server = Slice(ReadSource("src/PaRuX.Server/Program.cs"),
+                "StartCandidateDownloadRequest request", "app.MapGet(\"/api/v1/models/evaluation-jobs/evaluation-only-capability\"");
+            Assert.True(server.IndexOf("request.MatchesReviewedPublisherBytes(candidate)", StringComparison.Ordinal) >= 0);
+            Assert.True(server.IndexOf("request.MatchesReviewedPublisherBytes(candidate)", StringComparison.Ordinal)
+                < server.IndexOf("CreateDiscoveredCandidateDownloadAsync(", StringComparison.Ordinal));
+        }
+
+        private static string Slice(string source, string start, string end)
+        {
+            int from = source.IndexOf(start, StringComparison.Ordinal);
+            Assert.True(from >= 0);
+            int to = source.IndexOf(end, from + start.Length, StringComparison.Ordinal);
+            Assert.True(to > from);
+            return source[from..to];
+        }
+
+        private static string ReadSource(string name)
+        {
+            if (System.IO.File.Exists(name)) return System.IO.File.ReadAllText(name);
+            var dir = new System.IO.DirectoryInfo(AppContext.BaseDirectory);
+            while (dir is not null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, name))) dir = dir.Parent;
+            Assert.NotNull(dir);
+            return System.IO.File.ReadAllText(System.IO.Path.Combine(dir.FullName, name));
         }
 
         [Fact]

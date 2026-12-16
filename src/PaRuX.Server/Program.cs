@@ -3513,7 +3513,7 @@ app.MapPost("/api/v1/models/discovery/{key}/downloads", async (
     if (!IsLoopback(context) || context.Items["PaRuXOwner"] as string != "desktop")
         return Results.StatusCode(StatusCodes.Status403Forbidden);
     if (request.OtherFields is { Count: > 0 } || !ModelDiscoveryIdentity.IsSafeKey(key)
-        || request.LicenseEvidence is null)
+        || request.LicenseEvidence is null || request.ReviewedPublisherPin is { } pin && !pin.IsValid())
         return Results.BadRequest(new { error = "invalid_candidate_download_request" });
 
     ModelDiscoveryCatalog catalog;
@@ -3528,6 +3528,8 @@ app.MapPost("/api/v1/models/discovery/{key}/downloads", async (
     if (candidate is null) return Results.NotFound(new { error = "candidate_not_found" });
     if (candidate.Lifecycle != "Candidate" || candidate.Disposition != "active")
         return Results.Conflict(new { error = "candidate_not_active" });
+    if (!request.MatchesReviewedPublisherBytes(candidate))
+        return Results.Conflict(new { error = "candidate_reviewed_publisher_pin_changed" });
     if (ModelDiscoveryObservation.CandidateMetadataUtc(catalog, candidate, DateTime.UtcNow) is not DateTime metadataObservedUtc
         || request.LicenseEvidence.MetadataObservedUtc != metadataObservedUtc)
         return Results.Conflict(new { error = "candidate_metadata_snapshot_changed" });

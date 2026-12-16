@@ -128,6 +128,9 @@ internal static class MaintenanceCandidateRanker
                 Key = s.C.Key,
                 Repo = s.C.RepoId,
                 Revision = s.C.Revision,
+                RepoFilePath = s.C.RepoFilePath,
+                PublisherSha256 = s.C.DeclaredSha256,
+                PublisherObservedUtc = s.C.LastSeenUtc,
                 Cohorts = s.C.DiscoveryCohorts.Take(4).ToList(),
                 SizeBytes = s.C.DeclaredSizeBytes,
                 FitClass = shared ? s.Fit switch

@@ -661,9 +661,7 @@ namespace PaRuX.Services
                 HttpMethod.Post, "/api/v1/models/downloads", request, ct).ConfigureAwait(false);
         }
 
-        /// <summary>Starts an explicit, pinned Candidate transfer. The Core resolves file identity
-        /// and size from its validated discovery catalog; this client sends no transfer URL, path,
-        /// revision or publisher-declared size.</summary>
+        /// <summary>Starts an explicit, pinned Candidate transfer. The Core resolves the file from its catalogue.</summary>
         public Task<ModelDownloadStatus> StartCandidateDownloadAsync(
             string candidateKey, ModelDownloadLicenseEvidence licenseEvidence, CancellationToken ct)
         {
@@ -672,6 +670,20 @@ namespace PaRuX.Services
             return SendAsync<ModelDownloadStatus>(HttpMethod.Post,
                 "/api/v1/models/discovery/" + Uri.EscapeDataString(candidateKey) + "/downloads",
                 new StartCandidateDownloadRequest { LicenseEvidence = licenseEvidence }, ct);
+        }
+
+        internal async Task<ModelDownloadStatus> StartReviewedCandidateDownloadAsync(
+            string key, ModelDownloadLicenseEvidence licence, CandidateUtilityReviewedPublisherPin pin,
+            WorkflowQueueIdentity reviewedCore, CancellationToken ct)
+        {
+            if (!pin.IsValid()) throw new ArgumentException("An exact publisher pin is required.", nameof(pin));
+            RequireReviewedRecommendationCore(reviewedCore, ct);
+            var receipt = await MediaCheckpointsClient.SendReviewedAsync<ModelDownloadStatus>(reviewedCore,
+                "/api/v1/models/discovery/" + Uri.EscapeDataString(key) + "/downloads",
+                new StartCandidateDownloadRequest { LicenseEvidence = licence, ReviewedPublisherPin = pin },
+                ct, maximumResponseBytes: 16 * 1024, timeout: TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            RequireReviewedRecommendationCore(reviewedCore, ct);
+            return receipt;
         }
 
         public Task CancelDownloadAsync(string id, CancellationToken ct)
