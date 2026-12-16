@@ -159,8 +159,11 @@ public sealed class VerifierService
                     receiptRefusal = evidence.Reason;
                 else if (!evidence.HasAttestation || evidence.ReviewReceiptJson is null)
                     receiptRefusal = "A Computer Use run bound to a current ID requires a signed local receipt.";
-                else if (task.ResultJson is null || !_verifyComputerUseAttestation(task.Id, expected, task.ResultJson,
-                             evidence.ExpectedActionAttestations))
+                else if (evidence.ExpectedActionAttestations is not int actionCount || actionCount < 1)
+                    // Structural admission already reconciles this count with every attempted ordinal.
+                    // A historical run-only signature is readable, not sufficient for a new verdict.
+                    receiptRefusal = "The current Computer Use result has no complete signed action dispatch set.";
+                else if (task.ResultJson is null || !_verifyComputerUseAttestation(task.Id, expected, task.ResultJson, actionCount))
                     receiptRefusal = "The supplied Computer Use signature could not be verified using the existing local key.";
                 else
                     signedComputerUseReview =

@@ -193,7 +193,12 @@ public sealed class VerifierServiceTests : IDisposable
         }));
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         Task review = verifier.ReviewAsync(store.Get(task.Id)!, timeout.Token);
-        Assert.Contains(first, await client.Submitted.Task.WaitAsync(timeout.Token), StringComparison.Ordinal);
+        string submitted = await client.Submitted.Task.WaitAsync(timeout.Token);
+        string projection = Assert.IsType<string>(
+            ComputerUseResultVerifierGate.Evaluate(task.Role, task.Goal, first, run).ReviewReceiptJson);
+        Assert.Contains(projection, submitted, StringComparison.Ordinal);
+        Assert.DoesNotContain("the model says PASS", submitted, StringComparison.Ordinal);
+        Assert.DoesNotContain("guiRunAttestation", submitted, StringComparison.Ordinal);
 
         // Same authorized run, different retained evidence. Checking only the
         // run ID at disposition would still let the earlier verdict win.
@@ -216,6 +221,9 @@ public sealed class VerifierServiceTests : IDisposable
     [InlineData("trusted", true)]
     [InlineData("wrong-key", false)]
     [InlineData("unsigned", false)]
+    [InlineData("run-only-null", false)]
+    [InlineData("run-only-omitted", false)]
+    [InlineData("unsigned-action", false)]
     public async Task Current_computer_use_requires_an_independently_trusted_signature_before_model_review(string signerKind, bool admitted)
     {
         var store = new TaskStore(_tempDir);
@@ -227,7 +235,7 @@ public sealed class VerifierServiceTests : IDisposable
         using ECDsa trusted = ECDsa.Create();
         trusted.ImportSubjectPublicKeyInfo(signer.ExportSubjectPublicKeyInfo(), out _);
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        int verificationCalls = 0;
+        var verifiedCounts = new List<int?>();
         var profileKeys = new List<string?>();
         var verifier = new VerifierService(store, client, artifacts, key =>
         {
@@ -235,8 +243,7 @@ public sealed class VerifierServiceTests : IDisposable
             return Profile();
         }, verifyComputerUseAttestation: (id, run, body, count) =>
         {
-            verificationCalls++;
-            Assert.Equal(1, count);
+            verifiedCounts.Add(count);
             return ComputerUseRunAttestation.VerifyAcceptedEnvelope(trusted, id, run, body, now, count);
         });
         AgentTaskDto task = store.Create(new CreateAgentTaskRequest { Goal = "Open Calculator.", Role = "computer-use" });
@@ -247,12 +254,14 @@ public sealed class VerifierServiceTests : IDisposable
         ComputerUseGuiRunReceipt receipt = trace.Build(false, false, true, false, false, false, 0, 1);
         ECDsa producer = signerKind == "wrong-key" ? unrelated : signer;
         var signature = signerKind == "unsigned" ? null : ComputerUseRunAttestation.Sign(producer, task.Id, runId, now, receipt);
-        var actions = signature is null ? null : ComputerUseRunAttestation.SignActions(producer, task.Id, signature, receipt);
-        Assert.True(store.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+        bool runOnly = signerKind.StartsWith("run-only", StringComparison.Ordinal);
+        var actions = signature is null || runOnly ? null : ComputerUseRunAttestation.SignActions(producer, task.Id, signature, receipt);
+        if (signerKind == "unsigned-action")
         {
-            Status = AgentTaskStatus.Verifying,
-            ExpectedComputerUseRunId = runId,
-            ResultJson = JsonSerializer.Serialize(new
+            Assert.NotNull(actions);
+            actions[0] = actions[0] with { Signature = Convert.ToBase64String(new byte[64]) };
+        }
+        var result = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(new
             {
                 response = "Synthetic observation only",
                 executionModelKey = "sample-model",
@@ -265,14 +274,20 @@ public sealed class VerifierServiceTests : IDisposable
                 guiFinalReadbackVerified = false,
                 uiAssertionsPassed = 0,
                 stepsTaken = 1
-            }, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            }, new JsonSerializerOptions(JsonSerializerDefaults.Web)))!.AsObject();
+        if (signerKind == "run-only-omitted") result.Remove("guiActionAttestations");
+        Assert.True(store.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+        {
+            Status = AgentTaskStatus.Verifying, ExpectedComputerUseRunId = runId, ResultJson = result.ToJsonString()
         }));
 
         AgentTaskDto retained = Assert.IsType<AgentTaskDto>(store.Get(task.Id));
         await verifier.ReviewAsync(retained, CancellationToken.None);
 
-        Assert.Equal(signerKind == "unsigned" ? 0 : 1, verificationCalls);
+        if (signerKind == "unsigned" || runOnly) Assert.Empty(verifiedCounts);
+        else Assert.Equal(1, Assert.Single(verifiedCounts));
         var reviewed = Assert.IsType<AgentTaskDto>(store.Get(task.Id));
+        if (runOnly) Assert.Contains("no complete signed action dispatch set", reviewed.Error!, StringComparison.Ordinal);
         if (admitted)
         {
             string prompt = Assert.Single(client.Calls).UserPrompt;
