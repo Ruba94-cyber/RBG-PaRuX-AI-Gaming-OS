@@ -380,6 +380,7 @@ builder.Services.AddSingleton<ICandidateTextQualityRunner>(services =>
 builder.Services.AddSingleton<ICandidateTextPerformanceRunner>(services =>
     services.GetRequiredService<CandidateTextPerformanceRunner>());
 builder.Services.AddSingleton(_ => new CandidateEvaluationJobStore());
+builder.Services.AddSingleton(_ => new CandidateColdReceiptStore(ServerState.StateDirectory));
 builder.Services.AddSingleton(services => new CandidateEvaluationJobService(
     services.GetRequiredService<ModelDiscoveryCatalogStore>(),
     services.GetRequiredService<CandidateEvidenceService>(),
@@ -394,7 +395,8 @@ builder.Services.AddSingleton(services => new CandidateEvaluationJobService(
         return runtime.GamingMode || runtime.GamingCancellationToken.IsCancellationRequested;
     },
     onCompleted: (key, file, stopping) => services.GetRequiredService<CandidateRecommendationService>()
-        .TryAutoPromoteAsync(key, file, stopping)));
+        .TryAutoPromoteAsync(key, file, stopping),
+    coldStore: services.GetRequiredService<CandidateColdReceiptStore>()));
 builder.Services.AddHostedService(services => services.GetRequiredService<CandidateEvaluationJobService>());
 builder.Services.AddSingleton<ModelCompareService>();
 builder.Services.AddSingleton<GroupChatService>();
@@ -3555,64 +3557,23 @@ app.MapPost("/api/v1/models/discovery/{key}/downloads", async (
     }
 }).WithMetadata(new RequestSizeLimitAttribute(1024));
 
-app.MapGet("/api/v1/models/evaluation-jobs/evaluation-only-capability", (HttpContext context) =>
-{
-    if (!IsLoopback(context) || context.Items["PaRuXOwner"] as string != "desktop")
-        return Results.StatusCode(StatusCodes.Status403Forbidden);
-    return Results.Ok(new { protocol = StartCandidateEvaluationJobRequest.EvaluationOnlyProtocol });
-});
+app.MapGet("/api/v1/models/evaluation-jobs/evaluation-only-capability",
+    (HttpContext context, CandidateEvaluationJobService jobs) =>
+        CandidateColdDiagnosticWire.Capability(jobs, context));
 
 app.MapPost("/api/v1/models/discovery/{key}/evaluation-jobs", (
-    string key, StartCandidateEvaluationJobRequest request, CandidateEvaluationJobService jobs,
-    LocalRuntimeService runtime, HttpContext context) =>
-{
-    if (runtime.GamingMode)
-        return Results.Conflict(new { error = "AI paused by Gaming — Return to AI." });
-    if (!IsLoopback(context) || context.Items["PaRuXOwner"] as string != "desktop")
-        return Results.StatusCode(StatusCodes.Status403Forbidden);
-    if (request.OtherFields is { Count: > 0 } || !ModelDiscoveryIdentity.IsSafeKey(key)
-        || !ModelDownloadProvenanceManifestStore.IsSafeFileName(request.ManagedFileName)
-        || (request.QualityProfileId is not null
-            && !CandidateEvaluationProfileCatalog.TryResolveQualityProfileId(request.QualityProfileId, out _)))
-        return Results.BadRequest(new { error = "invalid_candidate_or_filename" });
-    if (!request.TryResolveReviewedPublisherPin(out CandidateEvaluationReviewedPublisherPin? reviewedPublisherPin))
-        return Results.BadRequest(new { error = "invalid_candidate_reviewed_publisher_pin" });
-    try
-    {
-        CandidateEvaluationStartResult result = jobs.TryStart(key, request.ManagedFileName,
-            context.RequestAborted, request.QualityProfileId, reviewedPublisherPin, request.EvaluationOnly);
-        return result.Outcome switch
-        {
-            "Accepted" => Results.Accepted("/api/v1/models/evaluation-jobs/" + result.JobId,
-                new CandidateEvaluationJobAccepted { JobId = result.JobId! }),
-            "GamingActive" => Results.Conflict(new { error = "AI paused by Gaming — Return to AI." }),
-            "Busy" => Busy(),
-            CandidateEvaluationJobService.OnBattery => Results.Conflict(new { error = CandidateEvaluationJobService.OnBattery }),
-            CandidateEvaluationJobService.PowerUnknown => Results.Conflict(new { error = CandidateEvaluationJobService.PowerUnknown }),
-            "NotFound" => Results.NotFound(new { error = "candidate_not_found" }),
-            "LicenseEvidenceMissing" => Results.Conflict(new { error = "candidate_license_evidence_missing" }),
-            "LicenseMetadataChanged" => Results.Conflict(new { error = "candidate_license_metadata_changed" }),
-            "LicenseReviewRequired" => Results.Conflict(new { error = "candidate_license_review_required" }),
-            "ProvenanceUnavailable" => Results.Conflict(new { error = "candidate_provenance_unavailable" }),
-            "ReviewedPinChanged" => Results.Conflict(new { error = "candidate_evaluation_reviewed_pin_changed" }),
-            "Stopping" => Results.Json(new { error = "server_stopping" },
-                statusCode: StatusCodes.Status503ServiceUnavailable),
-            "StorageUnavailable" => Results.Json(new { error = "evaluation_history_unavailable" },
-                statusCode: StatusCodes.Status503ServiceUnavailable),
-            _ => Results.BadRequest(new { error = "invalid_candidate_or_filename" })
-        };
-    }
-    catch (InvalidDataException)
-    {
-        return Results.Conflict(new { error = "discovery_catalog_invalid" });
-    }
+    string key, JsonElement body, CandidateEvaluationJobService jobs, LocalRuntimeService runtime,
+    HttpContext context, Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json) =>
+    CandidateColdDiagnosticWire.Start(key, body, jobs, runtime.GamingMode, context, json.Value.SerializerOptions))
+    .WithMetadata(new RequestSizeLimitAttribute(1024));
 
-    IResult Busy()
-    {
-        context.Response.Headers.RetryAfter = "5";
-        return Results.Conflict(new { error = "evaluation_busy" });
-    }
-}).WithMetadata(new RequestSizeLimitAttribute(1024));
+app.MapGet("/api/v1/models/evaluation-jobs/{id}/cold-diagnostic",
+    (string id, CandidateEvaluationJobService jobs, HttpContext context) =>
+        CandidateColdDiagnosticWire.Observe(id, jobs, context, cancel: false));
+
+app.MapPost("/api/v1/models/evaluation-jobs/{id}/cold-diagnostic/cancel",
+    (string id, CandidateEvaluationJobService jobs, HttpContext context) =>
+        CandidateColdDiagnosticWire.Observe(id, jobs, context, cancel: true));
 
 app.MapGet("/api/v1/models/evaluation-jobs", (CandidateEvaluationJobService jobs, HttpContext context) =>
 {

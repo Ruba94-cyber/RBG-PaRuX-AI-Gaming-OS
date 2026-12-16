@@ -1,5 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Net;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
 using PaRuX.Contracts;
 using PaRuX.Server;
 using Xunit;
@@ -926,6 +930,254 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
             const string terminal = "data: {\"choices\":[],";
             return capture.Replace(terminal, frame.Insert("data: {".Length, "\"id\":" + identity + ",")
                 + terminal, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData("browser", true, false)]
+    [InlineData("paired", true, false)]
+    [InlineData("desktop", false, false)]
+    [InlineData("desktop", true, true)]
+    public void Cold_routes_refuse_non_owner_or_tunnel_before_start_or_stop(string owner, bool loopback, bool tunneled)
+    {
+        var pin = EnablePublisherPin();
+        var runtime = new FakeRuntime((_, _) => throw new InvalidOperationException("Must not infer"));
+        using var jobs = ColdJobs(runtime);
+        var context = ColdContext(owner, loopback, tunneled);
+        string id = Guid.NewGuid().ToString("N");
+        Assert.Equal(403, Status(CandidateColdDiagnosticWire.Capability(jobs, context)));
+        Assert.Equal(403, Status(CandidateColdDiagnosticWire.Start(_candidate.Key, ColdRequest(pin),
+            jobs, false, context, ColdJson)));
+        Assert.Equal(403, Status(CandidateColdDiagnosticWire.Observe(id, jobs, context, cancel: false)));
+        Assert.Equal(403, Status(CandidateColdDiagnosticWire.Observe(id, jobs, context, cancel: true)));
+        Assert.False(runtime.Started);
+    }
+
+    [Theory]
+    [InlineData("unknown")]
+    [InlineData("not-only")]
+    [InlineData("false-recipe")]
+    [InlineData("null-recipe")]
+    [InlineData("legacy-profile")]
+    [InlineData("missing-pin")]
+    [InlineData("duplicate")]
+    [InlineData("alias")]
+    [InlineData("stale-pin")]
+    public void Cold_start_never_falls_back_to_ordinary_evaluation_when_intent_is_ambiguous_or_stale(string mutation)
+    {
+        var pin = EnablePublisherPin();
+        var runtime = new FakeRuntime((_, _) => throw new InvalidOperationException("Must not infer"));
+        using var jobs = ColdJobs(runtime);
+        using var doc = JsonDocument.Parse(mutation switch
+        {
+            "unknown" => ColdRequest(pin).GetRawText().Replace(CandidateColdPerformanceRecipe.Id, "cold-unknown"),
+            "false-recipe" => ColdRequest(pin).GetRawText().Replace(JsonSerializer.Serialize(CandidateColdPerformanceRecipe.Id), "false"),
+            "null-recipe" => ColdRequest(pin).GetRawText().Replace(JsonSerializer.Serialize(CandidateColdPerformanceRecipe.Id), "null"),
+            "not-only" => ColdRequest(pin).GetRawText().Replace("true", "false"),
+            "legacy-profile" => ColdRequest(pin).GetRawText().Replace(CandidateEvaluationScope.GeneralChatQualityProfileId,
+                CandidateTextQualitySuite.ProfileId),
+            "missing-pin" => ColdRequest(pin).GetRawText().Replace("reviewedPublisherSha256", "ignored"),
+            "duplicate" => ColdRequest(pin).GetRawText().Insert(1, string.Concat((char)34, "evaluationOnly", (char)34, ":false,")),
+            "alias" => ColdRequest(pin).GetRawText().Replace("performanceRecipe", "PerformanceRecipe"),
+            _ => ColdRequest(pin with { Sha256 = new string('b', 64) }).GetRawText()
+        });
+        var result = CandidateColdDiagnosticWire.Start(_candidate.Key, doc.RootElement, jobs, false, ColdContext(), ColdJson);
+        Assert.Equal(mutation == "stale-pin" ? 409 : 400, Status(result));
+        Assert.False(runtime.Started);
+        Assert.Empty(jobs.List());
+    }
+
+    [Fact]
+    public async Task Ordinary_wire_shape_and_malformed_rejection_remain_compatible()
+    {
+        var pin = EnablePublisherPin();
+        var runtime = new FakeRuntime((_, _) => throw new InvalidOperationException("Must not infer"));
+        using var jobs = ColdJobs(runtime);
+        var context = ColdContext();
+        using var malformed = JsonDocument.Parse("""{"managedFileName":5}""");
+        using var extra = JsonDocument.Parse("""{"managedFileName":"model.gguf","mystery":1}""");
+        Assert.Equal(400, Status(CandidateColdDiagnosticWire.Start(_candidate.Key, malformed.RootElement, jobs, false, context, ColdJson)));
+        Assert.Equal(400, Status(CandidateColdDiagnosticWire.Start(_candidate.Key, extra.RootElement, jobs, false, context, ColdJson)));
+        var priorCoreBody = ColdRequest(pin).Deserialize<StartCandidateEvaluationJobRequest>(ColdJson);
+        Assert.Single(priorCoreBody!.OtherFields!);
+        Assert.True(priorCoreBody.OtherFields!.ContainsKey("performanceRecipe"));
+        using var ordinary = JsonDocument.Parse("""{"ManagedFileName":"model.gguf"}""");
+        var response = CandidateColdDiagnosticWire.Start(_candidate.Key, ordinary.RootElement, jobs, false, context, ColdJson);
+        Assert.Equal(202, Status(response));
+        var accepted = Assert.IsType<Accepted<CandidateEvaluationJobAccepted>>(response);
+        string id = Assert.IsType<CandidateEvaluationJobAccepted>(accepted.Value).JobId;
+        Assert.Equal("/api/v1/models/evaluation-jobs/" + id, accepted.Location);
+        Assert.NotNull(jobs.Get(id));
+        Assert.Equal(404, Status(CandidateColdDiagnosticWire.Observe(id, jobs, context, cancel: false)));
+        await jobs.StopAsync(CancellationToken.None);
+        Assert.False(runtime.Started);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, null)]
+    public void Cold_job_preserves_gaming_and_power_admission(bool gaming, bool? battery)
+    {
+        var pin = EnablePublisherPin();
+        var runtime = new FakeRuntime((_, _) => throw new InvalidOperationException("Must not infer"));
+        using var jobs = ColdJobs(runtime, power: () => battery);
+        Assert.Equal(409, Status(CandidateColdDiagnosticWire.Start(_candidate.Key, ColdRequest(pin), jobs,
+            gaming, ColdContext(), ColdJson)));
+        Assert.False(runtime.Started);
+    }
+
+    [Fact]
+    public async Task Cold_route_uses_one_slot_without_normal_history_or_ranking_and_recovers_exact_receipt_after_restart()
+    {
+        var pin = EnablePublisherPin();
+        var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runtime = new FakeRuntime(async (call, ct) =>
+        {
+            if (call == 1)
+            {
+                holding.TrySetResult();
+                await release.Task.WaitAsync(ct);
+            }
+            return Valid() with { WholePromptTokens = 20, CachedPromptTokens = 0 };
+        });
+        string state = Path.Combine(_root, "state");
+        string jobHistory = Path.Combine(state, CandidateEvaluationJobStore.FileName);
+        var ordinarySummaryStore = new CandidateEvaluationJobStore(state);
+        string ordinaryId = Guid.NewGuid().ToString("N");
+        ordinarySummaryStore.Save([new CandidateEvaluationJobStatus
+        {
+            JobId = ordinaryId, CandidateKey = _candidate.Key, Status = "Completed", Phase = "Done",
+            StartedUtc = Now.AddMinutes(-2), CompletedUtc = Now.AddMinutes(-1)
+        }]);
+        byte[] before = File.ReadAllBytes(jobHistory);
+        using var jobs = ColdJobs(runtime);
+        var context = ColdContext();
+        var capability = Assert.IsAssignableFrom<IValueHttpResult>(CandidateColdDiagnosticWire.Capability(jobs, context));
+        Assert.Equal(CandidateColdPerformanceRecipe.Id, JsonSerializer.SerializeToElement(capability.Value, ColdJson)
+            .GetProperty("performanceRecipe").GetString());
+        string id = Accepted(CandidateColdDiagnosticWire.Start(_candidate.Key, ColdRequest(pin), jobs, false, context, ColdJson));
+        try
+        {
+            await holding.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(409, Status(CandidateColdDiagnosticWire.Start(_candidate.Key, ColdRequest(pin), jobs, false, context, ColdJson)));
+            Assert.Equal("Busy", jobs.TryStart(_candidate.Key, "model.gguf", CancellationToken.None).Outcome);
+            Assert.Null(jobs.Get(id));
+            Assert.Null(jobs.Cancel(id));
+            Assert.Equal(ordinaryId, Assert.Single(jobs.List()).JobId);
+            Assert.Equal(404, Status(CandidateColdDiagnosticWire.Observe(ordinaryId, jobs, context, cancel: true)));
+            Assert.Null(Result(CandidateColdDiagnosticWire.Observe(id, jobs, context, cancel: false)).CacheOutcome);
+        }
+        finally { release.TrySetResult(); }
+        var actual = await TerminalCold(id, jobs);
+        Assert.Equal("Completed", actual.Status);
+        Assert.Equal("ColdObserved", actual.CacheOutcome);
+        Assert.Equal(3, runtime.ColdCalls);
+        Assert.Equal(before, File.ReadAllBytes(jobHistory));
+        Assert.Empty(_ledger.Load().Performance);
+        Assert.Empty(_ledger.Load().Quality);
+        using var reopened = ColdJobs(runtime);
+        CandidateColdJobStatus historical = Result(CandidateColdDiagnosticWire.Observe(id, reopened, context, cancel: true));
+        Assert.Equal("ColdObserved", historical.CacheOutcome);
+        Assert.Null(historical.StartedUtc);
+        Assert.Equal(404, Status(CandidateColdDiagnosticWire.Observe(Guid.NewGuid().ToString("N"), reopened, context, cancel: false)));
+        Assert.Equal(3, runtime.Calls);
+        Assert.Equal(before, File.ReadAllBytes(jobHistory));
+    }
+
+    [Fact]
+    public async Task Cold_route_stops_exact_job_and_reset_cannot_resubmit_or_report_it_as_completed()
+    {
+        var pin = EnablePublisherPin();
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runtime = new FakeRuntime(async (_, ct) =>
+        {
+            observed.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return Valid();
+        });
+        var context = ColdContext();
+        using var jobs = ColdJobs(runtime);
+        string id = Accepted(CandidateColdDiagnosticWire.Start(_candidate.Key, ColdRequest(pin), jobs, false, context, ColdJson));
+        await observed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(404, Status(CandidateColdDiagnosticWire.Observe(Guid.NewGuid().ToString("N"), jobs, context, cancel: true)));
+        Assert.Equal("Cancelling", Result(CandidateColdDiagnosticWire.Observe(id, jobs, context, cancel: true)).Status);
+        Assert.Equal("Cancelled", (await TerminalCold(id, jobs)).Status);
+        Assert.True(runtime.Disposed);
+        using var reopened = ColdJobs(runtime);
+        Assert.Equal("Cancelled", Result(CandidateColdDiagnosticWire.Observe(id, reopened, context, cancel: false)).Status);
+        Assert.Equal(1, runtime.Calls);
+    }
+
+    [Fact]
+    public void Cold_capability_is_absent_without_a_receipt_store_and_bad_receipt_storage_blocks_start()
+    {
+        var pin = EnablePublisherPin();
+        string state = Path.Combine(_root, "state");
+        var runtime = new FakeRuntime((_, _) => throw new InvalidOperationException("Must not infer"));
+        using var incapable = ColdJobs(runtime, coldStoreAvailable: false);
+        var context = ColdContext();
+        var result = Assert.IsAssignableFrom<IValueHttpResult>(CandidateColdDiagnosticWire.Capability(incapable, context));
+        Assert.False(JsonSerializer.SerializeToElement(result.Value, ColdJson).TryGetProperty("performanceRecipe", out _));
+        using var capable = ColdJobs(runtime);
+        File.WriteAllText(Path.Combine(state, CandidateColdReceiptStore.FileName), "{}");
+        Assert.Equal(503, Status(CandidateColdDiagnosticWire.Start(_candidate.Key, ColdRequest(pin), capable, false, context, ColdJson)));
+        Assert.Equal(503, Status(CandidateColdDiagnosticWire.Observe(Guid.NewGuid().ToString("N"), capable, context, cancel: false)));
+        Assert.False(runtime.Started);
+        Assert.False(File.Exists(Path.Combine(state, CandidateEvaluationJobStore.FileName)));
+    }
+
+    private CandidateEvaluationJobService ColdJobs(FakeRuntime runtime, bool coldStoreAvailable = true,
+        Func<bool?>? power = null) =>
+        new(_catalog, _service, new RejectOrdinaryQuality(), Runner(runtime), CancellationToken.None,
+            power ?? (() => false), () => Now, new CandidateEvaluationJobStore(Path.Combine(_root, "state")),
+            onCompleted: (_, _, _) => throw new InvalidOperationException("No cold recommendation"),
+            coldStore: coldStoreAvailable ? new CandidateColdReceiptStore(Path.Combine(_root, "state")) : null);
+
+    private sealed class RejectOrdinaryQuality : ICandidateTextQualityRunner
+    {
+        public Task<CandidateTextQualityRunResult> RunAsync(string key, string file, CancellationToken token) =>
+            throw new InvalidOperationException("Cold diagnostics must never run quality evaluation.");
+    }
+
+    private static JsonSerializerOptions ColdJson { get; } = new(JsonSerializerDefaults.Web);
+    private static JsonElement ColdRequest(CandidateEvaluationReviewedPublisherPin pin) => JsonSerializer.SerializeToElement(new
+    {
+        performanceRecipe = CandidateColdPerformanceRecipe.Id,
+        managedFileName = "model.gguf",
+        qualityProfileId = CandidateEvaluationScope.GeneralChatQualityProfileId,
+        evaluationOnly = true,
+        reviewedPublisherRevision = pin.Revision,
+        reviewedPublisherSha256 = pin.Sha256,
+        reviewedPublisherSizeBytes = pin.SizeBytes
+    });
+    private static DefaultHttpContext ColdContext(string owner = "desktop", bool loopback = true, bool tunneled = false)
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = loopback ? IPAddress.Loopback : IPAddress.Parse("192.0.2.1");
+        context.Items["PaRuXOwner"] = owner;
+        if (tunneled) context.Items[PaRuX.Server.Tunnel.TunnelBoundaryMiddleware.ItemKey] = true;
+        return context;
+    }
+    private static int? Status(IResult result) => Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode;
+    private static CandidateColdJobStatus Result(IResult result) =>
+        Assert.IsType<CandidateColdJobStatus>(Assert.IsAssignableFrom<IValueHttpResult>(result).Value);
+    private static string Accepted(IResult response)
+    {
+        var result = Assert.IsType<Accepted<CandidateEvaluationJobAccepted>>(response);
+        var value = Assert.IsType<CandidateEvaluationJobAccepted>(result.Value);
+        Assert.EndsWith("/" + value.JobId + "/cold-diagnostic", result.Location);
+        return value.JobId;
+    }
+    private static async Task<CandidateColdJobStatus> TerminalCold(string id, CandidateEvaluationJobService jobs)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (true)
+        {
+            var status = Result(CandidateColdDiagnosticWire.Observe(id, jobs, ColdContext(), cancel: false));
+            if (status.CompletedUtc.HasValue) return status;
+            await Task.Delay(10, deadline.Token);
         }
     }
 

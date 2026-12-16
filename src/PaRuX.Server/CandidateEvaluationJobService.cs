@@ -23,6 +23,10 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
     private readonly object _gate = new();
     private readonly Dictionary<string, Job> _jobs = new(StringComparer.Ordinal);
     private readonly Queue<string> _terminal = new();
+    private readonly Dictionary<string, Job> _coldJobs = new(StringComparer.Ordinal);
+    private readonly Queue<string> _coldTerminal = new();
+    private readonly CandidateColdReceiptStore? _coldStore;
+    private readonly CandidateTextPerformanceRunner? _coldRunner;
     private Job? _active;
     private bool _disposed;
     private bool _summaryStoreAvailable = true;
@@ -48,6 +52,8 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
         internal int? QualityExpectedCount;
         internal CandidateEvaluationReviewedPublisherPin? ReviewedPublisherPin;
         internal bool EvaluationOnly { get; init; }
+        internal CandidateColdPublicationGate? ColdPublication { get; init; }
+        internal CandidateColdReceipt? ColdReceipt;
         internal string? PerformanceStatus;
         internal int? Repetitions;
         internal long? GeneratedTokenCount;
@@ -84,7 +90,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
         ICandidateTextQualityRunner quality, ICandidateTextPerformanceRunner performance,
         CancellationToken stopping, Func<bool?> isOnBattery, Func<DateTime>? utcNow = null, CandidateEvaluationJobStore? summaryStore = null,
         Func<bool>? isGamingActive = null,
-        Func<string, string, CancellationToken, Task>? onCompleted = null)
+        Func<string, string, CancellationToken, Task>? onCompleted = null, CandidateColdReceiptStore? coldStore = null)
     {
         _catalog = catalog;
         _evidence = evidence;
@@ -96,6 +102,8 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
         _isGamingActive = isGamingActive;
         _isOnBattery = isOnBattery ?? throw new ArgumentNullException(nameof(isOnBattery));
         _onCompleted = onCompleted;
+        _coldStore = coldStore;
+        _coldRunner = performance as CandidateTextPerformanceRunner;
         LoadAndRecoverSummaries();
     }
 
@@ -146,13 +154,17 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
 
     internal CandidateEvaluationStartResult TryStart(string candidateKey, string managedFileName,
         CancellationToken requestCancellation, string? qualityProfileId = null,
-        CandidateEvaluationReviewedPublisherPin? reviewedPublisherPin = null, bool evaluationOnly = false)
+        CandidateEvaluationReviewedPublisherPin? reviewedPublisherPin = null, bool evaluationOnly = false,
+        bool coldDiagnostic = false)
     {
         requestCancellation.ThrowIfCancellationRequested();
         if (_isGamingActive?.Invoke() == true) return new("GamingActive", null);
         qualityProfileId ??= CandidateTextQualitySuite.ProfileId;
         if (!CandidateEvaluationProfileCatalog.TryResolveQualityProfileId(qualityProfileId,
                 out CandidateEvaluationProfileDefinition profile))
+            return new("Invalid", null);
+        if (coldDiagnostic && (!evaluationOnly || qualityProfileId != CandidateEvaluationScope.GeneralChatQualityProfileId
+            || !ExactTextModelProof.IsEligibleManagedFileName(managedFileName) || !SupportsColdDiagnostic))
             return new("Invalid", null);
         bool needsReviewedPin = qualityProfileId == CandidateEvaluationScope.GeneralChatQualityProfileId;
         if (needsReviewedPin ? reviewedPublisherPin?.IsValid() != true : evaluationOnly || reviewedPublisherPin is not null)
@@ -164,7 +176,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
         {
             if (_isGamingActive?.Invoke() == true) return new("GamingActive", null);
             if (PowerBlockReason() is string powerBlock) return new(powerBlock, null);
-            if (!_summaryStoreAvailable) return new("StorageUnavailable", null);
+            if (!coldDiagnostic && !_summaryStoreAvailable) return new("StorageUnavailable", null);
             if (reviewedPublisherPin is null && !TryPruneHistoryForAdmission())
                 return new("StorageUnavailable", null);
             if (_disposed || _stopping.IsCancellationRequested) return new("Stopping", null);
@@ -180,17 +192,32 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
                 candidateKey, managedFileName, reviewedPublisherPin))
                 return new("ReviewedPinChanged", null);
             requestCancellation.ThrowIfCancellationRequested();
-            if (reviewedPublisherPin is not null && !TryPruneHistoryForAdmission())
+            if (!coldDiagnostic && reviewedPublisherPin is not null && !TryPruneHistoryForAdmission())
                 return new("StorageUnavailable", null);
+            var attemptId = Guid.NewGuid();
+            string jobId = attemptId.ToString("N");
+            if (_coldJobs.ContainsKey(jobId) || _jobs.ContainsKey(jobId))
+                return new("StorageUnavailable", null);
+            if (coldDiagnostic)
+            {
+                try
+                {
+                    if (_coldStore!.Read().Any(receipt => receipt.AttemptId == attemptId))
+                        return new("StorageUnavailable", null);
+                }
+                catch (Exception ex) when (IsSummaryStoreFailure(ex)) { return new("StorageUnavailable", null); }
+            }
             var cancellation = new CancellationTokenSource();
             long deadlineStarted = Stopwatch.GetTimestamp();
-            TimeSpan deadline = profile.Capability == CandidateGeneralChatQualitySuite.Capability
+            TimeSpan deadline = coldDiagnostic ? TimeSpan.FromMinutes(7) : profile.Capability == CandidateGeneralChatQualitySuite.Capability
                 ? TimeSpan.FromMinutes(45) : profile.QualityOnly ? TimeSpan.FromMinutes(12) : TimeSpan.FromMinutes(11);
             var job = new Job
             {
-                Id = Guid.NewGuid().ToString("N"), CandidateKey = candidateKey,
+                Id = jobId, CandidateKey = candidateKey,
                 ManagedFileName = managedFileName, Cancellation = cancellation, StartedUtc = _utcNow(),
                 Capability = profile.Capability,
+                Phase = coldDiagnostic ? "Performance" : "Quality",
+                ColdPublication = coldDiagnostic ? new CandidateColdPublicationGate() : null,
                 ReviewedPublisherPin = reviewedPublisherPin, EvaluationOnly = evaluationOnly,
                 QualitySuiteId = profile.QualitySuiteId,
                 QualitySuiteVersion = profile.QualitySuiteVersion,
@@ -199,9 +226,9 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
                 PerformanceWorkloadId = profile.QualityOnly ? null : profile.PerformanceWorkloadId,
                 PerformanceWorkloadVersion = profile.QualityOnly ? null : profile.PerformanceWorkloadVersion
             };
-            _jobs.Add(job.Id, job);
+            (coldDiagnostic ? _coldJobs : _jobs).Add(job.Id, job);
             _active = job;
-            try { PersistLocked(); }
+            try { if (!coldDiagnostic) PersistLocked(); }
             catch (InvalidDataException)
             {
                 _jobs.Remove(job.Id);
@@ -209,7 +236,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
                 cancellation.Dispose();
                 return new("StorageUnavailable", null);
             }
-            // Arm the owned sources only after durable admission. An already
+            // Arm the owned sources after admission (durable for ordinary jobs). An already
             // cancelled host token dispatches immediately, through the same gate.
             job.HostStopRegistration = _stopping.Register(() => RequestCancellationIfActive(job));
             TimeSpan remaining = deadline - Stopwatch.GetElapsedTime(deadlineStarted);
@@ -259,7 +286,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
             // History and stop authority are separate. A known active runner
             // must stop even if a preceding read/prune already marked its
             // ledger unavailable, or pruning/persisting fails in this call.
-            if (_active is { } active && string.Equals(active.Id, id, StringComparison.Ordinal)
+            if (_active is { ColdPublication: null } active && string.Equals(active.Id, id, StringComparison.Ordinal)
                 && !active.Cancellation.IsCancellationRequested)
             {
                 active.Status = "Cancelling";
@@ -274,6 +301,34 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
             if (Prune()) PersistLocked();
             return _jobs.TryGetValue(id, out Job? job) ? Snapshot(job) : null;
         }
+    }
+
+    internal bool SupportsColdDiagnostic => _coldRunner is not null && _coldStore is not null;
+
+    internal CandidateColdJobStatus? ObserveCold(Guid id, bool cancel)
+    {
+        if (!SupportsColdDiagnostic || id == Guid.Empty) return null;
+        lock (_gate)
+        {
+            if (_coldJobs.TryGetValue(id.ToString("N"), out Job? job))
+            {
+                if (cancel && ReferenceEquals(_active, job) && !job.Cancellation.IsCancellationRequested)
+                {
+                    job.Status = "Cancelling";
+                    // Existing cancellation signals the exact token immediately; its
+                    // asynchronous callback marks the publication lock without waiting here.
+                    _ = RequestCancellationLocked(job);
+                }
+                return new(job.Id, job.CandidateKey, job.Status, job.StartedUtc, job.CompletedUtc,
+                    job.CompletedUtc is null ? null : job.ColdReceipt?.CacheOutcome,
+                    job.CompletedUtc is null ? null : job.ColdReceipt?.Samples.Count, job.ErrorCode);
+            }
+        }
+        // Restart recovers only exact terminal receipts. It never reconstructs or
+        // dispatches unfinished work and never guesses past missing/pruned attempts.
+        CandidateColdReceipt? receipt = _coldStore!.Read().SingleOrDefault(item => item.AttemptId == id);
+        return receipt is null ? null : new(id.ToString("N"), receipt.Identity.CandidateKey, receipt.Status,
+            null, receipt.RecordedUtc, receipt.CacheOutcome, receipt.Samples.Count, receipt.FailureReason);
     }
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
@@ -320,6 +375,19 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
         {
             token.ThrowIfCancellationRequested();
             if (StopForPower()) return;
+            if (job.ColdPublication is { } coldPublication)
+            {
+                CandidateColdRunResult cold = await _coldRunner!.RunColdDiagnosticAsync(Guid.ParseExact(job.Id, "N"),
+                    job.CandidateKey, job.ManagedFileName, job.ReviewedPublisherPin!, _coldStore!, token, coldPublication)
+                    .ConfigureAwait(false);
+                // A completed receipt is an immutable historical result, even
+                // when a later Stop was signaled before copying terminal state.
+                job.ColdReceipt = cold.Receipt;
+                status = cold.Status;
+                errorCode = cold.Status == "Completed" ? null
+                    : cold.Receipt?.FailureReason ?? (cold.Status == "Cancelled" ? "cancelled" : "cold_diagnostic_unavailable");
+                return;
+            }
             CandidateTextQualityRunResult quality = job.QualityProfileId == CandidateTextQualitySuite.ProfileId
                 ? await _quality.RunAsync(job.CandidateKey, job.ManagedFileName, token).ConfigureAwait(false)
                 : _quality is IProfiledCandidateTextQualityRunner profiled
@@ -455,7 +523,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
                 await pendingCallbacks.ConfigureAwait(false);
                 lock (_gate) FinishJobLocked();
             }
-            if (pendingCallbacks is null) NotifyCompleted(job, status);
+            if (pendingCallbacks is null && job.ColdPublication is null) NotifyCompleted(job, status);
         }
 
         void FinishJobLocked()
@@ -464,14 +532,23 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
             job.Phase = "Done";
             job.ErrorCode = errorCode;
             job.CompletedUtc = _utcNow();
-            _terminal.Enqueue(job.Id);
-            Prune();
-            try { PersistLocked(); }
-            catch (Exception)
+            if (job.ColdPublication is not null)
             {
-                job.Status = "Unavailable";
-                job.ErrorCode = "summary_persistence_failed";
-                job.Eligibility = null;
+                _coldTerminal.Enqueue(job.Id);
+                while (_coldTerminal.Count > CandidateColdReceiptStore.MaximumReceipts)
+                    _coldJobs.Remove(_coldTerminal.Dequeue());
+            }
+            else
+            {
+                _terminal.Enqueue(job.Id);
+                Prune();
+                try { PersistLocked(); }
+                catch (Exception)
+                {
+                    job.Status = "Unavailable";
+                    job.ErrorCode = "summary_persistence_failed";
+                    job.Eligibility = null;
+                }
             }
 
             // Checking for a pending request and retiring this exact instance both
