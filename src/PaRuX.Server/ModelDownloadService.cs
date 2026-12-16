@@ -592,11 +592,34 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     && IsCurrentFileIdentity(info, entry) ? entry : null
             };
 
+            ManagedProjectorAdvisory.Observation ObserveProjectorIdentity(FileInfo info)
+            {
+                provenance.Entries.TryGetValue(info.Name, out ModelDownloadProvenance? entry);
+                try
+                {
+                    const FileAttributes unavailable = FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath;
+                    bool currentOrdinary = entry is not null && (info.Attributes & unavailable) == 0
+                        && IsCurrentFileIdentity(info, entry);
+                    return new(info.Name, entry, currentOrdinary);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                    or System.Security.SecurityException or NotSupportedException)
+                {
+                    // Retain the raw pin so uncertainty cannot reopen legacy pairing.
+                    return new(info.Name, entry, false);
+                }
+            }
+
+            var projectors = files.Where(f => GgufFileNaming.IsProjector(f.Name))
+                .Select(ObserveProjectorIdentity).ToArray();
             var byName = files.ToDictionary(f => f.Name, StringComparer.OrdinalIgnoreCase);
             var result = new List<ManagedModelInfo>();
             var splitMembers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (GgufSplitSetGrouper.SetGroup group in GgufSplitSetGrouper.Group(
-                files.Select(f => new GgufSplitSetGrouper.Entry(f.Name, f.Length, null))))
+                // Projectors are not split parts. Do not read their lengths again
+                // outside the per-file advisory observation above.
+                files.Where(f => !GgufFileNaming.IsProjector(f.Name))
+                    .Select(f => new GgufSplitSetGrouper.Entry(f.Name, f.Length, null))))
             {
                 foreach (string name in group.Parts.Select(p => p.Path).Concat(group.ConflictingPaths))
                     splitMembers.Add(name);
@@ -613,7 +636,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     PartFileNames = group.Parts.Select(p => p.Path).ToList(),
                     MissingPartIndexes = group.MissingPartIndexes.ToList()
                 };
-                model.ProjectorFileName = PairedProjector(group.Parts[0].Path);
+                model.ProjectorFileName = ManagedProjectorAdvisory.Choose(VisionProjectorManifest.Default,
+                    group.Parts.Select(part => ObserveProjectorIdentity(byName[part.Path])).ToArray(), projectors, group.Complete);
                 result.Add(model);
             }
 
@@ -621,22 +645,12 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             foreach (FileInfo file in files.Where(f => !splitMembers.Contains(f.Name) && !GgufFileNaming.IsProjector(f.Name)))
             {
                 ManagedModelInfo model = ToInfo(file);
-                model.ProjectorFileName = PairedProjector(file.Name);
+                model.ProjectorFileName = ManagedProjectorAdvisory.Choose(VisionProjectorManifest.Default,
+                    [ObserveProjectorIdentity(file)], projectors);
                 result.Add(model);
             }
             return result.OrderByDescending(m => m.LastWriteTimeUtc).ToList();
 
-            // Same vision family, same folder (the library is flat): the best-ranked projector of that family.
-            string? PairedProjector(string modelPath)
-            {
-                VisionFamily? family = VisionProjectorManifest.Default.FamilyFor(modelPath);
-                if (family == null) return null;
-                return VisionProjectorManifest.Default.ChooseProjector(files
-                        .Where(f => GgufFileNaming.IsProjector(f.Name)
-                            && VisionProjectorManifest.Default.FamilyFor(f.Name)?.Id == family.Id)
-                        .Select(f => f.Name))
-                    is { } projector ? Path.GetFileName(projector) : null;
-            }
         }
         catch { return Array.Empty<ManagedModelInfo>(); }
     }
