@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Threading;
@@ -37,6 +38,59 @@ internal readonly record struct ChatVideoKeptMarks
     internal ChatVideoMarkComparison? Compare(TimeSpan duration, ChatVideoRange? current) =>
         duration == Duration && Keep(duration, Range) == this && Keep(duration, current) is { } active
             && active.Range != Range ? new(this, active) : null;
+}
+
+/// <summary>Identity captured from an already verified, recorded MP4; no file or conversation object is retained.</summary>
+internal readonly record struct ChatStoryClipMarksKey(string Scope, string? Activation, string? PreviousEdit,
+    int Order, string Scene, string Revision, string Job, string Attachment, long SizeBytes, string Sha256,
+    string StartImageSha256);
+
+/// <summary>At most four explicitly kept pairs for the current workspace visit. No source access or automatic selection.</summary>
+internal sealed class ChatStoryClipKeptMarks
+{
+    private const int Capacity = 4;
+    private readonly List<(ChatStoryClipMarksKey Key, ChatVideoKeptMarks Marks)> _saved = new(Capacity);
+    private object _visit = new();
+
+    internal object Visit
+    {
+        get { lock (_saved) return _visit; }
+    }
+
+    internal void Retire()
+    {
+        lock (_saved)
+        {
+            _visit = new();
+            _saved.Clear();
+        }
+    }
+
+    internal ChatVideoKeptMarks? Read(object visit, ChatStoryClipMarksKey key, TimeSpan duration)
+    {
+        lock (_saved)
+        {
+            if (!ReferenceEquals(_visit, visit)) return null;
+            int index = _saved.FindIndex(entry => entry.Key == key);
+            if (index < 0) return null;
+            var marks = _saved[index].Marks;
+            return marks.Duration == duration && ChatVideoKeptMarks.Keep(duration, marks.Range) == marks ? marks : null;
+        }
+    }
+
+    internal bool Keep(object visit, ChatStoryClipMarksKey key, ChatVideoKeptMarks marks)
+    {
+        if (ChatVideoKeptMarks.Keep(marks.Duration, marks.Range) != marks) return false;
+        lock (_saved)
+        {
+            if (!ReferenceEquals(_visit, visit)) return false;
+            int index = _saved.FindIndex(entry => entry.Key == key);
+            if (index >= 0) _saved.RemoveAt(index);
+            else if (_saved.Count == Capacity) _saved.RemoveAt(0);
+            _saved.Add((key, marks));
+            return true;
+        }
+    }
 }
 
 /// <summary>Two valid mark pairs from the same timeline; deltas are current minus kept.</summary>

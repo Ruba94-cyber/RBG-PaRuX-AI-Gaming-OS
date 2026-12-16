@@ -96,6 +96,66 @@ public sealed class ChatVideoKeptMarksTests
         Assert.False(ChatVideoRangePolicy.CanExport(comparison.Current.Range));
     }
 
+    private static ChatStoryClipMarksKey StoryKey(int order) =>
+        new("board", "opening", null, order, "scene-" + order, "revision", "job", "attachment", 42,
+            new string('A', 64), new string('B', 64));
+
+    [Fact]
+    public void Same_visit_restores_an_explicit_pair_only_for_the_exact_recorded_timeline()
+    {
+        var cache = new ChatStoryClipKeptMarks();
+        object visit = cache.Visit;
+        var first = StoryKey(1);
+        var second = StoryKey(2);
+        var active = ChatVideoKeptMarks.Keep(Duration, Pair)!.Value;
+        var other = ChatVideoKeptMarks.Keep(Duration, Pair with { End = Pair.End.Add(TimeSpan.FromMilliseconds(500)) })!.Value;
+        Assert.Null(cache.Read(visit, first, Duration));
+        Assert.True(cache.Keep(visit, first, active));
+        Assert.True(cache.Keep(visit, second, other));
+
+        Assert.Equal(active, cache.Read(visit, first, Duration));
+        Assert.Equal(other, cache.Read(visit, second, Duration));
+        Assert.Null(cache.Read(visit, first with { PreviousEdit = "new" }, Duration));
+        Assert.Null(cache.Read(visit, first with { Activation = "reopened" }, Duration));
+        Assert.Null(cache.Read(visit, first with { Revision = "new-revision" }, Duration));
+        Assert.Null(cache.Read(visit, first with { Job = "new-job" }, Duration));
+        Assert.Null(cache.Read(visit, first with { Attachment = "replacement" }, Duration));
+        Assert.Null(cache.Read(visit, first with { SizeBytes = 43 }, Duration));
+        Assert.Null(cache.Read(visit, first with { Sha256 = new string('C', 64) }, Duration));
+        Assert.Null(cache.Read(visit, first, Duration + TimeSpan.FromTicks(1)));
+    }
+
+    [Fact]
+    public void Retirement_rejects_inflight_reads_and_explicit_keeps_even_after_reopening_the_same_clip()
+    {
+        var cache = new ChatStoryClipKeptMarks();
+        var key = StoryKey(1);
+        object old = cache.Visit;
+        var valid = ChatVideoKeptMarks.Keep(Duration, Pair)!.Value;
+        Assert.True(cache.Keep(old, key, valid));
+        cache.Retire();
+        Assert.Null(cache.Read(old, key, Duration));
+        Assert.False(cache.Keep(old, key, valid));
+        Assert.Null(cache.Read(cache.Visit, key, Duration));
+        Assert.False(cache.Keep(cache.Visit, key, default));
+        Assert.True(cache.Keep(cache.Visit, key, valid));
+    }
+
+    [Fact]
+    public void Remembers_at_most_four_pairs_and_updates_only_on_explicit_keep()
+    {
+        var cache = new ChatStoryClipKeptMarks();
+        var value = ChatVideoKeptMarks.Keep(Duration, Pair)!.Value;
+        for (int order = 1; order <= 4; order++)
+            Assert.True(cache.Keep(cache.Visit, StoryKey(order), value));
+        Assert.Equal(value, cache.Read(cache.Visit, StoryKey(1), Duration));
+        Assert.True(cache.Keep(cache.Visit, StoryKey(2), value)); // explicit replacement renews only this entry
+        Assert.True(cache.Keep(cache.Visit, StoryKey(5), value));
+        Assert.Null(cache.Read(cache.Visit, StoryKey(1), Duration)); // reads never affect eviction
+        for (int order = 2; order <= 5; order++)
+            Assert.Equal(value, cache.Read(cache.Visit, StoryKey(order), Duration));
+    }
+
     [Fact]
     public void Dialog_restore_only_replaces_the_current_pair_through_existing_mark_review()
     {
@@ -104,7 +164,7 @@ public sealed class ChatVideoKeptMarksTests
         while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root.FullName, relative));
-        int begin = view.IndexOf("private static (StackPanel Panel, Action Refresh, Action Clear) CreateKeptVideoMarks", StringComparison.Ordinal);
+        int begin = view.IndexOf("private static (StackPanel Panel, Action Refresh, Action Clear, Action Recall) CreateKeptVideoMarks", StringComparison.Ordinal);
         Assert.True(begin >= 0);
         string helper = view[begin..view.IndexOf("private static bool IsChatVideoRangeSource", begin, StringComparison.Ordinal)];
         Assert.Contains("!restore.IsEnabled || !ownsTimeline()", helper);
@@ -127,5 +187,25 @@ public sealed class ChatVideoKeptMarksTests
         Assert.DoesNotContain("player.", helper);
         Assert.DoesNotContain("clipToSave", helper);
         Assert.DoesNotContain("Export", helper);
+        string recall = helper.Split("void Recall()", StringSplitOptions.None)[1]
+            .Split("void Refresh()", StringSplitOptions.None)[0];
+        Assert.Contains("kept = readKept(duration())", recall);
+        Assert.DoesNotContain("setMarks", recall);
+        Assert.Contains("if (keepRecorded is not null && !keepRecorded(latest)) return;", helper);
+        Assert.Contains("recordedMarksKey is null ? null : OwnsRecordedMarks", view);
+        Assert.Contains("ReferenceEquals(_storyClipKeptMarks.Visit, marksVisit) && OriginallySelected()", view);
+        Assert.Contains("await ChatCharacterReferencePolicy.MatchesOpenStoryClipAsync(checkedSource,", view);
+        Assert.True(view.IndexOf("await ChatCharacterReferencePolicy.MatchesOpenStoryClipAsync(checkedSource,", StringComparison.Ordinal)
+            < view.IndexOf("recordedMarksKey = new(", StringComparison.Ordinal));
+        Assert.Contains("keptMarks.Recall();", view.Split("player.MediaOpened +=", StringSplitOptions.None)[1]
+            .Split("player.MediaFailed +=", StringSplitOptions.None)[0]);
+        string chat = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/ChatView.xaml.cs"));
+        Assert.Contains("Unloaded += (_, _) => _storyClipKeptMarks.Retire();", chat);
+        Assert.Contains("if (Visibility != Visibility.Visible) _storyClipKeptMarks.Retire();", chat);
+        Assert.Contains("GamingManager.Current.StateChanged += OnStoryClipMarksGamingChanged;", chat);
+        Assert.Contains("GamingManager.Current.StateChanged -= OnStoryClipMarksGamingChanged;", chat);
+        Assert.Contains("_storyClipKeptMarks.Retire();", chat.Split("private void OnConversationChanged()", StringSplitOptions.None)[1]
+            .Split("_dispatcher.TryEnqueue", StringSplitOptions.None)[0]);
+
     }
 }

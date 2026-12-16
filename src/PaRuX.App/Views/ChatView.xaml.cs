@@ -170,10 +170,12 @@ namespace PaRuX.Views
             Loaded += OnLoaded;
             Unloaded += (_, _) => StopReadAloud();
             Unloaded += (_, _) => StopChatAttachmentAudio();
+            Unloaded += (_, _) => _storyClipKeptMarks.Retire();
             RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
             {
                 if (Visibility != Visibility.Visible) StopChatAttachmentAudio();
                 if (Visibility != Visibility.Visible) StopHiddenStoryNarration();
+                if (Visibility != Visibility.Visible) _storyClipKeptMarks.Retire();
             });
             SizeChanged += OnChatViewSizeChanged;
         }
@@ -211,6 +213,8 @@ namespace PaRuX.Views
             Unloaded += OnChatUnloadedStopVoice;
             GamingManager.Current.StateChanged -= OnVoiceGamingStateChanged;
             GamingManager.Current.StateChanged += OnVoiceGamingStateChanged;
+            GamingManager.Current.StateChanged -= OnStoryClipMarksGamingChanged;
+            GamingManager.Current.StateChanged += OnStoryClipMarksGamingChanged;
             PreviewKeyDown -= OnChatPreviewKeyDownVoice;
             PreviewKeyDown += OnChatPreviewKeyDownVoice;
             LostFocus -= OnChatLostFocusPushToTalk;
@@ -469,6 +473,7 @@ namespace PaRuX.Views
 
         private void OnConversationChanged()
         {
+            _storyClipKeptMarks.Retire();
             Interlocked.Increment(ref _dictationVisualRevision);
             ComposerAttachmentVisit visit = ObserveComposerVisit(ChatSession.Current.Conversation);
             RetireDictationForHistoryChange();
@@ -3381,6 +3386,7 @@ namespace PaRuX.Views
         private void OnChatUnloadedStopVoice(object sender, RoutedEventArgs e)
         {
             GamingManager.Current.StateChanged -= OnVoiceGamingStateChanged;
+            GamingManager.Current.StateChanged -= OnStoryClipMarksGamingChanged;
             if (App.MainWin is { } mw) mw.Activated -= OnWindowActivatedPushToTalk;
             Volatile.Read(ref _dictationAttempt)?.Retire();
             AbortPushToTalk();

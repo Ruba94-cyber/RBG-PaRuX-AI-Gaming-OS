@@ -75,8 +75,14 @@ public sealed partial class ChatView
         }
     }
 
-    private static (StackPanel Panel, Action Refresh, Action Clear) CreateKeptVideoMarks(
-        Func<bool> ownsTimeline, Func<TimeSpan> duration, Func<ChatVideoRange?> readRange, Action<ChatVideoRange> setMarks)
+    private readonly ChatStoryClipKeptMarks _storyClipKeptMarks = new();
+
+    private void OnStoryClipMarksGamingChanged(object? sender, EventArgs args) => _storyClipKeptMarks.Retire();
+
+    private static (StackPanel Panel, Action Refresh, Action Clear, Action Recall) CreateKeptVideoMarks(
+        Func<bool> ownsTimeline, Func<TimeSpan> duration, Func<ChatVideoRange?> readRange, Action<ChatVideoRange> setMarks,
+        Func<bool>? ownsRecordedSelection = null, Func<TimeSpan, ChatVideoKeptMarks?>? readKept = null,
+        Func<ChatVideoKeptMarks, bool>? keepRecorded = null)
     {
         var panel = new StackPanel { Spacing = 6 };
         var actions = new AdaptiveVideoReviewPanel();
@@ -85,8 +91,10 @@ public sealed partial class ChatView
         var exchange = VideoReviewButton(T("Swap current and kept marks", "Scambia marcatori correnti e tenuti"));
         AutomationProperties.SetAutomationId(keep, "Chat_VideoRange_KeepMarks");
         AutomationProperties.SetAutomationId(restore, "Chat_VideoRange_RestoreMarks");
-        AutomationProperties.SetHelpText(keep, T("Remember one start and end for this preview only.",
-            "Ricorda un inizio e una fine solo per questa anteprima."));
+        AutomationProperties.SetHelpText(keep, keepRecorded is null
+            ? T("Remember one start and end for this preview only.", "Ricorda un inizio e una fine solo per questa anteprima.")
+            : T("Remember these marks if you reopen this exact recorded clip during this chat visit.",
+                "Ricorda questi marcatori se riapri questa clip registrata durante questa visita alla chat."));
         AutomationProperties.SetHelpText(restore, T("Replace both current marks with the kept pair. No file is saved and playback does not start.",
             "Sostituisce entrambi i marcatori correnti con la coppia tenuta. Non salva file e non avvia la riproduzione."));
         AutomationProperties.SetAutomationId(exchange, "Chat_VideoRange_ExchangeMarks");
@@ -107,25 +115,32 @@ public sealed partial class ChatView
         {
             if (!keep.IsEnabled || !ownsTimeline() || ChatVideoKeptMarks.Keep(duration(), readRange()) is not { } latest)
                 return;
+            if (keepRecorded is not null && !keepRecorded(latest)) return;
             kept = latest;
             Refresh();
         };
         restore.Click += (_, _) =>
         {
-            if (!restore.IsEnabled || !ownsTimeline() || kept?.Restore(duration(), readRange()) is not { } pair)
+            if (!restore.IsEnabled || !ownsTimeline() || !(ownsRecordedSelection?.Invoke() ?? true) || kept?.Restore(duration(), readRange()) is not { } pair)
                 return;
             setMarks(pair);
             Refresh();
         };
         exchange.Click += (_, _) =>
         {
-            if (!exchange.IsEnabled || !ownsTimeline()
+            if (!exchange.IsEnabled || !ownsTimeline() || !(ownsRecordedSelection?.Invoke() ?? true)
                 || kept?.Compare(duration(), readRange()) is not { } pair) return;
             kept = pair.Current;
             setMarks(pair.Kept.Range);
             Refresh();
         };
-        return (panel, Refresh, Clear);
+        return (panel, Refresh, Clear, Recall);
+
+        void Recall()
+        {
+            if (readKept is not null && ownsTimeline())
+                kept = readKept(duration());
+        }
 
         void Refresh()
         {
@@ -142,7 +157,8 @@ public sealed partial class ChatView
             var comparison = kept?.Compare(timeline, active);
             exchange.IsEnabled = comparison is not null;
             notice.Text = kept is { } retained
-                ? T($"Kept: {Describe(retained.Range)} (this preview only).", $"Tenuti: {Describe(retained.Range)} (solo per questa anteprima).")
+                ? T($"Kept: {Describe(retained.Range)}", $"Tenuti: {Describe(retained.Range)}")
+                    + (keepRecorded is null ? T(" (this preview only).", " (solo per questa anteprima).") : ".")
                 : string.Empty;
             if (comparison is { } pair)
                 notice.Text += "\n" + T(
@@ -291,6 +307,7 @@ public sealed partial class ChatView
         string? selectedId = attachment?.Id, selectedName = attachment?.FileName,
             selectedType = attachment?.MediaType, selectedJob = attachment?.MediaJobId;
         long? selectedSize = attachment?.SizeBytes;
+        object marksVisit = _storyClipKeptMarks.Visit;
         if (!StillInChat()) return;
         try
         {
@@ -319,6 +336,7 @@ public sealed partial class ChatView
             checkedSource.ReadExactly(prefix);
             if (!ChatVideoRangePolicy.HasPlausibleMp4TypeBox(prefix, sourceBytes))
                 throw new InvalidDataException("The selected source has no plausible MP4 file type box.");
+            ChatStoryClipMarksKey? recordedMarksKey = null;
             if (story is not null)
             {
                 if (!OriginallySelected()) return;
@@ -327,6 +345,9 @@ public sealed partial class ChatView
                     throw new InvalidDataException("The selected video did not match its saved storyboard receipt.");
                 if (!OriginallySelected()) return;
                 checkedSource.Position = 0;
+                recordedMarksKey = new(story.Scope, story.Activation, story.PreviousEdit, story.Receipt.Order,
+                    story.Receipt.SceneId, story.Receipt.RevisionId, story.Receipt.JobId, story.AttachmentId,
+                    story.Receipt.SizeBytes, story.Receipt.Sha256, story.Receipt.StartImageSha256);
             }
             bool canExportSource = story is null && sourceBytes <= 512L * 1024 * 1024;
             StorageFile? file = null;
@@ -511,10 +532,18 @@ public sealed partial class ChatView
                 SecondaryButtonText = story is null ? T("Save frame copy", "Salva copia fotogramma") : string.Empty,
                 IsSecondaryButtonEnabled = false, DefaultButton = ContentDialogButton.Close
             };
+            bool OwnsRecordedMarks() => ReferenceEquals(_storyClipKeptMarks.Visit, marksVisit) && OriginallySelected();
             var keptMarks = CreateKeptVideoMarks(
                 () => !closed && !release && StillInChat()
                     && startField.IsEnabled && endField.IsEnabled && player.PlaybackSession.NaturalDuration == duration,
-                () => duration, ReadRange, SetRangeMarks);
+                () => duration, ReadRange, SetRangeMarks,
+                recordedMarksKey is null ? null : OwnsRecordedMarks,
+                recordedMarksKey is { } key
+                    ? timeline => OwnsRecordedMarks() ? _storyClipKeptMarks.Read(marksVisit, key, timeline) : null
+                    : null,
+                recordedMarksKey is { } keepKey
+                    ? marks => OwnsRecordedMarks() && _storyClipKeptMarks.Keep(marksVisit, keepKey, marks)
+                    : null);
             content.Children.Add(keptMarks.Panel);
             content.Children.Add(undoCalculatedMarks);
             content.Children.Add(status);
@@ -812,6 +841,7 @@ public sealed partial class ChatView
                 RefreshLengthButton();
                 RefreshShiftButton();
                 frameField.IsEnabled = markFrame.IsEnabled = supported;
+                keptMarks.Recall();
                 keptMarks.Refresh();
                 RefreshFrameButton();
                 RefreshSeekButtons();
