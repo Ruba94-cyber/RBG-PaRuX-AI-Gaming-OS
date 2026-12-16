@@ -165,27 +165,35 @@ namespace PaRuX.Services
         public static string ConfirmText => UiText.Pick(Confirm, "Consenti una volta");
         public static string CancelText => UiText.Pick(Cancel, "Annulla");
 
-        public static string BodyText(string? task)
-        {
-            if (!UiText.IsItalian) return Body(task);
-            string shown = string.IsNullOrWhiteSpace(task) ? "(nessun testo dell'attività)" : task!.Trim();
-            if (shown.Length > 240) shown = shown.Substring(0, 240) + "...";
-            return "Attività: " + shown + "\n\n"
-                + "Se acconsenti, l'agente PaRuX può vedere lo schermo e usare mouse e tastiera per eseguire solo questa attività. "
-                + "Gli screenshot vengono elaborati in locale su questo PC e non vengono inviati a nessun servizio cloud.\n\n"
-                + "Si ferma a un limite di passaggi e puoi interromperlo in qualsiasi momento. La modalità Gaming blocca l'uso del computer. "
-                + "La tua approvazione vale solo per questa richiesta.";
-        }
+        public const int MaximumTaskLength = 4096;
 
-        public static string Body(string? task)
+        public static string? BodyText(string? task) => Body(task, UiText.IsItalian);
+
+        public static string? Body(string? task, bool italian = false)
         {
-            string shown = string.IsNullOrWhiteSpace(task) ? "(no task text)" : task!.Trim();
-            if (shown.Length > 240) shown = shown.Substring(0, 240) + "...";
-            return "Task: " + shown + "\n\n"
-                + "If you allow this, the PaRuX agent can see your screen and use the mouse and keyboard to carry out this one task. "
-                + "Screenshots are processed locally on this PC and are not sent to any cloud service.\n\n"
-                + "It stops at a step limit and you can stop it at any time. Gaming mode blocks Computer Use. "
-                + "Your approval covers this request only.";
+            if (task is null || task.Length > MaximumTaskLength || string.IsNullOrWhiteSpace(task)) return null;
+            ReadOnlySpan<char> remaining = task.AsSpan();
+            while (!remaining.IsEmpty)
+            {
+                if (System.Text.Rune.DecodeFromUtf16(remaining, out var rune, out int length)
+                    != System.Buffers.OperationStatus.Done) return null;
+                var category = System.Text.Rune.GetUnicodeCategory(rune);
+                if (rune.Value == 0xFFFD || category is System.Globalization.UnicodeCategory.Format
+                    or System.Globalization.UnicodeCategory.PrivateUse or System.Globalization.UnicodeCategory.OtherNotAssigned
+                    || (category == System.Globalization.UnicodeCategory.Control && rune.Value is not ('\t' or '\r' or '\n')))
+                    return null;
+                remaining = remaining[length..];
+            }
+
+            return italian
+                ? "Se acconsenti, l'agente PaRuX può vedere lo schermo e usare mouse e tastiera per eseguire solo questa attività. "
+                    + "Gli screenshot vengono elaborati in locale su questo PC e non vengono inviati a nessun servizio cloud.\n\n"
+                    + "Si ferma a un limite di passaggi e puoi interromperlo in qualsiasi momento. La modalità Gaming blocca l'uso del computer. "
+                    + "La tua approvazione vale solo per questa richiesta.\n\nAttività:\n" + task
+                : "If you allow this, the PaRuX agent can see your screen and use the mouse and keyboard to carry out this one task. "
+                    + "Screenshots are processed locally on this PC and are not sent to any cloud service.\n\n"
+                    + "It stops at a step limit and you can stop it at any time. Gaming mode blocks Computer Use. "
+                    + "Your approval covers this request only.\n\nTask:\n" + task;
         }
     }
 }

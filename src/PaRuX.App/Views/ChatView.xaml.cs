@@ -3611,19 +3611,40 @@ namespace PaRuX.Views
         private readonly Dictionary<string, TimeSpan?> _audioDurations = new Dictionary<string, TimeSpan?>();
 
         /// <summary>Shows the Computer Use consent dialog. Cancel is the default button; only an explicit Allow once returns true.</summary>
-        private Task<bool> ShowComputerUseConsentAsync(string task)
+        private Task<bool> ShowComputerUseConsentAsync(string task, Conversation owner, Func<bool> ownsTurn)
         {
-            var completion = new TaskCompletionSource<bool>();
+            var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (!_dispatcher.TryEnqueue(async () =>
             {
                 try
                 {
-                    var body = new TextBlock { Text = ComputerUseConsentText.BodyText(task), TextWrapping = TextWrapping.Wrap };
+                    if (XamlRoot is not { } root)
+                    {
+                        completion.TrySetResult(false);
+                        return;
+                    }
+                    var visit = _boundAttachmentVisit;
+                    bool OwnsReview() => IsLoaded && XamlRoot == root && Visibility == Visibility.Visible
+                        && OwnsComposerVisit(owner, visit) && !GamingManager.Current.IsActive && ownsTurn();
+                    if (!OwnsReview())
+                    {
+                        completion.TrySetResult(false);
+                        return;
+                    }
+                    if (ComputerUseConsentText.BodyText(task) is not { } exactBody)
+                    {
+                        ShowTransientStatus(T("Computer Use was not approved. Shorten the task or remove unsupported text characters.",
+                            "Uso del computer non autorizzato. Accorcia l’attività o rimuovi i caratteri non supportati."));
+                        completion.TrySetResult(false);
+                        return;
+                    }
+                    var body = new TextBlock { Text = exactBody, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = false };
                     var dialog = new ContentDialog
                     {
-                        XamlRoot = XamlRoot,
+                        XamlRoot = root,
                         Title = ComputerUseConsentText.TitleText,
-                        Content = body,
+                        Content = CreateComicTextReviewScroll(body, T("Exact Computer Use task", "Attività esatta di Uso del computer"),
+                            "Chat_ComputerUse_Consent_Task_Scroll"),
                         PrimaryButtonText = ComputerUseConsentText.ConfirmText,
                         CloseButtonText = ComputerUseConsentText.CancelText,
                         DefaultButton = ContentDialogButton.Close
@@ -3636,12 +3657,17 @@ namespace PaRuX.Views
                         if (primary != null)
                             AutomationProperties.SetAutomationId(primary, "Chat_ComputerUse_Consent_Confirm_Button");
                     };
+                    if (!OwnsReview())
+                    {
+                        completion.TrySetResult(false);
+                        return;
+                    }
                     ContentDialogResult result = await dialog.ShowAsync();
-                    completion.TrySetResult(result == ContentDialogResult.Primary);
+                    completion.TrySetResult(result == ContentDialogResult.Primary && OwnsReview() && body.Text == exactBody);
                 }
                 catch (Exception ex)
                 {
-                    Log.Write("Computer Use consent dialog failed: " + ex.Message);
+                    Log.Write("Computer Use consent dialog failed: " + ex.GetType().Name);
                     completion.TrySetResult(false);
                 }
             }))

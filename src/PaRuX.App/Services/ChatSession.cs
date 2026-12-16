@@ -453,15 +453,23 @@ namespace PaRuX.Services
         /// Set by the chat view: shows the Computer Use consent dialog and returns true only on an explicit confirm.
         /// With no handler (no UI), consent is treated as refused.
         /// </summary>
-        public Func<string, Task<bool>>? ComputerUseConsentPrompt { get; set; }
+        public Func<string, Conversation, Func<bool>, Task<bool>>? ComputerUseConsentPrompt { get; set; }
 
-        private async Task<bool> AskComputerUseConsentAsync(string? task)
+        private async Task<bool> AskComputerUseConsentAsync(ChatMessage? user, string? task, Conversation owner,
+            long turnRevision, CancellationToken ct)
         {
-            Func<string, Task<bool>>? prompt = ComputerUseConsentPrompt;
-            if (prompt == null) return false;
-            try { return await prompt(task ?? string.Empty).ConfigureAwait(false); }
-            catch (Exception ex) { Log.Write("Computer Use consent prompt failed: " + ex.Message); return false; }
+            var prompt = ComputerUseConsentPrompt;
+            bool StillCurrent() => OwnsComputerUseConsentTurn(user, task, owner, turnRevision, ct);
+            if (prompt is null || task is null || user is null || !StillCurrent()) return false;
+            try { return await prompt(task, owner, StillCurrent).ConfigureAwait(false) && StillCurrent(); }
+            catch (Exception ex) { Log.Write("Computer Use consent prompt failed: " + ex.GetType().Name); return false; }
         }
+
+        private bool OwnsComputerUseConsentTurn(ChatMessage? user, string? task, Conversation owner,
+            long turnRevision, CancellationToken ct) =>
+            !ct.IsCancellationRequested && ReferenceEquals(Conversation, owner) && !owner.IsIncognito
+            && user is not null && task is not null && ConversationRevision == turnRevision && user.Content == task
+            && ReferenceEquals(user, owner.Messages.LastOrDefault(message => message.Role == "user"));
 
         public Task SendAsync(string text, IReadOnlyList<ChatAttachment>? attachments, string? oneShotSkillId)
         {
@@ -3413,6 +3421,7 @@ namespace PaRuX.Services
             }
 
             Conversation turnConversation = dictationOwner ?? Conversation;
+            long computerUseTurnRevision = ConversationRevision;
             var reply = new ChatMessage { Role = "assistant", Content = string.Empty, IsStreaming = true };
             ChatMessage? turnUser = turnConversation.Messages.LastOrDefault(m => m.Role == "user");
             if (route == RouteKind.ImageEdit
@@ -3901,13 +3910,13 @@ namespace PaRuX.Services
                     bool reasoningFresh = true;
                     bool computerUseConsent = false;
                     bool computerUseDeclined = false;
-                    string? modalityTask = turnConversation.Messages.LastOrDefault(m => m.Role == "user")?.Content;
+                    string? modalityTask = turnUser?.Content;
                     // The intent step already knows this is a Computer Use request: ask before anything is sent.
                     if (!incognito && ModalityIntent.IsComputerUse(modalityTask))
                     {
                         Status = T("Waiting for your Computer Use decision…", "In attesa della tua decisione per Computer Use…");
                         RaiseState();
-                        computerUseConsent = await AskComputerUseConsentAsync(modalityTask).ConfigureAwait(false);
+                        computerUseConsent = await AskComputerUseConsentAsync(turnUser, modalityTask, turnConversation, computerUseTurnRevision, cts.Token).ConfigureAwait(false);
                         computerUseDeclined = !computerUseConsent;
                         Status = null;
                         RaiseState();
@@ -3924,6 +3933,8 @@ namespace PaRuX.Services
                     cts.Token.ThrowIfCancellationRequested();
                     if (!ReferenceEquals(turnConversation, Conversation) || !OwnsDictationTurn())
                         throw new OperationCanceledException();
+                    if (computerUseConsent && !OwnsComputerUseConsentTurn(turnUser, modalityTask, turnConversation,
+                        computerUseTurnRevision, cts.Token)) throw new OperationCanceledException();
                     await ChatClient.Current.StreamAsync(
                         history,
                         RouterService.SystemPrompt(route, incognito: incognito) ?? string.Empty,
@@ -3993,7 +4004,7 @@ namespace PaRuX.Services
                         when (!incognito && refused.Refusal.Code == ModalityRefusalPresenter.ConsentRequired && !computerUseConsent && attempt == 0)
                     {
                         // Core asked for consent the intent step did not foresee. Ask once; resend only on an explicit yes.
-                        computerUseConsent = await AskComputerUseConsentAsync(modalityTask).ConfigureAwait(false);
+                        computerUseConsent = await AskComputerUseConsentAsync(turnUser, modalityTask, turnConversation, computerUseTurnRevision, cts.Token).ConfigureAwait(false);
                         if (!computerUseConsent)
                         {
                             reply.Content = T("Computer Use was not started because you did not approve it.", "Computer Use non avviato: autorizzazione non concessa.");
