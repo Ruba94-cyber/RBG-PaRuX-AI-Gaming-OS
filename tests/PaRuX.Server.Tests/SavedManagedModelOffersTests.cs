@@ -34,7 +34,39 @@ public sealed class SavedManagedModelOffersTests
     public void Available_offer_projects_only_exact_saved_publisher_evidence()
     {
         var item = Assert.Single(SavedManagedModelOffers.Select([Parse(Row)], [Installed()]));
-        Assert.Equal(new SavedManagedModelOffer("model.gguf", "owner/repo", Revision, Hash), item);
+        Assert.Equal(new SavedManagedModelOffer("model.gguf", "owner/repo", Revision, Hash, new string('c', 40), new string('d', 64), 12), item);
+    }
+
+    [Theory]
+    [InlineData(false, "Installed (saved inventory): ", "Proposed revision (saved discovery): ")]
+    [InlineData(true, "Installato (inventario salvato): ", "Revisione proposta (ricerca salvata): ")]
+    public void Review_distinguishes_the_saved_installed_pin_and_the_proposed_pin(
+        bool italian, string installed, string proposed)
+    {
+        var item = Assert.Single(SavedManagedModelOffers.Select([Parse(Row)], [Installed()]));
+        string expected = installed + new string('c', 40) + " · 12 bytes\nSHA-256: " + new string('d', 64)
+            + "\n" + proposed + Revision + "\nSHA-256: " + Hash;
+        string details = SavedManagedModelOffers.DescribeRevisions(item, italian);
+        Assert.Equal(expected, details);
+        Assert.DoesNotContain("sub/", details);
+        Assert.DoesNotContain(Source, details);
+    }
+
+    [Fact]
+    public void Update_manager_shows_both_pins_without_adding_a_mutation()
+    {
+        const string relative = "src/PaRuX.App/Views/UpdateManagerView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int begin = view.IndexOf("private void AddSavedModelOffers(", StringComparison.Ordinal);
+        int end = view.IndexOf("private static string? Backend(", begin, StringComparison.Ordinal);
+        string section = view[begin..end];
+        Assert.Contains("SavedManagedModelOffers.DescribeRevisions(offer, UiText.IsItalian)", section);
+        Assert.Contains("Nothing will download or install.", section);
+        Assert.DoesNotContain("HttpMethod.Post", section);
+        Assert.DoesNotContain("EnsureRunning", section);
     }
 
     [Fact]

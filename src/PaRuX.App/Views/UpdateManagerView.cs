@@ -733,7 +733,7 @@ namespace PaRuX.Views
                               + discovered.UtcDateTime.ToString("u", System.Globalization.CultureInfo.InvariantCulture)
                             : T("Offer date unavailable.", "Data della proposta non disponibile.");
                         AddLine(offer.FileName + " · " + offer.Repository + "\n" + savedDate + "\n"
-                            + T("Publisher revision: ", "Revisione del publisher: ") + offer.Revision + "\nSHA-256: " + offer.Sha256);
+                            + SavedManagedModelOffers.DescribeRevisions(offer, UiText.IsItalian));
                     }
                     if (offers.Count > SavedManagedModelOffers.MaximumVisible)
                         AddLine(T("Only the first 20 matching offers are shown.", "Sono mostrate solo le prime 20 proposte corrispondenti."));

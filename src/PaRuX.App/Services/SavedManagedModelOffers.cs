@@ -7,7 +7,8 @@ using PaRuX.Intelligence;
 
 namespace PaRuX.Services;
 
-internal sealed record SavedManagedModelOffer(string FileName, string Repository, string Revision, string Sha256)
+internal sealed record SavedManagedModelOffer(string FileName, string Repository, string Revision, string Sha256,
+    string InstalledRevision, string InstalledSha256, long InstalledSizeBytes)
 {
     internal DateTimeOffset? DiscoveredUtc { get; init; }
 }
@@ -57,7 +58,7 @@ internal static class SavedManagedModelOffers
                 + string.Join("/", segments.Select(Uri.EscapeDataString));
             if (ReadString(fields, "sourceUri") != expectedUrl) continue;
 
-            identified.Add(new(leaf, repo, revision, digest)
+            identified.Add(new(leaf, repo, revision, digest, installedRevision, installedDigest, file.SizeBytes)
             {
                 DiscoveredUtc = ReadDiscoveryDate(row, now)
             });
@@ -66,6 +67,15 @@ internal static class SavedManagedModelOffers
         return identified.GroupBy(offer => offer.FileName, StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count() == 1).Select(group => group.Single())
             .Take(MaximumVisible + 1).ToArray();
+    }
+
+    internal static string DescribeRevisions(SavedManagedModelOffer offer, bool italian)
+    {
+        string bytes = offer.InstalledSizeBytes.ToString("D", System.Globalization.CultureInfo.InvariantCulture);
+        return (italian ? "Installato (inventario salvato): " : "Installed (saved inventory): ")
+            + offer.InstalledRevision + " · " + bytes + " bytes\nSHA-256: " + offer.InstalledSha256 + "\n"
+            + (italian ? "Revisione proposta (ricerca salvata): " : "Proposed revision (saved discovery): ")
+            + offer.Revision + "\nSHA-256: " + offer.Sha256;
     }
 
     private static DateTimeOffset? ReadDiscoveryDate(JsonElement row, DateTimeOffset now)

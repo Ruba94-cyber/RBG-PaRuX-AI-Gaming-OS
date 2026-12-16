@@ -1,3 +1,5 @@
+- **Windows BIC-16 / saved model update review:** Update Manager now separates the installed inventory's exact revision, byte count and SHA-256 from the proposed publisher pin. This is read-only saved evidence, not current byte verification or consent. Twenty-nine linked offline checks passed; native WinUI and live Core were NOT RUN.
+
 - **Windows Streaming display consent:** A failed settings write restores the previous confirmed tuple rather than retaining unsaved consent. A failed explicit revocation still stays off for this process and reports it was not saved. Seventeen focused offline checks passed; native Settings, Core and display transitions were NOT RUN.
 
 - **Windows BIC-08 / OpenDocument:** Visible literal XML text now survives extraction while preserving heading, cell and slide citations and existing content exclusions. Previously indexed affected files need reindexing. Nineteen synthetic ZIP container checks passed; native Office/RAG and user indexing were NOT RUN.
