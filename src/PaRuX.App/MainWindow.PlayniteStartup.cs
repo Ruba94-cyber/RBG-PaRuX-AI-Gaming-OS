@@ -163,7 +163,7 @@ public sealed partial class MainWindow
             long foregroundEpoch = Interlocked.Increment(ref _playniteConsoleEpoch);
             // The automatic route never raises an unrelated Playnite window by process name.
             if (automaticTv == null) RaisePlayniteFullscreen(foregroundEpoch);
-            _ = ApplyConsolePowerProfileAsync();
+            Task powerApply = ApplyConsolePowerProfileAsync();
             _ = ApplyConsoleGameBarBlockAsync();
             Guid supportSession = Guid.NewGuid();
             ConsoleSupportAppLifecycle.Session? support = _consoleSupportApps.TryBegin(
@@ -180,7 +180,7 @@ public sealed partial class MainWindow
                 externalInitiallyRunning: cleanupOnly,
                 consoleHandoffWatcher: true, support: support,
                 mayReleaseOnOwnedDesktop: anchor != null && explicitRequest && result.Value!.Outcome == "started",
-                expectedLauncherEpoch: anchor?.LauncherEpoch);
+                expectedLauncherEpoch: anchor?.LauncherEpoch, powerApply: powerApply);
             return ConsolePlayniteStartResult.Fullscreen;
         }
         catch (Exception ex)
@@ -301,7 +301,8 @@ public sealed partial class MainWindow
 
     private void BeginPlayniteReturnWatchCore(long? beforeLaunchCounter, bool forceReturn,
         bool watchExternalClose, bool externalInitiallyRunning, bool consoleHandoffWatcher,
-        ConsoleSupportAppLifecycle.Session? support, bool mayReleaseOnOwnedDesktop = false, Guid? expectedLauncherEpoch = null)
+        ConsoleSupportAppLifecycle.Session? support, bool mayReleaseOnOwnedDesktop = false, Guid? expectedLauncherEpoch = null,
+        Task? powerApply = null)
     {
         long consoleEpoch = Volatile.Read(ref _playniteConsoleEpoch);
         if (!consoleHandoffWatcher &&
@@ -345,18 +346,18 @@ public sealed partial class MainWindow
                     Volatile.Write(ref _retiredPlayniteForegroundEpoch, consoleEpoch);
                     try
                     {
-                        _ = RestoreConsolePowerProfileAsync();
+                        Task powerRestore = RestoreConsolePowerProfileAsync(powerApply ?? Task.CompletedTask);
                         Task gameBarRestore = RestoreConsoleGameBarBlockAsync(consoleEpoch);
                         try
                         {
                             if (support is not null) await support.EndAsync(retryUnconfirmedEarlyStop: confirmedConsoleExit);
                         }
-                        finally { await gameBarRestore.ConfigureAwait(false); }
+                        finally { await Task.WhenAll(powerRestore, gameBarRestore).ConfigureAwait(false); }
                     }
                     finally
                     {
                         // Do not admit another Console start while the old support-app Stop
-                        // could still run. A provider failure/timeout must not stick the UI.
+                        // or power and Game Bar restores could still run. A provider failure/timeout must not stick the UI.
                         _playniteConsoleHandoffActive = false;
                     }
                 }

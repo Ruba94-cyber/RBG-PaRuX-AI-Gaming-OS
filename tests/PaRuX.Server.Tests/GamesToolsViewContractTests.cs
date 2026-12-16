@@ -207,10 +207,12 @@ public sealed class GamesToolsViewContractTests
         Assert.Contains("consoleHandoffWatcher: true, support: support", body[watcher..], StringComparison.Ordinal);
         // The Console-owned watcher restores power and Game Bar and awaits the support
         // session's ordered cleanup (only dispatched starts require a matching stop).
-        Assert.Contains("RestoreConsolePowerProfileAsync();", start, StringComparison.Ordinal);
+        Assert.Contains("Task powerApply = ApplyConsolePowerProfileAsync();", start, StringComparison.Ordinal);
+        Assert.Contains("powerApply: powerApply", start, StringComparison.Ordinal);
+        Assert.Contains("Task powerRestore = RestoreConsolePowerProfileAsync(powerApply ?? Task.CompletedTask);", start, StringComparison.Ordinal);
         Assert.Contains("RestoreConsoleGameBarBlockAsync(consoleEpoch);", start, StringComparison.Ordinal);
         int restore = start.IndexOf("Task gameBarRestore = RestoreConsoleGameBarBlockAsync(consoleEpoch);", StringComparison.Ordinal);
-        int waitRestore = start.IndexOf("await gameBarRestore.ConfigureAwait(false);", restore, StringComparison.Ordinal);
+        int waitRestore = start.IndexOf("await Task.WhenAll(powerRestore, gameBarRestore).ConfigureAwait(false);", restore, StringComparison.Ordinal);
         int retireHandoff = start.IndexOf("_playniteConsoleHandoffActive = false;", restore, StringComparison.Ordinal);
         Assert.True(restore >= 0 && waitRestore > restore && retireHandoff > waitRestore);
         Assert.Contains("await support.EndAsync(retryUnconfirmedEarlyStop: confirmedConsoleExit)", start, StringComparison.Ordinal);
