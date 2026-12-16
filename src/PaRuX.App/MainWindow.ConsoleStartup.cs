@@ -8,7 +8,8 @@ namespace PaRuX;
 
 /// <summary>
 /// Console/TV start preference. Opt-in (Settings > Gaming > Console / TV): when the chosen TV is connected at launch, Console mode
-/// (Playnite Fullscreen with the owner's theme) is started; otherwise PaRuX starts as the owner chose (normal AI window, or minimized).
+/// (Playnite Fullscreen with the owner's theme) is started. If no TV is chosen or the chosen TV is confirmed absent, PaRuX
+/// starts as the owner chose (normal AI window, or minimized). An inconclusive display observation leaves the window visible.
 /// Since gaming-removal step 3 there is no native PaRuX fullscreen fallback: if Playnite cannot start, PaRuX stays in its normal
 /// window. It never changes Windows display settings and never uses another screen than the one the owner marked as TV.
 /// </summary>
@@ -35,12 +36,10 @@ public sealed partial class MainWindow
             if (App.IsShuttingDown || !ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)
                 || !probe.MatchesTvSelection(SettingsStore.Current.Data.ConsoleTvs)) return;
             RefreshTvSettingsFromSnapshot(probe.Snapshot);
-            string targetId = probe.DisplayId ?? string.Empty;
-            bool tvPresent = probe.TvPresent;
 
             var current = SettingsStore.Current.Data;
             if (!ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)) return;
-            switch (ConsoleStartupPolicy.Decide(current.ConsoleStartOnTvWhenPresent, targetId, tvPresent, current.StartupWithoutTv))
+            switch (ConsoleStartupPolicy.DecideFromTvProbe(current.ConsoleStartOnTvWhenPresent, probe, current.StartupWithoutTv))
             {
                 case ConsoleStartupDecision.EnterConsole:
                     bool OwnsReviewedTvStartup() => ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)

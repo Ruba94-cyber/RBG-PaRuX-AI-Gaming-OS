@@ -13,8 +13,8 @@ public enum ConsoleStartupDecision
 
 /// <summary>
 /// Pure decision for the opt-in "start in TV mode when the TV is on" preference. The preference is off by default; when it is on, a
-/// TV that is chosen AND connected opens Console/TV mode, and otherwise the owner's fallback applies ("normal" or "minimized").
-/// A missing target, an unknown fallback value or any doubt resolves to the normal window, never to a hidden app.
+/// TV that is chosen AND connected opens Console/TV mode. The owner's fallback ("normal" or "minimized") applies when
+/// no TV is chosen or the selected TV is confirmed absent; an inconclusive startup probe keeps the normal window visible.
 /// </summary>
 public static class ConsoleStartupPolicy
 {
@@ -25,6 +25,16 @@ public static class ConsoleStartupPolicy
     /// not another preference selected while its observations were pending.</summary>
     public static bool PreferenceStillEnabled(bool reviewedAlwaysConsole, bool currentAlwaysConsole, bool currentTvStartup) =>
         reviewedAlwaysConsole ? currentAlwaysConsole : !currentAlwaysConsole && currentTvStartup;
+
+    /// <summary>Apply the ordinary desktop startup preference without treating unknown topology as disconnection.</summary>
+    public static ConsoleStartupDecision DecideFromTvProbe(bool startOnTvWhenPresent,
+        ConsoleStartupTvProbe.Result probe, string? withoutTvFallback)
+    {
+        if (probe.HasSelection && !probe.TvPresent && !probe.TvAbsenceConfirmed)
+            return ConsoleStartupDecision.Normal;
+
+        return Decide(startOnTvWhenPresent, probe.DisplayId, probe.TvPresent, withoutTvFallback);
+    }
 
     public static ConsoleStartupDecision Decide(bool startOnTvWhenPresent, string? targetDisplayId, bool tvPresent, string? withoutTvFallback)
     {

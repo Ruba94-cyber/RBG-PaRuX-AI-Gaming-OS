@@ -92,13 +92,17 @@ public sealed class ConsoleStartupCompleteTopologyTests
         string logon = Source("LogonStartup");
         string launcher = Source("PlayniteStartup");
         InOrder(normal, "ConsoleStartupTvProbe.RunAsync", "!probe.MatchesTvSelection(SettingsStore.Current.Data.ConsoleTvs)",
+            "switch (ConsoleStartupPolicy.DecideFromTvProbe(current.ConsoleStartOnTvWhenPresent, probe, current.StartupWithoutTv))",
             "bool OwnsReviewedTvStartup()", "probe.MatchesProjectedTvStartup(SettingsStore.Current.Data.ConsoleTvs, PlayniteDisplayId())",
             "if (!OwnsReviewedTvStartup()) return;", "ownsStartupPreference: OwnsReviewedTvStartup, reviewedStartupDisplayId: probe.DisplayId",
             "if (OwnsReviewedTvStartup() && TryMinimizeForPlayniteConsole())", "case ConsoleStartupDecision.Minimize:",
             "if (probe.MatchesTvSelection(SettingsStore.Current.Data.ConsoleTvs)");
         InOrder(logon, "tvReview = probe;", "}, tvReview);", "var (settings, probe, tvReview)", "ownsStartupPreference: explicitConsole ? null",
             "settings.StartInConsoleMode || tvReview?.MatchesProjectedTvStartup", "reviewedStartupDisplayId: settings.StartInConsoleMode || explicitConsole ? null : tvReview?.DisplayId",
-            "tvReview is null || tvReview.MatchesTvSelection", "ownsStartupPreference: ownsStartupPreference, reviewedStartupDisplayId: reviewedStartupDisplayId");
+            "tvReview is null || (ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)",
+            "&& tvReview.MatchesTvSelection(current.ConsoleTvs)",
+            "LogonStartupPolicy.MayApplyDesktopMinimize(plan, current.StartupWithoutTv, currentTvReview)",
+            "ownsStartupPreference: ownsStartupPreference, reviewedStartupDisplayId: reviewedStartupDisplayId");
         InOrder(launcher, "ownsStartupPreference?.Invoke() ?? true", "GetStatusAsync(cancellationToken)",
             "if (!CanDispatchManual())", "ReadAsync(cancellationToken)", "if (!CanDispatchManual())",
             "if (automaticTv == null && !CanDispatchManual())", "LaunchAsync(PlayniteModes.Console, PlayniteDisplayId()",
@@ -337,6 +341,60 @@ public sealed class ConsoleStartupCompleteTopologyTests
         Assert.False(result.TvPresent);
         Assert.Null(result.Snapshot);
         Assert.Equal(1, provider.Calls);
+    }
+
+    [Theory]
+    [InlineData("partial")]
+    [InlineData("unavailable")]
+    [InlineData("ambiguous")]
+    public async Task Ordinary_startup_stays_visible_after_an_inconclusive_final_observation(string finalObservation)
+    {
+        var absent = Snapshot(false, Pc);
+        var ambiguous = Snapshot(false, Pc, Tv, Tv with { StableId = "CCC0003-cccccccccccc" });
+        var result = await Probe(new Provider(absent, finalObservation switch
+        {
+            "partial" => Snapshot(true, Pc),
+            "ambiguous" => ambiguous,
+            _ => null
+        }), maxProbes: 2);
+
+        Assert.True(result.HasSelection);
+        Assert.False(result.TvPresent);
+        Assert.False(result.TvAbsenceConfirmed);
+        Assert.Equal(ConsoleStartupDecision.Normal,
+            ConsoleStartupPolicy.DecideFromTvProbe(true, result, ConsoleStartupPolicy.FallbackMinimized));
+    }
+
+    [Fact]
+    public async Task Ordinary_startup_still_honors_confirmed_absence_and_preserves_the_reviewed_connected_target()
+    {
+        var absent = Snapshot(false, Pc);
+        var confirmed = await Probe(new Provider(absent, absent), maxProbes: 2);
+        Assert.True(confirmed.TvAbsenceConfirmed);
+        Assert.Equal(ConsoleStartupDecision.Minimize,
+            ConsoleStartupPolicy.DecideFromTvProbe(true, confirmed, ConsoleStartupPolicy.FallbackMinimized));
+
+        var present = await Probe(new Provider(Snapshot(false, Pc, Tv)));
+        Assert.Equal(Tv.DisplayId, present.DisplayId);
+        Assert.Equal(ConsoleStartupDecision.EnterConsole,
+            ConsoleStartupPolicy.DecideFromTvProbe(true, present, ConsoleStartupPolicy.FallbackMinimized));
+        Assert.Equal(ConsoleStartupDecision.Normal,
+            ConsoleStartupPolicy.DecideFromTvProbe(false, present, ConsoleStartupPolicy.FallbackMinimized));
+    }
+
+    [Fact]
+    public async Task Ordinary_startup_without_a_chosen_tv_still_honors_the_configured_fallback()
+    {
+        var provider = new Provider();
+        var result = await ConsoleStartupTvProbe.RunAsync(provider, () => [],
+            ConsoleTvSimulation.Mode.Off, (_, _) => Task.CompletedTask, () => false);
+
+        Assert.False(result.HasSelection);
+        Assert.Equal(0, provider.Calls);
+        Assert.Equal(ConsoleStartupDecision.Minimize,
+            ConsoleStartupPolicy.DecideFromTvProbe(true, result, ConsoleStartupPolicy.FallbackMinimized));
+        Assert.Equal(ConsoleStartupDecision.Normal,
+            ConsoleStartupPolicy.DecideFromTvProbe(true, result, ConsoleStartupPolicy.FallbackNormal));
     }
 
     [Theory]
