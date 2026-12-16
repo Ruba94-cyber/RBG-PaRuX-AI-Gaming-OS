@@ -85,10 +85,18 @@ public static class RuntimeHardwareEndpointExtensions
         MapRetrievalPerformanceEndpoints(
             app, rag, modelDownloads, retrievalPromotion, retrievalProviderEval, retrievalRerankerEval);
 
-        return app.MapMethods(pattern, new[] { HttpMethods.Get }, async (
+        return app.MapMethods(pattern, new[] { HttpMethods.Get }, async Task<IResult> (
+            HttpContext context,
             RuntimeManagerService runtimeManager,
             CancellationToken cancellationToken) =>
         {
+            if (PrincipalRoleStore.IsAdmittedCorporateViewer(context))
+            {
+                var basicStatus = await runtimeManager.GetStatusAsync(cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                return CorporateViewerRuntimeStatus.CreateResult(basicStatus);
+            }
+
             var (status, measuredHeadroom) = await runtimeManager.GetStatusForHardwareEndpointAsync(cancellationToken);
             GpuInventoryStatus gpu = gpuInventory.GetStatus();
             RuntimeHardwareProfile accelerator = RuntimeHardwareProfileResolver.Resolve(status, gpu);

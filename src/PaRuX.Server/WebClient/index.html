@@ -613,28 +613,30 @@
 
     host.replaceChildren();
 
-    const active = document.createElement("div");
-    active.className = "card";
-    const heading = document.createElement("h3");
-    heading.textContent = "Active model";
-    const detail = document.createElement("p");
-    detail.className = "hint";
-    detail.textContent = (status.activeProfile || "none")
-      + (status.activeModelPath ? " · " + status.activeModelPath.split(/[\\/]/).pop() : "")
-      + " · role " + (status.activeRole || "standard");
-    active.append(heading, detail);
+    if (!status.basicStatusOnly) {
+      const active = document.createElement("div");
+      active.className = "card";
+      const heading = document.createElement("h3");
+      heading.textContent = "Active model";
+      const detail = document.createElement("p");
+      detail.className = "hint";
+      detail.textContent = (status.activeProfile || "none")
+        + (status.activeModelPath ? " · " + status.activeModelPath.split(/[\\/]/).pop() : "")
+        + " · role " + (status.activeRole || "standard");
+      active.append(heading, detail);
 
-    const unload = document.createElement("button");
-    unload.textContent = "Unload model";
-    unload.addEventListener("click", async () => {
-      unload.disabled = true;
-      try { await json("/api/v1/models/library/unload", { method: "POST" }); }
-      catch { /* reported by the refresh below */ }
-      unload.disabled = false;
-      loadRuntime(); refreshStatus();
-    });
-    active.append(unload);
-    host.append(active);
+      const unload = document.createElement("button");
+      unload.textContent = "Unload model";
+      unload.addEventListener("click", async () => {
+        unload.disabled = true;
+        try { await json("/api/v1/models/library/unload", { method: "POST" }); }
+        catch { /* reported by the refresh below */ }
+        unload.disabled = false;
+        loadRuntime(); refreshStatus();
+      });
+      active.append(unload);
+      host.append(active);
+    }
 
     const backends = document.createElement("div");
     backends.className = "card";
@@ -657,6 +659,8 @@
     table.append(head, tbody);
     backends.append(table);
     host.append(backends);
+
+    if (status.basicStatusOnly) return;
 
     const machine = document.createElement("div");
     machine.className = "card";

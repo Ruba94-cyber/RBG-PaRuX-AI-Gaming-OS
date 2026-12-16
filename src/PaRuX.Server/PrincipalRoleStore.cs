@@ -534,6 +534,13 @@ public sealed class PrincipalRoleStore
             normalized.Equals("/api/v2/mobile/runtime", StringComparison.OrdinalIgnoreCase);
     }
 
+    private static readonly object CorporateViewerAdmission = new();
+
+    // A response may narrow itself using the role observed under this request's
+    // lease. Do not re-read a mutable role or trust a caller-supplied marker.
+    internal static bool IsAdmittedCorporateViewer(HttpContext context) =>
+        context.Items.ContainsKey(CorporateViewerAdmission);
+
     public static async Task EnforceAsync(HttpContext context, PrincipalRoleStore store, RequestDelegate next)
     {
         if (context.Items["PaRuXOwner"] is not string who ||
@@ -564,8 +571,14 @@ public sealed class PrincipalRoleStore
         }
         CancellationToken original = context.RequestAborted;
         context.RequestAborted = lease.Token;
+        bool markViewer = store._corporate && role == PrincipalRoles.Viewer;
+        if (markViewer) context.Items[CorporateViewerAdmission] = true;
         try { await next(context); }
-        finally { context.RequestAborted = original; }
+        finally
+        {
+            if (markViewer) context.Items.Remove(CorporateViewerAdmission);
+            context.RequestAborted = original;
+        }
     }
 
     private InFlightRequestLease BeginRoleRequest(string key, CancellationToken cancellationToken, out string role)
