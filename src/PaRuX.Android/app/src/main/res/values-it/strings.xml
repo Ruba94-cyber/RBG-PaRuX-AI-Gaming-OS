@@ -81,6 +81,7 @@
     <string name="chat_incognito_off">Avvia una chat in incognito (non salvata)</string>
     <string name="chat_incognito_banner">Testo in incognito: la cronologia non viene salvata né sincronizzata. Le richieste usano un modello di testo verificato e gestito da PaRuX sul PC associato. Questa chat non modifica le impostazioni condivise del modello.</string>
     <string name="chat_incognito_upgrade_core">Aggiorna PaRuX sul PC associato per usare la chat in incognito. Il messaggio non è stato inviato.</string>
+    <string name="chat_incognito_capability_unavailable">Non è stato possibile verificare il supporto della chat in incognito sul PC associato. Il messaggio non è stato inviato. Controlla la connessione e riprova.</string>
     <string name="chat_not_connected">PC PaRuX locale non connesso. Associa il dispositivo nelle Impostazioni; il testo non inviato resta qui.</string>
     <string name="chat_attached">Allegato: %1$s</string>
     <string name="chat_model_label">Modello: %1$s</string>

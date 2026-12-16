@@ -1017,12 +1017,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
         try {
             if (incognito) {
-                val supportsPrivateChat = try { client.api.health().incognitoChat }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { false }
+                val capability = ChatIncognitoCapability.observe { client.api.health().incognitoChat }
                 if (retireUnsentRegeneration()) return null
-                if (!supportsPrivateChat) {
-                    keepUnconfirmedTurn(container.appContext.getString(R.string.chat_incognito_upgrade_core))
+                val refusal = when (capability) {
+                    ChatIncognitoCapability.SUPPORTED -> null
+                    ChatIncognitoCapability.NOT_ADVERTISED -> R.string.chat_incognito_upgrade_core
+                    ChatIncognitoCapability.UNCONFIRMED -> R.string.chat_incognito_capability_unavailable
+                }
+                if (refusal != null) {
+                    keepUnconfirmedTurn(container.appContext.getString(refusal))
                     return null
                 }
             }
