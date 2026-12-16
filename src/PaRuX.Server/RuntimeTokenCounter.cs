@@ -52,6 +52,9 @@ public sealed class RuntimeTokenCounter
     }
 
     private const int MaximumCachedCounts = 512;
+    private static readonly TimeSpan TextPreparationDeadline = TimeSpan.FromSeconds(2);
+    private const int MaximumActiveTextProbes = 4;
+    private static readonly SemaphoreSlim TextProbeSlots = new(MaximumActiveTextProbes);
     internal const int PerMessageTemplateOverheadTokens = 8;
     private const string Separator = "\u0000";
 
@@ -158,25 +161,46 @@ public sealed class RuntimeTokenCounter
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         int[] counts = new int[corpus.Length];
-        // The global cache only accelerates a preparation; it is not the evidence for
-        // a running plan. Its bounded eviction or another preparation must not
-        // trade this request's measurements for estimates after they were obtained.
-        await Parallel.ForEachAsync(Enumerable.Range(0, corpus.Length),
-            new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancellationToken },
-            async (index, ct) =>
-            {
-                string text = corpus[index];
-                string? key = shared ? Key(scope, text) : null;
-                if (key is not null && _cache.TryGetValue(key, out int cached))
-                {
-                    counts[index] = cached;
-                    return;
-                }
+        // A slow cache miss must not prevent a later cache hit from participating.
+        // Snapshot hits first; retain them and timely responses even if the global
+        // cache evicts those entries while another preparation is running.
+        var misses = new List<(int Index, string? Key)>();
+        for (int i = 0; i < corpus.Length; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string? key = shared ? Key(scope, corpus[i]) : null;
+            if (key is not null && _cache.TryGetValue(key, out int cached))
+                counts[i] = cached;
+            else
+                misses.Add((i, key));
+        }
 
-                int tokens = await TokenizeAsync(endpoint, managedModel, text, ct).ConfigureAwait(false);
-                counts[index] = tokens;
-                if (key is not null && tokens > 0) Remember(key, tokens);
-            }).ConfigureAwait(false);
+        if (misses.Count > 0)
+        {
+            // At most one optional measurement window for the whole corpus,
+            // not a transport timeout for every batch. Keep the final rendered
+            // prompt check independent of this approximate planning phase.
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            budget.CancelAfter(TextPreparationDeadline);
+            try
+            {
+                await Parallel.ForEachAsync(misses,
+                    new ParallelOptions { MaxDegreeOfParallelism = MaximumActiveTextProbes, CancellationToken = budget.Token },
+                    async (miss, ct) =>
+                    {
+                        int tokens = await TokenizeAsync(endpoint, managedModel, corpus[miss.Index], ct).ConfigureAwait(false);
+                        ct.ThrowIfCancellationRequested();
+                        counts[miss.Index] = tokens;
+                        if (miss.Key is not null && tokens > 0) Remember(miss.Key, tokens);
+                    }).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (budget.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                // Completed measurements are still useful. Unmeasured texts
+                // remain zero here and are priced by the estimate below.
+            }
+        }
+        cancellationToken.ThrowIfCancellationRequested();
 
         var measured = new Dictionary<string, int>(StringComparer.Ordinal);
         long characters = 0, tokens = 0;
@@ -496,19 +520,39 @@ public sealed class RuntimeTokenCounter
         CancellationToken ct = budget.Token;
         try
         {
+            // The preparation can leave at its deadline, but a transport that
+            // ignores cancellation must still occupy its slot until it exits.
+            return await AwaitRenderedCountAsync(
+                TokenizeWithinSlotAsync(endpoint, managedModel, text, ct), ct,
+                static _ => { }).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return 0;
+        }
+    }
+
+    private async Task<int> TokenizeWithinSlotAsync(string endpoint, string? managedModel, string text, CancellationToken ct)
+    {
+        await TextProbeSlots.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            ct.ThrowIfCancellationRequested();
             using var request = new HttpRequestMessage(HttpMethod.Post, endpoint + "/tokenize")
             {
                 Content = managedModel is null
                     ? JsonContent.Create(new { content = text, with_pieces = false })
                     : JsonContent.Create(new { content = text, with_pieces = false, model = managedModel })
             };
-            using HttpResponseMessage response = await AwaitRenderedCountAsync(
-                _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct), ct,
-                static late => late.Dispose()).ConfigureAwait(false);
+            using HttpResponseMessage response = await _http.SendAsync(
+                request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
             int maximum = (int)Math.Min(MaximumTextTokenResponseBytes, _http.MaxResponseContentBufferSize);
             if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > maximum) return 0;
             using var output = new BoundedTextTokenBuffer(maximum, ct);
-            await AwaitRenderedCountAsync(response.Content.CopyToAsync(output, ct), ct).ConfigureAwait(false);
+            await response.Content.CopyToAsync(output, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             using var bounded = new ByteArrayContent(output.GetBuffer(), 0, (int)output.Length);
             bounded.Headers.ContentType = response.Content.Headers.ContentType;
@@ -518,11 +562,9 @@ public sealed class RuntimeTokenCounter
             ct.ThrowIfCancellationRequested();
             return count > 0 && ResponseModelAgrees(document.RootElement, managedModel) ? count : 0;
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch
+        finally
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            return 0;
+            TextProbeSlots.Release();
         }
     }
 

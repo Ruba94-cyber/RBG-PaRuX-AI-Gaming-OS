@@ -458,6 +458,107 @@ public sealed class RuntimeTokenCounterTests
     }
 
     [Fact]
+    public async Task Preparation_has_one_deadline_and_retains_timely_and_cached_counts()
+    {
+        const string endpoint = "http://127.0.0.1:1234";
+        const string identity = "stable-fixture";
+        const string cached = "already measured";
+        const string timely = "fast measurement";
+        string[] held = Enumerable.Range(1, 24).Select(i => "slow item " + i).ToArray();
+        using var provider = new HeldTextTokenizer(held, cached, timely);
+        using var client = new HttpClient(provider) { Timeout = Timeout.InfiniteTimeSpan };
+        var counter = new RuntimeTokenCounter(client);
+        await counter.PrepareWithBasisAsync(endpoint, "fixture", identity, [cached], default);
+        try
+        {
+            Task<RuntimeTokenCounter.PreparedCounter> first = counter.PrepareWithBasisAsync(
+                endpoint, "fixture", identity, [timely, .. held, cached], default);
+            await provider.FourHeld.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var prepared = await first.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(RuntimeTokenCounter.CountBasis.PartlyEstimated, prepared.Basis);
+            Assert.Equal(17 + RuntimeTokenCounter.PerMessageTemplateOverheadTokens, prepared.Count(timely));
+            Assert.Equal(11 + RuntimeTokenCounter.PerMessageTemplateOverheadTokens, prepared.Count(cached));
+            Assert.Equal(4, provider.Attempts);
+
+            using var competingProvider = new HeldTextTokenizer([], cached, timely);
+            using var competingClient = new HttpClient(competingProvider) { Timeout = Timeout.InfiniteTimeSpan };
+            var competingCounter = new RuntimeTokenCounter(competingClient);
+            var unmeasured = await competingCounter.PrepareWithBasisAsync(
+                endpoint, "another fixture", "other-fixture", [held[0]], default)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(RuntimeTokenCounter.CountBasis.Estimated, unmeasured.Basis);
+            Assert.Equal(0, competingProvider.Requests);
+
+            // The final rendered-payload lane does not compete with optional
+            // message probes for the four slots.
+            Assert.Equal(77, await competingCounter.CountRenderedChatPromptCoreAsync(
+                endpoint, new System.Text.Json.Nodes.JsonObject(), default));
+        }
+        finally
+        {
+            provider.Release.TrySetResult(true);
+        }
+
+        // A transport that ignores cancellation finishes after preparation.
+        // Its response cannot enter the cache; a new turn measures again.
+        var recovered = await counter.PrepareWithBasisAsync(endpoint, "fixture", identity, [held[0]], default);
+        Assert.Equal(RuntimeTokenCounter.CountBasis.Tokenizer, recovered.Basis);
+        Assert.Equal(23 + RuntimeTokenCounter.PerMessageTemplateOverheadTokens, recovered.Count(held[0]));
+        Assert.Equal(5, provider.Attempts);
+    }
+
+    [Fact]
+    public async Task Caller_cancellation_is_not_converted_to_estimated_success()
+    {
+        const string held = "cancellable fixture";
+        using var provider = new HeldTextTokenizer([held], "", "");
+        using var client = new HttpClient(provider) { Timeout = Timeout.InfiniteTimeSpan };
+        var counter = new RuntimeTokenCounter(client);
+        using var stop = new CancellationTokenSource();
+        Task<RuntimeTokenCounter.PreparedCounter> prepared = counter.PrepareWithBasisAsync(
+            "http://127.0.0.1:1234", "fixture", "stable-fixture", [held], stop.Token);
+        try
+        {
+            await provider.FirstHeld.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            stop.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => prepared.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+        finally
+        {
+            provider.Release.TrySetResult(true);
+        }
+    }
+
+    private sealed class HeldTextTokenizer(string[] held, string cached, string timely) : HttpMessageHandler
+    {
+        private int _attempts, _requests;
+        public int Attempts => Volatile.Read(ref _attempts);
+        public int Requests => Volatile.Read(ref _requests);
+        public TaskCompletionSource<bool> FirstHeld { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> FourHeld { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Interlocked.Increment(ref _requests);
+            if (request.RequestUri!.AbsolutePath.EndsWith("/input_tokens", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"input_tokens\":77}") };
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            string text = json.RootElement.GetProperty("content").GetString()!;
+            if (text == cached) return Tokens(11);
+            if (text == timely) return Tokens(17);
+            if (!held.Contains(text)) return Tokens(5);
+            int attempts = Interlocked.Increment(ref _attempts);
+            if (Release.Task.IsCompleted) return Tokens(23);
+            if (attempts == 1) FirstHeld.TrySetResult(true);
+            if (attempts == 4) FourHeld.TrySetResult(true);
+            // Intentionally ignore the request's cancellation only here.
+            await Release.Task;
+            return Tokens(99);
+        }
+    }
+
+    [Fact]
     public async Task An_unreachable_tokenizer_falls_back_to_the_estimate_instead_of_breaking_chat()
     {
         var handler = new StubHandler(_ => throw new HttpRequestException("no runtime"));
