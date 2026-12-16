@@ -37,9 +37,12 @@ if ($Release -and $SkipPublish) {
 }
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
+$candidateBuildMutex = $null
+try {
 if ($unsignedCandidate) {
     . (Join-Path $PSScriptRoot "pre-signing-receipt.ps1")
     Assert-PaRuXCandidateSource -RepoRoot $repoRoot -ExpectedCommit $UnsignedCandidateSourceCommit
+    $candidateBuildMutex = Enter-PaRuXCandidateBuild
 }
 
 $appProject = Join-Path $repoRoot "src\PaRuX.App\PaRuX.App.csproj"
@@ -377,4 +380,10 @@ Write-Host "Upgrade smoke: install an older MSI first, then this one; the stable
 Write-Host "Uninstall must remove binaries/shortcuts/PATH registration only; PaRuX state under LOCALAPPDATA is intentionally preserved."
 if ($Release) {
     Write-Host "Publish the exact MSI, .update.json envelope and release-provenance.json to GitHub Release tag v$Version."
+}
+} finally {
+    if ($null -ne $candidateBuildMutex) {
+        try { $candidateBuildMutex.ReleaseMutex() }
+        finally { $candidateBuildMutex.Dispose() }
+    }
 }

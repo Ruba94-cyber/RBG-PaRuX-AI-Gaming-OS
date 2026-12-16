@@ -1,4 +1,33 @@
 # Shared by intentional unsigned candidate builds. A receipt binds bytes, not signing or native acceptance.
+# Both Windows unsigned builders use common project outputs. Use the same
+# machine-wide name even from different checkouts and Windows sessions: path
+# aliases and two Corporate profiles must not acquire independent guards.
+function Enter-PaRuXCandidateBuild {
+    # The optional override isolates the inert cross-process regression fixture.
+    param([string]$MutexName = 'Global\PaRuX.UnsignedWindowsCandidate.v1')
+
+    $mutex = $null
+    $owned = $false
+    try {
+        try {
+            $mutex = [Threading.Mutex]::new($false, $MutexName)
+            $owned = $mutex.WaitOne(0)
+        } catch [Threading.AbandonedMutexException] {
+            # WaitOne transferred ownership. The ordinary output-preservation
+            # checks still apply; a previous interrupted output is not valid.
+            $owned = $true
+        } catch {
+            throw "Could not acquire the unsigned Windows candidate build guard. No outputs were touched."
+        }
+        if (-not $owned) {
+            throw "An unsigned Windows candidate build is already active. Wait for it to finish; no outputs were touched."
+        }
+        return $mutex
+    } finally {
+        if (-not $owned -and $null -ne $mutex) { $mutex.Dispose() }
+    }
+}
+
 function Assert-PaRuXCandidateSource {
     param([string]$RepoRoot, [string]$ExpectedCommit)
 

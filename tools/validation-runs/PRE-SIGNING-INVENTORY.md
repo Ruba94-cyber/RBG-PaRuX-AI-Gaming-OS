@@ -58,8 +58,12 @@ separate post-signing verification.
 ## Produce new receipts on the authorized build host
 
 On Windows, start from an exact, clean checkout and keep it unchanged during
-the build. Use a single builder at a time; the candidate work directories are
-not designed for concurrent invocations. Pass the exact full commit:
+the build. The unsigned MSI and Corporate builders share a machine-wide
+guard; a second guarded launch fails before touching candidate output.
+Wait for the first builder to finish and retry. The guard covers the two
+unsigned entrypoints, not ordinary builds, external packagers or tool
+processes that may survive a forcibly terminated build. Keep those separate
+and inspect any interrupted output before rerunning. Pass the exact full commit:
 
 ```powershell
 $commit = git rev-parse --verify HEAD

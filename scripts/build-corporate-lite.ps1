@@ -88,12 +88,15 @@ if ($Fetch -and (-not [string]::IsNullOrWhiteSpace($ModelOrigin) -or
 }
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $unsignedCandidate = $PSBoundParameters.ContainsKey('UnsignedCandidateSourceCommit')
+$candidateBuildMutex = $null
+try {
 if ($unsignedCandidate) {
     if ($SkipPublish -or $NoModel -or $WithoutSmallAlternateModel -or $WithoutMultilingualSearch -or $AllowUnpinnedLlamaCpuRuntime) {
         throw "Unsigned candidate mode requires fresh full Corporate packaging without diagnostic or unpinned-runtime switches."
     }
     . (Join-Path $PSScriptRoot "pre-signing-receipt.ps1")
     Assert-PaRuXCandidateSource -RepoRoot $repoRoot -ExpectedCommit $UnsignedCandidateSourceCommit
+    $candidateBuildMutex = Enter-PaRuXCandidateBuild
 }
 
 # Keep experimental low-memory builds separate from the existing standard Corporate
@@ -791,3 +794,9 @@ if ($unsignedCandidate) {
     Write-PaRuXPreSigningReceipt -Kind 'corporate-portable' -ArtifactPath $zipPath -SourceCommit $UnsignedCandidateSourceCommit -ExpectedHash $sha
 }
 Write-Host "Done."
+} finally {
+    if ($null -ne $candidateBuildMutex) {
+        try { $candidateBuildMutex.ReleaseMutex() }
+        finally { $candidateBuildMutex.Dispose() }
+    }
+}
