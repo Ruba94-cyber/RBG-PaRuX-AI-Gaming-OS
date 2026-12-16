@@ -40,6 +40,8 @@ namespace PaRuX.Services
         private const string CurrentReleasePages = "https://github.com/" + CurrentRepository + "/releases/tag/";
         private const string LegacyReleasePages = "https://github.com/" + LegacyRepository + "/releases/tag/";
         private static readonly TimeSpan EnvelopeReadTimeout = TimeSpan.FromSeconds(20);
+        private static readonly TimeSpan ReleaseReadTimeout = TimeSpan.FromSeconds(20);
+        internal const int MaximumReleaseMetadataBytes = 2 * 1024 * 1024;
 
         public static AppUpdateClient Current { get; } = new AppUpdateClient();
         private static readonly HttpClient ApiHttp = CreateApiClient();
@@ -85,15 +87,24 @@ namespace PaRuX.Services
                 };
             try
             {
-                using var request = new HttpRequestMessage(HttpMethod.Get, latestReleaseUrl);
-                ApplyGitHubAuthorization(request, githubToken);
-                using HttpResponseMessage response = await apiHttp.SendAsync(request, ct).ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode)
-                    return DiscoveryHttpFailure(current, response.StatusCode, authenticated);
+                ReleaseResponse? release;
+                using (var discoveryDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    TimeSpan configuredTimeout = apiHttp.Timeout;
+                    discoveryDeadline.CancelAfter(configuredTimeout > TimeSpan.Zero && configuredTimeout < ReleaseReadTimeout
+                        ? configuredTimeout : ReleaseReadTimeout);
+                    CancellationToken discoveryToken = discoveryDeadline.Token;
+                    using var request = new HttpRequestMessage(HttpMethod.Get, latestReleaseUrl);
+                    ApplyGitHubAuthorization(request, githubToken);
+                    using HttpResponseMessage response = await apiHttp.SendAsync(
+                        request, HttpCompletionOption.ResponseHeadersRead, discoveryToken).ConfigureAwait(false);
+                    discoveryToken.ThrowIfCancellationRequested();
+                    if (!response.IsSuccessStatusCode)
+                        return DiscoveryHttpFailure(current, response.StatusCode, authenticated);
 
-                await using Stream stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-                ReleaseResponse? release = await JsonSerializer.DeserializeAsync<ReleaseResponse>(stream, JsonOptions, ct)
-                    .ConfigureAwait(false);
+                    release = await ReadBoundedReleaseAsync(response.Content, discoveryToken).ConfigureAwait(false);
+                    discoveryToken.ThrowIfCancellationRequested();
+                }
                 if (release is null || release.Draft || release.Prerelease ||
                     ReadStableMsiVersionTag(release.TagName) is not { } latest)
                     return new AppReleaseStatus
@@ -204,6 +215,34 @@ namespace PaRuX.Services
                     SecureInstallerMessage = "Secure installer check failed before any installation action."
                 };
             }
+        }
+
+        private static async Task<ReleaseResponse?> ReadBoundedReleaseAsync(HttpContent content, CancellationToken ct)
+        {
+            long? contentLength = content.Headers.ContentLength;
+            if (contentLength is > MaximumReleaseMetadataBytes)
+                throw new JsonException("Release metadata exceeds the byte limit.");
+
+            // Keep at most the allowed payload, and read at most one extra byte
+            // to differentiate an exact-size document from a truncated prefix.
+            await using Stream source = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            using var evidence = new MemoryStream();
+            byte[] buffer = new byte[8192];
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                int remaining = MaximumReleaseMetadataBytes - (int)evidence.Length;
+                int read = await source.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, remaining + 1)), ct)
+                    .ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                if (read == 0) break;
+                if (read > remaining) throw new JsonException("Release metadata exceeds the byte limit.");
+                evidence.Write(buffer, 0, read);
+            }
+            if (contentLength is { } declared && evidence.Length != declared)
+                throw new JsonException("Release metadata did not match its declared length.");
+            evidence.Position = 0;
+            return await JsonSerializer.DeserializeAsync<ReleaseResponse>(evidence, JsonOptions, ct).ConfigureAwait(false);
         }
 
         // A verified publication and a verified installer are independent observations.

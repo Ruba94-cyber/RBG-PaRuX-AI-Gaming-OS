@@ -108,6 +108,99 @@ public sealed class AppUpdateDiscoveryTests
         Assert.DoesNotContain("not older", r.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Exact_limit_fragmented_release_metadata_is_accepted_with_or_without_length(bool hasLength)
+    {
+        const int cap = 2 * 1024 * 1024;
+        using var source = new MetadataStream(PaddedRelease(cap));
+        using var content = new StreamContent(source);
+        if (hasLength) content.Headers.ContentLength = cap;
+        AppReleaseStatus result = await Check((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content }));
+
+        Assert.True(result.CheckSucceeded);
+        Assert.False(result.UpdateAvailable);
+        Assert.Equal(cap, source.Consumed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Oversize_release_listing_cannot_confirm_a_release(bool hasLength)
+    {
+        const int cap = 2 * 1024 * 1024;
+        using var source = new MetadataStream(PaddedRelease(cap + 8192));
+        using var content = new StreamContent(source);
+        if (hasLength) content.Headers.ContentLength = cap + 8192;
+        AppReleaseStatus result = await Check((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content }));
+
+        Assert.False(result.CheckSucceeded);
+        Assert.False(result.UpdateAvailable);
+        Assert.Equal("invalid-release-metadata", result.DiscoveryState);
+        Assert.Equal(hasLength ? 0 : cap + 1, source.Consumed);
+    }
+
+    [Fact]
+    public async Task A_complete_json_prefix_does_not_confirm_a_truncated_response()
+    {
+        using var source = new MetadataStream(PaddedRelease(64));
+        using var content = new StreamContent(source);
+        content.Headers.ContentLength = 128;
+        AppReleaseStatus result = await Check((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content }));
+
+        Assert.False(result.CheckSucceeded);
+        Assert.False(result.UpdateAvailable);
+        Assert.Equal("invalid-release-metadata", result.DiscoveryState);
+    }
+
+    [Fact]
+    public async Task A_stalled_body_after_headers_still_hits_the_release_deadline()
+    {
+        using var source = new MetadataStream(PaddedRelease(64), stall: true);
+        using var content = new StreamContent(source);
+        AppReleaseStatus result = await Check((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content }),
+            TimeSpan.FromMilliseconds(150));
+
+        Assert.False(result.CheckSucceeded);
+        Assert.Equal("timeout", result.DiscoveryState);
+    }
+
+    private static byte[] PaddedRelease(int size)
+    {
+        byte[] response = new byte[size];
+        Array.Fill(response, (byte)' ');
+        """{"tag_name":"v1.8.0","draft":false,"prerelease":false}"""u8.CopyTo(response);
+        return response;
+    }
+
+    private sealed class MetadataStream(byte[] payload, bool stall = false) : Stream
+    {
+        public int Consumed { get; private set; }
+        public override bool CanRead => true;
+        public override bool CanWrite => false;
+        public override bool CanSeek => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) =>
+            ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            if (stall) await Task.Delay(Timeout.Infinite, ct);
+            ct.ThrowIfCancellationRequested();
+            int amount = Math.Min(701, Math.Min(buffer.Length, payload.Length - Consumed));
+            payload.AsSpan(Consumed, amount).CopyTo(buffer.Span);
+            Consumed += amount;
+            return amount;
+        }
+
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     [Fact]
     public async Task Timeout_is_a_typed_unverified_result_not_a_cancellation_or_no_update()
     {
