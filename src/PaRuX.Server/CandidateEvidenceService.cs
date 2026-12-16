@@ -1373,25 +1373,37 @@ internal sealed partial class CandidateEvidenceService
         ArgumentNullException.ThrowIfNull(evidence);
         evidence.RecordedUtc = _utcNow();
         CandidateEvidenceStore.Validate(evidence);
+        return await TryPublishPerformanceEvidenceAsync(evidence.Identity,
+            fence => _ledger.TryAddPerformance(evidence, finalFence: fence), cancellationToken, abortBeforeCommit)
+            .ConfigureAwait(false);
+    }
+
+    internal Task<bool> TryCommitColdReceiptAsync(CandidateColdReceipt receipt, CandidateColdReceiptStore store,
+        CancellationToken cancellationToken, Func<bool>? abortBeforeCommit) =>
+        TryPublishPerformanceEvidenceAsync(receipt.Identity, fence => store.TryAdd(receipt, fence),
+            cancellationToken, abortBeforeCommit, requireVerifiedPublisherPin: true);
+
+    private async Task<bool> TryPublishPerformanceEvidenceAsync(CandidateEvidenceIdentity identity,
+        Func<Func<bool>, bool> publish, CancellationToken cancellationToken, Func<bool>? abortBeforeCommit,
+        bool requireVerifiedPublisherPin = false)
+    {
         using CandidateEvidenceIdentityReadLease? measured = await TryCaptureSnapshotReadLeaseAsync(
-            evidence.Identity.CandidateKey, evidence.Identity.ManagedFileName, cancellationToken).ConfigureAwait(false);
-        if (measured is null || !SameIdentity(evidence.Identity, measured.Identity)) return false;
+            identity.CandidateKey, identity.ManagedFileName, cancellationToken).ConfigureAwait(false);
+        if (measured is null || !SameIdentity(identity, measured.Identity)) return false;
         cancellationToken.ThrowIfCancellationRequested();
         if (abortBeforeCommit?.Invoke() == true) return false;
 
-        // Follow the existing comparison order: checked file lease, metadata
-        // gate, ledger gate. No hashing or awaited operation under either gate.
+        // Checked file lease, metadata gate, then the dedicated writer's gate.
         lock (CandidateEvidenceMetadataGate.SyncRoot)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return _ledger.TryAddPerformance(evidence, finalFence: () =>
+            return publish(() =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!IsManagedFilePathCurrent(measured.Identity.ManagedFileName, measured.Identity.SizeBytes)
-                    || !IsProvenanceSnapshotCurrent(measured.Identity))
+                    || !IsProvenanceSnapshotCurrent(measured.Identity)
+                    || (requireVerifiedPublisherPin && !HasVerifiedPublisherPin(measured.Identity)))
                     return false;
-                // Production STOP observation only checks the Gaming marker; it
-                // need not acquire a runtime/process lock in this write boundary.
                 if (abortBeforeCommit?.Invoke() == true) return false;
                 cancellationToken.ThrowIfCancellationRequested();
                 return true;

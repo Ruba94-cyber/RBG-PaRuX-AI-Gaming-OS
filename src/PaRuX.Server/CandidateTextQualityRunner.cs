@@ -637,12 +637,16 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
             : ParseCompletion(bytes, _alias);
     }
 
-    public async Task<TextPerformanceCompletion> MeasureAsync(CancellationToken cancellationToken)
+    public Task<TextPerformanceCompletion> MeasureAsync(CancellationToken cancellationToken) =>
+        MeasureAsync(null, cancellationToken);
+
+    public async Task<TextPerformanceCompletion> MeasureAsync(CandidateColdPerformanceRecipe? recipe,
+        CancellationToken cancellationToken)
     {
         if (_process.HasExited) throw new IOException("Local performance runtime exited.");
         using var request = new HttpRequestMessage(HttpMethod.Post, _baseUrl + "/v1/chat/completions")
         {
-            Content = new StringContent(await PerformancePayloadAsync(cancellationToken).ConfigureAwait(false),
+            Content = new StringContent(await PerformancePayloadAsync(recipe, cancellationToken).ConfigureAwait(false),
                 Encoding.UTF8, "application/json")
         };
         var timer = Stopwatch.StartNew();
@@ -674,7 +678,7 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
     }
 
     /// <summary>Workload v3: production request parity (no sampling/seed override, production reasoning fields).</summary>
-    private async Task<string> PerformancePayloadAsync(CancellationToken cancellationToken)
+    private async Task<string> PerformancePayloadAsync(CandidateColdPerformanceRecipe? recipe, CancellationToken cancellationToken)
     {
         var payload = new System.Text.Json.Nodes.JsonObject
         {
@@ -687,6 +691,7 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
         };
         CandidateRequestParity.Apply(payload, CandidateRequestParity.Frozen(CandidateTextPerformanceWorkload.Prompt),
             CandidateTextPerformanceWorkload.MaxTokens, await SupportedEffortsAsync(cancellationToken).ConfigureAwait(false));
+        recipe?.Apply(payload);
         return payload.ToJsonString();
     }
 

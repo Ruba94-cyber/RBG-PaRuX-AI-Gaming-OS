@@ -101,6 +101,185 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
     }
 
     [Theory]
+    [InlineData(0, "ColdObserved")]
+    [InlineData(9, "ReuseObserved")]
+    [InlineData(null, "Unknown")]
+    public async Task Explicit_cold_recipe_keeps_observations_out_of_the_ordinary_ledger(int? observed, string outcome)
+    {
+        var ordinary = new FakeRuntime((_, _) => Task.FromResult(Valid()));
+        Assert.True((await Runner(ordinary).RunAsync(_candidate.Key, "model.gguf", CancellationToken.None)).Committed);
+        string path = Path.Combine(_root, "state", CandidateEvidenceStore.FileName);
+        byte[] previous = File.ReadAllBytes(path);
+        var pin = EnablePublisherPin();
+        var store = new CandidateColdReceiptStore(Path.Combine(_root, "state"));
+        var runtime = new FakeRuntime((_, _) => Task.FromResult(Valid() with
+        {
+            WholePromptTokens = 20 + observed, CachedPromptTokens = observed
+        }));
+        Guid attempt = Guid.NewGuid();
+        var run = await Runner(runtime).RunColdDiagnosticAsync(attempt, _candidate.Key,
+            "model.gguf", pin, store, CancellationToken.None);
+
+        Assert.Equal("Completed", run.Status);
+        Assert.True(run.Committed);
+        Assert.Equal(3, runtime.ColdCalls);
+        Assert.Equal(3, runtime.Calls);
+        Assert.True(runtime.Disposed);
+        var receipt = Assert.Single(store.Read());
+        Assert.Equal(attempt, receipt.AttemptId);
+        Assert.Equal(outcome, receipt.CacheOutcome);
+        Assert.NotEqual(CandidateTextPerformanceWorkload.Sha256, receipt.RecipeSha256);
+        Assert.Equal(previous, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public async Task Cold_store_never_overwrites_an_attempt_or_moves_a_staged_receipt_after_fence_refusal()
+    {
+        var pin = EnablePublisherPin();
+        string directory = Path.Combine(_root, "state");
+        var store = new CandidateColdReceiptStore(directory);
+        var runtime = new FakeRuntime((_, _) => Task.FromResult(Valid()));
+        var run = await Runner(runtime).RunColdDiagnosticAsync(Guid.NewGuid(), _candidate.Key,
+            "model.gguf", pin, store, CancellationToken.None);
+        Assert.True(run.Committed);
+        CandidateColdReceipt original = Assert.Single(store.Read());
+        Assert.False(store.TryAdd(original, () => throw new InvalidOperationException("duplicate passed fence")));
+        byte[] before = File.ReadAllBytes(Path.Combine(directory, CandidateColdReceiptStore.FileName));
+        int fences = 0;
+        Assert.False(store.TryAdd(original with { AttemptId = Guid.NewGuid() }, () => { fences++; return false; }));
+        Assert.Equal(1, fences);
+        Assert.Equal(before, File.ReadAllBytes(Path.Combine(directory, CandidateColdReceiptStore.FileName)));
+        Assert.Empty(Directory.GetFiles(directory, CandidateColdReceiptStore.FileName + ".*.tmp"));
+    }
+
+    [Fact]
+    public async Task Cold_store_bounds_retention_with_explicit_loss_and_preserves_malformed_existing_bytes()
+    {
+        var pin = EnablePublisherPin();
+        string directory = Path.Combine(_root, "state");
+        var store = new CandidateColdReceiptStore(directory);
+        var run = await Runner(new FakeRuntime((_, _) => Task.FromResult(Valid()))).RunColdDiagnosticAsync(
+            Guid.NewGuid(), _candidate.Key, "model.gguf", pin, store, CancellationToken.None);
+        CandidateColdReceipt original = Assert.Single(store.Read());
+        for (int i = 0; i < CandidateColdReceiptStore.MaximumReceipts; i++)
+            Assert.True(store.TryAdd(original with { AttemptId = Guid.NewGuid() }, () => true));
+        var rows = store.Read();
+        Assert.Equal(CandidateColdReceiptStore.MaximumReceipts, rows.Count);
+        Assert.DoesNotContain(rows, r => r.AttemptId == original.AttemptId);
+
+        string path = Path.Combine(directory, CandidateColdReceiptStore.FileName);
+        using (var json = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(path)))
+            Assert.Equal(1, json.RootElement.GetProperty("prunedReceipts").GetInt64());
+        const string malformed = """{"schemaVersion":1,"schemaVersion":1,"prunedReceipts":0,"receipts":[]}""";
+        File.WriteAllText(path, malformed);
+        Assert.Throws<InvalidDataException>(() => store.TryAdd(original, () => true));
+        Assert.Equal(malformed, File.ReadAllText(path));
+        Assert.True(run.Committed);
+    }
+
+    [Fact]
+    public async Task Cold_store_cannot_publish_through_a_nonregular_ledger_path()
+    {
+        var pin = EnablePublisherPin();
+        string directory = Path.Combine(_root, "state");
+        var store = new CandidateColdReceiptStore(directory);
+        var run = await Runner(new FakeRuntime((_, _) => Task.FromResult(Valid()))).RunColdDiagnosticAsync(
+            Guid.NewGuid(), _candidate.Key, "model.gguf", pin, store, CancellationToken.None);
+        var first = Assert.Single(store.Read());
+        string ledger = Path.Combine(directory, CandidateColdReceiptStore.FileName);
+        File.Delete(ledger);
+        Directory.CreateDirectory(ledger);
+        Assert.Throws<InvalidDataException>(() => store.TryAdd(first, () => true));
+        Assert.True(Directory.Exists(ledger));
+    }
+
+    [Fact]
+    public async Task Cold_diagnostic_refuses_same_length_replacement_before_launch()
+    {
+        var pin = EnablePublisherPin();
+        var store = new CandidateColdReceiptStore(Path.Combine(_root, "state"));
+        var runtime = new FakeRuntime((_, _) => throw new InvalidOperationException("Must not measure"))
+        {
+            OnResolve = count =>
+            {
+                if (count == 1) File.WriteAllText(Path.Combine(_models, "model.gguf"), "payload-2");
+            }
+        };
+        var run = await Runner(runtime).RunColdDiagnosticAsync(Guid.NewGuid(), _candidate.Key,
+            "model.gguf", pin, store, CancellationToken.None);
+        Assert.False(runtime.Started);
+        Assert.False(run.Committed);
+        Assert.Empty(store.Read());
+        Assert.Empty(_ledger.Load().Performance);
+    }
+
+    [Fact]
+    public async Task Cold_diagnostic_refuses_removed_publisher_pin_at_publication()
+    {
+        var pin = EnablePublisherPin();
+        var store = new CandidateColdReceiptStore(Path.Combine(_root, "state"));
+        var runtime = new FakeRuntime((call, _) =>
+        {
+            if (call == 3)
+            {
+                var catalog = _catalog.Load();
+                catalog.Candidates.Single().DeclaredSha256 = null;
+                _catalog.Save(catalog);
+            }
+            return Task.FromResult(Valid() with { WholePromptTokens = 20, CachedPromptTokens = 0 });
+        });
+        var run = await Runner(runtime).RunColdDiagnosticAsync(Guid.NewGuid(), _candidate.Key,
+            "model.gguf", pin, store, CancellationToken.None);
+        Assert.Equal(3, runtime.Calls);
+        Assert.False(run.Committed);
+        Assert.Null(run.Receipt);
+        Assert.Empty(store.Read());
+        Assert.Empty(_ledger.Load().Performance);
+    }
+
+    [Fact]
+    public async Task Cold_diagnostic_does_not_certify_completed_work_when_stop_is_observed()
+    {
+        using var stop = new CancellationTokenSource();
+        var pin = EnablePublisherPin();
+        var store = new CandidateColdReceiptStore(Path.Combine(_root, "state"));
+        var runtime = new FakeRuntime((call, _) =>
+        {
+            if (call == 3) stop.Cancel();
+            return Task.FromResult(Valid() with { WholePromptTokens = 20, CachedPromptTokens = 0 });
+        });
+        var run = await Runner(runtime).RunColdDiagnosticAsync(Guid.NewGuid(), _candidate.Key,
+            "model.gguf", pin, store, stop.Token);
+        Assert.Equal("Cancelled", run.Status);
+        Assert.Equal("NotCompleted", Assert.Single(store.Read()).CacheOutcome);
+        Assert.Empty(_ledger.Load().Performance);
+    }
+
+    [Fact]
+    public void Cold_recipe_wire_explicitly_sets_both_cache_controls_without_other_mutation()
+    {
+        var payload = new System.Text.Json.Nodes.JsonObject { ["stream"] = true };
+        CandidateColdPerformanceRecipe.V1.Apply(payload);
+        Assert.True(payload["stream"]!.GetValue<bool>());
+        Assert.False(payload["cache_prompt"]!.GetValue<bool>());
+        Assert.Equal(0, payload["n_cache_reuse"]!.GetValue<int>());
+        Assert.Equal(3, payload.Count);
+    }
+
+    private CandidateEvaluationReviewedPublisherPin EnablePublisherPin()
+    {
+        var catalog = _catalog.Load();
+        catalog.Candidates.Single().DeclaredSizeBytes = 9;
+        catalog.Candidates.Single().DeclaredSha256 = Hash("payload-1");
+        _catalog.Save(catalog);
+        var provenance = ModelDownloadProvenanceManifestStore.Get(_models, "model.gguf")!;
+        provenance.ExpectedSha256 = Hash("payload-1");
+        provenance.IntegrityStatus = "verified";
+        ModelDownloadProvenanceManifestStore.Upsert(_models, "model.gguf", provenance);
+        return new(Revision, Hash("payload-1"), 9);
+    }
+
+    [Theory]
     [InlineData(CandidateEvaluationScope.ReasoningDiagnosticProfileId)]
     [InlineData(CandidateEvaluationScope.CodingDiagnosticProfileId)]
     [InlineData(CandidateEvaluationScope.ToolUseDiagnosticProfileId)]
@@ -680,6 +859,7 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
         public bool Started { get; private set; }
         public bool Disposed { get; private set; }
         public int Calls { get; private set; }
+        public int ColdCalls { get; private set; }
         public string? ModelPath { get; private set; }
         public Action<int>? OnResolve { get; init; }
         public Func<string?>? Drift { get; set; }
@@ -699,6 +879,16 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
                         : CandidateTextPerformanceWorkload.WorkloadFingerprint
                 }) : null);
         }
+        public async Task<TextQualityRuntimeResolution> ResolveForModelAsync(string modelPath, CancellationToken token)
+        {
+            var candidate = await ResolveAsync(token);
+            string launchFingerprint = TextLaunchDescriptor.FingerprintPrefix + new string('a', 64);
+            if (candidate is null) return new(null, "actual_launch_unavailable");
+            candidate.Environment.ConfigurationFingerprint = launchFingerprint;
+            var launch = new EvaluationLaunch([], new Dictionary<string, string>(),
+                new TextLaunchDescriptor(1, "text-vulkan", [], [], launchFingerprint, modelPath), modelPath);
+            return new(candidate with { Launch = launch }, null);
+        }
         public Task<ITextPerformanceSession> StartAsync(TextQualityRuntimeSpec _, string modelPath,
             CancellationToken __)
         {
@@ -707,6 +897,12 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
         }
         public Task<TextPerformanceCompletion> MeasureAsync(CancellationToken cancellationToken) =>
             _measure(++Calls, cancellationToken);
+        public Task<TextPerformanceCompletion> MeasureAsync(CandidateColdPerformanceRecipe recipe, CancellationToken cancellationToken)
+        {
+            Assert.Same(CandidateColdPerformanceRecipe.V1, recipe);
+            ColdCalls++;
+            return MeasureAsync(cancellationToken);
+        }
         public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
     }
 
