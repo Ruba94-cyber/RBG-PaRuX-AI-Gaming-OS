@@ -636,6 +636,9 @@ public sealed class RuntimeManagerService
         string? normalizedHash = ModelDiscoveryIdentity.NormalizeSha256(expectedSha256);
         if (normalizedRole is null || normalizedHash is null)
             return new RuntimeLoadResult { Success = false, Role = role, Message = "Invalid exact Candidate identity." };
+        if (!ExactTextModelProof.IsEligibleAbsolutePath(filePath))
+            return new RuntimeLoadResult { Success = false, Role = normalizedRole,
+                Message = "Exact Candidate routing requires one standalone GGUF, not a split part, projector or auxiliary model." };
         expectedSha256 = normalizedHash;
         if (_process.GamingActive)
             return new RuntimeLoadResult { Success = false, Role = normalizedRole, Message = "Gaming hard-off is active; exact Candidate routing is blocked." };
@@ -661,6 +664,9 @@ public sealed class RuntimeManagerService
         string? normalizedHash = ModelDiscoveryIdentity.NormalizeSha256(expectedSha256);
         if (normalizedRole == null || normalizedHash is null)
             return new RuntimeLoadResult { Success = false, Role = role, Message = "Invalid exact Candidate identity." };
+        if (!ExactTextModelProof.IsEligibleAbsolutePath(filePath))
+            return new RuntimeLoadResult { Success = false, Role = normalizedRole,
+                Message = "Exact Candidate routing requires one standalone GGUF, not a split part, projector or auxiliary model." };
         expectedSha256 = normalizedHash;
         if (_process.GamingActive)
             return new RuntimeLoadResult { Success = false, Role = normalizedRole, Message = "Gaming hard-off is active; exact Candidate routing is blocked." };

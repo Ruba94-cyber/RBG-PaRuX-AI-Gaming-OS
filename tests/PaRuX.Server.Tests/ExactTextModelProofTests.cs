@@ -63,6 +63,56 @@ public sealed class ExactTextModelProofTests
         Assert.DoesNotContain("IsExactCandidateActiveAsync(", postLoad, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("fixture-00001-of-00002.gguf", false)]
+    [InlineData("fixture-00002-of-00002.gguf", false)]
+    [InlineData("fixture-00001-OF-00002.GGUF", false)]
+    [InlineData("mmproj-fixture.gguf", false)]
+    [InlineData("fixture-draft.gguf", false)]
+    [InlineData("fixture-MTP.gguf", false)]
+    [InlineData("fixture.safetensors", false)]
+    [InlineData("fixture-2-of-3.Q4_K_M.gguf", true)]
+    [InlineData("fixture.GGUF", true)]
+    public void Known_multi_file_or_non_primary_names_cannot_prove_exact_single_GGUF_bytes(string leaf, bool eligible)
+    {
+        string path = Path.GetFullPath(leaf);
+        TextLaunchBinding launch = Launch(path);
+        // The generic launch descriptor is not model-byte evidence and is also
+        // used by ordinary paths that may refer to a split set.
+        Assert.NotNull(launch.Descriptor);
+        Assert.Equal(eligible, ExactTextModelProof.Create(launch, path, path, Sha) is not null);
+        Assert.Equal(eligible, ExactTextModelProof.CreateForCurrentLaunch(launch, launch, path, path, Sha) is not null);
+    }
+
+    [Fact]
+    public void Exact_path_checks_precede_coordinator_or_runtime_actions_and_leave_manual_launch_unchanged()
+    {
+        const string gate = "if (!ExactTextModelProof.IsEligibleAbsolutePath(filePath))";
+        string runtime = ReadServerSource("RuntimeManagerService.cs");
+        int begin = runtime.IndexOf("internal async Task<RuntimeLoadResult> EnsureFreshExactCandidateLoadedAsync(", StringComparison.Ordinal);
+        int held = runtime.IndexOf("internal async Task<RuntimeLoadResult> EnsureFreshExactCandidateLoadedHeldAsync(", StringComparison.Ordinal);
+        Assert.True(begin >= 0 && held > begin);
+        string publicPath = runtime[begin..held];
+        int publicGuard = publicPath.IndexOf(gate, StringComparison.Ordinal);
+        Assert.True(publicGuard >= 0 && publicGuard < publicPath.IndexOf(".AcquireAsync(", StringComparison.Ordinal));
+        int drain = runtime.IndexOf("await PrepareExclusiveTextTransitionAsync", held, StringComparison.Ordinal);
+        Assert.True(drain > held);
+        Assert.Contains(gate, runtime[held..drain]);
+
+        string local = ReadServerSource("LocalAiProcessManager.cs");
+        Assert.Contains("adapterPaths, freshExact: false, ct);", local);
+        int fresh = local.IndexOf("internal Task<RuntimeResult> StartFreshExactTextModelAsync(", StringComparison.Ordinal);
+        int launch = local.IndexOf("freshExact: true", fresh, StringComparison.Ordinal);
+        Assert.True(fresh >= 0 && launch > fresh);
+        Assert.Contains("ExactTextModelProof.IsEligibleAbsolutePath(modelPath)", local[fresh..launch]);
+        int plan = local.IndexOf("internal async Task<FreshExactTextLaunchPlan> PlanFreshExactTextLaunchDetailsAsync(", StringComparison.Ordinal);
+        int gpu = local.IndexOf("await HasHeavyGpuAsync", plan, StringComparison.Ordinal);
+        Assert.True(plan >= 0 && gpu > plan);
+        Assert.Contains("ExactTextModelProof.IsEligibleAbsolutePath(modelPath)", local[plan..gpu]);
+        Assert.Contains("IsSingleSpeedModelFile(string name) => ExactTextModelProof.IsEligibleManagedFileName(name);",
+            ReadServerSource("CandidateEvidenceService.cs"));
+    }
+
     private static string ReadServerSource(string name)
     {
         for (DirectoryInfo? dir = new(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)

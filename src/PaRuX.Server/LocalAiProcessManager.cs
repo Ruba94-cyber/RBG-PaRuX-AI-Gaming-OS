@@ -2976,7 +2976,10 @@ public sealed class LocalAiProcessManager
 
     /// <summary>Explicit user Force only: never reuse a resident path or a hot-pool alias.</summary>
     internal Task<RuntimeResult> StartFreshExactTextModelAsync(string modelPath, string label, CancellationToken ct) =>
-        StartArbitraryTextModelCoreAsync(modelPath, label, "Role: ", adapterPaths: null, freshExact: true, ct);
+        ExactTextModelProof.IsEligibleAbsolutePath(modelPath)
+            ? StartArbitraryTextModelCoreAsync(modelPath, label, "Role: ", adapterPaths: null, freshExact: true, ct)
+            : Task.FromResult(new RuntimeResult(false,
+                "Exact Candidate routing requires one standalone GGUF, not a split part, projector or auxiliary model."));
 
     public Task<RuntimeResult> StartArbitraryTextModelAsync(
         string modelPath, string label, string profilePrefix, IReadOnlyList<string>? adapterPaths, CancellationToken ct) =>
@@ -3182,6 +3185,7 @@ public sealed class LocalAiProcessManager
     {
         static FreshExactTextLaunchPlan Refuse(string reason) => new(null, Array.Empty<string>(),
             new Dictionary<string, string>(), new TextLaunchDescriptorResult(null, reason));
+        if (!ExactTextModelProof.IsEligibleAbsolutePath(modelPath)) return Refuse("model_not_single_gguf");
         if (string.IsNullOrWhiteSpace(modelPath) || !File.Exists(modelPath)) return Refuse("model_unavailable");
         bool hasGpu = await HasHeavyGpuAsync(ct).ConfigureAwait(false);
         string runtime = LocalAiPaths.ResolveGpuTextRuntimePath(hasGpu);

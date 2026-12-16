@@ -252,11 +252,7 @@ internal sealed partial class CandidateEvidenceService
             identity.ManagedFileName, new(identity.LocalSha256, identity.SizeBytes), observed);
     }
 
-    private static bool IsSingleSpeedModelFile(string name) =>
-        ModelDownloadProvenanceManifestStore.IsSafeFileName(name)
-        && name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
-        && !GgufFileNaming.IsProjector(name) && !GgufFileNaming.IsAuxiliaryHead(name)
-        && !GgufFileNaming.TryParseSplitPart(name, out _);
+    private static bool IsSingleSpeedModelFile(string name) => ExactTextModelProof.IsEligibleManagedFileName(name);
 
     private static bool HasCanonicalDigest(string fingerprint, string prefix) =>
         fingerprint.StartsWith(prefix, StringComparison.Ordinal)

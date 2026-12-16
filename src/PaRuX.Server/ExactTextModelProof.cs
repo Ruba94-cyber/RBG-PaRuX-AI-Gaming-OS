@@ -1,3 +1,5 @@
+using PaRuX.Intelligence;
+
 namespace PaRuX.Server;
 
 /// <summary>In-memory association between explicitly verified model bytes and one
@@ -21,9 +23,32 @@ internal sealed class ExactTextModelProof
     {
         string? normalized = ModelDiscoveryIdentity.NormalizeSha256(sha256);
         if (normalized is null || launch?.Descriptor is not { } descriptor
+            || !IsEligibleAbsolutePath(modelPath) || !IsEligibleAbsolutePath(descriptor.ModelPath)
             || !SameAbsolutePath(modelPath, activePath) || !SameAbsolutePath(modelPath, descriptor.ModelPath))
             return null;
         return new ExactTextModelProof(launch, Path.GetFullPath(modelPath), normalized);
+    }
+
+    // A name can disprove a one-file identity, not establish byte layout.
+    // Use the same managed filename rule for exact proof and speed evidence.
+    internal static bool IsEligibleManagedFileName(string name) =>
+        ModelDownloadProvenanceManifestStore.IsSafeFileName(name)
+        && name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+        && !GgufFileNaming.IsProjector(name) && !GgufFileNaming.IsAuxiliaryHead(name)
+        && !GgufFileNaming.TryParseSplitPart(name.ToLowerInvariant(), out _);
+
+    internal static bool IsEligibleAbsolutePath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) return false;
+        try
+        {
+            return IsEligibleManagedFileName(Path.GetFileName(path))
+                && IsEligibleManagedFileName(Path.GetFileName(Path.GetFullPath(path)));
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
+        {
+            return false;
+        }
     }
 
     // Compare the captured launch object inside the caller's publication gate.
