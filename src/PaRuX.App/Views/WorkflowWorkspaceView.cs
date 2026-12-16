@@ -616,16 +616,14 @@ namespace PaRuX.Views
                 AutomationProperties.SetAutomationId(savedAtOpeningPanel, "Workflows_ResearchSchedules_SavedAtOpening");
                 panel.Children.Add(savedAtOpeningPanel);
 
-                void AddLine(StackPanel target, string value) => target.Children.Add(new TextBlock
-                {
-                    Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
-                });
-                void AddResultLine(string value) => AddLine(savedAtOpeningPanel, value);
+                void AddResultLine(string value) => AddSavedResultLine(savedAtOpeningPanel, value);
                 void RenderResultContent(GoalResearchSavedCollection collection, GoalResearchSavedDraft? draft,
                     StackPanel? target = null)
                 {
-                    void AddContent(string value) => AddLine(target ?? savedAtOpeningPanel, value);
-                    if (draft is not null) AddDraftResult(draft, collection, approval.Scope.ApprovedHosts, AddContent);
+                    var result = target ?? savedAtOpeningPanel;
+                    void AddContent(string value) => AddSavedResultLine(result, value);
+                    if (draft is not null) AddDraftResult(draft, collection, approval.Scope.ApprovedHosts, result,
+                        target is null ? "SavedAtOpening" : "ExactRunResult");
                     int sourceNumber = 0;
                     foreach (var page in collection.Result.Pages)
                         AddContent($"{++sourceNumber}. " + page.Title + "\n"
@@ -755,7 +753,7 @@ namespace PaRuX.Views
                         if (exactResult is { } result)
                         {
                             resultPanel.Children.Clear();
-                            AddLine(resultPanel, result.Summary);
+                            AddSavedResultLine(resultPanel, result.Summary);
                             if (result.Collection is { } collection) RenderResultContent(collection, result.Draft, resultPanel);
                             resultPanel.Visibility = Visibility.Visible;
                             resultPanel.StartBringIntoView();
@@ -1047,10 +1045,16 @@ namespace PaRuX.Views
             && string.Equals(observed.Scope.SearchPhrase, reviewed.Scope.SearchPhrase, StringComparison.Ordinal)
             && observed.Scope.ApprovedHosts.SequenceEqual(reviewed.Scope.ApprovedHosts, StringComparer.Ordinal);
 
-        private void AddDraftResult(GoalResearchSavedDraft draft, GoalResearchSavedCollection collection,
-            IReadOnlyList<string> approvedHosts, Action<string> add)
+        private static void AddSavedResultLine(StackPanel target, string value) => target.Children.Add(new TextBlock
         {
-            add(draft.Outcome switch
+            Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
+        });
+
+        private static void AddDraftResult(GoalResearchSavedDraft draft, GoalResearchSavedCollection collection,
+            IReadOnlyList<string> approvedHosts, StackPanel result, string observation)
+        {
+            void Add(string value) => AddSavedResultLine(result, value);
+            Add(draft.Outcome switch
             {
                 "ready" => T("Saved draft: ideas for review, not verified claims.", "Bozza salvata: proposte da valutare, non fatti accertati."),
                 "no_evidence" => T("Not enough eligible saved source evidence for a draft. This does not show that no relevant sources exist.",
@@ -1062,52 +1066,67 @@ namespace PaRuX.Views
             if (draft.Outcome != "ready") return;
             if (draft.Ideas is not { Count: > 0 } ideas || draft.Evidence is not { Count: > 0 })
             {
-                add(T("Saved draft evidence is unavailable or incomplete.", "I riscontri della bozza salvata non sono disponibili o sono incompleti."));
+                Add(T("Saved draft evidence is unavailable or incomplete.", "I riscontri della bozza salvata non sono disponibili o sono incompleti."));
                 return;
             }
             bool italian = T("en", "it") == "it";
-            add(T("Saved extraction model name: ", "Nome salvato del modello di estrazione: ")
+            Add(T("Saved extraction model name: ", "Nome salvato del modello di estrazione: ")
                 + GoalResearchSavedCollectionPresenter.PresentDraftRoute(GoalResearchSavedCollectionPresenter.DraftStage.Extraction,
                     draft.ExtractionModel, draft.ExtractionRoute, draft.ExtractionUsedFallback, italian)
                 + "\n" + T("Saved draft model name: ", "Nome salvato del modello per la bozza: ")
                 + GoalResearchSavedCollectionPresenter.PresentDraftRoute(GoalResearchSavedCollectionPresenter.DraftStage.Synthesis,
                     draft.SynthesisModel, draft.SynthesisRoute, draft.SynthesisUsedFallback, italian));
-            add(GoalResearchSavedCollectionPresenter.PresentExtractionAndDraftModelFileRelation(draft, italian));
+            Add(GoalResearchSavedCollectionPresenter.PresentExtractionAndDraftModelFileRelation(draft, italian));
             // A printing draft names the ideas that got no STL, so a missing file is never silent.
             bool printing = draft.PrintableDesignRequested || ideas.Any(idea => idea.PrintablePairRecorded);
+            int ordinal = 0;
             foreach (var idea in ideas)
             {
+                ordinal++;
+                var details = new StackPanel { Spacing = 6 };
+                var section = new Expander
+                {
+                    Header = T($"Draft idea {ordinal} of {ideas.Count}", $"Proposta {ordinal} di {ideas.Count}"),
+                    Content = details,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    IsExpanded = false
+                };
+                AutomationProperties.SetAutomationId(section,
+                    "Workflows_ResearchSchedules_" + observation + "_DraftIdea_" + ordinal);
+                result.Children.Add(section);
+
+                void AddIdea(string value) => AddSavedResultLine(details, value);
                 if (idea.SocialPost is { } post)
                 {
-                    add(T("Suggested copy only. Not a verified trend; nothing was published.",
+                    AddIdea(T("Suggested copy only. Not a verified trend; nothing was published.",
                         "Solo una proposta di testo. Non è una tendenza verificata; non è stato pubblicato nulla."));
-                    add(T("Hook: ", "Apertura: ") + post.Hook + "\n"
+                    AddIdea(T("Hook: ", "Apertura: ") + post.Hook + "\n"
                         + T("Body: ", "Testo: ") + post.Body + "\n"
                         + T("Call to action: ", "Invito all’azione: ") + post.CallToAction);
-                    add(T("Uncertainty: ", "Incertezza: ") + idea.Uncertainty);
+                    AddIdea(T("Uncertainty: ", "Incertezza: ") + idea.Uncertainty);
                 }
-                else add(idea.Idea + "\n" + T("Uncertainty: ", "Incertezza: ") + idea.Uncertainty);
+                else AddIdea(idea.Idea + "\n" + T("Uncertainty: ", "Incertezza: ") + idea.Uncertainty);
                 if (idea.CitedHostCount is int hostCount && hostCount is >= 1 and <= 4)
-                    add(hostCount == 1
+                    AddIdea(hostCount == 1
                         ? T("Citations come from one site only.", "Le citazioni provengono da un solo sito.")
                         : T($"Citations come from {hostCount} distinct site hosts; this does not verify a trend.",
                             $"Le citazioni provengono da {hostCount} host distinti; questo non conferma una tendenza."));
                 if (idea.StlPath is { } stl)
-                    add(T("Printable STL (check it in your slicer first): ", "STL stampabile (controllalo prima nello slicer): ") + stl);
+                    AddIdea(T("Printable STL (check it in your slicer first): ", "STL stampabile (controllalo prima nello slicer): ") + stl);
                 else if (printing)
-                    add(T("No printable file is available for this idea. The text is still available.",
+                    AddIdea(T("No printable file is available for this idea. The text is still available.",
                         "Non è disponibile un file stampabile per questa idea. Il testo resta disponibile."));
                 if (idea.Design is { Kind: "reference_template" })
-                    add(T("Design: local template (no AI model).", "Progetto: modello geometrico locale (senza IA)."));
+                    AddIdea(T("Design: local template (no AI model).", "Progetto: modello geometrico locale (senza IA)."));
                 else if (idea.Design is { Kind: "local_model" } observed)
-                    add(T("Saved design model name: ", "Nome salvato del modello per il progetto: ")
+                    AddIdea(T("Saved design model name: ", "Nome salvato del modello per il progetto: ")
                         + GoalResearchSavedCollectionPresenter.PresentDraftRoute(GoalResearchSavedCollectionPresenter.DraftStage.Design,
                             observed.ModelFile, observed.Route, observed.UsedStandardFallback, italian));
                 if (idea.EvidenceIds is not { Count: > 0 and <= 4 } evidenceIds)
-                    add(T("Saved citation references are unavailable.", "Riferimenti alle citazioni salvate non disponibili."));
+                    AddIdea(T("Saved citation references are unavailable.", "Riferimenti alle citazioni salvate non disponibili."));
                 else
                     foreach (int id in evidenceIds)
-                        add(GoalResearchSavedCollectionPresenter.PresentSavedCitation(draft, collection, id, approvedHosts, italian));
+                        AddIdea(GoalResearchSavedCollectionPresenter.PresentSavedCitation(draft, collection, id, approvedHosts, italian));
             }
         }
 

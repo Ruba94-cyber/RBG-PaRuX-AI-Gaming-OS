@@ -126,7 +126,7 @@ public sealed class GoalResearchSavedCitationPresenterTests
         int renderer = view.IndexOf("void RenderResultContent(GoalResearchSavedCollection collection", StringComparison.Ordinal);
         Assert.True(renderer >= 0);
         string rendered = view[renderer..view.IndexOf("if (details.LastCollection is", renderer, StringComparison.Ordinal)];
-        Assert.Contains("AddDraftResult(draft, collection, approval.Scope.ApprovedHosts, AddContent)", rendered);
+        Assert.Contains("AddDraftResult(draft, collection, approval.Scope.ApprovedHosts, result,", rendered);
         Assert.Contains("PresentSavedCitation(draft, collection, id, approvedHosts, italian)", view);
         Assert.Contains("PresentSavedSourceAddress(page.Url, approval.Scope.ApprovedHosts", view);
         Assert.Contains("Saved citation references are unavailable.", view);
