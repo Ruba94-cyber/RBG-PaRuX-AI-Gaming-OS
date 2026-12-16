@@ -1,3 +1,5 @@
+- **Windows BIC-13 / interrupted Create video:** Check one already accepted job on its original Core using metadata only. Stopping observation no longer claims the Core confirmed cancellation; no new render, video retrieval or save is initiated by the review. Twelve linked cases and source parses passed. Native WinUI, IPC, render and restart were NOT RUN.
+
 - **Windows BIC-16 / saved offer pages:** All exact admitted saved offers can now be reached in read-only pages, without a new HTTP request or download/install authority. The old snapshot cannot be paged after Core or view replacement. Thirty linked tests and three source parses passed. Native keyboard, WinUI and live Core were NOT RUN.
 
 - **Windows controller / raw pass-through:** If saving a raw mapping fails, its control returns to the last confirmed value and a retired row cannot write. Two repository contracts and five extracted event scenarios passed. Native settings, controller forwarding and Playnite were NOT RUN.

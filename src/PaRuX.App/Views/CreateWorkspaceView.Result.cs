@@ -543,6 +543,7 @@ namespace PaRuX.Views
                 return;
             // A start-image preflight must not resume on returning from Gaming.
             ++_videoInputVisit;
+            ClearInterruptedVideoReview();
             ++_sttVisit;
             ++_editVisit;
             FinishInpaintStroke();

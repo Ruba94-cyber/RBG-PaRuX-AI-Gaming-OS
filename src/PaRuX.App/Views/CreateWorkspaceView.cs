@@ -140,6 +140,7 @@ namespace PaRuX.Views
                 _createLoaded = false;
                 ++_videoStartPickerRequest;
                 ++_videoInputVisit;
+                ClearInterruptedVideoReview();
                 ++_sttVisit;
                 ++_editVisit;
                 FinishInpaintStroke();
@@ -173,6 +174,7 @@ namespace PaRuX.Views
             {
                 ++_videoStartPickerRequest;
                 ++_videoInputVisit;
+                ClearInterruptedVideoReview();
                 ++_sttVisit;
                 ++_editVisit;
                 FinishInpaintStroke();
@@ -503,6 +505,7 @@ namespace PaRuX.Views
             run.Click += async (_, _) => await GenerateMediaAsync("video");
             _runButtons.Add(run);
             panel.Children.Add(run);
+            panel.Children.Add(BuildInterruptedVideoReview());
             return panel;
         }
 
@@ -820,6 +823,9 @@ namespace PaRuX.Views
 
         private async Task GenerateMediaAsync(string type)
         {
+            CreateVideoJobReview? acceptedVideo = null;
+            bool storedResult = false;
+            long recoveryVisit = _videoInputVisit;
             CreateOperationTicket? ticket = null;
             Func<bool>? continuePickedVideo = null;
             Func<bool>? continueInpaint = null;
@@ -970,9 +976,11 @@ namespace PaRuX.Views
                     _progress.Value = Math.Clamp(job.ProgressPercent, 0, 100);
                     _status.Text = LongJobProgressPresenter.Line(job.Stage, job.ProgressPercent, job.EtaSeconds, jobClock.Elapsed, PaRuX.Services.UiText.IsItalian);
                 });
-                var (asset, jobProvenance) = await RunWithCompanionConsentAsync(request, type, progress, ticket.Token, continueInpaint ?? continuePickedVideo);
+                var (asset, jobProvenance) = await RunWithCompanionConsentAsync(request, type, progress, ticket.Token,
+                    continueInpaint ?? continuePickedVideo, type == "video" ? review => acceptedVideo = review : null);
                 // Keep the existing collection of finished local jobs, even if the canvas retired.
                 string path = await SaveMediaAssetAsync(asset, type, ticket.Token);
+                storedResult = true;
                 if (continueInpaint?.Invoke() == false) { FinishOperation(ticket); return; }
                 _lastOutput.Text = T("Output: ", "Output: ") + path;
                 ShowResult(path);
@@ -1013,10 +1021,17 @@ namespace PaRuX.Views
             catch (OperationCanceledException)
             {
                 FinishOperation(ticket, (continueInpaint ?? continuePickedVideo)?.Invoke() == false ? null
-                    : T("Generation cancelled.", "Generazione annullata."));
+                    : type == "video"
+                        ? T("Stopped waiting for the video. Cancellation is not yet confirmed.", "Attesa del video interrotta. L’annullamento non è ancora confermato.")
+                        : T("Generation cancelled.", "Generazione annullata."));
             }
             catch (MediaDependencyJobException ex) { FinishOperation(ticket, continueInpaint?.Invoke() == false ? null : WorkspaceErrorExplainer.StatusLine(T("Generation failed: ", "Generazione non riuscita: "), ex.Message, PaRuX.Services.UiText.IsItalian)); }
             catch (Exception ex) { FinishOperation(ticket, continueInpaint?.Invoke() == false ? null : WorkspaceErrorExplainer.StatusLine(T("Generation failed: ", "Generazione non riuscita: "), ex.Message, PaRuX.Services.UiText.IsItalian)); }
+            finally
+            {
+                if (!storedResult && acceptedVideo is { } interrupted)
+                    OfferInterruptedVideoReview(interrupted, recoveryVisit);
+            }
         }
 
         private async Task<(MediaAsset Asset, MediaJobProvenance? Provenance)> RunWithCompanionConsentAsync(
@@ -1024,7 +1039,7 @@ namespace PaRuX.Views
             string jobType,
             IProgress<MediaJobStatus> progress,
             CancellationToken ct,
-            Func<bool>? stillCurrent = null)
+            Func<bool>? stillCurrent = null, Action<CreateVideoJobReview>? acceptedVideo = null)
         {
             void CheckCurrent()
             {
@@ -1035,7 +1050,7 @@ namespace PaRuX.Views
             try
             {
                 CheckCurrent();
-                return await MediaJobClient.Current.RunWithReceiptAsync(request, progress, ct);
+                return await MediaJobClient.Current.RunWithReceiptAsync(request, progress, ct, acceptedVideo);
             }
             catch (MediaDependencyJobException failure)
             {
@@ -1116,7 +1131,7 @@ namespace PaRuX.Views
                 _progress.Value = 0;
                 _status.Text = T("Companions installed. Retrying the media job once…", "Componenti installati. Nuovo tentativo del job multimediale una volta…");
                 CheckCurrent();
-                return await MediaJobClient.Current.RunWithReceiptAsync(request, progress, ct);
+                return await MediaJobClient.Current.RunWithReceiptAsync(request, progress, ct, acceptedVideo);
             }
         }
 
@@ -1478,6 +1493,7 @@ namespace PaRuX.Views
                 _status.Text = T("A Create job is still running. Cancel it first, or wait for it to finish.", "Un job di Crea è ancora in esecuzione. Annullalo prima oppure attendi che finisca.");
                 return null;
             }
+            ClearInterruptedVideoReview();
             _operationMessageSticky = false;
             _progress.Value = 0;
             _progress.Visibility = Visibility.Visible;

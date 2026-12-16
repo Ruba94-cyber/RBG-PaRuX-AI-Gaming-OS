@@ -1,0 +1,98 @@
+using System;
+using System.IO;
+using System.Net.Http;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using PaRuX.Services;
+
+namespace PaRuX.Views;
+
+public sealed partial class CreateWorkspaceView
+{
+    private readonly StackPanel _videoJobReviewPanel = new() { Visibility = Visibility.Collapsed, Spacing = 4 };
+    private readonly Button _videoJobReviewButton = new();
+    private readonly TextBlock _videoJobReviewText = new() { TextWrapping = TextWrapping.Wrap };
+    private CreateVideoJobReview? _interruptedVideoJob;
+    private CancellationTokenSource? _videoJobReviewRead;
+
+    private UIElement BuildInterruptedVideoReview()
+    {
+        _videoJobReviewButton.Content = new TextBlock { Text = T("Check interrupted video job", "Controlla il job video interrotto"),
+            TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetAutomationId(_videoJobReviewButton, "Create_Video_CheckInterruptedJob");
+        AutomationProperties.SetHelpText(_videoJobReviewButton, T("Check only the last accepted job. Nothing will start or be saved.",
+            "Controlla solo l’ultimo job accettato. Non avvia nulla e non salva file."));
+        AutomationProperties.SetLiveSetting(_videoJobReviewText, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        _videoJobReviewButton.Click += async (_, _) => await CheckInterruptedVideoAsync();
+        _videoJobReviewPanel.Children.Add(_videoJobReviewButton);
+        _videoJobReviewPanel.Children.Add(_videoJobReviewText);
+        return _videoJobReviewPanel;
+    }
+
+    private bool OwnsInterruptedVideoVisit(long visit) => _createLoaded && Visibility == Visibility.Visible
+        && _selectedMode == "Video" && _videoInputVisit == visit && !GamingManager.Current.IsActive;
+
+    private void ClearInterruptedVideoReview()
+    {
+        _interruptedVideoJob = null;
+        var pending = _videoJobReviewRead;
+        _videoJobReviewRead = null;
+        try { pending?.Cancel(); }
+        catch (Exception ex) when (ex is ObjectDisposedException or AggregateException) { }
+        _videoJobReviewText.Text = string.Empty;
+        _videoJobReviewPanel.Visibility = Visibility.Collapsed;
+    }
+
+    private void OfferInterruptedVideoReview(CreateVideoJobReview review, long visit)
+    {
+        if (!OwnsInterruptedVideoVisit(visit)) return;
+        _interruptedVideoJob = review;
+        _videoJobReviewText.Text = T("This job was accepted. Check its state before starting another video.",
+            "Il job è stato accettato. Controlla il suo stato prima di avviare un altro video.");
+        _videoJobReviewButton.IsEnabled = true;
+        _videoJobReviewPanel.Visibility = Visibility.Visible;
+    }
+
+    private async Task CheckInterruptedVideoAsync()
+    {
+        if (_interruptedVideoJob is not { } review || _videoJobReviewRead is not null || _operations.IsBusy) return;
+        long visit = _videoInputVisit;
+        if (!OwnsInterruptedVideoVisit(visit)) return;
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        _videoJobReviewRead = lifetime;
+        _videoJobReviewButton.IsEnabled = false;
+        bool OwnsReview() => OwnsInterruptedVideoVisit(visit) && !_operations.IsBusy
+            && ReferenceEquals(_interruptedVideoJob, review) && ReferenceEquals(_videoJobReviewRead, lifetime);
+        _videoJobReviewText.Text = T("Checking the original local job…", "Controllo del job locale originale…");
+        string? status = null;
+        try
+        {
+            status = await review.ReadAsync(OwnsReview, PaRuXServerController.TryReadReviewedCoreIdentity,
+                MediaJobClient.ReadReviewedVideoJobAsync, lifetime.Token);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException
+            or IOException or InvalidOperationException or LocalAiException or UnauthorizedAccessException) { }
+        finally
+        {
+            if (OwnsReview())
+            {
+                _videoJobReviewText.Text = status switch
+                {
+                    "queued" => T("Original video job: queued.", "Job video originale: in coda."),
+                    "running" => T("Original video job: running.", "Job video originale: in esecuzione."),
+                    "cancelling" => T("Original video job: cancellation still pending.", "Job video originale: annullamento ancora in corso."),
+                    "completed" => T("Core reports completion. This check did not retrieve or save the video.", "Il Core segnala il completamento. Questo controllo non ha recuperato né salvato il video."),
+                    "failed" => T("Original video job: failed.", "Job video originale: non riuscito."),
+                    "cancelled" => T("Original video job: Core confirmed cancellation.", "Job video originale: il Core ha confermato l’annullamento."),
+                    _ => T("The original job could not be confirmed on the same local Core. No new job was started.", "Non è stato possibile confermare il job originale sullo stesso Core locale. Nessun nuovo job è stato avviato.")
+                };
+                _videoJobReviewButton.IsEnabled = true;
+            }
+            if (ReferenceEquals(_videoJobReviewRead, lifetime)) _videoJobReviewRead = null;
+        }
+    }
+}

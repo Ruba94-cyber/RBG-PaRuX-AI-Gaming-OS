@@ -22,8 +22,18 @@ namespace PaRuX.Services
             (await RunCoreAsync(null, progress, ct, null, jobId, expectedType).ConfigureAwait(false)).Asset;
 
         internal Task<(MediaAsset Asset, MediaJobProvenance? Provenance)> RunWithReceiptAsync(
-            MediaJobRequest request, IProgress<MediaJobStatus> progress, CancellationToken ct) =>
-            RunCoreAsync(request, progress, ct, null, null);
+            MediaJobRequest request, IProgress<MediaJobStatus> progress, CancellationToken ct,
+            Action<CreateVideoJobReview>? acceptedVideo = null) =>
+            RunCoreAsync(request, progress, ct, null, null, acceptedVideo: acceptedVideo);
+
+        internal static async Task<CreateVideoJobReview.StatusResponse?> ReadReviewedVideoJobAsync(
+            WorkflowQueueIdentity core, string id, CancellationToken ct)
+        {
+            if (!MediaJobReceiptPolicy.IsJobId(id)) return null;
+            return await MediaCheckpointsClient.SendReviewedAsync<CreateVideoJobReview.StatusResponse>(core,
+                "/api/v2/mobile/media-jobs/" + id, null, ct, method: HttpMethod.Get,
+                maximumResponseBytes: 32 * 1024, timeout: TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        }
 
         /// <summary>Asks the server about one job. Job is null when the server answered 404; Reachable is false when it could not be asked.</summary>
         public async Task<(MediaJobStatus? Job, bool Reachable)> TryGetStatusAsync(string jobId, CancellationToken ct)
@@ -51,7 +61,7 @@ namespace PaRuX.Services
         private async Task<(MediaAsset Asset, MediaJobProvenance? Provenance)> RunCoreAsync(
             MediaJobRequest? request, IProgress<MediaJobStatus> progress, CancellationToken ct,
             Action<string>? onJobCreated, string? existingJobId, string? expectedType = null,
-            Action? verifyBeforeCreate = null)
+            Action? verifyBeforeCreate = null, Action<CreateVideoJobReview>? acceptedVideo = null)
         {
             if (existingJobId is not null && !MediaJobReceiptPolicy.IsJobId(existingJobId))
                 throw new LocalAiException("The saved media job identifier is unreadable.");
@@ -67,6 +77,8 @@ namespace PaRuX.Services
                     create.Headers.Add("X-PaRuX-Token", server.Token);
                     create.Content = JsonContent.Create(request);
                     verifyBeforeCreate?.Invoke();
+                    var reviewedCore = expectedType == "video" && acceptedVideo is not null
+                        ? PaRuXServerController.TryReadReviewedCoreIdentity() : null;
                     ct.ThrowIfCancellationRequested();
                     using HttpResponseMessage accepted = await Http.SendAsync(create, ct).ConfigureAwait(false);
                     MediaJobStatus? created = await accepted.Content.ReadFromJsonAsync<MediaJobStatus>(cancellationToken: ct).ConfigureAwait(false);
@@ -77,6 +89,9 @@ namespace PaRuX.Services
                     if (!MediaJobReceiptPolicy.Matches(created, created.Id, expectedType))
                         throw new LocalAiException("Core returned an unconfirmed media job receipt.");
                     jobId = created.Id;
+                    if (reviewedCore is not null && CreateVideoJobReview.Capture(server, reviewedCore,
+                            PaRuXServerController.TryReadReviewedCoreIdentity(), created) is { } reviewed)
+                        acceptedVideo?.Invoke(reviewed);
                 }
                 onJobCreated?.Invoke(jobId);
 

@@ -1,0 +1,121 @@
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using PaRuX.Contracts;
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class CreateVideoJobReviewTests
+{
+    private const string Id = "123456789012345678901234567890ab";
+    private static readonly DateTime Boot = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    private static readonly WorkflowQueueIdentity Core = new(new Uri("http://127.0.0.1:9200/"), "token", 19, 27,
+        Boot.Ticks, "Core", "Bootstrap");
+
+    private static ServerBootstrap Bootstrap() =>
+        new() { Endpoint = Core.Endpoint.ToString(), Token = Core.OwnerToken, ProcessId = Core.ProcessId, StartedUtc = Boot };
+
+    private static MediaJobStatus Accepted() => new() { Id = Id, Type = "video", Status = "queued" };
+
+    [Fact]
+    public void Capture_requires_exact_bootstrap_and_does_not_inherit_missing_other_or_replaced_peer_receipts()
+    {
+        Assert.NotNull(CreateVideoJobReview.Capture(Bootstrap(), Core, Core, Accepted()));
+        var other = Core with { ProcessStartUtcTicks = 28 };
+        Assert.Null(CreateVideoJobReview.Capture(Bootstrap(), Core, other, Accepted()));
+        Assert.Null(CreateVideoJobReview.Capture(Bootstrap(), null, Core, Accepted()));
+        var bootstrap = Bootstrap();
+        bootstrap.StartedUtc = Boot.AddTicks(1);
+        Assert.Null(CreateVideoJobReview.Capture(bootstrap, Core, Core, Accepted()));
+        var job = Accepted();
+        job.Type = "image";
+        Assert.Null(CreateVideoJobReview.Capture(Bootstrap(), Core, Core, job));
+        job = Accepted();
+        job.Id = "not-a-job";
+        Assert.Null(CreateVideoJobReview.Capture(Bootstrap(), Core, Core, job));
+    }
+
+    [Theory]
+    [InlineData("queued", "queued")]
+    [InlineData("running", "running")]
+    [InlineData("cancelling", "cancelling")]
+    [InlineData("completed", "completed")]
+    [InlineData("failed", "failed")]
+    [InlineData("cancelled", "cancelled")]
+    [InlineData("unknown", null)]
+    public async Task Checks_only_original_job_and_reports_only_an_admitted_coarse_state(string status, string? expected)
+    {
+        var review = Assert.IsType<CreateVideoJobReview>(CreateVideoJobReview.Capture(Bootstrap(), Core, Core, Accepted()));
+        int reads = 0;
+        var result = await review.ReadAsync(() => true, () => Core, (identity, id, _) =>
+        {
+            reads++;
+            Assert.Same(Core, identity);
+            Assert.Equal(Id, id);
+            return Task.FromResult<CreateVideoJobReview.StatusResponse?>(new(Id, "video", status));
+        }, default);
+        Assert.Equal(expected, result);
+        Assert.Equal(1, reads);
+    }
+
+    [Fact]
+    public async Task Retired_visit_or_replaced_core_prevents_dispatch_and_discards_late_observation()
+    {
+        var review = Assert.IsType<CreateVideoJobReview>(CreateVideoJobReview.Capture(Bootstrap(), Core, Core, Accepted()));
+        var other = Core with { ProcessStartUtcTicks = 28 };
+        Assert.Null(await review.ReadAsync(() => true, () => other, (_, _, _) => throw new InvalidOperationException(), default));
+        Assert.Null(await review.ReadAsync(() => false, () => Core, (_, _, _) => throw new InvalidOperationException(), default));
+        WorkflowQueueIdentity current = Core;
+        Assert.Null(await review.ReadAsync(() => true, () => current, (_, _, _) =>
+        {
+            current = other;
+            return Task.FromResult<CreateVideoJobReview.StatusResponse?>(new(Id, "video", "completed"));
+        }, default));
+        bool owns = true;
+        Assert.Null(await review.ReadAsync(() => owns, () => Core, (_, _, _) =>
+        {
+            owns = false;
+            return Task.FromResult<CreateVideoJobReview.StatusResponse?>(new(Id, "video", "cancelled"));
+        }, default));
+        Assert.Null(await review.ReadAsync(() => true, () => Core, (_, _, _) => throw new InvalidOperationException(), new CancellationToken(true)));
+    }
+
+    [Theory]
+    [InlineData("123456789012345678901234567890cd", "video")]
+    [InlineData(Id, "image")]
+    public async Task Refuses_wrong_job_or_type_even_after_valid_capture(string id, string type)
+    {
+        var review = Assert.IsType<CreateVideoJobReview>(CreateVideoJobReview.Capture(Bootstrap(), Core, Core, Accepted()));
+        Assert.Null(await review.ReadAsync(() => true, () => Core,
+            (_, _, _) => Task.FromResult<CreateVideoJobReview.StatusResponse?>(new(id, type, "completed")), default));
+    }
+
+    [Fact]
+    public void Review_uses_only_metadata_on_same_attested_core_and_is_not_resume_or_save()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/CreateWorkspaceView.VideoRecovery.cs"));
+        Assert.Contains("OwnsInterruptedVideoVisit(visit)", view);
+        Assert.Contains("TryReadReviewedCoreIdentity", view);
+        Assert.Contains("MediaJobClient.ReadReviewedVideoJobAsync", view);
+        Assert.DoesNotContain("SaveMediaAssetAsync(", view);
+        Assert.DoesNotContain("GenerateMediaAsync(", view);
+        Assert.DoesNotContain("AttachAsync(", view);
+
+        string client = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/MediaJobClient.cs"));
+        int a = client.IndexOf("ReadReviewedVideoJobAsync", StringComparison.Ordinal);
+        int b = client.IndexOf("TryGetStatusAsync", a, StringComparison.Ordinal);
+        Assert.True(a >= 0 && b > a);
+        var read = client[a..b];
+        Assert.Contains("SendReviewedAsync", read);
+        Assert.Contains("/api/v2/mobile/media-jobs/", read);
+        Assert.Contains("method: HttpMethod.Get", read);
+        Assert.DoesNotContain("/api/v1/jobs/", read);
+        Assert.DoesNotContain("EnsureRunning", read);
+    }
+}
