@@ -108,7 +108,7 @@ public sealed class JvmImportTopologyTests : IDisposable
         Assert.Contains(_graph.GetNeighborhood(caller.Id)!.OutgoingRelations, relation => relation.Id == owner.Id);
 
         sql.CommandText = "SELECT epoch FROM semantic_jvm_import_topology WHERE alias='fixture';";
-        Assert.Equal(2L, sql.ExecuteScalar());
+        Assert.Equal(3L, sql.ExecuteScalar());
         Assert.Equal(0, Assert.Single(reopened.Sync(_request).Repositories).ChangedFiles);
         Assert.Empty(projected);
     }
@@ -173,7 +173,89 @@ public sealed class JvmImportTopologyTests : IDisposable
         Assert.Contains(_graph.GetNeighborhood(caller.Id)!.OutgoingRelations, relation => relation.Id == owner.Id);
 
         sql.CommandText = "SELECT epoch FROM semantic_jvm_import_topology WHERE alias='fixture';";
-        Assert.Equal(2L, sql.ExecuteScalar());
+        Assert.Equal(3L, sql.ExecuteScalar());
+    }
+
+    [Theory]
+    [InlineData(".java")]
+    [InlineData(".kt")]
+    public void Comment_and_multiline_string_examples_are_not_imports(string extension)
+    {
+        bool kotlin = extension == ".kt";
+        var lines = new List<string>
+        {
+            "// /* not a block opener",
+            "/* Documentation",
+            "import demo.CommentOnly;",
+            kotlin ? "/* Kotlin nested */" : "another comment line",
+            "import demo.AfterNested;",
+            "*/",
+            kotlin ? "import demo.Actual as LocalAlias // keep" : "import demo.Actual; // keep",
+            kotlin ? "val banner = \"\"\"" : "class Caller { String banner = \"\"\"",
+            "import demo.StringOnly;",
+            "\"\"\";",
+            kotlin ? "val literal = \"/*\"" : "String literal = \"/*\";",
+            "// ordinary comment"
+        };
+        Assert.Equal(new[] { "demo.Actual" }, RepoIndexService.ExtractImportSpecs("Caller" + extension, lines.ToArray()));
+    }
+
+    [Theory]
+    [InlineData(".java", "/*")]
+    [InlineData(".kt", "/*")]
+    [InlineData(".java", "String text = \"\"\"")]
+    [InlineData(".kt", "val text = \"\"\"")]
+    public void Unterminated_lexical_region_does_not_certify_an_import(string extension, string opener)
+    {
+        Assert.Equal(new[] { "demo.Actual" }, RepoIndexService.ExtractImportSpecs("Caller" + extension,
+            ["/* single-line closed comment */", "import demo.Actual;", opener, "import demo.NotCode;"]));
+    }
+
+    [Theory]
+    [InlineData(".java")]
+    [InlineData(".kt")]
+    public void Epoch_three_removes_comment_edges_without_replacing_files_or_unrelated_owner_links(string extension)
+    {
+        string importer = "Caller" + extension;
+        string actual = "Actual" + extension, example = "Example" + extension;
+        Write(importer, "/*\nimport demo.Example;\n*/\nimport demo.Actual;\nclass Caller {}\n");
+        Write(actual, "class Actual {}");
+        Write(example, "class Example {}");
+        Sync();
+
+        ContextEntityDto caller = File(importer);
+        string symbol = Declaration(importer, "Caller").Id;
+        string scope = caller.Source![..^importer.Length];
+        string actualId = File(actual).Id, exampleId = File(example).Id;
+        var owner = AddOwnerLink(caller, exampleId);
+        if (!Imports(importer).Any(edge => edge.ToEntityId == exampleId))
+            _graph.CreateRelation(new CreateContextRelationRequest
+                { FromEntityId = caller.Id, ToEntityId = exampleId, Source = scope, RelationType = "DEPENDS_ON" });
+        Assert.Equal(2, Imports(importer).Count);
+
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Path.Combine(_state, "semantic-index-v2.db"), Pooling = false }.ToString());
+        db.Open();
+        using var sql = db.CreateCommand();
+        sql.CommandText = "UPDATE semantic_jvm_import_topology SET epoch = 2 WHERE alias='fixture';";
+        Assert.Equal(1, sql.ExecuteNonQuery());
+
+        var projected = new List<string>();
+        _projector.AfterFileProjectedForTest = projected.Add;
+        var reopened = new SemanticIndexV2Service(_state, _projector);
+        var report = Assert.Single(reopened.Sync(_request).Repositories);
+        Assert.False(report.FullRebuild);
+        Assert.Equal(0, report.ChangedFiles);
+        Assert.Empty(projected);
+        Assert.Equal(caller.Id, File(importer).Id);
+        Assert.Equal(actualId, Assert.Single(Imports(importer)).ToEntityId);
+        Assert.Equal(symbol, Declaration(importer, "Caller").Id);
+        Assert.Contains(_graph.GetNeighborhood(caller.Id)!.OutgoingRelations, relation => relation.Id == owner.Id);
+
+        Write(importer, "import demo.Example;\nimport demo.Actual;\nclass Caller {}\n");
+        Assert.Equal(1, Assert.Single(reopened.Sync(_request).Repositories).ChangedFiles);
+        Assert.Equal(new[] { importer }, projected);
+        Assert.Contains(Imports(importer), relation => relation.ToEntityId == exampleId);
     }
 
     private SemanticRepositorySyncResult Sync() => Assert.Single(_service.Sync(_request).Repositories);

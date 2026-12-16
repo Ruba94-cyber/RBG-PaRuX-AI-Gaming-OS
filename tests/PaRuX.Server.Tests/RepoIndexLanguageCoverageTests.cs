@@ -67,7 +67,8 @@ public sealed class RepoIndexLanguageCoverageTests : IDisposable
         Assert.Equal(new[]
         {
             ("Widget", 1), ("Title", 4), ("this[]", 6), ("first", 7), ("second", 8),
-            ("Notice", 9), ("NoticeAgain", 10), ("Custom", 11)
+            ("Notice", 9), ("NoticeAgain", 10), ("Custom", 11),
+            ("indexer Widget.this[]/1", 6)
         }, symbols.Select(symbol => (symbol.Name, symbol.LineNumber)));
         Assert.Equal("private string first", symbols.Single(symbol => symbol.Name == "first").Signature);
         Assert.Equal("private string second", symbols.Single(symbol => symbol.Name == "second").Signature);

@@ -1351,6 +1351,72 @@ public sealed class RepoIndexService
     private static readonly Regex KotlinExplicitImport = new(
         JvmExplicitImportPrefix + @"(?:\s+as\s+[A-Za-z_]\w*)?\s*;?\s*(?://.*)?$",
         RegexOptions.Compiled | RegexOptions.NonBacktracking);
+    // The existing JVM recognizer supports one-line explicit imports. Ignore
+    // lookalike lines inside block comments or multi-line string literals before
+    // giving them a file edge; this is lexical masking, not a JVM parser.
+    private sealed class JvmImportLexicalState(bool kotlin)
+    {
+        private int _commentDepth;
+        private bool _tripleQuoted;
+        internal bool CanReadImport => _commentDepth == 0 && !_tripleQuoted;
+
+        internal void Observe(ReadOnlySpan<char> line)
+        {
+            for (int i = 0; i < line.Length; i++)
+            {
+                char current = line[i];
+                char next = i + 1 < line.Length ? line[i + 1] : '\0';
+                if (_commentDepth > 0)
+                {
+                    if (current == '*' && next == '/')
+                    {
+                        _commentDepth--;
+                        i++;
+                    }
+                    else if (kotlin && current == '/' && next == '*')
+                    {
+                        _commentDepth++;
+                        i++;
+                    }
+                    continue;
+                }
+
+                if (_tripleQuoted)
+                {
+                    // Kotlin raw string quotes are not backslash-escaped; Java text block quotes can be.
+                    if (!kotlin && current == '\\') i++;
+                    else if (current == '"' && next == '"' && i + 2 < line.Length && line[i + 2] == '"')
+                    {
+                        _tripleQuoted = false;
+                        i += 2;
+                    }
+                    continue;
+                }
+
+                if (current == '/' && next == '/') return;
+                if (current == '/' && next == '*')
+                {
+                    _commentDepth = 1;
+                    i++;
+                }
+                else if (current == '"' && next == '"' && i + 2 < line.Length && line[i + 2] == '"')
+                {
+                    _tripleQuoted = true;
+                    i += 2;
+                }
+                else if (current is '\'' or '"' || kotlin && current == '`')
+                {
+                    char quote = line[i++];
+                    for (; i < line.Length; i++)
+                    {
+                        if (line[i] == quote) break;
+                        if (line[i] == '\\' && quote != '`') i++;
+                    }
+                }
+            }
+        }
+    }
+
     private static readonly Regex CallIdentifier = new(
         @"\b([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>\r\n]{0,120}>)?\s*\(",
         RegexOptions.Compiled, TimeSpan.FromSeconds(1));
@@ -1364,9 +1430,16 @@ public sealed class RepoIndexService
         string extension = Path.GetExtension(sourcePath).ToLowerInvariant();
         var specs = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        JvmImportLexicalState? jvm = extension is ".java" or ".kt" ? new(extension == ".kt") : null;
         foreach (string line in lines.Take(20_000))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (jvm is not null)
+            {
+                bool canReadImport = jvm.CanReadImport;
+                jvm.Observe(line);
+                if (!canReadImport) continue;
+            }
             Match match = Match.Empty;
             try
             {
