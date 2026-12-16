@@ -120,7 +120,109 @@ public sealed partial class ChatView
                 && check.IsLoaded && ReferenceEquals(check.XamlRoot, root) && OwnsComposerVisit(owner, visit);
             await session.CheckDisplayedStoryNarrationAsync(owner, revision, marker, receipt, Owns);
         };
+        if (StoryNarrationWav.SupportsValidationSample(receipt))
+        {
+            var sample = BuildActionButton("", T("Save speech validation sample", "Salva campione vocale di collaudo"));
+            AutomationProperties.SetAutomationId(sample, "StoryNarrationSaveSpeechValidationSample");
+            sample.Click += async (_, _) =>
+                await SaveStorySpeechSampleAsync(sample, owner, marker, receipt, visit, revision);
+            row.Children.Add(sample);
+        }
         return row;
+    }
+
+    private async Task SaveStorySpeechSampleAsync(Button trigger, Conversation owner, ChatMessage marker,
+        StoryNarrationReceipt receipt, ComposerAttachmentVisit? visit, long revision)
+    {
+        if (XamlRoot is not { } root || !trigger.IsEnabled) return;
+        var session = ChatSession.Current;
+        var gaming = GamingManager.Current;
+        using var lifetime = new CancellationTokenSource();
+        if (ChatCharacterReferencePolicy.CaptureDisplayedNarrationVerification(owner, marker, receipt) is not { } selection)
+        {
+            ShowStaleNarration();
+            return;
+        }
+        bool Current() => !lifetime.IsCancellationRequested && !gaming.IsActive && IsLoaded
+            && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root) && trigger.IsLoaded
+            && ReferenceEquals(trigger.XamlRoot, root) && session.ConversationRevision == revision
+            && OwnsComposerVisit(owner, visit) && ChatCharacterReferencePolicy.MatchesNarrationVerification(owner, selection);
+        if (!Current()) return;
+
+        int last = (receipt.Frames - StoryNarrationWav.ValidationSampleRate) / 16;
+        var start = new TextBox { Header = T($"Start in milliseconds (0–{last})", $"Inizio in millisecondi (0–{last})"), Text = "0", MaxLength = 5 };
+        AutomationProperties.SetAutomationId(start, "StoryNarrationSpeechSampleStart");
+        var prompt = new ContentDialog
+        {
+            XamlRoot = root,
+            Title = T("Save a one-second speech validation sample", "Salva un campione vocale di collaudo di un secondo"),
+            Content = new StackPanel { Spacing = 8, Children = { start, new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap,
+                Text = T("Choose a local folder that does not sync. PaRuX saves a separate WAV without changing the scene, starting a model, or uploading the sample.",
+                    "Scegli una cartella locale non sincronizzata. PaRuX salva un WAV separato senza cambiare la scena, avviare un modello o caricare il campione.")
+            } } },
+            PrimaryButtonText = T("Choose local folder", "Scegli cartella locale"),
+            CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
+        };
+        int offset = 0;
+        bool ReadOffset() => int.TryParse(start.Text, System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out offset) && offset >= 0 && offset <= last;
+        start.TextChanged += (_, _) => prompt.IsPrimaryButtonEnabled = Current() && ReadOffset();
+        int? confirmed = null;
+        prompt.PrimaryButtonClick += (_, args) =>
+        {
+            if (!Current() || !ReadOffset()) { args.Cancel = true; return; }
+            confirmed = offset;
+        };
+        void Retire()
+        {
+            lifetime.Cancel();
+            void Hide() { try { prompt.Hide(); } catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { } }
+            if (DispatcherQueue.HasThreadAccess) Hide(); else DispatcherQueue.TryEnqueue(Hide);
+        }
+        void OnUnload(object sender, RoutedEventArgs args) => Retire();
+        void OnGaming(object? sender, EventArgs args) { if (gaming.IsActive) Retire(); }
+        trigger.IsEnabled = false;
+        session.ConversationChanged += Retire;
+        gaming.StateChanged += OnGaming;
+        Unloaded += OnUnload;
+        trigger.Unloaded += OnUnload;
+        long? visibility = null;
+        try
+        {
+            visibility = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => { if (Visibility != Visibility.Visible) Retire(); });
+            if (!Current() || await prompt.ShowAsync() != ContentDialogResult.Primary
+                || !Current() || confirmed is not int startMs) return;
+            var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
+            StorageFolder? folder = await picker.PickSingleFolderAsync();
+            if (folder is null || !Current()) return;
+            var audio = await session.ReadStorySpeechValidationSampleAsync(owner, selection, startMs, Current, lifetime.Token);
+            if (!Current()) return;
+            string name = await StoryNarrationWav.SaveValidationSampleCopyAsync(folder.Path, audio, Current, lifetime.Token);
+            if (Current())
+                ShowTransientStatus(T($"Saved {name} in the selected folder. No model was started.",
+                    $"Salvato {name} nella cartella selezionata. Nessun modello è stato avviato."));
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException or InvalidOperationException
+            or System.Security.SecurityException or System.Runtime.InteropServices.COMException)
+        {
+            if (Current()) ShowTransientStatus(T("The local WAV sample could not be saved.",
+                "Non è stato possibile salvare il campione WAV locale."));
+        }
+        finally
+        {
+            if (visibility is long callback) UnregisterPropertyChangedCallback(VisibilityProperty, callback);
+            trigger.Unloaded -= OnUnload;
+            Unloaded -= OnUnload;
+            gaming.StateChanged -= OnGaming;
+            session.ConversationChanged -= Retire;
+            if (trigger.IsLoaded) trigger.IsEnabled = true;
+        }
     }
 
     private async Task ToggleStoryNarrationAsync(Button button, Conversation owner, ChatMessage marker)

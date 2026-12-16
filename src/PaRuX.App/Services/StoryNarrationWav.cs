@@ -269,6 +269,74 @@ internal static class StoryNarrationWav
         return new(copy, witness.Frames, witness.Rate, witness.Channels);
     }
 
+    internal const int ValidationSampleRate = 16_000;
+
+    internal static bool SupportsValidationSample(StoryNarrationReceipt? receipt) =>
+        IsReceipt(receipt) && receipt is { SampleRate: ValidationSampleRate, Channels: 1, Frames: >= ValidationSampleRate };
+
+    internal static Audio ExtractValidationSample(ReadOnlySpan<byte> original, int startMilliseconds, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (startMilliseconds < 0 || !StoryCanonicalPcm.TryInspect(original, out var witness)
+            || witness.Rate != ValidationSampleRate || witness.Channels != 1
+            || (long)startMilliseconds * 16 + ValidationSampleRate > witness.Frames)
+            throw Invalid();
+        // At 16 kHz every integer millisecond is exactly 16 whole PCM frames.
+        return KeepFrames(original, startMilliseconds * 16, ValidationSampleRate, ValidationSampleRate, 1, ct);
+    }
+
+    internal static async Task<Audio> ReadValidationSampleAsync(string managedRoot, Conversation owner,
+        ChatCharacterReferencePolicy.NarrationPickerSelection selection, int startMilliseconds,
+        Func<bool> ownsView, CancellationToken ct)
+    {
+        bool Current() => ownsView() && ChatCharacterReferencePolicy.MatchesNarrationVerification(owner, selection);
+        ct.ThrowIfCancellationRequested();
+        if (!Current() || selection.Receipt is not { } receipt || !SupportsValidationSample(receipt))
+            throw Invalid();
+        byte[] original = await ReadVerifiedAsync(ScopedDirectory(managedRoot, selection.Target), receipt, ct);
+        if (!Current()) throw Invalid();
+        return ExtractValidationSample(original, startMilliseconds, ct);
+    }
+
+    internal static async Task<string> SaveValidationSampleCopyAsync(string folder, Audio sample,
+        Func<bool> ownsView, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!ownsView() || !StoryCanonicalPcm.TryInspect(sample.Bytes, out var pcm)
+            || pcm is not { Rate: ValidationSampleRate, Channels: 1, Frames: ValidationSampleRate })
+            throw Invalid();
+        RequireLocalRoot(folder);
+        RefuseRedirects(folder, allowMissing: false, isDirectory: true);
+        string path = Path.Combine(folder, $"parux-validation-speech-{Guid.NewGuid():N}.wav");
+        string temporary = path + ".partial";
+        bool created = false;
+        try
+        {
+            await using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                4096, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                created = true;
+                await file.WriteAsync(sample.Bytes.AsMemory(), ct);
+                file.Flush(flushToDisk: true);
+            }
+            ct.ThrowIfCancellationRequested();
+            if (!ownsView()) throw Invalid();
+            RefuseRedirects(folder, allowMissing: false, isDirectory: true);
+            byte[] readBack = await ReadBoundedAsync(temporary, sample.Bytes.Length, ct);
+            if (!readBack.AsSpan().SequenceEqual(sample.Bytes) || !ownsView()) throw Invalid();
+            ct.ThrowIfCancellationRequested();
+            RefuseRedirects(folder, allowMissing: false, isDirectory: true);
+            if (!ownsView()) throw Invalid();
+            File.Move(temporary, path, overwrite: false);
+            created = false;
+            return Path.GetFileName(path);
+        }
+        finally
+        {
+            if (created) { try { RefuseRedirects(folder, false, true); File.Delete(temporary); } catch { } }
+        }
+    }
+
     internal static Audio TrimCanonicalPrefix(ReadOnlySpan<byte> original, int milliseconds, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();

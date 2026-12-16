@@ -398,6 +398,12 @@ public sealed partial class ChatSession
         }
     }
 
+    internal Task<StoryNarrationWav.Audio> ReadStorySpeechValidationSampleAsync(Conversation owner,
+        ChatCharacterReferencePolicy.NarrationPickerSelection selection, int startMilliseconds,
+        Func<bool> ownsView, CancellationToken ct) =>
+        StoryNarrationWav.ReadValidationSampleAsync(StoryNarrationRoot, owner, selection, startMilliseconds,
+            () => ReferenceEquals(owner, Conversation) && !GamingManager.Current.IsActive && ownsView(), ct);
+
     internal async Task<byte[]?> ReadStoryNarrationAsync(ChatMessage marker, CancellationToken ct)
     {
         Conversation owner = Conversation;

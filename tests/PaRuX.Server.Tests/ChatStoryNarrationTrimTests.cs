@@ -230,6 +230,72 @@ public sealed class ChatStoryNarrationTrimTests
             root.Path, chat, target, plan, 3, default, 1, silence: true));
     }
 
+    [Fact]
+    public async Task Speech_validation_sample_saves_only_the_exact_one_second_with_original_unchanged()
+    {
+        using var sourceRoot = new Root();
+        using var destination = new Root();
+        var (chat, target) = Story();
+        byte[] waveform = ValidationWave(16_320);
+        string dir = StoryNarrationWav.ScopedDirectory(sourceRoot.Path, target);
+        var original = await StoryNarrationWav.SaveAsync(dir, StoryNarrationWav.Parse(waveform), default);
+        var marker = Attach(chat, target, original.Receipt);
+        var selection = ChatCharacterReferencePolicy.CaptureDisplayedNarrationVerification(chat, marker, original.Receipt)!;
+        Assert.NotNull(selection);
+        var sample = await StoryNarrationWav.ReadValidationSampleAsync(sourceRoot.Path, chat, selection, 20, () => true, default);
+        Assert.Equal((16_000, 16_000, 1), (sample.Frames, sample.Rate, sample.Channels));
+        Assert.Equal(waveform.AsSpan(44 + 320 * 2, 32_000).ToArray(), sample.Bytes[44..]);
+        string leaf = await StoryNarrationWav.SaveValidationSampleCopyAsync(destination.Path, sample, () => true, default);
+        Assert.EndsWith(".wav", leaf);
+        Assert.Equal(sample.Bytes, await File.ReadAllBytesAsync(Path.Combine(destination.Path, leaf)));
+        Assert.Equal(waveform, await File.ReadAllBytesAsync(original.FullPath));
+        Assert.Same(marker, ChatCharacterReferencePolicy.ActiveNarration(chat, target));
+        Assert.Single(Directory.GetFiles(destination.Path));
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => StoryNarrationWav.ReadValidationSampleAsync(
+            sourceRoot.Path, chat, selection, 21, () => true, default));
+        await Assert.ThrowsAsync<InvalidDataException>(() => StoryNarrationWav.ReadValidationSampleAsync(
+            sourceRoot.Path, chat, selection, 0, () => false, default));
+        waveform[^1]++;
+        await File.WriteAllBytesAsync(original.FullPath, waveform);
+        await Assert.ThrowsAsync<InvalidDataException>(() => StoryNarrationWav.ReadValidationSampleAsync(
+            sourceRoot.Path, chat, selection, 0, () => true, default));
+        Attach(chat, target, original.Receipt);
+        await Assert.ThrowsAsync<InvalidDataException>(() => StoryNarrationWav.ReadValidationSampleAsync(
+            sourceRoot.Path, chat, selection, 0, () => true, default));
+    }
+
+    [Fact]
+    public async Task Validation_sample_accepts_whole_second_but_never_pads_converts_or_publishes_after_retirement()
+    {
+        var sample = StoryNarrationWav.ExtractValidationSample(ValidationWave(16_000), 0, default);
+        Assert.Equal(32_044, sample.Bytes.Length);
+        using var validationInput = new MemoryStream(sample.Bytes, writable: false);
+        Assert.True(Wan14BSpeechValidationGraph.IsCanonicalSpeechWav(validationInput));
+        Assert.Throws<InvalidDataException>(() => StoryNarrationWav.ExtractValidationSample(ValidationWave(15_999), 0, default));
+        Assert.Throws<InvalidDataException>(() => StoryNarrationWav.ExtractValidationSample(Wave(), 0, default));
+        Assert.Throws<InvalidDataException>(() => StoryNarrationWav.ExtractValidationSample(ValidationWave(16_000), int.MaxValue, default));
+        using var destination = new Root();
+        int checks = 0;
+        await Assert.ThrowsAsync<InvalidDataException>(() => StoryNarrationWav.SaveValidationSampleCopyAsync(
+            destination.Path, sample, () => ++checks < 2, default));
+        Assert.Empty(Directory.GetFiles(destination.Path));
+    }
+
+    private static byte[] ValidationWave(int frames)
+    {
+        byte[] source = Wave()[..44];
+        Array.Resize(ref source, 44 + frames * 2);
+        BinaryPrimitives.WriteUInt32LittleEndian(source.AsSpan(4), (uint)source.Length - 8);
+        BinaryPrimitives.WriteUInt16LittleEndian(source.AsSpan(22), 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(source.AsSpan(24), 16_000);
+        BinaryPrimitives.WriteUInt32LittleEndian(source.AsSpan(28), 32_000);
+        BinaryPrimitives.WriteUInt16LittleEndian(source.AsSpan(32), 2);
+        BinaryPrimitives.WriteUInt32LittleEndian(source.AsSpan(40), (uint)frames * 2);
+        for (int i = 44; i < source.Length; i++) source[i] = (byte)(i % 251);
+        return source;
+    }
+
     private static byte[] Wave()
     {
         const int frames = 4410; // 100 ms of stereo, 44.1 kHz.
