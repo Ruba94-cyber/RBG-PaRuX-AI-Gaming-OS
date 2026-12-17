@@ -38,6 +38,13 @@ public sealed class ConsoleRawPadNavigator : IDisposable
     private readonly RawPadEdgeTranslator[] _xinputTranslators = { new(), new(), new(), new() };
     private int _xinputScanTicks;
     private bool _winUiKeysSeen;
+    private long _observationRevision;
+    private readonly record struct PollVisit(DispatcherQueueTimer? Timer, long Revision);
+
+    private PollVisit CurrentVisit() => new(_timer, _observationRevision);
+
+    private bool IsCurrentVisit(PollVisit visit) =>
+        ReferenceEquals(visit.Timer, _timer) && visit.Revision == _observationRevision;
 
     /// <summary>
     /// Called by the window when WinUI itself delivers a gamepad navigation key (an Xbox-class pad it handles natively). From then on
@@ -47,6 +54,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
     {
         if (_winUiKeysSeen) return;
         _winUiKeysSeen = true;
+        _observationRevision++;
         Release();
         Log.Write("ConsoleRawPad: WinUI delivers gamepad keys itself; direct pad reading stays off for this launcher visit.");
     }
@@ -130,6 +138,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
     /// <summary>End any observed hold before a different desktop surface can consume the pad.</summary>
     public void SuspendObservation()
     {
+        _observationRevision++;
         ResetXInput();
         Release();
         _ticksToScan = 0;
@@ -137,6 +146,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
 
     public void Stop()
     {
+        _observationRevision++;
         ResetXInput();
         if (_timer is { } timer)
         {
@@ -174,9 +184,11 @@ public sealed class ConsoleRawPadNavigator : IDisposable
     private void OnTick(DispatcherQueueTimer sender, object args)
     {
         if (!ReferenceEquals(sender, _timer)) return;
+        PollVisit visit = CurrentVisit();
         try { Poll(); }
         catch (Exception ex)
         {
+            if (!IsCurrentVisit(visit)) return;
             // One misbehaving device must never stop navigation (or the timer): drop the raw pad, keep reading the others.
             if (DateTime.UtcNow - _lastTickErrorUtc > TimeSpan.FromSeconds(30))
             {
@@ -191,13 +203,17 @@ public sealed class ConsoleRawPadNavigator : IDisposable
     /// <summary>One poll step (internal so a test can drive it without a dispatcher).</summary>
     internal void Poll()
     {
-        DispatcherQueueTimer? visit = _timer;
-        if (!OwnsForeground())
+        PollVisit visit = CurrentVisit();
+        bool foreground = OwnsForeground();
+        if (!IsCurrentVisit(visit)) return;
+        if (!foreground)
         {
             SuspendObservation();
             return;
         }
-        if (SafeGameActive())
+        bool gameActive = SafeGameActive();
+        if (!IsCurrentVisit(visit)) return;
+        if (gameActive)
         {
             if (!_suspendedLogged) { Log.Write("ConsoleRawPad: suspended, a game or Gaming mode is active."); _suspendedLogged = true; }
             Release();
@@ -224,11 +240,15 @@ public sealed class ConsoleRawPadNavigator : IDisposable
         {
             if (_ticksToScan-- > 0) return;
             _ticksToScan = ScanEveryTicks;
-            TryConnect();
+            TryConnect(visit);
             return;
         }
 
-        if (!_source.TryRead(out RawGamepadState? state) || state is null || _mapping is null)
+        IRawGamepadSource source = _source;
+        PadMapping? mapping = _mapping;
+        bool read = source.TryRead(out RawGamepadState? state);
+        if (!IsCurrentVisit(visit) || !ReferenceEquals(_source, source) || !ReferenceEquals(_mapping, mapping)) return;
+        if (!read || state is null || mapping is null)
         {
             Log.Write("ConsoleRawPad: pad disappeared, polling stopped until one is connected again.");
             Release();
@@ -245,18 +265,23 @@ public sealed class ConsoleRawPadNavigator : IDisposable
 
         bool busy;
         try { busy = _busy?.Invoke() ?? false; } catch (Exception) { busy = true; }
-        Xbox360Report report = GenericPadMapper.Map(state, _mapping);
-        DispatchOwned(visit, _translator.Feed(report, _clock(), busy, OverlayOpenNow()));
+        Xbox360Report report = GenericPadMapper.Map(state, mapping);
+        long now = _clock();
+        bool overlay = OverlayOpenNow();
+        if (!IsCurrentVisit(visit) || !ReferenceEquals(_source, source) || !ReferenceEquals(_mapping, mapping)) return;
+        DispatchOwned(visit, _translator.Feed(report, now, busy, overlay));
     }
 
-    private void TryConnect()
+    private void TryConnect(PollVisit visit)
     {
-        if (_source is not null || _winUiKeysSeen || SafeGameActive() || _xinputConnected.Any(c => c))
+        bool OwnsScan() => OwnsPoll(visit) && _source is null && !_xinputConnected.Any(c => c);
+        if (!OwnsScan())
             return;
 
         RawGamepadDeviceInfo[] snapshot;
         try { snapshot = _list().Take(MaximumRawScanCandidates).ToArray(); }
         catch (Exception ex) when (ex is not OutOfMemoryException) { return; }
+        if (!OwnsScan()) return;
 
         var identities = new HashSet<string>(StringComparer.Ordinal);
         var duplicate = new HashSet<string>(StringComparer.Ordinal);
@@ -272,7 +297,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
             if (pick is null || string.IsNullOrWhiteSpace(pick.Id) || duplicate.Contains(pick.Id)
                 || PadMappingPresets.IsXInputFamily(pick.VendorId, pick.ProductId))
                 continue;
-            if (_winUiKeysSeen || SafeGameActive()) return;
+            if (!OwnsScan()) return;
 
             PadMapping? mapping;
             string source;
@@ -280,6 +305,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
             try
             {
                 (mapping, source) = _resolveMapping(pick);
+                if (!OwnsScan()) return;
                 if (mapping is null || mapping.Validate() is not null)
                 {
                     refusedMapping = true;
@@ -287,7 +313,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
                 }
 
                 mappedCandidate = true;
-                if (_winUiKeysSeen || SafeGameActive()) return;
+                if (!OwnsScan()) return;
                 opened = _open(pick.Id);
                 if (opened is null || !string.Equals(opened.DeviceId, pick.Id, StringComparison.Ordinal)) continue;
             }
@@ -299,7 +325,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
                 continue;
             }
 
-            if (_winUiKeysSeen || SafeGameActive()) return;
+            if (!OwnsScan()) return;
             _mapping = mapping;
             _source = opened;
             _translator.Reset();
@@ -307,6 +333,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
             return;
         }
 
+        if (!OwnsScan()) return;
         if (readFault)
         {
             _ticksToScan = ScanEveryTicks * 30;
@@ -318,7 +345,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
         }
     }
 
-    private bool PollXInputSlots(DispatcherQueueTimer? visit)
+    private bool PollXInputSlots(PollVisit visit)
     {
         bool probe = _xinputScanTicks-- <= 0;
         if (probe) _xinputScanTicks = ScanEveryTicks;
@@ -326,10 +353,12 @@ public sealed class ConsoleRawPadNavigator : IDisposable
         try { busy = _busy?.Invoke() ?? false; } catch (Exception) { busy = true; }
         for (int slot = 0; slot < 4; slot++)
         {
-            if (!ReferenceEquals(visit, _timer) || _winUiKeysSeen) return false;
+            if (!IsCurrentVisit(visit) || _winUiKeysSeen) return false;
             if (!_xinputConnected[slot] && !probe) continue;
-            if (!OwnsForeground()) return false;
-            if (!TryReadXInput(slot, out Xbox360Report report))
+            if (!OwnsForeground() || !IsCurrentVisit(visit)) return false;
+            bool read = TryReadXInput(slot, out Xbox360Report report);
+            if (!IsCurrentVisit(visit)) return false;
+            if (!read)
             {
                 if (_xinputConnected[slot])
                 {
@@ -345,15 +374,18 @@ public sealed class ConsoleRawPadNavigator : IDisposable
                 _xinputTranslators[slot].Reset();   // the first frame after connecting is only a baseline
                 Log.Write("ConsoleRawPad: navigating with the XInput (Xbox-class) pad in slot " + slot + ".");
             }
-            if (!DispatchOwned(visit, _xinputTranslators[slot].Feed(report, _clock(), busy, OverlayOpenNow()))) return false;
+            long now = _clock();
+            bool overlay = OverlayOpenNow();
+            if (!IsCurrentVisit(visit)) return false;
+            if (!DispatchOwned(visit, _xinputTranslators[slot].Feed(report, now, busy, overlay))) return false;
         }
         return true;
     }
 
-    private bool OwnsPoll(DispatcherQueueTimer? visit) =>
-        ReferenceEquals(visit, _timer) && !_winUiKeysSeen && !SafeGameActive() && OwnsForeground();
+    private bool OwnsPoll(PollVisit visit) =>
+        IsCurrentVisit(visit) && !_winUiKeysSeen && !SafeGameActive() && OwnsForeground() && IsCurrentVisit(visit);
 
-    private bool DispatchOwned(DispatcherQueueTimer? visit, IReadOnlyList<RawPadNavigationEvent> events)
+    private bool DispatchOwned(PollVisit visit, IReadOnlyList<RawPadNavigationEvent> events)
     {
         if (events.Count == 0) return true;
         // An event can synchronously close/reopen the launcher or hand input to

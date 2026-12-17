@@ -1,3 +1,8 @@
+## 2026-12-17 — Retire launcher controller results across observation changes
+
+- The launcher accepts controller inventory, attach and frame inputs only for the same current observation visit. A foreground reset can invalidate a result even if the polling timer is unchanged; stale readings cannot start a new input hold. XInput priority, display/preferences and automatic play-on-TV behavior are unchanged.
+- Validation against the patch on source matching 291201b: 41/41 exact source-linked navigator, mapping, edge and wiring cases using an inert dispatcher and injected controllers versus 35/41 with the original navigator. Seven plan contracts passed. Native WinUI, Playnite, real pads and physical TV: NOT RUN.
+
 ## 2026-12-17 — Distinguish reported browser response sources from wire evidence
 
 - UAI-06: The read-only response formatter uses the [typed Chromium response fields](https://chromedevtools.github.io/devtools-protocol/tot/Network/#type-Response) to label reported disk cache, prefetch and service-worker responses. Unknown or contradictory flags do not imply a wire verdict. Neither an isolated row nor an empty capture establishes actual network traffic or OS egress confinement. No DevTools commands, browser transport or policy changes.

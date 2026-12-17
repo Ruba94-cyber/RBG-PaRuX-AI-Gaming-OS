@@ -30,11 +30,11 @@ public sealed class RawPadEdgeTranslatorTests
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root.FullName, relative));
         string poll = view[view.IndexOf("internal void Poll()", StringComparison.Ordinal)
-            ..view.IndexOf("private void TryConnect()", StringComparison.Ordinal)];
-        string connect = view[view.IndexOf("private void TryConnect()", StringComparison.Ordinal)
-            ..view.IndexOf(" PollXInputSlots(", view.IndexOf("private void TryConnect()", StringComparison.Ordinal), StringComparison.Ordinal)];
+            ..view.IndexOf("private void TryConnect(PollVisit visit)", StringComparison.Ordinal)];
+        string connect = view[view.IndexOf("private void TryConnect(PollVisit visit)", StringComparison.Ordinal)
+            ..view.IndexOf(" PollXInputSlots(", view.IndexOf("private void TryConnect(PollVisit visit)", StringComparison.Ordinal), StringComparison.Ordinal)];
         int xinput = poll.IndexOf("PollXInputSlots(", StringComparison.Ordinal);
-        Assert.True(xinput >= 0 && xinput < poll.IndexOf("TryConnect();", StringComparison.Ordinal));
+        Assert.True(xinput >= 0 && xinput < poll.IndexOf("TryConnect(visit);", StringComparison.Ordinal));
         Assert.Contains("_list().Take(MaximumRawScanCandidates)", connect);
         Assert.Contains("duplicate.Contains(pick.Id)", connect);
         Assert.Contains("opened.DeviceId, pick.Id, StringComparison.Ordinal", connect);
@@ -72,7 +72,7 @@ public sealed class RawPadEdgeTranslatorTests
         Assert.Contains("if (!PollXInputSlots(visit)) return;", view);
         Assert.Contains("DispatchOwned(visit, _translator.Feed(", view);
         Assert.Contains("if (!DispatchOwned(visit, _xinputTranslators[slot].Feed(", view);
-        Assert.Contains("ReferenceEquals(visit, _timer) && !_winUiKeysSeen && !SafeGameActive()", view);
+        Assert.Contains("IsCurrentVisit(visit) && !_winUiKeysSeen && !SafeGameActive()", view);
         int check = view.IndexOf("if (!OwnsPoll(visit)) return false;", StringComparison.Ordinal);
         int dispatch = view.IndexOf("Dispatch(@event);", StringComparison.Ordinal);
         Assert.True(check >= 0 && check < dispatch);
@@ -88,7 +88,7 @@ public sealed class RawPadEdgeTranslatorTests
         string sampler = File.ReadAllText(Path.Combine(root.FullName, relative));
         string window = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/MainWindow.PadNavigation.cs"));
         int poll = sampler.IndexOf("internal void Poll()", StringComparison.Ordinal);
-        int foreground = sampler.IndexOf("if (!OwnsForeground())", poll, StringComparison.Ordinal);
+        int foreground = sampler.IndexOf("bool foreground = OwnsForeground();", poll, StringComparison.Ordinal);
         int xinput = sampler.IndexOf("if (!PollXInputSlots(", poll, StringComparison.Ordinal);
         Assert.True(poll >= 0 && foreground > poll && xinput > foreground);
         Assert.Contains("SuspendObservation();", sampler[foreground..xinput]);
@@ -97,6 +97,35 @@ public sealed class RawPadEdgeTranslatorTests
         Assert.Contains("window != 0 && window == GetForegroundWindow()", window);
         Assert.Contains("WindowActivationState.Deactivated", window);
         Assert.Contains("_consoleRawPad?.SuspendObservation();", window);
+    }
+
+    [Fact]
+    public void Raw_scan_open_and_sample_cannot_cross_a_same_timer_observation_reset()
+    {
+        const string relative = "src/PaRuX.App/Services/ConsoleRawPadNavigator.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int suspend = view.IndexOf("public void SuspendObservation()", StringComparison.Ordinal);
+        int stop = view.IndexOf("public void Stop()", suspend, StringComparison.Ordinal);
+        Assert.Contains("_observationRevision++;", view[suspend..stop]);
+        Assert.Contains("visit.Revision == _observationRevision;", view);
+
+        int scan = view.IndexOf("private void TryConnect(PollVisit visit)", StringComparison.Ordinal);
+        int inventoryRead = view.IndexOf("_list().Take(", scan, StringComparison.Ordinal);
+        int mappingRead = view.IndexOf("_resolveMapping(pick);", scan, StringComparison.Ordinal);
+        int open = view.IndexOf("opened = _open(pick.Id);", scan, StringComparison.Ordinal);
+        int bind = view.IndexOf("_source = opened;", scan, StringComparison.Ordinal);
+        Assert.Contains("if (!OwnsScan()) return;", view[inventoryRead..mappingRead]);
+        Assert.Contains("if (!OwnsScan()) return;", view[mappingRead..open]);
+        Assert.Contains("if (!OwnsScan()) return;", view[open..bind]);
+
+        int read = view.IndexOf("source.TryRead(out RawGamepadState?", StringComparison.Ordinal);
+        int sleep = view.IndexOf("PadFrameControls.IsAsleepFrame(state)", read, StringComparison.Ordinal);
+        int mappedFeed = view.IndexOf("_translator.Feed(report, now", sleep, StringComparison.Ordinal);
+        Assert.Contains("if (!IsCurrentVisit(visit) || !ReferenceEquals(_source, source)", view[read..sleep]);
+        Assert.Contains("if (!IsCurrentVisit(visit) || !ReferenceEquals(_source, source)", view[sleep..mappedFeed]);
     }
 
     [Fact]
@@ -110,7 +139,7 @@ public sealed class RawPadEdgeTranslatorTests
 
         int poll = view.IndexOf("internal void Poll()", StringComparison.Ordinal);
         int check = view.IndexOf("if (PadFrameControls.IsAsleepFrame(state))", poll, StringComparison.Ordinal);
-        int map = view.IndexOf("GenericPadMapper.Map(state, _mapping)", poll, StringComparison.Ordinal);
+        int map = view.IndexOf("GenericPadMapper.Map(state, mapping)", poll, StringComparison.Ordinal);
         Assert.True(poll >= 0 && poll < check && check < map);
         Assert.Contains("_translator.Reset();", view[check..map]);
 
