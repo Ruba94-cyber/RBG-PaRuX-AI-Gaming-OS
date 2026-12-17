@@ -77,6 +77,11 @@ internal static class TextStoryboardPlanning
             case TextStoryStartCommand when before is null && closed is null && IsStoryboardRenameTitle(content):
                 action = StoryTextStart;
                 break;
+            case TextStoryRenameCommand when before is not null && IsStoryboardRenameTitle(content)
+                && content != before.Title:
+                action = StoryTextRename;
+                parent = before.ReopenedById ?? before.ScopeId;
+                break;
             case TextStoryReopenCommand when before is null && closed is not null:
                 action = StoryReopen;
                 scope = closed.ScopeId;
@@ -157,6 +162,9 @@ internal static class TextStoryboardPlanning
         var (after, closedAfter) = ReadTextStoryboard(projected);
         if (Same(before, after) && closed == closedAfter) return null;
         if (relativeMove is not null && !MatchesRelativeMoveProjection(before!, after, relativeMove, id)) return null;
+        if (command.Operation == TextStoryRenameCommand
+            && (!Same(before! with { Title = content }, after) || after?.UndoPromptEdit != before!.UndoPromptEdit))
+            return null;
         if (command.Operation == TextStoryStartCommand && (after?.ScopeId != id || after.Scenes.Count != 0))
             return null;
         if ((command.Operation is "scene" or "duplicate") && (after is null || after.Scenes.Count != before!.Scenes.Count + 1))

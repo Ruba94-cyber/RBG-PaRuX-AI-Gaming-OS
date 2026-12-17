@@ -1,3 +1,8 @@
+## 2026-12-17 — Rename a text-only story in the existing Chat
+
+- The generalist Chat accepts `Rename the text-only storyboard: …` or `Rinomina lo storyboard testuale: …` for the exact saved active text-only storyboard. The title change leaves scene identity, detail, order and undo intact; it cannot enter the pinned media projection. A stale, closed, missing or malformed request does not edit anything or start a model. No permanent Chat control is introduced.
+- Validation against the patch on source matching `0e8c828`: 96/96 exact managed command, history, projection, wiring and plan cases versus 91/96 substituting the prior planner/policy. Native WinUI, production history store interaction, and actual local rendering: NOT RUN.
+
 ## 2026-12-17 — Keep the exact reviewed start image in Create
 
 - BIC-13: Create retains a bounded digest of the local PNG/JPEG/WebP chosen as a first image from the picker or an existing result. A file replaced at the same path with the same header and size, or an unfinished or retired preview, cannot start prompt enhancement or a video job. A matching input uses the exact verified bytes; the separate Gallery proof and renderer are unchanged.

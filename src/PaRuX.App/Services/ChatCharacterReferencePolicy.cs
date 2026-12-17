@@ -41,6 +41,8 @@ internal static class ChatCharacterReferencePolicy
     internal const string StoryStart = "story-start";
     internal const string StoryTextStart = "story-text-start";
     internal const string TextStoryStartCommand = "plan-start";
+    internal const string TextStoryRenameCommand = "plan-rename";
+    internal const string StoryTextRename = "story-text-rename";
     internal const string TextStoryReopenCommand = "plan-reopen";
     internal const string StoryComicDraft = ComicStoryDraft.LocalDraftTurn;
     internal const string StoryComicDiscussion = ComicStoryDraft.LocalDiscussionTurn;
@@ -1094,6 +1096,13 @@ internal static class ChatCharacterReferencePolicy
 
     private static string? TryExplicitStoryFollowUp(string text)
     {
+        int renamePrefix = PrefixLength(text, "rename the text-only storyboard:", "rinomina lo storyboard testuale:");
+        if (renamePrefix != 0)
+        {
+            if (!IsBoundedLine(text, renamePrefix + 1 + 96)) return TextStoryRenameCommand;
+            string title = text[renamePrefix..].Trim();
+            return IsStoryboardRenameTitle(title) ? TextStoryRenameCommand + " " + title : TextStoryRenameCommand;
+        }
         int planPrefix = PrefixLength(text, "start a storyboard:", "inizia uno storyboard:");
         if (planPrefix != 0)
         {
@@ -1162,7 +1171,7 @@ internal static class ChatCharacterReferencePolicy
 
     internal static bool IsLocalTurn(ChatMessage message) =>
         message.CharacterReferenceAction is Pin or PinSet or UseSetReference or Clear or Edit or Notice or Render or Video or VideoRender
-            or StoryStart or StoryTextStart or StoryClose or StoryReopen or StoryRename or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryUndoMove
+            or StoryStart or StoryTextStart or StoryTextRename or StoryClose or StoryReopen or StoryRename or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryUndoMove
             or StoryUndoPromptEdit or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear
             or StoryComicDraft or StoryComicDiscussion;
 
@@ -1170,7 +1179,7 @@ internal static class ChatCharacterReferencePolicy
         message.ComicStory is not null || message.CharacterReferenceAction is StoryComicDraft or StoryComicDiscussion;
 
     internal static bool IsStoryTurn(ChatMessage message) =>
-        message.CharacterReferenceAction is StoryStart or StoryTextStart or StoryClose or StoryReopen or StoryRename or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryUndoMove
+        message.CharacterReferenceAction is StoryStart or StoryTextStart or StoryTextRename or StoryClose or StoryReopen or StoryRename or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryUndoMove
             or StoryUndoPromptEdit or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear
             or StoryComicDraft or StoryComicDiscussion || message.CharacterStorySceneId != null;
 
@@ -1782,7 +1791,7 @@ internal static class ChatCharacterReferencePolicy
             && (command != TextStoryStartCommand || !input.Any(char.IsControl))) return new(command, value);
         if ((command is TextStoryReopenCommand or "plan-close") && value.Length == 0 && !input.Any(char.IsControl))
             return new(command, string.Empty);
-        if (command == "rename" && !input.Any(char.IsControl) && IsStoryboardRenameTitle(value))
+        if (command is ("rename" or TextStoryRenameCommand) && !input.Any(char.IsControl) && IsStoryboardRenameTitle(value))
             return new(command, value);
         if (command == "insert")
         {
@@ -1928,7 +1937,7 @@ internal static class ChatCharacterReferencePolicy
     {
         int end = prompt.AsSpan().IndexOfAny(" \t\r\n");
         string operation = (end < 0 ? prompt : prompt[..end]).ToLowerInvariant();
-        return operation is TextStoryStartCommand or TextStoryReopenCommand or "plan-close";
+        return operation is TextStoryStartCommand or TextStoryRenameCommand or TextStoryReopenCommand or "plan-close";
     }
 
     internal static (Storyboard? Active, ClosedStoryboard? Closed) ReadTextStoryboard(Conversation chat) =>
@@ -1965,7 +1974,7 @@ internal static class ChatCharacterReferencePolicy
         {
             ChatMessage message = chat.Messages[i];
             if (message.Role != "user" || !IsOwnedBy(chat, message)) continue;
-            if (textOnly && (message.CharacterReferenceAction is not (StoryTextStart or StoryClose or StoryReopen
+            if (textOnly && (message.CharacterReferenceAction is not (StoryTextStart or StoryTextRename or StoryClose or StoryReopen
                     or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryUndoMove or StoryRemove or StoryRestore)
                 || (message.CharacterReferenceAction == StoryRestore && message.Content != "restore")
                 || message.CharacterReferenceOwnerId != chat.Id || message.CharacterReferenceDigest is not null
@@ -2025,13 +2034,19 @@ internal static class ChatCharacterReferencePolicy
                 continue;
             }
             if (closedBy is not null) continue;
-            if (message.CharacterReferenceAction == StoryRename)
+            if (message.CharacterReferenceAction == (textOnly ? StoryTextRename : StoryRename))
             {
                 if (LocalStoryboardRenderArchive.IsCanonicalId(scopeId) && scopeId == message.CharacterStoryScopeId
                     && message.CharacterStorySceneId is null && IsStoryboardRenameTitle(message.Content)
-                    && LocalStoryboardRenderArchive.IsCanonicalId(message.MessageId) && ids.Add(message.MessageId!))
+                    && LocalStoryboardRenderArchive.IsCanonicalId(message.MessageId)
+                    && (!textOnly || message.CharacterStoryLifecycleParentId == (reopenedBy ?? scopeId)
+                        && message.CharacterStoryInsertion is null && message.CharacterStoryRemovalId is null
+                        && message.CharacterStoryPromptEditId is null && message.CharacterStoryNarration is null
+                        && message.ComicStory is null && message.ComicStoryBatchFields is null
+                        && !lifecycleIds.Contains(message.MessageId!))
+                    && ids.Add(message.MessageId!))
                 {
-                    if (title != message.Content) promptEdit = null;
+                    if (!textOnly && title != message.Content) promptEdit = null;
                     title = message.Content;
                 }
                 continue;

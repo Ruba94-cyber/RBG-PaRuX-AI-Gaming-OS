@@ -63,7 +63,7 @@ public sealed partial class ChatSession
         }
 
         if (!TextStoryboardPlanning.IsFieldEdit(command.Operation)
-            && command.Operation is not (TextStoryStartCommand or TextStoryReopenCommand or "plan-close" or "close" or "scene" or "duplicate" or "edit" or "move" or "swap" or "undo-move" or "remove" or "restore" or SwapNamedStoryboardScenes or MoveStoryboardSceneBefore or MoveNamedStoryboardSceneBefore))
+            && command.Operation is not (TextStoryStartCommand or TextStoryRenameCommand or TextStoryReopenCommand or "plan-close" or "close" or "scene" or "duplicate" or "edit" or "move" or "swap" or "undo-move" or "remove" or "restore" or SwapNamedStoryboardScenes or MoveStoryboardSceneBefore or MoveNamedStoryboardSceneBefore))
         {
             RecordStoryNotice(T("This storyboard is text only. Add, duplicate, edit, move, remove, restore or show scenes, or close the storyboard. It does not run any media jobs.",
                 "Questo storyboard è testuale. Puoi aggiungere, duplicare, modificare, spostare, rimuovere, ripristinare o mostrare le scene, oppure chiudere lo storyboard. Non avvia lavori multimediali."),
@@ -87,8 +87,9 @@ public sealed partial class ChatSession
             }
             var checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true);
             if (!Current()) return true;
-            bool relative = command.Operation is MoveStoryboardSceneBefore or MoveNamedStoryboardSceneBefore;
-            if (relative && (checkpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)))
+            bool requiresExactCheckpoint = command.Operation is TextStoryRenameCommand
+                or MoveStoryboardSceneBefore or MoveNamedStoryboardSceneBefore;
+            if (requiresExactCheckpoint && (checkpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)))
             {
                 Refused();
                 return true;
@@ -101,6 +102,8 @@ public sealed partial class ChatSession
                 {
                     TextStoryStartCommand => T("Text-only storyboard saved. Add storyboard scene: <title> | <image description> | <movement>. No pinned reference is needed.",
                         "Storyboard testuale salvato. Scrivi Aggiungi una scena allo storyboard: <titolo> | <descrizione immagine> | <movimento>. Non serve fissare un riferimento."),
+                    TextStoryRenameCommand => T("Storyboard title updated. Its scenes, order and media are unchanged.",
+                        "Titolo dello storyboard aggiornato. Scene, ordine e media restano invariati."),
                     "plan-close" or "close" => T("Text-only storyboard closed. Say Reopen the text-only storyboard to continue the saved plan later.",
                         "Storyboard testuale chiuso. Scrivi Riapri lo storyboard testuale per continuare la bozza salvata."),
                     "duplicate" => T("Scene text duplicated. No media or character reference was copied.",
@@ -129,7 +132,7 @@ public sealed partial class ChatSession
             owner.Messages.Add(marker);
             owner.Messages.Add(notice);
             bool saved = false;
-            try { saved = Current() && (relative ? HistoryStore.SaveTextStoryboardPlan(owner, checkpoint, review, Current)
+            try { saved = Current() && (requiresExactCheckpoint ? HistoryStore.SaveTextStoryboardPlan(owner, checkpoint, review, Current)
                 : HistoryStore.SaveTextStoryboardPlan(owner, checkpoint, review)); }
             finally
             {

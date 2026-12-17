@@ -21,6 +21,76 @@ public sealed class TextStoryboardPlanningTests
             hasTextStoryboard: true).Action);
     }
 
+    [Theory]
+    [InlineData("Rename the text-only storyboard: The blue harbor", "The blue harbor")]
+    [InlineData("Rinomina lo storyboard testuale: Il porto blu", "Il porto blu")]
+    public void Whole_text_story_title_can_change_in_normal_chat_without_touching_scenes_or_order_undo(string prompt, string title)
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Pier|The old pier|Tracking left"));
+        Apply(owner, new("scene", "Light|Lighthouse at dawn|Static"));
+        Apply(owner, new("move", "", 2, 1));
+        var before = ReadTextStoryboard(owner).Active!;
+        Assert.NotNull(before.UndoMove);
+
+        var route = Parse(prompt, RouteKind.ChatNormal, hasTextStoryboard: true);
+        Assert.Equal(Story, route.Action);
+        Assert.Equal("plan-rename", ParseStoryCommand(route.Prompt).Operation);
+        Apply(owner, ParseStoryCommand(route.Prompt));
+        var after = ReadTextStoryboard(owner).Active!;
+        Assert.Equal(title, after.Title);
+        Assert.Equal(before.ScopeId, after.ScopeId);
+        Assert.Equal(before.Scenes, after.Scenes);
+        Assert.Equal(before.UndoMove, after.UndoMove);
+        Assert.True(IsLocalTurn(owner.Messages[^2]));
+        Assert.True(IsStoryTurn(owner.Messages[^2]));
+        Assert.Null(ReadStoryboard(owner));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, ParseStoryCommand(route.Prompt), Id()));
+
+        Apply(owner, new("undo-move", ""));
+        Apply(owner, new("plan-close", ""));
+        var reopened = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(owner))!;
+        Apply(reopened, new("plan-reopen", ""));
+        Assert.Equal(title, ReadTextStoryboard(reopened).Active!.Title);
+        Assert.Equal(new[] { "Pier", "Light" }, ReadTextStoryboard(reopened).Active!.Scenes.Select(x => x.Title));
+    }
+
+    [Fact]
+    public void Text_board_rename_refuses_absent_closed_old_activation_and_foreign_marker()
+    {
+        var owner = new Conversation();
+        var route = Parse("Rename the text-only storyboard: New title", RouteKind.ChatNormal);
+        Assert.Equal(Story, route.Action); // Exact request still stays local without a plan.
+        var command = ParseStoryCommand(route.Prompt);
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, command, Id()));
+        Apply(owner, new("plan-start", "Old title"));
+        var old = Assert.IsType<TextStoryboardPlanning.Mutation>(TextStoryboardPlanning.Prepare(owner, command, Id()));
+        Apply(owner, new("plan-close", ""));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, command, Id()));
+        Apply(owner, new("plan-reopen", ""));
+        Assert.False(TextStoryboardPlanning.MatchesPredecessor(owner, old));
+        owner.Messages.Add(old.Marker); // Delayed marker from the former activation.
+        Assert.Equal("Old title", ReadTextStoryboard(owner).Active!.Title);
+        var fresh = Assert.IsType<TextStoryboardPlanning.Mutation>(TextStoryboardPlanning.Prepare(owner, command, Id()));
+        fresh.Marker.CharacterReferenceOwnerId = Id();
+        owner.Messages.Add(fresh.Marker);
+        Assert.Equal("Old title", ReadTextStoryboard(owner).Active!.Title);
+        Assert.Null(Parse("Can I rename the text-only storyboard: Just asking?", RouteKind.ChatNormal).Action);
+    }
+
+    [Theory]
+    [InlineData("Rename the text-only storyboard:")]
+    [InlineData("Rinomina lo storyboard testuale: prima\ndopo")]
+    public void Malformed_explicit_text_board_rename_does_not_fall_through_to_inference_or_media(string prompt)
+    {
+        var route = Parse(prompt, RouteKind.ChatNormal, hasPin: true);
+        Assert.Equal(Story, route.Action);
+        Assert.True(IsTextStoryboardPrompt(route.Prompt));
+        Assert.Equal("invalid", ParseStoryCommand(route.Prompt).Operation);
+    }
+
     [Fact]
     public void Draft_start_add_edit_move_close_and_reopen_keep_one_scope_and_never_form_a_media_board()
     {
@@ -420,6 +490,8 @@ public sealed class TextStoryboardPlanningTests
         Assert.Contains("Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)", session[..media]);
         string plan = Source("ChatSession.TextStoryboard.cs");
         Assert.Contains("HistoryStore.SaveTextStoryboardPlan(owner, checkpoint, review)", plan);
+        Assert.Contains("requiresExactCheckpoint = command.Operation is TextStoryRenameCommand", plan);
+        Assert.Contains("requiresExactCheckpoint ? HistoryStore.SaveTextStoryboardPlan(owner, checkpoint, review, Current)", plan);
         Assert.Contains("or \"swap\" or \"undo-move\"", plan);
         Assert.DoesNotContain("RunTurnAsync", plan);
         Assert.DoesNotContain("StartAsync", plan);

@@ -94,8 +94,9 @@ public sealed class RelativeStoryboardMoveTests
         Assert.Contains("MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 2)", exact);
         Assert.Contains("requireNoStoryRenderResume: true, retainSupersededPath: false, confirmExactWrite: ownsWrite", exact);
         string text = Source("ChatSession.TextStoryboard.cs");
-        Assert.Contains("relative && (checkpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint))", text);
-        Assert.Contains("relative ? HistoryStore.SaveTextStoryboardPlan(owner, checkpoint, review, Current)", text);
+        Assert.Contains("or MoveStoryboardSceneBefore or MoveNamedStoryboardSceneBefore;", text);
+        Assert.Contains("requiresExactCheckpoint && (checkpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint))", text);
+        Assert.Contains("requiresExactCheckpoint ? HistoryStore.SaveTextStoryboardPlan(owner, checkpoint, review, Current)", text);
     }
 
     internal static Conversation Board(bool pinned, bool duplicate = false)
