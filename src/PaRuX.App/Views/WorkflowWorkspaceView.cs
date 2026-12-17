@@ -33,6 +33,7 @@ namespace PaRuX.Views
         private readonly ProgressBar _busy = new ProgressBar { IsIndeterminate = true, Visibility = Visibility.Collapsed };
         private readonly StackPanel _families = new StackPanel { Spacing = 12 };
         private readonly WorkflowHistoryRefresh _historyRefresh = new();
+        private readonly GoalAutomationPreviewVisit _goalPreviewVisits = new();
         private WorkflowAuthoringSnapshot? _workflowHistory;
         private IReadOnlyList<WorkflowDto> _snapshot => _workflowHistory?.Rows ?? Array.Empty<WorkflowDto>();
         private Action? _retireDraftRevision;
@@ -62,10 +63,12 @@ namespace PaRuX.Views
             Loaded += async (_, _) => { if (Visibility == Visibility.Visible) await RefreshAsync(); };
             Unloaded += (_, _) => ClearRetainedRunReview();
             Unloaded += (_, _) => RetireHistoryRead();
+            Unloaded += (_, _) => _goalPreviewVisits.Retire();
             RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
             {
                 if (Visibility != Visibility.Visible) ClearRetainedRunReview();
                 if (Visibility != Visibility.Visible) RetireHistoryRead();
+                if (Visibility != Visibility.Visible) _goalPreviewVisits.Retire();
             });
         }
 
@@ -264,6 +267,9 @@ namespace PaRuX.Views
 
         private async Task PreviewGoalAsync()
         {
+            if (!IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } root) return;
+            var visit = _goalPreviewVisits.Begin(root);
+            bool OwnsPreview() => _goalPreviewVisits.Owns(visit, XamlRoot, IsLoaded && Visibility == Visibility.Visible);
             var goal = new TextBox
             {
                 Header = T("What should the automation deliver?", "Quale risultato deve produrre l’automazione?"),
@@ -285,10 +291,10 @@ namespace PaRuX.Views
                 PrimaryButtonText = T("Preview steps", "Vedi i passaggi"),
                 CloseButtonText = T("Cancel", "Annulla"),
                 DefaultButton = ContentDialogButton.Close,
-                XamlRoot = XamlRoot
+                XamlRoot = root
             };
             AutomationProperties.SetAutomationId(prompt, "Workflows_PreviewGoal_InputDialog");
-            if (await prompt.ShowAsync() != ContentDialogResult.Primary) return;
+            if (await prompt.ShowAsync() != ContentDialogResult.Primary || !OwnsPreview()) return;
 
             GoalAutomationDraft draft;
             try { draft = GoalAutomationDraft.Create(goal.Text, research.IsChecked == true); }
@@ -332,14 +338,15 @@ namespace PaRuX.Views
                 PrimaryButtonText = draft.WantsPublicResearch ? T("Review source scope…", "Rivedi il perimetro delle fonti…") : string.Empty,
                 CloseButtonText = T("Close", "Chiudi"),
                 DefaultButton = ContentDialogButton.Close,
-                XamlRoot = XamlRoot
+                XamlRoot = root
             };
             AutomationProperties.SetAutomationId(preview, "Workflows_PreviewGoal_ResultDialog");
-            if (await preview.ShowAsync() == ContentDialogResult.Primary && draft.WantsPublicResearch)
-                await CollectGoalSourcesAsync(draft.Goal);
+            if (OwnsPreview() && await preview.ShowAsync() == ContentDialogResult.Primary
+                && OwnsPreview() && draft.WantsPublicResearch)
+                await CollectGoalSourcesAsync(draft.Goal, root, OwnsPreview);
         }
 
-        private async Task CollectGoalSourcesAsync(string privateGoal)
+        private async Task CollectGoalSourcesAsync(string privateGoal, XamlRoot root, Func<bool> ownsPreview)
         {
             // The public query is separately authored; never prefill the private goal.
             var phrase = new TextBox { Header = T("Public search phrase", "Frase di ricerca pubblica"), MaxLength = 240 };
@@ -416,11 +423,12 @@ namespace PaRuX.Views
                 SecondaryButtonText = T("Save approval only", "Salva solo l’approvazione"),
                 CloseButtonText = T("Cancel", "Annulla"),
                 DefaultButton = ContentDialogButton.Close,
-                XamlRoot = XamlRoot
+                XamlRoot = root
             };
             AutomationProperties.SetAutomationId(prompt, "Workflows_PublicSearch_ConfirmScopeDialog");
+            if (!ownsPreview()) return;
             var choice = await prompt.ShowAsync();
-            if (choice is not (ContentDialogResult.Primary or ContentDialogResult.Secondary)) return;
+            if (!ownsPreview() || choice is not (ContentDialogResult.Primary or ContentDialogResult.Secondary)) return;
             string[] hosts = domains.Text.Split(',').Select(value => value.Trim()).ToArray();
             if (string.IsNullOrWhiteSpace(phrase.Text) || hosts.Length > 3 || hosts.Any(string.IsNullOrWhiteSpace))
             {

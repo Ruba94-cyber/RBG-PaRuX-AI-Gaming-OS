@@ -1,5 +1,10 @@
 ## 2026-12-17 — Preserve recorded publisher identity during managed update discovery
 
+## 2026-12-17 — PRX-AUTO goal preview ownership
+
+Opening a new preview or hiding/unloading the workspace retires the previous local dialog chain. Both existing scope choices still require live ownership of the exact review. Managed visit and source-wiring checks: 2/2; three C# syntax checks passed. Release-plan contracts: 7/7. Live WinUI, external actions, game-triggered pause and stop/recovery: NOT RUN.
+
+
 ## 2026-12-17 — BIC-08 explicit document evidence
 
 The selected filename now scopes search without counting as content evidence. The named subject must occur as a whole term in a passage or its heading before passing the relevance gate. Focused SQLite/FTS, citation and scoped failure regressions: 78/78 versus 76/78 before the fix. Release-plan contracts: 7/7. Live Office, inference and Windows acceptance: NOT RUN.
