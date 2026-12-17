@@ -1,3 +1,9 @@
+## 2026-12-17 — Preserve late-existing unsigned candidate output bytes
+
+The unsigned Corporate ZIP writer never deletes or truncates a candidate that arrives after initial admission; it creates the destination exclusively. The MSI and Corporate checksum sidecars also refuse replacement and both builders recheck package metadata before computing the unsigned digest. The existing noncandidate behavior and receipt checks remain separate. The complete inert pre-signing suite passed, including five script ASTs, seven metadata cases, masked source checks, ordinary/existing output and exact receipt fixtures. The base fails the new builder wiring check. Plan contracts passed 7/7. No actual archive build, MSI, Windows, signing or publishing ran.
+
+Base `ab64d918d`.
+
 ## 2026-12-17 — Jump to the highest observed sample peak in saved speech review
 
 The existing bounded PCM review can select the earliest highest nonzero interval in its exact current timeline. Silence offers no jump; negative full-scale and tied partial intervals remain correct. No playback, source read, save or native measurement is triggered. Four source-linked selected cases passed (3/4 with the previous view), three complete C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI or actual audio runtime ran.

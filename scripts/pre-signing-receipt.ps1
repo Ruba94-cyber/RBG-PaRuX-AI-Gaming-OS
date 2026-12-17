@@ -99,6 +99,22 @@ function Get-PaRuXResidentCandidateFile {
     return $candidate
 }
 
+# Unsigned candidate outputs are never replaced, even if a separate writer
+# occupies an output name after the builder's initial empty-slot check.
+function Open-PaRuXUnsignedCandidateOutput {
+    param([string]$Path)
+    return [IO.File]::Open($Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+}
+
+function Write-PaRuXUnsignedCandidateChecksum {
+    param([string]$Path, [string]$Line)
+    $stream = Open-PaRuXUnsignedCandidateOutput -Path $Path
+    try {
+        $bytes = [Text.Encoding]::ASCII.GetBytes($Line + [Environment]::NewLine)
+        $stream.Write($bytes, 0, $bytes.Length)
+    } finally { $stream.Dispose() }
+}
+
 function Write-PaRuXPreSigningReceipt {
     param(
         [ValidateSet('windows-msi', 'corporate-portable')] [string]$Kind,

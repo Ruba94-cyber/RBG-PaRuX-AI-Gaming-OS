@@ -15,6 +15,21 @@ foreach ($item in $subjects) {
 }
 . (Join-Path $root 'scripts/pre-signing-receipt.ps1')
 
+$zipBuilder = [IO.File]::ReadAllText((Join-Path $root 'scripts/build-corporate-lite.ps1'))
+$msiBuilder = [IO.File]::ReadAllText((Join-Path $root 'scripts/build-msi.ps1'))
+$zipOpen = $zipBuilder.IndexOf('Open-PaRuXUnsignedCandidateOutput -Path $zipPath', [StringComparison]::Ordinal)
+$zipLegacyDelete = $zipBuilder.IndexOf('if (Test-Path $zipPath) { Remove-Item $zipPath -Force }', [StringComparison]::Ordinal)
+$zipAdmit = $zipBuilder.IndexOf("Get-PaRuXResidentCandidateFile -ArtifactPath `$zipPath -Extension '.zip'", [StringComparison]::Ordinal)
+$zipHash = $zipBuilder.IndexOf('Get-FileHash -LiteralPath $zipPath -Algorithm SHA256', [StringComparison]::Ordinal)
+$msiAdmit = $msiBuilder.IndexOf("Get-PaRuXResidentCandidateFile -ArtifactPath `$msi.FullName -Extension '.msi'", [StringComparison]::Ordinal)
+$msiHash = $msiBuilder.IndexOf('Get-FileHash -Algorithm SHA256 -LiteralPath $msi.FullName', [StringComparison]::Ordinal)
+if ($zipOpen -lt 0 -or $zipLegacyDelete -le $zipOpen -or $zipAdmit -le $zipLegacyDelete -or $zipHash -le $zipAdmit -or
+    $msiAdmit -lt 0 -or $msiHash -le $msiAdmit -or
+    -not $zipBuilder.Contains('if ($unsignedCandidate) { Write-PaRuXUnsignedCandidateChecksum -Path $checksumPath') -or
+    -not $msiBuilder.Contains('if ($unsignedCandidate) { Write-PaRuXUnsignedCandidateChecksum -Path $hashFile')) {
+    throw 'Both unsigned builder checksum paths and the Corporate ZIP must use the exclusive output or admission guard.'
+}
+
 $validationPath = Join-Path $root 'tools/validation-runs/verify-main-local.ps1'
 $tokens = $errors = $null
 $validationAst = [System.Management.Automation.Language.Parser]::ParseFile($validationPath, [ref]$tokens, [ref]$errors)
@@ -62,6 +77,31 @@ try {
     Assert-ThrowsLike { Assert-PaRuXCandidateSource -RepoRoot $gitRepo -ExpectedCommit $commit } '*clean tracked*'
     Remove-Item -LiteralPath $untracked
     Assert-PaRuXCandidateSource -RepoRoot $gitRepo -ExpectedCommit $commit
+
+    $lateZip = Join-Path $fixture 'late-existing.zip'
+    [IO.File]::WriteAllText($lateZip, 'previous candidate bytes')
+    $collision = $false
+    try { (Open-PaRuXUnsignedCandidateOutput -Path $lateZip).Dispose() }
+    catch [IO.IOException] { $collision = $true }
+    if (-not $collision -or [IO.File]::ReadAllText($lateZip) -cne 'previous candidate bytes') {
+        throw 'Exclusive candidate creation removed or replaced late-existing ZIP bytes.'
+    }
+    $newZip = Join-Path $fixture 'new-candidate.zip'
+    $synthetic = Open-PaRuXUnsignedCandidateOutput -Path $newZip
+    try { $synthetic.WriteByte(42) } finally { $synthetic.Dispose() }
+    if ([IO.File]::ReadAllBytes($newZip).Length -ne 1 -or [IO.File]::ReadAllBytes($newZip)[0] -ne 42) {
+        throw 'Exclusive candidate creation failed for an empty slot.'
+    }
+    $checksum = Join-Path $fixture 'new-candidate.sha256.txt'
+    $line = ('a' * 64) + '  new-candidate.zip'
+    Write-PaRuXUnsignedCandidateChecksum -Path $checksum -Line $line
+    $collision = $false
+    try { Write-PaRuXUnsignedCandidateChecksum -Path $checksum -Line 'wrong' }
+    catch [IO.IOException] { $collision = $true }
+    if (-not $collision -or [IO.File]::ReadAllText($checksum) -cne $line + [Environment]::NewLine) {
+        throw 'Exclusive checksum output was replaced or did not preserve the ASCII checksum format.'
+    }
+    Write-Host 'Unsigned ZIP and checksum fixtures refused late collisions and kept the existing bytes.'
 
     $unexpectedPasses = @()
     foreach ($mask in @('assume-unchanged', 'skip-worktree')) {

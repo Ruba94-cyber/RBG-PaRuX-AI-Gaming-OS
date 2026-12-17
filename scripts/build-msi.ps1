@@ -326,9 +326,14 @@ if ($signTool) {
 
 # Hash only the final MSI bytes (after Authenticode), because this is the digest authenticated by
 # the detached PaRuX release envelope and later re-checked inside protected elevated staging.
+if ($unsignedCandidate) {
+    $msi = Get-PaRuXResidentCandidateFile -ArtifactPath $msi.FullName -Extension '.msi'
+}
 $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $msi.FullName
 $hashFile = Join-Path $installerDir ("PaRuX-{0}-win-x64.sha256.txt" -f $Version)
-("{0}  {1}" -f $hash.Hash.ToLowerInvariant(), $msi.Name) | Set-Content -LiteralPath $hashFile -Encoding ascii
+$hashLine = "{0}  {1}" -f $hash.Hash.ToLowerInvariant(), $msi.Name
+if ($unsignedCandidate) { Write-PaRuXUnsignedCandidateChecksum -Path $hashFile -Line $hashLine }
+else { $hashLine | Set-Content -LiteralPath $hashFile -Encoding ascii }
 
 $envelopePath = $null
 $provenancePath = $null

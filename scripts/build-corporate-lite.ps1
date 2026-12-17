@@ -567,8 +567,12 @@ $manifest | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $docsStage "MANIFES
 
 # --- 5. ZIP ('/' separators, one top-level folder) -----------------------------------------------------------------------
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-$fs = [IO.File]::Open($zipPath, [IO.FileMode]::Create, [IO.FileAccess]::Write)
+$fs = if ($unsignedCandidate) {
+    Open-PaRuXUnsignedCandidateOutput -Path $zipPath
+} else {
+    if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+    [IO.File]::Open($zipPath, [IO.FileMode]::Create, [IO.FileAccess]::Write)
+}
 try {
     $zip = New-Object IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Create)
     try {
@@ -578,8 +582,13 @@ try {
         }
     } finally { $zip.Dispose() }
 } finally { $fs.Dispose() }
-$sha = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-Set-Content (Join-Path $outRoot ([IO.Path]::GetFileNameWithoutExtension($zipName) + ".sha256.txt")) "$sha  $zipName" -Encoding ASCII
+if ($unsignedCandidate) {
+    $zipPath = (Get-PaRuXResidentCandidateFile -ArtifactPath $zipPath -Extension '.zip').FullName
+}
+$sha = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$checksumPath = Join-Path $outRoot ([IO.Path]::GetFileNameWithoutExtension($zipName) + ".sha256.txt")
+if ($unsignedCandidate) { Write-PaRuXUnsignedCandidateChecksum -Path $checksumPath -Line "$sha  $zipName" }
+else { Set-Content -LiteralPath $checksumPath -Value "$sha  $zipName" -Encoding ASCII }
 Write-Host "ZIP: $zipPath ($([math]::Round((Get-Item $zipPath).Length / 1MB, 1)) MB) SHA-256 $sha"
 
 # --- 6. Verify the finished ZIP ------------------------------------------------------------------------------------------
