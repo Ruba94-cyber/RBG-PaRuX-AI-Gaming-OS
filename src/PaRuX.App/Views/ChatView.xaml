@@ -533,7 +533,8 @@
                 BorderThickness="1"
                 CornerRadius="{StaticResource PaRuXRadiusXLarge}"
                 Padding="8">
-                <Grid x:Name="ComposerGrid" ColumnSpacing="{StaticResource PaRuXSpaceXS}">
+                <Grid x:Name="ComposerGrid" ColumnSpacing="{StaticResource PaRuXSpaceXS}"
+                      SizeChanged="ComposerGrid_SizeChanged">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
@@ -544,169 +545,182 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <StackPanel x:Name="ComposerTools" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Bottom">
-                        <Button
-                            x:Name="AttachButton"
-                            AutomationProperties.Name="Attach images" loc:Loc.ItName="Allega immagini"
-                            Click="Attach_Click"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            CornerRadius="{StaticResource PaRuXRadiusMedium}"
-                            Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
-                            VerticalAlignment="Bottom"
-                            Height="36"
-                            Width="36"
-                            Padding="0"
-                            ToolTipService.ToolTip="Attach images, video or documents (PNG, JPEG, WebP, MP4, PDF, DOCX, XLSX, TXT and more)" loc:Loc.ItToolTip="Allega immagini, video o documenti (PNG, JPEG, WebP, MP4, PDF, DOCX, XLSX, TXT e altro)">
-                            <FontIcon Glyph="&#xE723;" FontSize="15" />
-                        </Button>
-                        <Button
-                            x:Name="InspectLocalGlbButton"
-                            Visibility="Collapsed"
-                            AutomationProperties.AutomationId="Chat_InspectGlb_Button"
-                            AutomationProperties.Name="Inspect local GLB"
-                            loc:Loc.ItName="Esamina GLB locale"
-                            Click="PreviewLocalGlb_Click"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            CornerRadius="{StaticResource PaRuXRadiusMedium}"
-                            Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
-                            VerticalAlignment="Bottom"
-                            Height="36" Width="36" Padding="0"
-                            ToolTipService.ToolTip="Inspect a local GLB without attaching or sending it"
-                            loc:Loc.ItToolTip="Esamina un GLB locale senza allegarlo o inviarlo">
-                            <FontIcon Glyph="&#xE7B8;" FontSize="15" />
-                        </Button>
-                        <Button
-                            x:Name="ReviewLocalMp4Button"
-                            Visibility="Collapsed"
-                            AutomationProperties.AutomationId="Chat_InspectMp4_Button"
-                            AutomationProperties.Name="Review local video"
-                            loc:Loc.ItName="Controlla video locale"
-                            Click="PreviewLocalMp4_Click"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            CornerRadius="{StaticResource PaRuXRadiusMedium}"
-                            Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
-                            VerticalAlignment="Bottom"
-                            Height="36" Width="36" Padding="0"
-                            ToolTipService.ToolTip="Review a local MP4 without attaching or sending it"
-                            loc:Loc.ItToolTip="Controlla un MP4 locale senza allegarlo o inviarlo">
-                            <FontIcon Glyph="&#xE714;" FontSize="15" />
-                        </Button>
-                        <Button
-                            x:Name="AttachAudioButton"
-                            AutomationProperties.AutomationId="Chat_Audio_Attach_Button"
-                            AutomationProperties.Name="Attach audio" loc:Loc.ItName="Allega audio"
-                            Click="AttachAudio_Click"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            CornerRadius="{StaticResource PaRuXRadiusMedium}"
-                            Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
-                            VerticalAlignment="Bottom"
-                            Height="36"
-                            Width="36"
-                            Padding="0"
-                            ToolTipService.ToolTip="Attach audio to transcribe locally (WAV, MP3, M4A, OGG, FLAC)" loc:Loc.ItToolTip="Allega audio da trascrivere in locale (WAV, MP3, M4A, OGG, FLAC)">
-                            <FontIcon Glyph="&#xE8D6;" FontSize="15" />
-                        </Button>
-                        <Button
-                            x:Name="DocumentsButton"
-                            AutomationProperties.AutomationId="Chat_Documents_Button"
-                            AutomationProperties.Name="Answer from my documents" loc:Loc.ItName="Rispondi dai miei documenti"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            CornerRadius="{StaticResource PaRuXRadiusMedium}"
-                            Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
-                            VerticalAlignment="Bottom"
-                            Height="36"
-                            Width="36"
-                            Padding="0"
-                            ToolTipService.ToolTip="Answer from my documents (cited, from the folders you choose)" loc:Loc.ItToolTip="Rispondi dai miei documenti (con citazioni, dalle cartelle che scegli)">
-                            <FontIcon Glyph="&#xE8A5;" FontSize="15" />
-                        </Button>
-                        <Button
-                            x:Name="MicButton"
-                            AutomationProperties.AutomationId="Chat_Mic_Button"
-                            AutomationProperties.Name="Record voice message" loc:Loc.ItName="Registra un messaggio vocale"
-                            Click="Mic_Click"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            CornerRadius="{StaticResource PaRuXRadiusMedium}"
-                            Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
-                            VerticalAlignment="Bottom"
-                            Height="36"
-                            Width="36"
-                            Padding="0"
-                            ToolTipService.ToolTip="Dictate: hold to talk and release to transcribe (or Ctrl+Space), or click to start and click again to stop (Esc cancels, 2 min max)" loc:Loc.ItToolTip="Dettatura: tieni premuto per parlare e rilascia per trascrivere (o Ctrl+Spazio), oppure clicca per iniziare e clicca di nuovo per fermare (Esc annulla, massimo 2 min)">
-                            <FontIcon x:Name="MicIcon" Glyph="&#xE720;" FontSize="15" />
-                        </Button>
-                        <Button
-                            x:Name="VoiceModeButton"
-                            AutomationProperties.AutomationId="Chat_VoiceMode_Toggle"
-                            AutomationProperties.Name="Start voice conversation" loc:Loc.ItName="Avvia la conversazione vocale"
-                            Click="VoiceMode_Click"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            CornerRadius="{StaticResource PaRuXRadiusMedium}"
-                            Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
-                            VerticalAlignment="Bottom"
-                            Height="36"
-                            Width="36"
-                            Padding="0"
-                            ToolTipService.ToolTip="Voice mode: hands-free conversation. PaRuX listens, answers aloud, then listens again (Esc leaves)" loc:Loc.ItToolTip="Modalità vocale: conversazione a mani libere. PaRuX ascolta, risponde ad alta voce, poi ascolta di nuovo (Esc per uscire)">
-                            <FontIcon x:Name="VoiceModeIcon" Glyph="&#xE9D9;" FontSize="15" />
-                        </Button>
-                        <Button
-                            x:Name="PromptsButton"
-                            AutomationProperties.AutomationId="Chat_Prompts_Button"
-                            AutomationProperties.Name="Prompts" loc:Loc.ItName="Prompt"
-                            Click="PromptsButton_Click"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            CornerRadius="{StaticResource PaRuXRadiusMedium}"
-                            Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
-                            VerticalAlignment="Bottom"
-                            Height="36"
-                            Width="36"
-                            Padding="0"
-                            ToolTipService.ToolTip="Prompts: ready-made and saved prompts with fill-in fields (nothing is sent until you press Send)" loc:Loc.ItToolTip="Prompt: prompt pronti e salvati con campi da compilare (non viene inviato nulla finché non premi Invia)">
-                            <FontIcon Glyph="&#xE8F1;" FontSize="15" />
-                        </Button>
-                        <Button
-                            x:Name="SamplingButton"
-                            AutomationProperties.AutomationId="Chat_Generation_Button"
-                            AutomationProperties.Name="Generation settings" loc:Loc.ItName="Impostazioni di generazione"
-                            Click="SamplingButton_Click"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            CornerRadius="{StaticResource PaRuXRadiusMedium}"
-                            Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
-                            VerticalAlignment="Bottom"
-                            Height="36"
-                            Width="36"
-                            Padding="0"
-                            ToolTipService.ToolTip="Generation settings: creativity, reply length and a repeatable seed (default: chosen by PaRuX)" loc:Loc.ItToolTip="Impostazioni di generazione: creatività, lunghezza della risposta e seed ripetibile (predefinito: scelto da PaRuX)">
-                            <FontIcon Glyph="&#xE9E9;" FontSize="15" />
-                        </Button>
-                        <Button
-                            x:Name="AppearanceButton"
-                            AutomationProperties.AutomationId="Chat_Appearance_Button"
-                            AutomationProperties.Name="Chat appearance" loc:Loc.ItName="Aspetto della chat"
-                            Click="AppearanceButton_Click"
-                            Visibility="Collapsed"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            CornerRadius="{StaticResource PaRuXRadiusMedium}"
-                            Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
-                            VerticalAlignment="Bottom"
-                            Height="36"
-                            Width="36"
-                            Padding="0"
-                            ToolTipService.ToolTip="Chat appearance: colours, font and background (Advanced)" loc:Loc.ItToolTip="Aspetto della chat: colori, carattere e sfondo (Avanzata)">
-                            <FontIcon Glyph="&#xE790;" FontSize="15" />
-                        </Button>
-                    </StackPanel>
+                    <ScrollViewer
+                        x:Name="ComposerToolsScrollViewer"
+                        AutomationProperties.AutomationId="Chat_ComposerTools_ScrollViewer"
+                        Grid.Column="0"
+                        VerticalAlignment="Bottom"
+                        IsTabStop="False"
+                        HorizontalScrollMode="Enabled"
+                        HorizontalScrollBarVisibility="Auto"
+                        VerticalScrollMode="Disabled"
+                        VerticalScrollBarVisibility="Disabled"
+                        ZoomMode="Disabled"
+                        GotFocus="ComposerToolsScrollViewer_GotFocus">
+                        <StackPanel x:Name="ComposerTools" Orientation="Horizontal" VerticalAlignment="Bottom">
+                            <Button
+                                x:Name="AttachButton"
+                                AutomationProperties.Name="Attach images" loc:Loc.ItName="Allega immagini"
+                                Click="Attach_Click"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                CornerRadius="{StaticResource PaRuXRadiusMedium}"
+                                Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
+                                VerticalAlignment="Bottom"
+                                Height="36"
+                                Width="36"
+                                Padding="0"
+                                ToolTipService.ToolTip="Attach images, video or documents (PNG, JPEG, WebP, MP4, PDF, DOCX, XLSX, TXT and more)" loc:Loc.ItToolTip="Allega immagini, video o documenti (PNG, JPEG, WebP, MP4, PDF, DOCX, XLSX, TXT e altro)">
+                                <FontIcon Glyph="&#xE723;" FontSize="15" />
+                            </Button>
+                            <Button
+                                x:Name="InspectLocalGlbButton"
+                                Visibility="Collapsed"
+                                AutomationProperties.AutomationId="Chat_InspectGlb_Button"
+                                AutomationProperties.Name="Inspect local GLB"
+                                loc:Loc.ItName="Esamina GLB locale"
+                                Click="PreviewLocalGlb_Click"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                CornerRadius="{StaticResource PaRuXRadiusMedium}"
+                                Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
+                                VerticalAlignment="Bottom"
+                                Height="36" Width="36" Padding="0"
+                                ToolTipService.ToolTip="Inspect a local GLB without attaching or sending it"
+                                loc:Loc.ItToolTip="Esamina un GLB locale senza allegarlo o inviarlo">
+                                <FontIcon Glyph="&#xE7B8;" FontSize="15" />
+                            </Button>
+                            <Button
+                                x:Name="ReviewLocalMp4Button"
+                                Visibility="Collapsed"
+                                AutomationProperties.AutomationId="Chat_InspectMp4_Button"
+                                AutomationProperties.Name="Review local video"
+                                loc:Loc.ItName="Controlla video locale"
+                                Click="PreviewLocalMp4_Click"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                CornerRadius="{StaticResource PaRuXRadiusMedium}"
+                                Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
+                                VerticalAlignment="Bottom"
+                                Height="36" Width="36" Padding="0"
+                                ToolTipService.ToolTip="Review a local MP4 without attaching or sending it"
+                                loc:Loc.ItToolTip="Controlla un MP4 locale senza allegarlo o inviarlo">
+                                <FontIcon Glyph="&#xE714;" FontSize="15" />
+                            </Button>
+                            <Button
+                                x:Name="AttachAudioButton"
+                                AutomationProperties.AutomationId="Chat_Audio_Attach_Button"
+                                AutomationProperties.Name="Attach audio" loc:Loc.ItName="Allega audio"
+                                Click="AttachAudio_Click"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                CornerRadius="{StaticResource PaRuXRadiusMedium}"
+                                Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
+                                VerticalAlignment="Bottom"
+                                Height="36"
+                                Width="36"
+                                Padding="0"
+                                ToolTipService.ToolTip="Attach audio to transcribe locally (WAV, MP3, M4A, OGG, FLAC)" loc:Loc.ItToolTip="Allega audio da trascrivere in locale (WAV, MP3, M4A, OGG, FLAC)">
+                                <FontIcon Glyph="&#xE8D6;" FontSize="15" />
+                            </Button>
+                            <Button
+                                x:Name="DocumentsButton"
+                                AutomationProperties.AutomationId="Chat_Documents_Button"
+                                AutomationProperties.Name="Answer from my documents" loc:Loc.ItName="Rispondi dai miei documenti"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                CornerRadius="{StaticResource PaRuXRadiusMedium}"
+                                Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
+                                VerticalAlignment="Bottom"
+                                Height="36"
+                                Width="36"
+                                Padding="0"
+                                ToolTipService.ToolTip="Answer from my documents (cited, from the folders you choose)" loc:Loc.ItToolTip="Rispondi dai miei documenti (con citazioni, dalle cartelle che scegli)">
+                                <FontIcon Glyph="&#xE8A5;" FontSize="15" />
+                            </Button>
+                            <Button
+                                x:Name="MicButton"
+                                AutomationProperties.AutomationId="Chat_Mic_Button"
+                                AutomationProperties.Name="Record voice message" loc:Loc.ItName="Registra un messaggio vocale"
+                                Click="Mic_Click"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                CornerRadius="{StaticResource PaRuXRadiusMedium}"
+                                Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
+                                VerticalAlignment="Bottom"
+                                Height="36"
+                                Width="36"
+                                Padding="0"
+                                ToolTipService.ToolTip="Dictate: hold to talk and release to transcribe (or Ctrl+Space), or click to start and click again to stop (Esc cancels, 2 min max)" loc:Loc.ItToolTip="Dettatura: tieni premuto per parlare e rilascia per trascrivere (o Ctrl+Spazio), oppure clicca per iniziare e clicca di nuovo per fermare (Esc annulla, massimo 2 min)">
+                                <FontIcon x:Name="MicIcon" Glyph="&#xE720;" FontSize="15" />
+                            </Button>
+                            <Button
+                                x:Name="VoiceModeButton"
+                                AutomationProperties.AutomationId="Chat_VoiceMode_Toggle"
+                                AutomationProperties.Name="Start voice conversation" loc:Loc.ItName="Avvia la conversazione vocale"
+                                Click="VoiceMode_Click"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                CornerRadius="{StaticResource PaRuXRadiusMedium}"
+                                Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
+                                VerticalAlignment="Bottom"
+                                Height="36"
+                                Width="36"
+                                Padding="0"
+                                ToolTipService.ToolTip="Voice mode: hands-free conversation. PaRuX listens, answers aloud, then listens again (Esc leaves)" loc:Loc.ItToolTip="Modalità vocale: conversazione a mani libere. PaRuX ascolta, risponde ad alta voce, poi ascolta di nuovo (Esc per uscire)">
+                                <FontIcon x:Name="VoiceModeIcon" Glyph="&#xE9D9;" FontSize="15" />
+                            </Button>
+                            <Button
+                                x:Name="PromptsButton"
+                                AutomationProperties.AutomationId="Chat_Prompts_Button"
+                                AutomationProperties.Name="Prompts" loc:Loc.ItName="Prompt"
+                                Click="PromptsButton_Click"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                CornerRadius="{StaticResource PaRuXRadiusMedium}"
+                                Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
+                                VerticalAlignment="Bottom"
+                                Height="36"
+                                Width="36"
+                                Padding="0"
+                                ToolTipService.ToolTip="Prompts: ready-made and saved prompts with fill-in fields (nothing is sent until you press Send)" loc:Loc.ItToolTip="Prompt: prompt pronti e salvati con campi da compilare (non viene inviato nulla finché non premi Invia)">
+                                <FontIcon Glyph="&#xE8F1;" FontSize="15" />
+                            </Button>
+                            <Button
+                                x:Name="SamplingButton"
+                                AutomationProperties.AutomationId="Chat_Generation_Button"
+                                AutomationProperties.Name="Generation settings" loc:Loc.ItName="Impostazioni di generazione"
+                                Click="SamplingButton_Click"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                CornerRadius="{StaticResource PaRuXRadiusMedium}"
+                                Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
+                                VerticalAlignment="Bottom"
+                                Height="36"
+                                Width="36"
+                                Padding="0"
+                                ToolTipService.ToolTip="Generation settings: creativity, reply length and a repeatable seed (default: chosen by PaRuX)" loc:Loc.ItToolTip="Impostazioni di generazione: creatività, lunghezza della risposta e seed ripetibile (predefinito: scelto da PaRuX)">
+                                <FontIcon Glyph="&#xE9E9;" FontSize="15" />
+                            </Button>
+                            <Button
+                                x:Name="AppearanceButton"
+                                AutomationProperties.AutomationId="Chat_Appearance_Button"
+                                AutomationProperties.Name="Chat appearance" loc:Loc.ItName="Aspetto della chat"
+                                Click="AppearanceButton_Click"
+                                Visibility="Collapsed"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                CornerRadius="{StaticResource PaRuXRadiusMedium}"
+                                Foreground="{ThemeResource PaRuXTextTertiaryBrush}"
+                                VerticalAlignment="Bottom"
+                                Height="36"
+                                Width="36"
+                                Padding="0"
+                                ToolTipService.ToolTip="Chat appearance: colours, font and background (Advanced)" loc:Loc.ItToolTip="Aspetto della chat: colori, carattere e sfondo (Avanzata)">
+                                <FontIcon Glyph="&#xE790;" FontSize="15" />
+                            </Button>
+                        </StackPanel>
+                    </ScrollViewer>
 
                     <TextBox
                         x:Name="InputBox"

@@ -1,6 +1,7 @@
 using System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using PaRuX.Services;
 
 namespace PaRuX.Views
@@ -45,20 +46,39 @@ namespace PaRuX.Views
         /// </summary>
         private void ApplyComposerToolsPlacement(double width)
         {
-            if (ComposerGrid == null || ComposerTools == null || InputBox == null) return;
+            if (ComposerGrid == null || ComposerToolsScrollViewer == null || InputBox == null) return;
             bool below = width < ComposerToolsBelowWidth;
             if (below == _composerToolsBelow) return;
             _composerToolsBelow = below;
             if (below)
             {
                 Grid.SetRow(InputBox, 0); Grid.SetColumn(InputBox, 0); Grid.SetColumnSpan(InputBox, 2);
-                Grid.SetRow(ComposerTools, 1); Grid.SetColumn(ComposerTools, 0); Grid.SetColumnSpan(ComposerTools, 3);
+                Grid.SetRow(ComposerToolsScrollViewer, 1); Grid.SetColumn(ComposerToolsScrollViewer, 0); Grid.SetColumnSpan(ComposerToolsScrollViewer, 3);
             }
             else
             {
                 Grid.SetRow(InputBox, 0); Grid.SetColumn(InputBox, 1); Grid.SetColumnSpan(InputBox, 1);
-                Grid.SetRow(ComposerTools, 0); Grid.SetColumn(ComposerTools, 0); Grid.SetColumnSpan(ComposerTools, 1);
+                Grid.SetRow(ComposerToolsScrollViewer, 0); Grid.SetColumn(ComposerToolsScrollViewer, 0); Grid.SetColumnSpan(ComposerToolsScrollViewer, 1);
             }
+        }
+
+        private void ComposerGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            // The real composer grid excludes shell chrome, gutters and border
+            // padding. Clamp the scroll viewport to that width, not the toolbar
+            // children's unconstrained desired width or the outer HWND size.
+            if (ComposerToolsScrollViewer == null || !double.IsFinite(e.NewSize.Width) || e.NewSize.Width <= 0) return;
+            ComposerToolsScrollViewer.MaxWidth = e.NewSize.Width;
+            if (XamlRoot is not null) BringFocusedComposerToolIntoView(FocusManager.GetFocusedElement(XamlRoot));
+        }
+
+        private void ComposerToolsScrollViewer_GotFocus(object sender, RoutedEventArgs e) =>
+            BringFocusedComposerToolIntoView(e.OriginalSource);
+
+        private void BringFocusedComposerToolIntoView(object? focused)
+        {
+            if (focused is Button tool && ComposerTools?.Children.Contains(tool) == true)
+                tool.StartBringIntoView();
         }
 
         internal void ApplyResponsiveLayout(double width, double height)

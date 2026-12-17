@@ -274,6 +274,52 @@ namespace PaRuX.Server.Tests
 
         #endregion
 
+        [Fact]
+        public void Narrow_chat_scrolls_only_the_existing_tools_and_keeps_prompt_and_actions_outside()
+        {
+            string views = Path.Combine(FindRepositoryRoot(), "src", "PaRuX.App", "Views");
+            var document = XDocument.Load(Path.Combine(views, "ChatView.xaml"));
+            XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+            XElement Named(string name) => Assert.Single(document.Descendants(), node =>
+                node.Attribute(xaml + "Name")?.Value == name);
+
+            var grid = Named("ComposerGrid");
+            var viewport = Named("ComposerToolsScrollViewer");
+            var tools = Named("ComposerTools");
+            Assert.Same(grid, viewport.Parent);
+            Assert.Same(viewport, tools.Parent);
+            Assert.Equal("ScrollViewer", viewport.Name.LocalName);
+            Assert.Equal("Enabled", viewport.Attribute("HorizontalScrollMode")?.Value);
+            Assert.Equal("Auto", viewport.Attribute("HorizontalScrollBarVisibility")?.Value);
+            Assert.Equal("Disabled", viewport.Attribute("VerticalScrollMode")?.Value);
+            Assert.Equal("False", viewport.Attribute("IsTabStop")?.Value);
+            Assert.Equal("ComposerToolsScrollViewer_GotFocus", viewport.Attribute("GotFocus")?.Value);
+            Assert.Equal("ComposerGrid_SizeChanged", grid.Attribute("SizeChanged")?.Value);
+            Assert.Contains(Named("AttachButton"), tools.Elements());
+            Assert.Contains(Named("AppearanceButton"), tools.Elements());
+            foreach (string name in new[] { "InputBox", "SendButton", "StopButton" })
+            {
+                var control = Named(name);
+                Assert.Contains(grid, control.Ancestors());
+                Assert.DoesNotContain(viewport, control.Ancestors());
+            }
+        }
+
+        [Fact]
+        public void Composer_tool_viewport_uses_measured_content_width_and_scrolls_only_an_exact_focused_tool()
+        {
+            string source = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "PaRuX.App", "Views",
+                "ChatView.ResponsiveHeader.cs"));
+            Assert.Contains("Grid.SetRow(ComposerToolsScrollViewer, 1)", source);
+            Assert.Contains("Grid.SetColumnSpan(ComposerToolsScrollViewer, 3)", source);
+            Assert.Contains("Grid.SetRow(ComposerToolsScrollViewer, 0)", source);
+            Assert.Contains("ComposerToolsScrollViewer.MaxWidth = e.NewSize.Width;", source);
+            Assert.Contains("BringFocusedComposerToolIntoView(FocusManager.GetFocusedElement(XamlRoot))", source);
+            Assert.Contains("BringFocusedComposerToolIntoView(e.OriginalSource)", source);
+            Assert.Contains("ComposerTools?.Children.Contains(tool) == true", source);
+            Assert.Contains("tool.StartBringIntoView();", source);
+        }
+
         private static string FindRepositoryRoot()
         {
             DirectoryInfo? current = new(AppContext.BaseDirectory);

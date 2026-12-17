@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep all Chat tools reachable in a narrow composer
+
+- BIC-06: The existing Chat tools stay in their same order and responsive rows inside a horizontal viewport bounded by the actual composer grid, not the outer window. The scrollbar is automatic and focus requests visibility for the exact focused tool. The text field, Send and Stop remain outside this viewport. No controls, permissions or system scaling preferences changed.
+- Validation against the patch on `895bf81`: 79/79 exact-source responsiveness, XAML and wiring cases versus 77/79 on the parent. Seven plan contracts passed. Exact changed partial compiled against inert control types; native WinUI, touch, keyboard/scrollbar behavior and DPI 100/125/150%: NOT RUN.
+
 ## 2026-12-17 — Agree on exact dedicated AMD and Intel VRAM in Desktop
 
 - BIC-04: Runtime Advisor and Diagnostics validate the same dedicated Windows usage figure against a complete DXGI snapshot and the exact selected discrete AMD/Intel Vulkan adapter and capacity. Nested, incomplete or contradictory status does not show a number; measured zero is retained. The physical adapter table labels known UMA reservations as system RAM rather than dedicated VRAM. Existing NVIDIA fallback and native telemetry collection are unchanged.
