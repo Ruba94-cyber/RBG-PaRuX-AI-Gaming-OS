@@ -94,10 +94,18 @@ function Get-AcceptanceEvidenceFailures($Result, [switch]$RequireUnicode, [switc
     if ($Result.FATAL) { $failures.Add('The measurement terminated with a fatal error.') }
     if ($Result.conn_error) { $failures.Add('Network observation failed.') }
     if ($Result.shutdown_error) { $failures.Add('Shutdown observation failed.') }
-    if (-not $Result.sampler_completed -or [int]$Result.process_sample_count -lt 1 -or [int]$Result.network_sample_count -lt 1) {
+    if ($Result.sampler_completed -isnot [bool] -or -not $Result.sampler_completed -or
+        $Result.process_sample_count -isnot [int] -or $Result.process_sample_count -lt 1 -or
+        $Result.network_sample_count -isnot [int] -or $Result.network_sample_count -lt 1) {
         $failures.Add('Process and network sampling did not complete with observable samples.')
     }
-    if ([int]$Result.network_sample_errors -gt 0) { $failures.Add('A network sampling query failed.') }
+    # The sampler records an integer Count for every completed network check inventory.
+    # An omitted or malformed error count is not evidence that no query failed.
+    if ($Result.network_sample_errors -isnot [int] -or $Result.network_sample_errors -lt 0) {
+        $failures.Add('Network sampling error evidence is unavailable or invalid.')
+    } elseif ($Result.network_sample_errors -gt 0) {
+        $failures.Add('A network sampling query failed.')
+    }
     if (($Result.tray_exit -notlike 'clicked Exit (*' -and $Result.tray_exit -notlike 'exit requested (*') -or $Result.processes_left_after_tray_exit -ne 'none') {
         $failures.Add('Tray exit was not confirmed or package processes remained after exit.')
     }

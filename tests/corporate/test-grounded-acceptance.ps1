@@ -130,6 +130,27 @@ foreach ($case in @(
     $invalid = $evidence.Clone(); $invalid[$case.key] = $case.value
     if (@(Get-AcceptanceEvidenceFailures $invalid).Count -eq 0) { throw "Missing rejection: $($case.key)" }
 }
+# Only the types emitted by the live sampler are admissible. Do not coerce
+# nonempty strings, fractional counts, or missing error totals into PASS evidence.
+$samplingChecks = 0
+foreach ($case in @(
+    @{ key='sampler_completed'; value='false' }, @{ key='sampler_completed'; value=1 },
+    @{ key='process_sample_count'; value='2' }, @{ key='process_sample_count'; value=1.5 },
+    @{ key='network_sample_count'; value=$true },
+    @{ key='network_sample_errors'; value=$null },
+    @{ key='network_sample_errors'; value=-1 },
+    @{ key='network_sample_errors'; value='0' },
+    @{ key='network_sample_errors'; value=0.25 }
+)) {
+    $invalid = $evidence.Clone(); $invalid[$case.key] = $case.value
+    if (@(Get-AcceptanceEvidenceFailures $invalid).Count -ne 1) { throw "Noncanonical sampling evidence accepted: $($case.key)" }
+    $samplingChecks++
+}
+$missingCount = $evidence.Clone()
+$missingCount.Remove('network_sample_errors')
+if (@(Get-AcceptanceEvidenceFailures $missingCount).Count -ne 1) { throw 'Missing network error total accepted' }
+$samplingChecks++
+Write-Host "Canonical sampling evidence checks passed: $samplingChecks."
 foreach ($stage in @(
     @{ key = 'portable_stage_killrecovery'; label = 'Hard-kill recovery'; options = @{} }
     @{ key = 'portable_stage_unicode'; label = 'Unicode-path package'; options = @{ RequireUnicode = $true } }

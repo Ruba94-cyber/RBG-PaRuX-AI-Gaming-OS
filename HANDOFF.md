@@ -1,3 +1,9 @@
+## 2026-12-17 — Require typed Corporate sampling evidence
+
+The existing acceptance evaluator accepts only a true sampler flag, positive integer sample counts and a nonnegative integer error total. A coerced string such as false or a missing error total cannot produce a clean PASS. No sampler, host settings or deployment behavior changed. Exact production AST evaluator passed the original suite and ten added inert cases; the earlier evaluator reproduces the false PASS. Release-plan contracts: 7/7. Live Windows, no-admin Corporate and actual network measurement: NOT RUN.
+
+Base `7e1b21e87`.
+
 ## 2026-12-17 — Keep original-image comparison read-only while editing in Chat
 
 Original comparison pauses the existing image edit controls and does not append to pending undo/redo history. Returning to the edited preview resumes the reviewed draft and existing save gate; original bytes remain untouched. Exact managed and neighboring source contracts: 19/19, expanded comparison contract fails on prior source. Release-plan contracts: 7/7. Live WinUI/image save: NOT RUN.
