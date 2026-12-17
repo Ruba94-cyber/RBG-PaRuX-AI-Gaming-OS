@@ -160,7 +160,31 @@ public sealed class AppUpdateAssetIdentityTests
         Assert.Equal(1, handler.Calls);
     }
 
-    private sealed class DiscoveryFixture(string? envelopeFields = null) : HttpMessageHandler
+    [Theory]
+    [InlineData(true, "\"30000\"")]
+    [InlineData(false, "\"900\"")]
+    [InlineData(false, "900.0")]
+    [InlineData(false, "9e2")]
+    [InlineData(false, "null")]
+    [InlineData(false, "true")]
+    [InlineData(false, "9223372036854775808")]
+    public async Task Only_a_JSON_integer_can_supply_the_published_asset_size(bool msi, string wireSize)
+    {
+        using var handler = new DiscoveryFixture("""{"id":2,"state":"uploaded"}""",
+            msi ? "30000" : "900", wireSize);
+        using var http = new HttpClient(handler);
+        AppReleaseStatus status = await AppUpdateClient.Current.CheckLatestAsync(http,
+            "https://example.invalid/release-fixture", null, "4.10.0", CancellationToken.None);
+        Assert.True(status.CheckSucceeded);
+        Assert.True(status.UpdateAvailable);
+        Assert.False(status.SecureInstallerReady);
+        Assert.Null(status.SignedManifest);
+        Assert.Contains("unambiguous", status.SecureInstallerMessage, StringComparison.Ordinal);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    private sealed class DiscoveryFixture(string? envelopeFields = null, string? originalSize = null,
+        string? wireSize = null) : HttpMessageHandler
     {
         internal int Calls { get; private set; }
 
@@ -178,6 +202,8 @@ public sealed class AppUpdateAssetIdentityTests
                 const string declarations = ",\"id\":2,\"state\":\"uploaded\"";
                 body = body.Replace(declarations, "," + envelopeFields[1..^1], StringComparison.Ordinal);
             }
+            if (originalSize is not null)
+                body = body.Replace("\"size\":" + originalSize, "\"size\":" + wireSize, StringComparison.Ordinal);
             return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) });
         }
     }

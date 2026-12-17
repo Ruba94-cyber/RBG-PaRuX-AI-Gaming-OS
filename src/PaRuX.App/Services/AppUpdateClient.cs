@@ -688,7 +688,15 @@ namespace PaRuX.Services
             [JsonPropertyName("name")] public string Name { get; set; } = string.Empty;
             [JsonPropertyName("url")] public string? ApiUrl { get; set; }
             [JsonPropertyName("browser_download_url")] public string BrowserDownloadUrl { get; set; } = string.Empty;
-            [JsonPropertyName("size")] public long Size { get; set; }
+            [JsonIgnore] public long Size { get; set; }
+            // Web defaults permit quoted numbers. An asset size must be an
+            // actual JSON integer; an invalid asset cannot erase publication evidence.
+            [JsonPropertyName("size")]
+            public JsonElement PublishedSize
+            {
+                get => JsonSerializer.SerializeToElement(Size);
+                set => Size = value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long size) ? size : 0;
+            }
             [JsonPropertyName("digest")] public string? Digest { get; set; }
             [JsonExtensionData] public Dictionary<string, JsonElement>? ReleaseFields { get; set; }
         }

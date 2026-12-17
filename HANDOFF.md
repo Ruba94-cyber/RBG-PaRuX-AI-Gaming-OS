@@ -1,3 +1,9 @@
+## 2026-12-17 — Require a strictly typed release asset byte length
+
+GitHub discovery no longer treats a quoted number, fraction, exponent, Boolean, null or overflow as an authoritative package or envelope length. Invalid data does not grant secure installer readiness, while an otherwise valid published release remains visible. Existing size/hash/signature and installation consent are unchanged. Exact linked managed fixtures: 141/141 versus 134/141 before. Release-plan contracts: 7/7. Live release endpoint, package verification on Windows, signing and install: NOT RUN.
+
+Base `81e884a6c`.
+
 ## 2026-12-17 — Compare two exact text storyboard scenes in normal Chat
 
 The saved-board comparison uses exact numbers or unique quoted titles in the same current text-only conversation, checks its durable history again before display and reports only changed text fields. Nothing is saved, opened or rendered; pinned media comparisons retain their existing formatter and behavior. Managed parser, projection, JSON and wiring: 120/120. Release-plan contracts: 7/7. Live WinUI/Windows history: NOT RUN.
