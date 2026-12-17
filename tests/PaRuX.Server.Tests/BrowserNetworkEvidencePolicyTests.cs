@@ -38,7 +38,7 @@ public sealed class BrowserNetworkEvidencePolicyTests
     {
         using JsonDocument document = JsonDocument.Parse(json);
         string rendered = BrowserNetworkEvidencePolicy.RenderResponseEvent(document.RootElement);
-        Assert.Equal("[network] (event parameters unavailable)", rendered);
+        Assert.Equal("[browser response] (event parameters unavailable)", rendered);
         Assert.DoesNotContain("fixture-private-value", rendered);
     }
 
@@ -51,7 +51,7 @@ public sealed class BrowserNetworkEvidencePolicyTests
                       "headers":{"Authorization":"fixture-private-value"},"payload":"private content"}}
         """);
         string rendered = BrowserNetworkEvidencePolicy.RenderResponseEvent(document.RootElement);
-        Assert.Equal("[network 204] https://example.org/service (application/problem+json)", rendered);
+        Assert.Equal("[browser response 204] https://example.org/service (application/problem+json) [browser source unconfirmed]", rendered);
     }
 
     [Theory]
@@ -64,14 +64,36 @@ public sealed class BrowserNetworkEvidencePolicyTests
         {
             response = new { url = "https://example.org/service", status = 900, mimeType = mime }
         }));
-        Assert.Equal("[network] https://example.org/service",
+        Assert.Equal("[browser response] https://example.org/service [browser source unconfirmed]",
             BrowserNetworkEvidencePolicy.RenderResponseEvent(document.RootElement));
+    }
+
+    [Theory]
+    [InlineData("", "browser source unconfirmed")]
+    [InlineData(""","fromDiskCache":false,"fromServiceWorker":false""", "browser source unconfirmed")]
+    [InlineData(""","fromDiskCache":true""", "browser reports disk cache")]
+    [InlineData(""","fromPrefetchCache":true""", "browser reports prefetch cache")]
+    [InlineData(",\"fromServiceWorker\":true,\"serviceWorkerResponseSource\":\"network\"", "browser reports service worker")]
+    [InlineData(""","fromDiskCache":true,"fromServiceWorker":true""", "browser reports multiple response sources")]
+    [InlineData(""","fromDiskCache":"true","fromServiceWorker":true""", "browser source unconfirmed")]
+    [InlineData(""","FromDiskCache":true""", "browser source unconfirmed")]
+    [InlineData(""","fromDiskCache":true,"fromDiskCach\u0065":false""", "browser source unconfirmed")]
+    [InlineData(""","fromDiskCache":null""", "browser source unconfirmed")]
+    public void Only_typed_browser_source_flags_are_described_without_a_wire_verdict(string fields, string expected)
+    {
+        using JsonDocument document = JsonDocument.Parse(
+            """{"response":{"url":"https://example.org/service","status":200""" + fields + "}}");
+        string row = BrowserNetworkEvidencePolicy.RenderResponseEvent(document.RootElement);
+        Assert.Equal($"[browser response 200] https://example.org/service [{expected}]", row);
+        string capture = BrowserNetworkEvidencePolicy.RenderCapture([row]);
+        Assert.Contains("do not verify whether traffic went over the wire", capture);
+        Assert.Contains("not a complete network trace or proof of OS-level egress confinement", capture);
     }
 
     [Fact]
     public void Empty_capture_does_not_imply_that_no_network_traffic_occurred()
     {
-        Assert.Equal("Partial developer-browser response and local policy observations. This is not a complete network trace or proof of OS-level egress confinement.\n"
+        Assert.Equal("Partial developer-browser response and local policy observations. Reported response sources do not verify whether traffic went over the wire. This is not a complete network trace or proof of OS-level egress confinement.\n"
             + "(no browser responses or policy events captured)", BrowserNetworkEvidencePolicy.RenderCapture([]));
     }
 
@@ -121,7 +143,7 @@ public sealed class BrowserNetworkEvidencePolicyTests
     [Fact]
     public void Capture_keeps_the_last_160_sanitized_rows_in_order_with_the_same_scope_label()
     {
-        string[] rows = Enumerable.Range(1, 161).Select(index => $"[network 200] https://example.org/{index}").ToArray();
+        string[] rows = Enumerable.Range(1, 161).Select(index => $"[browser response 200] https://example.org/{index}").ToArray();
         string[] capture = BrowserNetworkEvidencePolicy.RenderCapture(rows).Split('\n');
 
         Assert.Equal(161, capture.Length);

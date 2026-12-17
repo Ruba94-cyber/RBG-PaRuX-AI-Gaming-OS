@@ -1,3 +1,8 @@
+## 2026-12-17 — Distinguish reported browser response sources from wire evidence
+
+- UAI-06: The read-only response formatter uses the [typed Chromium response fields](https://chromedevtools.github.io/devtools-protocol/tot/Network/#type-Response) to label reported disk cache, prefetch and service-worker responses. Unknown or contradictory flags do not imply a wire verdict. Neither an isolated row nor an empty capture establishes actual network traffic or OS egress confinement. No DevTools commands, browser transport or policy changes.
+- Validation against the patch on source matching 36737e9: 46/46 focused managed cases including seven plan contracts. Prior formatter passed 27/46 with the revised truthful labels and source assertions. Actual browser, wire capture and Windows containment: NOT RUN.
+
 ## 2026-12-17 — Keep unsent superseded workflow edits as a separate draft
 
 - PRX-AUTO: The workspace can explicitly detach a kept edit only after the same attested Core confirms its exact original basis and one exact successor through both observations. Named steps, goals and ordered inputs remain in the local draft; saved lineage and action authority do not carry over. A changed successor, history, visit or kept slot cannot replace the original. No save, rebase or execution is performed.

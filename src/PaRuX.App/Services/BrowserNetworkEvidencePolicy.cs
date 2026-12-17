@@ -20,12 +20,13 @@ namespace PaRuX.Services
     /// </summary>
     public static class BrowserNetworkEvidencePolicy
     {
-        private const string Unavailable = "[network] (event parameters unavailable)";
+        private const string Unavailable = "[browser response] (event parameters unavailable)";
+        private static readonly string[] ResponseSourceFields = ["fromDiskCache", "fromPrefetchCache", "fromServiceWorker"];
 
         internal const string CaptureUnavailable = "Developer browser response capture is unavailable.";
         internal const string UncontrolledTarget = "[policy] Uncontrolled browser child target detected; browser exit not verified.";
         internal const string UncontrolledTargetShutdownUnconfirmed = "[policy] Browser shutdown could not be confirmed.";
-        private const string CaptureScope = "Partial developer-browser response and local policy observations. This is not a complete network trace or proof of OS-level egress confinement.";
+        private const string CaptureScope = "Partial developer-browser response and local policy observations. Reported response sources do not verify whether traffic went over the wire. This is not a complete network trace or proof of OS-level egress confinement.";
 
         /// <summary>Label even an empty capture as partial; it cannot establish that no traffic occurred.</summary>
         internal static string RenderCapture(string[] sanitizedEvents) =>
@@ -51,13 +52,47 @@ namespace PaRuX.Services
                     ? " " + ((int)code).ToString(CultureInfo.InvariantCulture) : string.Empty;
                 string? mime = response.TryGetProperty("mimeType", out JsonElement rawMime)
                     && rawMime.ValueKind == JsonValueKind.String ? rawMime.GetString() : null;
-                return "[network" + status + "] " + DisplayUrl(url.GetString())
-                    + (SafeMime(mime) ? " (" + mime + ")" : string.Empty);
+                return "[browser response" + status + "] " + DisplayUrl(url.GetString())
+                    + (SafeMime(mime) ? " (" + mime + ")" : string.Empty)
+                    + RenderResponseSource(response);
             }
             catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
             {
                 return Unavailable;
             }
+        }
+
+        // A Chromium response can be synthesized or served from a cache.
+        // These CDP fields describe how the browser reports serving it. Even
+        // positive cache flags cannot attest that no network traffic occurred.
+        private static string RenderResponseSource(JsonElement response)
+        {
+            const string unknown = " [browser source unconfirmed]";
+            int seen = 0, reported = 0;
+            foreach (JsonProperty property in response.EnumerateObject())
+            {
+                string name = property.Name;
+                for (int i = 0; i < ResponseSourceFields.Length; i++)
+                {
+                    if (!string.Equals(name, ResponseSourceFields[i], StringComparison.OrdinalIgnoreCase)) continue;
+                    int bit = 1 << i;
+                    if ((seen & bit) != 0 || !string.Equals(name, ResponseSourceFields[i], StringComparison.Ordinal)
+                        || property.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                        return unknown;
+                    seen |= bit;
+                    if (property.Value.ValueKind == JsonValueKind.True) reported |= bit;
+                    break;
+                }
+            }
+
+            return reported switch
+            {
+                1 => " [browser reports disk cache]",
+                2 => " [browser reports prefetch cache]",
+                4 => " [browser reports service worker]",
+                > 0 => " [browser reports multiple response sources]",
+                _ => unknown
+            };
         }
 
         private static bool SafeMime(string? value)
