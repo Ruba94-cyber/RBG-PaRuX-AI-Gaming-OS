@@ -1,3 +1,9 @@
+## 2026-12-17 — Bind Android chat Stop to the visible turn
+
+Android normal and Incognito Stop commands must still belong to the same visible paired client, conversation, composer visit, privacy route and adjacent active message IDs before cancelling. Visible text updates do not retire a still-current command. Pairing cleanup and storage/scope policy remain unchanged. Exact Kotlin fixtures and view/source checks passed 8/8 (7/8 with the previous view/model); four complete Kotlin files parsed and release-plan contracts passed 7/7. No APK, physical pairing, device or live transport was run.
+
+Base `4783bcd5b`.
+
 ## 2026-12-17 — Keep MCP token claims tied to relayed output
 
 The chosen MCP accounting phase no longer certifies exact completion and combined counts when selected audio or rejected prediction subtotals are nonzero, malformed or ambiguous. Missing, null and canonical zero remain compatible. Displayed text, rates and independent valid prompt/cache counts are unchanged. Inert exact source-linked checks passed 116/116 vs 110/116, both edited files parsed cleanly and release-plan contracts passed 7/7. Live providers and Windows remain NOT RUN.

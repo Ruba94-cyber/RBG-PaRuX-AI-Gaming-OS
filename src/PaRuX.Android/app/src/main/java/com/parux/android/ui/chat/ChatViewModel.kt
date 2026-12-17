@@ -1245,6 +1245,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    internal fun stopVisibleGeneration(scope: ChatStopScope) {
+        val client = container.client.value ?: return
+        if (!container.ownsCurrentClient(client) || !scope.isCurrent(_state.value, client)) return
+        stopGeneration()
+    }
+
     fun stopGeneration() {
         // Cancel the owner coroutine before the socket can report an error for the stopped turn.
         chatJob?.cancel()

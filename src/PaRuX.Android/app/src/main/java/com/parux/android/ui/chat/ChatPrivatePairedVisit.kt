@@ -26,3 +26,50 @@ class ChatPrivateDisplayVisit internal constructor(client: Any?) {
         currentClient != null && clientReference.get() === currentClient
     }
 }
+
+/** A Stop control from a retired screen or an earlier turn cannot cancel its successor. */
+internal class ChatStopVisit {
+    private var active = true
+    fun retire() { active = false }
+    fun admits() = active
+}
+
+internal class ChatStopScope private constructor(
+    private val visit: ChatStopVisit,
+    private val client: Any,
+    private val incognito: Boolean,
+    private val composer: Any,
+    private val route: Any,
+    private val conversationId: String,
+    private val userId: String,
+    private val assistantId: String,
+) {
+    fun isCurrent(state: ChatUiState, currentClient: Any?): Boolean {
+        if (!visit.admits() || currentClient !== client || state.incognito != incognito ||
+            state.attachmentComposerVisit !== composer || state.current.id != conversationId ||
+            route !== ownedRoute(state, client)) return false
+        val turn = streamingTurn(state) ?: return false
+        return turn.first == userId && turn.second == assistantId
+    }
+
+    companion object {
+        fun capture(state: ChatUiState, client: Any?, visit: ChatStopVisit): ChatStopScope? {
+            if (!visit.admits() || client == null) return null
+            val route = ownedRoute(state, client) ?: return null
+            val (user, assistant) = streamingTurn(state) ?: return null
+            return ChatStopScope(visit, client, state.incognito, state.attachmentComposerVisit, route, state.current.id, user, assistant)
+        }
+
+        private fun ownedRoute(state: ChatUiState, client: Any): Any? =
+            if (state.incognito) state.privateDisplayVisit?.takeIf { it.allows(client) }
+            else state.sharedRoutingVisit?.takeIf { state.ordinaryDisplayClient?.get() === client }
+
+        private fun streamingTurn(state: ChatUiState): Pair<String, String>? {
+            if (!state.isStreaming) return null
+            val messages = state.current.messages
+            val assistant = messages.lastOrNull()?.takeIf { it.role == "assistant" && it.isStreaming } ?: return null
+            val user = messages.getOrNull(messages.lastIndex - 1)?.takeIf { it.role == "user" } ?: return null
+            return user.id to assistant.id
+        }
+    }
+}

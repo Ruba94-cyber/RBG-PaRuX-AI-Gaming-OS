@@ -83,6 +83,9 @@ fun ChatScreen(viewModel: ChatViewModel) {
     val localCore by viewModel.localCoreConnection.collectAsState()
     val regenerateVisit = remember(viewModel) { ChatRegenerateVisit() }
     DisposableEffect(regenerateVisit) { onDispose(regenerateVisit::retire) }
+    val stopVisit = remember(viewModel) { ChatStopVisit() }
+    DisposableEffect(stopVisit) { onDispose(stopVisit::retire) }
+    val stopScope = ChatStopScope.capture(state, localCore, stopVisit)
     val currentCoreStatus = localCore != null && state.coreStatusClient?.get() === localCore
     val ordinaryChatVisible = localCore != null && state.ordinaryDisplayClient?.get() === localCore
     val privateDisplayVisit = state.privateDisplayVisit
@@ -405,7 +408,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         attachmentError = null
                     }
                 },
-                onStop = viewModel::stopGeneration
+                onStop = stopScope?.let { scope -> { viewModel.stopVisibleGeneration(scope) } }
             )
         }
     }
@@ -731,7 +734,7 @@ private fun Composer(
     onVoiceClick: () -> Unit,
     onAttachClick: () -> Unit,
     onSend: () -> Unit,
-    onStop: () -> Unit
+    onStop: (() -> Unit)?
 ) {
     Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (!incognito) IconButton(onClick = onAttachClick) { Icon(Icons.Default.AttachFile, contentDescription = stringResource(R.string.chat_attach_image)) }
@@ -760,7 +763,7 @@ private fun Composer(
             PrivateComposerClipboard(field)
         } else field(Modifier)
         Spacer(Modifier.width(4.dp))
-        if (isStreaming) IconButton(onClick = onStop) { Icon(Icons.Default.Stop, contentDescription = stringResource(R.string.common_stop)) }
+        if (isStreaming) IconButton(onClick = { onStop?.invoke() }, enabled = onStop != null) { Icon(Icons.Default.Stop, contentDescription = stringResource(R.string.common_stop)) }
         else IconButton(onClick = onSend, enabled = !isMutatingHistory && (text.isNotBlank() || hasAttachment)) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.common_send)) }
     }
 }

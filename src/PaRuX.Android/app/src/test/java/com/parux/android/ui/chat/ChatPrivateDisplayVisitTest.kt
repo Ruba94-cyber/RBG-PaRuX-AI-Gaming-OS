@@ -79,3 +79,69 @@ class ChatPrivateDisplayVisitTest {
         assertTrue(model.contains("val privateDisplayVisit = if (enabled && (client == null || container.ownsCurrentClient(client)))"))
     }
 }
+
+class ChatStopScopeTest {
+    private val client = Any()
+
+    private fun streaming(privateMode: Boolean): ChatUiState = ChatUiState(
+        current = UiConversation(messages = listOf(
+            UiMessage(role = "user", content = "fixture"),
+            UiMessage(role = "assistant", content = "", isStreaming = true),
+        )),
+        isStreaming = true,
+        incognito = privateMode,
+        privateDisplayVisit = if (privateMode) ChatPrivateDisplayVisit(client) else null,
+        ordinaryDisplayClient = if (privateMode) null else java.lang.ref.WeakReference(client),
+    )
+
+    @Test
+    fun exact_stream_keeps_stop_when_visible_text_changes_but_refuses_a_successor() {
+        for (privateMode in listOf(false, true)) {
+            val state = streaming(privateMode)
+            val scope = ChatStopScope.capture(state, client, ChatStopVisit())!!
+            val last = state.current.messages.last()
+            val updated = state.copy(current = state.current.copy(messages =
+                state.current.messages.dropLast(1) + last.copy(content = "new text")))
+            assertTrue(scope.isCurrent(updated, client))
+            val successor = updated.copy(current = updated.current.copy(messages =
+                updated.current.messages.dropLast(1) + last.copy(id = "new-turn")))
+            assertFalse(scope.isCurrent(successor, client))
+            assertFalse(scope.isCurrent(updated.copy(isStreaming = false), client))
+        }
+    }
+
+    @Test
+    fun stop_does_not_cross_pairing_privacy_composer_or_screen_visits() {
+        for (privateMode in listOf(false, true)) {
+            val state = streaming(privateMode)
+            val visit = ChatStopVisit()
+            val scope = ChatStopScope.capture(state, client, visit)!!
+            assertFalse(scope.isCurrent(state, Any()))
+            assertFalse(scope.isCurrent(state.copy(attachmentComposerVisit = Any()), client))
+            assertFalse(scope.isCurrent(state.copy(incognito = !privateMode), client))
+            assertFalse(scope.isCurrent(state.copy(
+                sharedRoutingVisit = Any(),
+                privateDisplayVisit = ChatPrivateDisplayVisit(client)), client))
+            visit.retire()
+            assertFalse(scope.isCurrent(state, client))
+            assertTrue(ChatStopScope.capture(state, client, visit) == null)
+        }
+    }
+
+    @Test
+    fun visible_stop_uses_live_client_ownership_without_exposing_a_raw_cancel_callback() {
+        val source = generateSequence(File(".").absoluteFile) { it.parentFile }
+            .map { File(it, "src/PaRuX.Android/app/src/main/java/com/parux/android/ui/chat") }
+            .first { File(it, "ChatScreen.kt").isFile }
+        val view = File(source, "ChatScreen.kt").readText()
+        val model = File(source, "ChatViewModel.kt").readText()
+        assertTrue(view.contains("onDispose(stopVisit::retire)"))
+        assertTrue(view.contains("ChatStopScope.capture(state, localCore, stopVisit)"))
+        assertTrue(view.contains("viewModel.stopVisibleGeneration(scope)"))
+        assertFalse(view.contains("onStop = viewModel::stopGeneration"))
+        val gate = model.substringAfter("internal fun stopVisibleGeneration(scope: ChatStopScope)")
+            .substringBefore("    fun stopGeneration()")
+        assertTrue(gate.contains("!container.ownsCurrentClient(client) || !scope.isCurrent(_state.value, client)"))
+        assertTrue(gate.indexOf("scope.isCurrent") < gate.indexOf("stopGeneration()"))
+    }
+}
