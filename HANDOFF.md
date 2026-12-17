@@ -1,3 +1,9 @@
+## 2026-12-17 — Show projected ruler angles in the existing STL review
+
+The existing STL ruler computes an unsigned angle from two distinct finite projected positions and labels the exact displayed horizontal axis. Reversed selections and opposite views keep the same angle; invalid points do not produce an angle. The tool does not infer a 3D surface slope or printability and no file writes change. Source-linked cases passed 41/41 (prior selected set 37/37; old view with new checks 40/41), three edited files parsed cleanly and release-plan contracts passed 7/7. Native WinUI, slicer and printing remain NOT RUN.
+
+Base `3f435cdba`.
+
 ## 2026-12-17 — Date the recorded passive 4B idle observation
 
 The read-only Media status shows the exact UTC instant of recorded terminal observations, including a skipped observation. Busy, armed or idle status never gains a terminal timestamp. The separate ComfyUI acknowledgement, assistant exit and unmeasured VRAM labels are unchanged. Source-linked cases passed 20/20 vs 15/20; both changed C# files parsed cleanly and release-plan contracts passed 7/7. No process, timer, settings or resource action occurred. Native WinUI, idle behavior and VRAM measurement remain NOT RUN.

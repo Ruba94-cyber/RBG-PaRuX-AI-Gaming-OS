@@ -499,6 +499,15 @@ internal sealed class PrintableStlViewport
         private static (double X, double Y)? ReflectPoint((double X, double Y)? point, bool vertical) =>
             point is { } p ? vertical ? (p.X, -p.Y) : (-p.X, p.Y) : null;
 
+        /// <summary>Unsigned angle to the projected horizontal axis, not a surface slope.</summary>
+        internal double? ProjectedInclinationDegrees()
+        {
+            if (First is not { } a || Second is not { } b) return null;
+            double x = Math.Abs(b.X - a.X), y = Math.Abs(b.Y - a.Y);
+            if (!double.IsFinite(x) || !double.IsFinite(y) || (x == 0 && y == 0)) return null;
+            return Math.Atan2(y, x) * (180 / Math.PI);
+        }
+
         internal (double Distance, double XSpan, double YSpan)? Measure()
         {
             if (First is not { } a || Second is not { } b) return null;

@@ -611,6 +611,12 @@ public sealed partial class ChatView
             {
                 string dimensions = FormattableString.Invariant(
                     $"≈ {measure.Distance:0.0} mm · |Δ{axes[0]}| {measure.XSpan:0.0} mm · |Δ{axes[1]}| {measure.YSpan:0.0} mm");
+                if (rulerSelection.ProjectedInclinationDegrees() is { } angle)
+                {
+                    string degrees = FormattableString.Invariant($"≈ {angle:0.0}°");
+                    dimensions += "\n" + T($"Projected angle to horizontal {axes[0]} axis: {degrees}",
+                        $"Angolo proiettato rispetto all’asse orizzontale {axes[0]}: {degrees}");
+                }
                 measurement.Text = dimensions + "\n" + label + " "
                     + T("The dashed guide joins the selected points. Select another first point to measure again.",
                         "La linea tratteggiata unisce i punti selezionati. Scegli un nuovo primo punto per misurare ancora.");

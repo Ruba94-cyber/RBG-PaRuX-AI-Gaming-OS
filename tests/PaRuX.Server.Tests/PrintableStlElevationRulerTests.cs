@@ -29,7 +29,31 @@ public sealed class PrintableStlElevationRulerTests
         Assert.InRange(measure.Distance, 4.9999, 5.0001);
         Assert.InRange(measure.XSpan, 2.9999, 3.0001);
         Assert.InRange(measure.YSpan, 3.9999, 4.0001);
+        Assert.InRange(ruler.ProjectedInclinationDegrees()!.Value, 53.129, 53.131);
+        Assert.Equal(ruler.ProjectedInclinationDegrees(), ruler.Reflect(false).ProjectedInclinationDegrees());
+        Assert.Equal(ruler.ProjectedInclinationDegrees(), ruler.Reflect(true).ProjectedInclinationDegrees());
         Assert.Equal(original, mesh);
+    }
+
+    [Theory]
+    [InlineData(3, 0, 0)]
+    [InlineData(0, -4, 90)]
+    [InlineData(-7, 7, 45)]
+    public void The_projected_angle_is_unsigned_and_independent_of_selection_order(double x, double y, double angle)
+    {
+        var ruler = new PrintableStlViewport.TopRuler((0, 0), (x, y));
+        var reverse = new PrintableStlViewport.TopRuler((x, y), (0, 0));
+        Assert.Equal(angle, ruler.ProjectedInclinationDegrees()!.Value, precision: 10);
+        Assert.Equal(ruler.ProjectedInclinationDegrees(), reverse.ProjectedInclinationDegrees());
+    }
+
+    [Fact]
+    public void Incomplete_coincident_or_non_finite_points_cannot_report_an_angle()
+    {
+        Assert.Null(new PrintableStlViewport.TopRuler((7, 11)).ProjectedInclinationDegrees());
+        Assert.Null(new PrintableStlViewport.TopRuler((7, 11), (7, 11)).ProjectedInclinationDegrees());
+        Assert.Null(new PrintableStlViewport.TopRuler((double.NaN, 0), (0, 8)).ProjectedInclinationDegrees());
+        Assert.Null(new PrintableStlViewport.TopRuler((double.MaxValue, 0), (-double.MaxValue, 8)).ProjectedInclinationDegrees());
     }
 
     [Theory]
@@ -126,6 +150,8 @@ public sealed class PrintableStlElevationRulerTests
         Assert.DoesNotContain("ShowPrintableRevisionAsync", flip);
         Assert.Contains("scene.PickOrthographicProjected(axisView", view);
         Assert.Contains("Projected {axes} only, not a surface measurement.", view);
+        Assert.Contains("if (rulerSelection.ProjectedInclinationDegrees() is { } angle)", view);
+        Assert.Contains("Projected angle to horizontal {axes[0]} axis: {degrees}", view);
         Assert.Contains("if (!scope.IsCurrent() || ruler.IsChecked == true) return;", view);
         Assert.Contains("pick.IsChecked == true && IsTopView()", view);
         Assert.Contains("picked = scene.PickTop(", view);
