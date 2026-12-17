@@ -19,6 +19,14 @@ namespace PaRuX.Services
         public static AutoSetupViewModel Present(AutoSetupState state, bool italian)
         {
             if (state == null) throw new ArgumentNullException(nameof(state));
+            if (state.DownloadCancellationPending)
+                return new AutoSetupViewModel(
+                    italian ? "Stop dei download non confermato" : "Download stop not confirmed",
+                    italian
+                        ? "Alcuni download potrebbero essere ancora attivi. Controlla Model Hub > Download. La configurazione non è completa."
+                        : "Some downloads may still be active. Check Model Hub > Downloads. Setup did not complete.",
+                    italian ? "Controlla i download" : "Check downloads", state.CanCheckDownloadCancellation,
+                    false, false, false, false);
             if (state is { Phase: AutoSetupPhase.Failed, FailedPhase: AutoSetupPhase.AssigningRoles,
                 Message: OnboardingAutoSetupService.RoleChoicePausedMessage })
                 return new AutoSetupViewModel(

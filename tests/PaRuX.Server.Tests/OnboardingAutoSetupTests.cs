@@ -113,7 +113,17 @@ namespace PaRuX.Server.Tests
                 if (Polls.Count > 0) LastPoll = Polls.Dequeue();
                 return LastPoll;
             }
-            public Task CancelDownloadsAsync(IReadOnlyList<string> ids) { CancelCalls++; return Task.CompletedTask; }
+            public AutoSetupDownloadOwner? AdmittedDownloadOwner { get; set; } = new(7, 11, 13);
+            public int CancellationReads;
+            public Func<IReadOnlyList<string>, bool, Task<IReadOnlyList<string>>>? OnSettle;
+
+            public Task<IReadOnlyList<string>> SettleDownloadsAsync(AutoSetupDownloadOwner owner,
+                IReadOnlyList<string> ids, bool requestStop, CancellationToken ct)
+            {
+                Assert.Equal(AdmittedDownloadOwner, owner);
+                if (requestStop) CancelCalls++; else CancellationReads++;
+                return OnSettle?.Invoke(ids, requestStop) ?? Task.FromResult(ids);
+            }
             public Task<RoleAutoAssignResponse> AutoAssignRolesAsync(CancellationToken ct) { AssignCalls++; return Task.FromResult(Roles); }
             public Queue<string?> VerifyQueue = new();
             public Task<string?> VerifyChatAsync(CancellationToken ct)
@@ -928,6 +938,147 @@ namespace PaRuX.Server.Tests
             service.Start();
             Assert.Equal(AutoSetupPhase.CheckingHardware, service.State.Phase);
             Assert.Equal(AutoSetupPhase.Ready, (await service.RunAsync(CancellationToken.None)).Phase);
+        }
+
+        [Fact]
+        public async Task Multipart_cancellation_persists_unsettled_part_and_rechecks_without_writes()
+        {
+            var host = new FakeHost();
+            var store = new InMemoryAutoSetupStateStore();
+            store.Save(new AutoSetupState
+            {
+                Phase = AutoSetupPhase.Downloading, DownloadOwner = host.AdmittedDownloadOwner,
+                DownloadIds = new() { "first", "second" }
+            });
+            host.OnSettle = (ids, requestStop) =>
+            {
+                if (requestStop)
+                {
+                    Assert.Equal(AutoSetupPhase.Cancelled, store.Load().Phase);
+                    Assert.Equal(new[] { "first", "second" }, store.Load().DownloadIds);
+                    Assert.Equal(new[] { "first", "second" }, ids);
+                    return Task.FromResult<IReadOnlyList<string>>(new[] { "second" });
+                }
+
+                Assert.Equal(new[] { "first" }, ids);
+                return Task.FromResult(ids);
+            };
+            using var ct = new CancellationTokenSource();
+            ct.Cancel();
+            var stopped = await Make(host, store).RunAsync(ct.Token);
+            Assert.True(stopped.DownloadCancellationPending);
+            Assert.Equal(new[] { "first" }, stopped.DownloadIds);
+
+            var reopened = Make(host, store);
+            reopened.Start();
+            reopened.Skip();
+            reopened.Reset();
+            Assert.Equal(AutoSetupPhase.Cancelled, reopened.State.Phase);
+            Assert.Equal(new[] { "first" }, reopened.State.DownloadIds);
+            await reopened.RecheckCancelledDownloadsAsync(CancellationToken.None);
+            Assert.Empty(reopened.State.DownloadIds);
+            Assert.False(reopened.State.DownloadCancellationPending);
+            Assert.Null(reopened.State.DownloadOwner);
+            Assert.Equal(1, host.CancelCalls);
+            Assert.Equal(1, host.CancellationReads);
+            Assert.Equal(0, host.AdmissionCalls);
+            Assert.Equal(0, host.AssignCalls);
+            Assert.Equal(0, host.VerifyCalls);
+            reopened.Start();
+            Assert.Equal(AutoSetupPhase.CheckingHardware, reopened.State.Phase);
+        }
+
+        [Theory]
+        [InlineData("lost-transport")]
+        [InlineData("ack-only")]
+        [InlineData("duplicate")]
+        [InlineData("foreign")]
+        public async Task Multipart_cancellation_keeps_receipts_without_exact_terminal_evidence(string evidence)
+        {
+            var host = new FakeHost();
+            var store = new InMemoryAutoSetupStateStore();
+            store.Save(new AutoSetupState
+            {
+                Phase = AutoSetupPhase.Downloading, DownloadOwner = host.AdmittedDownloadOwner,
+                DownloadIds = new() { "first", "second" }
+            });
+            host.OnSettle = (_, _) => evidence switch
+            {
+                "lost-transport" => Task.FromException<IReadOnlyList<string>>(new IOException("unconfirmed")),
+                "ack-only" => Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>()),
+                "duplicate" => Task.FromResult<IReadOnlyList<string>>(new[] { "first", "first" }),
+                _ => Task.FromResult<IReadOnlyList<string>>(new[] { "first", "unclaimed" })
+            };
+
+            using var ct = new CancellationTokenSource();
+            ct.Cancel();
+            var stopped = await Make(host, store).RunAsync(ct.Token);
+            Assert.True(stopped.DownloadCancellationPending);
+            Assert.Equal(new[] { "first", "second" }, stopped.DownloadIds);
+            Assert.Equal(1, host.CancelCalls);
+            Assert.Equal(0, host.AssignCalls);
+        }
+
+        [Fact]
+        public async Task Legacy_cancellation_does_not_infer_current_Core_owns_saved_receipts()
+        {
+            var host = new FakeHost();
+            var store = new InMemoryAutoSetupStateStore();
+            store.Save(new AutoSetupState { Phase = AutoSetupPhase.Downloading, DownloadIds = new() { "known-id" } });
+            using var ct = new CancellationTokenSource();
+            ct.Cancel();
+            var setup = Make(host, store);
+            var stopped = await setup.RunAsync(ct.Token);
+            setup.Start();
+            await setup.RecheckCancelledDownloadsAsync(CancellationToken.None);
+
+            Assert.True(stopped.DownloadCancellationPending);
+            Assert.False(stopped.CanCheckDownloadCancellation);
+            Assert.Equal(new[] { "known-id" }, setup.State.DownloadIds);
+            Assert.Equal(0, host.CancelCalls);
+            Assert.Equal(0, host.CancellationReads);
+        }
+
+        [Fact]
+        public void Cancellation_evidence_rejects_duplicate_missing_running_and_foreign_receipts()
+        {
+            const string done = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            const string duplicate = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+            const string running = "cccccccccccccccccccccccccccccccc";
+            const string missing = "dddddddddddddddddddddddddddddddd";
+            var exact = OnboardingDownloadCancellationEvidence.ExactIds(new[]
+            {
+                done, duplicate, running, missing, "../outside", Guid.Empty.ToString("N"), done.ToUpperInvariant()
+            });
+            Assert.Equal(4, exact.Count);
+            var ids = OnboardingDownloadCancellationEvidence.TerminalIds(exact, new ModelDownloadStatus[]
+            {
+                new() { Id = done, Status = "cancelled" },
+                new() { Id = duplicate, Status = "completed" },
+                new() { Id = duplicate, Status = "running" },
+                new() { Id = running, Status = "downloading" },
+                new() { Id = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", Status = "failed" }
+            });
+            Assert.Equal(new[] { done }, ids);
+        }
+
+        [Theory]
+        [InlineData(false, "Check downloads")]
+        [InlineData(true, "Controlla i download")]
+        public void Cancellation_presenter_offers_only_a_read_or_manual_recovery(bool italian, string label)
+        {
+            var state = new AutoSetupState
+            {
+                Phase = AutoSetupPhase.Cancelled, DownloadIds = new() { "id" }, DownloadOwner = new(7, 11, 13)
+            };
+            var review = OnboardingAutoSetupPresenter.Present(state, italian);
+            Assert.Equal(label, review.PrimaryLabel);
+            Assert.True(review.PrimaryEnabled);
+            Assert.False(review.ShowRetry);
+            Assert.False(review.ShowSkip);
+            Assert.False(review.ShowCancel);
+            state.DownloadOwner = null;
+            Assert.False(OnboardingAutoSetupPresenter.Present(state, italian).PrimaryEnabled);
         }
 
         [Fact]

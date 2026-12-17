@@ -77,7 +77,7 @@ namespace PaRuX.Views
             AutoSetupTechnicalDetailsText.Text = vm.TechnicalDetails ?? string.Empty;
             AutoSetupDetailsExpander.Visibility = string.IsNullOrWhiteSpace(vm.TechnicalDetails) ? Visibility.Collapsed : Visibility.Visible;
             AutoSetupStartButton.Content = vm.PrimaryLabel;
-            AutoSetupStartButton.IsEnabled = vm.PrimaryEnabled && !_setupProfileSwitchBusy;
+            AutoSetupStartButton.IsEnabled = vm.PrimaryEnabled && !_setupProfileSwitchBusy && _autoSetupCts == null;
             AutoSetupStartButton.Visibility = vm.ShowRetry ? Visibility.Collapsed : Visibility.Visible;
             AutoSetupCancelButton.Visibility = vm.ShowCancel ? Visibility.Visible : Visibility.Collapsed;
             AutoSetupRetryButton.Visibility = vm.ShowRetry ? Visibility.Visible : Visibility.Collapsed;
@@ -90,7 +90,8 @@ namespace PaRuX.Views
                 && !_componentsBusy && _verifyLocalChatCts == null;
             // When guidance cannot complete, surface the recovery path without requiring
             // users to discover a second technical workspace or a hidden settings option.
-            if (snapshot.State.Phase is AutoSetupPhase.Failed or AutoSetupPhase.NoModelFits)
+            if (snapshot.State.Phase is AutoSetupPhase.Failed or AutoSetupPhase.NoModelFits ||
+                snapshot.State.DownloadCancellationPending)
                 ManualSetupExpander.IsExpanded = true;
 
             AutoSetupProgress.Visibility = vm.ShowProgress ? Visibility.Visible : Visibility.Collapsed;
@@ -115,6 +116,20 @@ namespace PaRuX.Views
             {
                 // Setup is verified: the card's button now takes the user into Chat instead of offering to redo it.
                 GetStarted_Click(sender, e);
+                return;
+            }
+            if (_autoSetup.State.DownloadCancellationPending)
+            {
+                if (!_autoSetup.State.CanCheckDownloadCancellation) return;
+                using var check = new CancellationTokenSource();
+                _autoSetupCts = check;
+                AutoSetupStartButton.IsEnabled = false;
+                try { await _autoSetup.RecheckCancelledDownloadsAsync(check.Token); }
+                finally
+                {
+                    _autoSetupCts = null;
+                    ApplyAutoSetup(new AutoSetupSnapshot { State = _autoSetup.State });
+                }
                 return;
             }
             _autoSetup.Start();
@@ -315,6 +330,11 @@ namespace PaRuX.Views
                     string.IsNullOrWhiteSpace(choice.Quantization) || choice.Quantization == "unknown" ? null : choice.Quantization,
                     choice.SetName, choice.Directory, choice.PartCount, ct);
 
+            public AutoSetupDownloadOwner? AdmittedDownloadOwner { get; private set; }
+
+            private static AutoSetupDownloadOwner OwnerOf(WorkflowQueueIdentity peer) =>
+                new(peer.ProcessId, peer.ProcessStartUtcTicks, peer.BootstrapUtcTicks);
+
             public Task<IReadOnlyList<string>?> ReviewLicenceAndStartAsync(
                 ModelDownloadPlan plan, ModelQuantChoice choice, IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles,
                 Func<Task> ensureAdmissionAsync, CancellationToken ct) =>
@@ -338,6 +358,7 @@ namespace PaRuX.Views
                         throw new InvalidOperationException("The repository changed while the download plan was prepared. Try again.");
 
                     ModelLicenseConsentPolicy.Decision decision = ModelLicenseConsentPolicy.Evaluate(details?.License, retrieved);
+                    AdmittedDownloadOwner = null;
                     List<string> ids = new();
                     bool queued = await ModelLicenseConsentPrompt.ConfirmAndStartAtRevisionAsync(
                         _view.XamlRoot, plan.RepoId, plan.Parts.OrderBy(p => p.Index).First().FileName,
@@ -346,18 +367,23 @@ namespace PaRuX.Views
                         {
                             await ensureAdmissionAsync();
                             ct.ThrowIfCancellationRequested();
-                            List<ModelDownloadStatus> started = await ModelDownloadClient.Current.StartDownloadPlanAsync(
-                                new ModelDownloadPlanRequest
-                                {
-                                    RepoId = plan.RepoId,
-                                    Quantization = choice.Quantization,
-                                    SetName = choice.SetName,
-                                    Directory = choice.Directory,
-                                    PartCount = choice.PartCount,
-                                    Revision = plan.Revision,
-                                    ExpectedPublisherFiles = expectedPublisherFiles?.ToList(),
-                                    LicenseEvidence = evidence
-                                }, ct);
+                            WorkflowQueueIdentity? peer = PaRuXServerController.TryReadReviewedCoreIdentity();
+                            var request = new ModelDownloadPlanRequest
+                            {
+                                RepoId = plan.RepoId,
+                                Quantization = choice.Quantization,
+                                SetName = choice.SetName,
+                                Directory = choice.Directory,
+                                PartCount = choice.PartCount,
+                                Revision = plan.Revision,
+                                ExpectedPublisherFiles = expectedPublisherFiles?.ToList(),
+                                LicenseEvidence = evidence
+                            };
+                            ModelDownloadClient client = ModelDownloadClient.Current;
+                            List<ModelDownloadStatus> started = peer is null
+                                ? await client.StartDownloadPlanAsync(request, ct)
+                                : await client.StartReviewedOnboardingPlanAsync(peer, request, ct);
+                            AdmittedDownloadOwner = peer is null ? null : OwnerOf(peer);
                             ids.AddRange(started.Select(s => s.Id));
                         });
                     return queued ? ids : null;
@@ -366,10 +392,38 @@ namespace PaRuX.Views
             public async Task<IReadOnlyList<ModelDownloadStatus>> ListDownloadsAsync(CancellationToken ct) =>
                 await ModelDownloadClient.Current.ListDownloadsAsync(ct);
 
-            public async Task CancelDownloadsAsync(IReadOnlyList<string> ids)
+            public async Task<IReadOnlyList<string>> SettleDownloadsAsync(AutoSetupDownloadOwner owner,
+                IReadOnlyList<string> ids, bool requestStop, CancellationToken ct)
             {
-                foreach (string id in ids)
-                    await ModelDownloadClient.Current.CancelDownloadAsync(id, CancellationToken.None);
+                WorkflowQueueIdentity? peer = PaRuXServerController.TryReadReviewedCoreIdentity();
+                if (peer is null || OwnerOf(peer) != owner) return Array.Empty<string>();
+                var exact = OnboardingDownloadCancellationEvidence.ExactIds(ids);
+                if (exact.Count == 0) return Array.Empty<string>();
+
+                ModelDownloadClient client = ModelDownloadClient.Current;
+                if (requestStop)
+                {
+                    using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    stop.CancelAfter(TimeSpan.FromSeconds(15));
+                    try
+                    {
+                        await Parallel.ForEachAsync(exact, new ParallelOptions
+                        {
+                            MaxDegreeOfParallelism = 4,
+                            CancellationToken = stop.Token
+                        }, async (id, token) =>
+                        {
+                            try { await client.RequestReviewedOnboardingStopAsync(peer, id, token).ConfigureAwait(false); }
+                            catch (Exception ex) when (ex is not OutOfMemoryException) { /* Unconfirmed. Continue with other receipts. */ }
+                        }).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+                }
+
+                using var read = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                read.CancelAfter(TimeSpan.FromSeconds(4));
+                var rows = await client.ReadReviewedOnboardingDownloadsAsync(peer, read.Token).ConfigureAwait(false);
+                return OnboardingDownloadCancellationEvidence.TerminalIds(exact, rows);
             }
 
             public Task<RoleAutoAssignResponse> AutoAssignRolesAsync(CancellationToken ct) =>

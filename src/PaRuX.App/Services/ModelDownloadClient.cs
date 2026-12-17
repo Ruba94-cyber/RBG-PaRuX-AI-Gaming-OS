@@ -725,6 +725,30 @@ namespace PaRuX.Services
             return receipt;
         }
 
+        internal Task<List<ModelDownloadStatus>> StartReviewedOnboardingPlanAsync(WorkflowQueueIdentity peer,
+            ModelDownloadPlanRequest request, CancellationToken ct) =>
+            SendManualGgufAsync<List<ModelDownloadStatus>>(peer, HttpMethod.Post, request.ExpectedPublisherFiles != null
+                ? "/api/v1/models/download-plan/start-publisher-pinned"
+                : "/api/v1/models/download-plan/start-verified", request, ct);
+
+        internal Task<List<ModelDownloadStatus>> ReadReviewedOnboardingDownloadsAsync(WorkflowQueueIdentity peer,
+            CancellationToken ct) =>
+            SendManualGgufAsync<List<ModelDownloadStatus>>(peer, HttpMethod.Get, "/api/v1/models/downloads", null, ct);
+
+        internal async Task RequestReviewedOnboardingStopAsync(WorkflowQueueIdentity peer, string id, CancellationToken ct)
+        {
+            if (!Guid.TryParseExact(id, "N", out Guid value) || value == Guid.Empty || id != value.ToString("N"))
+                throw new ArgumentException("Expected an exact Core download identifier.", nameof(id));
+            RequireReviewedRecommendationCore(peer, ct);
+            using HttpClient client = CreateRecommendationPeerClient(peer, TimeSpan.FromSeconds(4), 16 * 1024);
+            using var request = new HttpRequestMessage(HttpMethod.Post,
+                new Uri(peer.Endpoint, "/api/v1/models/downloads/" + Uri.EscapeDataString(id) + "/cancel"));
+            request.Headers.Add("X-PaRuX-Token", peer.OwnerToken);
+            using HttpResponseMessage response = await client.SendAsync(request, ct).ConfigureAwait(false);
+            // Acceptance is not terminal evidence; only a subsequent same-Core observation can settle this ID.
+            RequireReviewedRecommendationCore(peer, ct);
+        }
+
         public Task CancelDownloadAsync(string id, CancellationToken ct)
         {
             // Synthetic rows represent a transfer that already ended with the previous Core

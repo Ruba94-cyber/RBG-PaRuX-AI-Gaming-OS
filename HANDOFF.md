@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep unsettled receipts when onboarding stops a multipart download
+
+- BIC-16: Cancellation records pending receipts before dispatch. When the original admission Core can be independently reattested, each exact stop has a bounded independent attempt. Only an unambiguous terminal status from that Core clears its receipt; acknowledgment, missing, duplicate or untrusted status is not enough. The explicit check is read-only. Pending receipts block automatic re-admission, not the manual path. The checkpoint stores only nonsecret process coordinates, never connection credentials.
+- Validation: 175/175 source-linked checks (163 existing checks on the exact parent; 12 new policy, presenter and wiring cases; totals include 7 active plan contract cases), plus four changed production source syntax checks. Full server suite, native WinUI, live Core transport and model transfers: NOT RUN. No AUTO authority change.
+
 ## 2026-12-17 — Retry AI restoration after a verified Playnite exit
 
 - The Playnite watcher can retry AI restoration only for its exact released session, after both providers confirmed their stops. A retry neither restarts the exit sequence nor replays provider stops. Explicit Return to AI invalidates the watcher claim. A Playnite notification cannot close a manual session.

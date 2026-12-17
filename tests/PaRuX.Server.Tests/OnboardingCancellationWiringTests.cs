@@ -1,0 +1,61 @@
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class OnboardingCancellationWiringTests
+{
+    [Fact]
+    public void Onboarding_cancellation_attests_the_original_Core_and_reads_terminal_status()
+    {
+        string view = ReadSource("src", "PaRuX.App", "Views", "OnboardingView.AutoSetup.cs");
+        Assert.Contains("StartReviewedOnboardingPlanAsync(peer, request, ct)", view);
+        Assert.Contains("OwnerOf(peer) != owner) return Array.Empty<string>();", view);
+        Assert.Contains("Parallel.ForEachAsync(exact", view);
+        Assert.Contains("RequestReviewedOnboardingStopAsync(peer, id, token)", view);
+        Assert.Contains("ReadReviewedOnboardingDownloadsAsync(peer, read.Token)", view);
+        Assert.Contains("TerminalIds(exact, rows)", view);
+        Assert.DoesNotContain("CancelDownloadAsync(id,", view);
+    }
+
+    [Fact]
+    public void Explicit_recheck_stays_read_only_and_returns_before_starting_setup_again()
+    {
+        string service = ReadSource("src", "PaRuX.App", "Services", "OnboardingAutoSetup.cs");
+        Assert.Contains("RecheckCancelledDownloadsAsync(CancellationToken ct) =>\n            SettleCancelledDownloadsAsync(requestStop: false, ct);",
+            service.Replace("\r\n", "\n", StringComparison.Ordinal));
+        string view = ReadSource("src", "PaRuX.App", "Views", "OnboardingView.AutoSetup.cs");
+        int begin = view.IndexOf("private async void AutoSetupStart_Click", StringComparison.Ordinal);
+        int check = view.IndexOf("await _autoSetup.RecheckCancelledDownloadsAsync", begin, StringComparison.Ordinal);
+        int start = view.IndexOf("_autoSetup.Start();", begin, StringComparison.Ordinal);
+        Assert.True(begin >= 0 && check > begin && start > check);
+        Assert.Contains("return;", view[check..start]);
+    }
+
+    [Fact]
+    public void Cancellation_transport_uses_a_bounded_exact_peer_without_reconnect()
+    {
+        string client = ReadSource("src", "PaRuX.App", "Services", "ModelDownloadClient.cs");
+        int begin = client.IndexOf("internal async Task RequestReviewedOnboardingStopAsync", StringComparison.Ordinal);
+        int end = client.IndexOf("public Task CancelDownloadAsync", begin, StringComparison.Ordinal);
+        Assert.True(begin >= 0 && end > begin);
+        string exactPath = client[begin..end];
+        Assert.Contains("CreateRecommendationPeerClient(peer, TimeSpan.FromSeconds(4)", exactPath);
+        Assert.Equal(2, exactPath.Split("RequireReviewedRecommendationCore(peer, ct)", StringSplitOptions.None).Length - 1);
+        Assert.DoesNotContain("EnsureRunningAsync", exactPath);
+        Assert.DoesNotContain("IsSuccessStatusCode", exactPath);
+    }
+
+    private static string ReadSource(params string[] pieces)
+    {
+        foreach (string start in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() })
+        {
+            for (DirectoryInfo? root = new(start); root != null; root = root.Parent)
+            {
+                string path = Path.Combine(root.FullName, Path.Combine(pieces));
+                if (File.Exists(Path.Combine(root.FullName, "PaRuX.sln")) && File.Exists(path))
+                    return File.ReadAllText(path);
+            }
+        }
+        throw new FileNotFoundException("Repository source is unavailable.");
+    }
+}

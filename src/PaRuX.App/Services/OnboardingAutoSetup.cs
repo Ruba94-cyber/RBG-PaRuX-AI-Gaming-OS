@@ -35,6 +35,23 @@ namespace PaRuX.Services
     /// <summary>One reviewed flat library filename and its publisher byte identity.</summary>
     public sealed record AutoSetupReviewedDownload(string FileName, long SizeBytes, string Sha256);
 
+    /// <summary>Nonsecret coordinates for matching a freshly attested Core, never for connecting to it.</summary>
+    public sealed record AutoSetupDownloadOwner(int ProcessId, long ProcessStartUtcTicks, long BootstrapUtcTicks);
+
+    internal static class OnboardingDownloadCancellationEvidence
+    {
+        internal static HashSet<string> ExactIds(IEnumerable<string> ids) =>
+            ids.Where(id => Guid.TryParseExact(id, "N", out Guid value) && value != Guid.Empty &&
+                id == value.ToString("N")).ToHashSet(StringComparer.Ordinal);
+
+        internal static IReadOnlyList<string> TerminalIds(IReadOnlySet<string> expected,
+            IEnumerable<ModelDownloadStatus> observed) =>
+            observed.Where(row => row != null && expected.Contains(row.Id))
+                .GroupBy(row => row.Id, StringComparer.Ordinal)
+                .Where(group => group.Count() == 1 && group.First().Status is ("cancelled" or "completed" or "failed"))
+                .Select(group => group.Key).ToArray();
+    }
+
     /// <summary>Persisted run state. Contains no secrets, only identifiers of the pinned plan.</summary>
     public sealed class AutoSetupState
     {
@@ -56,6 +73,15 @@ namespace PaRuX.Services
         public string? Revision { get; set; }
         public long TotalBytes { get; set; }
         public bool DownloadAdmissionUnconfirmed { get; set; }
+        public AutoSetupDownloadOwner? DownloadOwner { get; set; }
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool DownloadCancellationPending => Phase == AutoSetupPhase.Cancelled &&
+            (DownloadAdmissionUnconfirmed || DownloadIds.Count != 0);
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool CanCheckDownloadCancellation => DownloadCancellationPending &&
+            DownloadOwner != null && DownloadIds.Count != 0;
         /// <summary>A paused role step requires a positively read Auto choice before explicit Retry can assign.</summary>
         public bool RoleChoiceRequiresAuto { get; set; }
         public List<string> DownloadIds { get; set; } = new();
@@ -71,7 +97,7 @@ namespace PaRuX.Services
             RepoId = RepoId, ModelTitle = ModelTitle, Quantization = Quantization, SetName = SetName,
             Directory = Directory, PartCount = PartCount, Revision = Revision, TotalBytes = TotalBytes,
             DownloadAdmissionUnconfirmed = DownloadAdmissionUnconfirmed, RoleChoiceRequiresAuto = RoleChoiceRequiresAuto,
-            DownloadIds = new List<string>(DownloadIds), Attempts = new Dictionary<string, int>(Attempts),
+            DownloadOwner = DownloadOwner, DownloadIds = new List<string>(DownloadIds), Attempts = new Dictionary<string, int>(Attempts),
             ReviewedDownloadFiles = ReviewedDownloadFiles?.ToArray(), UpdatedUtc = UpdatedUtc
         };
     }
@@ -182,7 +208,9 @@ namespace PaRuX.Services
         Task<IReadOnlyList<string>?> ReviewLicenceAndStartAsync(ModelDownloadPlan plan, ModelQuantChoice choice,
             IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles, Func<Task> ensureAdmissionAsync, CancellationToken ct);
         Task<IReadOnlyList<ModelDownloadStatus>> ListDownloadsAsync(CancellationToken ct);
-        Task CancelDownloadsAsync(IReadOnlyList<string> ids);
+        AutoSetupDownloadOwner? AdmittedDownloadOwner { get; }
+        Task<IReadOnlyList<string>> SettleDownloadsAsync(AutoSetupDownloadOwner owner, IReadOnlyList<string> ids,
+            bool requestStop, CancellationToken ct);
         Task<RoleAutoAssignResponse> AutoAssignRolesAsync(CancellationToken ct);
         /// <summary>Existing verified-chat challenge. Null = verified; otherwise the honest failure.</summary>
         Task<string?> VerifyChatAsync(CancellationToken ct);
@@ -519,6 +547,7 @@ namespace PaRuX.Services
         /// failed run untouched. Call <see cref="RunAsync"/> afterwards.</summary>
         public void Start()
         {
+            if (_state.DownloadCancellationPending) return;
             if (_state.Phase is AutoSetupPhase.NotStarted or AutoSetupPhase.Cancelled
                 or AutoSetupPhase.Skipped or AutoSetupPhase.NoModelFits)
             {
@@ -570,6 +599,7 @@ namespace PaRuX.Services
 
         public void Skip()
         {
+            if (_state.DownloadCancellationPending) return;
             if (_state.Phase == AutoSetupPhase.Ready) return;
             _state.Phase = AutoSetupPhase.Skipped;
             _state.Message = "Automatic setup skipped. The manual steps below stay available.";
@@ -578,6 +608,7 @@ namespace PaRuX.Services
 
         public void Reset()
         {
+            if (_state.DownloadCancellationPending) return;
             _state = new AutoSetupState();
             _modelRestarts = 0;
             _store.Clear();
@@ -607,7 +638,7 @@ namespace PaRuX.Services
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                await HandleCancelAsync(running).ConfigureAwait(false);
+                await HandleCancelAsync().ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -926,6 +957,7 @@ namespace PaRuX.Services
                 return;
             }
             _state.DownloadIds = admitted;
+            _state.DownloadOwner = _host.AdmittedDownloadOwner;
             Move(AutoSetupPhase.Downloading, "Downloading " + candidate.Model.Title + "...");
         }
 
@@ -1101,19 +1133,39 @@ namespace PaRuX.Services
 
         // ---- helpers --------------------------------------------------------------------------
 
-        private async Task HandleCancelAsync(AutoSetupPhase running)
+        private async Task HandleCancelAsync()
         {
-            List<string> ids = _state.DownloadIds.ToList();
-            if (ids.Count > 0)
-            {
-                try { await _host.CancelDownloadsAsync(ids).ConfigureAwait(false); }
-                catch { /* best effort; the state below stays honest either way */ }
-            }
-
-            _state.DownloadIds.Clear();
             _state.Phase = AutoSetupPhase.Cancelled;
-            _state.Message = _state.DownloadAdmissionUnconfirmed
-                ? "Setup was cancelled before Core confirmed the download. Check Model Hub > Downloads before retrying. Nothing is marked ready."
+            PersistCancellation();
+            await SettleCancelledDownloadsAsync(requestStop: true, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        public Task RecheckCancelledDownloadsAsync(CancellationToken ct) =>
+            SettleCancelledDownloadsAsync(requestStop: false, ct);
+
+        private async Task SettleCancelledDownloadsAsync(bool requestStop, CancellationToken ct)
+        {
+            if (!_state.CanCheckDownloadCancellation || _state.DownloadOwner is not { } owner ||
+                !TryReadDistinctDownloadIds(_state.DownloadIds, out HashSet<string> expected)) return;
+
+            List<string> ids = _state.DownloadIds.ToList();
+            IReadOnlyList<string> settled;
+            try { settled = await _host.SettleDownloadsAsync(owner, ids, requestStop, ct).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { return; }
+            if (ct.IsCancellationRequested || !_state.CanCheckDownloadCancellation || _state.DownloadOwner != owner ||
+                !_state.DownloadIds.SequenceEqual(ids, StringComparer.Ordinal) ||
+                !TryReadDistinctDownloadIds(settled, out HashSet<string> confirmed) || !confirmed.IsSubsetOf(expected))
+                return;
+
+            _state.DownloadIds.RemoveAll(confirmed.Contains);
+            PersistCancellation();
+        }
+
+        private void PersistCancellation()
+        {
+            if (!_state.DownloadCancellationPending) _state.DownloadOwner = null;
+            _state.Message = _state.DownloadCancellationPending
+                ? "Setup was cancelled, but Core did not confirm that all downloads stopped. Check Model Hub > Downloads. Nothing is marked ready."
                 : "Automatic setup was cancelled. Nothing is marked ready. Start it again or use the manual steps.";
             Persist();
         }
