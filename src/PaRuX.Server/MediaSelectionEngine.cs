@@ -2,11 +2,11 @@ namespace PaRuX.Server;
 
 /// <summary>One catalogue variant evaluated on this PC.</summary>
 internal sealed record MediaEvaluatedVariant(
-    MediaCatalogueFamily Family, MediaCatalogueVariant Variant, MediaFitResult Fit, bool Installed, bool Eligible, double? LastJobSeconds)
+    MediaCatalogueFamily Family, MediaCatalogueVariant Variant, MediaFitResult Fit, bool Installed, bool Eligible, double? LastJobSeconds, bool GgufLoaderUnavailable = false)
 {
     /// <summary>Whether this variant can be reviewed and selected manually for this hardware.</summary>
     internal bool Selectable => Family.IsSupported
-        && (!MediaCheckpointResolution.IsGguf(Variant.FileName) || ComfyGgufNodeService.VerifiedForGates())
+        && !GgufLoaderUnavailable
         && Fit.Class != MediaFitClass.TooLarge;
 
     /// <summary>Opt-in variants remain visible but are never implicit defaults or suggestions.</summary>
@@ -31,7 +31,8 @@ internal static class MediaSelectionEngine
 {
     internal static MediaEvaluatedVariant Evaluate(
         MediaCatalogue catalogue, MediaCatalogueFamily family, MediaCatalogueVariant variant, MediaHardware hw,
-        ISet<string> installedFiles, Func<string, double?> lastJobSeconds, Func<string, bool>? eligible = null)
+        ISet<string> installedFiles, Func<string, double?> lastJobSeconds, Func<string, bool>? eligible = null,
+        Func<bool>? ggufLoaderVerified = null)
     {
         MediaCatalogueCapability cap = catalogue.CapabilityOf(family.Capability)!;
         // A family that caps its own jobs (Wan 2.2 14B: 832x480, 33 frames) is estimated for that job, not the capability default.
@@ -44,7 +45,8 @@ internal static class MediaSelectionEngine
         bool ok = installed && (eligible?.Invoke(variant.FileName) ?? true);
         double? observed = installed && ok ? lastJobSeconds(variant.FileName) : null;
         return new MediaEvaluatedVariant(family, variant, fit, installed, ok,
-            observed is { } seconds && double.IsFinite(seconds) && seconds > 0 ? seconds : null);
+            observed is { } seconds && double.IsFinite(seconds) && seconds > 0 ? seconds : null,
+            MediaCheckpointResolution.IsGguf(variant.FileName) && !(ggufLoaderVerified ?? ComfyGgufNodeService.VerifiedForGates)());
     }
 
     /// <summary>A measured family floor overrides the arithmetic estimate: below it the family is TooLarge, whatever the sum says.
@@ -98,10 +100,13 @@ internal static class MediaSelectionEngine
     internal static MediaSelection Select(
         MediaCatalogue catalogue, string capability, string lane, MediaHardware hw,
         ISet<string> installedFiles, Func<string, double?> lastJobSeconds, Func<string, bool>? eligible = null,
-        bool discoveredUsable = true, Func<MediaCatalogueVariant, bool>? currentDiscoveryOffer = null)
+        bool discoveredUsable = true, Func<MediaCatalogueVariant, bool>? currentDiscoveryOffer = null,
+        Func<bool>? ggufLoaderVerified = null)
     {
+        // Comparisons and recommendations must use one observation, not a moving sort key.
+        var loader = new Lazy<bool>(ggufLoaderVerified ?? ComfyGgufNodeService.VerifiedForGates);
         var all = catalogue.VariantsFor(capability)
-            .Select(x => Evaluate(catalogue, x.Family, x.Variant, hw, installedFiles, lastJobSeconds, eligible))
+            .Select(x => Evaluate(catalogue, x.Family, x.Variant, hw, installedFiles, lastJobSeconds, eligible, () => loader.Value))
             .ToList();
         all.Sort(Compare);
         var trace = new List<string>();

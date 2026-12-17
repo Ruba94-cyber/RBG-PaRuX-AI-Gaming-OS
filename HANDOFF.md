@@ -1,3 +1,8 @@
+## 2026-12-17 — Freeze one GGUF loader observation per media catalogue response
+
+- Catalogue ranking and availability now share one lazy loader observation across all capabilities in that response. One response cannot recommend a model using one result and declare the loader missing using another, and a safetensors-only response does not trigger the probe. Standalone selection is also coherent; execution still checks its own current gate.
+- Validation: 11/11 source-linked card and selection fixtures, 9/11 with prior behavior and an injectable test adapter; both changing-gate cases showed repeated probes on the parent. Seven active plan contract cases passed. Live ComfyUI, WinUI and GPU use: NOT RUN.
+
 ## 2026-12-17 — Bind the exact manual route's speed history to its current file
 
 - BIC-16: An exact manual route still loads the owner's choice, but no longer shows a path-only pooled legacy rate. It looks up only the chosen file, requires the current metadata observation again after reading its comparable decode history, and suppresses unavailable, malformed, or unbound evidence. The reported rate remains historical; it does not affect routing, fit, or authority.

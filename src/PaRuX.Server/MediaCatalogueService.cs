@@ -24,15 +24,18 @@ internal static class MediaCatalogueView
     internal static MediaCatalogueResponse Build(
         MediaCatalogue catalogue, MediaHardware hw, string hardwareSummary, string lane,
         ISet<string> installedFiles, Func<string, double?> lastJobSeconds, Func<string, bool>? eligible = null,
-        bool discoveredUsable = true, DateTime? batchObservedUtc = null)
+        bool discoveredUsable = true, DateTime? batchObservedUtc = null,
+        Func<bool>? ggufLoaderVerified = null)
     {
         var response = new MediaCatalogueResponse { CatalogueVersion = catalogue.Version, HardwareSummary = hardwareSummary };
         bool CurrentOffer(MediaCatalogueVariant variant) =>
             discoveredUsable && MediaDiscoveryCatalogue.IsCurrentOffer(variant, batchObservedUtc);
+        // This is a review snapshot only. Live execution still checks its own current gate.
+        var loader = new Lazy<bool>(ggufLoaderVerified ?? ComfyGgufNodeService.VerifiedForGates);
         foreach (MediaCatalogueCapability cap in catalogue.Capabilities)
         {
             MediaSelection sel = MediaSelectionEngine.Select(catalogue, cap.Id, lane, hw, installedFiles,
-                lastJobSeconds, eligible, discoveredUsable, CurrentOffer);
+                lastJobSeconds, eligible, discoveredUsable, CurrentOffer, () => loader.Value);
             var dto = new MediaCatalogueCapabilityDto
             {
                 CapabilityId = cap.Id, Label = cap.Label,
@@ -47,7 +50,7 @@ internal static class MediaCatalogueView
             foreach (MediaEvaluatedVariant v in sel.Ranked)
             {
                 bool recommended = ReferenceEquals(v, sel.Recommended);
-                bool unsupportedGguf = MediaCheckpointResolution.IsGguf(v.Variant.FileName) && !ComfyGgufNodeService.VerifiedForGates();
+                bool unsupportedGguf = v.GgufLoaderUnavailable;
                 bool offerCurrent = CurrentOffer(v.Variant);
                 string? downloadUrl = v.Family.IsSupported && !unsupportedGguf && v.Variant.ListingVerified && !v.Variant.Bundled
                     && (!v.Variant.IsDiscovered || offerCurrent) ? v.Variant.DownloadUrl : null;

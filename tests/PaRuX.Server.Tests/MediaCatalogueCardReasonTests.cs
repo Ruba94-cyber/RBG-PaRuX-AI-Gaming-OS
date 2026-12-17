@@ -44,6 +44,43 @@ public sealed class MediaCatalogueCardReasonTests
         Assert.DoesNotContain("PaRuX can run it.", reason);
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void One_loader_observation_covers_recommendation_and_all_capability_cards(
+        bool firstAvailable, bool isGguf)
+    {
+        string file = isGguf ? "fixture.gguf" : "fixture.safetensors";
+        var variant = new MediaCatalogueVariant("fixture", "Fixture", "standard", null, "q4_k_m",
+            "fixture/project", file, file, 700_000_000L, "exact_listing", "MIT", 3, true, false,
+            "fixture", [], new string('a', 40));
+        var family = new MediaCatalogueFamily("fixture", "Fixture", "image.generate",
+            "supported", null, null, 1, 0, 0, [variant]);
+        var catalogue = new MediaCatalogue(1,
+            [new("image.generate", "Image", new(1, 1, 0)), new("image.edit", "Edit", new(1, 1, 0))],
+            [family, family with { Id = "fixture-edit", Capability = "image.edit" }]);
+        int observations = 0;
+        var view = MediaCatalogueView.Build(catalogue, new(16L << 30, 32L << 30), "fixture", "standard",
+            new HashSet<string> { file }, _ => null,
+            ggufLoaderVerified: () => ++observations == 1 ? firstAvailable : !firstAvailable);
+
+        bool available = firstAvailable || !isGguf;
+        Assert.Equal(isGguf ? 1 : 0, observations);
+        Assert.Equal(2, view.Capabilities.Count);
+        foreach (var cap in view.Capabilities)
+        {
+            var card = Assert.Single(cap.Entries);
+            Assert.Equal(available ? "supported" : "unsupported", card.Support);
+            Assert.Equal(available, card.IsRecommended);
+            Assert.Equal(available, card.UsedAutomatically);
+            Assert.Equal(available, card.Downloadable);
+            Assert.Equal(available ? file : null, cap.AutomaticFile);
+            Assert.Equal(!available, card.Reason.Contains(MediaCheckpointResolution.GgufUnavailableMessage,
+                StringComparison.Ordinal));
+        }
+    }
+
     private static MediaEvaluatedVariant Card(bool supported = true, bool automatic = true, bool discovered = false)
     {
         var variant = new MediaCatalogueVariant("fixture", "Fixture", "standard", null, "q4_k_m",
