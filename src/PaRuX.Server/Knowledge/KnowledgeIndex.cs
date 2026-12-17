@@ -330,7 +330,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         + EmailExtractor.PriorAttachmentName + "', '" + MsgExtractor.PriorAttachmentName + "'";
 
     private const string PriorWordExtractorsSql = "'" + WordExtractor.PriorName + "', '" + WordExtractor.RevisionsOnlyName
-        + "', '" + WordExtractor.DirectRunVisibilityName + "', '" + WordExtractor.AlternateVisibilityName + "'";
+        + "', '" + WordExtractor.DirectRunVisibilityName + "', '" + WordExtractor.AlternateVisibilityName
+        + "', '" + WordExtractor.DirectOutlineName + "'";
     private const string PriorWorkbookExtractorsSql =
         "'" + OpenXmlSpreadsheetExtractor.PriorName + "', '" + OpenXmlSpreadsheetExtractor.SheetVisibilityOnlyName
         + "', '" + OpenXmlSpreadsheetExtractor.AnchoredCellsName + "', '"
@@ -342,7 +343,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         PriorPresentationExtractor or PresentationExtractor.VisibilityOnlyName => PresentationExtractor.CurrentName,
         OpenDocumentExtractor.PriorName => OpenDocumentExtractor.CurrentName,
         WordExtractor.PriorName or WordExtractor.RevisionsOnlyName
-            or WordExtractor.DirectRunVisibilityName or WordExtractor.AlternateVisibilityName => WordExtractor.CurrentName,
+            or WordExtractor.DirectRunVisibilityName or WordExtractor.AlternateVisibilityName
+            or WordExtractor.DirectOutlineName => WordExtractor.CurrentName,
         OpenXmlSpreadsheetExtractor.PriorName or OpenXmlSpreadsheetExtractor.SheetVisibilityOnlyName
             or OpenXmlSpreadsheetExtractor.AnchoredCellsName
             or OpenXmlSpreadsheetExtractor.CellVisibilityName => OpenXmlSpreadsheetExtractor.CurrentName,

@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
 using System.Text;
+using System.Xml;
+using System.Xml.Linq;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using PaRuX.Documents;
@@ -248,7 +250,13 @@ internal sealed class WordExtractor : IDocumentExtractor
     internal const string RevisionsOnlyName = "docx-current-revisions-v1";
     internal const string DirectRunVisibilityName = "docx-directly-visible-runs-v2";
     internal const string AlternateVisibilityName = "docx-unresolved-alternates-omitted-v3";
-    internal const string CurrentName = "docx-outline-levels-v4";
+    internal const string DirectOutlineName = "docx-outline-levels-v4";
+    internal const string CurrentName = "docx-style-outlines-v5";
+    private const int MaximumStylePartBytes = 1024 * 1024;
+    private const int MaximumStyleXmlNodes = 32_768;
+    private const int MaximumStyleXmlDepth = 64;
+    private const int MaximumParagraphStyles = 4096;
+    private const int MaximumStyleDepth = 32;
 
     public string Name => CurrentName;
     public bool CanHandle(string path) => Path.GetExtension(path).ToLowerInvariant() is ".docx" or ".docm";
@@ -261,6 +269,7 @@ internal sealed class WordExtractor : IDocumentExtractor
         long total = 0, offset = 0, sectionStart = 0;
         bool truncated = false;
         using WordprocessingDocument document = WordprocessingDocument.Open(path, false);
+        var styles = ReadParagraphStyles(document.MainDocumentPart, ct);
 
         void Flush()
         {
@@ -279,7 +288,7 @@ internal sealed class WordExtractor : IDocumentExtractor
             {
                 string text = WordCurrentText.Read(paragraph, ct).Trim();
                 if (text.Length == 0) continue;
-                int level = HeadingLevel(paragraph);
+                int level = HeadingLevel(paragraph, styles);
                 if (level > 0)
                 {
                     Flush();
@@ -308,18 +317,108 @@ internal sealed class WordExtractor : IDocumentExtractor
         return new ExtractedDocument(path, segments.Count == 0 ? DocumentTier.MetadataOnly : DocumentTier.Structured, segments, truncated, null, Name);
     }
 
-    private static int HeadingLevel(Paragraph paragraph)
+    private sealed record ParagraphStyleOutline(int? Level, string? Parent);
+
+    private static Dictionary<string, ParagraphStyleOutline?>? ReadParagraphStyles(MainDocumentPart? main, CancellationToken ct)
     {
-        // Word outline levels are zero-based; 9 explicitly marks body text, even
-        // when the paragraph uses a conventionally named heading style.
-        if (paragraph.ParagraphProperties?.OutlineLevel?.Val?.Value is int outlineLevel
-            && outlineLevel is >= 0 and <= 9)
-            return outlineLevel == 9 ? 0 : outlineLevel + 1;
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            var result = new Dictionary<string, ParagraphStyleOutline?>(StringComparer.Ordinal);
+            if (main?.StyleDefinitionsPart is not { } part) return result;
+
+            // This part is optional. Verify actual decompressed bytes, nodes
+            // and nesting before materializing any style XML or using its labels.
+            using var stream = part.GetStream(FileMode.Open, FileAccess.Read);
+            using var bytes = new MemoryStream();
+            byte[] chunk = new byte[16 * 1024];
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                int read = stream.Read(chunk, 0, Math.Min(chunk.Length, MaximumStylePartBytes + 1 - (int)bytes.Length));
+                if (read == 0) break;
+                if (bytes.Length + read > MaximumStylePartBytes) return null;
+                bytes.Write(chunk, 0, read);
+            }
+            var settings = XmlExtractor.SecureSettings();
+            settings.MaxCharactersInDocument = MaximumStylePartBytes;
+            bytes.Position = 0;
+            using (var verifier = XmlReader.Create(bytes, settings))
+            {
+                int nodes = 0;
+                while (verifier.Read())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (verifier.Depth > MaximumStyleXmlDepth || ++nodes > MaximumStyleXmlNodes) return null;
+                }
+            }
+
+            bytes.Position = 0;
+            using var reader = XmlReader.Create(bytes, settings);
+            if (XDocument.Load(reader).Root is not { } root || root.Name.LocalName != "styles"
+                || root.Name.NamespaceName is not ("http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                    or "http://purl.oclc.org/ooxml/wordprocessingml/main")) return null;
+            XNamespace ns = root.Name.Namespace;
+            int count = 0;
+            foreach (XElement style in root.Elements(ns + "style"))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (++count > MaximumParagraphStyles) return null;
+                if ((string?)style.Attribute(ns + "type") != "paragraph"
+                    || (string?)style.Attribute(ns + "styleId") is not { Length: > 0 and <= 256 } id)
+                    continue;
+                var properties = style.Elements(ns + "pPr").Take(2).ToArray();
+                var outlines = properties.SelectMany(item => item.Elements(ns + "outlineLvl")).Take(2).ToArray();
+                var parents = style.Elements(ns + "basedOn").Take(2).ToArray();
+                string? parent = (string?)parents.FirstOrDefault()?.Attribute(ns + "val");
+                int? level = outlines.Length == 1 ? ReadOutlineValue((string?)outlines[0].Attribute(ns + "val")) : null;
+                var entry = properties.Length > 1 || outlines.Length > 1 || (outlines.Length == 1 && level is null)
+                    || parents.Length > 1 || (parents.Length == 1 && parent is not { Length: > 0 and <= 256 })
+                    ? null : new ParagraphStyleOutline(level, parent);
+                if (!result.TryAdd(id, entry)) result[id] = null;
+            }
+            return result;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or XmlException
+            or OpenXmlPackageException or UnauthorizedAccessException)
+        {
+            ct.ThrowIfCancellationRequested();
+            // The body and direct paragraph outlines are still readable. An
+            // unavailable style part cannot prove any convention-based titles.
+            return null;
+        }
+    }
+
+    private static int? ReadOutlineValue(string? outline) =>
+        int.TryParse(outline, System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out int value) && value is >= 0 and <= 9
+            ? value : null;
+
+    private static int HeadingLevel(Paragraph paragraph, Dictionary<string, ParagraphStyleOutline?>? styles)
+    {
+        // Word outline levels are zero-based; 9 explicitly marks body text,
+        // overriding any declared or conventional heading style.
+        if (paragraph.ParagraphProperties?.OutlineLevel is { } direct
+            && ReadOutlineValue(direct.Val?.InnerText) is int directLevel)
+            return directLevel == 9 ? 0 : directLevel + 1;
 
         string? style = paragraph.ParagraphProperties?.ParagraphStyleId?.Val?.Value;
-        if (style == null) return 0;
+        if (style is not { Length: > 0 and <= 256 }) return 0;
+        if (styles is { Count: > 0 } && styles.ContainsKey(style))
+        {
+            var visited = new HashSet<string>(StringComparer.Ordinal);
+            string? candidate = style;
+            while (candidate is not null && styles.TryGetValue(candidate, out var definition))
+            {
+                if (definition is null || visited.Count == MaximumStyleDepth || !visited.Add(candidate)) return 0;
+                if (definition.Level is int inherited) return inherited == 9 ? 0 : inherited + 1;
+                candidate = definition.Parent;
+            }
+        }
+        if (styles is null) return 0;
         if (style.Equals("Title", StringComparison.OrdinalIgnoreCase)) return 1;
-        if (style.StartsWith("Heading", StringComparison.OrdinalIgnoreCase) && int.TryParse(style[7..], out int level)) return Math.Clamp(level, 1, 9);
+        if (style.StartsWith("Heading", StringComparison.OrdinalIgnoreCase) && int.TryParse(style[7..], out int level))
+            return Math.Clamp(level, 1, 9);
         return 0;
     }
 }

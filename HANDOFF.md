@@ -1,3 +1,9 @@
+## 2026-12-17 — Read exact saved section levels from Word paragraph styles
+
+The structured standalone DOCX/DOCM extractor uses exact style-defined or inherited outline levels, preserving direct paragraph overrides and rejecting ambiguous or cyclic evidence. Optional style XML is independently bounded and cannot suppress readable body text or cause a guessed heading when unavailable. The existing read model withholds superseded v4 citations until a successful explicit v5 rescan. Focused OpenXML and disposable SQLite cases passed 18/18; extractor comparison 8/8 vs 2/8 pristine. Four changed C# files parsed cleanly and release-plan contracts passed 7/7. No native Office or WinUI ran.
+
+Base `ab50367db`.
+
 ## 2026-12-17 — Propagate request cancellation through direct ONNX reranking
 
 The owner rerank endpoint forwards cancellation into its exact request and checks before publishing. Batch and score checks prevent observed cancellation from admitting another score; waiting on another caller's shared load may stop without cancelling that load. An admitted service-owned load or already-started native Run can settle and the borrow is released. Focused cases passed 7/7 vs 1/7 on base, plus six existing telemetry checks and 7/7 plan contracts. Three full C# files parsed cleanly. Native endpoint/runtime and actual hardware were NOT RUN.
