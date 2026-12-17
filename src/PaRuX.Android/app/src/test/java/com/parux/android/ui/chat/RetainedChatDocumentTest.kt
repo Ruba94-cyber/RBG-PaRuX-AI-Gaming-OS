@@ -54,6 +54,31 @@ class RetainedChatDocumentTest {
     }
 
     @Test
+    fun competing_message_arrays_or_consumed_metadata_never_publish_the_last_value() {
+        val message = """{"Role":"user","Content":"fixture","TimestampUtc":"2026-01-01T10:00:00Z"}"""
+        for (fields in listOf(
+            """"Messages":[],"Messages":[$message]""",
+            """"Messages":[$message],"Messages":[]""",
+            """"Messages":[],"Message\u0073":[$message]""",
+            """"Messages":[],"messages":[$message]""",
+            """"mESSAGES":[$message]""",
+            """"Title":"first","Title":"replacement"""",
+            """"IsFavorite":false,"isFavorite":true""",
+            """"updatedUtc":"2026-01-01T10:00:00Z"""",
+        )) assertNull(fields, read("""{"Id":"conversation",$dates,$fields}"""))
+    }
+
+    @Test
+    fun exact_metadata_and_unknown_nested_or_legacy_fields_still_open() {
+        val opened = read("""{"Id":"conversation",$dates,"Title":"named","IsFavorite":true,
+            "Messages":[],"Ext":{"messages":[],"isIncognito":true},"Extra":0,"Extra":1}""")
+        assertNotNull(opened)
+        assertEquals("named", opened?.title)
+        assertEquals(true, opened?.isFavorite)
+        assertEquals(emptyList<Any>(), opened?.messages)
+    }
+
+    @Test
     fun malformedAndNonObjectDocumentsFailWithoutReturningPayloadDetails() {
         for (body in listOf("", "[]", "false", """{"Id":"conversation","Messages":[}""",
             """{"Id":"conversation",$dates,"Messages":[{"Role":"user"}]}""",

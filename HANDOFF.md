@@ -1,3 +1,9 @@
+## 2026-12-17 — Reject ambiguous consumed fields in Android retained history
+
+The existing history admission derives its consumed fields from the actual typed document and rejects conflicting duplicates or case aliases before projection. A substituted final Messages array cannot silently override an earlier one. Private markers and identity remain independently checked; nested/unrelated extensions do not become evidence. Exact Kotlin/JUnit: 28/28 versus 27/28 before; two Kotlin PSI checks. Release-plan contracts: 7/7. Live pairing, APK build/storage and Android restart: NOT RUN.
+
+Base `af96fcdeb`.
+
 ## 2026-12-17 — Confirm guided analog mapping only after an observed release
 
 The existing wizard keeps direction/range as a candidate after three matching travel frames and commits the draft step only after the same axis has two stable rest observations. Gapped, stale, invalid, known conflicting or changed-layout observations cannot finish that candidate. Digital buttons/hats, explicit save, TV hot-plug and Playnite are unchanged. Exact linked synthetic and view wiring: 95/95 versus 85/95 with the prior immediate-advance behavior. Release-plan contracts: 7/7. Live Windows, physical controller and Playnite: NOT RUN.

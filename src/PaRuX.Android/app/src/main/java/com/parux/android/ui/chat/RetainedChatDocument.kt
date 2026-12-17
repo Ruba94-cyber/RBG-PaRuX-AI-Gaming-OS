@@ -2,6 +2,7 @@ package com.parux.android.ui.chat
 
 import com.parux.android.core.network.ConversationDoc
 import com.parux.android.core.network.ConversationDocument
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.MapSerializer
@@ -33,6 +34,10 @@ internal object RetainedChatDocument {
     }
 
     private object TopLevelGate : KSerializer<JsonObject> {
+        @OptIn(ExperimentalSerializationApi::class)
+        private val consumedFields = ConversationDoc.serializer().descriptor.let { document ->
+            (0 until document.elementsCount).map(document::getElementName) + "IsIncognito"
+        }
         private val keySerializer = String.serializer()
         override val descriptor = MapSerializer(keySerializer, JsonElement.serializer()).descriptor
 
@@ -44,9 +49,8 @@ internal object RetainedChatDocument {
                 val keyIndex = decodeElementIndex(descriptor)
                 if (keyIndex == CompositeDecoder.DECODE_DONE) break
                 val key = decodeSerializableElement(descriptor, keyIndex, keySerializer)
-                if ((key.equals("IsIncognito", ignoreCase = true) &&
-                        (key != "IsIncognito" || members.containsKey(key))) ||
-                    (key.equals("Id", ignoreCase = true) && (key != "Id" || members.containsKey(key)))) {
+                val consumed = consumedFields.firstOrNull { it.equals(key, ignoreCase = true) }
+                if (consumed != null && (key != consumed || members.containsKey(consumed))) {
                     throw SerializationException("Ambiguous retained history document.")
                 }
                 val valueIndex = decodeElementIndex(descriptor)
