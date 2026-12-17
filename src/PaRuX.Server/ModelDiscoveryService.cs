@@ -159,7 +159,10 @@ internal sealed class ModelDiscoveryService
                     candidate.FirstSeenUtc = now;
                     candidate.LastSeenUtc = now;
                     if (explicitRepositoryIds is not null)
+                    {
                         candidate.DiscoveryCohorts = new();
+                        candidate.TrendingFeedPosition = null;
+                    }
                     var probe = new ModelDiscoveryCatalog { Candidates = new List<ModelDiscoveryCandidate> { candidate } };
                     ModelDiscoveryCatalogStore.Validate(probe);
                     if (!nextCandidates.TryAdd(candidate.Key, candidate))
@@ -503,6 +506,7 @@ internal sealed class ModelDiscoveryService
         DeclaredTags = source.DeclaredTags.ToList(), DeclaredSizeBytes = source.DeclaredSizeBytes,
         DeclaredSha256 = source.DeclaredSha256,
         UnavailableCohortHistory = source.UnavailableCohortHistory?.ToList(),
+        TrendingFeedPosition = source.TrendingFeedPosition,
         PublisherUpdatedUtc = source.PublisherUpdatedUtc, PublisherDownloads = source.PublisherDownloads,
         PublicUngatedVerified = source.PublicUngatedVerified,
         DiscoveryCohorts = (source.DiscoveryCohorts ?? new List<string>()).ToList(), IntegrityStatus = source.IntegrityStatus,

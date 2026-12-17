@@ -11,6 +11,7 @@ public sealed class ModelDiscoveryExplicitRefreshRequest
 /// Candidate is not an installed, validated, or recommended model.</summary>
 public sealed class ModelDiscoveryCandidate
 {
+    public const int MaximumTrendingFeedPosition = 6;
     public string Key { get; set; } = string.Empty;
     public string Provider { get; set; } = "huggingface";
     public int ProviderAdapterVersion { get; set; } = 1;
@@ -36,6 +37,10 @@ public sealed class ModelDiscoveryCandidate
     /// <summary>Provenance labels of the public feeds that listed this repository revision
     /// (popular, new, recently_updated, trending). Discovery provenance only: never quality evidence.</summary>
     public List<string> DiscoveryCohorts { get; set; } = new();
+    /// <summary>The one-based repository position in the bounded publisher Trending response,
+    /// not a score, benchmark or recommendation. Legacy or explicit-only rows have no position.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? TrendingFeedPosition { get; set; }
     /// <summary>Older feed labels retained only for a read-only historical view. Never grants eligibility.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? UnavailableCohortHistory { get; set; }

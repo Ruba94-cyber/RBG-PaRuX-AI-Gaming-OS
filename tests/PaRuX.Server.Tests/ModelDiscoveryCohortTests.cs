@@ -95,6 +95,54 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
             "filter=gguf&sort=trendingScore&direction=-1&limit=6", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task Original_trending_positions_survive_cache_reopen_and_never_come_from_explicit_lookups()
+    {
+        using var offline = ModelNetworkPolicy.OverrideForTests(false);
+        var handler = new RecordingHandler(request => Reply(request, new()
+        {
+            ["downloads"] = ["org/popular", "org/other"],
+            ["trendingScore"] = ["not a repository", "org/other", "ORG/OTHER", "org/popular"]
+        }));
+        using var http = new HttpClient(handler);
+        DateTime now = new(2026, 12, 10, 10, 0, 0, DateTimeKind.Utc);
+        var store = new ModelDiscoveryCatalogStore(_directory);
+        var provider = new HuggingFaceModelDiscoveryProvider(http);
+        ModelDiscoveryService Reopen() => new(provider, new ModelDiscoveryCatalogStore(_directory), () => now);
+
+        Assert.Equal("refreshed", (await Reopen().RefreshAsync(CancellationToken.None)).Outcome);
+        Assert.Equal(2, Reopen().GetCatalog().Candidates.Single(c => c.RepoId == "org/other").TrendingFeedPosition);
+        Assert.Equal(4, store.Load().Candidates.Single(c => c.RepoId == "org/popular").TrendingFeedPosition);
+        Assert.Equal(2, handler.Requests.Count(uri => uri.Contains("blobs=true", StringComparison.Ordinal)));
+
+        now = now.AddHours(1);
+        Assert.Equal("refreshed", (await Reopen().RefreshExplicitAsync(new() { RepositoryIds = ["org/other"] }, CancellationToken.None)).Outcome);
+        var reopened = store.Load();
+        var lookedUp = reopened.Candidates.Single(c => c.RepoId == "org/other");
+        Assert.Empty(lookedUp.DiscoveryCohorts);
+        Assert.Null(lookedUp.TrendingFeedPosition);
+        Assert.Equal(4, reopened.Candidates.Single(c => c.RepoId == "org/popular").TrendingFeedPosition);
+        Assert.Equal(now.AddHours(-1), reopened.LastBroadSuccessUtc);
+        Assert.Equal(3, handler.Requests.Count(uri => uri.Contains("blobs=true", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData(0, "trending")]
+    [InlineData(7, "trending")]
+    [InlineData(1, "popular")]
+    public async Task A_bounded_feed_position_requires_its_matching_observed_cohort(int position, string label)
+    {
+        var handler = new RecordingHandler(request => Reply(request, new() { ["trendingScore"] = ["org/model"] }));
+        using var http = new HttpClient(handler);
+        var provider = new HuggingFaceModelDiscoveryProvider(http);
+        var candidate = Assert.Single(await provider.DiscoverAsync(CancellationToken.None));
+        candidate.FirstSeenUtc = candidate.LastSeenUtc = new DateTime(2026, 12, 10, 10, 0, 0, DateTimeKind.Utc);
+        candidate.TrendingFeedPosition = position;
+        candidate.DiscoveryCohorts = [label];
+        Assert.Throws<InvalidDataException>(() =>
+            new ModelDiscoveryCatalogStore(_directory).Save(new() { Candidates = [candidate] }));
+    }
+
     [Theory]
     [InlineData("createdAt")]
     [InlineData("trendingScore")]

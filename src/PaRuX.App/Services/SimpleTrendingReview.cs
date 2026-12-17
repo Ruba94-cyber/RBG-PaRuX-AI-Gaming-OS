@@ -60,8 +60,12 @@ internal sealed class SimpleTrendingReview
         var rows = new List<GeneralChatCandidateReview>(limit);
         var uniqueRows = catalog!.Candidates.GroupBy(c => c.Key, StringComparer.Ordinal)
             .Where(group => group.Count() == 1).Select(group => group.Single());
-        foreach (var candidate in uniqueRows.OrderByDescending(c => c.PublisherDownloads)
-            .ThenBy(c => c.Key, StringComparer.Ordinal))
+        // Preserve the publisher's observed Trending order, not the separate
+        // downloads signal. Older Core/cache rows can still be reviewed using
+        // stable legacy ordering, without inventing their feed positions.
+        foreach (var candidate in uniqueRows.OrderBy(c => c.TrendingFeedPosition is >= 1
+                and <= ModelDiscoveryCandidate.MaximumTrendingFeedPosition ? c.TrendingFeedPosition.Value : int.MaxValue)
+            .ThenByDescending(c => c.PublisherDownloads).ThenBy(c => c.Key, StringComparer.Ordinal))
         {
             if (ReadCurrent(catalog!, candidate, observation, nowUtc, read) is not { } row
                 || rows.Any(old => string.Equals(old.File.LocalFile.FileName, row.File.LocalFile.FileName,

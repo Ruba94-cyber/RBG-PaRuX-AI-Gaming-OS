@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep the publisher's Trending order in Simple review
+
+- BIC-16: The existing [official Trending sort](https://huggingface.co/docs/huggingface_hub/en/package_reference/hf_api) now retains bounded original repository positions including gaps. Simple reviews eligible ranked rows first instead of treating lifetime downloads as the Trending order. An exact manual refresh of a row never invents or refreshes Trending position, and legacy rows remain reviewable at the end. Rank is discovery evidence, not capability, speed, proof or AUTO authority.
+- Validation against the patch on 55be1cb: 177/177 focused exact managed cases including seven plan contracts, real service, cache and chooser through an in-memory provider transport. Prior behavior passed 172/177 using an additive DTO test adapter. Live publisher network, native WinUI, downloads and model inference: NOT RUN.
+
 ## 2026-12-17 — Keep all prior exact evidence in Simple's repeat evaluation
 
 - BIC-16: Before accepting another explicitly confirmed repeat job, Simple rechecks all already-earned completions within one 12-second read budget, not only the latest. A contradictory terminal receipt for the exact same job retires the cohort with NoWinner; uncertain, foreign or unavailable status cannot start a job and may be re-reviewed. No substitute, AUTO authority or manual routing change.

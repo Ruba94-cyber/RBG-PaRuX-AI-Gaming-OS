@@ -44,7 +44,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         ("popular", "downloads", MaxRepositories),
         ("new", "createdAt", 6),
         ("recently_updated", "lastModified", 6),
-        ("trending", "trendingScore", 6)
+        ("trending", "trendingScore", ModelDiscoveryCandidate.MaximumTrendingFeedPosition)
     };
     private readonly HttpClient _http;
 
@@ -108,9 +108,11 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
 
                 var seenRepositories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 ModelDiscoveryFetchException? firstDetailFailure = null;
+                int feedPosition = 0;
                 foreach (JsonElement item in feed.RootElement.EnumerateArray().Take(limit))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    feedPosition++;
                     if (ModelDiscoveryIdentity.RepeatsAnyMember(item, ["id"])) continue;
                     string? repoId;
                     try { repoId = ReadString(item, "id", 193); }
@@ -144,6 +146,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                         if (!byKey.TryGetValue(candidate.Key, out ModelDiscoveryCandidate? known))
                             byKey[candidate.Key] = known = candidate;
                         if (!known.DiscoveryCohorts.Contains(label)) known.DiscoveryCohorts.Add(label);
+                        if (label == "trending") known.TrendingFeedPosition = feedPosition;
                     }
                 }
                 if (feed.RootElement.GetArrayLength() > 0 && seenRepositories.Count == 0)

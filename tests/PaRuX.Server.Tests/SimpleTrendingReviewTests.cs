@@ -61,6 +61,40 @@ public sealed class SimpleTrendingReviewTests
     }
 
     [Fact]
+    public async Task Simple_prefers_observed_trending_order_without_giving_it_selection_authority()
+    {
+        var (catalog, rows) = Fixture();
+        catalog.Candidates[0].TrendingFeedPosition = 3;
+        catalog.Candidates[0].PublisherDownloads = 1;
+        catalog.Candidates[1].TrendingFeedPosition = 5;
+        catalog.Candidates[1].PublisherDownloads = 100;
+        catalog.Candidates[2].PublisherDownloads = long.MaxValue; // Legacy Trending row with no rank.
+        var disallowed = Candidate('d');
+        disallowed.TrendingFeedPosition = 1;
+        disallowed.DeclaredPipelineTag = "feature-extraction";
+        catalog.Candidates.Add(disallowed);
+        rows.Add(disallowed.Key, Row(disallowed));
+
+        var review = Assert.IsType<SimpleTrendingReview>(
+            SimpleTrendingReview.Capture(catalog, Now, Peer, rows.GetValueOrDefault));
+        Assert.Equal(new[] { "fixture/model-a · a.gguf", "fixture/model-b · b.gguf" }, review.Labels);
+        var batch = Assert.IsType<SimpleTrendingReview>(
+            SimpleTrendingReview.CaptureBatchOptions(catalog, Now, Peer, rows.GetValueOrDefault));
+        Assert.Equal(new[] { "fixture/model-a · a.gguf", "fixture/model-b · b.gguf", "fixture/model-c · c.gguf" }, batch.Labels);
+        int reads = 0;
+        var chosen = Assert.IsType<SimpleTrendingReview>(batch.Select([2, 0]));
+        Assert.Contains("No winner", await chosen.CompareAsync(true, () => chosen.Matches(catalog, Now, rows.GetValueOrDefault),
+            (requests, _) =>
+            {
+                reads++;
+                Assert.Equal(new[] { "c.gguf", "a.gguf" }, requests.Select(row => row.ManagedFileName));
+                return Task.FromResult(new CandidateMeasuredShortlistRead("NoWinner", "quality_insufficient_runs",
+                    [], null, null, null, null));
+            }, false, default));
+        Assert.Equal(1, reads);
+    }
+
+    [Fact]
     public async Task ExplicitReadFreezesAtMostTwoExactPinsAndCannotRepeat()
     {
         var (catalog, rows) = Fixture();
