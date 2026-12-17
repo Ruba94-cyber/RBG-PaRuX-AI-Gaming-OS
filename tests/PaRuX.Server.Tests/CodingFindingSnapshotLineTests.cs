@@ -83,6 +83,7 @@ public sealed class CodingFindingSnapshotLineTests
         string result = Assert.IsType<string>(CodingHunkReviewPlanner.FocusNumberedSnapshotLine(numbered[block], line, oldSide));
         Assert.Equal((oldExpected?.ToString() ?? "").PadLeft(10) + " " + (newExpected?.ToString() ?? "").PadLeft(10)
             + "  | " + content, result);
+        Assert.Equal(result, CodingHunkReviewPlanner.FocusNumberedSnapshotLine(display[block], hunks[block], line, oldSide));
         if (content.StartsWith(' '))
             Assert.DoesNotContain(content, numbered[block].ChangesOnly);
     }
@@ -122,6 +123,73 @@ public sealed class CodingFindingSnapshotLineTests
         Assert.Null(CodingHunkReviewPlanner.FocusNumberedSnapshotLine(
             display[chosen] with { Body = display[chosen].Body.Replace("+other after", "invalid row") },
             hunks[chosen], 1740, oldSide: false));
+    }
+
+    [Fact]
+    public void A_short_row_is_available_even_when_just_its_admitted_block_exceeds_the_numbering_budget()
+    {
+        // Dense ordinary edits: six shared context rows between changes are
+        // compatible with one Git -U3 block. Raw and escaped snapshots still fit.
+        string body = string.Concat(Enumerable.Repeat(" stable\n stable\n stable\n stable\n stable\n stable\n-old\n+new\n", 150));
+        var raw = Assert.Single(CodingHunkReviewPlanner.Parse(
+            "diff --git a/main.cs b/main.cs\nindex 1234..5678 100644\n--- a/main.cs\n+++ b/main.cs\n"
+            + "@@ -1,1050 +1,1050 @@\n" + body));
+        var display = Assert.Single(CodingHunkReviewPlanner.FormatPickerHunks([raw])!);
+        Assert.Null(CodingHunkReviewPlanner.NumberPickerHunks([display], [raw]));
+        Assert.Equal("      1049       1049  |  stable",
+            CodingHunkReviewPlanner.FocusNumberedSnapshotLine(display, raw, 1049, oldSide: true));
+        Assert.Equal("      1050             | -old",
+            CodingHunkReviewPlanner.FocusNumberedSnapshotLine(display, raw, 1050, oldSide: true));
+        Assert.Equal("                 1050  | +new",
+            CodingHunkReviewPlanner.FocusNumberedSnapshotLine(display, raw, 1050, oldSide: false));
+    }
+
+    [Theory]
+    [InlineData("changed escaped content")]
+    [InlineData("changed escaped header")]
+    [InlineData("extra matching row")]
+    [InlineData("missing newline marker")]
+    [InlineData("wrong raw counts")]
+    [InlineData("duplicate raw eof")]
+    [InlineData("raw content beyond eof")]
+    public void Direct_focus_refuses_mismatched_projection_or_contradictory_tail_after_the_selected_row(string fault)
+    {
+        var raw = Assert.Single(CodingHunkReviewPlanner.Parse(
+            "diff --git a/main.cs b/main.cs\nindex 1234..5678 100644\n--- a/main.cs\n+++ b/main.cs\n"
+            + "@@ -1,2 +1,2 @@\n stable\n-before\n\\ No newline at end of file\n+after\n\\ No newline at end of file\n"));
+        var display = Assert.Single(CodingHunkReviewPlanner.FormatPickerHunks([raw])!);
+        Assert.Equal("         1          1  |  stable",
+            CodingHunkReviewPlanner.FocusNumberedSnapshotLine(display, raw, 1, oldSide: true));
+        switch (fault)
+        {
+            case "changed escaped content": display = display with { Body = display.Body.Replace("after", "other") }; break;
+            case "changed escaped header": display = display with { Header = display.Header + " unrelated" }; break;
+            case "extra matching row": display = display with { Body = display.Body + "\n stable" }; break;
+            case "missing newline marker":
+                display = display with { Body = display.Body.Replace("\n" + CodingHunkReviewPlanner.NoFinalNewline, "") };
+                break;
+            case "wrong raw counts": raw = raw with { NewCount = 3 }; break;
+            case "duplicate raw eof":
+                raw = raw with { Text = raw.Text + "\n" + CodingHunkReviewPlanner.NoFinalNewline };
+                display = Assert.Single(CodingHunkReviewPlanner.FormatPickerHunks([raw])!); break;
+            case "raw content beyond eof":
+                raw = raw with { Text = raw.Text + "\n+unexpected" };
+                display = Assert.Single(CodingHunkReviewPlanner.FormatPickerHunks([raw])!); break;
+        }
+        Assert.Null(CodingHunkReviewPlanner.FocusNumberedSnapshotLine(display, raw, 1, oldSide: true));
+    }
+
+    [Fact]
+    public void Direct_focus_refuses_an_overlong_row_without_truncating_its_valid_neighbor()
+    {
+        var raw = Assert.Single(CodingHunkReviewPlanner.Parse(
+            "diff --git a/main.cs b/main.cs\nindex 1234..5678 100644\n--- a/main.cs\n+++ b/main.cs\n"
+            + "@@ -1 +1,2 @@\n-before\n+" + new string('x', CodingHunkReviewPlanner.MaximumFocusedLineCharacters)
+            + "\n+short\n"));
+        var display = Assert.Single(CodingHunkReviewPlanner.FormatPickerHunks([raw])!);
+        Assert.Null(CodingHunkReviewPlanner.FocusNumberedSnapshotLine(display, raw, 1, oldSide: false));
+        Assert.Equal("                    2  | +short",
+            CodingHunkReviewPlanner.FocusNumberedSnapshotLine(display, raw, 2, oldSide: false));
     }
 
     [Fact]

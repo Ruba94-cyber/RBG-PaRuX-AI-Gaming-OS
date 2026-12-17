@@ -494,13 +494,69 @@ namespace PaRuX.Services
             return found;
         }
 
-        // A whole file can exceed the numbered-preview budget while a selected
-        // block still fits. Use the same numbering/validation on just that block.
+        // An admitted block can fit its escaped preview but not a fully
+        // numbered context and compact view. Validate the whole exact block
+        // and allocate numbering only for the requested bounded row.
         internal static string? FocusNumberedSnapshotLine(PickerHunkText display, CodingReviewHunk source,
-            int line, bool oldSide) =>
-            NumberPickerHunks([display], [source]) is { Count: 1 } selected
-                ? FocusNumberedSnapshotLine(selected[0], line, oldSide)
-                : null;
+            int line, bool oldSide)
+        {
+            if (line <= 0 || display.Body.Length >= MaximumPreviewCharacters
+                || source.Text.Length >= MaximumPreviewCharacters || source.Header.Length >= MaximumPreviewCharacters
+                || !IsRepresentableHunkRange(source.OldStart, source.OldCount)
+                || !IsRepresentableHunkRange(source.NewStart, source.NewCount)
+                || FormatPickerHunks([source]) is not { Count: 1 } canonical || canonical[0] != display)
+                return null;
+
+            int oldConsumed = 0, newConsumed = 0;
+            char previousMarker = '\0';
+            int previousLength = 0;
+            bool oldEof = false, newEof = false, hasChange = false;
+            string? found = null;
+            ReadOnlySpan<char> remaining = display.Body.AsSpan();
+            while (!remaining.IsEmpty)
+            {
+                int newline = remaining.IndexOf('\n');
+                ReadOnlySpan<char> row = newline < 0 ? remaining : remaining[..newline];
+                remaining = newline < 0 ? default : remaining[(newline + 1)..];
+                if (row.SequenceEqual(NoFinalNewline))
+                {
+                    bool marksOld = previousMarker is ' ' or '-';
+                    bool marksNew = previousMarker is ' ' or '+';
+                    if (previousLength <= 1 || (!marksOld && !marksNew)
+                        || (marksOld && (oldEof || oldConsumed != source.OldCount))
+                        || (marksNew && (newEof || newConsumed != source.NewCount)))
+                        return null;
+                    oldEof |= marksOld;
+                    newEof |= marksNew;
+                    previousMarker = '\0';
+                    continue;
+                }
+                if (row.IsEmpty || row[0] is not (' ' or '+' or '-')) return null;
+                bool hasOld = row[0] != '+', hasNew = row[0] != '-';
+                int? oldLine = null, newLine = null;
+                if (hasOld)
+                {
+                    if (oldEof || oldConsumed >= source.OldCount) return null;
+                    oldLine = source.OldStart + oldConsumed++;
+                }
+                if (hasNew)
+                {
+                    if (newEof || newConsumed >= source.NewCount) return null;
+                    newLine = source.NewStart + newConsumed++;
+                }
+                previousMarker = row[0];
+                previousLength = row.Length;
+                hasChange |= previousMarker != ' ';
+                if ((oldSide ? oldLine : newLine) != line) continue;
+                int columns = 2 * SnapshotNumberWidth + 1 + SnapshotNumberSeparator.Length;
+                if (found is not null || row.Length > MaximumFocusedLineCharacters - columns) return null;
+                string oldLabel = (oldLine?.ToString(CultureInfo.InvariantCulture) ?? string.Empty).PadLeft(SnapshotNumberWidth);
+                string newLabel = (newLine?.ToString(CultureInfo.InvariantCulture) ?? string.Empty).PadLeft(SnapshotNumberWidth);
+                found = string.Concat(oldLabel, " ", newLabel, SnapshotNumberSeparator, row.ToString());
+                // An early match cannot certify the rest of the block.
+            }
+            return hasChange && oldConsumed == source.OldCount && newConsumed == source.NewCount ? found : null;
+        }
 
         /// <summary>Add display-only old/new coordinates to already escaped, admitted hunks.</summary>
         internal static IReadOnlyList<NumberedPickerHunk>? NumberPickerHunks(
