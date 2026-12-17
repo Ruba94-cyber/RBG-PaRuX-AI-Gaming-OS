@@ -154,6 +154,148 @@ public sealed class BackupConversationPrivacyTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Portable_history_keeps_legacy_unconfirmed_receipts_but_not_scoped_receipt_data(bool import)
+    {
+        Seed(paired: false);
+        using (var db = Connect(Source))
+        using (var command = db.CreateCommand())
+        {
+            // Test the receipt table by itself, without other device-only import triggers.
+            command.CommandText = """
+                DROP TABLE local_story_render_resume;
+                ALTER TABLE local_chat_computer_use ADD COLUMN reply_scope TEXT NULL;
+                INSERT INTO local_chat_computer_use VALUES
+                  ('explicit','scoped','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','SCOPED_EVIDENCE_SENTINEL','12345678901234567890123456789012'),
+                  ('explicit','malformed','cccccccccccccccccccccccccccccccc','MALFORMED_SCOPE_SENTINEL',''),
+                  ('explicit','blob','dddddddddddddddddddddddddddddddd','BLOB_SCOPE_SENTINEL',x'0123456789'),
+                  ('private','scoped','eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee','PRIVATE_SCOPE_SENTINEL','legacy-nonnull');
+                """;
+            command.ExecuteNonQuery();
+        }
+        byte[] source = File.ReadAllBytes(Source);
+        BackupService.BackupSqliteFileTo(Source, Stage);
+        byte[] archiveMember = File.ReadAllBytes(Stage);
+        string rollback = Path.Combine(_root.FullName, "private-receipts.db");
+        File.WriteAllBytes(rollback, archiveMember);
+        Assert.Equal(7, BackupService.PrepareConversationArchive(rollback, privateRollbackSnapshot: true, default));
+        Assert.Equal(archiveMember, File.ReadAllBytes(rollback));
+        Assert.Contains("SCOPED_EVIDENCE_SENTINEL", Encoding.UTF8.GetString(archiveMember));
+
+        if (import)
+        {
+            using var stream = new MemoryStream();
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+            using (Stream member = zip.CreateEntry("conversations.db").Open()) member.Write(archiveMember);
+            byte[] originalZip = stream.ToArray();
+            stream.Position = 0;
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true))
+                Assert.Single(zip.Entries).ExtractToFile(Stage, overwrite: true);
+            ConversationBackupPrivacy.PreparePortableImport(Stage, default);
+            Assert.Equal(originalZip, stream.ToArray());
+        }
+        else
+        {
+            Assert.Equal(2, BackupService.PrepareConversationArchive(Stage, privateRollbackSnapshot: false, default));
+        }
+
+        Assert.Equal(source, File.ReadAllBytes(Source));
+        string raw = Encoding.UTF8.GetString(File.ReadAllBytes(Stage));
+        foreach (string withheld in new[] { "SCOPED_EVIDENCE_", "MALFORMED_SCOPE_", "BLOB_SCOPE_", "PRIVATE_SCOPE_", "reply_scope" })
+            Assert.DoesNotContain(withheld, raw);
+        using var result = Connect(Stage);
+        using var query = result.CreateCommand();
+        query.CommandText = "SELECT group_concat(id) FROM (SELECT id FROM conversations ORDER BY id);";
+        Assert.Equal("explicit,legacy", query.ExecuteScalar());
+        query.CommandText = "SELECT result_json FROM local_chat_computer_use;";
+        Assert.Equal("retained-ref", query.ExecuteScalar());
+        query.CommandText = "SELECT count(*) FROM local_chat_computer_use;";
+        Assert.Equal(1L, query.ExecuteScalar());
+    }
+
+    [Fact]
+    public void Portable_legacy_evidence_is_still_unconfirmed_after_the_actual_app_migrates_it()
+    {
+        Seed(paired: false);
+        string ownerId = new('a', 32), messageId = new('b', 32);
+        const string content = "Ordinary synthetic assistant reply";
+        using (var db = Connect(Source))
+        using (var command = db.CreateCommand())
+        {
+            PaRuX.Services.LocalChatComputerUseArchive.EnsureSchema(db);
+            var scope = PaRuX.Services.ChatComputerUseReceipt.BoundCompletedReplyId(ownerId, messageId, content)!;
+            Assert.NotNull(scope);
+            command.CommandText = """
+                INSERT INTO conversations VALUES ($owner,'ordinary','fixture','fixture','{"IsIncognito":false}');
+                INSERT INTO local_chat_computer_use VALUES
+                    ($owner,$id,'cccccccccccccccccccccccccccccccc','SCOPED_HYDRATION_SENTINEL',$scope),
+                    ($owner,'dddddddddddddddddddddddddddddddd','eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee','LEGACY_UNCONFIRMED_SENTINEL',NULL);
+                """;
+            command.Parameters.AddWithValue("$owner", ownerId);
+            command.Parameters.AddWithValue("$id", messageId);
+            command.Parameters.AddWithValue("$scope", scope);
+            command.ExecuteNonQuery();
+            var sourceOwner = new PaRuX.Models.Conversation { Id = ownerId };
+            var sourceReply = new PaRuX.Models.ChatMessage { MessageId = messageId, Role = "assistant", Content = content };
+            PaRuX.Services.LocalChatComputerUseArchive.Hydrate(db, ownerId, sourceOwner, new[] { sourceReply });
+            Assert.Equal("SCOPED_HYDRATION_SENTINEL", sourceReply.LocalComputerUseReceipt?.ResultJson);
+        }
+        BackupService.BackupSqliteFileTo(Source, Stage);
+        Assert.Equal(3, BackupService.PrepareConversationArchive(Stage, privateRollbackSnapshot: false, default));
+        using var result = Connect(Stage);
+        PaRuX.Services.LocalChatComputerUseArchive.EnsureSchema(result);
+        var owner = new PaRuX.Models.Conversation { Id = ownerId };
+        var earlier = new PaRuX.Models.ChatMessage { MessageId = new string('d', 32), Role = "assistant", Content = content };
+        var scoped = new PaRuX.Models.ChatMessage { MessageId = messageId, Role = "assistant", Content = content };
+        PaRuX.Services.LocalChatComputerUseArchive.Hydrate(result, ownerId, owner, new[] { earlier, scoped });
+        Assert.Null(earlier.LocalComputerUseReceipt);
+        Assert.Null(scoped.LocalComputerUseReceipt);
+        Assert.Equal("LEGACY_UNCONFIRMED_SENTINEL", PaRuX.Services.LocalChatComputerUseArchive.Read(
+            result, ownerId, earlier.MessageId!)?.ResultJson);
+        Assert.Null(PaRuX.Services.LocalChatComputerUseArchive.Read(result, ownerId, messageId));
+    }
+
+    [Fact]
+    public void Empty_current_scoped_schema_does_not_block_portable_history()
+    {
+        Seed(paired: false);
+        using (var db = Connect(Source))
+        using (var command = db.CreateCommand())
+        {
+            command.CommandText = "DELETE FROM local_chat_computer_use; ALTER TABLE local_chat_computer_use ADD COLUMN reply_scope TEXT NULL;";
+            command.ExecuteNonQuery();
+        }
+        BackupService.BackupSqliteFileTo(Source, Stage);
+        Assert.Equal(2, BackupService.PrepareConversationArchive(Stage, privateRollbackSnapshot: false, default));
+    }
+
+    [Theory]
+    [InlineData("CREATE VIEW local_chat_computer_use AS SELECT id AS message_id FROM conversations;")]
+    [InlineData("CREATE TABLE Local_chat_computer_use(conversation_id TEXT,message_id TEXT,attempt_id TEXT,result_json TEXT,reply_scope TEXT);")]
+    [InlineData("CREATE TABLE local_chat_computer_use(conversation_id TEXT,message_id TEXT,attempt_id TEXT,result_json TEXT,Reply_scope TEXT);")]
+    [InlineData("CREATE TABLE local_chat_computer_use(conversation_id TEXT,message_id TEXT,attempt_id TEXT,result_json TEXT,reply_scope BLOB);")]
+    [InlineData("CREATE TABLE local_chat_computer_use(conversation_id TEXT,message_id TEXT,attempt_id TEXT,result_json TEXT,reply_scope TEXT, unknown BLOB);")]
+    public void Portable_restore_refuses_unrecognized_receipt_schema_without_changing_either_copy(string schema)
+    {
+        Seed(paired: false);
+        using (var db = Connect(Source))
+        using (var command = db.CreateCommand())
+        {
+            command.CommandText = "DROP TABLE local_story_render_resume; DROP TABLE local_chat_computer_use;" + schema;
+            command.ExecuteNonQuery();
+        }
+        byte[] source = File.ReadAllBytes(Source);
+        BackupService.BackupSqliteFileTo(Source, Stage);
+        byte[] member = File.ReadAllBytes(Stage);
+        Assert.Throws<InvalidDataException>(() => ConversationBackupPrivacy.PreparePortableImport(Stage, default));
+        Assert.Equal(member, File.ReadAllBytes(Stage));
+        Assert.Throws<InvalidDataException>(() => BackupService.PrepareConversationArchive(Stage, privateRollbackSnapshot: false, default));
+        Assert.Equal(member, File.ReadAllBytes(Stage));
+        Assert.Equal(source, File.ReadAllBytes(Source));
+    }
+
+    [Theory]
     [InlineData("CREATE TABLE Local_story_render_resume(conversation_id TEXT,attempt_id TEXT,board_sha256 TEXT,selected_revisions_json TEXT,next_only INTEGER);")]
     [InlineData("CREATE VIEW local_story_render_resume AS SELECT id AS conversation_id FROM conversations;")]
     [InlineData("CREATE TABLE local_story_render_resume(conversation_id TEXT,unexpected BLOB);")]

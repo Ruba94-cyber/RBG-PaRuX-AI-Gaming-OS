@@ -5,6 +5,8 @@ namespace PaRuX.Server;
 /// <summary>Project an already-owned backup copy to a fresh transferable retained-history database.</summary>
 internal static class ConversationBackupPrivacy
 {
+    private const string LocalReceiptTable = "local_chat_computer_use";
+
     // Never ship SQL, indexes, free pages or auxiliary values copied from the original schema.
     private sealed record Table(string Name, string Columns, int IntegerColumns, string Schema);
 
@@ -19,7 +21,7 @@ internal static class ConversationBackupPrivacy
             """),
         new("conversation_media_refs", "sequence,conversation_id,device_id,job_id", 1,
             ConversationStore.ConversationMediaSchema),
-        new("local_chat_computer_use", "conversation_id,message_id,attempt_id,result_json", 0, """
+        new(LocalReceiptTable, "conversation_id,message_id,attempt_id,result_json", 0, """
             CREATE TABLE local_chat_computer_use (
                 conversation_id TEXT NOT NULL, message_id TEXT NOT NULL,
                 attempt_id TEXT NOT NULL CHECK(length(attempt_id)=32),
@@ -39,13 +41,13 @@ internal static class ConversationBackupPrivacy
         ("local_story_render_resume", "conversation_id,attempt_id,board_sha256,selected_revisions_json,next_only"),
     ];
 
-    /// <summary>A portable import must not supply device-only comic or storyboard state. The file is
-    /// already isolated in restore staging. Private in-process rollback does not use this path.</summary>
+    /// <summary>A portable import must not supply device-only comic, storyboard or scoped receipt
+    /// state. The file is already isolated in restore staging. Private rollback does not use this path.</summary>
     internal static void PreparePortableImport(string stagedPath, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         RefuseSidecars(stagedPath);
-        bool hasDeviceOnlyShape;
+        bool hasLocalPrivacyTable;
         string immutableSource = new Uri(Path.GetFullPath(stagedPath)).AbsoluteUri + "?immutable=1";
         try
         {
@@ -56,9 +58,9 @@ internal static class ConversationBackupPrivacy
             probe.CommandText = """
                 SELECT 1 FROM pragma_table_list WHERE schema='main'
                 AND name COLLATE NOCASE IN ('local_comic_panel_journal', 'local_comic_panel_deletions',
-                    'local_story_render_resume') LIMIT 1;
+                    'local_story_render_resume', 'local_chat_computer_use') LIMIT 1;
                 """;
-            hasDeviceOnlyShape = probe.ExecuteScalar() is not null;
+            hasLocalPrivacyTable = probe.ExecuteScalar() is not null;
         }
         catch (SqliteException ex)
         {
@@ -67,7 +69,7 @@ internal static class ConversationBackupPrivacy
         // Rebuild exact known journal layouts with existing privacy projection,
         // never importing its schema or bytes. Alias, view, an unrecognized local
         // deletion table or unfamiliar extra layouts are refused by ReviewTables.
-        if (hasDeviceOnlyShape) FilterStagedExport(stagedPath, ct);
+        if (hasLocalPrivacyTable) FilterStagedExport(stagedPath, ct);
     }
 
     internal static void FilterStagedExport(string stagedPath, CancellationToken ct)
@@ -98,7 +100,7 @@ internal static class ConversationBackupPrivacy
                 output.ExecuteNonQuery();
 
                 using SqliteTransaction read = source.BeginTransaction(deferred: true);
-                HashSet<string> present = ReviewTables(source, read);
+                var (present, hasScopedReceipts) = ReviewTables(source, read);
                 using (SqliteCommand identity = source.CreateCommand())
                 {
                     identity.Transaction = read;
@@ -114,7 +116,7 @@ internal static class ConversationBackupPrivacy
                 {
                     if (!present.Contains(table.Name)) continue;
                     ct.ThrowIfCancellationRequested();
-                    CopyRows(source, read, target, write, table, ct);
+                    CopyRows(source, read, target, write, table, hasScopedReceipts, ct);
                 }
                 ct.ThrowIfCancellationRequested();
                 write.Commit();
@@ -151,13 +153,17 @@ internal static class ConversationBackupPrivacy
     }
 
     private static void CopyRows(SqliteConnection source, SqliteTransaction read, SqliteConnection target,
-        SqliteTransaction write, Table table, CancellationToken ct)
+        SqliteTransaction write, Table table, bool hasScopedReceipts, CancellationToken ct)
     {
         using var select = source.CreateCommand();
         select.Transaction = read;
         bool parents = table.Name == "conversations";
         select.CommandText = $"SELECT {table.Columns} FROM {table.Name} NOT INDEXED"
-            + (parents ? " WHERE " + ConversationStore.IsRetainedSql("document_json") : string.Empty);
+            + (parents ? " WHERE " + ConversationStore.IsRetainedSql("document_json")
+                : table.Name == LocalReceiptTable && hasScopedReceipts ? " WHERE reply_scope IS NULL" : string.Empty);
+        // Unscoped retained rows were historically transferable, but the app cannot
+        // hydrate them after its additive migration. Never transfer scoped evidence,
+        // even if its scope is malformed or has an unexpected SQLite value type.
 
         using var insert = target.CreateCommand();
         insert.Transaction = write;
@@ -187,9 +193,10 @@ internal static class ConversationBackupPrivacy
         }
     }
 
-    private static HashSet<string> ReviewTables(SqliteConnection db, SqliteTransaction tx)
+    private static (HashSet<string> Present, bool HasScopedReceipts) ReviewTables(SqliteConnection db, SqliteTransaction tx)
     {
         var present = new HashSet<string>(StringComparer.Ordinal);
+        bool hasScopedReceipts = false;
         using var cmd = db.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
@@ -211,15 +218,25 @@ internal static class ConversationBackupPrivacy
         foreach (var table in Tables.Select(table => (table.Name, table.Columns)).Concat(DeviceOnly))
         {
             if (!present.Contains(table.Name)) continue;
-            cmd.CommandText = $"SELECT name,hidden FROM pragma_table_xinfo('{table.Name}');";
+            cmd.CommandText = $"SELECT name,hidden,type,[notnull],pk,dflt_value FROM pragma_table_xinfo('{table.Name}');";
             var columns = new HashSet<string>(StringComparer.Ordinal);
             using SqliteDataReader reader = cmd.ExecuteReader();
             while (reader.Read())
-                if (reader.GetInt64(1) != 0 || !columns.Add(reader.GetString(0)))
+            {
+                string name = reader.GetString(0);
+                if (reader.GetInt64(1) != 0 || !columns.Add(name))
                     throw new InvalidDataException("The conversation export has an unsupported column layout.");
-            if (!columns.SetEquals(table.Columns.Split(',')))
+                if (table.Name != LocalReceiptTable || name != "reply_scope") continue;
+                if (!string.Equals(reader.GetString(2), "TEXT", StringComparison.OrdinalIgnoreCase)
+                    || reader.GetInt64(3) != 0 || reader.GetInt64(4) != 0 || !reader.IsDBNull(5))
+                    throw new InvalidDataException("The conversation export has an unsupported receipt scope layout.");
+                hasScopedReceipts = true;
+            }
+            string expected = table.Name == LocalReceiptTable && hasScopedReceipts
+                ? table.Columns + ",reply_scope" : table.Columns;
+            if (!columns.SetEquals(expected.Split(',')))
                 throw new InvalidDataException("The conversation export has an unsupported column layout.");
         }
-        return present;
+        return (present, hasScopedReceipts);
     }
 }
