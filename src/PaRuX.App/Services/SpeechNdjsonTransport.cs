@@ -19,7 +19,32 @@ internal static class SpeechNdjsonTransport
     private const int ReadBufferBytes = 8192;
     private const int MaxConsecutiveBlankLines = 32;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNameCaseInsensitive = false,
+        AllowDuplicateProperties = false,
+        NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict
+    };
+
+    [Flags]
+    private enum FrameFields
+    {
+        Type = 1, RequestId = 2, Sequence = 4, SampleRate = 8, Channels = 16, Format = 32,
+        Base64Data = 64, Samples = 128, Ttfa = 256, Duration = 512, ErrorCode = 1024, Error = 2048,
+        Identity = Type | RequestId | Sequence, Pcm = SampleRate | Channels | Format,
+        Audio = Base64Data | Samples
+    }
+
+    private static readonly Dictionary<string, (string Canonical, FrameFields Field)> KnownFields =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["type"] = ("type", FrameFields.Type), ["requestId"] = ("requestId", FrameFields.RequestId),
+            ["sequence"] = ("sequence", FrameFields.Sequence), ["sampleRate"] = ("sampleRate", FrameFields.SampleRate),
+            ["channels"] = ("channels", FrameFields.Channels), ["format"] = ("format", FrameFields.Format),
+            ["base64Data"] = ("base64Data", FrameFields.Base64Data), ["samples"] = ("samples", FrameFields.Samples),
+            ["ttfaMilliseconds"] = ("ttfaMilliseconds", FrameFields.Ttfa), ["durationSeconds"] = ("durationSeconds", FrameFields.Duration),
+            ["errorCode"] = ("errorCode", FrameFields.ErrorCode), ["error"] = ("error", FrameFields.Error)
+        };
 
     internal static async IAsyncEnumerable<SpeechStreamFrame> ReadFramesAsync(Stream stream,
         string expectedRequestId, int maxFrameBytes,
@@ -90,13 +115,46 @@ internal static class SpeechNdjsonTransport
             // Validate all bytes, including unused JSON properties. Deserializing the UTF-8 bytes
             // directly avoids first allocating a potentially multi-megabyte UTF-16 line.
             _ = StrictUtf8.GetCharCount(bytes);
-            return JsonSerializer.Deserialize<SpeechStreamFrame>(bytes, Json)
+            FrameFields explicitFields = ReadExplicitFields(bytes);
+            var frame = JsonSerializer.Deserialize<SpeechStreamFrame>(bytes, Json)
                 ?? throw new InvalidDataException("Empty local speech frame.");
+            FrameFields required = FrameFields.Identity;
+            if (frame.Type is "start" or "audio" or "done") required |= FrameFields.Pcm;
+            if (frame.Type == "audio") required |= FrameFields.Audio;
+            if ((explicitFields & required) != required)
+                throw new InvalidDataException("The local speech frame omitted required identity or PCM metadata.");
+            return frame;
         }
         catch (Exception ex) when (ex is DecoderFallbackException or JsonException)
         {
             throw new InvalidDataException("Invalid UTF-8 or JSON in a local speech frame.");
         }
+    }
+
+    private static FrameFields ReadExplicitFields(ReadOnlySpan<byte> bytes)
+    {
+        // Inspect only field names; never duplicate the audio value or unknown
+        // metadata. Unknown unrelated fields are still allowed for compatibility.
+        var reader = new Utf8JsonReader(bytes);
+        if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+            throw new InvalidDataException("Expected an object in the local speech stream.");
+        FrameFields found = 0;
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            // Even a fully escaped spelling of every known name fits this limit.
+            if (reader.ValueSpan.Length <= 128 && reader.GetString() is { } name
+                && KnownFields.TryGetValue(name, out var known))
+            {
+                if (!string.Equals(known.Canonical, name, StringComparison.Ordinal) || (found & known.Field) != 0)
+                    throw new InvalidDataException("The local speech frame has ambiguous metadata.");
+                found |= known.Field;
+            }
+            if (!reader.Read()) throw new InvalidDataException("The local speech frame has no field value.");
+            reader.Skip();
+        }
+        if (reader.TokenType != JsonTokenType.EndObject || reader.Read())
+            throw new InvalidDataException("Expected exactly one local speech frame per line.");
+        return found;
     }
 
     private static bool IsBlank(ReadOnlySpan<byte> line)

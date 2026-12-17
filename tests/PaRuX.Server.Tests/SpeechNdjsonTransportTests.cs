@@ -104,6 +104,84 @@ public sealed class SpeechNdjsonTransportTests
         await Assert.ThrowsAsync<InvalidDataException>(() => reader.MoveNextAsync().AsTask());
     }
 
+    [Theory]
+    [InlineData("implicit zero sequence")]
+    [InlineData("quoted sequence")]
+    [InlineData("aliased request identity")]
+    [InlineData("duplicate request identity")]
+    [InlineData("duplicate type")]
+    [InlineData("escaped alias")]
+    [InlineData("missing PCM rate")]
+    [InlineData("missing PCM channels")]
+    [InlineData("missing PCM format")]
+    public async Task Start_is_not_an_identity_or_pcm_receipt_when_required_frame_metadata_is_ambiguous(string fault)
+    {
+        string json = "{\"type\":\"start\",\"requestId\":\"fixture-turn\",\"sequence\":0,"
+            + "\"sampleRate\":24000,\"channels\":1,\"format\":\"pcm_s16le\"}";
+        json = fault switch
+        {
+            "implicit zero sequence" => json.Replace("\"sequence\":0,", ""),
+            "quoted sequence" => json.Replace("\"sequence\":0", "\"sequence\":\"0\""),
+            "aliased request identity" => json.Replace("\"requestId\"", "\"RequestId\""),
+            "duplicate request identity" => json.Insert(1, "\"requestId\":\"another-fixture\","),
+            "duplicate type" => json.Insert(1, "\"type\":\"audio\","),
+            "escaped alias" => json.Insert(1, "\"REQU\\u0065STID\":\"fixture-turn\","),
+            "missing PCM rate" => json.Replace("\"sampleRate\":24000,", ""),
+            "missing PCM channels" => json.Replace("\"channels\":1,", ""),
+            "missing PCM format" => json.Replace(",\"format\":\"pcm_s16le\"", ""),
+            _ => json
+        };
+        using var stream = new SplitStream(Encoding.UTF8.GetBytes(json + "\n"), fragment: 2);
+        await using var frames = SpeechNdjsonTransport.ReadFramesAsync(stream, Request, 1024).GetAsyncEnumerator();
+        await Assert.ThrowsAsync<InvalidDataException>(() => frames.MoveNextAsync().AsTask());
+    }
+
+    [Theory]
+    [InlineData("audio rate missing")]
+    [InlineData("audio PCM repeated")]
+    [InlineData("terminal total repeated")]
+    [InlineData("terminal format missing")]
+    public async Task Only_unambiguous_audio_and_completion_can_reach_the_consumer(string fault)
+    {
+        string audio = JsonSerializer.Serialize(Audio([1, 2]), Json);
+        string done = JsonSerializer.Serialize(Done(), Json);
+        bool audioIsValid = fault.StartsWith("terminal", StringComparison.Ordinal);
+        switch (fault)
+        {
+            case "audio rate missing": audio = audio.Replace("\"sampleRate\":24000,", ""); break;
+            case "audio PCM repeated": audio = audio.Insert(1, "\"base64Data\":\"AwQ=\","); break;
+            case "terminal total repeated": done = done.Insert(1, "\"samples\":7,"); break;
+            case "terminal format missing": done = done.Replace("\"format\":\"pcm_s16le\",", ""); break;
+        }
+        using var stream = new SplitStream([.. Frame(Start()), .. Encoding.UTF8.GetBytes(audio + "\n" + done + "\n")], fragment: 7);
+        await using var frames = SpeechNdjsonTransport.ReadFramesAsync(stream, Request, 1024).GetAsyncEnumerator();
+        Assert.True(await frames.MoveNextAsync());
+        Assert.Equal("start", frames.Current.Type);
+        if (audioIsValid)
+        {
+            Assert.True(await frames.MoveNextAsync());
+            Assert.Equal([1, 2], Convert.FromBase64String(frames.Current.Base64Data));
+        }
+        await Assert.ThrowsAsync<InvalidDataException>(() => frames.MoveNextAsync().AsTask());
+    }
+
+    [Fact]
+    public async Task Explicit_zero_identity_and_old_omitted_terminal_totals_preserve_adjacent_pcm_and_unknown_metadata()
+    {
+        string done = "{\"type\":\"done\",\"requestId\":\"fixture-turn\",\"sequence\":2,"
+            + "\"sampleRate\":24000,\"channels\":1,\"format\":\"pcm_s16le\",\"laterFeature\":{\"sequence\":6}}\n";
+        using var stream = new SplitStream([.. Frame(Start()), .. Frame(Audio([1, 2])), .. Encoding.UTF8.GetBytes(done)], fragment: 1);
+        await using var frames = SpeechNdjsonTransport.ReadFramesAsync(stream, Request, 1024).GetAsyncEnumerator();
+        Assert.True(await frames.MoveNextAsync());
+        Assert.Equal(0, frames.Current.Sequence);
+        Assert.True(await frames.MoveNextAsync());
+        Assert.Equal([1, 2], Convert.FromBase64String(frames.Current.Base64Data));
+        Assert.True(await frames.MoveNextAsync());
+        Assert.Equal(0, frames.Current.Samples);
+        Assert.Equal(0, frames.Current.DurationSeconds);
+        Assert.False(await frames.MoveNextAsync());
+    }
+
     private static SpeechStreamFrame Start() => new() { Type = "start", RequestId = Request };
     private static SpeechStreamFrame Audio(byte[] bytes) => new()
     {

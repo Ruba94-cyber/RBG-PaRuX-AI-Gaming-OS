@@ -1,3 +1,8 @@
+## 2026-12-17 — Reject ambiguous continuous speech frame metadata
+
+- BIC-13: The existing bounded client validates required identity and sequence, unambiguous PCM declarations and audio payload counters before handing a frame to any consumer. Reject duplicate/aliased known fields and quoted numeric values; preserve canonical producer frames, benign additive fields, fragment handling and optional terminal counters.
+- Validation: 23/23 targeted source-linked in-memory stream checks (10/23 exact prior behaviour). The separate WAV writer test and live Core, audio device, playback latency and Windows voice acceptance were NOT RUN. Active execution-plan contract 7/7.
+
 ## 2026-12-17 — Compare measured prompt reuse fairly
 
 - BIC-16: Exact matched repetitions cannot choose a latency/speed winner when both receipts positively show different reused prompt fractions. Preserve explicit zero-versus-positive refusal, compatible equal fractions with differing tokenizer totals, and explicit unknown state when receipt counters are missing. Review explains that the timings cannot be compared; no new ranking, authority, or cold attestation.
