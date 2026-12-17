@@ -38,9 +38,15 @@ public sealed class HistoryBackupSafetyTests : IDisposable
         cmd.ExecuteNonQuery();
         for (int i = 0; i < rows; i++)
         {
-            cmd.CommandText = "INSERT INTO conversations VALUES ($id, 'Test', '2026-11-01', '2026-11-01', '{\"messages\":[]}');";
+            cmd.CommandText = "INSERT INTO conversations VALUES ($id, 'Test', '2026-11-01', '2026-11-01', $document);";
             cmd.Parameters.Clear();
             cmd.Parameters.AddWithValue("$id", i.ToString());
+            cmd.Parameters.AddWithValue("$document", System.Text.Json.JsonSerializer.Serialize(new
+            {
+                Id = i.ToString(),
+                Messages = new[] { new { Id = "message-fixture", Content = "Synthetic history" } },
+                IsIncognito = false
+            }));
             cmd.ExecuteNonQuery();
         }
         return path;
@@ -243,4 +249,193 @@ public sealed class HistoryBackupSafetyTests : IDisposable
             older, newer
         }));
     }
+    private static readonly DateTime RetentionToday = new(2026, 11, 19, 9, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void Daily_retention_never_counts_empty_corrupt_future_or_nondaily_sqlite_as_live_backup()
+    {
+        string good = Snapshot("history-2026-11-01.db", 1);
+        for (int date = 2; date <= 9; date++) Snapshot($"history-2026-11-{date:00}.db", 0);
+        File.WriteAllText(Path.Combine(_root, "history-2026-11-10.db"), "Corrupt fixture");
+        Snapshot("history-2026-11-39.db", 1);
+        Snapshot("history-2026-11-20.db", 1);
+        Snapshot("history-2026-11-11.db.previous-preserved.db", 1);
+        Snapshot("history-2026-11-12.db.pending-fixture", 1);
+        Assert.Empty(Obsolete());
+        Assert.True(HistoryBackupSafety.IsUsableSnapshot(good));
+    }
+
+    [Fact]
+    public void Retention_only_offers_old_complete_ordinary_daily_backups_after_seven_distinct_verified_days()
+    {
+        string oldest = Snapshot("history-2026-11-01.db", 1);
+        for (int date = 2; date <= 8; date++) Snapshot($"history-2026-11-{date:00}.db", 1);
+        string empty = Snapshot("history-2026-11-03.db.previous-empty.db", 0);
+        string malformed = Snapshot("history-2026-11-99.db", 1);
+        string tomorrow = Snapshot("history-2026-11-20.db", 1);
+        string unrelated = Snapshot("history-2026-11-18.db", 1);
+        File.WriteAllText(unrelated + "-journal", "Incomplete DB fixture");
+        var result = Obsolete();
+        Assert.Equal(new[] { oldest }, result);
+        Assert.True(File.Exists(oldest)); // selection alone never deletes
+        Assert.True(File.Exists(unrelated + "-journal"));
+        Assert.True(File.Exists(empty));
+        Assert.True(File.Exists(malformed));
+        Assert.True(File.Exists(tomorrow));
+    }
+
+    [Fact]
+    public void A_shadowed_or_redirected_pool_cannot_earn_or_publish_pruning_authority()
+    {
+        if (!OperatingSystem.IsLinux()) return; // Windows real reparse/ACL acceptance is separate.
+        string oldest = Snapshot("history-2026-11-01.db", 1);
+        for (int date = 2; date <= 7; date++) Snapshot($"history-2026-11-{date:00}.db", 1);
+        string linkedTarget = Snapshot("not-an-exported-daily.db", 1);
+        File.CreateSymbolicLink(Path.Combine(_root, "history-2026-11-08.db"), linkedTarget);
+        Assert.Empty(Obsolete());
+        Assert.True(File.Exists(oldest) && File.Exists(linkedTarget));
+    }
+
+    [Fact]
+    public void Unbounded_unverified_pools_leave_existing_snapshots_untouched()
+    {
+        string good = Snapshot("history-2026-11-01.db", 1);
+        for (int day = 1; day <= 20; day++)
+            for (int month = 1; month <= 4; month++)
+                File.WriteAllBytes(Path.Combine(_root, $"history-2026-{month:00}-{day:00}.db"), []);
+        Assert.Empty(Obsolete());
+        Assert.True(HistoryBackupSafety.IsUsableSnapshot(good));
+    }
+
+    [Fact]
+    public void A_healthy_sqlite_file_with_no_recoverable_chat_row_cannot_fill_retention_slots()
+    {
+        string oldest = Snapshot("history-2026-11-01.db", 1);
+        for (int date = 2; date <= 6; date++) Snapshot($"history-2026-11-{date:00}.db", 1);
+        string badJson = Snapshot("history-2026-11-07.db", 1);
+        string badSchema = Snapshot("history-2026-11-08.db", 1);
+        foreach (var (path, sql) in new[]
+        {
+            (badJson, "UPDATE conversations SET document_json='not a conversation';"),
+            (badSchema, "DROP TABLE conversations; CREATE TABLE conversations(id TEXT); INSERT INTO conversations VALUES('fixture');")
+        })
+        {
+            using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+            db.Open();
+            using var write = db.CreateCommand();
+            write.CommandText = sql;
+            write.ExecuteNonQuery();
+        }
+        Assert.Empty(Obsolete());
+        Assert.True(File.Exists(oldest) && File.Exists(badJson) && File.Exists(badSchema));
+    }
+
+    [Fact]
+    public void Retention_requires_exact_nonempty_ordinary_chat_identity_before_counting_a_survivor()
+    {
+        string oldest = Snapshot("history-2026-11-01.db", 1);
+        for (int date = 2; date <= 7; date++) Snapshot($"history-2026-11-{date:00}.db", 1);
+        string candidate = Snapshot("history-2026-11-08.db", 1);
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = candidate, Pooling = false }.ToString());
+        db.Open();
+        foreach (string document in new[]
+        {
+            """{}""",
+            """{"Id":"1","Messages":[{}],"IsIncognito":false}""",
+            """{"Id":"","Messages":[{}],"IsIncognito":false}""",
+            """{"Id":"0","Messages":[],"IsIncognito":false}""",
+            """{"Id":"0","Messages":[{}],"IsIncognito":true}""",
+            """{"Id":"0","Messages":[{}],"IsIncognito":"false"}""",
+            """{"Id":"0","Messages":[{}],"IsIncognito":null}""",
+            """{"Id":"0","Messages":[{}],"IsIncognito":false,"isIncognito":true}""",
+            """{"Id":"0","Messages":[{}],"IsIncognito":false,"IsIncognito":true}"""
+        })
+        {
+            using var write = db.CreateCommand();
+            write.CommandText = "UPDATE conversations SET document_json=$document;";
+            write.Parameters.AddWithValue("$document", document);
+            write.ExecuteNonQuery();
+            Assert.Empty(Obsolete());
+            Assert.True(File.Exists(oldest) && File.Exists(candidate));
+        }
+    }
+
+    [Fact]
+    public void The_normal_sqlite_backup_writer_produces_eligible_daily_retention_snapshots()
+    {
+        string live = Snapshot("fixture-live.db", 2);
+        using (var source = HistoryBackupSafety.CreateLiveConnection(live))
+        {
+            source.Open();
+            using var journal = source.CreateCommand();
+            journal.CommandText = "PRAGMA journal_mode=WAL;";
+            journal.ExecuteScalar();
+            for (int day = 1; day <= 8; day++)
+            {
+                using var copy = new SqliteConnection(new SqliteConnectionStringBuilder
+                    { DataSource = Path.Combine(_root, $"history-2026-11-{day:00}.db"), Pooling = false }.ToString());
+                copy.Open();
+                source.BackupDatabase(copy);
+            }
+        }
+
+        Assert.Equal(new[] { Path.Combine(_root, "history-2026-11-01.db") }, Obsolete());
+    }
+
+    [Fact]
+    public void Overlarge_daily_files_make_the_bounded_retention_plan_conservative()
+    {
+        string oldest = Snapshot("history-2026-11-01.db", 1);
+        for (int date = 2; date <= 8; date++) Snapshot($"history-2026-11-{date:00}.db", 1);
+        string large = Path.Combine(_root, "history-2026-11-18.db");
+        using (var sparse = File.Create(large)) sparse.SetLength(257L * 1024 * 1024);
+        Assert.Empty(Obsolete());
+        Assert.True(File.Exists(oldest));
+        Assert.Equal(257L * 1024 * 1024, new FileInfo(large).Length);
+    }
+
+    [Fact]
+    public void Only_the_exact_windows_handle_is_eligible_and_there_is_no_path_delete_fallback()
+    {
+        const string relative = "src/PaRuX.App/Services/HistoryBackupSafety.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = source.IndexOf("internal static void PruneReviewedDailyRetention", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string body = source[start..source.IndexOf("private static SafeFileHandle? OpenRetentionHandle", start, StringComparison.Ordinal)];
+        Assert.Contains("!OperatingSystem.IsWindows()", body);
+        Assert.Contains("plan.Keep.Select(file => file.Identity).Distinct()", body);
+        Assert.Contains("survivorLeases.Add(lease)", body);
+        Assert.Contains("MatchesRetainedFile(survivor, lease)", body);
+        int recheck = body.IndexOf("RevalidateRetentionFile(plan.Keep[i], survivorLeases[i]", StringComparison.Ordinal);
+        int revisitObsolete = body.IndexOf("ReadRetentionDigest(lease, obsolete.Size)", StringComparison.Ordinal);
+        int delete = body.IndexOf("SetFileInformationByHandle", StringComparison.Ordinal);
+        Assert.True(body.IndexOf("survivorLeases.Add(lease)", StringComparison.Ordinal) < recheck);
+        Assert.True(recheck > 0 && recheck < revisitObsolete && revisitObsolete < delete);
+        Assert.Contains("return UsableStandaloneDailyFile(snapshot.Path) && MatchesRetainedFile(snapshot, lease)", body);
+        Assert.Contains("availableProbeBytes -= snapshot.Size", body);
+        Assert.Contains("MatchesRetainedFile(obsolete, lease)", body);
+        Assert.Contains("SetFileInformationByHandle(lease,", body);
+        Assert.DoesNotContain("File.Delete(", body);
+        string history = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "HistoryStore.cs"));
+        Assert.Contains("HistoryBackupSafety.PruneReviewedDailyRetention(", history);
+        Assert.Contains("HistoryBackupSafety.PlanDailyRetention(AppPaths.BackupsDir, DateTime.UtcNow)", history);
+    }
+
+    private string[] Obsolete()
+    {
+        // Comparator for the production wildcard ranking before the fix.
+        const System.Reflection.BindingFlags staticNonpublic =
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+        var plan = typeof(HistoryBackupSafety).GetMethod("PlanDailyRetention", staticNonpublic);
+        if (plan is null) return new DirectoryInfo(_root).GetFiles("history-????-??-??.db")
+            .OrderByDescending(file => file.Name).Skip(7).Select(file => file.FullName).ToArray();
+        object result = plan.Invoke(null, [_root, RetentionToday])!;
+        var entries = (System.Collections.IEnumerable)result.GetType().GetProperty("Obsolete")!.GetValue(result)!;
+        return entries.Cast<object>().Select(entry => (string)entry.GetType().GetProperty("Path")!.GetValue(entry)!).ToArray();
+    }
+
 }

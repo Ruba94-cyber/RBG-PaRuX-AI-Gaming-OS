@@ -1,6 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Security.Cryptography;
+using Microsoft.Win32.SafeHandles;
 using System.Linq;
 using Microsoft.Data.Sqlite;
 
@@ -160,6 +165,298 @@ namespace PaRuX.Services
                 .ThenBy(path => Path.GetFileName(path).Contains(".previous-", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
                 .ThenByDescending(path => path, StringComparer.OrdinalIgnoreCase)
                 .FirstOrDefault(IsUsableSnapshot);
+        }
+
+        private const int DailySnapshotsToKeep = 7;
+        private const int MaximumDailyRetentionInputs = 64;
+        private const FileAttributes UnavailableRetentionPath = FileAttributes.ReparsePoint | FileAttributes.Offline
+            | FileAttributes.Device | (FileAttributes)0x00440000; // Recall on open/access.
+
+        private const long MaximumDailyRetentionProbeBytes = 256L * 1024 * 1024;
+        internal readonly record struct DailyFileIdentity(ulong Volume, ulong Low, ulong High);
+        internal sealed record DailyRetentionObservation(string Path, long Size, long WriteTicks, long CreationTicks,
+            DailyFileIdentity? Identity = null, string? Digest = null);
+        internal sealed record DailyRetentionPlan(IReadOnlyList<DailyRetentionObservation> Keep,
+            IReadOnlyList<DailyRetentionObservation> Obsolete);
+        private static readonly DailyRetentionPlan NoRetention = new([], []);
+
+        // Unknown files and snapshots do not earn a retention slot. A report
+        // that cannot establish a bounded set can leave extra backups behind.
+        internal static DailyRetentionPlan PlanDailyRetention(string directory, DateTime utcNow)
+        {
+            if (utcNow.Kind != DateTimeKind.Utc || !OrdinaryDirectory(directory)) return NoRetention;
+            try
+            {
+                string[] inputs = Directory.EnumerateFiles(directory, "history-????-??-??.db")
+                    .Take(MaximumDailyRetentionInputs + 1).ToArray();
+                if (inputs.Length <= DailySnapshotsToKeep || inputs.Length > MaximumDailyRetentionInputs) return NoRetention;
+                var usable = new List<DailyRetentionObservation>();
+                var physical = new Dictionary<DailyFileIdentity, int>();
+                long availableProbeBytes = MaximumDailyRetentionProbeBytes;
+                foreach (string path in inputs.OrderByDescending(Path.GetFileName, StringComparer.Ordinal))
+                {
+                    string name = Path.GetFileName(path);
+                    if (name.Length != 21 || !name.StartsWith("history-", StringComparison.Ordinal)
+                        || !name.EndsWith(".db", StringComparison.Ordinal)
+                        || !DateTime.TryParseExact(name.AsSpan(8, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                            DateTimeStyles.None, out DateTime day)
+                        || day.Date > utcNow.Date || day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) != name.Substring(8, 10)
+                        || ObserveDailyFile(path) is not { } before) continue;
+                    if (before.Size > availableProbeBytes) return NoRetention;
+                    availableProbeBytes -= before.Size;
+
+                    using SafeFileHandle? lease = OperatingSystem.IsWindows() ? OpenRetentionHandle(before.Path, delete: false) : null;
+                    if (OperatingSystem.IsWindows())
+                    {
+                        if (lease is null || ReadHeldObservation(lease, before) is not { } held) continue;
+                        before = held;
+                    }
+
+                    if (!UsableStandaloneDailyFile(before.Path) || !MatchesRetainedFile(before, lease)) continue;
+                    if (lease is not null)
+                    {
+                        if (before.Size > availableProbeBytes) return NoRetention;
+                        availableProbeBytes -= before.Size;
+                        string? digest = ReadRetentionDigest(lease, before.Size);
+                        if (digest is null || !MatchesRetainedFile(before, lease)) continue;
+                        before = before with { Digest = digest };
+                    }
+                    if (before.Identity is { } identity)
+                        physical[identity] = physical.GetValueOrDefault(identity) + 1;
+                    usable.Add(before);
+                }
+                var distinct = usable.Where(item => item.Identity is not { } id || physical[id] == 1).ToArray();
+                return distinct.Length <= DailySnapshotsToKeep ? NoRetention
+                    : new(distinct.Take(DailySnapshotsToKeep).ToArray(), distinct.Skip(DailySnapshotsToKeep).ToArray());
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            { return NoRetention; }
+        }
+
+        private static bool MatchesRetainedFile(DailyRetentionObservation observed, SafeFileHandle? lease)
+        {
+            var current = ObserveDailyFile(observed.Path);
+            return current is not null && current == (observed with { Identity = null, Digest = null })
+                && (lease is null ? observed.Identity is null : ReadHeldObservation(lease, current) == (observed with { Digest = null }));
+        }
+
+        // Never delete by reopening an unproven path. The same Windows file
+        // handles hold the seven known-good survivors and mark only the stale
+        // verified object for deletion. Unsupported platforms keep extra files.
+        internal static void PruneReviewedDailyRetention(DailyRetentionPlan plan)
+        {
+            if (!OperatingSystem.IsWindows() || plan.Obsolete.Count == 0 || plan.Keep.Count != DailySnapshotsToKeep
+                || plan.Keep.Any(file => file.Identity is null)
+                || plan.Keep.Select(file => file.Identity).Distinct().Count() != DailySnapshotsToKeep) return;
+            var survivorLeases = new List<SafeFileHandle>(DailySnapshotsToKeep);
+            try
+            {
+                foreach (DailyRetentionObservation survivor in plan.Keep)
+                {
+                    SafeFileHandle? lease = OpenRetentionHandle(survivor.Path, delete: false);
+                    if (lease is null) return;
+                    survivorLeases.Add(lease);
+                    if (!MatchesRetainedFile(survivor, lease)) return;
+                }
+
+                // Identity and timestamps alone do not protect the gap between planning
+                // and acquiring these leases. Revalidate every survivor with all seven
+                // write/delete-denying leases held, before marking any stale file.
+                long availableProbeBytes = MaximumDailyRetentionProbeBytes;
+                for (int i = 0; i < plan.Keep.Count; i++)
+                    if (!RevalidateRetentionFile(plan.Keep[i], survivorLeases[i], ref availableProbeBytes)) return;
+
+                foreach (DailyRetentionObservation obsolete in plan.Obsolete)
+                {
+                    if (obsolete.Identity is null || plan.Keep.Any(keep => keep.Identity == obsolete.Identity
+                        || !string.Equals(Path.GetDirectoryName(keep.Path), Path.GetDirectoryName(obsolete.Path),
+                            StringComparison.OrdinalIgnoreCase))) continue;
+                    if (!plan.Keep.Select((file, i) => MatchesRetainedFile(file, survivorLeases[i])).All(match => match)) return;
+                    using SafeFileHandle? lease = OpenRetentionHandle(obsolete.Path, delete: true);
+                    if (lease is null || obsolete.Digest is null || obsolete.Size <= 0
+                        || obsolete.Size > availableProbeBytes || !MatchesRetainedFile(obsolete, lease)) continue;
+                    availableProbeBytes -= obsolete.Size;
+                    if (!string.Equals(ReadRetentionDigest(lease, obsolete.Size), obsolete.Digest, StringComparison.Ordinal)
+                        || !MatchesRetainedFile(obsolete, lease)) continue;
+                    if (!plan.Keep.Select((file, i) => MatchesRetainedFile(file, survivorLeases[i])).All(match => match)) return;
+                    _ = SetFileInformationByHandle(lease, 4 /* FileDispositionInfo */, [1], 1);
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            { /* No path-based fallback. */ }
+            finally
+            {
+                foreach (SafeFileHandle lease in survivorLeases) lease.Dispose();
+            }
+        }
+
+        private static bool RevalidateRetentionFile(DailyRetentionObservation snapshot, SafeFileHandle lease,
+            ref long availableProbeBytes)
+        {
+            if (snapshot.Size <= 0 || snapshot.Size > availableProbeBytes || !MatchesRetainedFile(snapshot, lease))
+                return false;
+            availableProbeBytes -= snapshot.Size;
+            return UsableStandaloneDailyFile(snapshot.Path) && MatchesRetainedFile(snapshot, lease);
+        }
+
+        private static string? ReadRetentionDigest(SafeFileHandle lease, long size)
+        {
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            Span<byte> block = stackalloc byte[8192];
+            for (long offset = 0; offset < size;)
+            {
+                int read = RandomAccess.Read(lease, block[..(int)Math.Min(block.Length, size - offset)], offset);
+                if (read <= 0) return null;
+                hash.AppendData(block[..read]);
+                offset += read;
+            }
+            return Convert.ToHexString(hash.GetHashAndReset());
+        }
+
+        private static SafeFileHandle? OpenRetentionHandle(string path, bool delete)
+        {
+            const uint genericRead = 0x80000000, deleteAccess = 0x00010000, shareRead = 1, openExisting = 3;
+            const uint openReparsePoint = 0x00200000, openNoRecall = 0x00100000;
+            SafeFileHandle lease = CreateFileW(path, genericRead | (delete ? deleteAccess : 0), shareRead, IntPtr.Zero,
+                openExisting, openReparsePoint | openNoRecall, IntPtr.Zero);
+            if (!lease.IsInvalid) return lease;
+            lease.Dispose();
+            return null;
+        }
+
+        private static DailyRetentionObservation? ReadHeldObservation(SafeFileHandle lease, DailyRetentionObservation observed)
+        {
+            if (lease.IsClosed || lease.IsInvalid || GetFileType(lease) != 1 /* FILE_TYPE_DISK */
+                || !GetHandleAttributes(lease, 9 /* FileAttributeTagInfo */, out HandleAttributes attributes, 8)
+                || (attributes.Flags & (UnavailableRetentionPath | FileAttributes.Directory)) != 0
+                || !GetHandleIdentity(lease, 18 /* FileIdInfo */, out HandleIdentity identity, 24)
+                || (identity.Low == 0 && identity.High == 0)) return null;
+            const int maximum = 32_768;
+            var resolved = new StringBuilder(maximum);
+            uint length = GetFinalPathNameByHandleW(lease, resolved, maximum, 0);
+            return length is > 0 and < maximum
+                && string.Equals(resolved.ToString(), @"\\?\" + observed.Path, StringComparison.OrdinalIgnoreCase)
+                && RandomAccess.GetLength(lease) == observed.Size
+                && File.GetLastWriteTimeUtc(lease).Ticks == observed.WriteTicks
+                && File.GetCreationTimeUtc(lease).Ticks == observed.CreationTicks
+                ? observed with { Identity = new(identity.Volume, identity.Low, identity.High) } : null;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct HandleAttributes
+        {
+            internal FileAttributes Flags;
+            internal uint Tag;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct HandleIdentity
+        {
+            internal ulong Volume, Low, High;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        private static extern SafeFileHandle CreateFileW(string fileName, uint access, uint share, IntPtr attributes,
+            uint disposition, uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll", ExactSpelling = true)]
+        private static extern uint GetFileType(SafeFileHandle handle);
+
+        [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", ExactSpelling = true, SetLastError = true)]
+        private static extern bool GetHandleAttributes(SafeFileHandle handle, int kind, out HandleAttributes attributes, uint size);
+
+        [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", ExactSpelling = true, SetLastError = true)]
+        private static extern bool GetHandleIdentity(SafeFileHandle handle, int kind, out HandleIdentity identity, uint size);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, StringBuilder path, uint size, uint flags);
+
+        [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+        private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, byte[] data, uint size);
+
+        private static DailyRetentionObservation? ObserveDailyFile(string path)
+        {
+            try
+            {
+                string full = Path.GetFullPath(path);
+                if (!OrdinaryDirectory(Path.GetDirectoryName(full)!)
+                    || (File.GetAttributes(full) & (UnavailableRetentionPath | FileAttributes.Directory)) != 0
+                    || !PositiveAbsence(full + "-wal") || !PositiveAbsence(full + "-shm") || !PositiveAbsence(full + "-journal"))
+                    return null;
+                var info = new FileInfo(full);
+                return info.Length > 0 ? new(full, info.Length, info.LastWriteTimeUtc.Ticks, info.CreationTimeUtc.Ticks) : null;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            { return null; }
+        }
+
+        private static bool OrdinaryDirectory(string path)
+        {
+            try
+            {
+                string full = Path.GetFullPath(path);
+                if (full.StartsWith(@"\", StringComparison.Ordinal) || full.StartsWith("//", StringComparison.Ordinal)
+                    || (OperatingSystem.IsWindows() && new DriveInfo(Path.GetPathRoot(full)!).DriveType
+                        is not (DriveType.Fixed or DriveType.Removable))) return false;
+                for (string? parent = full; parent is not null; parent = Path.GetDirectoryName(parent))
+                    if ((File.GetAttributes(parent) & (UnavailableRetentionPath | FileAttributes.Directory)) != FileAttributes.Directory)
+                        return false;
+                return true;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            { return false; }
+        }
+
+        private static bool PositiveAbsence(string path)
+        {
+            try { _ = File.GetAttributes(path); return false; }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return true; }
+        }
+
+        private static bool UsableStandaloneDailyFile(string path)
+        {
+            try
+            {
+                // Standalone snapshots need no WAL replay or broker hydration.
+                // The immutable read avoids creating SQLite sidecar files.
+                using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+                {
+                    DataSource = new Uri(path).AbsoluteUri + "?immutable=1",
+                    Mode = SqliteOpenMode.ReadOnly,
+                    Pooling = false,
+                    DefaultTimeout = 1
+                }.ToString());
+                db.Open();
+                using var check = db.CreateCommand();
+                check.CommandText = "PRAGMA trusted_schema=OFF;";
+                check.ExecuteNonQuery();
+                check.CommandText = "PRAGMA quick_check;";
+                if (!string.Equals(check.ExecuteScalar()?.ToString(), "ok", StringComparison.Ordinal)) return false;
+                check.CommandText = "SELECT 1 FROM main.sqlite_master WHERE type='table' AND name='conversations' AND rootpage>0 LIMIT 1;";
+                if (check.ExecuteScalar() is null) return false;
+                check.CommandText = """
+                    SELECT 1 FROM main.conversations
+                    WHERE typeof(id)='text' AND length(id)>0 AND typeof(title)='text'
+                      AND typeof(created_utc)='text' AND typeof(updated_utc)='text' AND typeof(document_json)='text'
+                      AND CASE WHEN json_valid(document_json)=1 THEN
+                        json_type(document_json)='object'
+                        AND json_type(document_json, '$.Id')='text'
+                        AND length(trim(json_extract(document_json, '$.Id')))>0
+                        AND json_extract(document_json, '$.Id')=id COLLATE BINARY
+                        AND json_type(document_json, '$.Messages')='array'
+                        AND json_array_length(document_json, '$.Messages')>0
+                        AND COALESCE(json_type(document_json, '$.IsIncognito'), 'missing') IN ('false', 'missing')
+                        AND (SELECT count(*) FROM json_each(document_json) WHERE lower(key)='id')=1
+                        AND (SELECT count(*) FROM json_each(document_json) WHERE lower(key)='messages')=1
+                        AND (SELECT count(*) FROM json_each(document_json) WHERE lower(key)='isincognito')
+                            = CASE WHEN json_type(document_json, '$.IsIncognito') IS NULL THEN 0 ELSE 1 END
+                      ELSE 0 END
+                    LIMIT 1;
+                    """;
+                return check.ExecuteScalar() is not null;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or SqliteException or ArgumentException)
+            { return false; }
         }
 
         private static bool TryDateKey(string path, out string day)

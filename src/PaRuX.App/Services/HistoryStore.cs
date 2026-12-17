@@ -332,12 +332,9 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                         }
                     }
 
-                    // Retain seven complete dated snapshots, not one empty
-                    // replacement that would push the last good history away.
-                    foreach (FileInfo stale in new DirectoryInfo(AppPaths.BackupsDir)
-                        .GetFiles("history-????-??-??.db")
-                        .OrderByDescending(file => file.Name).Skip(7))
-                        stale.Delete();
+                    // Only positively usable daily snapshots earn a slot.
+                    HistoryBackupSafety.PruneReviewedDailyRetention(
+                        HistoryBackupSafety.PlanDailyRetention(AppPaths.BackupsDir, DateTime.UtcNow));
                     _backupChecked = true;
                 }
                 catch (Exception ex)
