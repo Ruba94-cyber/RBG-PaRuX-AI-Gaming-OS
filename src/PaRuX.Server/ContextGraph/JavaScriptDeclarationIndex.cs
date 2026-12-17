@@ -187,9 +187,10 @@ internal static class JavaScriptDeclarationIndex
             }
         // Preserve the full older declaration budget, including object aliases.
         // Names here describe source declarations, not runtime dispatch.
+        Dictionary<string, int>? classOwnerCounts = null;
         if (staticClassOwners is not null && !staticClassOwnersOverflow && rows.Count < MaxDeclarations)
         {
-            var ownerCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var ownerCounts = classOwnerCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (var (binding, _, _) in staticClassOwners)
                 ownerCounts[binding.Name] = ownerCounts.GetValueOrDefault(binding.Name) + 1;
             if (objectBindings is not null)
@@ -200,14 +201,14 @@ internal static class JavaScriptDeclarationIndex
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (rows.Count == MaxDeclarations) break;
-                if (eligible && ownerCounts[binding.Name] == 1) AppendClassMethods(binding, body, isStatic: true);
+                if (eligible && ownerCounts[binding.Name] == 1) AppendClassMembers(binding, body, isStatic: true);
             }
             // Append instance declarations only after all older static aliases.
             foreach (var (binding, body, eligible) in staticClassOwners)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (rows.Count == MaxDeclarations) break;
-                if (eligible && ownerCounts[binding.Name] == 1) AppendClassMethods(binding, body, isStatic: false);
+                if (eligible && ownerCounts[binding.Name] == 1) AppendClassMembers(binding, body, isStatic: false);
             }
         }
         // A callable assigned to a static key is also a source declaration.
@@ -233,6 +234,16 @@ internal static class JavaScriptDeclarationIndex
                 if (ownerCounts[binding.Name] == 1) AppendObjectMethods(binding, value, callableProperties: true);
             }
         }
+        // Append after the complete earlier projection. Instance field values
+        // are own properties, not prototype methods; do not alias them here.
+        if (staticClassOwners is not null && classOwnerCounts is not null)
+            foreach (var (binding, body, eligible) in staticClassOwners)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (rows.Count == MaxDeclarations) break;
+                if (eligible && classOwnerCounts[binding.Name] == 1)
+                    AppendClassMembers(binding, body, isStatic: true, callableFields: true);
+            }
         cancellationToken.ThrowIfCancellationRequested();
         return rows;
 
@@ -246,7 +257,7 @@ internal static class JavaScriptDeclarationIndex
             (staticClassOwners ??= []).Add((binding, body, eligible));
         }
 
-        void AppendClassMethods(Identifier binding, ClassBody body, bool isStatic)
+        void AppendClassMembers(Identifier binding, ClassBody body, bool isStatic, bool callableFields = false)
         {
             // Another public declaration on the same side can shadow this key. An
             // unknown computed key or static block prevents precise guidance
@@ -272,12 +283,20 @@ internal static class JavaScriptDeclarationIndex
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (rows.Count == MaxDeclarations) return;
-                if (member is not MethodDefinition { Kind: PropertyKind.Method } method || method.Static != isStatic
-                    || ReadStaticClassKey(method.Key, method.Computed) is not { } key || duplicates.Contains(key)
+                (Expression? token, bool computed) = member switch
+                {
+                    PropertyDefinition { Value: ArrowFunctionExpression or FunctionExpression } field
+                        when callableFields && field.Static == isStatic => (field.Key, field.Computed),
+                    MethodDefinition { Kind: PropertyKind.Method } method
+                        when !callableFields && method.Static == isStatic => (method.Key, method.Computed),
+                    _ => (null, false)
+                };
+                if (token is null || ReadStaticClassKey(token, computed) is not { } key || duplicates.Contains(key)
                     || key is "constructor" or "__proto__" || key.Contains('.') || key != key.Trim()) continue;
                 string qualified = binding.Name + (isStatic ? "." : ".prototype.") + key;
                 if (SavedRepoSymbolSearchPolicy.IsSafeName(key) && SavedRepoSymbolSearchPolicy.IsSafeName(qualified))
-                    AddAt(qualified, isStatic ? "static method" : "instance method", method.Key.Location.Start.Line);
+                    AddAt(qualified, callableFields ? "static callable field" : isStatic ? "static method" : "instance method",
+                        token.Location.Start.Line);
             }
         }
 

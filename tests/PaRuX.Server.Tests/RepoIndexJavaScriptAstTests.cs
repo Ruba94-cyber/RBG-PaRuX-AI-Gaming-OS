@@ -79,7 +79,8 @@ public sealed class RepoIndexJavaScriptAstTests
             ("ordinary", "method ordinary", 8),
             ("run", "callable field run", 2),
             ("restore", "callable field restore", 4),
-            ("ordinary", "callable field ordinary", 7)
+            ("ordinary", "callable field ordinary", 7),
+            ("Widget.restore", "static callable field Widget.restore", 4)
         }, rows);
     }
 
@@ -144,7 +145,8 @@ public sealed class RepoIndexJavaScriptAstTests
             ("literalField", "callable field literalField", 15),
             // Unknown instance keys do not compete with a static declaration.
             ("Local.restore", "static method Local.restore", 6),
-            ("Anonymous.prototype.visible", "instance method Anonymous.prototype.visible", 19)
+            ("Anonymous.prototype.visible", "instance method Anonymous.prototype.visible", 19),
+            ("Local.restoreFrom", "static callable field Local.restoreFrom", 12)
         }, rows);
         Assert.DoesNotContain(rows, row => row.Name is "dynamic" or "dynamicMethod" or "constructor"
             or "hidden" or "hiddenField" or "count" or "callback" or "notAClass" or "Internal"
