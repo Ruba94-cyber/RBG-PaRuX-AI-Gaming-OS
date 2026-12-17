@@ -1,3 +1,9 @@
+## 2026-12-17 — Bind Trending shortlist comparison to exact publisher observations
+
+The read-only server shortlist freezes compatible publisher metadata and feed position alongside the same Standard byte pin. Equivalent tag reorder remains accepted, while changed cohort facts retire the comparison without changing ranking or authority. Exact managed and inert publisher fixture checks: 100/100 versus 96/100 before. Release-plan contracts: 7/7. Live provider, Windows and benchmark: NOT RUN.
+
+Base `03643a8c0`.
+
 ## 2026-12-17 — Refuse multiple outward shells at final STL export
 
 The final welded-coordinate export check tests signed volume only when multiple closed shells survived. It refuses more than one outward winding, while an inward-oriented cavity fixture remains accepted and the imported-mesh inspector is unchanged. This is not a containment or self-intersection claim. Exact focused geometry and actual synthetic CSG clip/stand checks: 13/13 versus 11/13 on the parent. Release-plan contracts: 7/7. Live Chat, Windows, slicer and printer: NOT RUN.

@@ -6,7 +6,8 @@ namespace PaRuX.Server;
 /// <summary>A read-only witness that an explicitly selected cohort belongs to the current
 /// Standard-lane Trending observation. This is discovery provenance, not measured evidence.</summary>
 internal sealed record CandidateTrendingWitness(string Key, string Repository, string Revision, string Path,
-    string Sha256, long SizeBytes, string Licence);
+    string Sha256, long SizeBytes, string Licence, string? PublisherPipeline,
+    string? PublisherArchitecture, string PublisherTags, int? FeedPosition);
 internal sealed record CandidateTrendingShortlist(DateTime ObservedUtc, IReadOnlyList<CandidateTrendingWitness> Rows)
 {
     internal static DateTime? ReadBroadObservation(ModelDiscoveryCatalog catalog)
@@ -53,9 +54,15 @@ internal sealed record CandidateTrendingShortlist(DateTime ObservedUtc, IReadOnl
                 ModelLaneClassifier.Assign(c.RepoId, request.ManagedFileName, c.DeclaredTags).Lane != ModelLaneClassifier.Standard ||
                 ModelLicenseReviewRules.RequiresReview(c.DeclaredLicense, metadataRetrieved: true))
                 return null;
-            rows.Add(new(c.Key, c.RepoId, c.Revision, c.RepoFilePath, sha, c.DeclaredSizeBytes.GetValueOrDefault(), c.DeclaredLicense!));
+            // Same immutable weights do not make a changed publisher observation current.
+            // Copy the relevant facts so an in-place catalogue refresh cannot rewrite this witness.
+            string tags = System.Text.Json.JsonSerializer.Serialize(c.DeclaredTags?
+                .Distinct(StringComparer.Ordinal).OrderBy(tag => tag, StringComparer.Ordinal));
+            rows.Add(new(c.Key, c.RepoId, c.Revision, c.RepoFilePath, sha,
+                c.DeclaredSizeBytes.GetValueOrDefault(), c.DeclaredLicense!, c.DeclaredPipelineTag,
+                c.DeclaredArchitecture, tags, c.TrendingFeedPosition));
         }
-        return new(batch, rows);
+        return new(batch, rows.AsReadOnly());
     }
 
     private static bool IsFresh(DateTime observedUtc, DateTime nowUtc) =>

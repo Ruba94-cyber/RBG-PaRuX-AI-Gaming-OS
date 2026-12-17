@@ -73,6 +73,36 @@ public sealed class CandidateTrendingShortlistTests
         Assert.Null(CandidateTrendingShortlist.Capture(catalog, [Pick], Now.AddHours(25)));
     }
 
+    [Theory]
+    [InlineData("same", true)]
+    [InlineData("different-pipeline", false)]
+    [InlineData("different-architecture", false)]
+    [InlineData("different-feed-position", false)]
+    [InlineData("different-tag", false)]
+    [InlineData("reordered-tags", true)]
+    public void Exact_trending_pin_does_not_make_changed_publisher_metadata_current(string change, bool expected)
+    {
+        var row = Row();
+        row.DeclaredPipelineTag = "text-generation";
+        row.DeclaredArchitecture = "fixture-v1";
+        row.TrendingFeedPosition = 3;
+        row.DeclaredTags = ["chat", "gguf"];
+        var catalogue = Catalogue(row);
+        var witness = Assert.IsType<CandidateTrendingShortlist>(
+            CandidateTrendingShortlist.Capture(catalogue, [Pick], Now));
+        switch (change)
+        {
+            case "different-pipeline": row.DeclaredPipelineTag = "text2text-generation"; break;
+            case "different-architecture": row.DeclaredArchitecture = "fixture-v2"; break;
+            case "different-feed-position": row.TrendingFeedPosition = 4; break;
+            case "different-tag": row.DeclaredTags.Add("different-capability"); break;
+            case "reordered-tags": row.DeclaredTags.Reverse(); break;
+        }
+        var observed = Assert.IsType<CandidateTrendingShortlist>(
+            CandidateTrendingShortlist.Capture(catalogue, [Pick], Now));
+        Assert.Equal(expected, witness.SameAs(observed));
+    }
+
     [Fact]
     public void Losing_verified_public_access_retires_the_same_publisher_pin()
     {
