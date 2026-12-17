@@ -166,6 +166,7 @@ public static class OllamaCompatibilityEndpoints
         embeddings = true,
         embed = true,
         embed_truncate = true,
+        embed_dimensions = new[] { EmbeddingService.Dimensions },
         ps = true,
         options = SupportedSamplingOptions,
         unsupported_status = 400
@@ -259,9 +260,9 @@ public static class OllamaCompatibilityEndpoints
     { "model", "input" };
 
     /// <summary>
-    /// The embedding service takes only a model and text. Every other Ollama embedding field
-    /// (options, keep_alive, dimensions, unknown names) would change the result or residency,
-    /// so a non-null value is rejected. Only the modern route has explicit truncation control.
+    /// The embedding service takes a model and text. The modern route can explicitly select
+    /// the fixed native width (or use zero for the default), and can control truncation.
+    /// Options that would change the embedding geometry or residency are not emulated.
     /// </summary>
     internal static IResult? ReadEmbeddingRequest(string body, bool legacy,
         out JsonNode? input, out bool truncate)
@@ -280,11 +281,23 @@ public static class OllamaCompatibilityEndpoints
                         return InvalidEmbeddingRequest("'truncate' must be a boolean");
                     continue;
                 }
+                if (!legacy && name == "dimensions")
+                {
+                    if (value is not JsonValue dimensionValue || !dimensionValue.TryGetValue(out int dimension)
+                        || dimension < 0)
+                        return InvalidEmbeddingRequest("'dimensions' must be a non-negative integer");
+                    // Ollama treats zero like omission. This ONNX pack is fixed
+                    // width; never truncate, pad or renormalize its coordinates.
+                    if (dimension != 0 && dimension != EmbeddingService.Dimensions)
+                        return InvalidEmbeddingRequest("The local embedding model supports only dimensions="
+                            + EmbeddingService.Dimensions + " (or 0 for the default)");
+                    continue;
+                }
                 string guidance = name switch
                 {
                     "keep_alive" => "PaRuX owns model residency",
                     "truncate" => "use /api/embed for explicit truncation control",
-                    "dimensions" => "the embedding dimension is fixed by the local embedding model",
+                    "dimensions" => "use /api/embed to request the native embedding dimension",
                     "options" => "embedding runtime options are not configurable per request",
                     "prompt" => "use input on /api/embed",
                     _ => "this field is not supported"
@@ -386,12 +399,12 @@ public static class OllamaCompatibilityEndpoints
         }
 
         int inputCount = input is JsonArray batch ? batch.Count : 1;
-        IResult translated = TranslateEmbedResponse(result.Body, inputCount);
+        IResult translated = TranslateEmbedResponse(result.Body, inputCount, expectedDimensions: EmbeddingService.Dimensions);
         ct.ThrowIfCancellationRequested();
         return translated;
     }
 
-    internal static IResult TranslateEmbedResponse(string body, int inputCount, bool legacy = false)
+    internal static IResult TranslateEmbedResponse(string body, int inputCount, bool legacy = false, int? expectedDimensions = null)
     {
         try
         {
@@ -410,7 +423,7 @@ public static class OllamaCompatibilityEndpoints
             // Ollama's native wire omits indices. Restore input order only when the
             // complete result supplies exactly one valid vector for each index.
             var embeddings = new float[inputCount][];
-            int dimensions = -1;
+            int dimensions = expectedDimensions ?? -1;
             foreach (JsonElement row in data.EnumerateArray())
             {
                 if (row.ValueKind != JsonValueKind.Object

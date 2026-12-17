@@ -1,3 +1,8 @@
+## 2026-12-17 — Accept the native dimension in Ollama-compatible embeddings
+
+- BIC-05: `/api/embed` now accepts an explicit request for the local encoder's native 384 dimensions. Zero follows [Ollama's default behavior](https://github.com/ollama/ollama/blob/main/server/routes.go); the [documented dimensions field](https://docs.ollama.com/api/embed) does not imply support for arbitrary sizes. The route verifies response width without truncation, padding or changes to coordinates, ordering or token evidence. The legacy route is unchanged apart from field guidance.
+- Validation against the patch on source matching `360ca01`: 63/63 focused cases with exact route/delegate logic, actual ASP.NET request handling and a deliberately absent native encoder; parent adapter 52/63. Seven plan contracts passed. Whole build, live Ollama SDKs, actual inference and Windows acceptance: NOT RUN.
+
 ## 2026-12-17 — Expire the measured shortlist before saving its manual Chat choice
 
 - BIC-16: The Advanced Model Hub retains the timestamp of the admitted exact comparison. Opening and confirming its existing manual Chat choice require a non-future verified UTC time no more than two minutes old and the same reviewed cohort and peer. Expiry before sending asks for a fresh review; a choice sent while valid can still receive its exact receipt. The ordinary manual file review remains available and comparison proof does not predict later inference speed. No model is downloaded, started or promoted.
