@@ -20,7 +20,7 @@ internal static class PrintableStlTopology
 
     internal static string? Validate(IReadOnlyList<Vector3> vertices,
         IReadOnlyList<(int A, int B, int C)> triangles, Vector3 shift, CancellationToken ct, float heightScale = 1) =>
-        ValidateCore(vertices, triangles, shift, ct, heightScale, out _);
+        ValidateCore(vertices, triangles, shift, ct, heightScale, out _, rejectMultipleOutwardShells: true);
 
     internal static string? InspectClosedShells(IReadOnlyList<Vector3> vertices,
         IReadOnlyList<(int A, int B, int C)> triangles, CancellationToken ct, out int? shellCount) =>
@@ -49,6 +49,14 @@ internal static class PrintableStlTopology
             return A * x + B * y + C * z == D;
         }
 
+        internal static BigInteger SixSignedVolume(Vector3 a, Vector3 b, Vector3 c)
+        {
+            var (ax, ay, az) = Exact(a);
+            var (bx, by, bz) = Exact(b);
+            var (cx, cy, cz) = Exact(c);
+            return ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+        }
+
         private static (BigInteger X, BigInteger Y, BigInteger Z) Exact(Vector3 p) =>
             (Units(p.X), Units(p.Y), Units(p.Z));
 
@@ -68,7 +76,7 @@ internal static class PrintableStlTopology
 
     private static string? ValidateCore(IReadOnlyList<Vector3> vertices,
         IReadOnlyList<(int A, int B, int C)> triangles, Vector3 shift, CancellationToken ct,
-        float heightScale, out int? shellCount)
+        float heightScale, out int? shellCount, bool rejectMultipleOutwardShells = false)
     {
         shellCount = null;
         ct.ThrowIfCancellationRequested();
@@ -215,6 +223,31 @@ internal static class PrintableStlTopology
         }
         ct.ThrowIfCancellationRequested();
         if (pendingPlanes != 0) return "a closed surface shell is entirely coplanar";
+        // A connected part may also have an inward-oriented cavity boundary.
+        // Count only outward-oriented shells in the exceptional multi-shell
+        // export case. Exact signed volume is translation-invariant for these
+        // closed surfaces; it does not prove containment or self-intersection.
+        if (rejectMultipleOutwardShells && planes.Count > 1)
+        {
+            var volume = new Dictionary<int, BigInteger>(planes.Count);
+            for (int i = 0; i < triangles.Count; i++)
+            {
+                if ((i & 1023) == 0) ct.ThrowIfCancellationRequested();
+                int root = Root(i * 3);
+                var (a, b, c) = triangles[i];
+                volume[root] = volume.GetValueOrDefault(root) + ExactPlane.SixSignedVolume(
+                    OutputPoint(vertices[a], shift, heightScale),
+                    OutputPoint(vertices[b], shift, heightScale),
+                    OutputPoint(vertices[c], shift, heightScale));
+            }
+            int outward = 0;
+            foreach (BigInteger signed in volume.Values)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (signed.Sign > 0 && ++outward > 1)
+                    return "the final mesh has multiple outward closed surface shells";
+            }
+        }
         shellCount = planes.Count;
         ct.ThrowIfCancellationRequested();
         return null;

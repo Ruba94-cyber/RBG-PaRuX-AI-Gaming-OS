@@ -1,3 +1,9 @@
+## 2026-12-17 — Refuse multiple outward shells at final STL export
+
+The final welded-coordinate export check tests signed volume only when multiple closed shells survived. It refuses more than one outward winding, while an inward-oriented cavity fixture remains accepted and the imported-mesh inspector is unchanged. This is not a containment or self-intersection claim. Exact focused geometry and actual synthetic CSG clip/stand checks: 13/13 versus 11/13 on the parent. Release-plan contracts: 7/7. Live Chat, Windows, slicer and printer: NOT RUN.
+
+Base `634ff4ea4`.
+
 ## 2026-12-17 — Ground Corporate close-window evidence in the same live app
 
 The existing shutdown scenario requires a starting app window, an accepted close request, and the same surviving process generation without a main window after the existing observation interval. A similarly named Core process or unaccepted close cannot satisfy it. This does not claim independent tray-icon visibility. The exact AST-grounded synthetic suite passed including seven inert transitions and typed evidence checks; the prior parser falsely accepted the Core-only fixture. Release-plan contracts: 7/7. Live Windows, actual shutdown and no-admin Corporate acceptance: NOT RUN.

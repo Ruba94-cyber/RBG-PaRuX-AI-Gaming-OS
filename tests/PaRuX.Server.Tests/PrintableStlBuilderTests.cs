@@ -195,6 +195,29 @@ public sealed class PrintableStlBuilderTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void Final_export_rejects_multiple_outward_shells_but_preserves_an_enclosed_inner_boundary(bool nested)
+    {
+        Vector3[] outer = [Vector3.Zero, 8 * Vector3.UnitX, 8 * Vector3.UnitY, 8 * Vector3.UnitZ];
+        Vector3 origin = nested ? new(1, 1, 1) : new(10, 1, 1);
+        Vector3[] vertices = [.. outer,
+            origin, origin + Vector3.UnitX, origin + Vector3.UnitY, origin + Vector3.UnitZ];
+        (int A, int B, int C)[] first = [(0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)];
+        var two = first.SelectMany(face => new[]
+        {
+            face,
+            nested ? (face.A + 4, face.C + 4, face.B + 4) : (face.A + 4, face.B + 4, face.C + 4)
+        }).ToArray();
+
+        Assert.Null(PrintableStlTopology.Validate(outer, first, Vector3.One, default, heightScale: 1.15f));
+        Assert.Null(PrintableStlTopology.InspectClosedShells(vertices, two, default, out int? shells));
+        Assert.Equal(2, shells);
+        Assert.Equal(nested ? null : "the final mesh has multiple outward closed surface shells",
+            PrintableStlTopology.Validate(vertices, two, Vector3.One, default, heightScale: 1.15f));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void Final_export_rejects_a_coplanar_shell_even_beside_a_solid(bool includeSolid)
     {
         Vector3[] vertices = [new(0, 0, 0), new(1, 0, 1), new(0, 1, 1), new(1, 1, 2),
@@ -207,8 +230,10 @@ public sealed class PrintableStlBuilderTests
         Assert.Contains("entirely coplanar", PrintableStlTopology.Validate(
             vertices, shell, new Vector3(.5f, .5f, .5f), default, 2));
         vertices[3].Z = 2.125f;
-        Assert.Null(PrintableStlTopology.Validate(
-            vertices, shell, new Vector3(.5f, .5f, .5f), default, 2));
+        Assert.Null(PrintableStlTopology.InspectClosedShells(vertices, shell, default, out int? count));
+        Assert.Equal(includeSolid ? 2 : 1, count);
+        Assert.Equal(includeSolid ? "the final mesh has multiple outward closed surface shells" : null,
+            PrintableStlTopology.Validate(vertices, shell, new Vector3(.5f, .5f, .5f), default, 2));
     }
 
     [Theory]
