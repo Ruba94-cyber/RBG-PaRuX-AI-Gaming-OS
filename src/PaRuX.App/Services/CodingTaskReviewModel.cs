@@ -187,6 +187,45 @@ namespace PaRuX.Services
     public sealed class CodingTaskReviewModel
     {
         private string? _observedWorkspace;
+        private string? _reviewText;
+        private (string TaskId, string Destination)? _exclusionOwner;
+
+        // A newly rendered card must keep its own review model so existing
+        // confirmation dialogs still retire. Only exclusions can be carried,
+        // and only with unchanged verified evidence and destination.
+        internal bool RestoreExactExclusions(CodingTaskReviewModel? previous,
+            string? taskId, string? directDestination, string? coreVerifiedFingerprint)
+        {
+            _exclusionOwner = null;
+            if (string.IsNullOrWhiteSpace(taskId) || string.IsNullOrWhiteSpace(directDestination)
+                || string.IsNullOrWhiteSpace(_reviewText) || TotalFiles == 0
+                || !MatchesWorkspaceObservation(coreVerifiedFingerprint))
+                return false;
+
+            _exclusionOwner = (taskId, directDestination);
+            if (previous is null || ReferenceEquals(previous, this)
+                || previous._exclusionOwner != _exclusionOwner
+                || !previous.MatchesWorkspaceObservation(coreVerifiedFingerprint)
+                || !string.Equals(previous._reviewText, _reviewText, StringComparison.Ordinal)
+                || previous.Files.Count != Files.Count)
+                return false;
+
+            var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < Files.Count; i++)
+            {
+                var (oldFile, newFile) = (previous.Files[i], Files[i]);
+                if (string.IsNullOrWhiteSpace(newFile.RelativePath) || !unique.Add(newFile.RelativePath)
+                    || !string.Equals(oldFile.RelativePath, newFile.RelativePath, StringComparison.Ordinal)
+                    || !string.Equals(oldFile.ChangeKind, newFile.ChangeKind, StringComparison.Ordinal)
+                    || !string.Equals(oldFile.Summary, newFile.Summary, StringComparison.Ordinal))
+                    return false;
+            }
+
+            for (int i = 0; i < Files.Count; i++)
+                if (!previous.Files[i].IsAccepted) Files[i].IsAccepted = false;
+            return true;
+        }
+
         public bool MatchesWorkspaceObservation(string? currentFingerprint) =>
             CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(_observedWorkspace, currentFingerprint);
 
@@ -247,7 +286,7 @@ namespace PaRuX.Services
 
         public static CodingTaskReviewModel Parse(string? reviewText, string? observedWorkspace = null)
         {
-            var model = new CodingTaskReviewModel { _observedWorkspace = observedWorkspace };
+            var model = new CodingTaskReviewModel { _observedWorkspace = observedWorkspace, _reviewText = reviewText };
             if (string.IsNullOrWhiteSpace(reviewText))
                 return model;
 

@@ -692,8 +692,12 @@ namespace PaRuX.Views
             }
 
             // 5. Completed Review & Apply Section
+            bool canReviewForApply = CodingTaskApplyAdmissionPolicy.CanApply(task, message.CodeTaskId);
+            // A known retirement breaks retention. A temporary loading card
+            // without a Core observation is not a new task or a usable receipt.
+            if (task is not null && !canReviewForApply) _codingTaskReviewModels.Remove(message);
             if (string.Equals(statusStr, AgentTaskStatus.Completed, StringComparison.OrdinalIgnoreCase)
-                && !CodingTaskApplyAdmissionPolicy.CanApply(task, message.CodeTaskId))
+                && !canReviewForApply)
             {
                 panel.Children.Add(new TextBlock
                 {
@@ -712,7 +716,7 @@ namespace PaRuX.Views
                 panel.Children.Add(reviewUnverified);
             }
             if (string.Equals(statusStr, AgentTaskStatus.Completed, StringComparison.OrdinalIgnoreCase)
-                && CodingTaskApplyAdmissionPolicy.CanApply(task, message.CodeTaskId))
+                && canReviewForApply)
             {
                 var reviewPanel = new StackPanel { Spacing = 8, Margin = new Thickness(0, 4, 0, 4) };
 
@@ -737,6 +741,17 @@ namespace PaRuX.Views
                 }
 
                 CodingTaskReviewModel reviewModel = CodingTaskReviewModel.Parse(diffStat, observedDiffWorkspace);
+                // The displayed preferred folder is not proof of the apply
+                // destination; sandbox/shadow and unresolved paths can change underneath it.
+                string? explicitDestination = message.CodeWorkspacePath;
+                string? directDestination = !string.IsNullOrWhiteSpace(explicitDestination)
+                    && Directory.Exists(explicitDestination)
+                    && !CodingTaskSandboxWorkspacePolicy.IsDefaultSandboxWorkspace(explicitDestination)
+                    && !ShadowWorkspaceService.IsShadowRepository(explicitDestination)
+                    ? explicitDestination : null;
+                _codingTaskReviewModels.TryGetValue(message, out CodingTaskReviewModel? priorReview);
+                reviewModel.RestoreExactExclusions(priorReview, message.CodeTaskId, directDestination,
+                    CodingTaskApplyAdmissionPolicy.TryGetVerifiedWorkspaceFingerprint(task, message.CodeTaskId));
                 _codingTaskReviewModels[message] = reviewModel;
 
                 Button? applyButtonRef = null;
