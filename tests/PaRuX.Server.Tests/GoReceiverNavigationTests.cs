@@ -224,6 +224,105 @@ public sealed class GoReceiverNavigationTests
     }
 
     [Fact]
+    public void Grouped_go_constants_use_only_direct_names_at_their_physical_lines()
+    {
+        var rows = RepoIndexService.ExtractSymbols("codes.go",
+        [
+            "package fixture",
+            "const raw = `const (Fake = 1)`",
+            "const (",
+            "    NoPrior",
+            "    Start = iota",
+            "    Middle",
+            "    Multi,",
+            "        Last limits.Code = 2, 3",
+            "    Wrapped = uint32(",
+            "        ExpressionOnly)",
+            "    Folded = 1; folded = 2",
+            "    _ = 9",
+            "    LastGood",
+            "    BadPrefix unknown",
+            "    NoValue =",
+            ")",
+            "func inside() { const (Local = 5; AfterLocal) }",
+            "const (AnotherGood = 1; AnotherImplicit)",
+            "const Collision = 1",
+            "const (collision = 2)",
+        ]);
+        Assert.Equal(new[]
+        {
+            ("const Start", "const Start", 5),
+            ("const Middle", "const Middle", 6),
+            ("const Multi", "const Multi", 7),
+            ("const Last", "const Last", 8),
+            ("const Wrapped", "const Wrapped", 9),
+            ("const LastGood", "const LastGood", 13),
+            ("const AnotherGood", "const AnotherGood", 18),
+            ("const AnotherImplicit", "const AnotherImplicit", 18)
+        }, rows.Where(row => row.Name.StartsWith("const ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Unchanged_go_epoch_backfills_and_cleanly_withdraws_grouped_constant_navigation()
+    {
+        using var sandbox = new TemporaryStore();
+        string repo = sandbox.Repo, state = sandbox.State;
+        const string relative = "codes.go";
+        string path = Path.Combine(repo, relative);
+        File.WriteAllText(path, "package fixture\ntype Codec struct{}\nconst (\n    Started = iota\n    Stopped\n)\n");
+        File.WriteAllText(Path.Combine(repo, "other.cs"), "class Retained {}");
+        var graph = new ContextGraphStore(state);
+        var index = new RepoIndexService(graph) { GitHistoryEvidenceProviderForTest = _ =>
+            new Dictionary<string, (int CommitCount, long LastCommitUnix)>() };
+        var service = new SemanticIndexV2Service(state, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "fixture", RepositoryRoot = repo });
+        var request = new SemanticIndexSyncRequest { Aliases = ["fixture"], VerifyAllHashes = true };
+        service.Sync(request);
+        service.Sync(request);
+        string file = Assert.Single(graph.ListEntities("file"), item => item.Name == relative).Id;
+        string codec = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Codec").Id;
+        var note = graph.CreateEntity(new CreateContextEntityRequest
+            { EntityType = "note", Name = "Reviewed declaration", Source = "owner" });
+        var relation = graph.CreateRelation(new CreateContextRelationRequest
+            { FromEntityId = note.Id, ToEntityId = codec, RelationType = "USES", Source = "owner" });
+        foreach (var row in graph.ListEntities("symbol").Where(item => item.Name.StartsWith("const ", StringComparison.Ordinal)))
+            Assert.True(graph.DeleteEntity(row.Id));
+        using (var sqlite = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Path.Combine(state, "semantic-index-v2.db"), Pooling = false }.ToString()))
+        {
+            sqlite.Open();
+            using var command = sqlite.CreateCommand();
+            command.CommandText = "UPDATE semantic_go_projection SET epoch=5 WHERE alias='fixture';";
+            Assert.Equal(1, command.ExecuteNonQuery());
+        }
+
+        string graphDb = Path.Combine(state, "context-graph.db");
+        var key = SavedRepoSymbolSearchPolicy.RepositoryKey(repo)!;
+        SavedRepoSymbolSearchResult Read(string name) =>
+            SavedRepoSymbolReader.Read(graphDb, key, name, default, relative, filterFile: true);
+        var observed = new List<string>();
+        index.AfterFileProjectedForTest = observed.Add;
+        var reopened = new SemanticIndexV2Service(state, index);
+        var refresh = Assert.Single(reopened.Sync(request).Repositories);
+        Assert.False(refresh.FullRebuild);
+        Assert.Equal(0, refresh.ChangedFiles);
+        Assert.Equal(new[] { relative }, observed);
+        Assert.Equal(new SavedRepoSymbol("const Started", relative, 4), Assert.Single(Read("Started").Symbols));
+        Assert.Equal(new SavedRepoSymbol("const Stopped", relative, 5), Assert.Single(Read("Stopped").Symbols));
+        Assert.Contains(graph.ListEntities("file"), item => item.Id == file);
+        Assert.Contains(graph.ListEntities("symbol"), item => item.Id == codec);
+        Assert.Contains(graph.GetNeighborhood(note.Id)!.OutgoingRelations, item => item.Id == relation.Id);
+        observed.Clear();
+        reopened.Sync(request);
+        Assert.Empty(observed);
+
+        File.WriteAllText(path, "package fixture\ntype Codec struct{}\nconst (\n    Started = iota\n    StartedAgain\n)\n");
+        Assert.Equal(1, Assert.Single(reopened.Sync(request).Repositories).ChangedFiles);
+        Assert.Empty(Read("Stopped").Symbols);
+        Assert.Equal(new SavedRepoSymbol("const StartedAgain", relative, 5), Assert.Single(Read("StartedAgain").Symbols));
+    }
+
+    [Fact]
     public void Go_storage_field_epoch_appends_and_later_edit_withdraws_only_exact_declarations()
     {
         using var sandbox = new TemporaryStore();

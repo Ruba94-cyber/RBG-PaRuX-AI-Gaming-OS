@@ -32,6 +32,8 @@ internal static class GoReceiverDeclarationIndex
         var members = new List<(string Name, string Signature, int LineNumber)>();
         var memberCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         int groupedTypesAt = -1;
+        int groupedConstantsAt = -1;
+        bool haveExplicitConstant = false;
         var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var brackets = new Stack<string>();
         for (int i = 0; i < tokens.Count; i++)
@@ -47,6 +49,29 @@ internal static class GoReceiverDeclarationIndex
             }
             bool statementStart = i == 0 || tokens[i - 1].Text == ";"
                 || (tokens[i - 1].Line < current.Line && EndsStatement(tokens[i - 1]));
+            if (brackets.Count == 0 && statementStart && current.Text == "const" && i + 1 < tokens.Count)
+            {
+                if (tokens[i + 1].Text == "(")
+                {
+                    groupedConstantsAt = i + 1;
+                    haveExplicitConstant = false;
+                }
+                else
+                {
+                    // A standalone constant is not a new navigation kind here, but
+                    // a case-alias must still make a grouped exact result ambiguous.
+                    foreach (Token constant in ReadGroupedConstants(tokens, i + 1, ct, false, out _))
+                        AddConstant(constant, publish: false);
+                }
+            }
+            else if (brackets.Count == 1 && groupedConstantsAt >= 0 && i > groupedConstantsAt
+                && (statementStart || i == groupedConstantsAt + 1))
+            {
+                var constants = ReadGroupedConstants(tokens, i, ct, haveExplicitConstant, out bool explicitValue);
+                if (explicitValue) haveExplicitConstant = true;
+                foreach (Token constant in constants) AddConstant(constant, publish: true);
+            }
+
             int typeOwner = -1;
             if (brackets.Count == 0 && statementStart && current.Text == "type" && i + 1 < tokens.Count)
             {
@@ -71,7 +96,11 @@ internal static class GoReceiverDeclarationIndex
                 case ")" or "]" or "}":
                     string expected = current.Text == ")" ? "(" : current.Text == "]" ? "[" : "{";
                     if (!brackets.TryPop(out string? open) || open != expected) return [];
-                    if (brackets.Count == 0) groupedTypesAt = -1;
+                    if (brackets.Count == 0)
+                    {
+                        groupedTypesAt = -1;
+                        groupedConstantsAt = -1;
+                    }
                     break;
             }
         }
@@ -79,6 +108,57 @@ internal static class GoReceiverDeclarationIndex
         return rows.Where(row => counts[row.Name] == 1)
             .Concat(members.Where(row => memberCounts[row.Name] == 1 && !counts.ContainsKey(row.Name)))
             .ToList();
+
+        void AddConstant(Token constant, bool publish)
+        {
+            string name = "const " + constant.Text;
+            if (name.Length > 240 || !SavedRepoSymbolSearchPolicy.IsSafeName(name)) return;
+            memberCounts[name] = memberCounts.GetValueOrDefault(name) + 1;
+            if (publish) members.Add((name, name, constant.Line));
+        }
+    }
+
+    // Recognize only the names at the beginning of a direct const spec. The
+    // initializer is never evaluated, and implicit specs require a preceding
+    // explicit value in this same group.
+    private static IReadOnlyList<Token> ReadGroupedConstants(List<Token> tokens, int i, CancellationToken ct,
+        bool haveExplicitConstant, out bool explicitValue)
+    {
+        explicitValue = false;
+        Token first = tokens[i++];
+        if (!IsMemberName(first) && first.Text != "_") return [];
+        var names = new List<Token> { first };
+        while (i + 1 < tokens.Count && tokens[i].Text == "," && tokens[i].Line == names[^1].Line)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (names.Count >= 32) return [];
+            Token next = tokens[++i];
+            if (!IsMemberName(next) && next.Text != "_") return [];
+            names.Add(next);
+            i++;
+        }
+        if (i >= tokens.Count) return [];
+        int line = names[^1].Line;
+        if (tokens[i].Line > line || tokens[i].Text is ";" or ")")
+            return haveExplicitConstant ? names.Where(IsMemberName).ToArray() : [];
+
+        // An optional same-line scalar type may be a qualified name.
+        if (IsMemberName(tokens[i]))
+        {
+            i++;
+            if (i < tokens.Count && tokens[i].Text == ".")
+            {
+                if (i + 1 >= tokens.Count || tokens[i].Line != line || tokens[i + 1].Line != line
+                    || !IsMemberName(tokens[i + 1])) return [];
+                i += 2;
+            }
+        }
+        if (i + 1 >= tokens.Count || tokens[i].Line != line || tokens[i].Text != "=") return [];
+        Token value = tokens[i + 1];
+        if (!IsMemberName(value) && !IsDecimalToken(value) && value.Text is not ("<literal>" or "(" or "+" or "-" or "!" or "^"))
+            return [];
+        explicitValue = true;
+        return names.Where(IsMemberName).ToArray();
     }
 
     private static bool EndsStatement(Token token) => token.Text is ")" or "]" or "}" or "<literal>"

@@ -1,3 +1,9 @@
+## 2026-12-17 — Navigate exact Go grouped constants in Saved Symbols
+
+The syntax projection adds physical declaration navigation for valid bounded grouped package-level constant names, rejecting ambiguous alias/local/lexical decoys without evaluating values. A Go-only epoch refresh preserves file, older symbol and manual relation IDs and withdraws invalid edits. Focused exact parser, index and real temporary SQLite tests: 28/28 versus 26/28 on the parent. Release-plan contracts: 7/7. Live WinUI, LSP and native 50,000-file benchmark: NOT RUN.
+
+Base `abcf31c53`.
+
 ## 2026-12-17 — Normalize inline Ollama image wire data without changing decoded bytes
 
 The existing Chat and Generate translation re-encodes validated image bytes without caller-inserted whitespace and confirms complete PNG/GIF media type signatures. Byte order, visibility, model/tool permissions and file bounds are unchanged. Exact managed and inert HTTP entry-point checks: 135/135 versus 125/135 before the fix; two C# syntax checks passed. Release-plan contracts: 7/7. Live Ollama clients, image decoding and provider runtime: NOT RUN.
