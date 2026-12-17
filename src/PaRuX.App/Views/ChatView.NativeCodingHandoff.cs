@@ -930,6 +930,12 @@ namespace PaRuX.Views
             AutomationProperties.SetHelpText(query, T(
                 "Searches case-sensitive text on added and removed lines across all saved files. It never opens a source file.",
                 "Cerca distinguendo maiuscole e minuscole nelle righe aggiunte e rimosse di tutti i file salvati. Non apre i file sorgente."));
+            var side = AutoId(new ComboBox { Header = T("Change type", "Tipo di modifica") },
+                "Chat_CodingTask_SavedDiff_SearchSide");
+            side.Items.Add(T("Added and removed", "Aggiunte e rimozioni"));
+            side.Items.Add(T("Added only", "Solo aggiunte"));
+            side.Items.Add(T("Removed only", "Solo rimozioni"));
+            side.SelectedIndex = 0;
             var find = AutoId(new Button { Content = T("Find changes", "Trova modifiche"), IsEnabled = false },
                 "Chat_CodingTask_SavedDiff_FindChanges");
             var previous = AutoId(new Button { Content = T("Previous match", "Risultato precedente"), IsEnabled = false },
@@ -947,7 +953,7 @@ namespace PaRuX.Views
             var panel = AutoId(new Expander
             {
                 Header = T("Find changed lines in the saved diff", "Trova le righe modificate nel diff salvato"),
-                Content = new StackPanel { Spacing = 6, Children = { query, find, navigation, status, row } }
+                Content = new StackPanel { Spacing = 6, Children = { query, side, find, navigation, status, row } }
             }, "Chat_CodingTask_SavedDiff_Search");
             CodingHunkReviewPlanner.SavedDiffSearchResult? found = null;
             int selected = 0;
@@ -983,12 +989,21 @@ namespace PaRuX.Views
                 next.IsEnabled = selected + 1 < found.Results.Count;
             }
             query.TextChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };
+            side.SelectionChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };
             panel.Collapsed += (_, _) => { if (OwnsPanel()) ClearResults(); };
             find.Click += (_, _) =>
             {
                 if (!OwnsPanel() || !panel.IsExpanded || !find.IsEnabled) return;
                 ClearResults();
-                found = snapshot.SearchChangedLines(query.Text);
+                var selectedSide = side.SelectedIndex switch
+                {
+                    0 => CodingHunkReviewPlanner.SavedDiffSearchSide.Both,
+                    1 => CodingHunkReviewPlanner.SavedDiffSearchSide.Added,
+                    2 => CodingHunkReviewPlanner.SavedDiffSearchSide.Removed,
+                    _ => (CodingHunkReviewPlanner.SavedDiffSearchSide?)null
+                };
+                if (selectedSide is null) return;
+                found = snapshot.SearchChangedLines(query.Text, selectedSide.Value);
                 if (found is null)
                     status.Text = T("Enter valid literal text from one source line.", "Inserisci testo letterale valido di una sola riga sorgente.");
                 else if (found.Total == 0)

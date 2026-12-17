@@ -68,6 +68,27 @@ public sealed class CodingSavedDiffSearchTests
     }
 
     [Fact]
+    public void Change_type_filters_before_counting_and_capping_without_moving_coordinates()
+    {
+        string early = File("early.cs", "@@ -0,0 +1,160 @@\n" + string.Concat(
+            Enumerable.Range(1, 160).Select(i => "+needle " + i + "\n")));
+        string later = File("later.cs", "@@ -50,3 +50,2 @@\n context\n-needle removed\n-needle another\n+needle replacement\n");
+        var snapshot = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(early + later)!;
+        var both = snapshot.SearchChangedLines("needle")!;
+        var added = snapshot.SearchChangedLines("needle", CodingHunkReviewPlanner.SavedDiffSearchSide.Added)!;
+        var removed = snapshot.SearchChangedLines("needle", CodingHunkReviewPlanner.SavedDiffSearchSide.Removed)!;
+        Assert.Equal(163, both.Total);
+        Assert.Equal(161, added.Total);
+        Assert.Equal(128, added.Results.Count);
+        Assert.All(both.Results, row => Assert.True(row.IsAddition));
+        Assert.Equal(2, removed.Total);
+        Assert.Collection(removed.Results,
+            row => Assert.Equal(new("later.cs", 51, false, "-needle removed", false), row),
+            row => Assert.Equal(new("later.cs", 52, false, "-needle another", false), row));
+        Assert.Null(snapshot.SearchChangedLines("needle", (CodingHunkReviewPlanner.SavedDiffSearchSide)99));
+    }
+
+    [Fact]
     public void Queries_that_cannot_be_exact_one_line_and_unadmitted_snapshots_never_yield_results()
     {
         string valid = File("first.cs", "@@ -1 +1 @@\n-old\n+needle\n");

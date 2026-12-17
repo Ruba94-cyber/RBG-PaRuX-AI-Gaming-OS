@@ -722,6 +722,8 @@ namespace PaRuX.Services
 
         internal sealed record SavedDiffChangedLine(string FileLabel, int Line, bool IsAddition,
             string? EscapedRecord, bool HasNoFinalNewline);
+        internal enum SavedDiffSearchSide { Both, Added, Removed }
+
         internal sealed record SavedDiffSearchResult(int Total, IReadOnlyList<SavedDiffChangedLine> Results);
 
         internal sealed class SavedDiffSnapshot
@@ -738,9 +740,11 @@ namespace PaRuX.Services
                 _hunks = Array.AsReadOnly(hunks.ToArray());
             }
 
-            internal SavedDiffSearchResult? SearchChangedLines(string query)
+            internal SavedDiffSearchResult? SearchChangedLines(string query,
+                SavedDiffSearchSide side = SavedDiffSearchSide.Both)
             {
-                if (!IsLiteralQuery(query)) return null;
+                if (!IsLiteralQuery(query) || side is not (SavedDiffSearchSide.Both or SavedDiffSearchSide.Added
+                    or SavedDiffSearchSide.Removed)) return null;
                 int total = 0;
                 var results = new List<SavedDiffChangedLine>();
                 foreach (CodingReviewHunk hunk in _hunks)
@@ -765,7 +769,9 @@ namespace PaRuX.Services
                             case '+': coordinate = hunk.NewStart + newConsumed++; addition = true; break;
                             default: return null;
                         }
-                        if (!record[1..].Contains(query.AsSpan(), StringComparison.Ordinal)) continue;
+                        if ((side == SavedDiffSearchSide.Added && !addition)
+                            || (side == SavedDiffSearchSide.Removed && addition)
+                            || !record[1..].Contains(query.AsSpan(), StringComparison.Ordinal)) continue;
 
                         total++;
                         if (results.Count >= MaximumSearchResults) continue;

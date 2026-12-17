@@ -1,3 +1,8 @@
+## 2026-12-17 — Find additions and removals separately in a saved diff
+
+- BIC-09: The current read-only saved diff can search both sides or only additions or removals. The side is applied before counting and the result cap, not to an already clipped list. Switching it clears only the local match state; results retain the saved old/new line coordinates. No source file, Git process, rerun or Apply is involved.
+- Validation: 36/36 source-linked checks (including seven plan contract cases). A previous whitespace wiring check still expected an obsolete inline initializer; it now verifies the same nonselectable display, immutable raw text, and owner guard directly on the existing renderer and toggle. Existing whitespace behavior was not changed. Live WinUI and native editor: NOT RUN.
+
 ## 2026-12-17 — Freeze one GGUF loader observation per media catalogue response
 
 - Catalogue ranking and availability now share one lazy loader observation across all capabilities in that response. One response cannot recommend a model using one result and declare the loader missing using another, and a safetensors-only response does not trigger the probe. Standalone selection is also coherent; execution still checks its own current gate.

@@ -17,9 +17,11 @@ public sealed class CodingSavedDiffSearchWiringTests
         Assert.True(picker >= 0 && saved > picker);
         string search = view[picker..saved];
         int guard = search.IndexOf("if (!OwnsPanel() || !panel.IsExpanded", StringComparison.Ordinal);
-        int match = search.IndexOf("snapshot.SearchChangedLines(query.Text)", StringComparison.Ordinal);
+        int match = search.IndexOf("snapshot.SearchChangedLines(query.Text, selectedSide.Value)", StringComparison.Ordinal);
         Assert.True(guard >= 0 && match > guard);
         Assert.Contains("query.TextChanged", search);
+        Assert.Contains("side.SelectedIndex = 0;", search);
+        Assert.Contains("side.SelectionChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };", search);
         Assert.Contains("if (current()) return true;", search);
         Assert.Contains("previous.Click", search);
         Assert.Contains("next.Click", search);
