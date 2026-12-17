@@ -72,6 +72,62 @@ public sealed class MultiFormatModelCatalogTests : IDisposable
         Assert.True(File.Exists(path));
     }
 
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("file-grew", false)]
+    [InlineData("file-stamp", false)]
+    [InlineData("stale-inventory", false)]
+    [InlineData("bad-cache-digest", false)]
+    [InlineData("reparse", false)]
+    public void Legacy_projection_only_reuses_digest_and_revision_for_matching_metadata(string change, bool reusable)
+    {
+        const string repo = "fixture/model";
+        const string name = "fixture.gguf";
+        string path = Path.Combine(_root, name);
+        string statePath = Path.Combine(_root, ".revisions.json");
+        var revisions = new ManagedModelRevisionStore(statePath);
+        var catalog = new MultiFormatModelCatalog(_root, revisions: revisions, hasNvidiaCudaAdapter: () => false);
+        byte[] fixture = [1, 2, 3, 4];
+        if (change == "reparse")
+        {
+            if (!OperatingSystem.IsLinux()) return; // Portable symlink fixture; Windows reparse validation is separate.
+            string target = Path.Combine(_root, "fixture.bin");
+            File.WriteAllBytes(target, fixture);
+            File.CreateSymbolicLink(path, target);
+        }
+        else File.WriteAllBytes(path, fixture);
+        var before = new FileInfo(path);
+        DateTime stamp = before.LastWriteTimeUtc;
+        string digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(fixture));
+        string publishedRevision = new('a', 40);
+        revisions.Save(new ManagedModelRevisionRecord
+        {
+            RepoId = repo, FileName = name, RepoRevision = publishedRevision,
+            LocalSha256 = digest, SizeBytes = before.Length, LastWriteTimeUtc = stamp
+        });
+        if (change == "file-grew")
+        {
+            File.WriteAllBytes(path, [1, 2, 3, 4, 5]);
+            File.SetLastWriteTimeUtc(path, stamp);
+        }
+        if (change == "file-stamp") File.SetLastWriteTimeUtc(path, stamp.AddMinutes(-10));
+        if (change == "bad-cache-digest") File.WriteAllText(statePath, File.ReadAllText(statePath).Replace(digest, "unverified"));
+        var observed = new FileInfo(path);
+        var inventory = new ManagedModelInfo
+        {
+            RepoId = repo, FileName = name, FilePath = path,
+            SizeBytes = observed.Length, LastWriteTimeUtc = change == "stale-inventory" ? stamp.AddMinutes(-1) : observed.LastWriteTimeUtc
+        };
+        byte[] cache = File.ReadAllBytes(statePath);
+
+        ManagedModelCatalogEntry entry = Assert.Single(catalog.List([inventory], new LocalInferenceEngineRegistry()));
+
+        Assert.Equal(reusable ? publishedRevision : "local", entry.Variant.Revision);
+        Assert.Equal(reusable ? digest : null, entry.Variant.Sha256);
+        Assert.Equal(ManagedModelFormat.Gguf, entry.Variant.Format);
+        Assert.Equal(cache, File.ReadAllBytes(statePath));
+    }
+
     [Fact]
     public void Invalid_exl3_structure_is_rejected()
     {

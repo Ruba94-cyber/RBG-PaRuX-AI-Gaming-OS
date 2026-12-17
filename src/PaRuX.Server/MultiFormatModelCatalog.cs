@@ -100,13 +100,21 @@ public sealed class MultiFormatModelCatalog
 
         foreach (ManagedModelInfo model in legacyGgufs ?? Array.Empty<ManagedModelInfo>())
         {
-            if (!File.Exists(model.FilePath)) continue;
+            FileInfo file;
+            try { file = new FileInfo(model.FilePath); }
+            catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
+            { continue; }
+            if (!file.Exists) continue;
             string logical = !string.IsNullOrWhiteSpace(model.RepoId)
                 ? model.RepoId!
                 : "local/" + Path.GetFileNameWithoutExtension(model.FileName);
             ManagedModelRevisionRecord? revision = !string.IsNullOrWhiteSpace(model.RepoId)
                 ? _revisions.Find(model.FileName, model.RepoId!)
                 : null;
+            // Reuse a cached observation only for the same ordinary file metadata.
+            // This is not a fresh hash or a verified publisher receipt.
+            if (!CanProjectCachedLegacyRevision(model, file, revision))
+                revision = null;
             string revisionId = revision?.RepoRevision ?? "local";
             string? sha = revision?.LocalSha256;
             var variant = new ManagedModelVariantIdentity(
@@ -262,6 +270,25 @@ public sealed class MultiFormatModelCatalog
         ManagedModelFormat.Mlc => "mlc",
         _ => throw new InvalidDataException("Unknown model format has no managed storage root.")
     };
+
+    private bool CanProjectCachedLegacyRevision(ManagedModelInfo inventory, FileInfo file,
+        ManagedModelRevisionRecord? revision)
+    {
+        if (revision is null) return false;
+
+        const FileAttributes nonOrdinary = FileAttributes.Directory | FileAttributes.Device
+            | FileAttributes.ReparsePoint | FileAttributes.Offline | (FileAttributes)0x00440000; // Recall-on-open/access.
+        try
+        {
+            return (file.Attributes & nonOrdinary) == 0
+                && inventory.SizeBytes == file.Length && inventory.LastWriteTimeUtc == file.LastWriteTimeUtc
+                && _revisions.CanReuseLocalHash(revision, file);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// The hardware family a format is served on. EXL3 is CUDA-only, so without an NVIDIA adapter it has no
