@@ -260,7 +260,7 @@ public static class TextInferenceQuiescence
         catch (JsonException) { return new SlotProbe(SlotState.Unsupported, 0, 0); }
     }
 
-    private static async Task<SlotProbe> ProbeSlotsEndpointAsync(
+    internal static async Task<SlotProbe> ProbeSlotsEndpointAsync(
         string endpoint,
         int port,
         CancellationToken cancellationToken,
@@ -277,7 +277,7 @@ public static class TextInferenceQuiescence
 
             using JsonDocument document = JsonDocument.Parse(
                 await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false));
-            SlotProbe parsed = ParseSlots(document.RootElement);
+            SlotProbe parsed = ParseSlots(document.RootElement, requireCanonicalMembers: exactRead is not null);
             return parsed.State == SlotState.Unsupported ? parsed with { ServerResponded = true } : parsed;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
@@ -371,7 +371,7 @@ public static class TextInferenceQuiescence
 
     private const int MaximumObservedSlots = 128;
 
-    internal static SlotProbe ParseSlots(JsonElement root)
+    internal static SlotProbe ParseSlots(JsonElement root, bool requireCanonicalMembers = false)
     {
         if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() == 0)
             return new SlotProbe(SlotState.Unsupported, 0, 0);
@@ -400,6 +400,13 @@ public static class TextInferenceQuiescence
                     if (isProcessing.HasValue || property.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                         return Malformed();
                     isProcessing = property.Value.GetBoolean();
+                }
+                else if (requireCanonicalMembers && (property.Name.Equals("id", StringComparison.OrdinalIgnoreCase)
+                    || property.Name.Equals("is_processing", StringComparison.OrdinalIgnoreCase)))
+                {
+                    // The passive authenticated table must identify the exact
+                    // slot and processing state, not hide an alias beside it.
+                    return Malformed();
                 }
             }
 

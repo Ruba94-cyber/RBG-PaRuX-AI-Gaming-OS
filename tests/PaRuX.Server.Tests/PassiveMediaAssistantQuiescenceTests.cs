@@ -31,6 +31,36 @@ public sealed class PassiveMediaAssistantQuiescenceTests
     }
 
     [Theory]
+    [InlineData("""[{"id":0,"is_processing":false,"IS_PROCESSING":true}]""", "Idle", "Unconfirmed")]
+    [InlineData("""[{"IS_PROCESSING":true,"id":0,"is_processing":false}]""", "Idle", "Unconfirmed")]
+    [InlineData("""[{"id":0,"ID":1,"is_processing":false}]""", "Idle", "Unconfirmed")]
+    [InlineData("""[{"id":0,"is_processing":true,"Is_Processing":false}]""", "Busy", "Unconfirmed")]
+    [InlineData("""[{"id":0,"is_processing":false,"other":{"ID":1,"IS_PROCESSING":true}}]""", "Idle", "Exited")]
+    [InlineData("""[{"id":0,"is_processing":false}]""", "Idle", "Exited")]
+    [InlineData("""[{"id":0,"is_processing":true}]""", "Busy", "DeferredBusy")]
+    public async Task ExactPassiveSlotReadCannotStopOrDeferFromAmbiguousConsumedFields(
+        string body, string ordinaryState, string outcome)
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(body);
+        Assert.Equal(ordinaryState, TextInferenceQuiescence.ParseSlots(document.RootElement).State.ToString());
+        int reads = 0, stops = 0;
+        var actual = await PassiveMediaAssistantRelease.ObserveAndTryStopAsync(() => true,
+            token => TextInferenceQuiescence.ObservePassiveAssistantSlotsAsync(
+                probe => TextInferenceQuiescence.ProbeSlotsEndpointAsync("http://fixture.invalid/slots", 1, probe,
+                    (route, _) =>
+                    {
+                        Assert.Equal("/slots", route);
+                        reads++;
+                        return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                        { Content = new StringContent(body) });
+                    }), () => true, () => false, token),
+            canCommit => { Assert.True(canCommit()); stops++; return true; }, default, default);
+        Assert.Equal(outcome, actual.ToString());
+        Assert.Equal(1, reads);
+        Assert.Equal(outcome == "Exited" ? 1 : 0, stops);
+    }
+
+    [Theory]
     [InlineData("TextServerAbsent", false)]
     [InlineData("Unsupported", false)]
     [InlineData("Unsupported", true)]
