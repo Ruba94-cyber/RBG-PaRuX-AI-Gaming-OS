@@ -12,16 +12,45 @@ internal static class MusicLyrics
         ["ja"] = "Japanese", ["zh"] = "Chinese"
     };
 
-    private static readonly Regex Instrumental = new(
-        @"\b(?:instrumentals?|without\s+(?:words|vocals|lyrics|singing)|no\s+(?:vocals|lyrics)|beat|lo-?fi|jingle|soundtrack|ambient|score|"
-      + @"strumental[ei]|senza\s+(?:parole|voce|testo|cantato)|base\s+musicale|colonna\s+sonora)\b",
+    private static readonly Regex ExplicitInstrumental = new(
+        @"\b(?:instrumentals?|without\s+(?:words|vocals|lyrics|singing)|no\s+(?:vocals|lyrics)|"
+      + @"strumental[ei]|senza\s+(?:parole|voce|testo|cantato))\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex InstrumentalStyle = new(
+        @"\b(?:beat|lo-?fi|jingle|soundtrack|ambient|score|base\s+musicale|colonna\s+sonora)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    // Style words alone still don't request lyrics. Override them only for a
+    // direct, bounded EN/IT lyric or sung-voice request, not a mention or quotation.
+    private static readonly Regex ExplicitLyrics = new(
+        @"^(?:(?:please\s+)?(?:write|compose)\s+(?:(?:original|song)\s+){0,2}lyrics\s+for\s+[^.!?;\r\n]+"
+      + @"|(?:per\s+favore\s+)?(?:scrivi|componi)\s+(?:un\s+|il\s+)?testo\s+per\s+[^.!?;\r\n]+"
+      + @"|(?:(?:please\s+)?(?:make|create|generate|compose)\s+|(?:per\s+favore\s+)?(?:crea|genera|componi)\s+)?"
+      + @"(?:a|an|the|un|una|uno|il|la)\s+(?:[\p{L}\p{M}-]+\s+){0,6}"
+      + @"(?:beat|jingle|soundtrack|score|song|track|music|brano|canzone|base\s+musicale|colonna\s+sonora)\s+(?:[\p{L}\p{M}-]+\s+){0,3}"
+      + @"(?:with\s+(?:lyrics|(?:sung\s+)?vocals|singing)|con\s+(?:testo(?:\s+cantato)?|voce\s+cantata|canto))"
+      + @"(?:\s+(?:about|sui?|sull[ao])\s+[^.!?;\r\n]+)?)\s*[!.]?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static readonly Regex AmbiguousLyrics = new(
+        "[\"“”«»‘\\?]|(?<!\\p{L})['’]|['’](?!\\p{L})"
+      + @"|\b(?:no|not|never|without|avoid|unless|if|maybe|instead|except|only|title|titled|named|description|discussion|review|example|"
+      + @"non|niente|nessun[oa]?|senza|evita|se|forse|tranne|solo|titolo|intitolat[oa]|descrizione|discussione|recensione|esempio)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex Tag = new(@"^\s*\[(?:Intro|Verse|Pre-?Chorus|Chorus|Bridge|Outro|Hook|Refrain|Instrumental)[^\]]*\]\s*$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     /// <summary>True when the request asks for a song with words rather than an instrumental piece.</summary>
-    internal static bool WantsLyrics(string request) => !string.IsNullOrWhiteSpace(request) && !Instrumental.IsMatch(request);
+    internal static bool WantsLyrics(string request)
+    {
+        if (string.IsNullOrWhiteSpace(request) || ExplicitInstrumental.IsMatch(request)) return false;
+        if (!InstrumentalStyle.IsMatch(request)) return true;
+        string reviewed = request.Trim();
+        return reviewed.Length <= MusicWorkflow.MaxTagsLength
+            && !reviewed.Contains('\r') && !reviewed.Contains('\n') && !AmbiguousLyrics.IsMatch(reviewed) && ExplicitLyrics.IsMatch(reviewed);
+    }
 
     internal static string BuildPrompt(string request, string language)
     {
