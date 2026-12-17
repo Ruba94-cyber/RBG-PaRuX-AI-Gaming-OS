@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace PaRuX.Contracts;
 
 /// <summary>The live upload limit shared by the desktop intake and Core validation.</summary>
@@ -26,6 +28,24 @@ public static class VideoStartImageUpload
         // |sourceCross/outputCross - 1| <= 2%. For integer products,
         // flooring the permitted difference is exact and avoids overflow.
         return Math.Abs(sourceCross - outputCross) <= outputCross / 50;
+    }
+
+    /// <summary>In-memory custody of reviewed bytes, not a path, decoded image or filesystem lease.</summary>
+    internal sealed class ReviewedBytes
+    {
+        private readonly byte[] _digest;
+        private readonly int _length;
+
+        internal ReviewedBytes(ReadOnlySpan<byte> bytes)
+        {
+            if (!IsAllowedSize(bytes.Length))
+                throw new InvalidDataException("The selected start image must contain at most 25 MiB.");
+            _length = bytes.Length;
+            _digest = SHA256.HashData(bytes);
+        }
+
+        internal bool Matches(ReadOnlySpan<byte> current) => current.Length == _length
+            && CryptographicOperations.FixedTimeEquals(_digest, SHA256.HashData(current));
     }
 
     /// <summary>Open once, bound the allocation before reading and reject growth or truncation.</summary>

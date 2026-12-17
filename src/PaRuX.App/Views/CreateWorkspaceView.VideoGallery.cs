@@ -54,6 +54,7 @@ public sealed partial class CreateWorkspaceView
         ++_videoStartImageRevision;
         _videoStartImagePath = path;
         _stagedGalleryVideoStart = staged;
+        _reviewedPickedVideoStart = null;
         _videoStartImageHeader = (header.Width, header.Height);
         _videoStartLabel.Text = Path.GetFileName(path);
         RenderVideoStartImageAspect();

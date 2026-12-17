@@ -108,6 +108,7 @@ namespace PaRuX.Views
                 // Entering does not consume an explicit gallery handoff into Video.
                 ++_videoStartPickerRequest;
                 ++_videoInputVisit;
+                MarkUnfinishedVideoReviewRetired();
                 ClearInterruptedVideoReview();
             }
             if (_selectedMode == "Gallery" && selected != "Gallery") ++_galleryVideoStartVisit;

@@ -131,11 +131,67 @@ public sealed class VideoStartImageUploadTests
         Assert.True(from >= 0 && to > from);
         string preview = view[from..to];
         int read = preview.IndexOf("await VideoStartImageUpload.ReadPickedFileAsync(path,", StringComparison.Ordinal);
-        int selected = preview.IndexOf("if (selection != _videoStartImageRevision) return;", StringComparison.Ordinal);
+        int selected = preview.IndexOf("if (!OwnsPreview()) return;", StringComparison.Ordinal);
         int inspect = preview.IndexOf("VideoStartImageHeader.Inspect(bytes)", StringComparison.Ordinal);
+        int pin = preview.IndexOf("_reviewedPickedVideoStart = reviewed;", StringComparison.Ordinal);
         int advice = preview.IndexOf("RenderVideoStartImageAspect();", StringComparison.Ordinal);
-        Assert.True(read >= 0 && selected > read && inspect > selected && advice > inspect);
+        Assert.True(read >= 0 && selected > read && inspect > selected && pin > inspect && advice > pin);
         Assert.DoesNotContain("BitmapDecoder", preview);
+    }
+
+    [Fact]
+    public async Task Picked_image_review_rejects_replaced_bytes_with_the_same_path_size_header_and_timestamp()
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            byte[] original = StartImageFixtures.Png(1280, 720);
+            await File.WriteAllBytesAsync(path, original);
+            DateTime stamp = File.GetLastWriteTimeUtc(path);
+            var held = new VideoStartImageUpload.ReviewedBytes(await VideoStartImageUpload.ReadPickedFileAsync(path, default));
+            Assert.True(held.Matches(original));
+
+            byte[] replacement = (byte[])original.Clone();
+            replacement[^1] ^= 0x4a;
+            await File.WriteAllBytesAsync(path, replacement);
+            File.SetLastWriteTimeUtc(path, stamp);
+            byte[] read = await VideoStartImageUpload.ReadPickedFileAsync(path, default);
+            Assert.Equal(original.Length, read.Length);
+            Assert.Equal(stamp, File.GetLastWriteTimeUtc(path));
+            Assert.Equal(VideoStartImageHeader.Inspect(original), VideoStartImageHeader.Inspect(read));
+            Assert.False(held.Matches(read));
+            Assert.False(held.Matches(read.AsSpan(1)));
+
+            await File.WriteAllBytesAsync(path, original);
+            Assert.True(held.Matches(await VideoStartImageUpload.ReadPickedFileAsync(path, default)));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void Create_never_enhances_or_dispatches_an_unreviewed_picked_video_reference()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "CreateWorkspaceView.cs"));
+        int preview = view.IndexOf("private async Task SetVideoStartImageAsync(", StringComparison.Ordinal);
+        int previewEnd = view.IndexOf("private void RenderVideoStartImageAspect", preview, StringComparison.Ordinal);
+        string observed = view[preview..previewEnd];
+        Assert.Contains("IsCurrentPickedVideoInput(visit, selection, requiresStartImage)", observed);
+        Assert.Contains("_reviewedPickedVideoStart = null;", observed);
+        int pin = observed.IndexOf("_reviewedPickedVideoStart = reviewed;", StringComparison.Ordinal);
+        int guard = observed.LastIndexOf("if (!OwnsPreview()) return;", StringComparison.Ordinal);
+        Assert.True(guard >= 0 && pin > guard);
+
+        int generation = view.IndexOf("private async Task GenerateMediaAsync(", StringComparison.Ordinal);
+        int refusePending = view.IndexOf("galleryStart is null && pickedReview is null", generation, StringComparison.Ordinal);
+        int read = view.IndexOf("reviewedVideoReference = await VideoStartImageUpload.ReadPickedFileAsync(", generation, StringComparison.Ordinal);
+        int match = view.IndexOf("galleryStart is null && pickedReview?.Matches(reviewedVideoReference) != true", generation, StringComparison.Ordinal);
+        int enhance = view.IndexOf("ApplyPromptEnhancementAsync(_enhanceVideo", generation, StringComparison.Ordinal);
+        int dispatch = view.IndexOf("RunWithCompanionConsentAsync(request, type, progress, ticket.Token", generation, StringComparison.Ordinal);
+        Assert.True(generation >= 0 && refusePending > generation && read > refusePending && match > read
+            && enhance > match && dispatch > enhance);
     }
 
     [Theory]

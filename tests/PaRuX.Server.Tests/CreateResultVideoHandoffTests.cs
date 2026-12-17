@@ -55,7 +55,8 @@ public sealed class CreateResultVideoHandoffTests
         Assert.Contains("long selection = ++_videoStartImageRevision;", selection);
         Assert.Contains("_videoStartImageHeader = null;", selection);
         Assert.Contains("_videoStartCheck.Text = string.Empty;", selection);
-        Assert.Contains("if (selection != _videoStartImageRevision) return;", selection);
+        Assert.Contains("if (!OwnsPreview()) return;", selection);
+        Assert.Contains("OwnsPreview() => IsCurrentPickedVideoInput(visit, selection, requiresStartImage);", selection);
         Assert.Contains("RenderVideoStartImageAspect();", selection);
         Assert.Contains("if (picker == _videoStartPickerRequest && !string.IsNullOrEmpty(picked)", create);
         string admission = Between(create, "private bool IsCurrentPickedVideoInput(", "private async Task GenerateMediaAsync(");
@@ -90,7 +91,8 @@ public sealed class CreateResultVideoHandoffTests
         Assert.Contains("if (reviewedVideoReference is not null)", reuse);
         Assert.Contains(guard, Between(reuse, "if (reviewedVideoReference is not null)", "request.SourceImageBase64 = Convert.ToBase64String(reviewedVideoReference);"));
         Assert.DoesNotContain("ReadPickedFileAsync(", reuse);
-        Assert.Contains("await RunWithCompanionConsentAsync(request, type, progress, ticket.Token, continueInpaint ?? continuePickedVideo);", generation);
+        Assert.Contains("await RunWithCompanionConsentAsync(request, type, progress, ticket.Token,", generation);
+        Assert.Contains("continueInpaint ?? continuePickedVideo, type == \"video\" ? review => acceptedVideo = review : null);", generation);
     }
 
     private static string Between(string text, string start, string end)

@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep the exact reviewed start image in Create
+
+- BIC-13: Create retains a bounded digest of the local PNG/JPEG/WebP chosen as a first image from the picker or an existing result. A file replaced at the same path with the same header and size, or an unfinished or retired preview, cannot start prompt enhancement or a video job. A matching input uses the exact verified bytes; the separate Gallery proof and renderer are unchanged.
+- Validation against the patch on source matching `a882d39`: 52/52 source-linked bounded file/header, review and dispatch cases, including real replacement files, versus 48/52 using the earlier path/header behavior. Seven plan contracts passed. Native WinUI, physical file picker and rendering: NOT RUN.
+
 ## 2026-12-17 — Preserve real outcomes when a post-operation audit write fails
 
 - Corporate HTTP audit finalization and already-persisted role transition notification keep the original status, error or cancellation when their audit sink is unavailable. The existing per-Core Settings warning counts the failed write without logging exception details. No replay, authorization change or weakening of required audit receipts. The warning is not a durable audit record; named users remain separate.

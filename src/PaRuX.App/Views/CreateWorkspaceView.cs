@@ -62,6 +62,7 @@ namespace PaRuX.Views
         private bool _videoTemplateRequiresStartImage;
         private readonly Button _videoUseTextOnly = new() { Visibility = Visibility.Collapsed };
         private string? _videoStartImagePath;
+        private VideoStartImageUpload.ReviewedBytes? _reviewedPickedVideoStart;
         private long _videoStartPickerRequest;
         private long _videoInputVisit;
         private long _videoStartImageRevision;
@@ -140,6 +141,7 @@ namespace PaRuX.Views
                 _createLoaded = false;
                 ++_videoStartPickerRequest;
                 ++_videoInputVisit;
+                MarkUnfinishedVideoReviewRetired();
                 ClearInterruptedVideoReview();
                 ++_sttVisit;
                 ClearSpeechTimeline();
@@ -175,6 +177,7 @@ namespace PaRuX.Views
             {
                 ++_videoStartPickerRequest;
                 ++_videoInputVisit;
+                MarkUnfinishedVideoReviewRetired();
                 ClearInterruptedVideoReview();
                 ++_sttVisit;
                 ClearSpeechTimeline();
@@ -526,8 +529,12 @@ namespace PaRuX.Views
         private async Task SetVideoStartImageAsync(string? path)
         {
             long selection = ++_videoStartImageRevision;
+            long visit = _videoInputVisit;
+            bool requiresStartImage = _videoTemplateRequiresStartImage;
+            bool OwnsPreview() => IsCurrentPickedVideoInput(visit, selection, requiresStartImage);
             _videoStartImagePath = path;
             _stagedGalleryVideoStart = null;
+            _reviewedPickedVideoStart = null;
             _videoStartImageHeader = null;
             _videoStartCheck.Text = string.Empty;
             if (string.IsNullOrEmpty(path))
@@ -545,17 +552,30 @@ namespace PaRuX.Views
                 // Match the actual generation preflight, not every file format
                 // the OS can decode. This advice does not validate any pixels.
                 byte[] bytes = await VideoStartImageUpload.ReadPickedFileAsync(path, CancellationToken.None);
-                if (selection != _videoStartImageRevision) return;
+                if (!OwnsPreview()) return;
                 var header = VideoStartImageHeader.Inspect(bytes);
+                var reviewed = new VideoStartImageUpload.ReviewedBytes(bytes);
+                if (!OwnsPreview()) return;
+                _reviewedPickedVideoStart = reviewed;
                 _videoStartImageHeader = (header.Width, header.Height);
                 RenderVideoStartImageAspect();
             }
             catch (Exception)
             {
-                if (selection == _videoStartImageRevision)
+                if (OwnsPreview())
                     _videoStartCheck.Text = T("Choose a readable PNG, JPEG or WebP of at most 25 MiB, with both sides between 64 and 8192 pixels.",
                         "Scegli un PNG, JPEG o WebP leggibile di massimo 25 MiB, con entrambi i lati tra 64 e 8192 pixel.");
             }
+        }
+
+        private static string VideoStartReviewNeeded() => T(
+            "The selected start image has not been reviewed. Choose it again before generating.",
+            "L’immagine iniziale selezionata non è stata verificata. Selezionala di nuovo prima di generare.");
+
+        private void MarkUnfinishedVideoReviewRetired()
+        {
+            if (_videoStartImagePath is not null && _reviewedPickedVideoStart is null && _stagedGalleryVideoStart is null)
+                _videoStartCheck.Text = VideoStartReviewNeeded();
         }
 
         private void RenderVideoStartImageAspect()
@@ -847,6 +867,7 @@ namespace PaRuX.Views
                 var request = new MediaJobRequest { Type = type, Seed = -1 };
                 string? selectedStartImage = type == "video" ? _videoStartImagePath : null;
                 var galleryStart = type == "video" ? _stagedGalleryVideoStart : null;
+                var pickedReview = type == "video" ? _reviewedPickedVideoStart : null;
                 long selectedStartImageRevision = _videoStartImageRevision;
                 long videoVisit = _videoInputVisit;
                 bool requiresVideoReference = type == "video" && _videoTemplateRequiresStartImage;
@@ -888,6 +909,11 @@ namespace PaRuX.Views
                     if (hasPickedVideoReference)
                     {
                         if (!OwnsPickedVideoReference()) return;
+                        if (galleryStart is null && pickedReview is null)
+                        {
+                            FinishOperation(null, VideoStartReviewNeeded());
+                            return;
+                        }
                         ticket = BeginOperation(T("Checking the selected start image…", "Verifica dell’immagine iniziale selezionata…"));
                         if (ticket is null) return;
                         try
@@ -903,6 +929,9 @@ namespace PaRuX.Views
                             if (!OwnsPickedVideoReference()) { FinishOperation(ticket); return; }
                             if (galleryStart is not null && !galleryStart.Matches(reviewedVideoReference))
                                 throw new InvalidOperationException(GalleryStartChanged());
+                            if (galleryStart is null && pickedReview?.Matches(reviewedVideoReference) != true)
+                                throw new InvalidOperationException(T("The selected start image changed. Choose it again before generating.",
+                                    "L’immagine iniziale selezionata è cambiata. Selezionala di nuovo prima di generare."));
                             _ = VideoStartImageHeader.Inspect(reviewedVideoReference);
                         }
                         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
