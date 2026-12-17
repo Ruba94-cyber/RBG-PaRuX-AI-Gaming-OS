@@ -28,6 +28,9 @@ namespace PaRuX.Views
         private readonly StackPanel _mcp = new StackPanel { Spacing = 8 };
         private readonly StackPanel _automations = new StackPanel { Spacing = 8 };
         private readonly StackPanel _workflows = new StackPanel { Spacing = 8 };
+        private readonly WorkflowHistoryRefresh _workflowRefresh = new();
+        private WorkflowAuthoringSnapshot? _displayedWorkflows;
+        private CancellationTokenSource? _workflowRunVisit;
 
         private readonly ComboBox _mcpPreset = new ComboBox { PlaceholderText = T("Preset (optional)", "Preset (facoltativo)"), MinWidth = 260 };
         private readonly TextBox _mcpName = new TextBox { PlaceholderText = T("MCP name", "Nome MCP"), MinWidth = 180 };
@@ -76,6 +79,11 @@ namespace PaRuX.Views
             };
             Content = BuildUi();
             Loaded += async (_, _) => { if (Visibility == Visibility.Visible) await RefreshAllAsync(); };
+            Unloaded += (_, _) => RetireWorkflowScope();
+            RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible) RetireWorkflowScope();
+            });
         }
 
         public async void OnShown() => await RefreshAllAsync();
@@ -516,22 +524,71 @@ namespace PaRuX.Views
             catch (Exception ex) { _status.Text = WorkspaceErrorExplainer.StatusLine(T("Automation create failed: ", "Creazione dell'automazione non riuscita: "), ex.Message, UiText.IsItalian); }
         }
 
-        private async Task RefreshWorkflowsAsync()
+        private void RetireWorkflowScope()
         {
-            List<WorkflowDto> workflows = await WorkflowClient.Current.ListAsync(CancellationToken.None);
+            _workflowRefresh.Retire();
+            ClearWorkflowReview();
+            ShowWorkflowHistoryState(T("Workflow history is not verified for this visit.",
+                "La cronologia dei workflow non è verificata per questa visita."));
+        }
+
+        private void ClearWorkflowReview()
+        {
+            _displayedWorkflows = null;
+            CancellationTokenSource? retired = _workflowRunVisit;
+            _workflowRunVisit = null;
+            try { retired?.Cancel(); }
+            catch (AggregateException) { } // The old visit remains retired.
+        }
+
+        private void ShowWorkflowHistoryState(string message)
+        {
             _workflows.Children.Clear();
-            foreach (WorkflowDto workflow in workflows.OrderBy(w => w.Name, StringComparer.OrdinalIgnoreCase))
+            _workflows.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
+        }
+
+        private Task RefreshWorkflowsAsync()
+        {
+            XamlRoot? root = XamlRoot;
+            bool IsCurrent() => IsLoaded && Visibility == Visibility.Visible && root is not null
+                && ReferenceEquals(XamlRoot, root);
+            if (!IsCurrent()) return Task.CompletedTask;
+
+            ClearWorkflowReview();
+            ShowWorkflowHistoryState(T("Verifying workflow history…", "Verifica della cronologia dei workflow…"));
+            void Unavailable() => ShowWorkflowHistoryState(T(
+                "Workflow history could not be verified. Refresh to review a saved version.",
+                "Non è stato possibile verificare la cronologia dei workflow. Aggiorna per rivedere una versione salvata."));
+            // As with the previous List call, the explicit list may start Core
+            // if needed. The guarded queue below never starts or replaces Core.
+            return _workflowRefresh.RunAsync(
+                ct => WorkflowClient.Current.ReadAuthoringHistoryAsync(null, allowInitialStart: true, ct),
+                history =>
+                {
+                    if (!IsCurrent()) return;
+                    if (PaRuXServerController.TryReadReviewedCoreIdentity() != history.Core)
+                    { Unavailable(); return; }
+                    RenderWorkflows(history, IsCurrent, Unavailable);
+                },
+                _ => { if (IsCurrent()) Unavailable(); }, () => { });
+        }
+
+        private void RenderWorkflows(WorkflowAuthoringSnapshot history, Func<bool> isCurrent, Action unavailable)
+        {
+            var rows = new List<UIElement>();
+            foreach (WorkflowDto workflow in history.Rows.OrderBy(w => w.Name, StringComparer.OrdinalIgnoreCase))
             {
                 var row = ThreeColumnRow();
                 var text = new TextBlock
                 {
-                    Text = workflow.Name + " · " + workflow.Steps.Count + T(" step(s)", " passaggi")
+                    Text = workflow.Name + " · v" + workflow.VersionNumber
+                        + " · " + workflow.Steps.Count + T(" step(s)", " passaggi")
                         + (string.IsNullOrWhiteSpace(workflow.Description) ? string.Empty : " · " + workflow.Description),
                     TextWrapping = TextWrapping.Wrap
                 };
                 Grid.SetColumn(text, 0); row.Children.Add(text);
                 var run = new Button { Content = T("Run…", "Esegui…") };
-                run.Click += async (_, _) => await RunWorkflowAsync(workflow);
+                run.Click += async (_, _) => await RunWorkflowAsync(history, workflow);
                 Grid.SetColumn(run, 1); row.Children.Add(run);
                 var delete = new Button { Content = T("Delete", "Elimina") };
                 delete.Click += async (_, _) =>
@@ -553,9 +610,15 @@ namespace PaRuX.Views
                     catch (Exception ex) { _status.Text = T("Workflow delete failed: ", "Eliminazione del workflow non riuscita: ") + ex.Message; }
                 };
                 Grid.SetColumn(delete, 2); row.Children.Add(delete);
-                _workflows.Children.Add(row);
+                rows.Add(row);
             }
-            if (workflows.Count == 0) _workflows.Children.Add(new TextBlock { Text = T("No workflow templates yet.", "Nessun modello di workflow per ora.") });
+            if (!isCurrent()) return;
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != history.Core)
+            { unavailable(); return; }
+            _workflows.Children.Clear();
+            foreach (UIElement row in rows) _workflows.Children.Add(row);
+            if (rows.Count == 0) _workflows.Children.Add(new TextBlock { Text = T("No workflow templates yet.", "Nessun modello di workflow per ora.") });
+            _displayedWorkflows = history;
         }
 
         private async Task CreateWorkflowAsync()
@@ -606,25 +669,75 @@ namespace PaRuX.Views
             }
         }
 
-        private async Task RunWorkflowAsync(WorkflowDto workflow)
+        private async Task RunWorkflowAsync(WorkflowAuthoringSnapshot history, WorkflowDto workflow)
         {
+            if (_workflowRunVisit is not null || !IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } root)
+                return;
+            string unavailable = T("The exact saved workflow or its original Core is no longer verified. Refresh workflow history; no tasks were requested.",
+                "La versione salvata o il Core originale non sono più verificati. Aggiorna la cronologia; nessuna attività è stata richiesta.");
+            if (!ReferenceEquals(_displayedWorkflows, history) || WorkflowToolsRunReview.Capture(history, workflow,
+                PaRuXServerController.TryReadReviewedCoreIdentity()) is not { } review)
+            {
+                _status.Text = unavailable;
+                return;
+            }
+            using var visit = new CancellationTokenSource();
+            _workflowRunVisit = visit;
+            bool OwnsVisit() => !visit.IsCancellationRequested && ReferenceEquals(_workflowRunVisit, visit)
+                && IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root);
+            bool ExactReview() => OwnsVisit() && review.IsCurrent(_displayedWorkflows,
+                PaRuXServerController.TryReadReviewedCoreIdentity());
+            WorkflowLegacyQueueReview? submission = null;
             var input = new TextBox { PlaceholderText = T("Optional {{input}} value", "Valore {{input}} facoltativo"), MinWidth = 420 };
+            var message = new TextBlock { TextWrapping = TextWrapping.Wrap };
             var dialog = new ContentDialog
             {
-                Title = T("Run workflow · ", "Esegui il workflow · ") + workflow.Name,
-                Content = input,
+                Title = T("Run workflow · ", "Esegui il workflow · ") + review.Name + " · v" + review.Version,
+                Content = new StackPanel { Spacing = 8, Children = { input, message } },
                 PrimaryButtonText = T("Create task graph", "Crea il grafo di attività"),
                 CloseButtonText = T("Cancel", "Annulla"),
                 DefaultButton = ContentDialogButton.Close,
-                XamlRoot = XamlRoot
+                XamlRoot = root
             };
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            dialog.PrimaryButtonClick += (_, args) =>
+            {
+                args.Cancel = true;
+                if (submission is not null || !ExactReview()) { message.Text = unavailable; return; }
+                string reviewedInput = input.Text;
+                submission = review.FreezeInput(reviewedInput);
+                if (submission is null)
+                {
+                    message.Text = T("The exact workflow input could not be verified. No tasks were requested.",
+                        "Impossibile verificare il valore esatto di input del workflow. Nessuna attività è stata richiesta.");
+                    return;
+                }
+                args.Cancel = false;
+            };
             try
             {
-                WorkflowRunResult result = await WorkflowClient.Current.RunAsync(workflow.Id, input.Text, CancellationToken.None);
-                _status.Text = T("Workflow created ", "Workflow creato: ") + result.CreatedTaskIds.Count + T(" real AgentTask(s): ", " AgentTask reali: ") + string.Join(", ", result.CreatedTaskIds);
+                ContentDialogResult decision;
+                try { decision = await dialog.ShowAsync(); }
+                catch (InvalidOperationException)
+                {
+                    if (OwnsVisit()) _status.Text = T("The workflow review could not be opened. No tasks were requested.",
+                        "Impossibile aprire la verifica del workflow. Nessuna attività è stata richiesta.");
+                    return;
+                }
+                if (decision != ContentDialogResult.Primary || submission is null || !OwnsVisit()) return;
+                if (!ExactReview()) { _status.Text = unavailable; return; }
+                bool confirmed = await submission.ConfirmOnceAsync(PaRuXServerController.TryReadReviewedCoreIdentity,
+                    WorkflowQueueSession.SendAttestedLegacyAsync, visit.Token);
+                if (!OwnsVisit()) return;
+                _status.Text = confirmed && ExactReview()
+                    ? T($"Core confirmed {review.StepCount} tasks were queued, not that they ran.",
+                        $"Core ha confermato l’accodamento di {review.StepCount} attività, non la loro esecuzione.")
+                    : T("Queueing not confirmed. No retry was sent; check the original Core before starting another run.",
+                        "Accodamento non confermato. Non è stato inviato un nuovo tentativo; verifica il Core originale prima di avviare un’altra esecuzione.");
             }
-            catch (Exception ex) { _status.Text = T("Workflow run failed: ", "Esecuzione del workflow non riuscita: ") + ex.Message; }
+            finally
+            {
+                if (ReferenceEquals(_workflowRunVisit, visit)) _workflowRunVisit = null;
+            }
         }
 
         private void PopulateTriggerExample()
