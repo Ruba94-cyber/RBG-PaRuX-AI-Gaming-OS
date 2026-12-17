@@ -359,12 +359,22 @@ function Expand-CorporateHeldPackage([IO.Stream]$PackageStream, [string]$Destina
 }
 
 function New-CorporateRunSummary($Result, $HostInfo, $Package, [string]$RunId) {
-    $declaredSource = [string]$Package.sourceCommit
-    $packageHash = [string]$Package.sha256
-    $bindingStatus = if ($Package.bindingStatus -cin @('PASS', 'FAIL')) { $Package.bindingStatus } else { 'NOT RUN' }
+    $declaredSource = if ($Package.sourceCommit -is [string] -and $Package.sourceCommit -cmatch '\A[0-9a-f]{40}\z') { $Package.sourceCommit } else { $null }
+    $packageHash = if ($Package.sha256 -is [string] -and $Package.sha256 -cmatch '\A[0-9a-f]{64}\z') { $Package.sha256 } else { $null }
+    $bindingStatus = if ($Package.bindingStatus -is [string] -and $Package.bindingStatus -cin @('PASS', 'FAIL')) {
+        $Package.bindingStatus
+    } else { 'NOT RUN' }
+    # The producer sets PASS only after both identities and member hashes were verified.
+    if ($bindingStatus -ceq 'PASS' -and ($null -eq $declaredSource -or $null -eq $packageHash -or
+            $Package.memberHashesVerified -isnot [bool] -or -not $Package.memberHashesVerified)) {
+        $bindingStatus = 'FAIL'
+    }
+    $failureCount = @($Result.acceptance.failures | Where-Object { $null -ne $_ }).Count
     $status = if ($Result.FATAL -or $bindingStatus -ceq 'FAIL') { 'FAIL' }
-        elseif (-not $Result.acceptance.enforced) { 'NOT RUN' }
-        elseif ($Result.acceptance.passed -is [bool] -and $Result.acceptance.passed) { 'PASS' }
+        elseif ($null -eq $Result.acceptance.enforced -or
+            ($Result.acceptance.enforced -is [bool] -and -not $Result.acceptance.enforced)) { 'NOT RUN' }
+        elseif ($Result.acceptance.enforced -is [bool] -and $Result.acceptance.enforced -and
+            $Result.acceptance.passed -is [bool] -and $Result.acceptance.passed -and $failureCount -eq 0) { 'PASS' }
         else { 'FAIL' }
 
     $stages = [ordered]@{}
@@ -380,15 +390,15 @@ function New-CorporateRunSummary($Result, $HostInfo, $Package, [string]$RunId) {
         status = $status
         scope = 'synthetic-corpus offline package; clean-machine certification is separate'
         package = [ordered]@{
-            sha256 = $(if ($packageHash -cmatch '^[0-9a-f]{64}$') { $packageHash } else { $null })
-            manifestSourceCommit = $(if ($declaredSource -cmatch '^[0-9a-f]{40}$') { $declaredSource } else { $null })
+            sha256 = $packageHash
+            manifestSourceCommit = $declaredSource
             bindingStatus = $bindingStatus
             exactArtifactVerified = ($bindingStatus -ceq 'PASS')
-            memberHashesVerified = ($bindingStatus -ceq 'PASS' -and $Package.memberHashesVerified -eq $true)
+            memberHashesVerified = ($bindingStatus -ceq 'PASS')
         }
         host = [ordered]@{ osVersion = $HostInfo.osVersion; logicalCores = $HostInfo.logicalCores; ramGiB = $HostInfo.ramGiB }
         stages = $stages
-        acceptanceFailureCount = @($Result.acceptance.failures | Where-Object { $null -ne $_ }).Count
+        acceptanceFailureCount = $failureCount
     }
 }
 

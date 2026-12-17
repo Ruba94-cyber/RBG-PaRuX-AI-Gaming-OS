@@ -72,6 +72,44 @@ if ($result.status -cne 'PASS' -or $result.stages.portable_stage_killrecovery -c
 if (($result | ConvertTo-Json -Depth 6) -match 'sensitive-fixture') { throw 'Raw diagnostics escaped in the summary.' }
 $reportInput.acceptance.enforced = $false
 if ((New-CorporateRunSummary $reportInput $hostInfo @{} 'fixture').status -cne 'NOT RUN') { throw 'Unenforced result did not stay NOT RUN.' }
+$reportInput.acceptance.enforced = $true
+$bound = $identity.Clone()
+$bound.bindingStatus = 'PASS'
+$bound.memberHashesVerified = $true
+$summary = New-CorporateRunSummary $reportInput $hostInfo $bound 'fixture'
+if ($summary.status -cne 'PASS' -or -not $summary.package.exactArtifactVerified -or
+    -not $summary.package.memberHashesVerified) { throw 'Complete exact binding was not reported.' }
+$summaryChecks = 1
+foreach ($case in @(
+    @{ key='sha256'; value=$null },
+    @{ key='sha256'; value=(('a' * 64) + "`n") },
+    @{ key='sourceCommit'; value=('B' * 40) },
+    @{ key='memberHashesVerified'; value='True' },
+    @{ key='memberHashesVerified'; value=$false }
+)) {
+    $inconsistent = $bound.Clone(); $inconsistent[$case.key] = $case.value
+    $summary = New-CorporateRunSummary $reportInput $hostInfo $inconsistent 'fixture'
+    if ($summary.status -cne 'FAIL' -or $summary.package.bindingStatus -cne 'FAIL' -or
+        $summary.package.exactArtifactVerified -or $summary.package.memberHashesVerified) {
+        throw "Contradictory candidate binding was accepted: $($case.key)"
+    }
+    $summaryChecks++
+}
+$reportInput.acceptance.enforced = 'true'
+if ((New-CorporateRunSummary $reportInput $hostInfo $identity 'fixture').status -cne 'FAIL') {
+    throw 'Coerced acceptance enforcement was reported as PASS.'
+}
+$summaryChecks++
+$reportInput.acceptance.enforced = $true
+$reportInput.acceptance.failures = @('sensitive-fixture')
+$summary = New-CorporateRunSummary $reportInput $hostInfo $identity 'fixture'
+if ($summary.status -cne 'FAIL' -or $summary.acceptanceFailureCount -ne 1 -or
+    ($summary | ConvertTo-Json -Depth 6) -match 'sensitive-fixture') {
+    throw 'Contradictory failure evidence was not safely reported.'
+}
+$summaryChecks++
+$reportInput.acceptance.failures = @()
+Write-Host "Structured summary evidence checks passed: $summaryChecks."
 $reportInput.FATAL = 'sensitive-fixture'
 $result = New-CorporateRunSummary $reportInput $hostInfo @{ sha256 = 'invalid'; sourceCommit = 'sensitive-fixture' } 'fixture'
 if ($result.status -cne 'FAIL' -or $null -ne $result.package.sha256 -or $null -ne $result.package.manifestSourceCommit) {

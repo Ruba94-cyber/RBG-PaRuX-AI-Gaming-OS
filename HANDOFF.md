@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep a Corporate summary bound to exact artifact evidence
+
+The redacted summary cannot report exact artifact/member verification without the exact package hash, source commit, and Boolean member evidence. Enforced PASS also rejects contradictory recorded failures and type-coerced flags; intentionally unbound diagnostics stay distinct. Production AST synthetic suite plus eight new evidence cases passed; prior reporter falsely credited missing SHA. Release-plan contracts: 7/7. Live package, Windows, signatures and no-admin Corporate: NOT RUN.
+
+Base `62b4e9f73`.
+
 ## 2026-12-17 — Show per-axis clearance in the existing STL volume review
 
 The same full bounds now report signed millimeter spare or excess on X/Y/Z in both reviewed orientations. Exact fit is unchanged, tiny nonzero differences remain visibly signed, and no mesh or output is written/rotated. Exact synthetic geometry, BedProjection, viewport and wiring fixtures: 57/57 including representative clip/stand. Four complete changed C# files parsed cleanly; the broad 93-file syntax audit before this slice also found zero errors. Release-plan contracts: 7/7. Live WinUI, slicer and printer: NOT RUN.
