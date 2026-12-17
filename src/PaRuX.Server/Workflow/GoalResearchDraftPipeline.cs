@@ -211,9 +211,8 @@ internal sealed class GoalResearchDraftPipeline
         var previouslyObserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var page in pages)
         {
-            if (page.RetrievedUtc > started || GoalResearchPublicationMetadata.LowerBoundUtc(page) is not { } known
-                || known >= earliest || (page.DeclaredPublication!.Precision == "date" && earliest - known < TimeSpan.FromDays(1)))
-                continue; // An imprecise day must be fully outside the existing publication window.
+            if (page.RetrievedUtc > started || !GoalResearchPublicationMetadata.IsCertainlyBefore(page, earliest))
+                continue; // The entire possible local day must be older before crediting an older copy.
             foreach (var quote in WholeSentences(page.Excerpt)) previouslyObserved.Add(PassageIdentity(quote));
         }
         return previouslyObserved;
@@ -300,7 +299,7 @@ internal sealed class GoalResearchDraftPipeline
 
     private static bool HasRecentPublication(GoalResearchPage page, DateTimeOffset draftStartedUtc, DateTimeOffset earliest) =>
         page.RetrievedUtc <= draftStartedUtc
-        && GoalResearchPublicationMetadata.LowerBoundUtc(page) is { } known && known >= earliest;
+        && GoalResearchPublicationMetadata.IsCertainlyAtOrAfter(page, earliest);
 
     // Exact substrings of each excerpt, 20 to 240 characters, shared fairly between sources and interleaved so that
     // a pick of neighbouring numbers still spans several sources.

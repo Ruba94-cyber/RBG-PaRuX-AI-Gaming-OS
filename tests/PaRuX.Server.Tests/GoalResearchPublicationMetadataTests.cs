@@ -1,4 +1,5 @@
 using PaRuX.Server.Workflow;
+using PaRuX.Contracts;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -51,4 +52,38 @@ public sealed class GoalResearchPublicationMetadataTests
         Assert.Null(GoalResearchPublicationMetadata.Read("<html><head>" + meta + "<body>Article</body></html>", Retrieved, default));
         Assert.Null(GoalResearchPublicationMetadata.Read("<html><head>" + meta + "<script>" + new string('x', 100 * 1024) + "</script></head>", Retrieved, default));
     }
+    [Theory]
+    [InlineData("2026-11-07T09:59:59.9999999Z", true, false)]
+    [InlineData("2026-11-07T10:00:00Z", true, false)]
+    [InlineData("2026-11-07T10:00:00.0000001Z", false, false)]
+    [InlineData("2026-11-09T13:59:59.9999999Z", false, false)]
+    [InlineData("2026-11-09T14:00:00Z", false, true)]
+    [InlineData("2026-11-09T14:00:00.0000001Z", false, true)]
+    public void Unzoned_date_uses_both_inclusive_start_and_exclusive_end_cutoffs(
+        string cutoff, bool certainlyRecent, bool certainlyOlder)
+    {
+        var page = new GoalResearchPage("https://one.example.com/article", "Fixture", "Test excerpt.",
+            false, Retrieved, new("2026-11-08", "date"));
+        var instant = DateTimeOffset.Parse(cutoff, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(certainlyRecent, GoalResearchPublicationMetadata.IsCertainlyAtOrAfter(page, instant));
+        Assert.Equal(certainlyOlder, GoalResearchPublicationMetadata.IsCertainlyBefore(page, instant));
+        Assert.Equal(new DateTimeOffset(2026, 11, 8, 0, 0, 0, TimeSpan.Zero),
+            GoalResearchPublicationMetadata.LowerBoundUtc(page));
+    }
+
+    [Theory]
+    [InlineData("2026-11-08T11:59:59.9999999Z", true, false)]
+    [InlineData("2026-11-08T12:00:00Z", true, false)]
+    [InlineData("2026-11-08T12:00:00.0000001Z", false, true)]
+    public void A_verified_zoned_instant_has_no_uncertainty_envelope(
+        string cutoff, bool certainlyRecent, bool certainlyOlder)
+    {
+        var published = GoalResearchPublicationMetadata.Parse("2026-11-08T14:00:00+02:00", Retrieved);
+        var page = new GoalResearchPage("https://one.example.com/article", "Fixture", "Test excerpt.",
+            false, Retrieved, published);
+        var instant = DateTimeOffset.Parse(cutoff, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(certainlyRecent, GoalResearchPublicationMetadata.IsCertainlyAtOrAfter(page, instant));
+        Assert.Equal(certainlyOlder, GoalResearchPublicationMetadata.IsCertainlyBefore(page, instant));
+    }
+
 }

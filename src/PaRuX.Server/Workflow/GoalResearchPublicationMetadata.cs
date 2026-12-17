@@ -194,7 +194,7 @@ internal static partial class GoalResearchPublicationMetadata
     private static string? Decode(ReadOnlySpan<char> value) =>
         value.Length <= 80 ? WebUtility.HtmlDecode(value.ToString()) : null;
 
-    /// <summary>A conservative comparison bound, not an asserted clock time for a date-only value.</summary>
+    /// <summary>The legacy date-ordering value: a UTC midnight sort key, not a bound for unzoned dates.</summary>
     internal static DateTimeOffset? LowerBoundUtc(GoalResearchPage page)
     {
         if (page.DeclaredPublication is not { } publication || page.RetrievedUtc < DateTimeOffset.UnixEpoch
@@ -208,6 +208,22 @@ internal static partial class GoalResearchPublicationMetadata
             publication.Value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var instant)
             ? instant : null;
     }
+
+    // A date without a time zone cannot be interpreted as a midnight UTC
+    // publication. Use the full offset range accepted by the zoned parser:
+    // its local day can begin 14 hours earlier or end 14 hours later in UTC.
+    private static readonly TimeSpan DateOnlyOffsetRange = TimeSpan.FromHours(14);
+    private static readonly TimeSpan LatestDateOnlyEnd = TimeSpan.FromDays(1) + DateOnlyOffsetRange;
+
+    internal static bool IsCertainlyAtOrAfter(GoalResearchPage page, DateTimeOffset cutoff) =>
+        LowerBoundUtc(page) is { } known && (page.DeclaredPublication!.Precision == "date"
+            ? known - cutoff >= DateOnlyOffsetRange
+            : known >= cutoff);
+
+    internal static bool IsCertainlyBefore(GoalResearchPage page, DateTimeOffset cutoff) =>
+        LowerBoundUtc(page) is { } known && (page.DeclaredPublication!.Precision == "date"
+            ? cutoff - known >= LatestDateOnlyEnd // The end of the date is exclusive.
+            : known < cutoff);
 
     internal static GoalResearchDeclaredPublication? Parse(string? raw, DateTimeOffset retrieved)
     {

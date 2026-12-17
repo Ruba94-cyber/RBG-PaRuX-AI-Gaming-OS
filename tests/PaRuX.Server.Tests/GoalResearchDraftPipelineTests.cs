@@ -157,6 +157,33 @@ public sealed class GoalResearchDraftPipelineTests
         Assert.Equal(2, calls);
     }
 
+    [Theory]
+    [InlineData("2026-11-09", "date", false)] // Earliest possible UTC time: Nov 8 at 10:00.
+    [InlineData("2026-11-10", "date", true)]
+    [InlineData("2026-11-08T12:00:00.0000000Z", "instant", true)]
+    public async Task Draft_and_resume_use_the_same_30_day_time_zone_safe_cutoff(
+        string publication, string precision, bool recent)
+    {
+        var sources = Collection with
+        {
+            Pages = [Collection.Pages[0] with { DeclaredPublication = new(publication, precision) }]
+        };
+        int calls = 0;
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, _, _) =>
+        {
+            calls++;
+            return Task.FromResult<GoalResearchStageOutput?>(new(
+                stage == GoalResearchStage.ExtractEvidence ? ValidEvidence : ValidIdea, "model.gguf", "standard", false));
+        });
+        var extraction = new GoalResearchDraftExtraction(Retrieval, [new(1, Passage)], "model.gguf", false, null);
+        Assert.Equal(recent, GoalResearchDraftPipeline.IsValidExtraction(extraction, sources, exact: true));
+        Assert.Equal(recent, GoalResearchDraftPipeline.IsValidExtraction(extraction, sources, exact: false));
+        Assert.Equal(recent, GoalResearchDraftPipeline.RecoveredExtractionIsCurrent(extraction, sources, Retrieval));
+        var fresh = await pipeline.RunAsync(Recipe, sources, Retrieval, default);
+        Assert.Equal(recent ? GoalResearchDraftOutcome.Ready : GoalResearchDraftOutcome.NoEvidence, fresh.Outcome);
+        Assert.Equal(recent ? 2 : 0, calls);
+    }
+
     [Fact]
     public async Task Draft_cutoff_uses_draft_start_and_does_not_accept_future_retrieval()
     {
@@ -289,7 +316,8 @@ public sealed class GoalResearchDraftPipelineTests
     [Theory]
     [InlineData(null, false)]
     [InlineData("2026-12-01", false)]
-    [InlineData("2026-11-08", false)] // The cutoff crosses this imprecise UTC day at noon.
+    [InlineData("2026-11-08", false)] // The cutoff crosses this imprecise day.
+    [InlineData("2026-11-07", false)] // A western local day can still include the cutoff at noon UTC.
     [InlineData("2026-10-01", true)]  // A timestamp not observed by draft start cannot demote existing evidence.
     public async Task Unknown_same_date_cutoff_crossing_and_later_observations_do_not_demote_a_passage(string? priorDate, bool futureReceipt)
     {
