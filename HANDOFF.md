@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep unsent superseded workflow edits as a separate draft
+
+- PRX-AUTO: The workspace can explicitly detach a kept edit only after the same attested Core confirms its exact original basis and one exact successor through both observations. Named steps, goals and ordered inputs remain in the local draft; saved lineage and action authority do not carry over. A changed successor, history, visit or kept slot cannot replace the original. No save, rebase or execution is performed.
+- Validation against the patch on source matching 55be1cb: 117/117 focused managed draft/editor cases following the separate stale assertion update, including actual temporary SQLite and exact same-ID successor change refusal. Seven plan contracts and changed WinUI syntax passed. Native WinUI, actual Core transport/save/run: NOT RUN.
+
 ## 2026-12-17 — Keep the restore test aligned with the stronger existing save guard
 
 - The restore fixture now asserts both the existing restore lineage check and kept-draft resume check before the outbound save call. It still checks the exact predecessor and receipt verification. The older source assertion threw on unchanged production code because it expected the single-check form; no production view or workflow behavior is changed here.

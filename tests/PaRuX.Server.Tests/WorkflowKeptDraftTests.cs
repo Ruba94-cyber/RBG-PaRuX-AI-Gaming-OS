@@ -110,6 +110,131 @@ public sealed class WorkflowKeptDraftTests
         Assert.Same(newer, slot);
     }
 
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("missing-basis", false)]
+    [InlineData("missing-successor", false)]
+    [InlineData("wrong-core", false)]
+    [InlineData("wrong-history", false)]
+    [InlineData("changed-basis", false)]
+    [InlineData("alternate-successor", false)]
+    [InlineData("invalid-version", false)]
+    [InlineData("aliased-id", false)]
+    [InlineData("invalid-successor", false)]
+    public void An_exact_superseded_kept_revision_can_be_detached_without_saving_or_rebasing(
+        string scenario, bool allowed)
+    {
+        var directory = Directory.CreateTempSubdirectory("parux-kept-draft-");
+        try
+        {
+            var database = new PaRuX.Server.Workflow.WorkflowStore(directory.FullName);
+            List<WorkflowStepTemplate> baseSteps =
+            [
+                new() { Name = "first", Goal = "Summarize local notes", Role = "documentation" },
+                new() { Name = "second", Goal = "Check wording", Role = "review" },
+                new() { Name = "draft", Goal = "Write a private draft", DependsOnStepIndexes = [1, 0] }
+            ];
+            WorkflowDto Create(string name, string? previous = null) =>
+                database.Create(new CreateWorkflowRequest { Name = name, Steps = baseSteps, PreviousVersionId = previous });
+            var prior = Create("Original");
+            var unsent = WorkflowStepEditor.Copy(baseSteps);
+            unsent[2].Goal = "  Local notes only  ";
+            var kept = Assert.IsType<WorkflowKeptDraft>(
+                WorkflowKeptDraft.Capture(Peer, database.Get(prior.Id), "  unsent ", "  unfinished  ", unsent));
+            var successor = Create("Separately saved successor", prior.Id);
+            var priorRead = database.Get(prior.Id)!;
+            var successorRead = database.Get(successor.Id)!;
+            var replacementPeer = Peer with { BootstrapUtcTicks = 99 };
+            List<WorkflowDto> presented = [priorRead, successorRead];
+            switch (scenario)
+            {
+                case "missing-basis": presented.Remove(priorRead); break;
+                case "missing-successor": presented.Remove(successorRead); break;
+                case "changed-basis": priorRead.Steps[2].DependsOnStepIndexes.Reverse(); break;
+                case "alternate-successor":
+                    presented.Add(new WorkflowDto
+                    {
+                        Id = Guid.NewGuid().ToString("N"), PreviousVersionId = prior.Id,
+                        VersionNumber = successor.VersionNumber, Steps = baseSteps
+                    });
+                    break;
+                case "invalid-version": successorRead.VersionNumber += 1; break;
+                case "aliased-id":
+                    presented.Add(new WorkflowDto { Id = prior.Id.ToUpperInvariant(), Steps = baseSteps });
+                    break;
+                case "invalid-successor": successorRead.Steps.Clear(); break;
+            }
+            var history = new WorkflowAuthoringSnapshot(scenario == "wrong-history" ? replacementPeer : Peer, presented);
+
+            var detached = kept.DetachSuperseded(scenario == "wrong-core" ? replacementPeer : Peer, history,
+                out var exactSuccessor);
+            Assert.Equal(allowed, detached is not null);
+            Assert.Equal(allowed ? successor.Id : null, exactSuccessor?.Id);
+            if (detached is not null)
+            {
+                Assert.False(kept.TryResolve(Peer, history, out _));
+                Assert.True(detached.TryResolve(Peer, null, out var previous));
+                Assert.Null(previous);
+                Assert.Equal("  unsent ", detached.Name);
+                Assert.Equal("  unfinished  ", detached.Description);
+                var reopened = detached.OpenSteps();
+                Assert.Equal("  Local notes only  ", reopened[2].Goal);
+                Assert.Equal(new[] { 1, 0 }, reopened[2].DependsOnStepIndexes);
+                reopened[2].Goal = "Only in the editor";
+                Assert.Equal("  Local notes only  ", kept.OpenSteps()[2].Goal);
+            }
+
+            if (exactSuccessor is not null)
+            {
+                var reread = database.Get(successor.Id)!;
+                Assert.True(WorkflowKeptDraft.SameVersion(reread, exactSuccessor));
+                // A fresh history can retain the same canonical ID yet show a different
+                // ordered definition or timestamp. It is not the approved successor.
+                reread.Steps[2].DependsOnStepIndexes.Reverse();
+                Assert.False(WorkflowKeptDraft.SameVersion(reread, exactSuccessor));
+                reread = database.Get(successor.Id)!;
+                reread.UpdatedUtc = reread.UpdatedUtc.AddTicks(1);
+                Assert.False(WorkflowKeptDraft.SameVersion(reread, exactSuccessor));
+                successorRead.Steps.Clear(); // The bound snapshot does not alias the UI DTO.
+                Assert.True(WorkflowKeptDraft.SameVersion(database.Get(successor.Id), exactSuccessor));
+            }
+
+            Assert.Equal(2, database.List().Count);
+            Assert.Equal(prior.Id, database.Get(successor.Id)!.PreviousVersionId);
+            Assert.Equal("Write a private draft", database.Get(prior.Id)!.Steps[2].Goal);
+        }
+        finally
+        {
+            PaRuX.Server.SqlitePoolIsolation.ClearDatabasePools(Path.Combine(directory.FullName, "workflows.db"));
+            Directory.Delete(directory.FullName, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Workspace_detachment_requires_explicit_consent_and_the_same_read_only_successor()
+    {
+        const string relative = "src/PaRuX.App/Views/WorkflowWorkspaceView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int begin = view.IndexOf("detachSuperseded.Click +=", StringComparison.Ordinal);
+        int end = view.IndexOf("_keptDraftActions.Children.Add(resumeDraft);", begin, StringComparison.Ordinal);
+        string handler = view[begin..end];
+        int consent = handler.IndexOf("await confirmation.ShowAsync() != ContentDialogResult.Primary", StringComparison.Ordinal);
+        int read = handler.IndexOf("ReadAuthoringHistoryAsync(", StringComparison.Ordinal);
+        int ownership = handler.IndexOf("!OwnsReview()", read, StringComparison.Ordinal);
+        int replace = handler.IndexOf("!ReplaceKeptEditorDraft(kept, new(detached, root))", StringComparison.Ordinal);
+        Assert.True(consent >= 0 && consent < read && read < ownership && ownership < replace);
+        Assert.Contains("DefaultButton = ContentDialogButton.Close", handler);
+        Assert.Contains("reviewed.Core, allowInitialStart: false", handler);
+        Assert.Contains("!WorkflowKeptDraft.SameVersion(currentSuccessor, reviewedSuccessor)", handler);
+        Assert.Contains("ReferenceEquals(_workflowHistory, reviewed) && ReferenceEquals(_keptEditorDraft, kept)", handler);
+        Assert.DoesNotContain("SaveAuthoringDraftAsync", handler);
+        Assert.DoesNotContain("CreateOrReviseAsync", handler);
+        Assert.DoesNotContain("RunWorkflowRequest", handler);
+    }
+
     [Fact]
     public void Workspace_keeps_only_an_unsent_draft_and_never_uses_its_keep_action_to_dispatch()
     {

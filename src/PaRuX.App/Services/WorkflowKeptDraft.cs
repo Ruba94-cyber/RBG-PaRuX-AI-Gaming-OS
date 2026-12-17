@@ -31,14 +31,16 @@ internal sealed class WorkflowKeptDraft
         Name = name;
         Description = description;
         _steps = WorkflowStepEditor.Copy(steps);
-        _previous = previous is null ? null : new WorkflowDto
-        {
-            Id = previous.Id, PreviousVersionId = previous.PreviousVersionId,
-            Name = previous.Name, Description = previous.Description,
-            VersionNumber = previous.VersionNumber, CreatedUtc = previous.CreatedUtc, UpdatedUtc = previous.UpdatedUtc,
-            Steps = WorkflowStepEditor.Copy(previous.Steps)
-        };
+        _previous = previous is null ? null : CopyVersion(previous);
     }
+
+    private static WorkflowDto CopyVersion(WorkflowDto version) => new()
+    {
+        Id = version.Id, PreviousVersionId = version.PreviousVersionId,
+        Name = version.Name, Description = version.Description,
+        VersionNumber = version.VersionNumber, CreatedUtc = version.CreatedUtc, UpdatedUtc = version.UpdatedUtc,
+        Steps = WorkflowStepEditor.Copy(version.Steps)
+    };
 
     internal static WorkflowKeptDraft? Capture(WorkflowQueueIdentity core, WorkflowDto? previous, string name,
         string description, IReadOnlyList<WorkflowStepTemplate> steps)
@@ -76,15 +78,51 @@ internal sealed class WorkflowKeptDraft
         if (current != Core) return false;
         if (_previous is not { } saved) return true;
         if (history?.Core != Core || history.Rows.Any(row => row.PreviousVersionId == saved.Id)) return false;
-        WorkflowDto[] matching = history.Rows.Where(row => row.Id == saved.Id).Take(2).ToArray();
-        if (matching is not [var exact] || exact.PreviousVersionId != saved.PreviousVersionId || exact.Name != saved.Name
-            || exact.Description != saved.Description || exact.VersionNumber != saved.VersionNumber
-            || exact.CreatedUtc != saved.CreatedUtc || exact.UpdatedUtc != saved.UpdatedUtc
-            || !SameSteps(exact.Steps, saved.Steps))
-            return false;
-        previous = exact;
-        return true;
+        previous = MatchPrevious(history, saved);
+        return previous is not null;
     }
+
+    /// <summary>Detach unsent edits only from a proved superseded basis. This
+    /// makes a new in-memory draft, never a request, revision or restored run.</summary>
+    internal WorkflowKeptDraft? DetachSuperseded(WorkflowQueueIdentity? current, WorkflowAuthoringSnapshot? history,
+        out WorkflowDto? exactSuccessor)
+    {
+        exactSuccessor = null;
+        if (current != Core || history?.Core != Core || _previous is not { } saved
+            || !CanonicalId(saved.Id) || saved.VersionNumber is < 1 or int.MaxValue
+            || MatchPrevious(history, saved) is null || !HasUniqueId(history, saved.Id))
+            return null;
+
+        var successors = history.Rows.Where(row =>
+            string.Equals(row.PreviousVersionId, saved.Id, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        if (successors is not [var successor] || successor.PreviousVersionId != saved.Id
+            || !CanonicalId(successor.Id) || successor.Id == saved.Id || !HasUniqueId(history, successor.Id)
+            || successor.VersionNumber != saved.VersionNumber + 1
+            || successor.Steps is not { } successorSteps || !WorkflowStepEditor.HasBoundedSavedSteps(successorSteps))
+            return null;
+
+        exactSuccessor = CopyVersion(successor);
+        return new(Core, previous: null, Name, Description, _steps);
+    }
+
+    private static bool CanonicalId(string id) =>
+        Guid.TryParseExact(id, "N", out Guid parsed) && parsed != Guid.Empty && id == parsed.ToString("N");
+
+    private static bool HasUniqueId(WorkflowAuthoringSnapshot history, string id) =>
+        history.Rows.Count(row => string.Equals(row.Id, id, StringComparison.OrdinalIgnoreCase)) == 1;
+
+    private static WorkflowDto? MatchPrevious(WorkflowAuthoringSnapshot history, WorkflowDto saved)
+    {
+        WorkflowDto[] matching = history.Rows.Where(row => row.Id == saved.Id).Take(2).ToArray();
+        return matching is [var exact] && SameVersion(exact, saved) ? exact : null;
+    }
+
+    internal static bool SameVersion(WorkflowDto? current, WorkflowDto? reviewed) =>
+        current is not null && reviewed is not null && current.Id == reviewed.Id
+        && current.PreviousVersionId == reviewed.PreviousVersionId && current.Name == reviewed.Name
+        && current.Description == reviewed.Description && current.VersionNumber == reviewed.VersionNumber
+        && current.CreatedUtc == reviewed.CreatedUtc && current.UpdatedUtc == reviewed.UpdatedUtc
+        && SameSteps(current.Steps, reviewed.Steps);
 
     private static bool SameSteps(IReadOnlyList<WorkflowStepTemplate> actual, IReadOnlyList<WorkflowStepTemplate> saved)
     {

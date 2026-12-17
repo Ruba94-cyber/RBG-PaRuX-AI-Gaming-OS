@@ -169,7 +169,87 @@ namespace PaRuX.Views
                     && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root) && ReferenceEquals(_keptEditorDraft, kept))
                     ReplaceKeptEditorDraft(kept, null);
             };
+            var detachSuperseded = new Button
+            {
+                Content = new TextBlock
+                {
+                    Text = T("Keep superseded edits as a separate draft…", "Conserva le modifiche superate come bozza separata…"),
+                    TextWrapping = TextWrapping.Wrap
+                }
+            };
+            AutomationProperties.SetAutomationId(detachSuperseded, "Workflows_DetachKeptDraft_Button");
+            detachSuperseded.Click += async (_, _) =>
+            {
+                if (_keptEditorDraft is not { } kept || _workflowHistory is not { } reviewed
+                    || !IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } root
+                    || !ReferenceEquals(root, kept.Root))
+                    return;
+
+                if (kept.Snapshot.DetachSuperseded(PaRuXServerController.TryReadReviewedCoreIdentity(), reviewed,
+                    out var reviewedSuccessor) is null)
+                {
+                    _status.Text = T("A separate draft is available only after this exact saved version was superseded. No draft was changed.",
+                        "Puoi conservare una bozza separata solo dopo che questa esatta versione salvata è stata superata. Nessuna bozza è stata modificata.");
+                    return;
+                }
+
+                bool OwnsReview() => IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root)
+                    && ReferenceEquals(_workflowHistory, reviewed) && ReferenceEquals(_keptEditorDraft, kept)
+                    && PaRuXServerController.TryReadReviewedCoreIdentity() == reviewed.Core;
+                using var visit = new CancellationTokenSource();
+                void Retire(object sender, RoutedEventArgs args) => visit.Cancel();
+                Unloaded += Retire;
+                long visibility = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+                {
+                    if (Visibility != Visibility.Visible) visit.Cancel();
+                });
+                detachSuperseded.IsEnabled = false;
+                try
+                {
+                    var confirmation = new ContentDialog
+                    {
+                        Title = T("Keep the unsent edits as a separate draft?", "Conservare le modifiche non inviate come bozza separata?"),
+                        Content = T("This keeps the text and steps in this session without a link to the old version. Nothing will be saved or run.",
+                            "Testo e passaggi saranno conservati per questa sessione senza legame con la vecchia versione. Non verrà salvato né eseguito nulla."),
+                        PrimaryButtonText = T("Keep separate draft", "Conserva bozza separata"),
+                        CloseButtonText = T("Cancel", "Annulla"),
+                        DefaultButton = ContentDialogButton.Close, XamlRoot = root
+                    };
+                    if (await confirmation.ShowAsync() != ContentDialogResult.Primary
+                        || visit.IsCancellationRequested || !OwnsReview()) return;
+
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(visit.Token);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(12));
+                    var observed = await WorkflowClient.Current.ReadAuthoringHistoryAsync(
+                        reviewed.Core, allowInitialStart: false, timeout.Token);
+                    if (timeout.IsCancellationRequested || !OwnsReview()) return;
+                    if (kept.Snapshot.DetachSuperseded(reviewed.Core, observed, out var currentSuccessor) is not { } detached
+                        || !WorkflowKeptDraft.SameVersion(currentSuccessor, reviewedSuccessor)
+                        || !ReplaceKeptEditorDraft(kept, new(detached, root)))
+                    {
+                        _status.Text = T("The reviewed history or draft changed. No draft was replaced.",
+                            "La cronologia verificata o la bozza è cambiata. Nessuna bozza è stata sostituita.");
+                        return;
+                    }
+
+                    _status.Text = T("Edits kept as a separate unsaved draft. Use Resume to edit them. Nothing was saved or run.",
+                        "Modifiche conservate come bozza separata non salvata. Usa Riprendi per modificarla. Non è stato salvato né eseguito nulla.");
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    if (!visit.IsCancellationRequested && OwnsReview())
+                        _status.Text = T("The exact workflow history could not be verified. Your kept draft was not changed.",
+                            "Impossibile verificare la cronologia esatta del workflow. La bozza conservata non è stata modificata.");
+                }
+                finally
+                {
+                    Unloaded -= Retire;
+                    UnregisterPropertyChangedCallback(VisibilityProperty, visibility);
+                    detachSuperseded.IsEnabled = true;
+                }
+            };
             _keptDraftActions.Children.Add(resumeDraft);
+            _keptDraftActions.Children.Add(detachSuperseded);
             _keptDraftActions.Children.Add(discardDraft);
             body.Children.Add(_keptDraftActions);
             var paste = new Button { Content = T("Review pasted template…", "Rivedi modello incollato…") };
