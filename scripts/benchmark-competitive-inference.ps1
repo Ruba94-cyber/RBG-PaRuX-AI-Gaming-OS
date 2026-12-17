@@ -601,18 +601,23 @@ function New-RequestBody([string]$model, [string]$prompt) {
     } | ConvertTo-Json -Depth 8 -Compress)
 }
 
-function Percentile([double[]]$values, [double]$p) {
+function Percentile([double[]]$values, [double]$p, [switch]$Unrounded) {
     $data = @($values | Sort-Object)
     if ($data.Count -eq 0) { return $null }
-    if ($data.Count -eq 1) { return [Math]::Round($data[0],3) }
-    $pos = ([Math]::Max(0,[Math]::Min(100,$p))/100.0)*($data.Count-1)
-    $lo=[int][Math]::Floor($pos); $hi=[int][Math]::Ceiling($pos)
-    if ($lo -eq $hi) { return [Math]::Round($data[$lo],3) }
-    return [Math]::Round($data[$lo]+(($data[$hi]-$data[$lo])*($pos-$lo)),3)
+    if ($data.Count -eq 1) { $value = $data[0] }
+    else {
+        $pos = ([Math]::Max(0,[Math]::Min(100,$p))/100.0)*($data.Count-1)
+        $lo=[int][Math]::Floor($pos); $hi=[int][Math]::Ceiling($pos)
+        $value = if ($lo -eq $hi) { $data[$lo] } else { $data[$lo]+(($data[$hi]-$data[$lo])*($pos-$lo)) }
+    }
+    if ($Unrounded) { return $value }
+    return [Math]::Round($value,3)
 }
-function Mean([double[]]$values) {
+function Mean([double[]]$values, [switch]$Unrounded) {
     if ($values.Count -eq 0) { return $null }
-    return [Math]::Round((($values | Measure-Object -Average).Average),3)
+    $value = ($values | Measure-Object -Average).Average
+    if ($Unrounded) { return $value }
+    return [Math]::Round($value,3)
 }
 
 # [Math]::Round has no overload for every numeric type PowerShell may hand it, and the resulting
@@ -901,6 +906,24 @@ function Test-ComparableCellRow($row, [int]$runs, [int]$parallel, [string]$expec
         (Test-PositiveFiniteMetric $row.winnerBatchTps)
 }
 
+# Called only after exact pairing. Reuse the admitted rates and weighting
+# from raw observations; the three-decimal projections are for display only.
+function Get-AdmittedGateMetrics($rows) {
+    $batchRates = foreach ($round in ($rows | Group-Object run)) {
+        $sum = ($round.Group | Measure-Object -Property winnerCompletionTokens -Sum).Sum
+        # Verified rounds have an equal number of slots, so averaging each
+        # round once has the same population weighting as the report's rows.
+        Get-WinnerBatchTps $sum $round.Group[0].winnerBatchMs
+    }
+    [pscustomobject]@{
+        p50TtftMs = Percentile ([double[]]@($rows | ForEach-Object { $_.winnerTtftMs })) 50 -Unrounded
+        p50DecodeTps = Percentile ([double[]]@($rows | ForEach-Object {
+            Get-ObservedVisibleDecodeTps $_.winnerTtftMs $_.lastVisibleMs $_.endToEndMs $_.winnerCompletionTokens
+        })) 50 -Unrounded
+        meanAggregateTps = Mean ([double[]]@($batchRates)) -Unrounded
+    }
+}
+
 $cells=New-Object System.Collections.Generic.List[object]
 foreach($context in $ContextTargets){
     foreach($c in $Concurrency){
@@ -947,13 +970,18 @@ foreach($context in $ContextTargets){
             elseif ($WarmupRuns -gt 0) { 'requested_warmup_verified' } else { 'unconditioned' }
         $paired = $null -eq $warmupIssue -and $null -eq $measurementIssue
         $inconclusive = -not $paired
-        $tie = $paired -and $p.p50DecodeTps -eq $x.p50DecodeTps -and
-            $p.p50TtftMs -eq $x.p50TtftMs -and $p.meanAggregateTps -eq $x.meanAggregateTps
-        $win = $paired -and
-            $p.p50DecodeTps -ge $x.p50DecodeTps -and $p.p50TtftMs -le $x.p50TtftMs -and
-            $p.meanAggregateTps -ge $x.meanAggregateTps -and
-            ($p.p50DecodeTps -gt $x.p50DecodeTps -or $p.p50TtftMs -lt $x.p50TtftMs -or
-                $p.meanAggregateTps -gt $x.meanAggregateTps)
+        $tie = $win = $false
+        if ($paired) {
+            $leftGate = Get-AdmittedGateMetrics $samples['PaRuX']
+            $rightGate = Get-AdmittedGateMetrics $samples['Competitor']
+            $tie = $leftGate.p50DecodeTps -eq $rightGate.p50DecodeTps -and
+                $leftGate.p50TtftMs -eq $rightGate.p50TtftMs -and $leftGate.meanAggregateTps -eq $rightGate.meanAggregateTps
+            $win = $leftGate.p50DecodeTps -ge $rightGate.p50DecodeTps -and
+                $leftGate.p50TtftMs -le $rightGate.p50TtftMs -and $leftGate.meanAggregateTps -ge $rightGate.meanAggregateTps -and
+                ($leftGate.p50DecodeTps -gt $rightGate.p50DecodeTps -or
+                    $leftGate.p50TtftMs -lt $rightGate.p50TtftMs -or
+                    $leftGate.meanAggregateTps -gt $rightGate.meanAggregateTps)
+        }
         $cells.Add([pscustomobject]@{contextTargetTokens=$context;concurrency=$c;conditioning=$conditioning;
             paRuXWarmupAttempts=$warmups['PaRuX'].Count;competitorWarmupAttempts=$warmups['Competitor'].Count;
             pairingEvidence=[pscustomobject]@{
@@ -980,7 +1008,7 @@ $summary=[pscustomobject]@{
         runsPerCell=$RunsPerCell;warmupRuns=$WarmupRuns; measuresColdStart=$false; promptCacheEvidence='matched_exact_usage_subset';
         workload='finite-integer-sequence-v1';referenceSequenceLength=(Get-ReferenceSequenceLength $MaxOutputTokens);
         paRuXAuthHeader=$PaRuXAuthHeader;competitorAuthHeader=$CompetitorAuthHeader;
-        note='Distinct request targets are required for an independent-stack campaign but do not attest independent runtimes. Shared or unverified targets retain diagnostic cell metrics only. Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Requested warmup slots must separately satisfy the same matched evidence gate and never enter measured scores. Zero requested warmups means unconditioned, not a verified cold start; no physical cache state is certified. Effective prompt tok/s is client-observed total exact prompt usage, including any reported cached tokens, divided by visible TTFT, not a server-kernel-only timing. Wrong or incomplete visible lists, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, the exact requested API model ID reported in evidence from its response, matching prompt, cached-prompt and completion token counts within the requested limits from one exact standard-dispatched usage object on or after a standard stop, and positive finite latency and throughput evidence. Missing or contradictory cached-prompt usage is inconclusive, not a known zero. Matching cache counts do not certify physical cache residency. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. An EOF or usage trailer is not a visible frame. A win must be at least as good on all three reported gate metrics and strictly better on at least one. Ties require full comparable evidence and equality on all three; ties, measured losses and inconclusive cells all block the mandatory gate.'
+        note='Distinct request targets are required for an independent-stack campaign but do not attest independent runtimes. Shared or unverified targets retain diagnostic cell metrics only. Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Requested warmup slots must separately satisfy the same matched evidence gate and never enter measured scores. Zero requested warmups means unconditioned, not a verified cold start; no physical cache state is certified. Effective prompt tok/s is client-observed total exact prompt usage, including any reported cached tokens, divided by visible TTFT, not a server-kernel-only timing. Wrong or incomplete visible lists, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, the exact requested API model ID reported in evidence from its response, matching prompt, cached-prompt and completion token counts within the requested limits from one exact standard-dispatched usage object on or after a standard stop, and positive finite latency and throughput evidence. Missing or contradictory cached-prompt usage is inconclusive, not a known zero. Matching cache counts do not certify physical cache residency. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. An EOF or usage trailer is not a visible frame. A win uses the unrounded admitted timings and rates: it must be at least as good on all three gate metrics and strictly better on at least one. The displayed metrics are rounded and can show equal values even when the unrounded values differ. Ties require full comparable evidence and equality on all three; ties, measured losses and inconclusive cells all block the mandatory gate.'
     };
     mandatoryCells=$cells.Count;paRuXWins=@($cells|Where-Object{$_.paRuXWin}).Count;paRuXLosses=$losses.Count;
     tiedCells=$ties.Count;inconclusiveCells=$inconclusive.Count;

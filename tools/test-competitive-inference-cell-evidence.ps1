@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 $tokens = $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Source, [ref]$tokens, [ref]$errors)
 if ($errors.Count -ne 0) { throw ('Benchmark source parse failed: ' + $errors[0].Message) }
-$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','New-PairingEvidenceIssue','Get-PairedCellEvidenceIssue','Get-EndpointPairingCode','Normalize-Endpoint','Test-ComparableCellRow','New-ContextPrompt','Get-ReferenceSequenceLength','Write-CompetitiveEvidenceFile')
+$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','New-PairingEvidenceIssue','Get-PairedCellEvidenceIssue','Get-EndpointPairingCode','Normalize-Endpoint','Test-ComparableCellRow','New-ContextPrompt','Get-ReferenceSequenceLength','Write-CompetitiveEvidenceFile','Get-AdmittedGateMetrics')
 foreach ($fn in $ast.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $names
@@ -361,6 +361,26 @@ foreach ($row in $rows[0..3]) { $row.winnerTtftMs -= 0.25; $row.lastVisibleMs -=
 Check 'a strict TTFT gain with the two other metrics equal is a win' $rows $true $false
 foreach ($row in $rows[0..3]) { $row.winnerBatchMs *= 2; $row.winnerBatchTps /= 2 }
 Check 'a strict TTFT gain cannot compensate for a batch throughput regression' $rows $false $false
+$rows = @(Equal-MetricCohort)
+foreach ($row in $rows[0..3]) { $row.winnerTtftMs -= 1.0 / 4096; $row.lastVisibleMs -= 1.0 / 4096 }
+Check 'a real sub-millisecond TTFT improvement is not a rounded display tie' $rows $true $false
+
+$rows = @(Equal-MetricCohort)
+foreach ($row in $rows[0..3]) {
+    $row.winnerTtftMs -= 0.25
+    $row.lastVisibleMs = $row.winnerTtftMs + 99000.0 / 13.9998
+    $row.endToEndMs = $row.lastVisibleMs + 20
+}
+Check 'a decode regression below display precision still blocks a TTFT win' $rows $false $false
+
+$rows = @(Equal-MetricCohort)
+foreach ($row in $rows[0..3]) {
+    $row.winnerTtftMs -= 0.25
+    $row.lastVisibleMs -= 0.25
+    $row.winnerBatchMs = 200000.0 / 27.9998
+}
+Check 'a batch regression below display precision still blocks a TTFT win' $rows $false $false
+
 $rows = @(Equal-MetricCohort)
 $rows[0].responseModelEvidence = 'missing'
 Check 'identical numeric values without full model evidence are inconclusive, not tied' $rows $false $true
