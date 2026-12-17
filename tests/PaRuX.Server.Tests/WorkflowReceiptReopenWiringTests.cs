@@ -23,11 +23,34 @@ public sealed class WorkflowReceiptReopenWiringTests
         Assert.Contains("if (!OwnsLegacyStatus()) return;", view[receipt..request]);
         int end = view.IndexOf("private async Task DeleteLeafAsync(", request, StringComparison.Ordinal);
         string result = view[request..end];
-        Assert.Contains("if (!OwnsLegacyCore())", view[receipt..request]);
+        Assert.Contains("if (!OwnsReviewedRunCore())", view[receipt..request]);
         Assert.Contains("legacyWait.Cancel()", view[receipt..request]);
-        Assert.Contains("if (!OwnsLegacyStatus() || !ReferenceEquals(_workflowHistory, legacyHistory)) return;", result);
-        Assert.Contains("confirmedLegacy && OwnsLegacyCore()", result);
+        Assert.Contains("if (!OwnsLegacyStatus() || !ReferenceEquals(_workflowHistory, reviewedHistory)) return;", result);
+        Assert.Contains("confirmedLegacy && OwnsReviewedRunCore()", result);
         Assert.Contains(": unconfirmed;", result);
+    }
+
+    [Fact]
+    public void New_recoverable_approval_uses_exact_displayed_history_before_creating_the_nonce()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "WorkflowWorkspaceView.cs"));
+        string controller = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "PaRuXServerController.cs"));
+        Assert.Contains("WorkflowAuthoringSnapshot? reviewedHistory = _workflowHistory;", view);
+        Assert.Contains("ReferenceEquals(_workflowHistory, reviewedHistory)", view);
+        Assert.Contains("reviewedHistory.Owns(workflow)", view);
+        Assert.Contains("TryReadReviewedCoreIdentity() == reviewedHistory.Core", view);
+
+        int guard = view.IndexOf("TryCaptureWorkflowQueueSession(reviewedHistory.Core)", StringComparison.Ordinal);
+        int nonce = view.IndexOf("submitted = new WorkflowQueueAttempt(workflowId, reviewedInput, stepCount)", StringComparison.Ordinal);
+        Assert.True(guard >= 0 && nonce > guard);
+        Assert.Contains("return;", view[guard..nonce]);
+        Assert.Contains("session = captured;", view[guard..nonce]);
+        Assert.DoesNotContain("TryCaptureWorkflowQueueSession()", view);
+        Assert.Contains("WorkflowQueueSession.CaptureReviewed(reviewedCore, ReadWorkflowQueueIdentity", controller);
+        Assert.Contains("WorkflowQueueSession.SendAttestedAsync", controller);
     }
 
     [Fact]

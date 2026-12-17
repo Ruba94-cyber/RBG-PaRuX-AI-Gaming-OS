@@ -13,6 +13,67 @@ public sealed class WorkflowQueueSessionTests
     private static WorkflowQueueSession.Receipt Receipt(WorkflowQueueAttempt attempt) =>
         new(attempt.Nonce, attempt.WorkflowId, [Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N")]);
 
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("same-endpoint-replacement")]
+    [InlineData("pid-reused")]
+    [InlineData("bootstrap-replaced")]
+    [InlineData("owner-token-rotated")]
+    public void Capture_rejects_the_current_core_if_it_did_not_supply_the_reviewed_workflow(string drift)
+    {
+        WorkflowQueueIdentity review = Identity();
+        WorkflowQueueIdentity? now = drift switch
+        {
+            "missing" => null,
+            "same-endpoint-replacement" => review with { ProcessId = review.ProcessId + 1 },
+            "pid-reused" => review with { ProcessStartUtcTicks = review.ProcessStartUtcTicks + 1 },
+            "bootstrap-replaced" => review with { BootstrapUtcTicks = review.BootstrapUtcTicks + 1 },
+            _ => review with { OwnerToken = "rotated-fixture" },
+        };
+        Assert.Null(WorkflowQueueSession.CaptureReviewed(review, () => now,
+            (_, _, _, _) => throw new InvalidOperationException("Capture must not send.")));
+    }
+
+    [Fact]
+    public async Task A_replacement_after_capture_cannot_receive_the_first_nonce_or_its_receipt_read()
+    {
+        WorkflowQueueIdentity review = Identity(), current = review;
+        int dispatches = 0;
+        var session = Assert.IsType<WorkflowQueueSession>(WorkflowQueueSession.CaptureReviewed(review, () => current,
+            (_, _, _, _) => { dispatches++; return Task.FromResult<WorkflowQueueSession.Receipt?>(null); }));
+        WorkflowQueueAttempt attempt = Attempt();
+        current = review with { ProcessId = review.ProcessId + 1 };
+        Assert.False(await session.SendAsync(attempt, check: false, default));
+        Assert.False(await session.SendAsync(attempt, check: true, default));
+        Assert.False(session.HasConfirmedReceipt(attempt));
+        Assert.Equal(0, dispatches);
+    }
+
+    [Fact]
+    public async Task Exact_history_capture_keeps_the_preexisting_same_nonce_recovery_and_receipt_validation()
+    {
+        WorkflowQueueIdentity review = Identity(), current = review;
+        WorkflowQueueAttempt attempt = Attempt();
+        var observed = new List<bool>();
+        var session = Assert.IsType<WorkflowQueueSession>(WorkflowQueueSession.CaptureReviewed(review, () => current,
+            (peer, frozen, check, _) =>
+            {
+                Assert.Equal(review, peer);
+                Assert.Same(attempt, frozen);
+                Assert.Equal(attempt.Nonce, frozen.Nonce);
+                observed.Add(check);
+                return Task.FromResult(check ? Receipt(frozen) : null);
+            }));
+        Assert.False(await session.SendAsync(attempt, check: false, default));
+        Assert.False(await session.SendAsync(attempt, check: false, default));
+        Assert.True(await session.SendAsync(attempt, check: true, default));
+        Assert.True(session.HasConfirmedReceipt(attempt));
+        current = review with { ProcessId = review.ProcessId + 1 };
+        Assert.False(await session.SendAsync(attempt, check: true, default));
+        Assert.Null(await session.CheckStepAsync(attempt, 0, default));
+        Assert.Equal(new[] { false, true }, observed);
+    }
+
     [Fact]
     public async Task Missing_confirmation_only_allows_an_explicit_read_for_the_original_attempt()
     {

@@ -102,12 +102,9 @@ namespace PaRuX.Services
 
         // A workflow queue receipt must not reconnect to a newly discovered Core.
         // Capture without launching Core or sending bootstrap credentials over a probe.
-        internal WorkflowQueueSession? TryCaptureWorkflowQueueSession()
-        {
-            var current = ReadWorkflowQueueIdentity();
-            return current is null ? null : new WorkflowQueueSession(current,
-                ReadWorkflowQueueIdentity, WorkflowQueueSession.SendAttestedAsync);
-        }
+        internal WorkflowQueueSession? TryCaptureWorkflowQueueSession(WorkflowQueueIdentity reviewedCore) =>
+            WorkflowQueueSession.CaptureReviewed(reviewedCore, ReadWorkflowQueueIdentity,
+                WorkflowQueueSession.SendAttestedAsync);
 
         // Read an existing process and its on-disk bootstrap without launching Core or probing with its credentials.
         internal static WorkflowQueueIdentity? TryReadReviewedCoreIdentity() => ReadWorkflowQueueIdentity();

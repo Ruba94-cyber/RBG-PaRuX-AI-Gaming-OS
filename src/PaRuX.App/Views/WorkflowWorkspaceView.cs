@@ -3895,10 +3895,10 @@ namespace PaRuX.Views
                 return;
             string workflowId = workflow.Id;
             int stepCount = runSteps.Count;
-            WorkflowAuthoringSnapshot? legacyHistory = _workflowHistory;
-            bool OwnsLegacyCore() => legacyHistory is not null && ReferenceEquals(_workflowHistory, legacyHistory)
-                && legacyHistory.Owns(workflow) && workflow.Id == workflowId && ReferenceEquals(workflow.Steps, runSteps)
-                && runSteps.Count == stepCount && PaRuXServerController.TryReadReviewedCoreIdentity() == legacyHistory.Core;
+            WorkflowAuthoringSnapshot? reviewedHistory = _workflowHistory;
+            bool OwnsReviewedRunCore() => reviewedHistory is not null && ReferenceEquals(_workflowHistory, reviewedHistory)
+                && reviewedHistory.Owns(workflow) && workflow.Id == workflowId && ReferenceEquals(workflow.Steps, runSteps)
+                && runSteps.Count == stepCount && PaRuXServerController.TryReadReviewedCoreIdentity() == reviewedHistory.Core;
             if (reopened is not null && (!ReferenceEquals(_retainedRunReview, reopened)
                 || !ReferenceEquals(reviewRoot, reopened.Root) || !ReferenceEquals(workflow, reopened.Workflow)
                 || !string.Equals(workflowId, reopened.Attempt.WorkflowId, StringComparison.Ordinal)
@@ -4291,13 +4291,13 @@ namespace PaRuX.Views
                 if (recoverable.IsChecked != true)
                 {
                     if (legacyReview is not null) return;
-                    if (!OwnsLegacyCore() || legacyHistory is null)
+                    if (!OwnsReviewedRunCore() || reviewedHistory is null)
                     {
                         message.Text = T("The Core that supplied this saved version could not be verified. Refresh workflow history; no tasks were requested.",
                             "Impossibile verificare il Core che ha fornito questa versione salvata. Aggiorna la cronologia; nessuna attività è stata richiesta.");
                         return;
                     }
-                    legacyReview = WorkflowLegacyQueueReview.Capture(legacyHistory.Core, workflowId, reviewedInput, stepCount);
+                    legacyReview = WorkflowLegacyQueueReview.Capture(reviewedHistory.Core, workflowId, reviewedInput, stepCount);
                     if (legacyReview is null)
                     {
                         message.Text = T("The exact workflow input could not be verified. No tasks were requested.",
@@ -4307,13 +4307,14 @@ namespace PaRuX.Views
                     args.Cancel = false;
                     return;
                 }
-                session = PaRuXServerController.Current.TryCaptureWorkflowQueueSession();
-                if (session is null)
+                if (!OwnsReviewedRunCore() || reviewedHistory is null
+                    || PaRuXServerController.Current.TryCaptureWorkflowQueueSession(reviewedHistory.Core) is not { } captured)
                 {
-                    message.Text = T("The existing local Core could not be verified. No tasks were requested.",
-                        "Impossibile verificare il Core locale in esecuzione. Nessuna attività è stata richiesta.");
+                    message.Text = T("The Core that supplied this saved version could not be verified. Refresh workflow history; no tasks were requested.",
+                        "Impossibile verificare il Core che ha fornito questa versione salvata. Aggiorna la cronologia; nessuna attività è stata richiesta.");
                     return;
                 }
+                session = captured;
                 recoverable.IsEnabled = false;
                 submitted = new WorkflowQueueAttempt(workflowId, reviewedInput, stepCount);
                 _retainedRunReview = new RetainedRunReview(workflow, reviewRoot, session, submitted);
@@ -4365,7 +4366,7 @@ namespace PaRuX.Views
             if (!OwnsLegacyStatus()) return;
             string unconfirmed = T("Queueing not confirmed. Check Core before starting another run to avoid duplicates.",
                 "Accodamento non confermato. Controlla Core prima di avviare un’altra esecuzione per evitare duplicati.");
-            if (!OwnsLegacyCore())
+            if (!OwnsReviewedRunCore())
             {
                 _status.Text = T("The reviewed Core or workflow history changed before submission. Refresh it before trying again; no tasks were requested.",
                     "Il Core o la cronologia verificata sono cambiati prima dell’invio. Aggiornali prima di riprovare; nessuna attività è stata richiesta.");
@@ -4383,8 +4384,8 @@ namespace PaRuX.Views
             {
                 bool confirmedLegacy = await legacyReview.ConfirmOnceAsync(PaRuXServerController.TryReadReviewedCoreIdentity,
                     WorkflowQueueSession.SendAttestedLegacyAsync, legacyWait.Token);
-                if (!OwnsLegacyStatus() || !ReferenceEquals(_workflowHistory, legacyHistory)) return;
-                _status.Text = confirmedLegacy && OwnsLegacyCore()
+                if (!OwnsLegacyStatus() || !ReferenceEquals(_workflowHistory, reviewedHistory)) return;
+                _status.Text = confirmedLegacy && OwnsReviewedRunCore()
                     ? T($"Core confirmed {stepCount} tasks were queued, not that they ran.",
                         $"Core ha confermato l’accodamento di {stepCount} attività, non la loro esecuzione.")
                     : unconfirmed;

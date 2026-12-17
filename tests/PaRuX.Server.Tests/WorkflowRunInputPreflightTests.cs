@@ -258,8 +258,8 @@ public sealed class WorkflowRunInputPreflightTests
         Assert.True(begin >= 0);
         string handler = view[begin..view.IndexOf("dialog.SecondaryButtonClick", begin, StringComparison.Ordinal)];
         int guard = handler.IndexOf("WorkflowStepEditor.ReviewRunInputIssue(workflow, reviewedInput, UiText.IsItalian)", StringComparison.Ordinal);
-        int legacy = handler.IndexOf("legacyReview = WorkflowLegacyQueueReview.Capture(legacyHistory.Core, workflowId, reviewedInput, stepCount);", StringComparison.Ordinal);
-        int recoverable = handler.IndexOf("TryCaptureWorkflowQueueSession()", StringComparison.Ordinal);
+        int legacy = handler.IndexOf("legacyReview = WorkflowLegacyQueueReview.Capture(reviewedHistory.Core, workflowId, reviewedInput, stepCount);", StringComparison.Ordinal);
+        int recoverable = handler.IndexOf("TryCaptureWorkflowQueueSession(reviewedHistory.Core)", StringComparison.Ordinal);
         Assert.True(guard >= 0 && legacy > guard && recoverable > guard);
         Assert.Contains("message.Text = issue;", handler[guard..legacy]);
         Assert.Contains("return;", handler[guard..legacy]);

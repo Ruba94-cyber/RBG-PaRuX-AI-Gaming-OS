@@ -94,6 +94,17 @@ internal sealed class WorkflowQueueSession(
         AllowDuplicateProperties = false, PropertyNameCaseInsensitive = false
     };
 
+    // A new recoverable approval belongs to the Core that supplied the
+    // displayed immutable workflow, not whichever Core is now listening.
+    // Reopening a retained approval deliberately does not call this factory.
+    internal static WorkflowQueueSession? CaptureReviewed(WorkflowQueueIdentity reviewed,
+        Func<WorkflowQueueIdentity?> readIdentity,
+        Func<WorkflowQueueIdentity, WorkflowQueueAttempt, bool, CancellationToken, Task<Receipt?>> send)
+    {
+        if (readIdentity() != reviewed) return null;
+        return new(reviewed, readIdentity, send);
+    }
+
     internal async Task<bool> SendAsync(WorkflowQueueAttempt attempt, bool check, CancellationToken ct)
     {
         // Even a refused or ambiguous first submission permanently consumes the only mutation

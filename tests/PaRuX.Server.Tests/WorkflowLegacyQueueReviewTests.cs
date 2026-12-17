@@ -167,14 +167,14 @@ public sealed class WorkflowLegacyQueueReviewTests
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root, "src", "PaRuX.App", "Views", "WorkflowWorkspaceView.cs"));
         string session = File.ReadAllText(Path.Combine(root, "src", "PaRuX.App", "Services", "WorkflowQueueSession.cs"));
-        Assert.Contains("ReferenceEquals(_workflowHistory, legacyHistory)", view);
-        Assert.Contains("legacyHistory.Owns(workflow)", view);
-        Assert.Contains("legacyReview = WorkflowLegacyQueueReview.Capture(legacyHistory.Core, workflowId, reviewedInput, stepCount)", view);
-        Assert.Contains("!OwnsLegacyStatus() || !ReferenceEquals(_workflowHistory, legacyHistory)", view);
-        Assert.Contains("confirmedLegacy && OwnsLegacyCore()", view);
+        Assert.Contains("ReferenceEquals(_workflowHistory, reviewedHistory)", view);
+        Assert.Contains("reviewedHistory.Owns(workflow)", view);
+        Assert.Contains("legacyReview = WorkflowLegacyQueueReview.Capture(reviewedHistory.Core, workflowId, reviewedInput, stepCount)", view);
+        Assert.Contains("!OwnsLegacyStatus() || !ReferenceEquals(_workflowHistory, reviewedHistory)", view);
+        Assert.Contains("confirmedLegacy && OwnsReviewedRunCore()", view);
         Assert.DoesNotContain("WorkflowClient.Current.RunAsync(", view);
-        // Recoverable queue admission and nonce route are not part of this change.
-        Assert.Contains("session = PaRuXServerController.Current.TryCaptureWorkflowQueueSession()", view);
+        // Keep the recoverable queue distinct from this legacy route.
+        Assert.Contains("PaRuXServerController.Current.TryCaptureWorkflowQueueSession(reviewedHistory.Core)", view);
         int start = session.IndexOf("internal static async Task<WorkflowRunResult?> SendAttestedLegacyAsync", StringComparison.Ordinal);
         Assert.True(start >= 0);
         string transport = session[start..session.IndexOf("internal static async Task<Receipt?> SendAttestedAsync", start,
