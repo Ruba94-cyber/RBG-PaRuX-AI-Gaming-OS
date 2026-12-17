@@ -85,17 +85,16 @@ internal static class CandidateUtilityComparisonEvaluator
             || referenceCandidate.Performance!.Samples.Any(sample => sample.FinishReason != "stop"))
             return NoWinner("completion_latency_censored");
 
-        // The validated samples have the same repetition count and exact
-        // one-based order. An explicit zero versus positive reused-token count
-        // in the same repetition is a known difference in test conditions.
-        // Missing counts prove nothing, and equal counts do not attest a cold
-        // runtime or independent cache state.
+        // Both records follow the same repetition schedule. A reported
+        // zero versus positive reused count is already a known mismatch.
+        // When both repetition receipts also attest the whole prompt, compare
+        // fractions rather than raw counts: different model tokenizers can
+        // describe the same share of work with different token totals.
+        // Missing counts and equal shares prove neither a cold runtime nor
+        // independent cache histories.
         for (int index = 0; index < candidate.Performance.Samples.Count; index++)
         {
-            int? challengerReuse = candidate.Performance.Samples[index].CachedPromptTokens;
-            int? referenceReuse = referenceCandidate.Performance.Samples[index].CachedPromptTokens;
-            if ((challengerReuse == 0 && referenceReuse is > 0)
-                || (referenceReuse == 0 && challengerReuse is > 0))
+            if (CacheConditionsDiffer(candidate.Performance.Samples[index], referenceCandidate.Performance.Samples[index]))
                 return NoWinner("performance_cache_conditions_differ");
         }
 
@@ -120,6 +119,20 @@ internal static class CandidateUtilityComparisonEvaluator
         return marginMet
             ? new(CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin, "candidate_meets_reference_margin", decodeSpeed)
             : new(CandidateUtilityComparisonDisposition.NoWinner, "candidate_does_not_meet_reference_margin", decodeSpeed);
+    }
+
+    private static bool CacheConditionsDiffer(CandidatePerformanceSample challenger, CandidatePerformanceSample reference)
+    {
+        if (challenger.CachedPromptTokens is not int challengerReuse ||
+            reference.CachedPromptTokens is not int referenceReuse)
+            return false;
+        if ((challengerReuse == 0) != (referenceReuse == 0))
+            return true;
+        // PerformanceReady already checked the receipt counters for shape
+        // and coherence. Int32 by Int32 products are exactly bounded by Int64.
+        return challenger.WholePromptTokens is > 0 and int challengerWhole
+            && reference.WholePromptTokens is > 0 and int referenceWhole
+            && (long)challengerReuse * referenceWhole != (long)referenceReuse * challengerWhole;
     }
 
     private static CandidateDecodeSpeedComparison? CompareDecodeSpeed(CandidatePerformanceEvidence candidate,

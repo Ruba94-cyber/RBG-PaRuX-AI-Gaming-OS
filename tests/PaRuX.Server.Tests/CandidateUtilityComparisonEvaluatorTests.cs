@@ -33,17 +33,25 @@ public sealed class CandidateUtilityComparisonEvaluatorTests
     }
 
     [Theory]
-    [InlineData(0, 5, false, false)]
-    [InlineData(5, 0, false, false)]
-    [InlineData(5, 5, true, false)] // Same total reused tokens, but in different repetitions.
-    [InlineData(0, 0, false, true)]
-    [InlineData(5, 5, false, true)]
-    [InlineData(5, null, false, true)]
-    [InlineData(null, 5, false, true)]
-    [InlineData(0, null, false, true)]
-    [InlineData(null, null, false, true)]
-    public void Persisted_cache_receipts_refuse_only_known_zero_versus_positive_reuse_in_a_matched_repetition(
-        int? challengerReuse, int? referenceReuse, bool differentRepetition, bool comparable)
+    [InlineData(0, 5, false, false, 0, 0)]
+    [InlineData(5, 0, false, false, 0, 0)]
+    [InlineData(5, 5, true, false, 0, 0)] // Same total reused tokens, but in different repetitions.
+    [InlineData(0, 0, false, true, 0, 0)]
+    [InlineData(5, 5, false, true, 0, 0)]
+    [InlineData(5, null, false, true, 0, 0)]
+    [InlineData(null, 5, false, true, 0, 0)]
+    [InlineData(0, null, false, true, 0, 0)]
+    [InlineData(null, null, false, true, 0, 0)]
+    [InlineData(48, 32, false, false, 128, 128)]
+    [InlineData(32, 48, false, false, 128, 128)]
+    [InlineData(48, 32, false, false, 128, 256)]
+    [InlineData(32, 32, false, false, 128, 256)]
+    [InlineData(32, 64, false, true, 128, 256)] // Equal observed reuse shares, different tokenizers.
+    [InlineData(32, 64, false, true, 128, -1)] // Whole count absent: no exact fraction.
+    [InlineData(0, 32, false, false, -1, -1)] // Known zero vs positive still needs no denominator.
+    public void Persisted_cache_receipts_refuse_known_different_reuse_conditions_in_a_matched_repetition(
+        int? challengerReuse, int? referenceReuse, bool differentRepetition, bool comparable,
+        int challengerWhole, int referenceWhole)
     {
         CandidateUtilityComparisonSubject challenger = Subject(Identity("candidate"), 10000, 300);
         CandidateUtilityComparisonSubject incumbent = Subject(Identity("reference"), 10000, 500);
@@ -51,15 +59,16 @@ public sealed class CandidateUtilityComparisonEvaluatorTests
         Ttft(incumbent.Performance!, 100);
         Decode(challenger.Performance!, 30);
         Decode(incumbent.Performance!, 60);
-        static void SetCache(CandidatePerformanceSample sample, int? cached)
+        static void SetCache(CandidatePerformanceSample sample, int? cached, int whole = 0)
         {
             sample.CachedPromptTokens = cached;
-            sample.WholePromptTokens = cached.HasValue ? sample.PromptTokens + cached.Value : null;
+            sample.WholePromptTokens = whole > 0 ? whole
+                : whole < 0 || cached is null ? null : sample.PromptTokens + cached.Value;
         }
 
         int incumbentIndex = differentRepetition ? 2 : 1;
-        SetCache(challenger.Performance!.Samples[1], challengerReuse);
-        SetCache(incumbent.Performance!.Samples[incumbentIndex], referenceReuse);
+        SetCache(challenger.Performance!.Samples[1], challengerReuse, challengerWhole);
+        SetCache(incumbent.Performance!.Samples[incumbentIndex], referenceReuse, referenceWhole);
         if (differentRepetition)
         {
             SetCache(challenger.Performance.Samples[2], 0);
@@ -77,6 +86,10 @@ public sealed class CandidateUtilityComparisonEvaluatorTests
             incumbent = incumbent with { Performance = ledger.Performance.Single(row => row.Identity.CandidateKey == incumbent.Identity.CandidateKey) };
             Assert.Equal(challengerReuse, challenger.Performance!.Samples[1].CachedPromptTokens);
             Assert.Equal(referenceReuse, incumbent.Performance!.Samples[incumbentIndex].CachedPromptTokens);
+            if (challengerWhole != 0)
+                Assert.Equal(challengerWhole < 0 ? (int?)null : challengerWhole, challenger.Performance.Samples[1].WholePromptTokens);
+            if (referenceWhole != 0)
+                Assert.Equal(referenceWhole < 0 ? (int?)null : referenceWhole, incumbent.Performance.Samples[incumbentIndex].WholePromptTokens);
             var observed = new DateTimeOffset(2026, 12, 8, 0, 0, 0, TimeSpan.Zero);
             foreach (DateTimeOffset? observation in new DateTimeOffset?[] { observed, null })
             {

@@ -1,3 +1,8 @@
+## 2026-12-17 — Compare measured prompt reuse fairly
+
+- BIC-16: Exact matched repetitions cannot choose a latency/speed winner when both receipts positively show different reused prompt fractions. Preserve explicit zero-versus-positive refusal, compatible equal fractions with differing tokenizer totals, and explicit unknown state when receipt counters are missing. Review explains that the timings cannot be compared; no new ranking, authority, or cold attestation.
+- Validation: 76/76 exact evaluator, JSON reopen and proof/shortlist checks (72/76 before); 238/238 discovery/presentation checks (236/238 before); active execution-plan contract 7/7. Live model inference, timings, WinUI and AUTO: NOT RUN.
+
 ## 2026-12-17 — Count each reported Coverlet method line once
 
 - Release evidence: Require a canonical positive source line identity and reject duplicates per method in strict branch recount. Different methods may share a line; class summary mirrors remain excluded. This follows the [Coverlet Cobertura reporter](https://github.com/coverlet-coverage/coverlet/blob/master/src/coverlet.core/Reporters/CoberturaReporter.cs), which emits the method's source line dictionary. Aggregate-only diagnostics and the 90% requirement are unchanged.
