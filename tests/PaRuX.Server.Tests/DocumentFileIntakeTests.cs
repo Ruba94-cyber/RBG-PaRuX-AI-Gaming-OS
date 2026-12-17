@@ -126,6 +126,90 @@ public sealed class DocumentFileIntakeTests : IDisposable
         Assert.Equal(8, target.Length);
     }
 
+    [Fact]
+    public async Task Reimporting_the_exact_file_reuses_the_existing_citation_without_another_copy()
+    {
+        string managed = Path.Combine(_root.FullName, "managed");
+        string selected = Path.Combine(_root.CreateSubdirectory("source").FullName, "notes.txt");
+        File.WriteAllText(selected, "FOLDERREUSE calibrates the optical sensor.");
+        var visit = new DocumentFileImportVisit().Capture();
+        Assert.Equal(new DocumentFileIntakeResult(1, 0), DocumentFileIntake.Stage([selected], managed, visit));
+        string stored = Assert.Single(Directory.GetFiles(managed));
+        DateTime stamp = File.GetLastWriteTimeUtc(stored);
+        using var index = new KnowledgeIndex(Path.Combine(_root.FullName, "documents.db"));
+        await index.IndexFolderAsync("same-collection", managed);
+        var before = Assert.Single(index.Search("FOLDERREUSE", KnowledgeSearchMode.Exact));
+
+        var retry = DocumentFileIntake.Stage([selected], managed, visit);
+        Assert.Equal(0, retry.Copied);
+        Assert.Equal(1, retry.Reused);
+        Assert.Equal(0, retry.Skipped);
+        Assert.True(retry.HasCollectionFiles);
+        Assert.Equal(stored, Assert.Single(Directory.GetFiles(managed)));
+        Assert.Equal(stamp, File.GetLastWriteTimeUtc(stored));
+        Assert.Equal(File.ReadAllText(selected), File.ReadAllText(stored));
+        Assert.Contains("identical file(s)", retry.Summary(DocumentFileIndexRequest.NotConfirmed, false));
+        Assert.Contains("Indexing was not confirmed", retry.Summary(DocumentFileIndexRequest.NotConfirmed, false));
+        Assert.DoesNotContain("copied into", retry.Summary(DocumentFileIndexRequest.NotConfirmed, false));
+        Assert.Contains("riutilizzati", retry.Summary(DocumentFileIndexRequest.Acknowledged, true));
+        Assert.Contains("Attendi lo stato", retry.Summary(DocumentFileIndexRequest.Acknowledged, true));
+
+        Assert.Equal(1, (await index.IndexFolderAsync("same-collection", managed)).Unchanged);
+        Assert.Equal(before.ChunkId, Assert.Single(index.Search("FOLDERREUSE", KnowledgeSearchMode.Exact)).ChunkId);
+    }
+
+    [Fact]
+    public void Same_length_different_tail_copies_the_entire_input_after_comparison()
+    {
+        string managed = _root.CreateSubdirectory("managed").FullName;
+        string input = Path.Combine(_root.CreateSubdirectory("source").FullName, "notes.txt");
+        string prior = Path.Combine(managed, "notes.txt");
+        string common = new string('a', 70_000);
+        File.WriteAllText(input, common + "changed");
+        File.WriteAllText(prior, common + "initial");
+
+        var result = DocumentFileIntake.Stage([input], managed, new DocumentFileImportVisit().Capture());
+        Assert.Equal(new DocumentFileIntakeResult(1, 0), result);
+        Assert.Equal(common + "initial", File.ReadAllText(prior));
+        Assert.Equal(common + "changed", File.ReadAllText(Path.Combine(managed, "notes (1).txt")));
+    }
+
+    [Fact]
+    public void A_directory_at_the_primary_name_does_not_authorize_reuse_or_replacement()
+    {
+        string managed = _root.CreateSubdirectory("managed").FullName;
+        string prior = Directory.CreateDirectory(Path.Combine(managed, "notes.txt")).FullName;
+        string preserved = Path.Combine(prior, "untouched.txt");
+        string selected = Path.Combine(_root.FullName, "notes.txt");
+        File.WriteAllText(selected, "note");
+        File.WriteAllText(preserved, "note");
+
+        var result = DocumentFileIntake.Stage([selected], managed, new DocumentFileImportVisit().Capture());
+        Assert.Equal(new DocumentFileIntakeResult(1, 0), result);
+        Assert.Equal("note", File.ReadAllText(preserved));
+        Assert.Equal("note", File.ReadAllText(Path.Combine(managed, "notes (1).txt")));
+    }
+
+    [Fact]
+    public void Reuse_rejects_a_length_change_or_retirement_without_reading_another_comparison_chunk()
+    {
+        byte[] bytes = Enumerable.Repeat((byte)72, 130_000).ToArray();
+        using var source = new MemoryStream(bytes);
+        using var target = new MemoryStream(bytes);
+        Assert.False(DocumentFileIntake.MatchExactBytes(source, target, 0, () => true));
+        Assert.False(DocumentFileIntake.MatchExactBytes(source, target, DocumentFileIntake.MaximumBytes + 1, () => true));
+        Assert.Equal(0, source.Position);
+        Assert.Equal(0, target.Position);
+
+        Assert.False(DocumentFileIntake.MatchExactBytes(source, target, bytes.Length, () => target.Position == 0));
+        Assert.Equal(65_536, source.Position);
+        Assert.Equal(65_536, target.Position);
+        source.Position = 0;
+        using var changing = new ChangingLengthStream(bytes);
+        Assert.False(DocumentFileIntake.MatchExactBytes(source, changing, bytes.Length, () => true));
+        Assert.Equal(bytes.Length, changing.Position);
+    }
+
     private sealed class ChangingLengthStream(byte[] source) : MemoryStream(source)
     {
         public override long Length => base.Length + (Position == base.Length ? 1 : 0);

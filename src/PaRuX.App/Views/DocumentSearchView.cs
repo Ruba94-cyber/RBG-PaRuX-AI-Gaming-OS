@@ -982,10 +982,10 @@ namespace PaRuX.Views
             var stillStaging = _fileImportVisit.Capture();
             var staged = await Task.Run(() => DocumentFileIntake.Stage(selected, destination, stillStaging));
             if (!current()) return;
-            if (staged.Copied == 0)
+            if (!staged.HasCollectionFiles)
             {
-                _status.Text = T("No file could be copied. Select a supported, nonempty local file.",
-                    "Nessun file copiato. Seleziona un file locale supportato e non vuoto.");
+                _status.Text = T("No file could be copied or reused. Select a supported, nonempty local file.",
+                    "Nessun file copiato o riutilizzato. Seleziona un file locale supportato e non vuoto.");
                 return;
             }
 

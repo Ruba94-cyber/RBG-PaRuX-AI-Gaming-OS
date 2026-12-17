@@ -41,14 +41,22 @@ internal sealed class DocumentFileImportVisit
     }
 }
 
-internal readonly record struct DocumentFileIntakeResult(int Copied, int Skipped)
+internal readonly record struct DocumentFileIntakeResult(int Copied, int Skipped, int Reused = 0)
 {
+    internal bool HasCollectionFiles => Copied > 0 || Reused > 0;
+
     internal string Summary(DocumentFileIndexRequest state, bool italian)
     {
         string T(string en, string it) => italian ? it : en;
         string initial = Copied.ToString(CultureInfo.CurrentCulture) + T(
-            " file(s) copied into “dropped-documents”. Originals were not changed.",
-            " file copiati in “dropped-documents”. Gli originali non sono stati modificati.");
+            " file(s) copied into “dropped-documents”.", " file copiati in “dropped-documents”.");
+        if (Reused > 0)
+        {
+            string existing = Reused.ToString(CultureInfo.CurrentCulture) + T(
+                " identical file(s) already in the collection and reused.", " file identici già nella raccolta e riutilizzati.");
+            initial = Copied == 0 ? existing : initial + " " + existing;
+        }
+        initial += T(" Originals were not changed.", " Gli originali non sono stati modificati.");
         string index = state switch
         {
             DocumentFileIndexRequest.Acknowledged => T(
@@ -78,7 +86,7 @@ internal static class DocumentFileIntake
     internal static DocumentFileIntakeResult Stage(IReadOnlyList<string> selected, string destination,
         DocumentFileImportVisit.Lease visit)
     {
-        int copied = 0, skipped = 0;
+        int copied = 0, skipped = 0, reused = 0;
         foreach (string path in selected)
         {
             if (!visit.IsCurrent()) break;
@@ -102,6 +110,12 @@ internal static class DocumentFileIntake
                 if (!EnsureOrdinaryDirectory(destination, visit.IsCurrent)
                     || Path.GetDirectoryName(destination) is not { } stageDirectory)
                 { skipped++; continue; }
+
+                // An exact retry can reuse only the existing primary file.
+                // Never scan other collection entries or trust a filename match.
+                if (TryReusePrimary(source, length, Path.Combine(destination, name), visit, () => reused++))
+                    continue;
+                if (!visit.IsCurrent()) break;
 
                 // A partial copy is never visible in the indexed collection.
                 string stagePath = Path.Combine(stageDirectory, ".parux-intake-" + Guid.NewGuid().ToString("N") + ".tmp");
@@ -155,7 +169,69 @@ internal static class DocumentFileIntake
                 }
             }
         }
-        return new(copied, skipped);
+        return new(copied, skipped, reused);
+    }
+
+    private static bool TryReusePrimary(FileStream source, long length, string candidate,
+        DocumentFileImportVisit.Lease visit, Action accept)
+    {
+        if (!visit.IsCurrent()) return false;
+        try
+        {
+            if (!IsOrdinaryPath(candidate, directory: false)) return false;
+            // Use the same ordinary/no-recall verified read handle used for
+            // imports. On Windows both readers deny write and delete sharing.
+            using var existing = OpenSource(candidate);
+            if (!IsOrdinaryPath(candidate, directory: false) || existing.Length != length) return false;
+            DateTime sourceWrite = File.GetLastWriteTimeUtc(source.SafeFileHandle);
+            DateTime existingWrite = File.GetLastWriteTimeUtc(existing.SafeFileHandle);
+            if (!MatchExactBytes(source, existing, length, visit.IsCurrent)) return false;
+            return visit.TryPublish(() =>
+            {
+                if (source.Length != length || existing.Length != length
+                    || sourceWrite != File.GetLastWriteTimeUtc(source.SafeFileHandle)
+                    || existingWrite != File.GetLastWriteTimeUtc(existing.SafeFileHandle)
+                    || !IsOrdinaryPath(candidate, directory: false))
+                    throw new IOException("The existing document changed while checking the collection.");
+                accept();
+            });
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            // An unavailable or unstable collection file never earns reuse.
+            // Fresh-copy publication still uses its non-overwriting name logic.
+            return false;
+        }
+        finally { source.Position = 0; }
+    }
+
+    internal static bool MatchExactBytes(Stream first, Stream second, long admittedLength, Func<bool> current)
+    {
+        if (admittedLength is <= 0 or > MaximumBytes || !current()
+            || first.Length != admittedLength || second.Length != admittedLength) return false;
+        byte[] left = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
+        byte[]? right = null;
+        try
+        {
+            right = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
+            long remaining = admittedLength;
+            while (remaining > 0)
+            {
+                if (!current()) return false;
+                int count = (int)Math.Min(remaining, CopyBufferSize);
+                first.ReadExactly(left.AsSpan(0, count));
+                if (!current()) return false;
+                second.ReadExactly(right.AsSpan(0, count));
+                if (!left.AsSpan(0, count).SequenceEqual(right.AsSpan(0, count))) return false;
+                remaining -= count;
+            }
+            return current() && first.Length == admittedLength && second.Length == admittedLength;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(left, clearArray: true);
+            if (right != null) ArrayPool<byte>.Shared.Return(right, clearArray: true);
+        }
     }
 
     internal static bool CopyExactly(Stream source, Stream target, long admittedLength, Func<bool> current)

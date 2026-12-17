@@ -1,3 +1,9 @@
+## 2026-12-17 — Reuse an exact managed document for import retries
+
+- BIC-08: Compare bounded bytes under the current import visit against only the available ordinary same-name file in the managed collection. A match is reported as reused rather than copied; different or inadmissible observations do not grant reuse or overwrite another file. An all-reused batch can retry the existing index registration/acknowledgment flow, not claim completion.
+- Validation: 20/20 linked checks (15 existing plus one expected wiring oracle failure on the exact parent), including stable citation ID in real disposable SQLite and same-length different bytes. A separate supplemental synthetic Linux symlink case passed. Two production syntax checks and active execution-plan contract 7/7. Live Core, WinUI and Windows file sharing/no-recall: NOT RUN.
+- Separate managed check at exact public `3285cab4361f73eb821f870e8085a88aebf1ba27` (`2afe6e6e477ce1f471f4e1a262b375f0f0e80584`): current tracked Contracts, Intelligence and Core compiled with project resources under managed Linux Roslyn, zero errors and 11 CS1701 framework identity warnings. Actual four focused test classes for EXL3 events, direct bridge, strict SSE and external usage: 244 passed, zero failed. No process/model/provider launched and no native Windows, full suite, coverage or release result.
+
 ## 2026-12-17 — Keep the reviewed controller and hiding consent on one device
 
 - Exact controller reorder keeps the active selection, but an absent or duplicated identity retires it until the operator explicitly chooses a uniquely observed device. Unsaved mapping values remain intact. Optional HidHide consent is cleared on selection change and is checked against the exact selected device before forwarding. No changes to Playnite, TV rules, persisted mappings or initial eligible selection.
