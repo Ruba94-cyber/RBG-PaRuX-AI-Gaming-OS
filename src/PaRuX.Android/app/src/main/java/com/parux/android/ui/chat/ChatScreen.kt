@@ -748,9 +748,11 @@ private fun Composer(
                 maxLines = 6
             )
         }
-        // Only this private field receives the clipboard boundary; the ordinary
-        // composer and other text fields keep the Android default behavior.
-        if (incognito) PrivateComposerClipboard(field) else field(Modifier)
+        // Scope both protections to the private field. IME privacy is a
+        // request to the keyboard, not a guarantee about its own retention.
+        if (incognito) PrivateComposerIme {
+            PrivateComposerClipboard(field)
+        } else field(Modifier)
         Spacer(Modifier.width(4.dp))
         if (isStreaming) IconButton(onClick = onStop) { Icon(Icons.Default.Stop, contentDescription = stringResource(R.string.common_stop)) }
         else IconButton(onClick = onSend, enabled = !isMutatingHistory && (text.isNotBlank() || hasAttachment)) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.common_send)) }
