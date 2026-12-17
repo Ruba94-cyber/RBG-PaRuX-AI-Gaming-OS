@@ -8,6 +8,71 @@ namespace PaRuX.Server.Tests;
 public sealed class TextStoryboardPlanningTests
 {
     [Theory]
+    [InlineData("Show storyboard scenes 2 to 3.", 2, "Lamp", "Hill")]
+    [InlineData("Mostra le scene dalla 1 alla 2 dello storyboard.", 1, "Pier", "Lamp")]
+    public void Normal_chat_reads_only_the_requested_exact_saved_range(string prompt, int first, string a, string b)
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        foreach (string title in new[] { "Pier", "Lamp", "Hill" })
+            Apply(owner, new("scene", $"{title}|At dawn|Track left"));
+        string json = System.Text.Json.JsonSerializer.Serialize(owner);
+        var persisted = System.Text.Json.JsonSerializer.Deserialize<Conversation>(json)!;
+        var board = ReadTextStoryboard(owner).Active!;
+        var route = Parse(prompt, RouteKind.ChatNormal, hasTextStoryboard: true);
+        Assert.Equal(Story, route.Action);
+        var review = TextStoryboardPlanning.ReadSavedTextSelection(owner, persisted, board, ParseStoryCommand(route.Prompt))!.Value;
+        Assert.True(review.Valid);
+        Assert.Equal(first, review.First);
+        Assert.Equal(new[] { a, b }, review.Scenes.Select(scene => scene.Title));
+        Assert.Equal(json, System.Text.Json.JsonSerializer.Serialize(owner));
+        Assert.Equal(json, System.Text.Json.JsonSerializer.Serialize(persisted));
+    }
+
+    [Fact]
+    public void Saved_outline_distinguishes_invalid_empty_stale_private_and_other_conversation()
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Conversation Snapshot() => System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(owner))!;
+        var empty = ReadTextStoryboard(owner).Active!;
+        var emptyReview = TextStoryboardPlanning.ReadSavedTextSelection(owner, Snapshot(), empty, new("checklist", ""))!.Value;
+        Assert.True(emptyReview.Valid);
+        Assert.Empty(emptyReview.Scenes);
+        Apply(owner, new("scene", "Pier|Still|Motion"));
+        var persisted = Snapshot();
+        var board = ReadTextStoryboard(owner).Active!;
+        Assert.False(TextStoryboardPlanning.ReadSavedTextSelection(owner, persisted, board, new("show-scenes", "", 2, 1))!.Value.Valid);
+        Assert.False(TextStoryboardPlanning.ReadSavedTextSelection(owner, persisted, board, new("show-scenes", "", 1, 2))!.Value.Valid);
+        var number = new StoryCommand("show-scene", "", 1);
+        Assert.Equal("Still", Assert.Single(TextStoryboardPlanning.ReadSavedTextSelection(owner, persisted, board, number)!.Value.Scenes).Still);
+        Assert.Null(TextStoryboardPlanning.ReadSavedTextSelection(owner, new Conversation(), board, number));
+        persisted.IsIncognito = true;
+        Assert.Null(TextStoryboardPlanning.ReadSavedTextSelection(owner, persisted, board, number));
+        persisted.IsIncognito = false;
+        Apply(owner, new(TextStoryRenameCommand, "New title"));
+        Assert.Null(TextStoryboardPlanning.ReadSavedTextSelection(owner, persisted, board, number));
+    }
+
+    [Fact]
+    public void Existing_outline_actions_require_an_exact_read_only_checkpoint_and_never_run_a_model()
+    {
+        string source = Source("ChatSession.TextStoryboard.cs");
+        int begin = source.IndexOf("private void ShowSavedTextStoryboardOutline", StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        string body = source[begin..source.IndexOf("private void ShowSavedTextStoryboardProgress", begin, StringComparison.Ordinal)];
+        Assert.Contains("ShowSavedTextStoryboardOutline(owner, visit, plan, command)", source[..begin]);
+        Assert.Contains("ConversationRevision == visit && !owner.IsIncognito", body);
+        Assert.Contains("CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true)", body);
+        Assert.Contains("ReadSavedTextSelection(owner, checkpoint.Conversation, board, command)", body);
+        Assert.Contains("?.Identity != checkpoint.Identity", body);
+        Assert.Contains("persist: false", body);
+        Assert.DoesNotContain("SaveTextStoryboard", body);
+        Assert.DoesNotContain("RunTurnAsync", body);
+    }
+
+    [Theory]
     [InlineData("Show storyboard progress?", 0)]
     [InlineData("Mostra l’avanzamento dello storyboard.", 3)]
     [InlineData("Mostra l'avanzamento dello storyboard", MaximumScenes)]

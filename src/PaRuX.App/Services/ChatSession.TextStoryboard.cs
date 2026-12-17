@@ -50,30 +50,7 @@ public sealed partial class ChatSession
 
         if (plan is not null && command.Operation is ("show" or "show-scenes" or "show-scene" or "checklist"))
         {
-            if (command.Operation == "show-scene" && NumberedScene(plan, command.Number) is { } scene)
-            {
-                RecordStoryNotice(T($"Scene {command.Number}: {scene.Title}\nImage description: {scene.Still}\nMovement: {scene.Motion}\nText only. No media was opened.",
-                    $"Scena {command.Number}: {scene.Title}\nDescrizione dell’immagine: {scene.Still}\nMovimento: {scene.Motion}\nSolo testo. Nessun media è stato aperto."),
-                    persist: false);
-                return true;
-            }
-
-            if (command.Operation == "show-scene" || (command.Operation == "show-scenes"
-                && (command.Number < 1 || command.Destination > plan.Scenes.Count)))
-            {
-                RecordStoryNotice(T("That selection is outside the current text-only storyboard.",
-                    "La selezione non rientra nello storyboard testuale corrente."), error: true, persist: false);
-                return true;
-            }
-
-            int first = command.Operation == "show-scenes" ? command.Number : 1;
-            int count = command.Operation == "show-scenes" ? command.Destination - first + 1 : plan.Scenes.Count;
-            var outline = plan.Scenes.Skip(first - 1).Take(count).Select((outlineScene, i) => $"{first + i}. {outlineScene.Title}");
-            RecordStoryNotice(T($"Text-only storyboard: {plan.Title}", $"Storyboard testuale: {plan.Title}") + "\n"
-                + (count == 0 ? T("No scenes yet.", "Nessuna scena per ora.") : string.Join("\n", outline))
-                + "\n" + T("Use Show storyboard scene N for its full text. No render or reference is bound to this draft.",
-                    "Scrivi Mostra la scena N dello storyboard per leggere tutto il testo. Nessun rendering o riferimento è associato a questa bozza."),
-                persist: false);
+            ShowSavedTextStoryboardOutline(owner, visit, plan, command);
             return true;
         }
 
@@ -181,6 +158,50 @@ public sealed partial class ChatSession
         }
         return true;
     }
+    private void ShowSavedTextStoryboardOutline(Conversation owner, long visit, Storyboard board, StoryCommand command)
+    {
+        bool Current() => ReferenceEquals(Conversation, owner) && ConversationRevision == visit && !owner.IsIncognito
+            && !IsBusy && !_characterIntake && _comicDiscussion is null && !GamingManager.Current.IsActive;
+
+        lock (_persistGate)
+        {
+            if (!Current()) return;
+            var checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true);
+            if (!Current()) return;
+            if (checkpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                || TextStoryboardPlanning.ReadSavedTextSelection(owner, checkpoint.Conversation, board, command) is not { } review)
+            {
+                RecordStoryNotice(T("The exact saved text storyboard could not be verified.",
+                    "Non è stato possibile verificare lo storyboard testuale salvato."), error: true, persist: false);
+                return;
+            }
+
+            if (HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true)?.Identity != checkpoint.Identity
+                || !Current() || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)) return;
+            if (!review.Valid)
+            {
+                RecordStoryNotice(T("That selection is outside the saved text-only storyboard.",
+                    "La selezione non rientra nello storyboard testuale salvato."), error: true, persist: false);
+                return;
+            }
+
+            if (command.Operation == "show-scene" && review.Scenes is [var scene])
+            {
+                RecordStoryNotice(T($"Scene {review.First}: {scene.Title}\nImage description: {scene.Still}\nMovement: {scene.Motion}\nSaved text only. No media was opened.",
+                    $"Scena {review.First}: {scene.Title}\nDescrizione dell’immagine: {scene.Still}\nMovimento: {scene.Motion}\nSolo testo salvato. Nessun media è stato aperto."),
+                    persist: false);
+                return;
+            }
+
+            var outline = review.Scenes.Select((item, i) => $"{review.First + i}. {item.Title}");
+            RecordStoryNotice(T($"Saved text storyboard: {board.Title}", $"Storyboard testuale salvato: {board.Title}") + "\n"
+                + (review.Scenes.Length == 0 ? T("No scenes yet.", "Nessuna scena per ora.") : string.Join("\n", outline))
+                + "\n" + T("Use Show storyboard scene N for its full text. No render or reference is bound to this draft.",
+                    "Scrivi Mostra la scena N dello storyboard per leggere tutto il testo. Nessun rendering o riferimento è associato a questa bozza."),
+                persist: false);
+        }
+    }
+
     private void ShowSavedTextStoryboardProgress(Conversation owner, long visit, Storyboard board)
     {
         bool Current() => ReferenceEquals(Conversation, owner) && ConversationRevision == visit && !owner.IsIncognito

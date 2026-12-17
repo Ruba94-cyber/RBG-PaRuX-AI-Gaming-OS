@@ -241,6 +241,26 @@ internal static class TextStoryboardPlanning
             ? DescribeScenePair(pair.First, pair.Second, first, second) : null;
     }
 
+    internal static (bool Valid, int First, Scene[] Scenes)? ReadSavedTextSelection(
+        Conversation owner, Conversation persisted, Storyboard reviewed, StoryCommand command)
+    {
+        if (!IsExactSavedTextBoard(owner, persisted, reviewed)) return null;
+
+        var (first, last) = command.Operation switch
+        {
+            "show" or "checklist" => (1, reviewed.Scenes.Count),
+            "show-scene" => (command.Number, command.Number),
+            "show-scenes" => (command.Number, command.Destination),
+            _ => (0, 0)
+        };
+        if (last == 0 && command.Operation is ("show" or "checklist"))
+            return (true, 1, []);
+        if (first < 1 || last < first || last > reviewed.Scenes.Count)
+            return (false, 0, []);
+
+        return (true, first, reviewed.Scenes.Skip(first - 1).Take(last - first + 1).ToArray());
+    }
+
     internal static (int SceneCount, int RemainingSlots)? ReadSavedTextProgress(
         Conversation owner, Conversation persisted, Storyboard reviewed) =>
         IsExactSavedTextBoard(owner, persisted, reviewed)

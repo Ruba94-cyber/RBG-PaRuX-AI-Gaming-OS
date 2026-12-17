@@ -1,3 +1,9 @@
+## 2026-12-17 — Bind text-only storyboard outlines and ranges to exact saved history
+
+Existing show/checklist/single/range instructions require the same durable current board and recheck its checkpoint before display. The selected ordinals and empty-board guidance remain precise; unsaved, stale and foreign evidence is not displayed. No media or write. Exact managed parser/projection and wiring: 128/128 across four classes; three complete changed C# files parsed cleanly and actual test link verified. Release-plan contracts: 7/7. Live WinUI/Windows: NOT RUN.
+
+Base `04295b066`.
+
 ## 2026-12-17 — Search exact saved single-file diffs with spaces in the path
 
 A saved canonical single-file diff can use literal changed/context search even with internal path spaces. Exact symmetric headers, tabbed markers and position checks use the existing read-only admission; it creates no picker and does not broaden Apply. Actual managed planner/path/search and wiring fixtures: 43/43 versus 41/43 before. Release-plan contracts: 7/7. Live WinUI/workspace: NOT RUN.
