@@ -732,7 +732,11 @@ namespace PaRuX.Services
 
         internal sealed record SavedDiffContextLine(int? OldLine, int? NewLine, bool IsMatch,
             string? EscapedRecord, bool HasNoFinalNewline);
-        internal sealed record SavedDiffSearchResult(int Total, IReadOnlyList<SavedDiffChangedLine> Results);
+        internal sealed record SavedDiffMatchingFile(int ScopeIndex, string FileLabel, int Total);
+        internal sealed record SavedDiffSearchResult(int Total, IReadOnlyList<SavedDiffChangedLine> Results)
+        {
+            internal IReadOnlyList<SavedDiffMatchingFile> MatchingFiles { get; init; } = [];
+        }
 
         internal sealed class SavedDiffSnapshot
         {
@@ -769,6 +773,8 @@ namespace PaRuX.Services
                 string? selectedFile = fileScopeIndex == 0 ? null : NavigationFiles![fileScopeIndex - 1].Path;
                 int total = 0;
                 var results = new List<SavedDiffChangedLine>();
+                var matchesByFile = selectedFile is null && NavigationFiles is not null
+                    ? new Dictionary<string, int>(StringComparer.Ordinal) : null;
                 foreach (CodingReviewHunk hunk in _hunks)
                 {
                     if (selectedFile is not null && !string.Equals(hunk.RelativePath, selectedFile, StringComparison.Ordinal))
@@ -796,6 +802,10 @@ namespace PaRuX.Services
                             || !record[1..].Contains(query.AsSpan(), StringComparison.Ordinal)) continue;
 
                         total++;
+                        // Keep file counts beyond the display cap so a later
+                        // matching file is never hidden by a busy earlier one.
+                        if (matchesByFile is not null)
+                            matchesByFile[hunk.RelativePath] = matchesByFile.GetValueOrDefault(hunk.RelativePath) + 1;
                         if (results.Count >= MaximumSearchResults) continue;
                         var match = new SavedDiffChangedLine(_fileLabels[hunk.RelativePath], newLine ?? oldLine.GetValueOrDefault(),
                             marker == '+', EscapeRecord(record), NextIsNoFinalNewline(rest))
@@ -804,7 +814,12 @@ namespace PaRuX.Services
                         results.Add(match);
                     }
                 }
-                return new(total, results.AsReadOnly());
+                var matchingFiles = new List<SavedDiffMatchingFile>();
+                if (matchesByFile is not null && NavigationFiles is { } files)
+                    for (int i = 0; i < files.Count; i++)
+                        if (matchesByFile.TryGetValue(files[i].Path, out int count))
+                            matchingFiles.Add(new(i + 1, files[i].Label, count));
+                return new(total, results.AsReadOnly()) { MatchingFiles = matchingFiles.AsReadOnly() };
             }
 
             // Only a result instance emitted by this snapshot locates a row. A

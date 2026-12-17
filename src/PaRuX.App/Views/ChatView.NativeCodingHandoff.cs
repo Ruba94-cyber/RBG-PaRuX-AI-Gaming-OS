@@ -943,6 +943,16 @@ namespace PaRuX.Views
                 "Chat_CodingTask_SavedDiff_PreviousChange");
             var next = AutoId(new Button { Content = T("Next match", "Risultato successivo"), IsEnabled = false },
                 "Chat_CodingTask_SavedDiff_NextChange");
+            var matchingFiles = AutoId(new ComboBox
+            {
+                Header = T("Files with saved matches", "File con risultati salvati"),
+                HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed
+            }, "Chat_CodingTask_SavedDiff_MatchingFiles");
+            var narrow = AutoId(new Button
+            {
+                Content = T("Show matches in selected file", "Mostra risultati nel file selezionato"),
+                IsEnabled = false, Visibility = Visibility.Collapsed
+            }, "Chat_CodingTask_SavedDiff_NarrowToMatchingFile");
             var status = AutoId(new TextBlock { TextWrapping = TextWrapping.Wrap }, "Chat_CodingTask_SavedDiff_SearchStatus");
             AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
             var row = AutoId(new TextBlock
@@ -969,7 +979,8 @@ namespace PaRuX.Views
                 Header = T("Find lines in the saved diff", "Trova righe nel diff salvato"),
                 Content = new StackPanel
                 {
-                    Spacing = 6, Children = { query, side, find, navigation, status, row, contextButton, contextView }
+                    Spacing = 6, Children =
+                        { query, side, find, matchingFiles, narrow, navigation, status, row, contextButton, contextView }
                 }
             }, "Chat_CodingTask_SavedDiff_Search");
             CodingHunkReviewPlanner.SavedDiffSearchResult? found = null;
@@ -995,6 +1006,9 @@ namespace PaRuX.Views
                 ClearMatchContext();
                 contextButton.IsEnabled = false;
                 previous.IsEnabled = next.IsEnabled = false;
+                matchingFiles.Items.Clear();
+                matchingFiles.Visibility = narrow.Visibility = Visibility.Collapsed;
+                narrow.IsEnabled = false;
                 find.IsEnabled = query.Text.Length > 0;
             }
             void RenderMatch()
@@ -1022,7 +1036,7 @@ namespace PaRuX.Views
             side.SelectionChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };
             fileScope.SelectionChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };
             panel.Collapsed += (_, _) => { if (OwnsPanel()) ClearResults(); };
-            find.Click += (_, _) =>
+            void FindMatches()
             {
                 if (!OwnsPanel() || !panel.IsExpanded || !find.IsEnabled) return;
                 ClearResults();
@@ -1044,7 +1058,36 @@ namespace PaRuX.Views
                     status.Text = contextOnly
                         ? T("No saved context line matches this text.", "Nessuna riga di contesto salvata corrisponde al testo.")
                         : T("No added or removed line matches this text.", "Nessuna riga aggiunta o rimossa corrisponde al testo.");
-                else RenderMatch();
+                else
+                {
+                    if (found.MatchingFiles.Count > 1)
+                    {
+                        foreach (var file in found.MatchingFiles)
+                            matchingFiles.Items.Add($"{file.FileLabel} ({file.Total})");
+                        matchingFiles.Visibility = narrow.Visibility = Visibility.Visible;
+                    }
+                    RenderMatch();
+                }
+            }
+            find.Click += (_, _) => FindMatches();
+            matchingFiles.SelectionChanged += (_, _) =>
+            {
+                if (!OwnsPanel()) return;
+                int index = matchingFiles.SelectedIndex;
+                narrow.IsEnabled = panel.IsExpanded && fileScope.SelectedIndex == 0
+                    && found is not null && index >= 0 && index < found.MatchingFiles.Count;
+            };
+            narrow.Click += (_, _) =>
+            {
+                if (!OwnsPanel() || !panel.IsExpanded || fileScope.SelectedIndex != 0 || !narrow.IsEnabled
+                    || found is null || matchingFiles.SelectedIndex < 0
+                    || matchingFiles.SelectedIndex >= found.MatchingFiles.Count) return;
+                int exactScope = found.MatchingFiles[matchingFiles.SelectedIndex].ScopeIndex;
+                if (exactScope <= 0 || exactScope >= fileScope.Items.Count) return;
+                // This only changes the existing saved snapshot picker. Its
+                // handler clears stale results before rerunning the same search.
+                fileScope.SelectedIndex = exactScope;
+                if (fileScope.SelectedIndex == exactScope) FindMatches();
             };
             previous.Click += (_, _) =>
             {

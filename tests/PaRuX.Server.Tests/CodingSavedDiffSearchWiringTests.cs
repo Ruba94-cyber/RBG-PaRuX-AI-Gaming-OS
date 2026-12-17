@@ -31,6 +31,14 @@ public sealed class CodingSavedDiffSearchWiringTests
         Assert.Contains("previous.Click", search);
         Assert.Contains("next.Click", search);
         Assert.Contains("IsTextSelectionEnabled = false", search);
+        Assert.Contains("found.MatchingFiles.Count > 1", search);
+        Assert.Contains("matchingFiles.Items.Clear()", search);
+        int narrow = search.IndexOf("narrow.Click", StringComparison.Ordinal);
+        int selectScope = search.IndexOf("fileScope.SelectedIndex = exactScope;", narrow, StringComparison.Ordinal);
+        Assert.True(narrow >= 0 && selectScope > narrow);
+        Assert.Contains("!OwnsPanel() || !panel.IsExpanded || fileScope.SelectedIndex != 0", search[narrow..selectScope]);
+        Assert.Contains("found.MatchingFiles[matchingFiles.SelectedIndex].ScopeIndex", search[narrow..selectScope]);
+        Assert.Contains("if (fileScope.SelectedIndex == exactScope) FindMatches();", search[selectScope..]);
         int context = search.IndexOf("contextButton.Click", StringComparison.Ordinal);
         int resolve = search.IndexOf("snapshot.ReadMatchContext(found.Results[selected])", context, StringComparison.Ordinal);
         Assert.True(context >= 0 && resolve > context);

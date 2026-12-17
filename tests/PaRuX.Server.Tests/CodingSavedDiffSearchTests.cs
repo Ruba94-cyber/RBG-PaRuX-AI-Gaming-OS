@@ -8,6 +8,61 @@ public sealed class CodingSavedDiffSearchTests
     private static string File(string path, string body) =>
         $"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n" + body;
 
+    [Theory]
+    [InlineData(false, 130, 2, 0)]
+    [InlineData(true, 130, 2, 1)]
+    public void Matching_file_counts_include_late_records_beyond_the_display_cap(
+        bool context, int earlyCount, int lateCount, int lateOldLineOffset)
+    {
+        string earlyBody = context
+            ? "@@ -1,131 +1,131 @@\n-old\n+new\n" + string.Concat(
+                Enumerable.Range(1, earlyCount).Select(_ => " needle early context\n"))
+            : "@@ -0,0 +1,130 @@\n" + string.Concat(
+                Enumerable.Range(1, earlyCount).Select(_ => "+needle early change\n"));
+        string lateBody = context
+            ? "@@ -50,3 +50,3 @@\n-old\n+new\n needle late context\n needle late context\n"
+            : "@@ -50 +50,2 @@\n-old\n+needle late change\n+needle late change\n";
+        string diff = File("early/same.cs", earlyBody)
+            + File("empty/same.cs", "@@ -1 +1 @@\n-no hit\n+no match\n")
+            + File("late/same.cs", lateBody);
+        var snapshot = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(diff)!;
+        CodingHunkReviewPlanner.SavedDiffSearchResult? Find(int scope) => context
+            ? snapshot.SearchContextLines("needle", scope)
+            : snapshot.SearchChangedLines("needle", CodingHunkReviewPlanner.SavedDiffSearchSide.Added, scope);
+
+        var all = Find(0)!;
+        Assert.Equal(earlyCount + lateCount, all.Total);
+        Assert.Equal(CodingHunkReviewPlanner.SavedDiffSnapshot.MaximumSearchResults, all.Results.Count);
+        Assert.All(all.Results, row => Assert.Equal("early/same.cs", row.FileLabel));
+        Assert.Collection(all.MatchingFiles,
+            file => Assert.Equal(new(1, "early/same.cs", earlyCount), file),
+            file => Assert.Equal(new(3, "late/same.cs", lateCount), file));
+
+        var narrowed = Find(all.MatchingFiles[1].ScopeIndex)!;
+        Assert.Equal(lateCount, narrowed.Total);
+        Assert.Empty(narrowed.MatchingFiles);
+        Assert.All(narrowed.Results, row => Assert.Equal("late/same.cs", row.FileLabel));
+        Assert.Equal(50 + lateOldLineOffset, narrowed.Results[0].Line);
+        Assert.Equal(context ? 51 : (int?)null, narrowed.Results[0].OldContextLine);
+        Assert.Empty(Find(2)!.MatchingFiles);
+        Assert.Empty(Find(2)!.Results);
+    }
+
+    [Fact]
+    public void Matching_file_counts_respect_existing_side_and_empty_filters()
+    {
+        string diff = File("old.cs", "@@ -1 +1 @@\n-needle\n+new\n")
+            + File("new.cs", "@@ -1 +1 @@\n-old\n+needle\n");
+        var snapshot = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(diff)!;
+        Assert.Equal(new(2, "new.cs", 1), Assert.Single(snapshot.SearchChangedLines("needle",
+            CodingHunkReviewPlanner.SavedDiffSearchSide.Added)!.MatchingFiles));
+        Assert.Equal(new(1, "old.cs", 1), Assert.Single(snapshot.SearchChangedLines("needle",
+            CodingHunkReviewPlanner.SavedDiffSearchSide.Removed)!.MatchingFiles));
+        Assert.Empty(snapshot.SearchContextLines("needle")!.MatchingFiles);
+        var oneFile = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(File("old.cs", "@@ -1 +1 @@\n-needle\n+new\n"))!;
+        Assert.Empty(oneFile.SearchChangedLines("needle")!.MatchingFiles);
+    }
+
     [Fact]
     public void Find_changed_rows_across_files_keeps_exact_side_coordinates_and_ignores_context_and_headers()
     {

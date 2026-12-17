@@ -1,3 +1,9 @@
+## 2026-12-17 — Find exact matching files beyond the saved-diff result limit
+
+Count matching files over the already-admitted snapshot before the 128-row display cap. Selecting a result group narrows the existing saved-file scope and reruns the same literal query and side only while its review owns the panel. No new access to files, Git, permissions or Apply. Focused managed planner, read-only and wiring tests: 60/60; extracted real view callback against inert controls: 2/2. Release-plan contracts: 7/7. Live WinUI and actual workspace interaction: NOT RUN.
+
+Base `d75fd1a5a`.
+
 ## 2026-12-17 — Protect Corporate Portable paths under inherited cmd settings
 
 All three generated launchers disable delayed expansion locally before deriving the package path. Finished ZIP validation checks the required preamble and path resolution order; existing Offline, permitted model-transfer, and CPU-only settings are unchanged. Static PowerShell AST and wrapper-policy fixtures: 11/11; the old wrapper fails the inherited-mode check. Release-plan contracts: 7/7. Windows cmd invocation, ZIP production build, no-admin launch and clean-Corporate-machine acceptance: NOT RUN.
