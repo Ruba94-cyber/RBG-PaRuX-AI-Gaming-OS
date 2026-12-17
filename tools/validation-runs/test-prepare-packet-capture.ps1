@@ -47,6 +47,18 @@ $loopback = & $script -Observation LoopbackControl | ConvertFrom-Json -AsHashtab
 Assert-True ($loopback.CoverageLimit.Contains('does not cover egress')) 'Loopback cannot establish egress coverage.'
 $passed++
 
+foreach ($case in @(
+    @{ input = 'eGrEsS'; canonical = 'Egress'; outbound = $true },
+    @{ input = 'loopbackcontrol'; canonical = 'LoopbackControl'; outbound = $false }
+)) {
+    $observed = & $script -Observation $case.input | ConvertFrom-Json -AsHashtable
+    Assert-True ($observed.Observation -ceq $case.canonical) 'Plan must emit the canonical label consumed by the assessor.'
+    Assert-True ((($observed.OwnerProcedure -join ' ') -clike '*seen outbound*') -eq $case.outbound) 'Only egress should require an outbound positive control.'
+    Assert-True (($observed.OwnerProcedure -join ' ') -clike '*no shared boundary second*') 'Plan must match the assessor whole-second separation rules.'
+    Assert-True (-not $observed.Contains('OwnerCommands')) 'Observation canonicalization does not prepare commands.'
+    $passed++
+}
+
 Assert-Rejected { & $script -ComponentId 17 } 'An ID without explicit preparation must be rejected.'
 Assert-Rejected { & $script -PrepareOwnerCommands } 'Explicit preparation without an ID must be rejected.'
 Assert-Rejected { & $script -PrepareOwnerCommands -ComponentId 0 } 'Zero cannot select a component.'

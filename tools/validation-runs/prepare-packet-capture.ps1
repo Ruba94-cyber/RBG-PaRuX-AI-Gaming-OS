@@ -36,12 +36,16 @@ if ($PrepareOwnerCommands.IsPresent -ne $PSBoundParameters.ContainsKey('Componen
     throw 'To prepare owner commands, explicitly specify both -PrepareOwnerCommands and -ComponentId.'
 }
 
+# ValidateSet accepts case-insensitive input, but the JSON assessment
+# consumes the exact observation labels used in the operator summary.
+$canonicalObservation = if ($Observation -eq 'Egress') { 'Egress' } else { 'LoopbackControl' }
+
 $plan = [ordered]@{
     Schema = 1
     Operation = 'PlanOnly'
     CaptureOutcome = 'NOT RUN'
     Target = 'Owner-operated disposable Windows session'
-    Observation = $Observation
+    Observation = $canonicalObservation
     ComponentId = $null
     MaximumWindowSeconds = $WindowSeconds
     PositiveControl = 'NOT RUN'
@@ -62,12 +66,16 @@ $plan = [ordered]@{
     OwnerProcedure = @(
         'For each window, recheck status and filters before starting. Start only in the empty private directory; continue only after a successful start that clearly belongs to you.'
         ('Set an independent timer and stop your own confirmed session within {0} seconds. If the start failed or ownership is uncertain, do not issue stop; inspect status and abort without modifying any session.' -f $WindowSeconds)
-        'Use the first window only for an owner-generated benign positive control on the same component, conditions and address families, using an authorized test endpoint. Do not move to the PaRuX window unless the metadata positively detects that control.'
+        'Use the first window only for an owner-generated benign positive control on the same component, path, address family and transport, using an authorized test endpoint. Do not move to the PaRuX window unless the metadata positively detects that control.'
+        if ($canonicalObservation -ceq 'Egress') {
+            'Before treating a zero count as an observation, confirm that the control was seen outbound. An incoming-only or unknown direction is inconclusive.'
+        }
+        'When recording whole-second bounds in the operator summary, use separate windows with no shared boundary second.'
         'For the second window, manually perform only the PaRuX activity under test. Do not generate the control concurrently. Retain the component, time window, activity and observed limits in a private record.'
         'Check for lost events, circular buffer wrap, unknown attribution and blind paths. Repeat on each relevant IPv4/IPv6, adapter, VPN and virtual path, or report these as not observed.'
         'Keep files private and review locally; record only non-sensitive observations. This plan cannot certify no outbound traffic or justify publishing evidence.'
     )
-    CoverageLimit = if ($Observation -eq 'LoopbackControl') {
+    CoverageLimit = if ($canonicalObservation -ceq 'LoopbackControl') {
         'Loopback is a visibility control only. It does not cover egress. If the positive control is not visible on the chosen layer, report NOT RUN.'
     } else {
         'Only the chosen path and interval are observed. Packet-owner attribution is not guaranteed. Missing data, unrelated traffic, loss, gaps, or an unseen positive control are not a pass.'

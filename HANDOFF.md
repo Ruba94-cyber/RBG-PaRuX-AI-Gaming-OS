@@ -1,3 +1,9 @@
+## 2026-12-17 — Align the dry-run network observation plan with the assessor
+
+The existing defensive owner-only dry-run plan normalizes its observation labels and describes the already-required matching control and disjoint intervals. No capture is started and no owner command dictionaries or triggers changed. Generator fixtures: 7/7 versus five original; new canonical-label test fails before the fix. Adjacent inert assessor: 15/15. Release-plan contracts: 7/7. Live traffic, capture and Windows: NOT RUN.
+
+Base `5da06efa2`.
+
 ## 2026-12-17 — Retire a measured shortlist once its evidence changes
 
 Observed replacement or withdrawal of a reviewed receipt invalidates the existing comparison and its manual handoff, even if an equal snapshot later returns. Unrelated inventory changes remain inert. Exact scoped policy/xUnit fixtures: 14/14 versus 8/14 before the fix. Release-plan contracts: 7/7. Live WinUI, provider, benchmark and AUTO: NOT RUN and unchanged.
