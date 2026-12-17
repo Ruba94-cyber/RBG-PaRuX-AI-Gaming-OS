@@ -109,11 +109,46 @@ namespace PaRuX.Server.Tests
             }
             public async Task<IReadOnlyList<ModelDownloadStatus>> ListDownloadsAsync(CancellationToken ct)
             {
+                PlainPolls++;
                 if (OnPoll != null) await OnPoll(ct);
                 if (Polls.Count > 0) LastPoll = Polls.Dequeue();
                 return LastPoll;
             }
             public AutoSetupDownloadOwner? AdmittedDownloadOwner { get; set; } = new(7, 11, 13);
+            public AutoSetupDownloadOwner? ObservedDownloadOwner = new(7, 11, 13);
+            public int ReviewedPolls, ReviewedPreferenceReads, ReviewedAssignCalls, PlainPolls, PlainAssignCalls;
+            public Action? OnReviewedPreferenceReturned;
+            private void RequireObservedOwner(AutoSetupDownloadOwner owner)
+            {
+                if (owner != ObservedDownloadOwner) throw new OnboardingDownloadCoreChangedException();
+            }
+            public async Task<IReadOnlyList<ModelDownloadStatus>> ListReviewedDownloadsAsync(
+                AutoSetupDownloadOwner owner, CancellationToken ct)
+            {
+                RequireObservedOwner(owner);
+                ReviewedPolls++;
+                if (OnPoll != null) await OnPoll(ct);
+                if (Polls.Count > 0) LastPoll = Polls.Dequeue();
+                RequireObservedOwner(owner);
+                return LastPoll;
+            }
+            public async Task<ChatRoutingPreferenceDto?> ReadReviewedChatPreferenceAsync(
+                AutoSetupDownloadOwner owner, CancellationToken ct)
+            {
+                RequireObservedOwner(owner);
+                ReviewedPreferenceReads++;
+                ChatRoutingPreferenceDto? preference = await ReadChatPreferenceAsync(ct);
+                RequireObservedOwner(owner);
+                OnReviewedPreferenceReturned?.Invoke();
+                return preference ?? (OnReadChatPreference is null ? new() { Mode = RouteMode.Auto } : null);
+            }
+            public Task<RoleAutoAssignResponse> AutoAssignReviewedRolesAsync(AutoSetupDownloadOwner owner, CancellationToken ct)
+            {
+                RequireObservedOwner(owner);
+                ReviewedAssignCalls++;
+                AssignCalls++;
+                return Task.FromResult(Roles);
+            }
             public int CancellationReads;
             public Func<IReadOnlyList<string>, bool, Task<IReadOnlyList<string>>>? OnSettle;
 
@@ -124,7 +159,7 @@ namespace PaRuX.Server.Tests
                 if (requestStop) CancelCalls++; else CancellationReads++;
                 return OnSettle?.Invoke(ids, requestStop) ?? Task.FromResult(ids);
             }
-            public Task<RoleAutoAssignResponse> AutoAssignRolesAsync(CancellationToken ct) { AssignCalls++; return Task.FromResult(Roles); }
+            public Task<RoleAutoAssignResponse> AutoAssignRolesAsync(CancellationToken ct) { PlainAssignCalls++; AssignCalls++; return Task.FromResult(Roles); }
             public Queue<string?> VerifyQueue = new();
             public Task<string?> VerifyChatAsync(CancellationToken ct)
             {
@@ -387,7 +422,7 @@ namespace PaRuX.Server.Tests
             store.Save(new AutoSetupState
             {
                 Phase = AutoSetupPhase.Downloading, DownloadIds = duplicate ? ["dl-1", "dl-2"] : ["dl-1"],
-                TotalBytes = 4 * Gb, PartCount = 2, Revision = Rev,
+                TotalBytes = 4 * Gb, PartCount = 2, Revision = Rev, DownloadOwner = new(7, 11, 13),
                 ReviewedDownloadFiles = [new("part1.gguf", 2 * Gb, Hash), new("part2.gguf", 2 * Gb, Hash)]
             });
             var first = ReviewedCompletion(2 * Gb, "part1.gguf");
@@ -1492,7 +1527,7 @@ namespace PaRuX.Server.Tests
                 Revision = Rev,
                 TotalBytes = 4 * Gb,
                 DownloadIds = ["dl-1"],
-                PartCount = 1,
+                PartCount = 1, DownloadOwner = new(7, 11, 13),
                 ReviewedDownloadFiles = [new("model-Q4_K_M.gguf", 4 * Gb, Hash)]
             };
             store.Save(purchased);
@@ -1536,11 +1571,13 @@ namespace PaRuX.Server.Tests
             if (mode == "manual")
             {
                 resumedHost.ChatPreference = null;
+                resumedHost.OnReadChatPreference = _ => Task.FromResult<ChatRoutingPreferenceDto?>(null);
                 Assert.True(restored.TryPrepareRetry());
                 Assert.Equal(AutoSetupPhase.Failed, (await restored.RunAsync(default)).Phase);
                 Assert.Equal(0, resumedHost.AssignCalls);
                 Assert.Equal(0, resumedHost.AdmissionCalls);
                 resumedHost.ChatPreference = new() { Mode = RouteMode.Auto };
+                resumedHost.OnReadChatPreference = null;
             }
             Assert.True(restored.TryPrepareRetry());
             Assert.Equal(AutoSetupPhase.AssigningRoles, restored.State.Phase);
@@ -1682,6 +1719,66 @@ namespace PaRuX.Server.Tests
             Assert.Equal(0, host.AdmissionCalls);
             Assert.Equal(0, host.AssignCalls);
             Assert.Equal(0, host.VerifyCalls);
+        }
+
+        [Theory]
+        [InlineData("missing-owner")]
+        [InlineData("replacement-before-poll")]
+        [InlineData("replacement-during-poll")]
+        [InlineData("replacement-after-preference")]
+        [InlineData("exact")]
+        public async Task Pinned_receipts_and_role_assignment_stay_with_the_original_observed_Core(string change)
+        {
+            var owner = new AutoSetupDownloadOwner(7, 11, 13);
+            var replacementAtSameAddress = owner with { BootstrapUtcTicks = 19, ProcessStartUtcTicks = 17 };
+            var store = new InMemoryAutoSetupStateStore();
+            store.Save(new AutoSetupState
+            {
+                Phase = AutoSetupPhase.Downloading, RepoId = "fixture/previous", Revision = Rev,
+                PartCount = 1, ReviewedDownloadFiles = [new("model-Q4_K_M.gguf", 4 * Gb, Hash)], TotalBytes = 4 * Gb,
+                DownloadIds = ["dl-1"], DownloadOwner = change == "missing-owner" ? null : owner
+            });
+            var host = new FakeHost { ChatPreference = new() { Mode = RouteMode.Auto } };
+            host.Polls.Enqueue([ReviewedCompletion(4 * Gb, ModelPath)]);
+            if (change == "replacement-before-poll") host.ObservedDownloadOwner = replacementAtSameAddress;
+            if (change == "replacement-during-poll") host.OnPoll = _ =>
+            {
+                host.ObservedDownloadOwner = replacementAtSameAddress;
+                return Task.CompletedTask;
+            };
+            if (change == "replacement-after-preference")
+                host.OnReviewedPreferenceReturned = () => host.ObservedDownloadOwner = replacementAtSameAddress;
+
+            AutoSetupState result = await Make(host, store).RunAsync(CancellationToken.None);
+            bool exact = change == "exact";
+            Assert.Equal(exact ? AutoSetupPhase.Ready : AutoSetupPhase.Failed, result.Phase);
+            Assert.Equal(exact ? 1 : 0, host.ReviewedAssignCalls);
+            Assert.Equal(exact ? 1 : 0, host.VerifyCalls);
+            Assert.Equal(0, host.PlainPolls);
+            Assert.Equal(0, host.PlainAssignCalls);
+            Assert.Equal(0, host.AdmissionCalls);
+            if (!exact)
+            {
+                Assert.Equal(OnboardingAutoSetupService.ExactDownloadCoreUnavailableMessage, result.Message);
+                Assert.Equal(change == "replacement-after-preference" ? AutoSetupPhase.AssigningRoles : AutoSetupPhase.Downloading,
+                    result.FailedPhase);
+                Assert.Equal(change != "replacement-after-preference", result.DownloadIds.Count == 1);
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Already_verified_pinned_set_requires_an_admitted_owner_even_when_no_job_was_needed(bool peerKnown)
+        {
+            var host = new FakeHost { VerifiedAlreadyInstalled = true,
+                AdmittedDownloadOwner = peerKnown ? new(7, 11, 13) : null };
+            AutoSetupState result = await Make(host).RunAsync(CancellationToken.None);
+            Assert.Equal(peerKnown ? AutoSetupPhase.Ready : AutoSetupPhase.Failed, result.Phase);
+            Assert.Equal(peerKnown ? new AutoSetupDownloadOwner(7, 11, 13) : null, result.DownloadOwner);
+            Assert.Equal(peerKnown ? 1 : 0, host.ReviewedAssignCalls);
+            Assert.Equal(0, host.PlainAssignCalls);
+            Assert.Empty(result.DownloadIds);
         }
 
         [Theory]

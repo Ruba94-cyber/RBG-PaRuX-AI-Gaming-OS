@@ -27,6 +27,14 @@ namespace PaRuX.Services
                         : "Some downloads may still be active. Check Model Hub > Downloads. Setup did not complete.",
                     italian ? "Controlla i download" : "Check downloads", state.CanCheckDownloadCancellation,
                     false, false, false, false);
+            if (state.Message == OnboardingAutoSetupService.ExactDownloadCoreUnavailableMessage)
+                return new AutoSetupViewModel(
+                    italian ? "Core del trasferimento non confermato" : "Original transfer Core not confirmed",
+                    italian
+                        ? "Non è stato possibile confermare il Core originale. Nessun trasferimento sostitutivo richiesto; l’assegnazione dei ruoli non è confermata. Controlla Model Hub > Download."
+                        : OnboardingAutoSetupService.ExactDownloadCoreUnavailableMessage,
+                    italian ? "Riprova" : "Try again", state.Phase == AutoSetupPhase.NoModelFits,
+                    false, state.Phase == AutoSetupPhase.Failed, true, false);
             if (state is { Phase: AutoSetupPhase.Failed, RequiresManualAdmissionRecovery: true })
                 return new AutoSetupViewModel(
                     italian ? "Avvio del download non confermato" : "Download start unconfirmed",

@@ -45,6 +45,37 @@ public sealed class OnboardingCancellationWiringTests
         Assert.DoesNotContain("IsSuccessStatusCode", exactPath);
     }
 
+    [Fact]
+    public void Reviewed_progress_preference_and_assignment_use_only_the_original_attested_peer()
+    {
+        string view = ReadSource("src", "PaRuX.App", "Views", "OnboardingView.AutoSetup.cs");
+        int begin = view.IndexOf("private static WorkflowQueueIdentity RequireDownloadPeer", StringComparison.Ordinal);
+        int end = view.IndexOf("public async Task<IReadOnlyList<string>> SettleDownloadsAsync", begin, StringComparison.Ordinal);
+        string reviewed = view[begin..end];
+        Assert.Contains("TryReadReviewedCoreIdentity()", reviewed);
+        Assert.Contains("OwnerOf(peer) != owner", reviewed);
+        Assert.Contains("ReadReviewedOnboardingDownloadsAsync(RequireDownloadPeer(owner, ct), ct)", reviewed);
+        Assert.Contains("ReadReviewedOnboardingChatPreferenceAsync(RequireDownloadPeer(owner, ct), ct)", reviewed);
+        Assert.Contains("AssignReviewedOnboardingRolesAsync(RequireDownloadPeer(owner, ct), ct)", reviewed);
+        Assert.DoesNotContain("EnsureRunningAsync", reviewed);
+
+        string client = ReadSource("src", "PaRuX.App", "Services", "ModelDownloadClient.cs");
+        begin = client.IndexOf("private static async Task<T> SendManualGgufAsync<T>", StringComparison.Ordinal);
+        end = client.IndexOf("public Task<List<RecommendedModel>> GetRecommendedAsync", begin, StringComparison.Ordinal);
+        string transport = client[begin..end];
+        Assert.Equal(2, transport.Split("RequireReviewedRecommendationCore(peer, ct)", StringSplitOptions.None).Length - 1);
+        Assert.Contains("CreateRecommendationPeerClient(peer", transport);
+        Assert.DoesNotContain("EnsureRunningAsync", transport);
+        Assert.Contains("SendManualGgufAsync<List<ModelDownloadStatus>>(peer, HttpMethod.Get, \"/api/v1/models/downloads\"", client);
+        Assert.Contains("SendManualGgufAsync<ChatRoutingPreferenceDto>(peer, HttpMethod.Get, \"/api/v1/chat/model-routing\"", client);
+        Assert.Contains("SendManualGgufAsync<RoleAutoAssignResponse>(peer, HttpMethod.Post, \"/api/v1/models/roles/auto-assign\"", client);
+
+        int pinnedPreflight = view.IndexOf("if (expectedPublisherFiles is not null && peer is null)", StringComparison.Ordinal);
+        int pinnedDispatch = view.IndexOf("StartReviewedOnboardingPlanAsync(peer, request, ct)", pinnedPreflight, StringComparison.Ordinal);
+        Assert.True(pinnedPreflight >= 0 && pinnedDispatch > pinnedPreflight);
+        Assert.Contains("throw new OnboardingDownloadCoreChangedException();", view[pinnedPreflight..pinnedDispatch]);
+    }
+
     private static string ReadSource(params string[] pieces)
     {
         foreach (string start in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() })

@@ -735,6 +735,14 @@ namespace PaRuX.Services
             CancellationToken ct) =>
             SendManualGgufAsync<List<ModelDownloadStatus>>(peer, HttpMethod.Get, "/api/v1/models/downloads", null, ct);
 
+        internal Task<ChatRoutingPreferenceDto> ReadReviewedOnboardingChatPreferenceAsync(WorkflowQueueIdentity peer,
+            CancellationToken ct) =>
+            SendManualGgufAsync<ChatRoutingPreferenceDto>(peer, HttpMethod.Get, "/api/v1/chat/model-routing", null, ct);
+
+        internal Task<RoleAutoAssignResponse> AssignReviewedOnboardingRolesAsync(WorkflowQueueIdentity peer,
+            CancellationToken ct) =>
+            SendManualGgufAsync<RoleAutoAssignResponse>(peer, HttpMethod.Post, "/api/v1/models/roles/auto-assign", null, ct);
+
         internal async Task RequestReviewedOnboardingStopAsync(WorkflowQueueIdentity peer, string id, CancellationToken ct)
         {
             if (!Guid.TryParseExact(id, "N", out Guid value) || value == Guid.Empty || id != value.ToString("N"))

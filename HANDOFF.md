@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep guided onboarding receipt and role checks on the original Core
+
+- BIC-16: Publisher-pinned admission refuses an unattested Core; subsequent exact transfer reads, current preference and role assignment use the same attested process transport and saved nonsecret identity, including a zero-job already-verified selection. A replacement at the same address cannot receive or confirm the pinned operation. Missing or unreadable preferences cannot authorize pinned assignment; legacy unpinned routing remains available. This does not claim atomic preference mutation or change AUTO authority.
+- Validation against the patch on source matching 4a66410: 187/187 focused managed/wiring checks including seven plan contracts, versus 180/187 using prior orchestration with a compile-only adapter. Changed client and view parsed successfully. Live Core, actual sockets, Windows, downloaded models and role behavior: NOT RUN.
+
 ## 2026-12-17 — Keep plugin IDs and versions within ordinary storage leaf rules
 
 - The existing plugin ID and version selectors now share the established portable storage leaf validator. Ordinary identifiers keep their normalized spelling and supported versions keep their case and SemVer spelling. Nonordinary names cannot be used for a storage leaf. There is no new install route, path mutation mechanism, or claim of current ownership, safe rollback or completed approval binding.

@@ -36,7 +36,15 @@ namespace PaRuX.Services
     public sealed record AutoSetupReviewedDownload(string FileName, long SizeBytes, string Sha256);
 
     /// <summary>Nonsecret coordinates for matching a freshly attested Core, never for connecting to it.</summary>
-    public sealed record AutoSetupDownloadOwner(int ProcessId, long ProcessStartUtcTicks, long BootstrapUtcTicks);
+    public sealed record AutoSetupDownloadOwner(int ProcessId, long ProcessStartUtcTicks, long BootstrapUtcTicks)
+    {
+        internal bool IsUsable => ProcessId > 0 && ProcessStartUtcTicks > 0 && BootstrapUtcTicks >= ProcessStartUtcTicks;
+    }
+
+    /// <summary>No pinned request was sent through an unobserved or replacement Core.</summary>
+    internal sealed class OnboardingDownloadCoreChangedException : InvalidOperationException
+    {
+    }
 
     internal static class OnboardingDownloadCancellationEvidence
     {
@@ -210,6 +218,9 @@ namespace PaRuX.Services
         Task<IReadOnlyList<string>?> ReviewLicenceAndStartAsync(ModelDownloadPlan plan, ModelQuantChoice choice,
             IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles, Func<Task> ensureAdmissionAsync, CancellationToken ct);
         Task<IReadOnlyList<ModelDownloadStatus>> ListDownloadsAsync(CancellationToken ct);
+        Task<IReadOnlyList<ModelDownloadStatus>> ListReviewedDownloadsAsync(AutoSetupDownloadOwner owner, CancellationToken ct);
+        Task<ChatRoutingPreferenceDto?> ReadReviewedChatPreferenceAsync(AutoSetupDownloadOwner owner, CancellationToken ct);
+        Task<RoleAutoAssignResponse> AutoAssignReviewedRolesAsync(AutoSetupDownloadOwner owner, CancellationToken ct);
         AutoSetupDownloadOwner? AdmittedDownloadOwner { get; }
         Task<IReadOnlyList<string>> SettleDownloadsAsync(AutoSetupDownloadOwner owner, IReadOnlyList<string> ids,
             bool requestStop, CancellationToken ct);
@@ -672,6 +683,10 @@ namespace PaRuX.Services
             "The original reviewed transfer could not be found. No replacement was requested. "
             + "Check Model Hub > Downloads, or retry to check the same receipts only.";
 
+        internal const string ExactDownloadCoreUnavailableMessage =
+            "The original Core for this reviewed transfer could not be confirmed. "
+            + "No replacement was requested and this step did not confirm role assignment. Check Model Hub > Downloads.";
+
         internal const string ExactAdmissionUnconfirmedMessage =
             "PaRuX could not confirm whether Core accepted the reviewed transfer. Setup will not send it again. "
             + "Check Model Hub > Downloads before choosing a manual recovery.";
@@ -951,6 +966,13 @@ namespace PaRuX.Services
                 Move(AutoSetupPhase.NoModelFits, ex.Message);
                 return;
             }
+            catch (OnboardingDownloadCoreChangedException)
+            {
+                // The host could not attest a starting peer before a pinned POST.
+                _state.DownloadAdmissionUnconfirmed = false;
+                Move(AutoSetupPhase.NoModelFits, ExactDownloadCoreUnavailableMessage);
+                return;
+            }
             // An acknowledged admission may have started jobs. Do not clear the
             // pending marker if Core did not give us unambiguous receipts to track.
             List<string>? admitted = ids?.ToList();
@@ -965,14 +987,19 @@ namespace PaRuX.Services
                 return;
             }
 
+            _state.DownloadOwner = _host.AdmittedDownloadOwner;
+            _state.DownloadIds = admitted;
+            if (advice.DiscoveryFirst && _state.DownloadOwner is not { IsUsable: true })
+            {
+                Fail(admitted.Count == 0 ? AutoSetupPhase.AssigningRoles : AutoSetupPhase.Downloading,
+                    ExactDownloadCoreUnavailableMessage);
+                return;
+            }
             if (admitted.Count == 0)
             {
-                _state.DownloadIds.Clear();
                 Move(AutoSetupPhase.AssigningRoles, "The existing model set was verified. Assigning roles...");
                 return;
             }
-            _state.DownloadIds = admitted;
-            _state.DownloadOwner = _host.AdmittedDownloadOwner;
             Move(AutoSetupPhase.Downloading, "Downloading " + candidate.Model.Title + "...");
         }
 
@@ -1019,6 +1046,13 @@ namespace PaRuX.Services
             if (!TryReadDistinctDownloadIds(_state.DownloadIds, out HashSet<string> expected)
                 || expected.Count == 0)
                 throw new InvalidOperationException("The saved download receipts are ambiguous. Check Model Hub > Downloads before retrying.");
+            bool reviewed = _state.ReviewedDownloadFiles is not null;
+            AutoSetupDownloadOwner? owner = _state.DownloadOwner;
+            if (reviewed && owner is not { IsUsable: true })
+            {
+                Fail(AutoSetupPhase.Downloading, ExactDownloadCoreUnavailableMessage);
+                return;
+            }
             int pollFailures = 0;
             long lastBytes = -1;
             DateTimeOffset lastProgressAt = _now();
@@ -1028,8 +1062,15 @@ namespace PaRuX.Services
                 IReadOnlyList<ModelDownloadStatus> all;
                 try
                 {
-                    all = await _host.ListDownloadsAsync(ct).ConfigureAwait(false);
+                    all = reviewed
+                        ? await _host.ListReviewedDownloadsAsync(owner!, ct).ConfigureAwait(false)
+                        : await _host.ListDownloadsAsync(ct).ConfigureAwait(false);
                     pollFailures = 0;
+                }
+                catch (OnboardingDownloadCoreChangedException)
+                {
+                    Fail(AutoSetupPhase.Downloading, ExactDownloadCoreUnavailableMessage);
+                    return;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -1103,11 +1144,28 @@ namespace PaRuX.Services
 
         private async Task AssignRolesAsync(CancellationToken ct)
         {
+            bool reviewed = _state.ReviewedDownloadFiles is not null;
+            AutoSetupDownloadOwner? owner = _state.DownloadOwner;
+            if (reviewed && owner is not { IsUsable: true })
+            {
+                Fail(AutoSetupPhase.AssigningRoles, ExactDownloadCoreUnavailableMessage);
+                return;
+            }
             Move(AutoSetupPhase.AssigningRoles, "Assigning model roles...");
             // Files can finish after the owner changes Chat while setup is downloading or closed.
             // Retain this checkpoint, not the authority implied by the original configuration.
             ChatRoutingPreferenceDto? current;
-            try { current = await _host.ReadChatPreferenceAsync(ct).ConfigureAwait(false); }
+            try
+            {
+                current = reviewed
+                    ? await _host.ReadReviewedChatPreferenceAsync(owner!, ct).ConfigureAwait(false)
+                    : await _host.ReadChatPreferenceAsync(ct).ConfigureAwait(false);
+            }
+            catch (OnboardingDownloadCoreChangedException)
+            {
+                Fail(AutoSetupPhase.AssigningRoles, ExactDownloadCoreUnavailableMessage);
+                return;
+            }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 PauseRoleChoice();
@@ -1116,12 +1174,23 @@ namespace PaRuX.Services
             // Null remains the legacy default only before this step has ever
             // been paused. A retry cannot replace that refusal with an absent read.
             bool confirmedAuto = current is { Mode: RouteMode.Auto, Unreadable: false };
-            if (ct.IsCancellationRequested || (!confirmedAuto && (current is not null || _state.RoleChoiceRequiresAuto)))
+            if (ct.IsCancellationRequested || (!confirmedAuto && (reviewed || current is not null || _state.RoleChoiceRequiresAuto)))
             {
                 PauseRoleChoice();
                 return;
             }
-            RoleAutoAssignResponse response = await _host.AutoAssignRolesAsync(ct).ConfigureAwait(false);
+            RoleAutoAssignResponse response;
+            try
+            {
+                response = reviewed
+                    ? await _host.AutoAssignReviewedRolesAsync(owner!, ct).ConfigureAwait(false)
+                    : await _host.AutoAssignRolesAsync(ct).ConfigureAwait(false);
+            }
+            catch (OnboardingDownloadCoreChangedException)
+            {
+                Fail(AutoSetupPhase.AssigningRoles, ExactDownloadCoreUnavailableMessage);
+                return;
+            }
             if (!response.Success)
                 throw new InvalidOperationException("Roles could not be assigned automatically: " + response.Summary);
             _state.RoleChoiceRequiresAuto = false;

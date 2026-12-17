@@ -368,6 +368,8 @@ namespace PaRuX.Views
                             await ensureAdmissionAsync();
                             ct.ThrowIfCancellationRequested();
                             WorkflowQueueIdentity? peer = PaRuXServerController.TryReadReviewedCoreIdentity();
+                            if (expectedPublisherFiles is not null && peer is null)
+                                throw new OnboardingDownloadCoreChangedException();
                             var request = new ModelDownloadPlanRequest
                             {
                                 RepoId = plan.RepoId,
@@ -391,6 +393,28 @@ namespace PaRuX.Views
 
             public async Task<IReadOnlyList<ModelDownloadStatus>> ListDownloadsAsync(CancellationToken ct) =>
                 await ModelDownloadClient.Current.ListDownloadsAsync(ct);
+
+            private static WorkflowQueueIdentity RequireDownloadPeer(AutoSetupDownloadOwner owner, CancellationToken ct)
+            {
+                ct.ThrowIfCancellationRequested();
+                WorkflowQueueIdentity? peer = PaRuXServerController.TryReadReviewedCoreIdentity();
+                if (peer is null || OwnerOf(peer) != owner)
+                    throw new OnboardingDownloadCoreChangedException();
+                return peer;
+            }
+
+            public async Task<IReadOnlyList<ModelDownloadStatus>> ListReviewedDownloadsAsync(
+                AutoSetupDownloadOwner owner, CancellationToken ct) =>
+                await ModelDownloadClient.Current.ReadReviewedOnboardingDownloadsAsync(RequireDownloadPeer(owner, ct), ct)
+                    .ConfigureAwait(false);
+
+            public async Task<ChatRoutingPreferenceDto?> ReadReviewedChatPreferenceAsync(
+                AutoSetupDownloadOwner owner, CancellationToken ct) =>
+                await ModelDownloadClient.Current.ReadReviewedOnboardingChatPreferenceAsync(RequireDownloadPeer(owner, ct), ct)
+                    .ConfigureAwait(false);
+
+            public Task<RoleAutoAssignResponse> AutoAssignReviewedRolesAsync(AutoSetupDownloadOwner owner, CancellationToken ct) =>
+                ModelDownloadClient.Current.AssignReviewedOnboardingRolesAsync(RequireDownloadPeer(owner, ct), ct);
 
             public async Task<IReadOnlyList<string>> SettleDownloadsAsync(AutoSetupDownloadOwner owner,
                 IReadOnlyList<string> ids, bool requestStop, CancellationToken ct)
