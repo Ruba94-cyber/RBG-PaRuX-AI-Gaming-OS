@@ -566,11 +566,18 @@ internal static class WorkflowStepEditor
     }
 
     // Dependency levels are structural only, never a queue or concurrency estimate.
-    internal static string ReviewRunDependencyOrder(WorkflowDto workflow, bool italian)
+    internal static string ReviewRunDependencyOrder(WorkflowDto workflow, bool italian) =>
+        ReviewDependencyOrder(workflow.Steps, italian, draft: false);
+
+    internal static string ReviewDraftDependencyOrder(IReadOnlyList<WorkflowStepTemplate> steps, bool italian) =>
+        ReviewDependencyOrder(steps, italian, draft: true);
+
+    private static string ReviewDependencyOrder(IReadOnlyList<WorkflowStepTemplate>? steps, bool italian, bool draft)
     {
-        if (workflow.Steps is not { Count: > 0 and <= MaximumSteps } steps)
-            return italian ? "Il workflow salvato contiene passaggi non validi."
-                : "The saved workflow contains invalid steps.";
+        if (steps is not { Count: > 0 and <= MaximumSteps })
+            return draft
+                ? (italian ? "La bozza contiene passaggi non validi." : "The draft contains invalid steps.")
+                : (italian ? "Il workflow salvato contiene passaggi non validi." : "The saved workflow contains invalid steps.");
 
         Span<int> levels = stackalloc int[steps.Count];
         Span<bool> consumed = stackalloc bool[steps.Count];
@@ -578,9 +585,13 @@ internal static class WorkflowStepEditor
         int highest = 0;
         for (int i = 0; i < steps.Count; i++)
         {
-            if (steps[i] is not { } step || !ValidRunDependencies(step.DependsOnStepIndexes, i))
-                return italian ? $"Il passaggio {i + 1} contiene una dipendenza salvata non valida."
-                    : $"Step {i + 1} has an invalid saved dependency.";
+            if (steps[i] is not { } step || !ValidRunDependencies(step.DependsOnStepIndexes, i)
+                || (draft && step.DependsOnStepIndexes.Distinct().Count() != step.DependsOnStepIndexes.Count))
+                return draft
+                    ? (italian ? $"Il passaggio {i + 1} contiene una dipendenza della bozza non valida o ripetuta."
+                        : $"Step {i + 1} has an invalid or repeated draft dependency.")
+                    : (italian ? $"Il passaggio {i + 1} contiene una dipendenza salvata non valida."
+                        : $"Step {i + 1} has an invalid saved dependency.");
 
             int level = 1;
             foreach (int predecessor in step.DependsOnStepIndexes)
@@ -602,8 +613,11 @@ internal static class WorkflowStepEditor
 
         var lines = new List<string>(highest + 2)
         {
-            italian ? "Solo dipendenze salvate: i livelli non indicano esecuzione in parallelo o tempi."
-                : "Saved dependencies only: levels do not indicate parallel execution or timings."
+            draft
+                ? (italian ? "Solo dipendenze della bozza: i livelli non indicano esecuzione in parallelo o tempi."
+                    : "Draft dependencies only: levels do not indicate parallel execution or timings.")
+                : (italian ? "Solo dipendenze salvate: i livelli non indicano esecuzione in parallelo o tempi."
+                    : "Saved dependencies only: levels do not indicate parallel execution or timings.")
         };
         for (int i = 0; i < groups.Length; i++)
             lines.Add((italian ? $"Livello {i + 1}: " : $"Level {i + 1}: ") + string.Join(", ", groups[i]));

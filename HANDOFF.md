@@ -1,3 +1,9 @@
+## 2026-12-17 — Review dependency order before saving a workflow draft
+
+The unsaved editor can inspect its current dependency levels and downstream-free outputs without revealing goals or saving, resolving a model or dispatching a workflow. Invalid or repeated edges produce no partial result. Graph edits, closing and saving retire the preview; existing saved-review behavior is unchanged. Source-linked cases passed 105/105, including six new draft cases absent on base, three complete C# files parsed cleanly and release-plan contracts passed 7/7. Native WinUI, actual workflow execution and gaming pause remain NOT RUN.
+
+Base `8d3203cac`.
+
 ## 2026-12-17 — Show projected ruler angles in the existing STL review
 
 The existing STL ruler computes an unsigned angle from two distinct finite projected positions and labels the exact displayed horizontal axis. Reversed selections and opposite views keep the same angle; invalid points do not produce an angle. The tool does not infer a 3D surface slope or printability and no file writes change. Source-linked cases passed 41/41 (prior selected set 37/37; old view with new checks 40/41), three edited files parsed cleanly and release-plan contracts passed 7/7. Native WinUI, slicer and printing remain NOT RUN.

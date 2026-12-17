@@ -2323,6 +2323,38 @@ namespace PaRuX.Views
                 roleSummary.Visibility = Visibility.Visible;
             };
 
+            var checkDraftDependencies = new Button
+            {
+                Content = T("Review dependency order", "Verifica l’ordine delle dipendenze")
+            };
+            AutomationProperties.SetAutomationId(checkDraftDependencies, "Workflows_DraftDependencies_Check");
+            var draftDependencySummary = new TextBox
+            {
+                IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 210,
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(draftDependencySummary, "Workflows_DraftDependencies_Summary");
+            var draftDependencyReview = new Expander
+            {
+                Header = T("Inspect draft dependencies", "Esamina le dipendenze della bozza"),
+                Content = new StackPanel
+                {
+                    Spacing = 6, Children = { checkDraftDependencies, draftDependencySummary }
+                }
+            };
+            void ClearDraftDependencyReview()
+            {
+                draftDependencySummary.Text = string.Empty;
+                draftDependencySummary.Visibility = Visibility.Collapsed;
+            }
+            draftDependencyReview.Collapsed += (_, _) => ClearDraftDependencyReview();
+            checkDraftDependencies.Click += (_, _) =>
+            {
+                if (!RangeVisitCurrent() || !draftDependencyReview.IsExpanded) return;
+                draftDependencySummary.Text = WorkflowStepEditor.ReviewDraftDependencyOrder(steps, UiText.IsItalian);
+                draftDependencySummary.Visibility = Visibility.Visible;
+            };
+
             WorkflowStepEditor.DuplicatedDraftRange? lastRangeCopy = null;
             var undoRangeCopy = new Button
             {
@@ -2353,6 +2385,9 @@ namespace PaRuX.Views
             void RetireRangeVisit()
             {
                 rangeVisitRetired = true;
+                draftDependencyReview.IsExpanded = false;
+                draftDependencyReview.IsEnabled = false;
+                ClearDraftDependencyReview();
                 draftRoleReview.IsExpanded = false;
                 draftRoleReview.IsEnabled = false;
                 ClearDraftRoleReview();
@@ -2466,6 +2501,7 @@ namespace PaRuX.Views
                 bool focusGoal = false, int focusDependency = -1)
             {
                 long rendered = ++editorRender;
+                ClearDraftDependencyReview();
                 ClearDraftRoleReview();
                 ClearDraftInputResult();
                 cards.Children.Clear();
@@ -3297,6 +3333,7 @@ namespace PaRuX.Views
                                     if (!step.DependsOnStepIndexes.Contains(dependency))
                                     {
                                         step.DependsOnStepIndexes.Add(dependency);
+                                        ClearDraftDependencyReview();
                                         ClearDraftInputResult();
                                         reconnectDraftEpoch++;
                                     }
@@ -3311,6 +3348,7 @@ namespace PaRuX.Views
                                     {
                                         lastInputRemoval = removed;
                                         reconnectDraftEpoch++;
+                                        ClearDraftDependencyReview();
                                         ClearDraftInputResult();
                                     }
                                     splice.Visibility = Visibility.Collapsed;
@@ -3928,6 +3966,7 @@ namespace PaRuX.Views
             });
             panel.Children.Add(draftInputReview);
             panel.Children.Add(draftRoleReview);
+            panel.Children.Add(draftDependencyReview);
             panel.Children.Add(stepFinder);
             panel.Children.Add(cards);
             panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { add, undoRemove } });
@@ -4071,6 +4110,7 @@ namespace PaRuX.Views
                     PreviousVersionId = previous?.Id
                 };
                 var deferral = args.GetDeferral();
+                ClearDraftDependencyReview();
                 ClearDraftInputReview();
                 saving = true;
                 scroll.IsEnabled = false;

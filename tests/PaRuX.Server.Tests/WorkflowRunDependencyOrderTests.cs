@@ -14,6 +14,69 @@ public sealed class WorkflowRunDependencyOrderTests
         return Assert.IsType<string>(method.Invoke(null, [workflow, italian]));
     }
 
+    private static string ReviewDraft(IReadOnlyList<WorkflowStepTemplate> draft, bool italian)
+    {
+        MethodInfo? method = typeof(WorkflowStepEditor).GetMethod("ReviewDraftDependencyOrder", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(method);
+        return Assert.IsType<string>(method.Invoke(null, [draft, italian]));
+    }
+
+    [Fact]
+    public void Draft_order_can_be_reviewed_before_text_is_complete_and_does_not_expose_or_move_draft_content()
+    {
+        List<WorkflowStepTemplate> draft =
+        [
+            new() { Name = "Private name", Goal = "Private goal", Role = "Private role" },
+            new(),
+            new() { DependsOnStepIndexes = [1, 0] },
+            new() { DependsOnStepIndexes = [2] }
+        ];
+        var original = draft.ToArray();
+        Assert.Equal("Draft dependencies only: levels do not indicate parallel execution or timings.\n"
+            + "Level 1: 1, 2\nLevel 2: 3\nLevel 3: 4\nSteps with no downstream consumers: 4",
+            ReviewDraft(draft, false));
+        Assert.Equal(original, draft);
+        Assert.Equal(new[] { 1, 0 }, draft[2].DependsOnStepIndexes);
+        draft[3].DependsOnStepIndexes.Clear();
+        Assert.Contains("Livello 1: 1, 2, 4\nLivello 2: 3\nPassaggi senza successori: 3, 4", ReviewDraft(draft, true));
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void Invalid_or_repeated_draft_edges_produce_no_partial_order(int other)
+    {
+        List<WorkflowStepTemplate> draft = [new(), new(), new() { DependsOnStepIndexes = [0, other] }];
+        Assert.Equal("Step 3 has an invalid or repeated draft dependency.", ReviewDraft(draft, false));
+        if (other == 0)
+            Assert.Contains("Level 2: 3", Review(new WorkflowDto { Steps = draft }, false));
+    }
+
+    [Fact]
+    public void Draft_review_stays_local_and_retires_on_graph_edit_and_workspace_exit()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "WorkflowWorkspaceView.cs"));
+        int preview = view.IndexOf("checkDraftDependencies.Click +=", StringComparison.Ordinal);
+        Assert.True(preview >= 0);
+        string local = view[preview..view.IndexOf("DuplicatedDraftRange? lastRangeCopy", preview, StringComparison.Ordinal)];
+        Assert.Contains("if (!RangeVisitCurrent() || !draftDependencyReview.IsExpanded) return;", local);
+        Assert.Contains("ReviewDraftDependencyOrder(steps, UiText.IsItalian)", local);
+        Assert.DoesNotContain("await ", local);
+        Assert.DoesNotContain("WorkflowClient", local);
+        Assert.Contains("draftDependencyReview.Collapsed += (_, _) => ClearDraftDependencyReview();", view);
+        Assert.Contains("draftDependencyReview.IsEnabled = false;\n                ClearDraftDependencyReview();", view);
+        Assert.Contains("long rendered = ++editorRender;\n                ClearDraftDependencyReview();", view);
+        Assert.Contains("step.DependsOnStepIndexes.Add(dependency);\n                                        ClearDraftDependencyReview();", view);
+        Assert.Contains("lastInputRemoval = removed;\n                                        reconnectDraftEpoch++;\n                                        ClearDraftDependencyReview();", view);
+        Assert.Contains("panel.Children.Add(draftDependencyReview);", view);
+        Assert.Contains("var deferral = args.GetDeferral();\n                ClearDraftDependencyReview();", view);
+    }
+
     [Fact]
     public void Separates_independent_roots_parallel_candidates_merges_and_unconsumed_steps_without_reordering()
     {
