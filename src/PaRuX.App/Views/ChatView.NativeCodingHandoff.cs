@@ -928,15 +928,16 @@ namespace PaRuX.Views
                 MaxLength = CodingHunkReviewPlanner.MaximumChangedTextFilterLength
             }, "Chat_CodingTask_SavedDiff_SearchInput");
             AutomationProperties.SetHelpText(query, T(
-                "Searches case-sensitive text on changed lines in the selected snapshot file or all saved files. It never opens a source file.",
-                "Cerca distinguendo maiuscole e minuscole nelle righe modificate del file selezionato o di tutti i file dello snapshot. Non apre i file sorgente."));
-            var side = AutoId(new ComboBox { Header = T("Change type", "Tipo di modifica") },
+                "Searches case-sensitive text in saved records only: changed lines or unchanged context. It never opens a source file.",
+                "Cerca distinguendo maiuscole e minuscole solo nelle righe salvate: modifiche o contesto invariato. Non apre i file sorgente."));
+            var side = AutoId(new ComboBox { Header = T("Saved records to search", "Righe salvate da cercare") },
                 "Chat_CodingTask_SavedDiff_SearchSide");
             side.Items.Add(T("Added and removed", "Aggiunte e rimozioni"));
             side.Items.Add(T("Added only", "Solo aggiunte"));
             side.Items.Add(T("Removed only", "Solo rimozioni"));
+            side.Items.Add(T("Saved context only", "Solo contesto salvato"));
             side.SelectedIndex = 0;
-            var find = AutoId(new Button { Content = T("Find changes", "Trova modifiche"), IsEnabled = false },
+            var find = AutoId(new Button { Content = T("Find saved lines", "Trova righe salvate"), IsEnabled = false },
                 "Chat_CodingTask_SavedDiff_FindChanges");
             var previous = AutoId(new Button { Content = T("Previous match", "Risultato precedente"), IsEnabled = false },
                 "Chat_CodingTask_SavedDiff_PreviousChange");
@@ -965,7 +966,7 @@ namespace PaRuX.Views
             var navigation = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { previous, next } };
             var panel = AutoId(new Expander
             {
-                Header = T("Find changed lines in the saved diff", "Trova le righe modificate nel diff salvato"),
+                Header = T("Find lines in the saved diff", "Trova righe nel diff salvato"),
                 Content = new StackPanel
                 {
                     Spacing = 6, Children = { query, side, find, navigation, status, row, contextButton, contextView }
@@ -1002,9 +1003,12 @@ namespace PaRuX.Views
                 var match = found.Results[selected];
                 ClearMatchContext();
                 contextButton.IsEnabled = true;
-                string lineSide = match.IsAddition ? T("new line", "nuova riga") : T("old line", "vecchia riga");
+                string location = match.OldContextLine is int oldContext
+                    ? T($"unchanged saved context · old line {oldContext}, new line {match.Line}",
+                        $"contesto salvato invariato · vecchia riga {oldContext}, nuova riga {match.Line}")
+                    : (match.IsAddition ? T("new line", "nuova riga") : T("old line", "vecchia riga")) + " " + match.Line;
                 status.Text = T($"Match {selected + 1} of {found.Total}", $"Risultato {selected + 1} di {found.Total}")
-                    + " · " + match.FileLabel + " · " + lineSide + " " + match.Line;
+                    + " · " + match.FileLabel + " · " + location;
                 if (found.Results.Count < found.Total)
                     status.Text += " · " + T($"Only the first {found.Results.Count} are shown.",
                         $"Sono visibili solo i primi {found.Results.Count}.");
@@ -1029,12 +1033,17 @@ namespace PaRuX.Views
                     2 => CodingHunkReviewPlanner.SavedDiffSearchSide.Removed,
                     _ => (CodingHunkReviewPlanner.SavedDiffSearchSide?)null
                 };
-                if (selectedSide is null) return;
-                found = snapshot.SearchChangedLines(query.Text, selectedSide.Value, fileScope.SelectedIndex);
+                bool contextOnly = side.SelectedIndex == 3;
+                if (contextOnly) found = snapshot.SearchContextLines(query.Text, fileScope.SelectedIndex);
+                else if (selectedSide is not null)
+                    found = snapshot.SearchChangedLines(query.Text, selectedSide.Value, fileScope.SelectedIndex);
+                else return;
                 if (found is null)
                     status.Text = T("Enter valid literal text from one source line.", "Inserisci testo letterale valido di una sola riga sorgente.");
                 else if (found.Total == 0)
-                    status.Text = T("No added or removed line matches this text.", "Nessuna riga aggiunta o rimossa corrisponde al testo.");
+                    status.Text = contextOnly
+                        ? T("No saved context line matches this text.", "Nessuna riga di contesto salvata corrisponde al testo.")
+                        : T("No added or removed line matches this text.", "Nessuna riga aggiunta o rimossa corrisponde al testo.");
                 else RenderMatch();
             };
             previous.Click += (_, _) =>

@@ -25,6 +25,54 @@ public sealed class CodingSavedDiffSearchTests
     }
 
     [Fact]
+    public void Saved_context_finds_breadcrumbs_with_both_coordinates_without_claiming_a_change()
+    {
+        string first = File("one/config.cs",
+            "@@ -10,3 +10,4 @@ needle header\n needle unchanged\n-old needle\n+new needle\n+extra\n needle tail\n");
+        string second = File("two/config.cs", "@@ -50,2 +50,2 @@\n needle second\n-no match\n+other\n");
+        var snapshot = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(first + second)!;
+        var context = snapshot.SearchContextLines("needle")!;
+        Assert.Equal(3, context.Total);
+        Assert.Collection(context.Results,
+            row => { Assert.Equal("one/config.cs", row.FileLabel); Assert.Equal(10, row.OldContextLine); Assert.Equal(10, row.Line); },
+            row => { Assert.Equal("one/config.cs", row.FileLabel); Assert.Equal(12, row.OldContextLine); Assert.Equal(13, row.Line); },
+            row => { Assert.Equal("two/config.cs", row.FileLabel); Assert.Equal(50, row.OldContextLine); Assert.Equal(50, row.Line); });
+        Assert.All(context.Results, row => Assert.False(row.IsAddition));
+        Assert.DoesNotContain(context.Results, row => row.EscapedRecord!.Contains("header"));
+        Assert.Single(snapshot.SearchContextLines("needle", fileScopeIndex: 2)!.Results);
+        Assert.All(snapshot.SearchChangedLines("needle")!.Results, row => Assert.Null(row.OldContextLine));
+
+        var exact = context.Results[1];
+        var surrounding = snapshot.ReadMatchContext(exact)!;
+        var selected = Assert.Single(surrounding, row => row.IsMatch);
+        Assert.Equal(12, selected.OldLine);
+        Assert.Equal(13, selected.NewLine);
+        Assert.Equal(" needle tail", selected.EscapedRecord);
+        Assert.Null(snapshot.ReadMatchContext(exact with { }));
+        Assert.Null(CodingHunkReviewPlanner.ReadSavedDiffSnapshot(first + second)!.ReadMatchContext(exact));
+    }
+
+    [Fact]
+    public void Saved_context_respects_the_exact_file_and_bound_and_keeps_final_line_metadata()
+    {
+        string early = File("early.cs", "@@ -1,135 +1,135 @@\n-needle old\n+needle new\n" + string.Concat(
+            Enumerable.Range(1, 134).Select(i => " needle nearby " + i + "\n")));
+        string late = File("late.cs", "@@ -2,2 +2,2 @@\n-old\n+new\n needle EOF\n" + CodingHunkReviewPlanner.NoFinalNewline + "\n");
+        var snapshot = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(early + late)!;
+        var whole = snapshot.SearchContextLines("needle")!;
+        Assert.Equal(135, whole.Total);
+        Assert.Equal(128, whole.Results.Count);
+        Assert.All(whole.Results, record => Assert.Equal("early.cs", record.FileLabel));
+
+        var exact = Assert.Single(snapshot.SearchContextLines("needle", fileScopeIndex: 2)!.Results);
+        Assert.Equal("late.cs", exact.FileLabel);
+        Assert.True(exact.HasNoFinalNewline);
+        Assert.True(Assert.Single(snapshot.ReadMatchContext(exact)!, row => row.IsMatch).HasNoFinalNewline);
+        Assert.Null(snapshot.SearchContextLines("needle", fileScopeIndex: 3));
+        Assert.Null(snapshot.SearchContextLines("needle\nEOF"));
+    }
+
+    [Fact]
     public void A_single_file_can_be_searched_without_a_redundant_file_picker_and_live_paths_are_not_inferred()
     {
         string exact = File("src/test.txt", "@@ -0,0 +1,2 @@\n+case Sensitive\n+tab\tand trailing  \n" + CodingHunkReviewPlanner.NoFinalNewline + "\n");

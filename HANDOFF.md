@@ -1,3 +1,8 @@
+## 2026-12-17 — Find unchanged context inside exact saved diffs
+
+- BIC-09: The current saved-diff search has an optional context-only scope for unchanged records such as local method or setting names. Both original line coordinates remain visible and the exact result can open its surrounding records in the same hunk. Changed-line search stays the default. No current source, Git, clipboard, replay or Apply.
+- Validation against the patch on source matching e10e374: 57/57 focused exact managed cases (55 prior regressions plus new context coverage), seven plan contracts. Changed handler syntax and inert control-shape compilation passed. Native WinUI and actual interactive editor: NOT RUN.
+
 ## 2026-12-17 — Keep Runtime Manager controls reachable at narrow widths
 
 - BIC-06: Physical Context, Execution Profile and plugin actions use the existing ordered wrap layout without fixed-wide input minimums. The same permission confirmation is keyboard-focusable and scrollable with default Cancel. Action order, actual install consent, trust semantics and system display preferences are unchanged.

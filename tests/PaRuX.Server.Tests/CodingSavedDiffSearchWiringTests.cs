@@ -21,6 +21,10 @@ public sealed class CodingSavedDiffSearchWiringTests
         Assert.True(guard >= 0 && match > guard);
         Assert.Contains("query.TextChanged", search);
         Assert.Contains("side.SelectedIndex = 0;", search);
+        Assert.Contains("side.Items.Add(T(\"Saved context only", search);
+        Assert.Contains("if (contextOnly) found = snapshot.SearchContextLines(query.Text, fileScope.SelectedIndex)", search);
+        Assert.Contains("match.OldContextLine is int oldContext", search);
+        Assert.Contains("old line {oldContext}, new line {match.Line}", search);
         Assert.Contains("side.SelectionChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };", search);
         Assert.Contains("fileScope.SelectionChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };", search);
         Assert.Contains("if (current()) return true;", search);

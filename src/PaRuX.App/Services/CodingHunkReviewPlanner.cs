@@ -722,7 +722,12 @@ namespace PaRuX.Services
         internal sealed record SavedDiffFile(string Path, string Label, int Offset, int Length);
 
         internal sealed record SavedDiffChangedLine(string FileLabel, int Line, bool IsAddition,
-            string? EscapedRecord, bool HasNoFinalNewline);
+            string? EscapedRecord, bool HasNoFinalNewline)
+        {
+            // Context rows have two source coordinates. Line stays the new-side
+            // coordinate; this value distinguishes context from a deletion.
+            internal int? OldContextLine { get; init; }
+        }
         internal enum SavedDiffSearchSide { Both, Added, Removed }
 
         internal sealed record SavedDiffContextLine(int? OldLine, int? NewLine, bool IsMatch,
@@ -748,7 +753,14 @@ namespace PaRuX.Services
             }
 
             internal SavedDiffSearchResult? SearchChangedLines(string query,
-                SavedDiffSearchSide side = SavedDiffSearchSide.Both, int fileScopeIndex = 0)
+                SavedDiffSearchSide side = SavedDiffSearchSide.Both, int fileScopeIndex = 0) =>
+                SearchLines(query, side, fileScopeIndex, contextOnly: false);
+
+            internal SavedDiffSearchResult? SearchContextLines(string query, int fileScopeIndex = 0) =>
+                SearchLines(query, SavedDiffSearchSide.Both, fileScopeIndex, contextOnly: true);
+
+            private SavedDiffSearchResult? SearchLines(string query, SavedDiffSearchSide side, int fileScopeIndex,
+                bool contextOnly)
             {
                 if (!IsLiteralQuery(query) || side is not (SavedDiffSearchSide.Both or SavedDiffSearchSide.Added
                     or SavedDiffSearchSide.Removed) || fileScopeIndex < 0
@@ -773,23 +785,21 @@ namespace PaRuX.Services
                         // Context advances both sides; an EOF marker advances neither.
                         if (record.SequenceEqual(NoFinalNewline)) continue;
                         if (record.IsEmpty) return null;
-                        int coordinate;
-                        bool addition;
-                        switch (record[0])
-                        {
-                            case ' ': oldConsumed++; newConsumed++; continue;
-                            case '-': coordinate = hunk.OldStart + oldConsumed++; addition = false; break;
-                            case '+': coordinate = hunk.NewStart + newConsumed++; addition = true; break;
-                            default: return null;
-                        }
-                        if ((side == SavedDiffSearchSide.Added && !addition)
-                            || (side == SavedDiffSearchSide.Removed && addition)
+                        char marker = record[0];
+                        if (marker is not (' ' or '-' or '+')) return null;
+                        int? oldLine = marker == '+' ? null : hunk.OldStart + oldConsumed++;
+                        int? newLine = marker == '-' ? null : hunk.NewStart + newConsumed++;
+                        bool context = marker == ' ';
+                        if (contextOnly != context
+                            || (side == SavedDiffSearchSide.Added && marker != '+')
+                            || (side == SavedDiffSearchSide.Removed && marker != '-')
                             || !record[1..].Contains(query.AsSpan(), StringComparison.Ordinal)) continue;
 
                         total++;
                         if (results.Count >= MaximumSearchResults) continue;
-                        var match = new SavedDiffChangedLine(_fileLabels[hunk.RelativePath], coordinate,
-                            addition, EscapeRecord(record), NextIsNoFinalNewline(rest));
+                        var match = new SavedDiffChangedLine(_fileLabels[hunk.RelativePath], newLine ?? oldLine.GetValueOrDefault(),
+                            marker == '+', EscapeRecord(record), NextIsNoFinalNewline(rest))
+                            { OldContextLine = context ? oldLine : null };
                         _matchLocations.Add(match, new(hunk, offset));
                         results.Add(match);
                     }
@@ -821,8 +831,10 @@ namespace PaRuX.Services
                     int? oldLine = marker == '+' ? null : hunk.OldStart + oldConsumed++;
                     int? newLine = marker == '-' ? null : hunk.NewStart + newConsumed++;
                     bool isMatch = offset == location.Offset;
-                    if (isMatch && (marker != (match.IsAddition ? '+' : '-')
-                        || (match.IsAddition ? newLine : oldLine) != match.Line)) return null;
+                    if (isMatch && (match.OldContextLine is int contextOld
+                        ? marker != ' ' || oldLine != contextOld || newLine != match.Line
+                        : marker != (match.IsAddition ? '+' : '-')
+                            || (match.IsAddition ? newLine : oldLine) != match.Line)) return null;
 
                     var row = new ContextPosition(offset, record.Length, oldLine, newLine, isMatch,
                         NextIsNoFinalNewline(rest));
