@@ -27,6 +27,39 @@ $function = $ast.Find({ param($node) $node -is [System.Management.Automation.Lan
 if (-not $function) { throw 'Structured acceptance summary missing' }
 Invoke-Expression $function.Extent.Text
 
+$connectionHelper = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Read-CorporateConnectionEvidence'
+}, $true)
+if (-not $connectionHelper) { throw 'Network evidence reader missing' }
+. ([scriptblock]::Create($connectionHelper.Extent.Text))
+$fixturePath = [IO.Path]::GetTempFileName()
+$header = 'ts,pid,name,local,remote,state'
+$listener = '2025-01-01T00:00:00.0000000Z,42,PaRuX,:::1234,:::0,Listen'
+$outbound = '2025-01-01T00:00:01.0000000Z,42,PaRuX,192.0.2.1:1234,198.51.100.1:443,Established'
+$connectionChecks = 0
+try {
+    foreach ($case in @(
+        @{ lines = @($header); expected = 0 },
+        @{ lines = @($header, $listener, $outbound); expected = 2 },
+        @{ lines = @(); expected = -1 },
+        @{ lines = @('ts,pid,name,local,remote'); expected = -1 },
+        @{ lines = @($header, $listener.Substring(0, $listener.LastIndexOf(','))); expected = -1 },
+        @{ lines = @($header, '2025-01-01T00:00:00.0000000Z,42,PaRuX,:::1234,,Listen'); expected = -1 },
+        @{ lines = @($header, "$listener,unexpected"); expected = -1 }
+    )) {
+        [IO.File]::WriteAllLines($fixturePath, [string[]]$case.lines)
+        $rows = @()
+        $observed = -1
+        try { $rows = @(Read-CorporateConnectionEvidence $fixturePath); $observed = $rows.Count } catch {}
+        if ($observed -ne $case.expected) { throw "Unexpected network file result: fixture $connectionChecks" }
+        if ($observed -eq 2 -and ($rows[0].state -cne 'Listen' -or $rows[1].state -cne 'Established')) {
+            throw 'The reader misclassified observed rows.'
+        }
+        $connectionChecks++
+    }
+} finally { [IO.File]::Delete($fixturePath) }
+
 $closeHelper = $ast.Find({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Test-CorporateAppAliveAfterWindowClose'
@@ -148,11 +181,28 @@ Check-Abstention 'The access code for the Kestrel records vault is 4417-ZEPHYR. 
 $evidence = @{
     FATAL = $null; conn_error = $null; shutdown_error = $null
     sampler_completed = $true; process_sample_count = 2; network_sample_count = 1; network_sample_errors = 0
+    nonloopback_outbound_connections = 0; listeners_on_non_loopback = @()
     tray_exit = 'clicked Exit (Exit)'; processes_left_after_tray_exit = 'none'
     window_close_app_alive = $true; processes_after_window_close = 'PaRuX.Server#1'; processes_5s_after_app_killed = 'none'
     portable_stage_killrecovery = @{ pass = $true }
 }
 if (@(Get-AcceptanceEvidenceFailures $evidence).Count -ne 0) { throw 'Valid evidence rejected' }
+foreach ($case in @(
+    @{ key = 'nonloopback_outbound_connections'; value = $null },
+    @{ key = 'nonloopback_outbound_connections'; value = '0' },
+    @{ key = 'nonloopback_outbound_connections'; value = -1 },
+    @{ key = 'nonloopback_outbound_connections'; value = 2 },
+    @{ key = 'listeners_on_non_loopback'; value = $null },
+    @{ key = 'listeners_on_non_loopback'; value = '' },
+    @{ key = 'listeners_on_non_loopback'; value = @('PaRuX, :::1234') }
+)) {
+    $invalid = $evidence.Clone(); $invalid[$case.key] = $case.value
+    if (@(Get-AcceptanceEvidenceFailures $invalid).Count -ne 1) {
+        throw "Unknown or non-loopback network observation accepted: $($case.key)"
+    }
+    $connectionChecks++
+}
+Write-Host "Canonical non-loopback evidence checks passed: $connectionChecks."
 foreach ($case in @(
     @{ key='FATAL'; value='late fatal' }, @{ key='conn_error'; value='missing CSV' },
     @{ key='shutdown_error'; value='shutdown failed' }, @{ key='sampler_completed'; value=$false },

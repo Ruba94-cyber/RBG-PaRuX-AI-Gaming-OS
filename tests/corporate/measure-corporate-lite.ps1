@@ -89,6 +89,32 @@ function Test-CorporateAppAliveAfterWindowClose($AppProcess) {
     } catch { return $false }
 }
 
+# These records are emitted only for non-loopback observations. The sampler
+# writes the canonical header even when there are no such observations.
+function Read-CorporateConnectionEvidence([string]$Path) {
+    $reader = [IO.StreamReader]::new($Path)
+    try {
+        $header = $reader.ReadLine()
+        if ($header -cne 'ts,pid,name,local,remote,state') {
+            throw 'Network evidence header is missing or invalid.'
+        }
+
+        $records = [Collections.Generic.List[object]]::new()
+        while ($null -ne ($line = $reader.ReadLine())) {
+            # The sampler emits six unquoted, nonempty fields. In particular,
+            # a truncated Listen row must not be interpreted as clean evidence.
+            $fields = $line.Split(',')
+            if ($fields.Length -ne 6 -or @($fields | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
+                throw 'Network evidence contains an incomplete record.'
+            }
+            $records.Add([pscustomobject]@{
+                name = $fields[2]; local = $fields[3]; remote = $fields[4]; state = $fields[5]
+            })
+        }
+        return $records.ToArray()
+    } finally { $reader.Dispose() }
+}
+
 function Get-AcceptanceEvidenceFailures($Result, [switch]$RequireUnicode, [switch]$RequireReadOnly, [switch]$RequireLowMemory) {
     $failures = New-Object System.Collections.Generic.List[string]
     if ($Result.FATAL) { $failures.Add('The measurement terminated with a fatal error.') }
@@ -105,6 +131,12 @@ function Get-AcceptanceEvidenceFailures($Result, [switch]$RequireUnicode, [switc
         $failures.Add('Network sampling error evidence is unavailable or invalid.')
     } elseif ($Result.network_sample_errors -gt 0) {
         $failures.Add('A network sampling query failed.')
+    }
+    if ($Result.nonloopback_outbound_connections -isnot [int] -or $Result.nonloopback_outbound_connections -lt 0 -or
+        $Result.listeners_on_non_loopback -isnot [array]) {
+        $failures.Add('Non-loopback connection and listener evidence is unavailable or invalid.')
+    } elseif ($Result.nonloopback_outbound_connections -gt 0 -or $Result.listeners_on_non_loopback.Count -gt 0) {
+        $failures.Add('Corporate package had observed non-loopback traffic or listeners.')
     }
     if (($Result.tray_exit -notlike 'clicked Exit (*' -and $Result.tray_exit -notlike 'exit requested (*') -or $Result.processes_left_after_tray_exit -ne 'none') {
         $failures.Add('Tray exit was not confirmed or package processes remained after exit.')
@@ -1676,7 +1708,7 @@ finally {
         $R.network_sample_errors = @($checks | Where-Object { $_.status -ne 'ok' }).Count
     } catch { $R.conn_error = $_.Exception.Message }
     try {
-        $conns = @(Import-Csv $connOut)
+        $conns = @(Read-CorporateConnectionEvidence $connOut)
         $out = @($conns | Where-Object { $_.state -ne "Listen" }); $wide = @($conns | Where-Object { $_.state -eq "Listen" })
         $R.nonloopback_outbound_connections = $out.Count
         $R.nonloopback_outbound_detail = @($out | Select-Object -First 10 | ForEach-Object { "$($_.name) $($_.local)->$($_.remote) $($_.state)" })
@@ -1717,9 +1749,6 @@ finally {
         }
         if (-not $R.chat.abstention_passed) {
             $acceptanceFailures.Add("Local chat did not decline a question that no document supports.")
-        }
-        if ($R.nonloopback_outbound_connections -gt 0 -or @($R.listeners_on_non_loopback).Count -gt 0) {
-            $acceptanceFailures.Add("Corporate package had observed non-loopback traffic or listeners.")
         }
         $outsideFailure = Get-OutsideFootprintEvidenceFailure $R.outside_portable_writes
         if ($null -ne $outsideFailure) { $acceptanceFailures.Add($outsideFailure) }

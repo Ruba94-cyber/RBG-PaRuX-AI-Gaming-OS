@@ -1,3 +1,9 @@
+## 2026-12-17 — Require real Corporate network-log evidence before crediting zero
+
+The existing sampler's valid header-only log can establish zero recorded non-loopback events, but empty, malformed, truncated or untyped evidence cannot. Positive recorded non-loopback observations still fail; no scan/host/authorization behavior changed. Exact production AST evaluator: 8/8 versus 1/8 before, plus seven reader fixtures and 84 neighboring Corporate checks. Release-plan contracts: 7/7. Live Windows, actual package and network observations: NOT RUN.
+
+Base `0e9f5b956`.
+
 ## 2026-12-17 — Bind text-only storyboard outlines and ranges to exact saved history
 
 Existing show/checklist/single/range instructions require the same durable current board and recheck its checkpoint before display. The selected ordinals and empty-board guidance remain precise; unsaved, stale and foreign evidence is not displayed. No media or write. Exact managed parser/projection and wiring: 128/128 across four classes; three complete changed C# files parsed cleanly and actual test link verified. Release-plan contracts: 7/7. Live WinUI/Windows: NOT RUN.
