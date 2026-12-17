@@ -720,9 +720,91 @@ namespace PaRuX.Services
 
         internal sealed record SavedDiffFile(string Path, string Label, int Offset, int Length);
 
-        // Optional navigation only: the complete saved snapshot remains the
+        internal sealed record SavedDiffChangedLine(string FileLabel, int Line, bool IsAddition,
+            string? EscapedRecord, bool HasNoFinalNewline);
+        internal sealed record SavedDiffSearchResult(int Total, IReadOnlyList<SavedDiffChangedLine> Results);
+
+        internal sealed class SavedDiffSnapshot
+        {
+            internal const int MaximumSearchResults = 128;
+            private readonly IReadOnlyList<CodingReviewHunk> _hunks;
+            private readonly Dictionary<string, string> _fileLabels;
+            internal IReadOnlyList<SavedDiffFile>? NavigationFiles { get; }
+
+            internal SavedDiffSnapshot(SavedDiffFile[] files, IReadOnlyList<CodingReviewHunk> hunks)
+            {
+                NavigationFiles = files.Length > 1 ? Array.AsReadOnly(files) : null;
+                _fileLabels = files.ToDictionary(file => file.Path, file => file.Label, StringComparer.Ordinal);
+                _hunks = Array.AsReadOnly(hunks.ToArray());
+            }
+
+            internal SavedDiffSearchResult? SearchChangedLines(string query)
+            {
+                if (!IsLiteralQuery(query)) return null;
+                int total = 0;
+                var results = new List<SavedDiffChangedLine>();
+                foreach (CodingReviewHunk hunk in _hunks)
+                {
+                    int oldConsumed = 0, newConsumed = 0;
+                    ReadOnlySpan<char> rest = hunk.Text.AsSpan();
+                    while (!rest.IsEmpty)
+                    {
+                        int end = rest.IndexOf('\n');
+                        var record = end < 0 ? rest : rest[..end];
+                        rest = end < 0 ? default : rest[(end + 1)..];
+                        // Only the already validated hunk body supplies positions.
+                        // Context advances both sides; an EOF marker advances neither.
+                        if (record.SequenceEqual(NoFinalNewline)) continue;
+                        if (record.IsEmpty) return null;
+                        int coordinate;
+                        bool addition;
+                        switch (record[0])
+                        {
+                            case ' ': oldConsumed++; newConsumed++; continue;
+                            case '-': coordinate = hunk.OldStart + oldConsumed++; addition = false; break;
+                            case '+': coordinate = hunk.NewStart + newConsumed++; addition = true; break;
+                            default: return null;
+                        }
+                        if (!record[1..].Contains(query.AsSpan(), StringComparison.Ordinal)) continue;
+
+                        total++;
+                        if (results.Count >= MaximumSearchResults) continue;
+                        string? escaped = null;
+                        if (record.Length <= MaximumFocusedLineCharacters)
+                        {
+                            var readable = new StringBuilder(record.Length);
+                            if (TryAppendVisibleLine(readable, record, leadingMarkers: 1)
+                                && readable.Length <= MaximumFocusedLineCharacters)
+                                escaped = readable.ToString();
+                        }
+                        int next = rest.IndexOf('\n');
+                        bool noFinalNewline = (next < 0 ? rest : rest[..next]).SequenceEqual(NoFinalNewline);
+                        results.Add(new(_fileLabels[hunk.RelativePath], coordinate, addition, escaped, noFinalNewline));
+                    }
+                }
+                return new(total, results.AsReadOnly());
+            }
+
+            private static bool IsLiteralQuery(string query)
+            {
+                if (query.Length is 0 or > MaximumChangedTextFilterLength) return false;
+                for (int i = 0; i < query.Length; i++)
+                {
+                    char c = query[i];
+                    if ((char.IsControl(c) && c != '\t') || c is '\u2028' or '\u2029'
+                        || char.GetUnicodeCategory(c) == UnicodeCategory.Format) return false;
+                    if (!char.IsSurrogate(c)) continue;
+                    if (i + 1 >= query.Length || !Rune.TryCreate(c, query[i + 1], out Rune rune)
+                        || Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format) return false;
+                    i++;
+                }
+                return true;
+            }
+        }
+
+        // Optional projections only: the complete saved snapshot remains the
         // source of truth. An unsupported record anywhere means whole-view only.
-        internal static IReadOnlyList<SavedDiffFile>? ReadSavedDiffFiles(string exact)
+        internal static SavedDiffSnapshot? ReadSavedDiffSnapshot(string exact)
         {
             if (exact.Length is 0 or > CodingWorkspaceVerificationFingerprint.MaximumInlineReviewCharacters)
                 return null;
@@ -759,9 +841,10 @@ namespace PaRuX.Services
                 }
                 offset = end + 1;
             }
-            if (starts.Count < 2 || starts.Count != paths.Length) return null;
-            return starts.Select((file, index) => new SavedDiffFile(file.Path, file.Label, file.Offset,
+            if (starts.Count == 0 || starts.Count != paths.Length) return null;
+            var sections = starts.Select((file, index) => new SavedDiffFile(file.Path, file.Label, file.Offset,
                 (index + 1 < starts.Count ? starts[index + 1].Offset : exact.Length) - file.Offset)).ToArray();
+            return new(sections, hunks);
         }
 
         /// <summary>Display-only projection of the same saved diff. It cannot

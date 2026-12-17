@@ -5,6 +5,9 @@ namespace PaRuX.Server.Tests;
 
 public sealed class CodingSavedDiffFileNavigationTests
 {
+    private static IReadOnlyList<CodingHunkReviewPlanner.SavedDiffFile>? ReadSavedDiffFiles(string exact) =>
+        CodingHunkReviewPlanner.ReadSavedDiffSnapshot(exact)?.NavigationFiles;
+
     private static string File(string path, string removed = "old", string added = "new", string eol = "\n") =>
         $"diff --git a/{path} b/{path}\nindex 1234567..8912345 100644\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n"
         + "-" + removed + eol + "+" + added + eol;
@@ -17,7 +20,7 @@ public sealed class CodingSavedDiffFileNavigationTests
             + CodingHunkReviewPlanner.NoFinalNewline + "\n";
         string exact = first + second;
         var files = Assert.IsAssignableFrom<IReadOnlyList<CodingHunkReviewPlanner.SavedDiffFile>>(
-            CodingHunkReviewPlanner.ReadSavedDiffFiles(exact));
+            ReadSavedDiffFiles(exact));
         Assert.Collection(files,
             file =>
             {
@@ -45,7 +48,7 @@ public sealed class CodingSavedDiffFileNavigationTests
     [InlineData("notes.cs", "docs/my notes.cs")]
     public void Repeated_alias_or_unsupported_paths_have_no_file_picker(string first, string second)
     {
-        Assert.Null(CodingHunkReviewPlanner.ReadSavedDiffFiles(File(first) + File(second)));
+        Assert.Null(ReadSavedDiffFiles(File(first) + File(second)));
     }
 
     [Theory]
@@ -56,19 +59,19 @@ public sealed class CodingSavedDiffFileNavigationTests
     [InlineData("diff --git a/b.cs b/b.cs\n--- a/b.cs\n+++ b/b.cs\n@@ -1 +1,2 @@\n-old\n+new\n")]
     public void Unsupported_or_malformed_tail_does_not_hide_records_behind_a_partial_picker(string tail)
     {
-        Assert.Null(CodingHunkReviewPlanner.ReadSavedDiffFiles(File("a.cs") + tail));
+        Assert.Null(ReadSavedDiffFiles(File("a.cs") + tail));
     }
 
     [Fact]
     public void Picker_requires_multiple_whole_files_within_the_existing_saved_diff_budgets()
     {
-        Assert.Null(CodingHunkReviewPlanner.ReadSavedDiffFiles(File("a.cs")));
-        Assert.Null(CodingHunkReviewPlanner.ReadSavedDiffFiles("\n" + File("a.cs") + File("b.cs")));
-        Assert.Null(CodingHunkReviewPlanner.ReadSavedDiffFiles(File("a.cs", new string('x', 12000)) + File("b.cs")));
+        Assert.Null(ReadSavedDiffFiles(File("a.cs")));
+        Assert.Null(ReadSavedDiffFiles("\n" + File("a.cs") + File("b.cs")));
+        Assert.Null(ReadSavedDiffFiles(File("a.cs", new string('x', 12000)) + File("b.cs")));
 
-        Assert.Equal(64, CodingHunkReviewPlanner.ReadSavedDiffFiles(
+        Assert.Equal(64, ReadSavedDiffFiles(
             string.Concat(Enumerable.Range(1, 64).Select(index => File($"file{index}.cs"))))?.Count);
-        Assert.Null(CodingHunkReviewPlanner.ReadSavedDiffFiles(
+        Assert.Null(ReadSavedDiffFiles(
             string.Concat(Enumerable.Range(1, 65).Select(index => File($"file{index}.cs")))));
     }
 }

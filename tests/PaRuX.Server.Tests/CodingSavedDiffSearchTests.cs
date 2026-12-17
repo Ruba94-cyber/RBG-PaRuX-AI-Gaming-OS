@@ -1,0 +1,81 @@
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class CodingSavedDiffSearchTests
+{
+    private static string File(string path, string body) =>
+        $"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n" + body;
+
+    [Fact]
+    public void Find_changed_rows_across_files_keeps_exact_side_coordinates_and_ignores_context_and_headers()
+    {
+        string first = File("one/config.cs", "@@ -1 +1,2 @@\n breadcrumb\n+extra\n@@ -10,3 +11,3 @@ needle header\n context needle\n-needle old\n+needle new\n tail\n");
+        string second = File("two/config.cs", "@@ -50 +50 @@\n-no match\n+needle second\n");
+        var captured = Assert.IsType<CodingHunkReviewPlanner.SavedDiffSnapshot>(
+            CodingHunkReviewPlanner.ReadSavedDiffSnapshot(first + second));
+        Assert.Equal(2, captured.NavigationFiles?.Count);
+        var result = Assert.IsType<CodingHunkReviewPlanner.SavedDiffSearchResult>(captured.SearchChangedLines("needle"));
+        Assert.Equal(3, result.Total);
+        Assert.Collection(result.Results,
+            row => Assert.Equal(new("one/config.cs", 11, false, "-needle old", false), row),
+            row => Assert.Equal(new("one/config.cs", 12, true, "+needle new", false), row),
+            row => Assert.Equal(new("two/config.cs", 50, true, "+needle second", false), row));
+    }
+
+    [Fact]
+    public void A_single_file_can_be_searched_without_a_redundant_file_picker_and_live_paths_are_not_inferred()
+    {
+        string exact = File("src/test.txt", "@@ -0,0 +1,2 @@\n+case Sensitive\n+tab\tand trailing  \n" + CodingHunkReviewPlanner.NoFinalNewline + "\n");
+        var captured = Assert.IsType<CodingHunkReviewPlanner.SavedDiffSnapshot>(
+            CodingHunkReviewPlanner.ReadSavedDiffSnapshot(exact));
+        Assert.Null(captured.NavigationFiles);
+        Assert.Empty(captured.SearchChangedLines("sensitive")!.Results);
+        Assert.Empty(captured.SearchChangedLines("src/test.txt")!.Results);
+        Assert.Empty(captured.SearchChangedLines(@"\t")!.Results);
+        var row = Assert.Single(captured.SearchChangedLines("\t")!.Results);
+        Assert.Equal(2, row.Line);
+        Assert.True(row.IsAddition);
+        Assert.True(row.HasNoFinalNewline);
+        Assert.Equal(@"+tab\tand trailing\s\s", row.EscapedRecord);
+        Assert.Equal(1, captured.SearchChangedLines("  ")!.Total);
+    }
+
+    [Fact]
+    public void Long_changed_record_keeps_true_position_but_never_looks_like_a_complete_clipped_line()
+    {
+        var captured = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(File("wide.cs",
+            "@@ -10 +10,2 @@\n-before\n+" + new string('x', 2_000) + "needle\n+needle bounded\n"))!;
+        var result = captured.SearchChangedLines("needle")!;
+        Assert.Equal(2, result.Total);
+        Assert.Equal(10, result.Results[0].Line);
+        Assert.Null(result.Results[0].EscapedRecord);
+        Assert.Equal(11, result.Results[1].Line);
+        Assert.Equal("+needle bounded", result.Results[1].EscapedRecord);
+    }
+
+    [Fact]
+    public void Search_counts_all_admitted_matches_but_only_materializes_a_bounded_prefix()
+    {
+        string exact = File("bounded.cs", "@@ -12 +12,160 @@\n-old\n" + string.Concat(
+            Enumerable.Range(1, 160).Select(i => "+match " + i + "\n")));
+        var result = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(exact)!.SearchChangedLines("match")!;
+        Assert.Equal(160, result.Total);
+        Assert.Equal(128, result.Results.Count);
+        Assert.Equal(12, result.Results[0].Line);
+        Assert.Equal(139, result.Results[^1].Line);
+    }
+
+    [Fact]
+    public void Queries_that_cannot_be_exact_one_line_and_unadmitted_snapshots_never_yield_results()
+    {
+        string valid = File("first.cs", "@@ -1 +1 @@\n-old\n+needle\n");
+        var captured = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(valid)!;
+        foreach (string query in new[] { "", "two\nlines", "\r", "\u2028", "\u202e", "x\0y", new string('x', 121), "\uD800" })
+            Assert.Null(captured.SearchChangedLines(query));
+        string malformed = File("last.cs", "@@ -1 +1,2 @@\n-old\n+needle\n");
+        Assert.Null(CodingHunkReviewPlanner.ReadSavedDiffSnapshot(valid + malformed));
+        Assert.Null(CodingHunkReviewPlanner.ReadSavedDiffSnapshot(valid + File("FIRST.cs", "@@ -1 +1 @@\n-old\n+needle\n")));
+    }
+}

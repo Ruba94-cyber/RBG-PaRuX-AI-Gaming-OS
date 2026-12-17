@@ -1,3 +1,8 @@
+## 2026-12-17 — Find exact changed lines in the saved verified diff
+
+- BIC-09: Search literal case-sensitive text across already admitted saved insertion/deletion records, preserving exact old/new coordinates, bounded result count and explicit EOF markers. An unrenderable row offers the coordinate without clipped text. No additional Git, source, Core, Apply or clipboard action; whole/file snapshot mode stays unchanged.
+- Validation: 149/149 source-linked cases (143 existing and six new parser/wiring assertions; the new wiring assertion failed on the exact parent as expected), two source syntax passes and active execution-plan contract 7/7. Live WinUI keyboard, display and saved-diff acceptance remain NOT RUN.
+
 ## 2026-12-17 — Respect a manual Chat choice in fresh onboarding
 
 - BIC-16: Fresh guided selection checks the existing preference even when there is no unique installed Standard candidate. An unrepresented manual choice or unreadable settings cannot authorize the quantization, transfer consent or role-assignment path; exact existing manual verification and previously admitted recovery remain separate. Known ordinary automatic setup still uses its existing review.

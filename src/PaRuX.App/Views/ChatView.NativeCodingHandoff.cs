@@ -919,6 +919,97 @@ namespace PaRuX.Views
             panel.Children.Add(reviewRegion);
         }
 
+        private static Expander BuildSavedDiffChangedSearch(CodingHunkReviewPlanner.SavedDiffSnapshot snapshot,
+            Func<bool> current, Action retire)
+        {
+            var query = AutoId(new TextBox
+            {
+                Header = T("Literal source text", "Testo sorgente letterale"),
+                MaxLength = CodingHunkReviewPlanner.MaximumChangedTextFilterLength
+            }, "Chat_CodingTask_SavedDiff_SearchInput");
+            AutomationProperties.SetHelpText(query, T(
+                "Searches case-sensitive text on added and removed lines across all saved files. It never opens a source file.",
+                "Cerca distinguendo maiuscole e minuscole nelle righe aggiunte e rimosse di tutti i file salvati. Non apre i file sorgente."));
+            var find = AutoId(new Button { Content = T("Find changes", "Trova modifiche"), IsEnabled = false },
+                "Chat_CodingTask_SavedDiff_FindChanges");
+            var previous = AutoId(new Button { Content = T("Previous match", "Risultato precedente"), IsEnabled = false },
+                "Chat_CodingTask_SavedDiff_PreviousChange");
+            var next = AutoId(new Button { Content = T("Next match", "Risultato successivo"), IsEnabled = false },
+                "Chat_CodingTask_SavedDiff_NextChange");
+            var status = AutoId(new TextBlock { TextWrapping = TextWrapping.Wrap }, "Chat_CodingTask_SavedDiff_SearchStatus");
+            AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+            var row = AutoId(new TextBlock
+            {
+                IsTextSelectionEnabled = false, TextWrapping = TextWrapping.Wrap,
+                FontFamily = new FontFamily("Consolas, Cascadia Code, Courier New")
+            }, "Chat_CodingTask_SavedDiff_SearchRecord");
+            var navigation = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { previous, next } };
+            var panel = AutoId(new Expander
+            {
+                Header = T("Find changed lines in the saved diff", "Trova le righe modificate nel diff salvato"),
+                Content = new StackPanel { Spacing = 6, Children = { query, find, navigation, status, row } }
+            }, "Chat_CodingTask_SavedDiff_Search");
+            CodingHunkReviewPlanner.SavedDiffSearchResult? found = null;
+            int selected = 0;
+
+            bool OwnsPanel()
+            {
+                if (current()) return true;
+                retire();
+                return false;
+            }
+            void ClearResults()
+            {
+                found = null;
+                selected = 0;
+                status.Text = row.Text = string.Empty;
+                previous.IsEnabled = next.IsEnabled = false;
+                find.IsEnabled = query.Text.Length > 0;
+            }
+            void RenderMatch()
+            {
+                if (found is null || found.Results.Count == 0) return;
+                var match = found.Results[selected];
+                string side = match.IsAddition ? T("new line", "nuova riga") : T("old line", "vecchia riga");
+                status.Text = T($"Match {selected + 1} of {found.Total}", $"Risultato {selected + 1} di {found.Total}")
+                    + " · " + match.FileLabel + " · " + side + " " + match.Line;
+                if (found.Results.Count < found.Total)
+                    status.Text += " · " + T($"Only the first {found.Results.Count} are shown.",
+                        $"Sono visibili solo i primi {found.Results.Count}.");
+                row.Text = match.EscapedRecord ?? T("This record cannot be displayed in full.", "Questa riga non può essere mostrata per intero.");
+                if (match.HasNoFinalNewline)
+                    row.Text += "\n" + T("No final newline in the saved record.", "Nessun fine riga finale nel record salvato.");
+                previous.IsEnabled = selected > 0;
+                next.IsEnabled = selected + 1 < found.Results.Count;
+            }
+            query.TextChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };
+            panel.Collapsed += (_, _) => { if (OwnsPanel()) ClearResults(); };
+            find.Click += (_, _) =>
+            {
+                if (!OwnsPanel() || !panel.IsExpanded || !find.IsEnabled) return;
+                ClearResults();
+                found = snapshot.SearchChangedLines(query.Text);
+                if (found is null)
+                    status.Text = T("Enter valid literal text from one source line.", "Inserisci testo letterale valido di una sola riga sorgente.");
+                else if (found.Total == 0)
+                    status.Text = T("No added or removed line matches this text.", "Nessuna riga aggiunta o rimossa corrisponde al testo.");
+                else RenderMatch();
+            };
+            previous.Click += (_, _) =>
+            {
+                if (!OwnsPanel() || !panel.IsExpanded || found is null || selected == 0) return;
+                selected--;
+                RenderMatch();
+            };
+            next.Click += (_, _) =>
+            {
+                if (!OwnsPanel() || !panel.IsExpanded || found is null || selected + 1 >= found.Results.Count) return;
+                selected++;
+                RenderMatch();
+            };
+            return panel;
+        }
+
         private async Task ViewSavedCodingDiffAsync(ChatMessage message, Button trigger, string expectedResult, string expectedDiff)
         {
             ChatSession session = ChatSession.Current;
@@ -970,7 +1061,8 @@ namespace PaRuX.Views
                     MaxHeight = 380, FontFamily = new FontFamily("Consolas, Cascadia Code, Courier New")
                 }, "Chat_CodingTask_SavedDiff_Text");
                 AutomationProperties.SetName(readOnly, T("Saved verification diff", "Diff salvato della verifica"));
-                var files = CodingHunkReviewPlanner.ReadSavedDiffFiles(exact);
+                var snapshot = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(exact);
+                var files = snapshot?.NavigationFiles;
                 var fileScope = AutoId(new ComboBox
                 {
                     Header = T("Snapshot file", "File nello snapshot"),
@@ -1031,6 +1123,7 @@ namespace PaRuX.Views
                     RenderSavedSnapshotView();
                 };
                 RenderSavedSnapshotView();
+                var searchPanel = snapshot is null ? null : BuildSavedDiffChangedSearch(snapshot, Current, Retire);
                 dialog = new ContentDialog
                 {
                     XamlRoot = anchor, Title = T("Saved verified diff", "Diff verificato salvato"),
@@ -1054,6 +1147,8 @@ namespace PaRuX.Views
                         }
                     }
                 };
+                if (searchPanel is not null && dialog.Content is StackPanel snapshotContent)
+                    snapshotContent.Children.Insert(1, searchPanel);
                 if (Current() && !lifetime.IsCancellationRequested
                     && PaRuXServerController.TryReadReviewedCoreIdentity() == peer) await dialog.ShowAsync();
             }

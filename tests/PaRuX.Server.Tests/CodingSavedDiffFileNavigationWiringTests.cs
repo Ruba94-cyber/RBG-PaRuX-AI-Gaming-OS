@@ -15,7 +15,7 @@ public sealed class CodingSavedDiffFileNavigationWiringTests
         string source = File.ReadAllText(Path.Combine(directory.FullName, relative));
         int review = source.IndexOf("private async Task ViewSavedCodingDiffAsync(", StringComparison.Ordinal);
         int verified = source.IndexOf("string.Equals(expectedDiff, exact, StringComparison.Ordinal)", review, StringComparison.Ordinal);
-        int picker = source.IndexOf("CodingHunkReviewPlanner.ReadSavedDiffFiles(exact)", review, StringComparison.Ordinal);
+        int picker = source.IndexOf("CodingHunkReviewPlanner.ReadSavedDiffSnapshot(exact)", review, StringComparison.Ordinal);
         int changed = source.IndexOf("fileScope.SelectionChanged +=", review, StringComparison.Ordinal);
         Assert.True(review >= 0 && verified > review && picker > verified && changed > picker);
         int content = source.IndexOf("dialog = new ContentDialog", changed, StringComparison.Ordinal);

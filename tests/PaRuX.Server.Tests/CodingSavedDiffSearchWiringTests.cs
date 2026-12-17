@@ -1,0 +1,37 @@
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class CodingSavedDiffSearchWiringTests
+{
+    [Fact]
+    public void Saved_search_is_only_a_current_local_projection_of_the_verified_original()
+    {
+        const string path = "src/PaRuX.App/Views/ChatView.NativeCodingHandoff.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, path))) directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, path));
+        int picker = view.IndexOf("private static Expander BuildSavedDiffChangedSearch(", StringComparison.Ordinal);
+        int saved = view.IndexOf("private async Task ViewSavedCodingDiffAsync(", StringComparison.Ordinal);
+        Assert.True(picker >= 0 && saved > picker);
+        string search = view[picker..saved];
+        int guard = search.IndexOf("if (!OwnsPanel() || !panel.IsExpanded", StringComparison.Ordinal);
+        int match = search.IndexOf("snapshot.SearchChangedLines(query.Text)", StringComparison.Ordinal);
+        Assert.True(guard >= 0 && match > guard);
+        Assert.Contains("query.TextChanged", search);
+        Assert.Contains("if (current()) return true;", search);
+        Assert.Contains("previous.Click", search);
+        Assert.Contains("next.Click", search);
+        Assert.Contains("IsTextSelectionEnabled = false", search);
+        Assert.DoesNotContain("readOnly.Text", search);
+        Assert.DoesNotContain("Clipboard", search);
+        Assert.DoesNotContain("OpenAsync", search);
+        Assert.DoesNotContain("ApplyAsync", search);
+        Assert.DoesNotContain("await ", search);
+        int accepted = view.IndexOf("string.Equals(expectedDiff, exact, StringComparison.Ordinal)", saved, StringComparison.Ordinal);
+        int capture = view.IndexOf("CodingHunkReviewPlanner.ReadSavedDiffSnapshot(exact)", saved, StringComparison.Ordinal);
+        int use = view.IndexOf("BuildSavedDiffChangedSearch(snapshot, Current, Retire)", saved, StringComparison.Ordinal);
+        Assert.True(accepted >= 0 && capture > accepted && use > capture);
+    }
+}
