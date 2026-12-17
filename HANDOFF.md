@@ -1,3 +1,9 @@
+## 2026-12-17 — Index exact nested local locations in static initializers
+
+The C# syntax-only projection appends one named local level below an exact unique local in a static constructor. Anonymous or ambiguous scope is omitted. Physical lines, direct-parent identity across the C#-only projection epoch, and removal of a stale child after a source edit were verified in disposable SQLite. Selected tests passed 15/15 vs 12/15, all three full C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI, LSP or 50,000-file benchmark ran.
+
+Base `caac539e1`.
+
 ## 2026-12-17 — Bind a saved model update advisory to its installed basis
 
 Update Manager no longer presents saved managed update advice as a current inventory match when its optional producer-recorded installed basis is stale or malformed. Absent/null basis remains backward compatible. The display is still read-only and does not attest bytes, refresh online, install anything or change authority. Source-linked cases passed 39/39 vs 33/39, both edited C# files parsed cleanly and release-plan contracts passed 7/7. Live WinUI, Core, inference and transfer remain NOT RUN.

@@ -637,7 +637,14 @@ public static class CSharpDeclarationIndex
         if (result.Count < MaxDeclarations && root is CompilationUnitSyntax compilation)
             AddTopLevelLocalFunctions(compilation);
         if (result.Count < MaxDeclarations && staticLocalBodies is not null)
-            AddBoundLocalLocations(staticLocalBodies, "static constructor local ");
+        {
+            var nestedStaticBodies = new List<(BlockSyntax Body, string Name, string Label)>();
+            AddBoundLocalLocations(staticLocalBodies, "static constructor local ", nestedStaticBodies);
+            // Append only after the direct locations, never promote a nested
+            // declaration past an ambiguous or otherwise unadmitted parent.
+            if (result.Count < MaxDeclarations && nestedStaticBodies.Count > 0)
+                AddBoundLocalLocations(nestedStaticBodies, string.Empty);
+        }
         cancellationToken.ThrowIfCancellationRequested();
         return result;
 
@@ -830,7 +837,8 @@ public static class CSharpDeclarationIndex
             }
         }
 
-        void AddBoundLocalLocations(List<(BlockSyntax Body, string Name, string Label)> bodies, string prefix)
+        void AddBoundLocalLocations(List<(BlockSyntax Body, string Name, string Label)> bodies, string prefix,
+            List<(BlockSyntax Body, string Name, string Label)>? verifiedChildBodies = null)
         {
             const int maximumNameLength = 256;
             int candidates = 0;
@@ -856,7 +864,11 @@ public static class CSharpDeclarationIndex
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (result.Count == MaxDeclarations) break;
-                if (counts[name] == 1) Add(identifier, label, name);
+                if (counts[name] != 1) continue;
+                Add(identifier, label, name);
+                if (verifiedChildBodies is not null && identifier.Parent is LocalFunctionStatementSyntax
+                    { ContainsDiagnostics: false, Body: { OpenBraceToken.IsMissing: false, CloseBraceToken.IsMissing: false } childBody })
+                    verifiedChildBodies.Add((childBody, name, label));
             }
         }
 
