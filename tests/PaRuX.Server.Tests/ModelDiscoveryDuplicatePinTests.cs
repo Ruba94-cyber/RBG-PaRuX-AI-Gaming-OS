@@ -83,6 +83,69 @@ public sealed class ModelDiscoveryDuplicatePinTests
         finally { directory.Delete(recursive: true); }
     }
 
+    [Theory]
+    [InlineData(true, "digest")]
+    [InlineData(false, "digest")]
+    [InlineData(true, "size")]
+    [InlineData(false, "size")]
+    [InlineData(true, "same")]
+    [InlineData(false, "same")]
+    [InlineData(true, "new-revision")]
+    [InlineData(true, "missing-hash")]
+    public async Task Reobservation_never_replaces_complete_standard_bytes_at_the_same_commit(bool exact, string mode)
+    {
+        const string repo = "org/mixed", path = "weights/model.gguf";
+        using var policy = ModelNetworkPolicy.OverrideForTests(false);
+        var directory = Directory.CreateTempSubdirectory("discovery-reobserved-pin-");
+        try
+        {
+            var store = new ModelDiscoveryCatalogStore(directory.FullName);
+            ModelDiscoveryCandidate old = Candidate(OldSha);
+            old.DeclaredSizeBytes = 4096;
+            old.DeclaredLicense = "apache-2.0";
+            old.PublicUngatedVerified = true;
+            store.Save(new ModelDiscoveryCatalog { LastSuccessUtc = Now.AddHours(-1), Candidates = [old] });
+
+            string revision = mode == "new-revision" ? new('d', 40) : Revision;
+            string? sha = mode switch { "digest" or "new-revision" => NewSha, "missing-hash" => null, _ => OldSha };
+            int bytes = mode == "size" ? 8192 : 4096;
+            object lfs = sha is null ? new { size = bytes } : new { size = bytes, sha256 = sha };
+            using var http = new HttpClient(new InertHandler(uri => uri.AbsolutePath switch
+            {
+                "/api/models" => JsonSerializer.Serialize(new[] { new { id = repo } }),
+                "/api/models/org/mixed" => JsonSerializer.Serialize(new
+                {
+                    id = repo, sha = revision, @private = false, gated = false, tags = new[] { "license:apache-2.0" },
+                    siblings = new[] { new { rfilename = path, lfs } }
+                }),
+                _ => throw new InvalidOperationException("Unexpected fixture request.")
+            }));
+            var service = new ModelDiscoveryService(new HuggingFaceModelDiscoveryProvider(http), store, () => Now)
+                { GroupNoticeRoot = directory.FullName };
+            var outcome = exact
+                ? await service.RefreshExplicitAsync(new ModelDiscoveryExplicitRefreshRequest { RepositoryIds = [repo] }, default)
+                : await service.RefreshAsync(default);
+
+            if (mode is "digest" or "size")
+            {
+                AssertRetained(store, outcome);
+                Assert.Equal(4096, Assert.Single(store.Load().Candidates).DeclaredSizeBytes);
+                return;
+            }
+
+            Assert.Equal("refreshed", outcome.Outcome);
+            Assert.Equal(Now, outcome.ObservedUtc);
+            var saved = store.Load();
+            Assert.Equal(Now, saved.LastSuccessUtc);
+            var active = Assert.Single(saved.Candidates, candidate => candidate.Disposition == "active");
+            Assert.Equal((revision, sha, (long?)bytes), (active.Revision, active.DeclaredSha256, active.DeclaredSizeBytes));
+            Assert.Equal("apache-2.0", active.DeclaredLicense);
+            if (mode == "new-revision")
+                Assert.Equal(OldSha, Assert.Single(saved.Candidates, row => row.Disposition == "stale").DeclaredSha256);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     [Fact]
     public async Task Core_rejects_repeated_identity_even_from_an_alternate_provider()
     {

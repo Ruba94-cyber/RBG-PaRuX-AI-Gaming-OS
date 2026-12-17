@@ -171,6 +171,14 @@ internal sealed class ModelDiscoveryService
                         throw new InvalidDataException("The discovery feed repeats an exact Candidate identity.");
                     if (previous.TryGetValue(candidate.Key, out ModelDiscoveryCandidate? old))
                     {
+                        // A Git commit and exact file path identify immutable bytes. Do not silently
+                        // replace a complete public Standard proof with a contradictory one at that
+                        // same pin. Missing/revoked evidence still follows the normal downgrade path.
+                        if (ModelDiscoveryCatalogStore.HasHistoricalPublisherEvidence(old, current.LastSuccessUtc)
+                            && ModelDiscoveryCatalogStore.HasHistoricalPublisherEvidence(candidate, now)
+                            && (candidate.DeclaredSha256 != old.DeclaredSha256
+                                || candidate.DeclaredSizeBytes != old.DeclaredSizeBytes))
+                            throw new InvalidDataException("Discovery contradicted the saved immutable Candidate bytes.");
                         // A previous observation from an incorrect future clock is not history.
                         candidate.FirstSeenUtc = old.FirstSeenUtc <= now ? old.FirstSeenUtc : now;
                         candidate.Disposition = old.Disposition == "ignored" ? "ignored" : "active";
