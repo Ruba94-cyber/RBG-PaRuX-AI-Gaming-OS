@@ -86,7 +86,7 @@ public sealed class GenericExtractorTests : IDisposable
     public void Json_lines_and_invalid_json_fail_honestly()
     {
         var lines = Run("a.jsonl", "{\"a\":1}\n{\"a\":2}\n");
-        Assert.Contains("[1].a: 2", lines.FullText);
+        Assert.Contains("line 2 · a: 2", lines.FullText);
         var bad = Run("bad.json", "{\"a\": [1, 2");
         Assert.Equal(DocumentTier.Failed, bad.Tier);
         Assert.DoesNotContain("\"a\"", bad.Note);

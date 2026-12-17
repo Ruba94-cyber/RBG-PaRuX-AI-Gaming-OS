@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep precise standalone JSON citation locations
+
+The structured extractor distinguishes literal dotted/bracketed and empty property names from actual nested paths and arrays. JSONL/NDJSON locations count physical blank lines. An over-budget location does not fabricate a shortened path and preserves readable values. An explicit same-byte standalone rescan updates the cached projection; archive refresh and duplicate-field semantics are unchanged. Five focused source-linked OpenJSON/SQLite cases passed vs 0/5 on base, plus two adjacent JSON regressions. Four C# files parsed cleanly and release-plan contracts passed 7/7. No native UI or actual user files were opened.
+
+Base `f139ff54a`.
+
 ## 2026-12-17 — Review the full exact publisher path for visual media checkpoints
 
 The existing Core visual discovery review projects its saved publisher-relative path as a distinct optional field. The owner review displays safe complete paths and binds the full value to confirmation instead of deriving an assumed path from a URL or basename. Legacy omission and music handling are preserved. Source-linked selected policy, approval and wiring cases passed 79/79; four edited C# files parsed cleanly and release-plan contracts passed 7/7. No live Core/publisher, download, model or native WinUI ran.

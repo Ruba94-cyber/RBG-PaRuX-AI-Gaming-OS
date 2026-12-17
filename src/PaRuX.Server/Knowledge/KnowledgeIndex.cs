@@ -342,6 +342,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
     {
         PriorPresentationExtractor or PresentationExtractor.VisibilityOnlyName => PresentationExtractor.CurrentName,
         OpenDocumentExtractor.PriorName => OpenDocumentExtractor.CurrentName,
+        JsonExtractor.PriorName => JsonExtractor.CurrentName,
         WordExtractor.PriorName or WordExtractor.RevisionsOnlyName
             or WordExtractor.DirectRunVisibilityName or WordExtractor.AlternateVisibilityName
             or WordExtractor.DirectOutlineName => WordExtractor.CurrentName,

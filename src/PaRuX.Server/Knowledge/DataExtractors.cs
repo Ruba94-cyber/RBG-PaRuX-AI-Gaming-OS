@@ -10,10 +10,15 @@ internal sealed class JsonExtractor : StreamExtractor
     private static readonly IReadOnlySet<string> Exts = Set(".json", ".jsonc", ".geojson", ".jsonl", ".ndjson", ".webmanifest");
     private const int MaxTokenBuffer = 64 * 1024 * 1024;
 
-    public override string Name => "json";
+    internal const string PriorName = "json";
+    internal const string CurrentName = "json-exact-locations-v1";
+    private const int MaximumCitationKeyCharacters = 512;
+    private const int MaximumCitationPathCharacters = 2048;
+
+    public override string Name => CurrentName;
     protected override IReadOnlySet<string> Extensions => Exts;
 
-    private sealed class Frame { public bool Arr; public int Index = -1; public string? Key; }
+    private sealed class Frame { public bool Arr; public int Index = -1; public string? Key; public bool KeyUnrepresentable; }
 
     public override void Read(Stream stream, string fileName, ExtractionSink sink)
     {
@@ -25,7 +30,7 @@ internal sealed class JsonExtractor : StreamExtractor
         var frames = new List<Frame>();
         byte[] buffer = new byte[64 * 1024];
         int leftover = 0;
-        int lineIndex = 0;
+        long physicalLine = 0;
 
         while (!sink.Exhausted)
         {
@@ -43,14 +48,13 @@ internal sealed class JsonExtractor : StreamExtractor
                     if (nl < 0 && !(final && total > consumed)) break;
                     int len = nl < 0 ? total - consumed : nl;
                     var slice = buffer.AsSpan(consumed, len);
-                    if (slice.Trim((byte)'\r').Trim((byte)' ').Length > 0)
+                    physicalLine++;
+                    if (!IsBlank(slice))
                     {
                         frames.Clear();
-                        lineIndex++;
-                        var r = new Utf8JsonReader(slice, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Skip, MaxDepth = 256 });
-                        var rootFrame = new Frame { Arr = true, Index = lineIndex - 2 };
-                        frames.Add(rootFrame);
-                        while (r.Read()) Token(ref r, frames, sink);
+                        var r = new Utf8JsonReader(slice, new JsonReaderOptions
+                            { CommentHandling = JsonCommentHandling.Skip, MaxDepth = 256 });
+                        while (r.Read()) Token(ref r, frames, sink, physicalLine);
                     }
                     consumed += len + (nl < 0 ? 0 : 1);
                     if (sink.Exhausted) break;
@@ -79,7 +83,14 @@ internal sealed class JsonExtractor : StreamExtractor
         if (frames.Count > 0 && frames[^1].Arr) frames[^1].Index++;
     }
 
-    private static void Token(ref Utf8JsonReader r, List<Frame> frames, ExtractionSink sink)
+    private static bool IsBlank(ReadOnlySpan<byte> line)
+    {
+        foreach (byte value in line)
+            if (value is not ((byte)' ' or (byte)'\t' or (byte)'\r')) return false;
+        return true;
+    }
+
+    private static void Token(ref Utf8JsonReader r, List<Frame> frames, ExtractionSink sink, long? physicalLine = null)
     {
         switch (r.TokenType)
         {
@@ -88,8 +99,9 @@ internal sealed class JsonExtractor : StreamExtractor
             case JsonTokenType.EndObject:
             case JsonTokenType.EndArray: if (frames.Count > 0) frames.RemoveAt(frames.Count - 1); break;
             case JsonTokenType.PropertyName:
-                string key = r.GetString() ?? "";
-                frames[^1].Key = key.Length > 100 ? key[..100] : key;
+                string? key = r.ValueSpan.Length <= 4096 ? r.GetString() : null;
+                frames[^1].KeyUnrepresentable = key is not { Length: <= MaximumCitationKeyCharacters };
+                frames[^1].Key = frames[^1].KeyUnrepresentable ? null : key;
                 break;
             case JsonTokenType.String:
             case JsonTokenType.Number:
@@ -103,28 +115,55 @@ internal sealed class JsonExtractor : StreamExtractor
                     JsonTokenType.True => "true",
                     _ => "false"
                 };
-                if (value.Length > 0) sink.Leaf(HeadingOf(frames), PathOf(frames), value);
+                if (value.Length > 0)
+                {
+                    string path = PathOf(frames, includeArrayPositions: true) ?? "(JSON location unavailable)";
+                    if (physicalLine is long line) path = FormattableString.Invariant($"line {line} · ") + path;
+                    sink.Leaf(PathOf(frames, includeArrayPositions: false), path, value);
+                }
                 break;
             case JsonTokenType.Null: Begin(frames); break;
         }
     }
 
-    private static string PathOf(List<Frame> frames)
+    private static string? PathOf(List<Frame> frames, bool includeArrayPositions)
     {
         var sb = new StringBuilder();
-        foreach (Frame f in frames)
+        int keys = 0;
+        foreach (Frame frame in frames)
         {
-            if (f.Arr) { if (f.Index >= 0) sb.Append('[').Append(f.Index).Append(']'); }
-            else if (f.Key != null) { if (sb.Length > 0) sb.Append('.'); sb.Append(f.Key); }
+            if (!includeArrayPositions && keys == 2) break;
+            if (frame.Arr)
+            {
+                if (includeArrayPositions && frame.Index >= 0)
+                    sb.Append('[').Append(frame.Index.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(']');
+            }
+            else
+            {
+                if (frame.KeyUnrepresentable) return null;
+                if (frame.Key is not { } key) continue;
+                keys++;
+                if (IsPlainIdentifier(key))
+                {
+                    if (sb.Length > 0) sb.Append('.');
+                    sb.Append(key);
+                }
+                else
+                {
+                    // JSON string literal encoding preserves empty, dotted and
+                    // bracketed keys, including quotes and control characters.
+                    sb.Append('[').Append(JsonSerializer.Serialize(key)).Append(']');
+                }
+            }
+            if (sb.Length > MaximumCitationPathCharacters) return null;
         }
         return sb.Length == 0 ? "$" : sb.ToString();
     }
 
-    private static string HeadingOf(List<Frame> frames)
-    {
-        var keys = frames.Where(f => !f.Arr && f.Key != null).Select(f => f.Key!).Take(2).ToList();
-        return keys.Count == 0 ? "$" : string.Join(".", keys);
-    }
+    private static bool IsPlainIdentifier(string key) =>
+        key.Length > 0 && (char.IsAsciiLetter(key[0]) || key[0] == '_')
+        && key.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '_');
+
 }
 
 // ------------------------------------------------------------------------------------------------------------------ Jupyter
