@@ -1,5 +1,10 @@
 ## 2026-12-17 — Preserve recorded publisher identity during managed update discovery
 
+## 2026-12-17 — BIC-08 explicit document evidence
+
+The selected filename now scopes search without counting as content evidence. The named subject must occur as a whole term in a passage or its heading before passing the relevance gate. Focused SQLite/FTS, citation and scoped failure regressions: 78/78 versus 76/78 before the fix. Release-plan contracts: 7/7. Live Office, inference and Windows acceptance: NOT RUN.
+
+
 - BIC-16: The existing managed GGUF update check retains the exact publisher and path pin even when the display inventory omits a stale provenance observation. A missing observation is not permission to change directory or basename identity; the installed file is rehashed before a verified update offer. Unreadable ownership refuses; true legacy absence remains distinct. No settings, update launch or download behavior changes.
 - Validation against the patch on source matching 2e126e9: 83/83 focused exact managed source/store cases with synthetic local files and in-memory metadata replies, plus seven plan contracts. Native, live publisher requests and actual managed updates: NOT RUN.
 

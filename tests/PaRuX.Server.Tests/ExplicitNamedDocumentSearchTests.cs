@@ -90,6 +90,56 @@ public sealed class ExplicitNamedDocumentSearchTests : IDisposable
     }
 
     [Theory]
+    [InlineData("Kestrel", false)]
+    [InlineData("OspreyArchive", false)]
+    [InlineData("Osprey", true)]
+    public async Task Quoted_filename_cannot_supply_a_missing_named_subject_from_real_indexed_passages(
+        string indexedSubject, bool expectedSupported)
+    {
+        const string filename = "Osprey recordings.txt";
+        var rag = Store();
+        var index = Index();
+        string folder = Child("documents");
+        await File.WriteAllTextAsync(Path.Combine(folder, filename),
+            $"The duration of the {indexedSubject} recording is four minutes.");
+        // Positive evidence in another indexed file cannot repair this selection.
+        await File.WriteAllTextAsync(Path.Combine(folder, "neighbour.txt"),
+            "The duration of the Osprey recording is eighty minutes.");
+        string source = rag.AddSource(folder).Id;
+        Assert.Equal(2, (await index.IndexFolderAsync(source, folder)).Indexed);
+        using var service = Service(rag, index);
+
+        string query = $"What is the duration of the Osprey recording in the file \"{filename}\"?";
+        var hits = DocumentChatPlanner.Search(query, 6, [source], service);
+        Assert.All(hits, selected => Assert.Equal(filename, selected.FileName));
+        var hit = Assert.Single(hits.Where(DocumentExactEvidence.IsPassage));
+        Assert.Contains("four minutes", hit.Text);
+
+        var plan = DocumentChatPlanner.Plan(query, [source], service);
+        if (expectedSupported)
+        {
+            Assert.Equal(DocumentChatKind.NeedsModel, plan.Kind);
+            Assert.All(plan.Citations, citation => Assert.StartsWith(filename + ",", citation));
+            Assert.Contains("four minutes", Assert.Single(plan.Hits).Text);
+        }
+        else
+        {
+            Assert.Equal(DocumentChatKind.NotEnoughInformation, plan.Kind);
+            Assert.Empty(plan.Hits);
+            Assert.Empty(plan.Citations);
+        }
+    }
+
+    [Fact]
+    public void Valid_explicit_file_passage_does_not_need_to_repeat_its_capitalized_filename()
+    {
+        var hit = new KnowledgeHit(1, "fixtures/manual.txt", "Revision Notes.txt",
+            "The expected duration is four minutes.", new DocumentPosition(Page: 1), 1.0, "lexical", 1.0);
+        string query = "What is the duration in the file \"Revision Notes.txt\"?";
+        Assert.Equal(DocumentChatKind.NeedsModel, DocumentChatPlanner.Plan(query, [hit]).Kind);
+    }
+
+    [Theory]
     [InlineData("Nel file «manuale.txt», cerca ECU-1234", "manuale.txt")]
     [InlineData("From the file “manuale.txt”, find ECU-1234", "manuale.txt")]
     [InlineData("In the file \"sub/folder.txt\", find ECU-1234", null)]

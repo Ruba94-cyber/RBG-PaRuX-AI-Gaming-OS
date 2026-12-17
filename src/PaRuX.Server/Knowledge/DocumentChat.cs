@@ -132,12 +132,17 @@ public static class DocumentChatPlanner
         // A file-name metadata record is useful for locating a manual, but it
         // contains no verified facts or clauses. Do not send it to the model
         // as purported evidence about a contract, invoice, diagnosis or procedure.
-        var namedFiles = FindNamedFiles(query, hits);
+        bool explicitFile = TryReadExplicitNamedFile(query, out string? selectedFile, out string? content);
+        if (explicitFile && (selectedFile is null || string.IsNullOrWhiteSpace(content))) return false;
+        string contentQuestion = explicitFile ? content! : query;
+        var namedFiles = explicitFile
+            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) { selectedFile! }
+            : FindNamedFiles(query, hits);
         bool namesFile = namedFiles.Count > 0;
         hits = hits.Where(hit => (!namesFile || namedFiles.Contains(hit.FileName))
             && DocumentExactEvidence.IsPassage(hit)).ToList();
         if (hits.Count == 0) return false;
-        IReadOnlyList<string> exact = KnowledgeIndex.ExactTerms(QuestionWithoutExplicitFileCue(query));
+        IReadOnlyList<string> exact = KnowledgeIndex.ExactTerms(contentQuestion);
         // A search label, filename, heading or similar identifier alone
         // cannot support a fact about the requested code, even for one code.
         if (exact.Count > 0)
@@ -155,25 +160,30 @@ public static class DocumentChatPlanner
         // words overlap. Measured on the Corporate package: a small model then volunteers the
         // other item's value. When none of the names in the question occurs in any passage, the
         // documents do not cover it and no model is asked.
-        IReadOnlyList<string> names = NamedTerms(query);
-        if (names.Count > 0 && !hits.Any(h => names.Any(name =>
-                (h.Text + " " + h.FileName + " " + h.Position.Heading).Contains(name, StringComparison.OrdinalIgnoreCase))))
+        IReadOnlyList<string> names = NamedTerms(contentQuestion);
+        // An explicitly quoted filename selected the source; it is not content
+        // evidence for a named subject, and a longer subject is not the same name.
+        if (names.Count > 0 && !hits.Any(h => names.Any(name => explicitFile
+                ? DocumentExactEvidence.ContainsWholeTerm(h.Text, name)
+                    || (h.Position.Heading is { } heading && DocumentExactEvidence.ContainsWholeTerm(heading, name))
+                : (h.Text + " " + h.FileName + " " + h.Position.Heading).Contains(name, StringComparison.OrdinalIgnoreCase))))
             return false;
         // The cross-encoder's own "relevant" boundary is a score of 0. A clearly positive score means a passage answers the question even when
         // it shares no word with it (an Italian question over English evidence); a question that names an indexed file needs only a non-negative one.
         if (hits.Any(h => h.Relevance is >= 1.0) || (namesFile && hits.Any(h => h.Relevance is >= 0.0))) return true;
-        IReadOnlyList<string> terms = ContentTerms(query);
+        IReadOnlyList<string> terms = ContentTerms(contentQuestion);
         // A question that names an indexed file is directed at it: the file name always matches, so it is not evidence of coverage,
         // and one real content word in common is enough (the words of an Italian question rarely equal those of English evidence).
         if (namesFile)
             // Words that only say "this recording/file" are the name of the thing, not what is asked about it (and "trace"
             // appears in every chunk of a trace, so counting it would make any question about the file look covered).
-            terms = terms.Where(t => !namedFiles.Any(name => name.Contains(t, StringComparison.OrdinalIgnoreCase)) && !FileNounWords.Contains(t)).ToList();
+            terms = terms.Where(t => (explicitFile || !namedFiles.Any(name => name.Contains(t, StringComparison.OrdinalIgnoreCase)))
+                && !FileNounWords.Contains(t)).ToList();
         if (terms.Count == 0) return false;
         double best = 0;
         foreach (KnowledgeHit h in hits)
         {
-            string haystack = (h.Text + " " + h.FileName + " " + h.Position.Heading).ToLowerInvariant();
+            string haystack = (h.Text + " " + (explicitFile ? string.Empty : h.FileName) + " " + h.Position.Heading).ToLowerInvariant();
             double covered = terms.Count(t => haystack.Contains(t, StringComparison.Ordinal)
                 || (namesFile && MetadataSynonyms.TryGetValue(t, out string[]? alts) && alts.Any(a => haystack.Contains(a, StringComparison.Ordinal))));
             best = Math.Max(best, covered / terms.Count);
