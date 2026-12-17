@@ -71,9 +71,40 @@ public sealed class CandidatePreparedEvaluationPresentationTests
         Assert.Contains("IsTextSelectionEnabled = true", view);
         int owned = view.IndexOf("if (!OwnsView()) return;", StringComparison.Ordinal);
         int matched = view.IndexOf("CandidatePreparedEvaluationPresentation.Match(read, review.File, policy,", StringComparison.Ordinal);
-        int presented = view.IndexOf("CandidatePreparedEvaluationPresentation.Describe(valid, StartItalian)", StringComparison.Ordinal);
+        int presented = view.IndexOf("CandidatePreparedEvaluationPresentation.Describe(valid, StartItalian, policy)", StringComparison.Ordinal);
         Assert.True(owned >= 0 && owned < matched && matched < presented);
         Assert.DoesNotContain("Clipboard", view);
+    }
+
+    [Theory]
+    [InlineData(0, 0, "not_observed", 2, 6666, "matching runs still needed: 2 (0/2 recorded).")]
+    [InlineData(3, 2, "not_passing", 4, 6666, "matching runs still needed: 1 (3/4 recorded).")]
+    [InlineData(3, 2, "not_passing", 3, 6666, "66.66% reaches the 66.66% minimum.")]
+    [InlineData(3, 2, "not_passing", 3, 6667, "66.66% is below the 66.67% minimum.")]
+    [InlineData(null, null, "unavailable", 3, 6666, "accounting unavailable; no rate confirmed.")]
+    [InlineData(3, 2, "unavailable", 3, 6666, "accounting unavailable; no rate confirmed.")]
+    public void The_bound_policy_explains_the_historical_numeric_gap_without_claiming_eligibility(
+        int? attempts, int? passing, string stage, int minimum, int floor, string expected)
+    {
+        var policy = Policy();
+        policy.MinimumQualityRunCount = minimum;
+        policy.MinimumQualityReliabilityBasisPoints = floor;
+        var read = Good(policy);
+        var scoped = read with
+        {
+            Observation = read.Observation! with
+            {
+                LatestQuality = new(stage, stage == "not_passing" ? Checked.AddMinutes(-2) : null),
+                QualityAttempts = attempts, QualityPassingAttempts = passing
+            }
+        };
+        var accepted = Assert.IsType<CandidatePreparedEvaluation>(Match(scoped, policy));
+        string text = CandidatePreparedEvaluationPresentation.Describe(accepted, false, policy);
+        Assert.Contains("Saved quality criteria: " + expected, text);
+        Assert.Contains("not a single run or evidence of current eligibility", text);
+        string italian = CandidatePreparedEvaluationPresentation.Describe(accepted, true, policy);
+        Assert.Contains("Criteri di qualità storici:", italian);
+        if (stage == "not_passing" && attempts == minimum) Assert.Contains("66,66%", italian);
     }
 
     [Theory]

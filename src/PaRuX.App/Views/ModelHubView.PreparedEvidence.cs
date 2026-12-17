@@ -161,7 +161,7 @@ namespace PaRuX.Views
                 }
                 status.Text = CandidatePreparedEvaluationPresentation.Match(read, review.File, policy,
                     requestedUtc, DateTimeOffset.UtcNow) is { } valid
-                    ? CandidatePreparedEvaluationPresentation.Describe(valid, StartItalian)
+                    ? CandidatePreparedEvaluationPresentation.Describe(valid, StartItalian, policy)
                     : read.Status switch
                     {
                         "gaming" => StartItalian ? "Verifica non disponibile in modalità Gaming." : "Check unavailable in Gaming Mode.",

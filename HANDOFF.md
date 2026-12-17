@@ -1,3 +1,9 @@
+## 2026-12-17 — Explain the numerical historical quality gap in the prepared evidence review
+
+The existing owner review uses the same matched policy and saved cohort to show missing run count or the exact historical reliability floor comparison. Truncated basis points match Core and do not round a failure into success. No current eligibility, automatic authority, live measurement, job or comparison is added. Source-linked selected checks passed 30/30 vs 23/30, three complete C# files parsed cleanly and release-plan contracts passed 7/7. Native WinUI, actual quality runs and hardware remain NOT RUN.
+
+Base `bedc92082`.
+
 ## 2026-12-17 — Disambiguate Fullscreen candidates in the Windows prerequisite report
 
 The read-only preflight counts distinct candidate folders without printing any path or probing a live process. Empty, unique, multiple, explicit-invalid and capped observations remain separate; the owner can supply an exact local folder rather than assuming ordinary discovery picked one. Seven isolated fixture checks passed vs 0/7 on base along with the existing prerequisite suite; both script ASTs parsed and release-plan contracts passed 7/7. Physical Windows, Playnite, controls and startup remain NOT RUN.

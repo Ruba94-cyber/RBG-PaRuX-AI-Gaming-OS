@@ -43,7 +43,10 @@ internal static class CandidatePreparedEvaluationPresentation
             && date.Offset == TimeSpan.Zero && date <= observation;
     }
 
-    internal static string Describe(CandidatePreparedEvaluation item, bool italian)
+    // The policy is the same one used by Match for this accepted receipt. This
+    // reports the numerical historical quality gate only, never full eligibility.
+    internal static string Describe(CandidatePreparedEvaluation item, bool italian,
+        CandidateUtilityPolicyDefinition? matchedPolicy = null)
     {
         string T(string english, string it) => italian ? it : english;
         string Stage(CandidateSavedEvaluationStage stage) => (stage.Status switch
@@ -59,12 +62,35 @@ internal static class CandidatePreparedEvaluationPresentation
         string attempts = item.QualityAttempts is { } total && item.QualityPassingAttempts is { } passed
             ? "\n" + T("Saved quality attempts passed: ", "Tentativi di qualità salvati e superati: ")
                 + passed + "/" + total : string.Empty;
+        string QualityNumbers()
+        {
+            if (matchedPolicy is not { MinimumQualityRunCount: >= 2 and int minimum,
+                    MinimumQualityReliabilityBasisPoints: >= 1 and <= 10000 and int floor })
+                return string.Empty;
+            string label = "\n" + T("Saved quality criteria: ", "Criteri di qualità storici: ");
+            if (item.QualityAttempts is not int count || item.QualityPassingAttempts is not int successful
+                || count < 0 || successful < 0 || successful > count || item.LatestQuality.Status == "unavailable")
+                return label + T("accounting unavailable; no rate confirmed.", "conteggi non disponibili; tasso non confermato.");
+            if (count < minimum)
+                return label + T($"matching runs still needed: {minimum - count} ({count}/{minimum} recorded).",
+                    $"esecuzioni corrispondenti ancora necessarie: {minimum - count} ({count}/{minimum} registrati).");
+
+            // Core's reliability comparison uses truncated basis points, not a rounded percentage.
+            int basisPoints = (int)((long)successful * 10000 / count);
+            var culture = System.Globalization.CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US");
+            string Percentage(int value) => (value / 100m).ToString("0.00", culture) + "%";
+            return label + (basisPoints < floor
+                ? T($"{Percentage(basisPoints)} is below the {Percentage(floor)} minimum.",
+                    $"{Percentage(basisPoints)} è sotto il minimo di {Percentage(floor)}.")
+                : T($"{Percentage(basisPoints)} reaches the {Percentage(floor)} minimum.",
+                    $"{Percentage(basisPoints)} raggiunge il minimo di {Percentage(floor)}."));
+        }
         string bytes = item.PublisherPin.SizeBytes.ToString("D", System.Globalization.CultureInfo.InvariantCulture);
         return T("File matched for this review: ", "File corrispondente per questa verifica: ")
             + item.ManagedFileName + " · " + bytes + " bytes"
             + "\n" + T("Publisher revision: ", "Revisione del fornitore: ") + item.Revision
             + "\nSHA-256: " + item.PublisherPin.Sha256
-            + "\n" + T("Latest saved quality: ", "Ultima prova di qualità salvata: ") + Stage(item.LatestQuality) + attempts
+            + "\n" + T("Latest saved quality: ", "Ultima prova di qualità salvata: ") + Stage(item.LatestQuality) + attempts + QualityNumbers()
             + "\n" + T("Latest saved performance: ", "Ultime misure prestazionali salvate: ") + Stage(item.LatestPerformance)
             + "\n" + T("Scope: ", "Ambito: ") + item.Capability + " · " + item.QualitySuiteId + " v" + item.QualitySuiteVersion
                 + " · " + item.QualityProfileId + " v" + item.QualityProfileVersion
