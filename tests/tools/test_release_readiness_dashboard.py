@@ -86,6 +86,23 @@ class ReadinessDashboardTests(unittest.TestCase):
                                     branch_scope_hash or hashlib.sha256(scope_bytes).hexdigest()])
             return subprocess.run([*command, *extra_args], capture_output=True, text=True, check=False)
 
+    def test_candidate_cannot_reach_readiness_using_repeated_method_line_counts(self):
+        ledger = complete()
+        original = coverage_fixture()
+        replacement = (
+            b'<line number="1" hits="1" branch="True" condition-coverage="100% (8/8)"/>'
+            b'<line number="1" hits="1" branch="True" condition-coverage="50% (1/2)"/>'
+        )
+        changed = original.replace(
+            b'<line number="1" hits="1" branch="True" condition-coverage="90% (9/10)"/>', replacement
+        )
+        self.assertNotEqual(original, changed)
+        ledger["criticalBranchCoverage"]["reportSha256"] = hashlib.sha256(changed).hexdigest()
+        result = self.run_ledger_cli(json.dumps(ledger), scope_for_fixture(ledger), coverage=changed)
+        self.assertEqual(2, result.returncode, result.stdout)
+        self.assertIn("method line identity", result.stderr)
+        self.assertEqual("", result.stdout)
+
     def throttled_example(self):
         time = "2026-12-09T08:13:14.1234567Z"
         return {"schemaVersion": 1, "kind": "server-throttled-diagnostic", "sourceCommit": SHA,

@@ -37,6 +37,37 @@ class BranchCoverageEvidenceTests(unittest.TestCase):
             with self.subTest(old=old, new=new), self.assertRaisesRegex(ValueError, "method-level branch counts"):
                 CHECKER.evaluate(data.replace(old, new, 1), require_branch_details=True)
 
+    def test_repeated_or_ambiguous_line_cannot_supply_required_branch_counts(self):
+        def measured(*rows):
+            return (
+                '<coverage branches-covered="9" branches-valid="10">'
+                '<packages><package><classes><class><methods><method><lines>'
+                + ''.join(rows) + '</lines></method></methods></class></classes></package></packages></coverage>'
+            ).encode()
+
+        original = '<line number="41" branch="True" condition-coverage="100% (8/8)"/>'
+        for second in (
+            '<line number="41" branch="True" condition-coverage="50% (1/2)"/>',
+            '<line number="041" branch="True" condition-coverage="50% (1/2)"/>',
+            '<line branch="True" condition-coverage="50% (1/2)"/>',
+            '<line number="0" branch="True" condition-coverage="50% (1/2)"/>',
+            '<line number="41" branch="False"/><line number="42" branch="True" condition-coverage="50% (1/2)"/>',
+        ):
+            with self.subTest(second=second), self.assertRaisesRegex(ValueError, "method line identity"):
+                CHECKER.evaluate(measured(original, second), require_branch_details=True)
+        okay = measured(original, '<line number="42" branch="True" condition-coverage="50% (1/2)"/>')
+        self.assertEqual('PASS', CHECKER.evaluate(okay, require_branch_details=True)['status'])
+
+    def test_two_methods_may_share_the_same_physical_source_line(self):
+        fixture = (
+            '<coverage branches-covered="9" branches-valid="10">'
+            '<packages><package><classes><class><methods>'
+            '<method name="One"><lines><line number="7" branch="True" condition-coverage="100% (8/8)"/></lines></method>'
+            '<method name="Two"><lines><line number="7" branch="True" condition-coverage="50% (1/2)"/></lines></method>'
+            '</methods></class></classes></package></packages></coverage>'
+        ).encode()
+        self.assertEqual('PASS', CHECKER.evaluate(fixture, require_branch_details=True)['status'])
+
     def test_unrecounted_summary_remains_an_explicit_diagnostic_only(self):
         data = report(9, 10)
         self.assertEqual("NOT CHECKED", CHECKER.evaluate(data)["branchDetails"])

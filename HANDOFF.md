@@ -1,3 +1,8 @@
+## 2026-12-17 — Count each reported Coverlet method line once
+
+- Release evidence: Require a canonical positive source line identity and reject duplicates per method in strict branch recount. Different methods may share a line; class summary mirrors remain excluded. This follows the [Coverlet Cobertura reporter](https://github.com/coverlet-coverage/coverlet/blob/master/src/coverlet.core/Reporters/CoberturaReporter.cs), which emits the method's source line dictionary. Aggregate-only diagnostics and the 90% requirement are unchanged.
+- Validation: 13/13 branch parser and 34/34 readiness dashboard tests (including the rejection at the CLI even with matching report hash and denominator); five duplicate/missing-line variants incorrectly passed before the fix. Active execution-plan contract 7/7. No candidate coverage, Windows run or release acceptance performed.
+
 ## 2026-12-17 — Keep malformed workflow input drafts until explicitly repaired
 
 - PRX-AUTO: Ordinary editor Save now refuses missing or aliases of step cards, missing/oversized input lists and repeated positions before request creation or kept-draft consumption. The existing explicit step repair preserves the remaining ordered inputs, goals and roles. Legacy service normalization and run eligibility paths are unchanged.

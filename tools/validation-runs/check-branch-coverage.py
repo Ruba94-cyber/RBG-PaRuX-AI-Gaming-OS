@@ -24,22 +24,30 @@ def verify_method_branch_counts(report, covered, total):
     for package in report.iterfind("packages/package"):
         for cls in package.iterfind("classes/class"):
             class_total = 0
-            for line in cls.iterfind("methods/method/lines/line"):
-                branch = line.get("branch", "").lower()
-                fraction = line.get("condition-coverage")
-                if branch == "false" and fraction is None:
-                    continue
-                match = BRANCH_FRACTION.fullmatch(fraction or "")
-                if branch != "true" or match is None:
-                    raise ValueError("invalid Cobertura method-level branch counts")
-                hit, count = map(int, match.groups())
-                if not 0 <= hit <= count or not 0 < count:
-                    raise ValueError("invalid Cobertura method-level branch counts")
-                class_total += count
-                current_covered += hit
-                current_total += count
-                if current_covered > covered or current_total > total:
-                    raise ValueError("Cobertura method-level branch counts do not match report totals")
+            for method in cls.iterfind("methods/method"):
+                # Coverlet emits a method-local dictionary of source lines.
+                # A line shared by different methods is legitimate.
+                positions = set()
+                for line in method.iterfind("lines/line"):
+                    number = line.get("number", "")
+                    if not re.fullmatch(r"[1-9][0-9]{0,9}", number) or number in positions:
+                        raise ValueError("invalid or duplicate Cobertura method line identity")
+                    positions.add(number)
+                    branch = line.get("branch", "").lower()
+                    fraction = line.get("condition-coverage")
+                    if branch == "false" and fraction is None:
+                        continue
+                    match = BRANCH_FRACTION.fullmatch(fraction or "")
+                    if branch != "true" or match is None:
+                        raise ValueError("invalid Cobertura method-level branch counts")
+                    hit, count = map(int, match.groups())
+                    if not 0 <= hit <= count or not 0 < count:
+                        raise ValueError("invalid Cobertura method-level branch counts")
+                    class_total += count
+                    current_covered += hit
+                    current_total += count
+                    if current_covered > covered or current_total > total:
+                        raise ValueError("Cobertura method-level branch counts do not match report totals")
             if class_total:
                 inventory.append({"package": package.get("name", ""), "class": cls.get("name", ""),
                                   "file": cls.get("filename", ""), "branches": class_total})
