@@ -1,3 +1,9 @@
+## 2026-12-17 — Retire shared image review when cached Chat is hidden
+
+All existing image edits using the shared review scope now lose that exact visit if cached Chat is hidden or unloaded. The scope rechecks visibility, loading, conversation, source and Gaming before work and a hide/show cannot revive stale confirmation. The production scope and source wiring passed 14/14 inert cases vs 9/14 on base; both complete C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI, decoder or file saving ran.
+
+Base `10714d71f`.
+
 ## 2026-12-17 — Preserve late-existing unsigned candidate output bytes
 
 The unsigned Corporate ZIP writer never deletes or truncates a candidate that arrives after initial admission; it creates the destination exclusively. The MSI and Corporate checksum sidecars also refuse replacement and both builders recheck package metadata before computing the unsigned digest. The existing noncandidate behavior and receipt checks remain separate. The complete inert pre-signing suite passed, including five script ASTs, seven metadata cases, masked source checks, ordinary/existing output and exact receipt fixtures. The base fails the new builder wiring check. Plan contracts passed 7/7. No actual archive build, MSI, Windows, signing or publishing ran.

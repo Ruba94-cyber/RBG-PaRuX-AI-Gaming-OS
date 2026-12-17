@@ -28,6 +28,29 @@ public sealed class ChatImageTransformScopeContractTests
     }
 
     [Fact]
+    public void Hiding_cached_chat_retires_all_shared_image_reviews_before_copy_can_continue()
+    {
+        string view = ReadSource("src", "PaRuX.App", "Views", "ChatView.ImageRotation.cs");
+        int begin = view.IndexOf("private sealed class ImageTransformScope", StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        string scope = view[begin..];
+        Assert.Contains("_visibilityCallback = view.RegisterPropertyChangedCallback(VisibilityProperty", scope);
+        Assert.Contains("if (view.Visibility != Visibility.Visible) Revoke();", scope);
+        Assert.Contains("if (Token.IsCancellationRequested) return false;", scope);
+        Assert.Contains("_view.IsLoaded && _view.Visibility == Visibility.Visible", scope);
+        Assert.Contains("try { _lifetime.Cancel(); }", scope);
+        Assert.Contains("_view.UnregisterPropertyChangedCallback(VisibilityProperty, _visibilityCallback);", scope);
+        foreach (string source in new[] { "ChatView.ImageCrop.cs", "ChatView.ImageDownsize.cs", "ChatView.ImageCanvasFit.cs" })
+        {
+            string entry = ReadSource("src", "PaRuX.App", "Views", source);
+            int capture = entry.IndexOf("using var scope = new ImageTransformScope(", StringComparison.Ordinal);
+            int admission = entry.IndexOf("if (!scope.IsCurrent()", capture, StringComparison.Ordinal);
+            int open = entry.IndexOf("new FileStream(", capture, StringComparison.Ordinal);
+            Assert.True(capture >= 0 && admission > capture && open > admission, source);
+        }
+    }
+
+    [Fact]
     public void Rotation_verifies_straight_png_pixels_before_attachment_publication()
     {
         string source = ReadSource("src", "PaRuX.App", "Views", "ChatView.ImageRotation.cs");

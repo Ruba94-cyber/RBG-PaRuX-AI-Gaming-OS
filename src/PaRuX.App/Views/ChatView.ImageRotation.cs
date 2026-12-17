@@ -362,6 +362,7 @@ public sealed partial class ChatView
         private readonly GamingManager _gaming;
         private readonly Microsoft.UI.Dispatching.DispatcherQueue _dispatcher;
         private readonly CancellationTokenSource _lifetime = new();
+        private readonly long _visibilityCallback;
         private ContentDialog? _showing;
 
         internal CancellationToken Token { get; }
@@ -383,13 +384,19 @@ public sealed partial class ChatView
             // XamlRoot or coming back to this chat does not renew the review.
             session.ConversationChanged += Revoke;
             view.Unloaded += OnUnloaded;
+            _visibilityCallback = view.RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                // A cached Chat can be hidden without being unloaded.
+                if (view.Visibility != Visibility.Visible) Revoke();
+            });
             _gaming.StateChanged += OnGamingChanged;
         }
 
         internal bool IsCurrent()
         {
             if (Token.IsCancellationRequested) return false;
-            if (!_gaming.IsActive && ReferenceEquals(_view.XamlRoot, _root)
+            if (!_gaming.IsActive && _view.IsLoaded && _view.Visibility == Visibility.Visible
+                && ReferenceEquals(_view.XamlRoot, _root)
                 && _session.CanEditChatMedia(_owner, _source, _selectedPath)) return true;
             Revoke();
             return false;
@@ -423,6 +430,7 @@ public sealed partial class ChatView
             _showing = null;
             _session.ConversationChanged -= Revoke;
             _view.Unloaded -= OnUnloaded;
+            _view.UnregisterPropertyChangedCallback(VisibilityProperty, _visibilityCallback);
             _gaming.StateChanged -= OnGamingChanged;
             _lifetime.Dispose();
         }
