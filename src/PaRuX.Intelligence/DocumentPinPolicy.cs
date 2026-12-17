@@ -6,6 +6,8 @@ public sealed record PinCandidate(string Name, string? Text, bool Found)
 {
     public bool Ambiguous { get; init; }
     public bool PreviousIndexedVersion { get; init; }
+    public bool IndexedPrefixClipped { get; init; }
+    public bool ConflictingIndex { get; init; }
 }
 
 public sealed record PinnedDocumentPlan(string Name, bool Included, bool Truncated, int Tokens, string Text, string? Problem);
@@ -39,18 +41,19 @@ public static class DocumentPinPolicy
         bool exceeds = pins.Count > MaxPins;
         foreach (PinCandidate pin in pins.Take(MaxPins))
         {
-            if (pin.Ambiguous || pin.PreviousIndexedVersion || !pin.Found || string.IsNullOrWhiteSpace(pin.Text))
+            if (pin.Ambiguous || pin.PreviousIndexedVersion || pin.ConflictingIndex || !pin.Found || string.IsNullOrWhiteSpace(pin.Text))
             {
                 docs.Add(new PinnedDocumentPlan(pin.Name, false, false, 0, string.Empty,
                     pin.Ambiguous ? "ambiguous_name" : pin.PreviousIndexedVersion ? "previous_indexed_version"
-                        : pin.Found ? "empty" : "not_found"));
+                        : pin.ConflictingIndex ? "conflicting_index" : pin.Found ? "empty" : "not_found"));
                 continue;
             }
             int remaining = budget - used;
             int full = count(pin.Text);
             if (full <= remaining)
             {
-                docs.Add(new PinnedDocumentPlan(pin.Name, true, false, full, pin.Text, null));
+                docs.Add(new PinnedDocumentPlan(pin.Name, true, pin.IndexedPrefixClipped, full, pin.Text,
+                    pin.IndexedPrefixClipped ? "indexed_excerpt_limit" : null));
                 used += full;
                 continue;
             }
@@ -74,8 +77,10 @@ public static class DocumentPinPolicy
         while (lo < hi)
         {
             int mid = (lo + hi + 1) / 2;
-            if (count(text.Substring(0, mid)) <= maxTokens) lo = mid; else hi = mid - 1;
+            int prefix = mid < text.Length && char.IsHighSurrogate(text[mid - 1]) ? mid - 1 : mid;
+            if (count(text.Substring(0, prefix)) <= maxTokens) lo = mid; else hi = mid - 1;
         }
+        if (lo > 0 && lo < text.Length && char.IsHighSurrogate(text[lo - 1])) lo--;
         return text.Substring(0, lo).TrimEnd();
     }
 
@@ -95,6 +100,12 @@ public static class DocumentPinPolicy
             switch (d.Problem)
             {
                 case "truncated": notes.Add(italian ? d.Name + " troncato" : d.Name + " truncated"); break;
+                case "indexed_excerpt_limit": notes.Add(italian
+                    ? d.Name + ": è incluso solo un estratto dell’indice; il testo successivo non è stato verificato"
+                    : d.Name + ": only a bounded indexed excerpt is included; later text was not checked"); break;
+                case "conflicting_index": notes.Add(italian
+                    ? d.Name + " escluso: i passaggi indicizzati non concordano; ripeti la scansione della fonte"
+                    : d.Name + " left out: indexed passages disagree; rescan the source"); break;
                 case "over_budget": notes.Add(italian ? d.Name + " escluso" : d.Name + " left out"); break;
                 case "not_found": notes.Add(italian ? d.Name + " non trovato nell'indice" : d.Name + " not found in the index"); break;
                 case "ambiguous_name": notes.Add(italian

@@ -184,6 +184,118 @@ UPDATE kn_chunks SET text='Competing retained text.';";
         Assert.Equal(source, pin.SourceId);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Indexed_pin_character_bound_preserves_non_bmp_and_reports_only_a_real_clipped_prefix(bool exceeds)
+    {
+        using var index = Open();
+        const string name = "manual.md";
+        const string end = "🚀";
+        Seed("source-a", name, name, new string('A', 20_000));
+        for (int row = 2; row < 20; row++)
+            Append(row, (row - 1) * 20_000L, new string('A', 20_000));
+        string final = new string('A', exceeds ? 19_999 : 19_998) + end;
+        Append(20, 380_000, final);
+        if (exceeds) Append(21, 400_002, "UNEXAMINED TAIL FIXTURE");
+
+        var pin = new PinnedDocumentRef { Name = name, SourceId = "source-a" };
+        var candidate = new Docs(index).Resolve(pin);
+        Assert.NotNull(candidate.Text);
+        Assert.Equal(exceeds ? 399_999 : 400_000, candidate.Text.Length);
+        Assert.True(exceeds ? candidate.Text.EndsWith('A') : candidate.Text.EndsWith(end, StringComparison.Ordinal));
+        Assert.DoesNotContain("UNEXAMINED TAIL", candidate.Text);
+        var plan = DocumentPinPolicy.Plan([candidate], 2_000, _ => 1);
+        Assert.False(plan.ExceedsBudget);
+        var projected = Assert.Single(plan.Documents);
+        Assert.True(projected.Included);
+        Assert.Equal(exceeds, projected.Truncated);
+        Assert.Equal(exceeds ? "indexed_excerpt_limit" : null, projected.Problem);
+        if (exceeds)
+        {
+            Assert.Contains("later text was not checked", DocumentPinPolicy.FormatWarning(plan, false));
+            Assert.Contains("non è stato verificato", DocumentPinPolicy.FormatWarning(plan, true));
+            var context = ProjectChatContext.Compose(new ProjectDto(),
+                new ProjectChatSettingsDto { PinnedDocuments = [pin] }, new Docs(index),
+                DateTimeOffset.UnixEpoch, "en", _ => 1);
+            Assert.Contains("[bounded indexed excerpt; later text not checked]", context.PinnedText);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Pinned_projection_refuses_contradictory_overlap_without_disclosing_either_fragment(bool conflict)
+    {
+        using var index = Open();
+        Seed("source-a", "manual.md", "manual.md", "Initial fixture exact overlap");
+        Append(2, "Initial fixture ".Length, conflict ? "different text" : "exact overlap with continuation");
+        var context = Compose(index, "manual.md", "source-a");
+        var status = Assert.Single(context.Preview.Pins);
+        if (conflict)
+        {
+            Assert.Equal("conflicting_index", status.Problem);
+            Assert.Empty(context.PinnedText);
+            Assert.Contains("rescan the source", context.Preview.PinWarning);
+            Assert.DoesNotContain("fixture", context.Preview.PinWarning);
+        }
+        else
+        {
+            Assert.Null(status.Problem);
+            Assert.Contains("Initial fixture exact overlap with continuation", context.PinnedText);
+        }
+    }
+
+    [Fact]
+    public void Chunk_work_is_bounded_even_when_tiny_repeated_fragments_do_not_use_the_character_budget()
+    {
+        using var index = Open();
+        Seed("source-a", "manual.md", "manual.md", "fixture");
+        using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString()))
+        {
+            db.Open();
+            using var command = db.CreateCommand();
+            command.CommandText = """
+                WITH RECURSIVE n(ord) AS (
+                    VALUES (2) UNION ALL SELECT ord+1 FROM n WHERE ord<4200
+                )
+                INSERT INTO kn_chunks(file_id,ord,text,char_offset)
+                SELECT 1,ord,CASE WHEN ord=4200 THEN 'UNEXAMINED TAIL' ELSE 'fixture' END,0 FROM n;
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        var candidate = new Docs(index).Resolve(new() { Name = "manual.md", SourceId = "source-a" });
+        Assert.Equal("fixture", candidate.Text);
+        Assert.Equal("indexed_excerpt_limit", Assert.Single(DocumentPinPolicy.Plan([candidate], 2_000, _ => 1).Documents).Problem);
+    }
+
+    [Fact]
+    public void Token_budget_also_keeps_the_unicode_scalar_whole()
+    {
+        var candidate = new PinCandidate("manual.md", new string('A', 255) + "🚀" + new string('Z', 200), true);
+        var plan = DocumentPinPolicy.Plan([candidate], 256, text =>
+        {
+            Assert.False(text.Length > 0 && char.IsHighSurrogate(text[^1]));
+            return text.Length;
+        });
+        var row = Assert.Single(plan.Documents);
+        Assert.Equal(255, row.Text.Length);
+        Assert.Equal("truncated", row.Problem);
+    }
+
+    private void Append(int ordinal, long offset, string text)
+    {
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString());
+        db.Open();
+        using var sql = db.CreateCommand();
+        sql.CommandText = "INSERT INTO kn_chunks(file_id,ord,text,char_offset) VALUES(1,$ordinal,$text,$offset);";
+        sql.Parameters.AddWithValue("$ordinal", ordinal);
+        sql.Parameters.AddWithValue("$offset", offset);
+        sql.Parameters.AddWithValue("$text", text);
+        sql.ExecuteNonQuery();
+    }
+
     private KnowledgeIndex Open()
     {
         var index = new KnowledgeIndex(Database);
