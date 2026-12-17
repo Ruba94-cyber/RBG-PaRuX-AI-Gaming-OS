@@ -1,3 +1,9 @@
+## 2026-12-17 — Bind a saved model update advisory to its installed basis
+
+Update Manager no longer presents saved managed update advice as a current inventory match when its optional producer-recorded installed basis is stale or malformed. Absent/null basis remains backward compatible. The display is still read-only and does not attest bytes, refresh online, install anything or change authority. Source-linked cases passed 39/39 vs 33/39, both edited C# files parsed cleanly and release-plan contracts passed 7/7. Live WinUI, Core, inference and transfer remain NOT RUN.
+
+Base `6f1b77417`.
+
 ## 2026-12-17 — Review dependency order before saving a workflow draft
 
 The unsaved editor can inspect its current dependency levels and downstream-free outputs without revealing goals or saving, resolving a model or dispatching a workflow. Invalid or repeated edges produce no partial result. Graph edits, closing and saving retire the preview; existing saved-review behavior is unchanged. Source-linked cases passed 105/105, including six new draft cases absent on base, three complete C# files parsed cleanly and release-plan contracts passed 7/7. Native WinUI, actual workflow execution and gaming pause remain NOT RUN.

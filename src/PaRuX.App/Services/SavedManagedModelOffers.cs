@@ -27,7 +27,7 @@ internal static class SavedManagedModelOffers
         var identified = new List<SavedManagedModelOffer>();
         foreach (JsonElement row in rows)
         {
-            if (!ReadFields(row, "asset state userManaged availableVersion sourceRevision sourceUri expectedSha256", out var fields)
+            if (!ReadFields(row, "asset state userManaged availableVersion sourceRevision sourceUri expectedSha256 installedVersion", out var fields)
                 || !ReadFields(fields.GetValueOrDefault("asset"), "kind assetId variantId", out var asset)
                 || !IsNumber(asset, "kind", ModelKind) || !IsNumber(fields, "state", AvailableState)
                 || fields.GetValueOrDefault("userManaged").ValueKind != JsonValueKind.False
@@ -49,7 +49,8 @@ internal static class SavedManagedModelOffers
                 || pin.Revision is not { } installedRevision
                 || ModelRevisionIdentity.Normalize(installedRevision) != installedRevision
                 || pin.ComputedSha256 is not { } installedDigest || !IsCanonicalDigest(installedDigest)
-                || installedDigest == digest || installedRevision == revision)
+                || installedDigest == digest || installedRevision == revision
+                || !MatchesInstalledBasis(fields.GetValueOrDefault("installedVersion"), installedRevision, installedDigest))
                 continue;
 
             string[] segments = path.Split('/');
@@ -101,6 +102,14 @@ internal static class SavedManagedModelOffers
             return null;
         return observed;
     }
+
+    // Current Core discovery records either the known immutable installed revision
+    // or a short fingerprint as its basis. A mismatch is stale advisory evidence,
+    // never a reason to synthesize a fresh offer or infer current local bytes.
+    private static bool MatchesInstalledBasis(JsonElement observation, string revision, string digest) =>
+        observation.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null
+        || observation.ValueKind == JsonValueKind.String
+            && (observation.GetString() == revision || observation.GetString() == "artifact:" + digest[..12]);
 
     private static bool IsCanonicalDigest(string hash) => hash.Length == 64
         && hash.All(ch => ch is >= '0' and <= '9' or >= 'a' and <= 'f');

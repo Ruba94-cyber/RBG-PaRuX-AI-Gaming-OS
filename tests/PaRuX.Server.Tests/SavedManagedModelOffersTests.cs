@@ -105,6 +105,7 @@ public sealed class SavedManagedModelOffersTests
         {
             Asset = new(ManagedAiAssetKind.Model, "owner/repo", "Cosmetic alias", "model.gguf"),
             State = ManagedAiUpdateState.Available,
+            InstalledVersion = "artifact:" + new string('d', 12),
             AvailableVersion = Revision, SourceRevision = Revision, SourceUri = Source,
             ExpectedSha256 = Hash, DiscoveredUtc = new DateTime(2026, 12, 12, 17, 18, 19, DateTimeKind.Utc)
         };
@@ -131,6 +132,43 @@ public sealed class SavedManagedModelOffersTests
             [Parse(Row[..^1] + "," + fields[1..])], [Installed()],
             nowUtc: new DateTimeOffset(2026, 12, 14, 0, 0, 0, TimeSpan.Zero)));
         Assert.Equal(known, item.DiscoveredUtc.HasValue);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("revision", true)]
+    [InlineData("artifact", true)]
+    [InlineData("other-revision", false)]
+    [InlineData("other-artifact", false)]
+    [InlineData("upper-artifact", false)]
+    [InlineData("malformed", false)]
+    [InlineData("number", false)]
+    public void Saved_offer_requires_the_actual_producer_basis_when_supplied(string? basis, bool matches)
+    {
+        object? recorded = basis switch
+        {
+            null => null,
+            "revision" => new string('c', 40),
+            "artifact" => "artifact:" + new string('d', 12),
+            "other-revision" => new string('e', 40),
+            "other-artifact" => "artifact:" + new string('e', 12),
+            "upper-artifact" => "artifact:" + new string('D', 12),
+            "number" => 12,
+            _ => "picked-from-local-filename"
+        };
+        var row = Parse(Row[..^1] + ",\"installedVersion\":" + JsonSerializer.Serialize(recorded) + "}");
+        var result = SavedManagedModelOffers.Select([row], [Installed()]);
+        Assert.Equal(matches, result.Count == 1);
+    }
+
+    [Fact]
+    public void Conflicting_or_aliased_installed_basis_may_not_make_a_saved_offer_current()
+    {
+        string known = JsonSerializer.Serialize(new string('c', 40));
+        var duplicate = Parse(Row[..^1] + ",\"installedVersion\":" + known + ",\"InstalledVersion\":null}");
+        var alias = Parse(Row[..^1] + ",\"InstalledVersion\":" + known + "}");
+        Assert.Empty(SavedManagedModelOffers.Select([duplicate], [Installed()]));
+        Assert.Empty(SavedManagedModelOffers.Select([alias], [Installed()]));
     }
 
     [Theory]
