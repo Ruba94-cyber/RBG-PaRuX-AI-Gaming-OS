@@ -636,6 +636,92 @@ public sealed class FirstModelAdvisorTests
         Assert.Null(advice.RecommendedId);
     }
 
+    [Theory]
+    [InlineData("digest", true)]
+    [InlineData("licence", true)]
+    [InlineData("lane", true)]
+    [InlineData("repo-alias", true)]
+    [InlineData("other-directory", true)]
+    [InlineData("older", false)]
+    [InlineData("stale", false)]
+    public void Saved_raw_roster_checks_flat_managed_destinations_before_admitting_exact_pins(
+        string competingEvidence, bool ambiguous)
+    {
+        var directory = Directory.CreateTempSubdirectory("parux-text-roster-alias-");
+        try
+        {
+            var first = PublishedRow("fixture/llama-8b", 'a');
+            first.RepoFilePath = "weights/" + first.RepoFilePath;
+            var alias = PublishedRow(first.RepoId, 'a');
+            alias.RepoFilePath = first.RepoFilePath.ToUpperInvariant();
+            var independent = PublishedRow(first.RepoId, 'a');
+            independent.RepoFilePath = "weights/llama-8b.Q5_K_M.gguf";
+            independent.DeclaredSha256 = new string('b', 64);
+            independent.PublicUngatedVerified = true;
+
+            switch (competingEvidence)
+            {
+                case "digest": alias.DeclaredSha256 = null; break;
+                case "licence": alias.DeclaredLicense = null; break;
+                case "lane": alias.DeclaredTags = ["abliterated"]; break;
+                case "repo-alias":
+                    alias.RepoId = first.RepoId.ToUpperInvariant();
+                    alias.RepoFilePath = first.RepoFilePath;
+                    alias.DeclaredSha256 = null;
+                    break;
+                case "other-directory":
+                    alias.RepoFilePath = "another/" + first.RepoFilePath.Split('/')[^1];
+                    alias.DeclaredSha256 = null;
+                    break;
+                case "older": alias.FirstSeenUtc = alias.LastSeenUtc = PublishedDate.AddHours(-1); break;
+                case "stale": alias.Disposition = "stale"; break;
+            }
+
+            foreach (var row in new[] { first, alias, independent })
+            {
+                row.Key = ModelDiscoveryIdentity.Key(row.RepoId, row.Revision, row.RepoFilePath);
+                row.PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(row.RepoId, row.Revision, row.RepoFilePath);
+            }
+            var store = new ModelDiscoveryCatalogStore(directory.FullName);
+            store.Save(PublishedCatalog(first, alias));
+
+            FirstModelAdvice advice = DiscoveryFirstAdvice(false, store.Load());
+            FirstModelCandidate listed = Assert.Single(advice.Candidates);
+            Assert.Equal("live", advice.CatalogFreshness);
+            Assert.Equal(PublishedDate, advice.DiscoveryLastSuccessUtc);
+            Assert.Contains(listed.Model.QuantVariants, variant => variant.Label == "Q4_K_M");
+            if (ambiguous)
+            {
+                Assert.Null(advice.RecommendedId);
+                Assert.Empty(listed.Model.ProviderFiles);
+                Assert.Empty(advice.Alternatives);
+            }
+            else
+            {
+                Assert.Equal(listed.Model.Id, advice.RecommendedId);
+                Assert.Equal(first.RepoFilePath, Assert.Single(listed.Model.ProviderFiles).Path);
+            }
+
+            FirstModelAdvice cached = DiscoveryFirstAdvice(true, store.Load());
+            Assert.Equal("cached", cached.CatalogFreshness);
+            Assert.Equal(PublishedDate, cached.DiscoveryLastSuccessUtc);
+            var cachedModel = Assert.Single(cached.Candidates).Model;
+            Assert.Contains(cachedModel.QuantVariants, variant => variant.Label == "Q4_K_M");
+            Assert.Empty(cachedModel.ProviderFiles);
+
+            if (ambiguous)
+            {
+                store.Save(PublishedCatalog(first, alias, independent));
+                var recovered = DiscoveryFirstAdvice(false, store.Load());
+                var only = Assert.Single(recovered.Candidates);
+                Assert.Equal(only.Model.Id, recovered.RecommendedId);
+                Assert.Equal(independent.RepoFilePath, Assert.Single(only.Model.ProviderFiles).Path);
+                Assert.Contains(only.Model.QuantVariants, variant => variant.Label == "Q4_K_M");
+            }
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     [Fact]
     public void Missing_or_unpinned_split_parts_cannot_produce_a_recommendation()
     {

@@ -263,8 +263,9 @@ public static class FirstModelAdvisor
         // 2. Legacy seeds only supplement non-desktop callers or first-offline browsing.
         bool discoveryFirst = context?.DiscoveryFirst == true;
         bool hasDiscovery = context?.DiscoveryCatalog?.LastSuccessUtc.HasValue == true;
+        var ambiguousManagedDestinations = new HashSet<string>(StringComparer.Ordinal);
         IEnumerable<ModelDiscoveryCandidate> observations = discoveryFirst
-            ? PublishedDiscoveryRows(context?.DiscoveryCatalog)
+            ? PublishedDiscoveryRows(context?.DiscoveryCatalog, ambiguousManagedDestinations)
             : context?.DiscoveryCatalog?.Candidates ?? Enumerable.Empty<ModelDiscoveryCandidate>();
         Dictionary<string, List<ModelDiscoveryCandidate>> discoveredByRepo = observations
             .Where(c => c.Disposition == "active" && c.DeclaredSizeBytes is > 0)
@@ -318,7 +319,12 @@ public static class FirstModelAdvisor
                     variants = variants.Where(v => !seenRepoAndQuant.Contains(repoId + "|" + v.Label)).ToList();
                 if (variants.Count == 0) continue;
 
-                ModelDiscoveryCandidate disc = files.OrderByDescending(f => f.DeclaredSizeBytes).First();
+                // Keep the advisory variants intact. Exact guided setup uses a
+                // separate file roster whose Windows destinations are unambiguous.
+                List<ModelDiscoveryCandidate>? deployableFiles = discoveryFirst && !offline
+                    ? files.Where(file => !ambiguousManagedDestinations.Contains(file.Key)).ToList() : null;
+                ModelDiscoveryCandidate disc = (deployableFiles is { Count: > 0 } ? deployableFiles : files)
+                    .OrderByDescending(f => f.DeclaredSizeBytes).First();
                 List<string> caps = InferCapabilities(disc.RepoFilePath, null, repoId, disc.DeclaredTags);
                 string lane = ModelLaneClassifier.Assign(repoId, disc.RepoFilePath, disc.DeclaredTags).Lane;
                 string shortName = repoId.Split('/').Last().Replace("-GGUF", string.Empty, StringComparison.OrdinalIgnoreCase);
@@ -361,7 +367,7 @@ public static class FirstModelAdvisor
                 candidates.Add(BuildCandidate(
                     rec, vram, ram, gpuName, sharedMemoryPrimary, usableSystemRamOverride,
                     context.Runtime, storage, isStore, isInstalled: false, isAssigned: false, assignedRole: null,
-                    isLocalFile: false, context, discoveryFirst && !offline ? files : null));
+                    isLocalFile: false, context, deployableFiles));
             }
         }
 
@@ -1117,7 +1123,8 @@ public static class FirstModelAdvisor
 
     /// <summary>Keep the one newest active immutable publisher revision per repository.
     /// Missing/ambiguous newest observations must not fall through to a previously seen revision.</summary>
-    private static IEnumerable<ModelDiscoveryCandidate> PublishedDiscoveryRows(ModelDiscoveryCatalog? catalog)
+    private static IEnumerable<ModelDiscoveryCandidate> PublishedDiscoveryRows(ModelDiscoveryCatalog? catalog,
+        ISet<string> ambiguousManagedDestinations)
     {
         if (catalog?.LastSuccessUtc is not { } lastSuccess) yield break;
         foreach (var repository in catalog.Candidates.Where(c => c is { Disposition: "active", Lifecycle: "Candidate" })
@@ -1129,8 +1136,19 @@ public static class FirstModelAdvisor
             if (latest == default || latest > lastSuccess || winners.Length != 1
                 || !ModelRevisionIdentity.IsValid(winners[0])) continue;
 
-            foreach (ModelDiscoveryCandidate file in repository.Where(c => c.LastSeenUtc == latest
-                         && string.Equals(c.Revision, winners[0], StringComparison.OrdinalIgnoreCase)))
+            ModelDiscoveryCandidate[] roster = repository.Where(c => c.LastSeenUtc == latest
+                && string.Equals(c.Revision, winners[0], StringComparison.OrdinalIgnoreCase)).ToArray();
+            // ModelDownloadPlanner.PlanFile projects the publisher basename and
+            // ModelDownloadService installs it under the flat ModelsDirectory.
+            // Inspect the whole raw immutable roster, including an alias that
+            // cannot itself pass verification, before admitting any exact pin.
+            foreach (var group in roster.Where(file => ModelDiscoveryIdentity.IsSafeRepoFilePath(file.RepoFilePath))
+                         .GroupBy(file => Path.GetFileName(file.RepoFilePath), StringComparer.OrdinalIgnoreCase))
+                if (group.Count() > 1)
+                    foreach (ModelDiscoveryCandidate file in group)
+                        ambiguousManagedDestinations.Add(file.Key);
+
+            foreach (ModelDiscoveryCandidate file in roster)
                 if (file.Provider == "huggingface"
                     && ModelDiscoveryIdentity.IsSafeRepoFilePath(file.RepoFilePath)
                     && file.RepoFilePath.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
