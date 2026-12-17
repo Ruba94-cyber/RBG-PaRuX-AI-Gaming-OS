@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep original-image comparison read-only while editing in Chat
+
+Original comparison pauses the existing image edit controls and does not append to pending undo/redo history. Returning to the edited preview resumes the reviewed draft and existing save gate; original bytes remain untouched. Exact managed and neighboring source contracts: 19/19, expanded comparison contract fails on prior source. Release-plan contracts: 7/7. Live WinUI/image save: NOT RUN.
+
+Base `ac7287d09`.
+
 ## 2026-12-17 — Retire incompatible historical speed in Model Hub
 
 Apply the shared General Chat task gate to the unique exact desktop speed binding. The passive existing custody drops the prior result on a conflicting observed task; equivalent optional legacy metadata can offer a new review, not restore retired evidence. Exact scoped production and managed fixtures: 50/50 versus 46/50 before. Release-plan contracts: 7/7. Live WinUI, provider, benchmark and AUTO: NOT RUN and unchanged.

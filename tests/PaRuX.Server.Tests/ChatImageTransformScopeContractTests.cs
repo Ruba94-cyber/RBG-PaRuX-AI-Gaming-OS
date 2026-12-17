@@ -57,12 +57,12 @@ public sealed class ChatImageTransformScopeContractTests
         string source = ReadSource("src", "PaRuX.App", "Views", "ChatView.ImageRotation.cs");
         Assert.Contains("Chat_ImageRotation_Reset", source);
         Assert.Contains("reset.Click += (_, _) => ResetPendingEdits();", source);
-        Assert.Contains("if (!resetting && StillAllowed()) Refresh();", source);
+        Assert.Contains("if (!resetting && StillAllowed() && showOriginal.IsChecked != true) Refresh();", source);
         int start = source.IndexOf("void ResetPendingEdits()", StringComparison.Ordinal);
         int end = source.IndexOf("void Refresh()", start, StringComparison.Ordinal);
         Assert.True(start >= 0 && end > start);
         string reset = source[start..end];
-        Assert.Contains("if (resetting || !reset.IsEnabled || !StillAllowed()) return;", reset);
+        Assert.Contains("if (resetting || !reset.IsEnabled || !StillAllowed() || showOriginal.IsChecked == true) return;", reset);
         Assert.Contains("turns = 0;", reset);
         Assert.Contains("mirror.IsChecked = false;", reset);
         Assert.Contains("verticalMirror.IsChecked = false;", reset);
@@ -84,7 +84,7 @@ public sealed class ChatImageTransformScopeContractTests
         Assert.Contains("Chat_ImageRotation_Saturation", view);
         Assert.Contains("(int)Math.Round(saturation.Value)", view);
         Assert.Contains("saturation.ValueChanged += (_, _) => RefreshFromControl();", view);
-        Assert.Contains("saturation.IsEnabled = !next.Grayscale;", view);
+        Assert.Contains("saturation.IsEnabled = !comparing && !next.Grayscale;", view);
         Assert.Contains("bool adjustedSaturation = !grayscale && saturationPercent != ChatImageQuarterTurn.NeutralSaturation;", session);
         Assert.Contains("!grayscale && !adjustedBrightness && !adjustedSaturation", session);
         Assert.Contains("adjustedSaturation ? \"saturation-\"", session);
@@ -128,7 +128,7 @@ public sealed class ChatImageTransformScopeContractTests
         Assert.Contains("Chat_ImageRotation_Warmth", view);
         Assert.Contains("warmth.Value = settings.Warmth;", view);
         Assert.Contains("warmth.Value = 0;", view);
-        Assert.Contains("warmth.IsEnabled = !next.Grayscale && next.Saturation != 0;", view);
+        Assert.Contains("warmth.IsEnabled = !comparing && !next.Grayscale && next.Saturation != 0;", view);
         Assert.Contains("accepted.Warmth, ct) && StillReviewed()", view);
         Assert.Contains("UsesColorWarmth(grayscale, saturationPercent, warmthPercent)", session);
         Assert.Contains("!ChatImageQuarterTurn.IsSupportedWarmth(warmthPercent)", session);

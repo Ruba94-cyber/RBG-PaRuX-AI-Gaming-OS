@@ -38,8 +38,8 @@ public sealed class ChatImageRotationApprovalTests
     public void Original_preview_is_not_a_saveable_view_and_uses_the_same_sampler()
     {
         string view = ReadRotationSource();
-        Assert.Contains("showOriginal.Checked += (_, _) => RefreshFromControl();", view);
-        Assert.Contains("showOriginal.Unchecked += (_, _) => RefreshFromControl();", view);
+        Assert.Contains("showOriginal.Checked += (_, _) => { if (StillAllowed()) Refresh(); };", view);
+        Assert.Contains("showOriginal.Unchecked += (_, _) => { if (StillAllowed()) Refresh(); };", view);
         Assert.Contains("bool StillReviewed() => StillAllowed() && showOriginal.IsChecked != true && review.CanSave(ReadChoice());", view);
         Assert.Contains("showOriginal.IsChecked == true || !StillAllowed() || !review.TryConfirm(ReadChoice())", view);
         int start = view.IndexOf("void Refresh()", StringComparison.Ordinal);
@@ -219,6 +219,27 @@ public sealed class ChatImageRotationApprovalTests
         Assert.DoesNotContain("Save", apply);
         Assert.DoesNotContain("BitmapEncoder", apply);
     }
+    [Fact]
+    public void Original_comparison_locks_editing_and_does_not_change_the_pending_history()
+    {
+        string view = ReadRotationSource();
+        Assert.Contains("showOriginal.Checked += (_, _) => { if (StillAllowed()) Refresh(); };", view);
+        Assert.Contains("showOriginal.Unchecked += (_, _) => { if (StillAllowed()) Refresh(); };", view);
+        Assert.Contains("if (!resetting && StillAllowed() && showOriginal.IsChecked != true) Refresh();", view);
+        Assert.Contains("if (resetting || !reset.IsEnabled || !StillAllowed() || showOriginal.IsChecked == true) return;", view);
+        int step = view.IndexOf("void Step(", StringComparison.Ordinal);
+        int refresh = view.IndexOf("void RefreshFromControl()", StringComparison.Ordinal);
+        Assert.True(step >= 0 && refresh > step);
+        Assert.Contains("if (!StillAllowed() || showOriginal.IsChecked == true) return;", view[step..refresh]);
+        Assert.Contains("left.IsEnabled = right.IsEnabled = mirror.IsEnabled = verticalMirror.IsEnabled = grayscale.IsEnabled =", view);
+        Assert.Contains("brightness.IsEnabled = contrast.IsEnabled = midtones.IsEnabled = !comparing;", view);
+        Assert.Contains("saturation.IsEnabled = !comparing && !next.Grayscale;", view);
+        Assert.Contains("warmth.IsEnabled = !comparing && !next.Grayscale && next.Saturation != 0;", view);
+        Assert.Contains("if (!comparing) history.Record(next);", view);
+        Assert.Contains("reset.IsEnabled = !comparing && (next.Turns", view);
+        Assert.Contains("dialog.IsPrimaryButtonEnabled = !comparing && !next.IsIdentity;", view);
+    }
+
     private static string ReadRotationSource()
     {
         const string relative = "src/PaRuX.App/Views/ChatView.ImageRotation.cs";

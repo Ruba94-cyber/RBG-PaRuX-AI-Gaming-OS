@@ -178,8 +178,8 @@ public sealed partial class ChatView
             contrast.ValueChanged += (_, _) => RefreshFromControl();
             midtones.ValueChanged += (_, _) => RefreshFromControl();
             warmth.ValueChanged += (_, _) => RefreshFromControl();
-            showOriginal.Checked += (_, _) => RefreshFromControl();
-            showOriginal.Unchecked += (_, _) => RefreshFromControl();
+            showOriginal.Checked += (_, _) => { if (StillAllowed()) Refresh(); };
+            showOriginal.Unchecked += (_, _) => { if (StillAllowed()) Refresh(); };
             reset.Click += (_, _) => ResetPendingEdits();
             undo.Click += (_, _) => ApplyHistory(moveBack: true);
             redo.Click += (_, _) => ApplyHistory(moveBack: false);
@@ -230,14 +230,14 @@ public sealed partial class ChatView
 
             void Step(int delta)
             {
-                if (!StillAllowed()) return;
+                if (!StillAllowed() || showOriginal.IsChecked == true) return;
                 turns = (turns + delta) % 4;
                 Refresh();
             }
 
             void RefreshFromControl()
             {
-                if (!resetting && StillAllowed()) Refresh();
+                if (!resetting && StillAllowed() && showOriginal.IsChecked != true) Refresh();
             }
 
             void ApplyHistory(bool moveBack)
@@ -263,7 +263,7 @@ public sealed partial class ChatView
 
             void ResetPendingEdits()
             {
-                if (resetting || !reset.IsEnabled || !StillAllowed()) return;
+                if (resetting || !reset.IsEnabled || !StillAllowed() || showOriginal.IsChecked == true) return;
                 resetting = true;
                 try
                 {
@@ -305,8 +305,10 @@ public sealed partial class ChatView
                 int outputHeight = (next.Turns & 1) == 0 ? height : width;
                 details.Text = T($"{next.Turns * 90}° clockwise · {outputWidth} × {outputHeight} px. The original is unchanged.",
                     $"{next.Turns * 90}° in senso orario · {outputWidth} × {outputHeight} px. L’originale non cambia.");
-                saturation.IsEnabled = !next.Grayscale;
-                warmth.IsEnabled = !next.Grayscale && next.Saturation != 0;
+                left.IsEnabled = right.IsEnabled = mirror.IsEnabled = verticalMirror.IsEnabled = grayscale.IsEnabled =
+                    brightness.IsEnabled = contrast.IsEnabled = midtones.IsEnabled = !comparing;
+                saturation.IsEnabled = !comparing && !next.Grayscale;
+                warmth.IsEnabled = !comparing && !next.Grayscale && next.Saturation != 0;
                 if (ChatImageQuarterTurn.UsesColorWarmth(next.Grayscale, next.Saturation, next.Warmth))
                     details.Text += next.Warmth > 0
                         ? T($" Warmer tones: +{next.Warmth}%.", $" Toni più caldi: +{next.Warmth}%.")
@@ -328,15 +330,15 @@ public sealed partial class ChatView
                         $"Anteprima originale · {width} × {height} px. Le modifiche restano. Disattiva Mostra originale per rivedere e salvare la copia modificata.");
                 if (!StillAllowed() || ReadChoice() != next || (showOriginal.IsChecked == true) != comparing) return;
                 review.MarkRendered(displayed);
-                history.Record(next);
+                if (!comparing) history.Record(next);
                 undo.IsEnabled = !comparing && history.CanUndo;
                 redo.IsEnabled = !comparing && history.CanRedo;
                 dialog.IsPrimaryButtonEnabled = !comparing && !next.IsIdentity;
-                reset.IsEnabled = next.Turns != 0 || next.Mirror || next.VerticalMirror || next.Grayscale
+                reset.IsEnabled = !comparing && (next.Turns != 0 || next.Mirror || next.VerticalMirror || next.Grayscale
                     || next.Brightness != ChatImageQuarterTurn.NeutralBrightness
                     || next.Saturation != ChatImageQuarterTurn.NeutralSaturation
                     || next.Contrast != ChatImageQuarterTurn.NeutralContrast
-                    || next.Midtones != ChatImageQuarterTurn.NeutralMidtones || next.Warmth != 0;
+                    || next.Midtones != ChatImageQuarterTurn.NeutralMidtones || next.Warmth != 0);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
