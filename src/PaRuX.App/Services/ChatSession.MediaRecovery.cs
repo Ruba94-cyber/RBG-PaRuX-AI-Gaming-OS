@@ -23,7 +23,7 @@ namespace PaRuX.Services
 
         private async Task<MediaAsset> RunTrackedMediaJobAsync(ChatMessage reply, string kind, bool chainVideoPending,
             MediaJobRequest request, IProgress<MediaJobStatus> progress, CancellationToken ct, Action? verifyBeforeCreate = null,
-            Action<string>? captureJobId = null, bool firstPinnedVideoAttempt = false)
+            Action<string>? captureJobId = null, bool firstPinnedVideoAttempt = false, Action? verifyBeforeTracking = null)
         {
             Conversation owner = Conversation;
             CancellationTokenSource? source = _cts;
@@ -77,6 +77,7 @@ namespace PaRuX.Services
                 }
                 else
                 {
+                    verifyBeforeTracking?.Invoke();
                     ChatMediaJobReconciler.BeginStep(reply, kind, chainVideoPending);
                     Persist();
                 }
@@ -93,7 +94,8 @@ namespace PaRuX.Services
                 }, verifyBeforeCreate: verifyCreate).ConfigureAwait(false);
             }
             catch (LocalAiException ex) when (reply.CharacterReferenceAction == ChatCharacterReferencePolicy.VideoRender
-                && string.IsNullOrEmpty(reply.MediaJobId) && ex is not PinnedVideoParametersException)
+                && string.IsNullOrEmpty(reply.MediaJobId)
+                && ex is not (PinnedVideoParametersException or ScopedStoryboardRetryRetiredException))
             {
                 throw new LocalAiException(T("The local engine could not start this video. Check that the scene and video have the same aspect ratio and that the selected model supports image-to-video. ",
                     "Il motore locale non ha potuto avviare questo video. Controlla che scena e video abbiano le stesse proporzioni e che il modello selezionato supporti la generazione da immagine. ") + ex.Message);
@@ -107,6 +109,10 @@ namespace PaRuX.Services
         private sealed class PinnedVideoParametersException() : LocalAiException(
             T("The original video settings could not be verified and saved in this chat. No video was started. To use the current settings, request a new video.",
                 "Non è stato possibile verificare e salvare in questa chat i parametri originali del video. Nessun video è stato avviato. Per usare le impostazioni attuali, chiedi un nuovo video."));
+
+        private sealed class ScopedStoryboardRetryRetiredException() : LocalAiException(
+            T("The storyboard scene, still or retry attempt changed. No new video was started.",
+                "La scena, il fotogramma o il tentativo di ripetizione sono cambiati. Nessun nuovo video è stato avviato."));
 
         private static LocalAiException PinnedVideoParametersUnavailable() => new PinnedVideoParametersException();
 
@@ -516,6 +522,7 @@ namespace PaRuX.Services
         public async Task RetryMediaAsync(ChatMessage reply)
         {
             if (IsBusy) return;
+            long visit = ConversationRevision;
             Conversation owner = Conversation;
             bool character = ChatCharacterReferencePolicy.IsLocalTurn(reply);
             bool pinsVideo = ChatCharacterReferencePolicy.HasPinnedVideoBinding(owner, reply);
@@ -524,6 +531,13 @@ namespace PaRuX.Services
                 ? ChatCharacterReferencePolicy.PlanRenderRetry(owner, reply, CharacterImageLimit) : default;
             ChatMediaRetryPlan? plan = character ? characterPlan : ChatMediaRetryPlanner.Plan(owner.Messages, reply);
             if (plan == null) return;
+            bool scopedVideo = character && plan.RunVideo && reply.CharacterStoryScopeId is not null;
+            var scopedRetry = scopedVideo
+                ? ChatCharacterReferencePolicy.CaptureScopedStoryboardVideoRetry(owner, reply, CharacterImageLimit) : null;
+            if (scopedVideo && (scopedRetry is null
+                || !scopedRetry.Selection.MatchesSource(characterSource)
+                || !string.Equals(digest, scopedRetry.Selection.Digest, StringComparison.OrdinalIgnoreCase)
+                || plan.Prompt != ChatCharacterReferencePolicy.VideoPrompt(scopedRetry.Selection.Motion))) return;
             var pinnedSnapshot = pinsVideo ? ChatCharacterReferencePolicy.CapturePinnedVideo(owner, reply, CharacterImageLimit) : null;
             var reviewedVideo = pinnedSnapshot is not null ? ChatCharacterReferencePolicy.ReadPinnedVideoGeneration(pinnedSnapshot) : null;
             if (pinsVideo && reviewedVideo is null)
@@ -539,6 +553,16 @@ namespace PaRuX.Services
             reply.IsStreaming = false;
             _retryingMediaReply = reply;
             RaiseState();
+            bool scopedTrackingBegan = false;
+            void RequireScopedRetry(bool trackingStarted)
+            {
+                if (!scopedVideo) return;
+                cts.Token.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(owner, Conversation) || ConversationRevision != visit
+                    || !ReferenceEquals(_cts, cts) || !ReferenceEquals(_retryingMediaReply, reply)
+                    || scopedRetry is null || !scopedRetry.Matches(owner, reply, CharacterImageLimit, trackingStarted))
+                    throw new ScopedStoryboardRetryRetiredException();
+            }
             void RequirePinnedRetryScope()
             {
                 if (!pinsVideo) return;
@@ -563,6 +587,7 @@ namespace PaRuX.Services
             try
             {
                 RequirePinnedRetryScope();
+                RequireScopedRetry(trackingStarted: false);
                 string? sourceBase64 = null;
                 if (character)
                 {
@@ -617,8 +642,10 @@ namespace PaRuX.Services
                     RequireExplicitRetryScope();
                 }
 
+                RequireScopedRetry(trackingStarted: false);
                 AppSettings settings = SettingsStore.Current.Data;
                 await PaRuXServerController.Current.EnsureRunningAsync(new Progress<string?>(s => { Status = s; RaiseState(); }), cts.Token).ConfigureAwait(false);
+                RequireScopedRetry(trackingStarted: false);
                 Status = null;
 
                 if (plan.RunImage)
@@ -655,7 +682,13 @@ namespace PaRuX.Services
                             Fps = reviewedVideo?.Fps ?? settings.GeneratedVideoFps,
                             Steps = reviewedVideo?.Steps ?? settings.GeneratedVideoSteps, Seed = reviewedVideo?.Seed ?? plan.Seed
                         }, StatusProgress(reply), cts.Token, pinsVideo ? RequirePinnedRetryScope
-                            : plan.ExplicitVideoRequest is not null ? RequireExplicitRetryScope : null).ConfigureAwait(false);
+                            : scopedVideo ? () => RequireScopedRetry(trackingStarted: true)
+                            : plan.ExplicitVideoRequest is not null ? RequireExplicitRetryScope : null,
+                        verifyBeforeTracking: scopedVideo ? () =>
+                        {
+                            RequireScopedRetry(trackingStarted: false);
+                            scopedTrackingBegan = true;
+                        } : null).ConfigureAwait(false);
                     RequirePinnedRetryScope();
                     if (character && !ChatCharacterReferencePolicy.IsVideoOutput(video.MediaType))
                         throw new LocalAiException(T("The local engine did not return a video for this scene.",
@@ -693,6 +726,15 @@ namespace PaRuX.Services
                 }
             }
             catch (OperationCanceledException) { ChatMediaJobReconciler.ApplyCancelled(reply); }
+            catch (ScopedStoryboardRetryRetiredException ex)
+            {
+                // Refusal before tracking preserves the original terminal receipt. Only
+                // settle the provisional, as-yet unaccepted reply still owned by this retry.
+                if (scopedTrackingBegan && ReferenceEquals(_retryingMediaReply, reply)
+                    && ReferenceEquals(_cts, cts) && owner.Messages.Contains(reply)
+                    && reply.MediaJobId is null && reply.MediaJobState == ChatMediaJobReconciler.Running)
+                    ChatMediaJobReconciler.ApplyFailure(reply, ex.Message);
+            }
             catch (LocalAiException ex) { ChatMediaJobReconciler.ApplyFailure(reply, ex.Message); }
             catch (Exception ex)
             {

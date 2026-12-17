@@ -1382,13 +1382,80 @@ internal static class ChatCharacterReferencePolicy
 
         ChatAttachment? source = video ? SingleVideoStill(request.Attachments, limit) : SingleImage(request.Attachments, limit);
         if (source == null) return default;
-        if (video && reply.CharacterStorySceneId is { } stillRevision
+        if (video && reply.CharacterStoryScopeId is not null)
+        {
+            if (CaptureScopedStoryboardVideoRetry(chat, reply, limit) is null) return default;
+        }
+        else if (video && reply.CharacterStorySceneId is { } stillRevision
             && ReadStoryboard(chat)?.Scenes.Any(scene => scene.RevisionId == stillRevision && scene.StillLineage is not null) == true
             && !MatchesCurrentStoryboardStill(chat, limit, stillRevision, reply.CharacterStoryScopeId,
                 source, request.CharacterReferenceDigest)) return default;
         return (video ? new ChatMediaRetryPlan { RunVideo = true, Prompt = VideoPrompt(request.Content) }
             : new ChatMediaRetryPlan { RunEdit = true, EditType = "edit", Prompt = RenderPrompt(request.Content) },
             source, request.CharacterReferenceDigest);
+    }
+
+    internal sealed record StoryboardRetrySelection(
+        Conversation Owner, ChatMessage Request, ChatMessage Reply, string RequestId, string ReplyId,
+        string Scope, string? Activation, string SceneId, string Revision, string Motion, string Digest,
+        string StillId, string StillName, string StillPath, string StillType, long StillSize,
+        string? StillJob, ChatMessage Pin, string PinId, string PinDigest,
+        string PinImageId, string PinImageName, string PinImagePath, string PinImageType, long PinImageSize, string? PinImageJob)
+    {
+        internal bool MatchesSource(ChatAttachment? source) =>
+            source is not null && source.Id == StillId && source.FileName == StillName && source.LocalPath == StillPath
+            && source.MediaType == StillType && source.SizeBytes == StillSize && source.MediaJobId == StillJob;
+    }
+
+    internal sealed record ScopedStoryboardVideoRetry(StoryboardRetrySelection Selection, string OldJob, string OldState)
+    {
+        internal bool Matches(Conversation owner, ChatMessage reply, long limit, bool trackingStarted)
+        {
+            try
+            {
+                return (trackingStarted
+                    ? reply.MediaJobId is null && reply.MediaJobState == ChatMediaJobReconciler.Running
+                    : reply.MediaJobId == OldJob && reply.MediaJobState == OldState)
+                    && Selection == ReadStoryboardRetrySelection(owner, reply, limit);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException)
+            {
+                return false;
+            }
+        }
+    }
+
+    internal static ScopedStoryboardVideoRetry? CaptureScopedStoryboardVideoRetry(
+        Conversation owner, ChatMessage reply, long limit) =>
+        reply.MediaJobState is ChatMediaJobReconciler.Failed or ChatMediaJobReconciler.Cancelled
+        && LocalStoryboardRenderArchive.IsCanonicalId(reply.MediaJobId)
+        && ReadStoryboardRetrySelection(owner, reply, limit) is { } selected
+            ? new(selected, reply.MediaJobId!, reply.MediaJobState) : null;
+
+    private static StoryboardRetrySelection? ReadStoryboardRetrySelection(Conversation owner, ChatMessage reply, long limit)
+    {
+        // Keep the frozen proof independent of the terminal-to-tracking transition.
+        if (owner.IsIncognito || reply.CharacterStoryScopeId is not { } scope
+            || !LocalStoryboardRenderArchive.IsCanonicalId(scope) || reply.MediaJobKind != "video"
+            || reply.MediaChainVideoPending || reply.Attachments.Count != 0
+            || ReadStoryboard(owner) is not { } active || active.ScopeId != scope
+            || active.Scenes.Where(scene => scene.RevisionId == reply.CharacterStorySceneId).ToArray() is not [var selected])
+            return null;
+        var (still, digest, _) = ResolveLiveStoryboardStill(owner, active, selected, limit);
+        if (still is null || !IsDigest(digest)
+            || !ReferenceEquals(ResolveLiveStoryboardClip(owner, active, selected, still, digest, out _), reply)
+            || LastPin(owner) is not { } pin || !IsDigest(pin.CharacterReferenceDigest)
+            || ChooseEditSource(owner, null, limit).Image is not { } pinImage
+            || owner.Messages.IndexOf(reply) is not (> 0 and var index)) return null;
+        ChatMessage request = owner.Messages[index - 1];
+        if (!Unique(request.MessageId) || !Unique(reply.MessageId) || !Unique(pin.MessageId)) return null;
+        return new(owner, request, reply, request.MessageId!, reply.MessageId!, scope, active.ReopenedById,
+            selected.Id, selected.RevisionId, selected.Motion, digest!, still.Id, still.FileName, still.LocalPath,
+            still.MediaType, still.SizeBytes, still.MediaJobId, pin, pin.MessageId!, pin.CharacterReferenceDigest!,
+            pinImage.Id, pinImage.FileName, pinImage.LocalPath, pinImage.MediaType, pinImage.SizeBytes, pinImage.MediaJobId);
+
+        bool Unique(string? id) => LocalStoryboardRenderArchive.IsCanonicalId(id)
+            && owner.Messages.Count(row => row.MessageId == id) == 1;
     }
 
     internal static string RenderPrompt(string prompt) =>

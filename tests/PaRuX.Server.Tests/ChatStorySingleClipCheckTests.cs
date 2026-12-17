@@ -337,6 +337,155 @@ public sealed class ChatStorySingleClipCheckTests
         Assert.Same(replacement, ChatCharacterReferencePolicy.CaptureStoryClipPreview(chat, 2, Limit)?.Attachment);
     }
 
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("move", true)]
+    [InlineData("title-only", true)]
+    [InlineData("new-still", false)]
+    [InlineData("new-clip-request", false)]
+    [InlineData("newer-failure", false)]
+    [InlineData("scene-motion-edit", false)]
+    [InlineData("rewritten-motion", false)]
+    [InlineData("foreign-scope", false)]
+    [InlineData("no-scope", true)]
+    [InlineData("incognito", false)]
+    public void Scoped_video_retry_only_uses_the_current_attempt_and_its_current_still(string kind, bool accepted)
+    {
+        var story = Build("recorded-fixture", writeClip: false);
+        var chat = story.Chat;
+        var scene = story.Board.Scenes[1];
+        var failed = chat.Messages[^1];
+        var request = chat.Messages[^2];
+        failed.Attachments.Clear();
+        failed.MediaJobState = ChatMediaJobReconciler.Failed;
+        switch (kind)
+        {
+            case "move":
+                Add(chat, ChatCharacterReferencePolicy.StoryMove, "1", story.Board.ScopeId, scene.Id);
+                break;
+            case "title-only":
+                Add(chat, ChatCharacterReferencePolicy.StoryEdit, "Renamed | Dusk | Sit", story.Board.ScopeId, scene.Id);
+                break;
+            case "new-still":
+                var pin = Assert.Single(chat.Messages[0].Attachments);
+                var replacement = new ChatAttachment { LocalPath = "replacement.png", SizeBytes = 10, MediaJobId = "second-image-job" };
+                Add(chat, ChatCharacterReferencePolicy.Edit, "Dusk", story.Board.ScopeId, scene.RevisionId, ImageDigest, pin);
+                var rendered = Add(chat, ChatCharacterReferencePolicy.Render, "Still", story.Board.ScopeId, scene.RevisionId,
+                    new string('B', 64), replacement, "assistant");
+                rendered.MediaJobId = replacement.MediaJobId;
+                rendered.MediaJobKind = "edit";
+                rendered.MediaJobState = ChatMediaJobReconciler.Completed;
+                break;
+            case "new-clip-request":
+                Add(chat, ChatCharacterReferencePolicy.Video, "Sit", story.Board.ScopeId, scene.RevisionId,
+                    ImageDigest, Assert.Single(request.Attachments));
+                break;
+            case "newer-failure":
+                Add(chat, ChatCharacterReferencePolicy.Video, "Sit", story.Board.ScopeId, scene.RevisionId,
+                    ImageDigest, Assert.Single(request.Attachments));
+                var newer = Add(chat, ChatCharacterReferencePolicy.VideoRender, "Failed", story.Board.ScopeId,
+                    scene.RevisionId, role: "assistant");
+                newer.MediaJobId = Guid.NewGuid().ToString("N");
+                newer.MediaJobKind = "video";
+                newer.MediaJobState = ChatMediaJobReconciler.Failed;
+                Assert.NotNull(ChatCharacterReferencePolicy.PlanRenderRetry(chat, newer, Limit).Plan);
+                break;
+            case "scene-motion-edit":
+                Add(chat, ChatCharacterReferencePolicy.StoryEdit, "Second | Dusk | Stand", story.Board.ScopeId, scene.Id);
+                break;
+            case "rewritten-motion": request.Content = "Stand"; break;
+            case "foreign-scope":
+                request.CharacterStoryScopeId = failed.CharacterStoryScopeId = Guid.NewGuid().ToString("N");
+                break;
+            case "no-scope": request.CharacterStoryScopeId = failed.CharacterStoryScopeId = null; break;
+            case "incognito": chat.IsIncognito = true; break;
+        }
+        Check(chat, failed);
+        var reopened = System.Text.Json.JsonSerializer.Deserialize<Conversation>(System.Text.Json.JsonSerializer.Serialize(chat))!;
+        Check(reopened, Assert.Single(reopened.Messages.Where(row => row.MessageId == failed.MessageId)));
+
+        void Check(Conversation owner, ChatMessage reply)
+        {
+            var (plan, image, digest) = ChatCharacterReferencePolicy.PlanRenderRetry(owner, reply, Limit);
+            Assert.Equal(accepted, plan is not null);
+            if (!accepted) return;
+            Assert.True(plan!.RunVideo);
+            Assert.Equal(request.Attachments[0].Id, image?.Id);
+            Assert.Equal(request.CharacterReferenceDigest, digest);
+        }
+    }
+
+    [Theory]
+    [InlineData("same", true)]
+    [InlineData("tracking", true)]
+    [InlineData("tracking-still-change", false)]
+    [InlineData("tracking-pin-replacement", false)]
+    [InlineData("tracking-motion-change", false)]
+    [InlineData("tracking-accepted-already", false)]
+    [InlineData("tracking-new-request", false)]
+    [InlineData("wrong-old-job", false)]
+    [InlineData("different-owner-instance", false)]
+    public void Scoped_video_retry_proof_survives_only_its_own_tracking_transition(string kind, bool admitted)
+    {
+        var story = Build("recorded-fixture", writeClip: false);
+        var (owner, scope, _) = story;
+        ChatMessage reply = owner.Messages[^1];
+        var request = owner.Messages[^2];
+        reply.Attachments.Clear();
+        reply.MediaJobState = ChatMediaJobReconciler.Failed;
+        var proof = Assert.IsType<ChatCharacterReferencePolicy.ScopedStoryboardVideoRetry>(
+            ChatCharacterReferencePolicy.CaptureScopedStoryboardVideoRetry(owner, reply, Limit));
+        bool started = kind.StartsWith("tracking", StringComparison.Ordinal);
+        if (started) ChatMediaJobReconciler.BeginStep(reply, "video", chainVideoPending: false);
+        switch (kind)
+        {
+            case "tracking-still-change": request.Attachments[0].FileName = "different.png"; break;
+            case "tracking-pin-replacement": owner.Messages[0].Attachments[0].LocalPath = "replacement.png"; break;
+            case "tracking-motion-change": request.Content = "Other motion"; break;
+            case "tracking-accepted-already":
+            case "wrong-old-job": reply.MediaJobId = Guid.NewGuid().ToString("N"); break;
+            case "tracking-new-request":
+                Add(owner, ChatCharacterReferencePolicy.Video, "Sit", scope.ScopeId, scope.Scenes[1].RevisionId,
+                    ImageDigest, Assert.Single(request.Attachments));
+                break;
+            case "different-owner-instance":
+                owner = System.Text.Json.JsonSerializer.Deserialize<Conversation>(System.Text.Json.JsonSerializer.Serialize(owner))!;
+                reply = owner.Messages[^1];
+                break;
+        }
+        Assert.Equal(admitted, proof.Matches(owner, reply, Limit, started));
+    }
+
+    [Fact]
+    public void Scoped_video_retry_verifies_after_await_before_tracking_and_immediately_before_job_create()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string app = Path.Combine(root.FullName, "src", "PaRuX.App", "Services");
+        string source = File.ReadAllText(Path.Combine(app, "ChatSession.MediaRecovery.cs"));
+        string handler = source[source.IndexOf("public async Task RetryMediaAsync", StringComparison.Ordinal)..];
+        string tracked = source[..source.IndexOf("private sealed class PinnedVideoParametersException", StringComparison.Ordinal)];
+        string client = File.ReadAllText(Path.Combine(app, "MediaJobClient.cs"));
+
+        Ordered(handler, "ConversationRevision != visit", "ReadSourceAsync(characterSource", "RequireScopedRetry(trackingStarted: false);\n                AppSettings settings");
+        Ordered(handler, "EnsureRunningAsync", "RequireScopedRetry(trackingStarted: false);", "RunTrackedMediaJobAsync(reply, \"video\"",
+            "scopedVideo ? () => RequireScopedRetry(trackingStarted: true)", "verifyBeforeTracking: scopedVideo ?");
+        Ordered(tracked, "verifyBeforeTracking?.Invoke();", "BeginStep(reply", "MediaJobClient.Current.RunAsync(", "verifyBeforeCreate: verifyCreate");
+        Ordered(client, "verifyBeforeCreate?.Invoke();", "ct.ThrowIfCancellationRequested();", "Http.SendAsync(create, ct)");
+
+        static void Ordered(string text, params string[] markers)
+        {
+            int next = 0;
+            foreach (string marker in markers)
+            {
+                int found = text.IndexOf(marker, next, StringComparison.Ordinal);
+                Assert.True(found >= next, marker);
+                next = found + marker.Length;
+            }
+        }
+    }
+
     private static void PreparePreviewMp4(ChatAttachment clip, ChatMessage render)
     {
         byte[] source = [0, 0, 0, 16, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 0, 0,
