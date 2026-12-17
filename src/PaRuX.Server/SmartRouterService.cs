@@ -950,6 +950,13 @@ public sealed class SmartRouterService : IRoleRouter
             ? BindSmartRouteEvidence(result, fellBack ? fallbackRankedCandidate : selectedEvidence)
             : null;
 
+        // A post-load path lookup can identify a configured role model, but cannot prove it won ranking.
+        bool regularPerformance = mode == RouteMode.Performance && !exactForced && !scopedForce
+            && !scopedPreferApplied && !recommendedApplied;
+        CandidateEvidenceDto? performanceEvidence = regularPerformance
+            ? BindRankedRouteEvidence(result, fellBack ? fallbackRankedCandidate : selectedEvidence)
+            : null;
+
         if (selectedEvidence == null && result.ModelPath != null)
         {
             selectedEvidence = candidates.FirstOrDefault(candidate => PathsEqual(candidate.FilePath, result.ModelPath));
@@ -978,12 +985,14 @@ public sealed class SmartRouterService : IRoleRouter
 
         stopwatch.Stop();
         CandidateEvidenceDto? reportedEvidence = mode == RouteMode.Smart ? smartEvidence : selectedEvidence;
+        if (regularPerformance) reportedEvidence = performanceEvidence;
         string? smartOutcomeNote = mode == RouteMode.Smart && !scopedForce && !scopedPreferApplied && !exactForced
             ? DescribeUnverifiedSmartEvidence(result, smartEvidence) : null;
         string selectionReason = scopedForce ? "explicit_user_scoped_force_fresh_exact_candidate"
             : scopedPreferApplied ? "explicit_user_scoped_prefer_fresh_exact_candidate"
             : recommendedApplied ? ChatModelSelectionBasisWire.LegacyRecommendationReason
-            : smartOutcomeNote ?? (ExplainSelection(
+            : smartOutcomeNote ?? (regularPerformance ? DescribeUnverifiedPerformanceEvidence(result, performanceEvidence) : null)
+            ?? (ExplainSelection(
             mode, requestedRole, exactRegisteredForced, exactManagedForced,
             candidatesConsidered, reportedEvidence, autoProfile, requiredIntelligence,
             managedLibraryExpanded, autoTuning)
@@ -1400,6 +1409,9 @@ public sealed class SmartRouterService : IRoleRouter
     };
 
     internal static CandidateEvidenceDto? BindSmartRouteEvidence(RuntimeLoadResult result, CandidateEvidenceDto? proposed) =>
+        BindRankedRouteEvidence(result, proposed);
+
+    internal static CandidateEvidenceDto? BindRankedRouteEvidence(RuntimeLoadResult result, CandidateEvidenceDto? proposed) =>
         result.Success && !string.IsNullOrWhiteSpace(result.ModelPath) && proposed is not null
             && !string.IsNullOrWhiteSpace(proposed.FilePath) && PathsEqual(result.ModelPath, proposed.FilePath)
         ? proposed : null;
@@ -1408,6 +1420,22 @@ public sealed class SmartRouterService : IRoleRouter
         !result.Success ? "SMART did not confirm a local model for this operation."
         : matched is null ? "The runtime reported success, but no ranked candidate evidence matched this operation."
         : null;
+
+    internal static string? DescribeUnverifiedPerformanceEvidence(RuntimeLoadResult result, CandidateEvidenceDto? matched) =>
+        !result.Success ? "PERFORMANCE did not confirm a local model for this operation."
+        : matched is null ? "The runtime supplied a model without matching ranked evidence. PERFORMANCE cannot report a ranking winner for this operation."
+        : null;
+
+    internal static string DescribePerformanceFallback(CandidateEvidenceDto selected)
+    {
+        string speed = selected.BenchmarkIsHistorical && selected.BenchmarkTokensPerSecond is { } saved
+            && double.IsFinite(saved) && saved > 0
+            ? "PERFORMANCE did not use this model's saved historical benchmark as current speed evidence."
+            : "PERFORMANCE has no verified current speed for this selection.";
+        return speed + (selected.SizeBytes > 0
+            ? " Its fallback favors smaller observed files among eligible candidates, with capability as a tie-break. File size is not a speed measurement."
+            : " The selected file has no observed size. PERFORMANCE falls back to capability and file-name order within the eligible pool when size does not distinguish candidates.");
+    }
 
     private static string ExplainSelection(
         string mode,
@@ -1467,7 +1495,7 @@ public sealed class SmartRouterService : IRoleRouter
             RouteMode.Quality => "QUALITY selected by " + quality + "; speed is only a tie-break (" + speed + ").",
             RouteMode.Performance => verifiedSpeed.HasValue
                 ? "PERFORMANCE selected by verified throughput (" + speed + "); capability remains separate (" + quality + ")."
-                : "PERFORMANCE has no verified speed for this selection. Its fallback favors smaller observed files among eligible candidates, with capability as a tie-break. File size is not a speed measurement.",
+                : DescribePerformanceFallback(selected),
             RouteMode.LowVram => "LOW_VRAM selected the smallest hardware-compatible candidate; " + quality + ".",
             RouteMode.Smart => "SMART used role-aware weights for " + (role ?? "standard") + ": " + quality + ", " + speed + ", hardware fit and swap cost.",
             _ => "Using the configured manual role assignment."

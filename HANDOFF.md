@@ -1,3 +1,8 @@
+## 2026-12-17 — Bind the Performance receipt to the model that actually loaded
+
+- BIC-16: Ordinary Performance cannot attach a ranking result or speed evidence to a failed or mismatched runtime load. A configured model found only by a post-load lookup is not a ranked winner. The receipt explains when saved history is not used as current speed and distinguishes a fallback without observed file size. Ranking, exact overrides and recommendation/AUTO authority are unchanged.
+- Validation against the patch on `0dfed61`: 85/85 exact source-focused managed cases including the existing ranker and seven plan contracts. Both changed full source files parsed without errors. Actual model launch, performance measurement and Windows acceptance: NOT RUN.
+
 ## 2026-12-17 — Reject collapsed STL shells before saving
 
 - Chat STL generation and height revisions now apply the existing preview check to the exact transformed mesh before serialization. Every closed surface must have a vertex outside its face plane; XYZ thickness or a second valid solid cannot mask a coplanar shell. Original winding, vertex and fit rules stay in force. This does not certify geometric clearance, strength, nonlocal intersections, or printability.
