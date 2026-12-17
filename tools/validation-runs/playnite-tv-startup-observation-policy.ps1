@@ -203,3 +203,32 @@ function Update-PlayniteControllerSwitchObservation {
         return 'PASS:fullscreen-switch-target-and-parux-foreground-return-observed'
     }
 }
+
+# A complete empty sample is positive evidence of absence; a failed name or
+# session lookup is not. Buffer until every requested name has been observed.
+function Get-PlayniteObservationProcesses {
+    param([string[]]$Names, [int]$Session, [scriptblock]$ReadProcessesByName,
+        [System.Collections.Generic.List[System.IDisposable]]$Lease)
+    $ErrorActionPreference = 'Stop'
+    $observed = [System.Collections.Generic.List[object]]::new()
+    foreach ($name in $Names) {
+        $sample = @(& $ReadProcessesByName $name)
+        foreach ($process in $sample) {
+            if ($null -ne $Lease -and $process -is [System.IDisposable]) { $Lease.Add($process) }
+        }
+        foreach ($process in $sample) {
+            $currentSession = $process.SessionId
+            if ($currentSession -isnot [int] -or $currentSession -lt 0) {
+                throw [InvalidOperationException]::new('Process session observation unavailable.')
+            }
+            if ($currentSession -eq $Session) { $observed.Add($process) }
+        }
+    }
+    return $observed.ToArray()
+}
+
+function Close-PlayniteObservationProcesses {
+    param([System.Collections.Generic.List[System.IDisposable]]$Lease)
+    foreach ($process in $Lease) { $process.Dispose() }
+    $Lease.Clear()
+}

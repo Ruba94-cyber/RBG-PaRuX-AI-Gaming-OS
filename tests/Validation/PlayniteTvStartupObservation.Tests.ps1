@@ -343,3 +343,63 @@ Assert-Result 'Both phases use the read-only identity-bound foreground observer'
     $source.Contains('$Process.MainWindowHandle -ne $handle')) $true
 Assert-Result 'Observer does not inject input, start an app, or take focus' (
     $source -notmatch '(?i)\b(?:SendInput|SendKeys|Start-Process|SetForegroundWindow|SwitchToThisWindow)\b') $true
+
+# The native observer never consumes a partial process sample as a closure.
+$empty = @(Get-PlayniteObservationProcesses @('Playnite.FullscreenApp', 'Playnite.DesktopApp') 12 { })
+Assert-Result 'Successful empty inventory remains genuine absence' $empty.Count 0
+$sameSessionOnly = @(Get-PlayniteObservationProcesses @('Playnite.FullscreenApp', 'Playnite.DesktopApp') 12 {
+    param($Name)
+    [pscustomobject]@{ SessionId = 0; Name = 'different session' }
+    if ($Name -eq 'Playnite.FullscreenApp') { [pscustomobject]@{ SessionId = 12; Name = 'same session' } }
+})
+Assert-Result 'Only same-session executable observations are emitted' $sameSessionOnly.Count 1
+Assert-Result 'Observed process identity object is retained' $sameSessionOnly[0].Name 'same session'
+foreach ($failure in @('query', 'session', 'nonterminating')) {
+    $emitted = [System.Collections.Generic.List[object]]::new()
+    $caught = $false
+    try {
+        Get-PlayniteObservationProcesses @('Playnite.FullscreenApp', 'Playnite.DesktopApp') 12 {
+            param($Name)
+            if ($Name -eq 'Playnite.FullscreenApp') { return [pscustomobject]@{ SessionId = 12 } }
+            switch ($failure) {
+                'query' { throw 'synthetic absent-versus-unknown query' }
+                'session' { [pscustomobject]@{ SessionId = $null } }
+                'nonterminating' { Write-Error 'synthetic command error' }
+            }
+        } | ForEach-Object { $emitted.Add($_) }
+    } catch { $caught = $true }
+    Assert-Result "$failure input is not treated as no processes" $caught $true
+    Assert-Result "$failure input never publishes partial scan rows" $emitted.Count 0
+}
+$observerText = $observerAst.Extent.Text
+Assert-Result 'All process sample wrappers use successful named queries rather than suppressed errors' (
+    $observerText.Contains('[Diagnostics.Process]::GetProcessesByName($Name)') -and
+    $observerText.Contains("Get-PlayniteObservationProcesses @('Playnite.FullscreenApp', 'Playnite.DesktopApp')") -and
+    $observerText.Contains("Get-PlayniteObservationProcesses @('PaRuX')") -and
+    $observerText.Contains("Complete-Observation 'NOT RUN' 'native-observation-unavailable' 2") -and
+    -not $observerText.Contains('Get-Process -Name')) $true
+
+class FakeDisposableProcess : System.IDisposable {
+    [object]$SessionId
+    [bool]$Disposed
+    FakeDisposableProcess([object]$session) { $this.SessionId = $session }
+    [void] Dispose() { $this.Disposed = $true }
+}
+$lease = [System.Collections.Generic.List[System.IDisposable]]::new()
+$foreign = [FakeDisposableProcess]::new(1)
+$denied = [FakeDisposableProcess]::new($null)
+$valid = [FakeDisposableProcess]::new(12)
+try {
+    Get-PlayniteObservationProcesses @('Playnite.FullscreenApp', 'Playnite.DesktopApp') 12 {
+        param($Name)
+        if ($Name -eq 'Playnite.FullscreenApp') { return $foreign }
+        return @($denied, $valid)
+    } $lease
+    throw 'Invalid sample must not return.'
+} catch {
+    Assert-Result 'Every returned process remains held for disposal after an invalid session read' $lease.Count 3
+} finally {
+    Close-PlayniteObservationProcesses $lease
+}
+Assert-Result 'Foreign, bad and not yet inspected process objects were all disposed' (
+    $foreign.Disposed -and $denied.Disposed -and $valid.Disposed -and $lease.Count -eq 0) $true

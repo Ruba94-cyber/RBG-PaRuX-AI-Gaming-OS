@@ -98,6 +98,7 @@ if (-not $ConfiguredForTest) {
     Complete-Observation 'NOT RUN' 'operator-preconditions-not-acknowledged' 2
 }
 
+$processLease = [System.Collections.Generic.List[System.IDisposable]]::new()
 try {
     Add-Type -TypeDefinition @'
 using System;
@@ -180,17 +181,18 @@ public static class ParuxPlayniteTvObservation
 }
 '@ -ErrorAction Stop
 
-    function Get-ObservedPlaynite {
-        @(Get-Process -Name 'Playnite.FullscreenApp', 'Playnite.DesktopApp' -ErrorAction SilentlyContinue) |
-            Where-Object { $_.SessionId -eq $session }
-    }
-
     $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
     if ($session -le 0) { Complete-Observation 'NOT RUN' 'native-windows-interactive-session-required' 2 }
     . (Join-Path $PSScriptRoot 'playnite-tv-startup-observation-policy.ps1')
+
+    # Unlike a silenced Get-Process error, a successful empty object array
+    # distinguishes absent processes from an unavailable enumeration.
+    $readProcessesByName = { param([string]$Name) [Diagnostics.Process]::GetProcessesByName($Name) }
+    function Get-ObservedPlaynite {
+        Get-PlayniteObservationProcesses @('Playnite.FullscreenApp', 'Playnite.DesktopApp') $session $readProcessesByName $processLease
+    }
     function Get-ObservedPaRuX {
-        @(Get-Process -Name 'PaRuX' -ErrorAction SilentlyContinue) |
-            Where-Object { $_.SessionId -eq $session }
+        Get-PlayniteObservationProcesses @('PaRuX') $session $readProcessesByName $processLease
     }
     function Get-ObservedProcessIdentity($Process) {
         "$($Process.Id):$($Process.StartTime.ToUniversalTime().Ticks)"
@@ -219,6 +221,7 @@ public static class ParuxPlayniteTvObservation
         $paruxIdentity = Get-ObservedProcessIdentity $parux[0]
         $desktopIdentity = Get-ObservedProcessIdentity $playnite[0]
         $installation = [IO.Path]::GetDirectoryName($playnite[0].Path)
+        Close-PlayniteObservationProcesses $processLease
         Start-Sleep -Milliseconds 250
         $parux = @(Get-ObservedPaRuX)
         $playnite = @(Get-ObservedPlaynite)
@@ -232,6 +235,7 @@ public static class ParuxPlayniteTvObservation
         Write-Information 'ARMED. Use only the configured controller switch. Wait for CLOSE NOW before closing Playnite Fullscreen. Do not refocus PaRuX manually.' -InformationAction Continue
         $clock = [Diagnostics.Stopwatch]::StartNew()
         while ($true) {
+            Close-PlayniteObservationProcesses $processLease
             Start-Sleep -Milliseconds 300
             $sameDisplays = @(Compare-Object $monitors @([ParuxPlayniteTvObservation]::ActiveMonitors())).Count -eq 0
             $parux = @(Get-ObservedPaRuX)
@@ -281,6 +285,7 @@ public static class ParuxPlayniteTvObservation
         if ($StartupDisplayDevice -notin $startupBaseline -or @(Get-ObservedPaRuX).Count -ne 0 -or @(Get-ObservedPlaynite).Count -ne 0) {
             Complete-Observation 'NOT RUN' 'connected-target-and-no-existing-parux-or-playnite-required' 2
         }
+        Close-PlayniteObservationProcesses $processLease
         Start-Sleep -Milliseconds 250
         if (@(Compare-Object $startupBaseline @([ParuxPlayniteTvObservation]::ActiveMonitors())).Count -ne 0 -or
             @(Get-ObservedPaRuX).Count -ne 0 -or @(Get-ObservedPlaynite).Count -ne 0) {
@@ -291,6 +296,7 @@ public static class ParuxPlayniteTvObservation
         $startupClock = [Diagnostics.Stopwatch]::StartNew()
         $startupState = New-PlayniteTvStartupObservation
         while ($true) {
+            Close-PlayniteObservationProcesses $processLease
             Start-Sleep -Milliseconds 300
             $sameDisplays = @(Compare-Object $startupBaseline @([ParuxPlayniteTvObservation]::ActiveMonitors())).Count -eq 0
             $paruxApps = @(Get-ObservedPaRuX)
@@ -346,6 +352,7 @@ public static class ParuxPlayniteTvObservation
     if ($monitors.Count -eq 0 -or @(Get-ObservedPlaynite).Count -ne 0) {
         Complete-Observation 'NOT RUN' 'existing-monitor-and-no-running-playnite-required' 2
     }
+    Close-PlayniteObservationProcesses $processLease
     Start-Sleep -Milliseconds 250
     $currentPaRuX = @(Get-ObservedPaRuX)
     if ($currentPaRuX.Count -ne 1 -or (Get-ObservedProcessIdentity $currentPaRuX[0]) -cne $paruxIdentity -or
@@ -364,6 +371,7 @@ public static class ParuxPlayniteTvObservation
     $sameProcess = $null
     $placement = New-PlayniteTvPlacementDwell
     while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
+        Close-PlayniteObservationProcesses $processLease
         Start-Sleep -Milliseconds 300
         $sampleStarted = $clock.Elapsed.TotalSeconds
         $samples = @([ParuxPlayniteTvObservation]::ActiveMonitors())
@@ -425,4 +433,12 @@ public static class ParuxPlayniteTvObservation
 catch {
     # Never include exception text: process/session messages can reveal the operator's installation details.
     Complete-Observation 'NOT RUN' 'native-observation-unavailable' 2
+}
+
+finally {
+    # Release all process handles from the last sample, also on partial or
+    # denied observations. They never serve as evidence in a later sample.
+    if ($processLease.Count -gt 0) {
+        Close-PlayniteObservationProcesses $processLease
+    }
 }
