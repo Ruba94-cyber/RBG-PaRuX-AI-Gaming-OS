@@ -337,10 +337,16 @@ public static class ModelDiscoverPolicy
 
     internal static string BrowseFitLabel(DiscoverEntry entry, bool italian, DateTime nowUtc)
     {
-        if (CurrentObservedDedicatedFit(entry, nowUtc) is not { } sample)
-            return entry.ObservedDedicatedFit is null ? FitLabel(entry.Fit, italian)
-                : ExpiredDedicatedFitLabel(italian);
-        return DescribeObservedDedicatedFit(sample, italian);
+        if (CurrentObservedDedicatedFit(entry, nowUtc) is { } sample)
+            return DescribeObservedDedicatedFit(sample, italian);
+        if (entry.ObservedDedicatedFit is not null)
+            return ExpiredDedicatedFitLabel(italian);
+        string label = FitLabel(entry.Fit, italian);
+        if (entry.Fit == DiscoverFit.Unknown
+            || entry.Task is not (DiscoverTask.Chat or DiscoverTask.Coding or DiscoverTask.Reasoning or DiscoverTask.Vision))
+            return label;
+        // A hardware capacity budget is not a current free-memory status check.
+        return (italian ? "Stima di capacità (non in tempo reale): " : "Capacity estimate (not a live check): ") + label;
     }
 
     /// <summary>A dated snapshot for the exact download plan, not a live check or admission decision.</summary>

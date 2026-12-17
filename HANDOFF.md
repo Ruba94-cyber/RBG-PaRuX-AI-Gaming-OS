@@ -1,3 +1,9 @@
+## 2026-12-17 — Distinguish estimated capacity from measured memory in Model Hub
+
+Standard text discovery now labels known capacity-only results as estimates, contrasting them with dated selected-adapter memory evidence. Unknown, media and advanced case wording is preserved and no admission, download, model ordering or authority changes. Exact managed and source-wiring checks: 250/250 versus 246/250 on the original code with the same tests. Release-plan contracts: 7/7. Live WinUI, device memory and native model validation: NOT RUN.
+
+Base `6443939b0`.
+
 ## 2026-12-17 — Admit only the exact retained conversation when reopening Android history
 
 Before an ordinary saved chat is displayed, the existing paired response must have the selected ID both outside and inside the document. Explicit private markers, malformed values, duplicates and case aliases are refused before restoring chat or media; legacy omission and canonical false remain valid. User-visible refusal does not include decoder fragments. Exact focused Kotlin/JUnit: 26/26, including five new test methods plus three Kotlin and two Android XML syntax checks. Release-plan contracts: 7/7. Gradle/APK, actual paired devices and restart isolation: NOT RUN.

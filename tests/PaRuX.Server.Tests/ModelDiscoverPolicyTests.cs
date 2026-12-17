@@ -1648,6 +1648,34 @@ public sealed class ModelDiscoverPolicyTests
         Assert.Equal(ModelDiscoverPolicy.CardAction.Download, ModelDiscoverPolicy.DescribeCard(entry, null, true, null, false).Primary);
     }
 
+    [Theory]
+    [InlineData(DiscoverTask.Chat, DiscoverFit.RunsFast, false, "Capacity estimate (not a live check): ")]
+    [InlineData(DiscoverTask.Coding, DiscoverFit.FitsGpu, true, "Stima di capacità (non in tempo reale): ")]
+    [InlineData(DiscoverTask.Reasoning, DiscoverFit.TooBig, false, "Capacity estimate (not a live check): ")]
+    [InlineData(DiscoverTask.Vision, DiscoverFit.CpuOnly, true, "Stima di capacità (non in tempo reale): ")]
+    [InlineData(DiscoverTask.Chat, DiscoverFit.Unknown, false, "")]
+    [InlineData(DiscoverTask.Uncensored, DiscoverFit.RunsFast, false, "")]
+    [InlineData(DiscoverTask.Image, DiscoverFit.FitsGpu, true, "")]
+    public void Browse_labels_distinguish_standard_capacity_from_current_status(
+        DiscoverTask task, DiscoverFit fit, bool italian, string prefix)
+    {
+        var now = new DateTime(2026, 12, 17, 15, 0, 0, DateTimeKind.Utc);
+        DiscoverEntry card = E("model") with { Fit = fit, Task = task };
+        string baseLabel = ModelDiscoverPolicy.FitLabel(fit, italian);
+        Assert.Equal(prefix + baseLabel, ModelDiscoverPolicy.BrowseFitLabel(card, italian, now));
+
+        var observed = card with { ObservedDedicatedFit = new DiscoverObservedDedicatedFit(DiscoverFit.FitsGpu, 0, now) };
+        string fresh = ModelDiscoverPolicy.BrowseFitLabel(observed, italian, now.AddSeconds(1));
+        Assert.Contains("0 GiB", fresh);
+        Assert.Contains("UTC", fresh);
+        Assert.DoesNotContain("not a live check", fresh);
+        Assert.DoesNotContain("non in tempo reale", fresh);
+        Assert.Equal(ModelDiscoverPolicy.ExpiredDedicatedFitLabel(italian),
+            ModelDiscoverPolicy.BrowseFitLabel(observed, italian, now.AddSeconds(31)));
+        Assert.Equal(ModelDiscoverPolicy.DescribeCard(card, null, true, null, italian).Primary,
+            ModelDiscoverPolicy.DescribeCard(observed, null, true, null, italian).Primary);
+    }
+
     [Fact]
     public void Every_fit_and_task_has_english_and_italian_words()
     {
