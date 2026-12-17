@@ -1,3 +1,9 @@
+## 2026-12-17 — Resize Chat image copies by exact width or height
+
+The existing Resize copy dialog supports longest edge, exact width and exact height, keeping proportions within deterministic pixel rounding and preserving the source image. Choice and exact visit retire the old preview after any axis change and still gate preview, confirmation, PNG dimensions, pixel readback and separate publication. Focused managed pixel, geometry and wiring checks: 136/136 versus 129/129 baseline; three C# syntax checks passed. Release-plan contracts: 7/7. Live WinUI, encoding/save, and native media acceptance: NOT RUN.
+
+Base `0406a7e34`.
+
 ## 2026-12-17 — Reject contradictory publisher bytes at a saved immutable model pin
 
 Both broad and exact refreshes preserve the last valid observation if a complete public Standard publisher claim changes the SHA-256 or size at the same immutable revision and file path. A true new commit and loss of metadata still use their existing paths. Exact service/catalogue and inert publisher HTTP checks: 60/60 versus 56/60 on the parent. Release-plan contracts: 7/7. Live provider/download, hardware, runtime and promotion: NOT RUN. AUTO unchanged.

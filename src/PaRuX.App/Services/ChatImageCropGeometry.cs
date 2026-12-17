@@ -519,28 +519,40 @@ internal static class ChatImageDownsize
         internal int LongEdge => Math.Max(Width, Height);
     }
 
-    internal static Layout? Plan(int width, int height, string text)
+    internal enum TargetAxis { Longest, Width, Height }
+
+    internal static Layout? Plan(int width, int height, string text, TargetAxis axis = TargetAxis.Longest)
     {
         string value = text.Trim();
         return value is { Length: > 0 and <= 5 } && value.All(char.IsAsciiDigit)
             && int.TryParse(value, System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out int target)
-            ? Plan(width, height, target) : null;
+            ? Plan(width, height, target, axis) : null;
     }
 
-    private static Layout? Plan(int width, int height, int target)
+    private static Layout? Plan(int width, int height, int target, TargetAxis axis)
     {
-        if (!ChatImageCanvasFit.SupportsSize(width, height) || target < 1 || target >= Math.Max(width, height))
-            return null;
-        int longest = Math.Max(width, height);
-        int shorter = Math.Max(1, (int)(((long)Math.Min(width, height) * target + longest / 2) / longest));
-        return width >= height ? new(target, shorter) : new(shorter, target);
+        if (!ChatImageCanvasFit.SupportsSize(width, height) || target < 1
+            || axis is not (TargetAxis.Longest or TargetAxis.Width or TargetAxis.Height)) return null;
+        bool useWidth = axis == TargetAxis.Width || (axis == TargetAxis.Longest && width >= height);
+        int selected = useWidth ? width : height;
+        if (target >= selected) return null;
+        int other = useWidth ? height : width;
+        int scaled = Math.Max(1, (int)(((long)other * target + selected / 2) / selected));
+        return useWidth ? new(target, scaled) : new(scaled, target);
     }
 
-    internal static byte[] CopyBgra(byte[] source, int width, int height, Layout layout, CancellationToken ct)
+    internal static byte[] CopyBgra(byte[] source, int width, int height, Layout layout, CancellationToken ct,
+        TargetAxis axis = TargetAxis.Longest)
     {
         ct.ThrowIfCancellationRequested();
-        if (Plan(width, height, layout.LongEdge) != layout || source.Length != width * height * 4)
+        int selected = axis switch
+        {
+            TargetAxis.Width => layout.Width,
+            TargetAxis.Height => layout.Height,
+            _ => layout.LongEdge
+        };
+        if (Plan(width, height, selected, axis) != layout || source.Length != width * height * 4)
             throw new InvalidDataException("The source does not match the reviewed resize.");
 
         int columns = layout.Width, rows = layout.Height;

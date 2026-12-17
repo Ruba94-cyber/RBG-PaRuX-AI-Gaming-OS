@@ -84,6 +84,43 @@ public sealed class ChatImageDownsizeTests
         Assert.Throws<OperationCanceledException>(() => ChatImageDownsize.CopyBgra(new byte[48], 4, 3, plan, new(true)));
     }
 
+    [Theory]
+    [InlineData(4, 7, "3", true, 3, 5)]
+    [InlineData(7, 4, "3", false, 5, 3)]
+    [InlineData(4, 4, "3", true, 3, 3)]
+    [InlineData(2, 1, "1", true, 1, 1)]
+    [InlineData(1, 2, "1", false, 1, 1)]
+    [InlineData(7, 4, "2", false, 4, 2)]
+    public void Exact_width_or_height_preserves_selected_pixels_and_rounds_the_other_side(
+        int width, int height, string value, bool byWidth, int outputWidth, int outputHeight)
+    {
+        var axis = byWidth ? ChatImageDownsize.TargetAxis.Width : ChatImageDownsize.TargetAxis.Height;
+        var plan = new ChatImageDownsize.Layout(outputWidth, outputHeight);
+        Assert.Equal(plan, ChatImageDownsize.Plan(width, height, value, axis));
+        byte[] source = Enumerable.Repeat(byte.MaxValue, width * height * 4).ToArray();
+        byte[] result = ChatImageDownsize.CopyBgra(source, width, height, plan, default, axis);
+        Assert.Equal(outputWidth * outputHeight * 4, result.Length);
+        Assert.All(result, b => Assert.Equal(byte.MaxValue, b));
+    }
+
+    [Fact]
+    public void Exact_axis_no_op_upscale_missing_bound_and_foreign_receipts_are_rejected()
+    {
+        var width = ChatImageDownsize.TargetAxis.Width;
+        var height = ChatImageDownsize.TargetAxis.Height;
+        Assert.Null(ChatImageDownsize.Plan(1, 9, "1", width));
+        Assert.Null(ChatImageDownsize.Plan(4, 9, "4", width));
+        Assert.Null(ChatImageDownsize.Plan(9, 4, "5", height));
+        Assert.Null(ChatImageDownsize.Plan(9, 4, "+2", height));
+        Assert.Null(ChatImageDownsize.Plan(9, 4, "２", height));
+        Assert.Null(ChatImageDownsize.Plan(9, 4, "2", (ChatImageDownsize.TargetAxis)99));
+
+        var plan = ChatImageDownsize.Plan(7, 4, "3", width)!.Value;
+        Assert.Equal(new ChatImageDownsize.Layout(3, 2), plan);
+        Assert.Throws<InvalidDataException>(() => ChatImageDownsize.CopyBgra(new byte[112], 7, 4, plan, default, height));
+        Assert.Throws<OperationCanceledException>(() => ChatImageDownsize.CopyBgra(new byte[112], 7, 4, plan, new(true), width));
+    }
+
     [Fact]
     public void Resize_copy_holds_the_same_chat_source_and_checks_the_exact_reviewed_png()
     {
@@ -96,6 +133,15 @@ public sealed class ChatImageDownsizeTests
         Assert.Contains("new ImageTransformScope(this, root, session, owner, source, selectedPath)", view);
         Assert.Contains("revision != inputRevision", view);
         Assert.Contains("pendingPreview?.Cancel()", view);
+        int axisChanged = view.IndexOf("axis.SelectionChanged", StringComparison.Ordinal);
+        int startPreview = view.IndexOf("check.Click +=", StringComparison.Ordinal);
+        Assert.True(axisChanged >= 0 && startPreview > axisChanged);
+        Assert.Contains("pendingPreview?.Cancel();", view[axisChanged..startPreview]);
+        Assert.Contains("Invalidate();", view[axisChanged..startPreview]);
+        Assert.Contains("revision != inputRevision || ReadChoice() != choice", view);
+        Assert.Contains("reviewed = (choice, result.pixels);", view);
+        Assert.Contains("ReadChoice() != ready.Choice", view);
+        Assert.Contains("ReadChoice() != chosen.Choice", view);
         Assert.Contains("decision != ContentDialogResult.Primary", view);
         Assert.Contains("savedPixels.AsSpan().SequenceEqual(chosen.Pixels)", view);
         Assert.Contains("session.SaveResizedImageCopyAsync(owner, source, selectedPath", view);

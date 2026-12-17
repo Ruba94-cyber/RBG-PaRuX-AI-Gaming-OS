@@ -56,6 +56,15 @@ public sealed partial class ChatView
             if (sourcePixels.Length != width * height * 4) throw new InvalidDataException("The decoded image size changed.");
 
             int longest = Math.Max(width, height);
+            var axis = new ComboBox { Header = T("Size by", "Ridimensiona per") };
+            axis.Items.Add(T("Longest edge", "Lato più lungo"));
+            axis.Items.Add(T("Exact width", "Larghezza esatta"));
+            axis.Items.Add(T("Exact height", "Altezza esatta"));
+            axis.SelectedIndex = 0;
+            AutomationProperties.SetAutomationId(axis, "Chat_ImageDownsize_TargetAxis");
+            AutomationProperties.SetHelpText(axis,
+                T("Enter a smaller value for this side. The other side follows the original proportions.",
+                    "Inserisci una misura più piccola per questo lato. L’altro mantiene le proporzioni originali."));
             var goal = new TextBox
             {
                 Header = T("Longest edge (pixels)", "Lato più lungo (pixel)"),
@@ -69,6 +78,7 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(check, "Chat_ImageDownsize_Review");
             AutomationProperties.SetAutomationId(preview, "Chat_ImageDownsize_Preview");
             var body = new StackPanel { Spacing = 8, MaxWidth = 440 };
+            body.Children.Add(axis);
             body.Children.Add(goal);
             body.Children.Add(check);
             body.Children.Add(details);
@@ -84,7 +94,17 @@ public sealed partial class ChatView
                 DefaultButton = ContentDialogButton.Close
             };
 
-            (ChatImageDownsize.Layout Size, byte[] Pixels)? reviewed = null;
+            ((ChatImageDownsize.Layout Size, ChatImageDownsize.TargetAxis Axis) Choice, byte[] Pixels)? reviewed = null;
+            (ChatImageDownsize.Layout Size, ChatImageDownsize.TargetAxis Axis)? ReadChoice()
+            {
+                ChatImageDownsize.TargetAxis? selected = axis.SelectedIndex switch
+                {
+                    0 => ChatImageDownsize.TargetAxis.Longest, 1 => ChatImageDownsize.TargetAxis.Width,
+                    2 => ChatImageDownsize.TargetAxis.Height, _ => null
+                };
+                return selected is { } target && ChatImageDownsize.Plan(width, height, goal.Text, target) is { } plan
+                    ? (plan, target) : null;
+            }
             long inputRevision = 0;
             bool working = false, closed = false;
             CancellationTokenSource? pendingPreview = null;
@@ -95,14 +115,27 @@ public sealed partial class ChatView
                 reviewed = null;
                 preview.Source = null;
                 dialog.IsPrimaryButtonEnabled = false;
-                check.IsEnabled = !working && scope.IsCurrent() && ChatImageDownsize.Plan(width, height, goal.Text) is not null;
-                details.Text = T($"Original: {width} × {height} px. Enter a smaller longest edge and preview the PNG copy.",
-                    $"Originale: {width} × {height} px. Riduci la misura del lato maggiore e controlla l’anteprima della copia PNG.");
+                check.IsEnabled = !working && scope.IsCurrent() && ReadChoice() is not null;
+                details.Text = T($"Original: {width} × {height} px. Enter a smaller value for the selected side and preview the PNG copy.",
+                    $"Originale: {width} × {height} px. Riduci la misura del lato scelto e controlla l’anteprima della copia PNG.");
             }
             goal.TextChanged += (_, _) => { pendingPreview?.Cancel(); Invalidate(); };
+            axis.SelectionChanged += (_, _) =>
+            {
+                if (closed) return;
+                pendingPreview?.Cancel();
+                goal.Header = axis.SelectedIndex switch
+                {
+                    1 => T("Width (pixels)", "Larghezza (pixel)"),
+                    2 => T("Height (pixels)", "Altezza (pixel)"),
+                    _ => T("Longest edge (pixels)", "Lato più lungo (pixel)")
+                };
+                Invalidate();
+            };
             check.Click += async (_, _) =>
             {
-                if (closed || working || !scope.IsCurrent() || ChatImageDownsize.Plan(width, height, goal.Text) is not { } size) return;
+                if (closed || working || !scope.IsCurrent() || ReadChoice() is not { } choice) return;
+                var (size, targetAxis) = choice;
                 working = true;
                 Invalidate();
                 long revision = inputRevision;
@@ -112,18 +145,19 @@ public sealed partial class ChatView
                 {
                     var result = await Task.Run(() =>
                     {
-                        byte[] pixels = ChatImageDownsize.CopyBgra(sourcePixels, width, height, size, render.Token);
+                        byte[] pixels = ChatImageDownsize.CopyBgra(sourcePixels, width, height, size, render.Token, targetAxis);
                         var sample = ChatImageDownsize.Preview(pixels, size, render.Token);
                         return (pixels, sample);
                     }, render.Token);
-                    if (closed || !scope.IsCurrent() || revision != inputRevision) return;
+                    if (closed || !scope.IsCurrent() || revision != inputRevision || ReadChoice() != choice) return;
                     var bitmap = new WriteableBitmap(result.sample.Width, result.sample.Height);
                     using (Stream pixels = bitmap.PixelBuffer.AsStream()) pixels.Write(result.sample.Pixels);
                     bitmap.Invalidate();
+                    if (closed || !scope.IsCurrent() || revision != inputRevision || ReadChoice() != choice) return;
                     preview.Source = bitmap;
                     details.Text = T($"Reviewed copy: {size.Width} × {size.Height} px. No cropping or margins.",
                         $"Copia verificata: {size.Width} × {size.Height} px. Nessun ritaglio o margine.");
-                    reviewed = (size, result.pixels);
+                    reviewed = (choice, result.pixels);
                     dialog.IsPrimaryButtonEnabled = true;
                 }
                 catch (OperationCanceledException) when (render.IsCancellationRequested) { }
@@ -137,8 +171,13 @@ public sealed partial class ChatView
                     pendingPreview = null;
                     working = false;
                     if (!closed)
-                        check.IsEnabled = scope.IsCurrent() && ChatImageDownsize.Plan(width, height, goal.Text) is not null;
+                        check.IsEnabled = scope.IsCurrent() && ReadChoice() is not null;
                 }
+            };
+            dialog.PrimaryButtonClick += (_, args) =>
+            {
+                if (closed || working || !scope.IsCurrent() || reviewed is not { } ready || ReadChoice() != ready.Choice)
+                    args.Cancel = true;
             };
             Invalidate();
             ContentDialogResult decision;
@@ -149,7 +188,7 @@ public sealed partial class ChatView
                 pendingPreview?.Cancel();
             }
             if (decision != ContentDialogResult.Primary || reviewed is not { } chosen
-                || !scope.IsCurrent() || ChatImageDownsize.Plan(width, height, goal.Text) != chosen.Size)
+                || !scope.IsCurrent() || ReadChoice() != chosen.Choice)
                 return;
 
             using var output = new MemoryStream();
@@ -157,13 +196,13 @@ public sealed partial class ChatView
             {
                 var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, target);
                 encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
-                    (uint)chosen.Size.Width, (uint)chosen.Size.Height, 96, 96, chosen.Pixels);
+                    (uint)chosen.Choice.Size.Width, (uint)chosen.Choice.Size.Height, 96, 96, chosen.Pixels);
                 await encoder.FlushAsync();
                 if (!scope.IsCurrent()) return;
                 target.Seek(0);
                 var saved = await BitmapDecoder.CreateAsync(target);
                 if (saved.DecoderInformation.CodecId != BitmapDecoder.PngDecoderId
-                    || saved.PixelWidth != (uint)chosen.Size.Width || saved.PixelHeight != (uint)chosen.Size.Height)
+                    || saved.PixelWidth != (uint)chosen.Choice.Size.Width || saved.PixelHeight != (uint)chosen.Choice.Size.Height)
                     throw new InvalidDataException("The saved resize dimensions did not match the review.");
                 var readback = await saved.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
                     new BitmapTransform(), ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
@@ -173,7 +212,7 @@ public sealed partial class ChatView
                     throw new InvalidDataException("The saved pixels did not match the reviewed resize.");
             }
             if (scope.IsCurrent() && !await session.SaveResizedImageCopyAsync(owner, source, selectedPath,
-                output.ToArray(), chosen.Size.Width, chosen.Size.Height, ct) && scope.IsCurrent())
+                output.ToArray(), chosen.Choice.Size.Width, chosen.Choice.Size.Height, ct) && scope.IsCurrent())
                 ShowTransientStatus(T("The resized copy was not added to this chat.", "La copia ridimensionata non è stata aggiunta alla chat."));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
