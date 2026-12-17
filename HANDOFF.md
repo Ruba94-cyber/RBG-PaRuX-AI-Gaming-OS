@@ -1,3 +1,9 @@
+## 2026-12-17 — Navigate exact direct local functions in C# static constructors
+
+The bounded syntax projection adds physical locations for direct local functions in unique static initializers after existing declarations, without evaluating code or publishing nested/lambda locals or case aliases. The C#-only epoch backfills compatible unchanged files and preserves IDs. Exact Roslyn and temporary SQLite: 13/13 versus 11/13; existing conversion controls unchanged. Release-plan contracts: 7/7. Live WinUI, LSP and native 50,000-file benchmark: NOT RUN.
+
+Base `a9d252186`.
+
 ## 2026-12-17 — Preserve Markdown headings when an initial metadata probe fails
 
 A leading horizontal rule without a bounded confirmed front-matter closing line now replays the original physical fragments through the normal heading/fence path and continues beyond the lookahead cap. Confirmed metadata handling stays separate. Exact extraction and synthetic temporary-file fixtures: 26/26 versus 23/26 before. Release-plan contracts: 7/7. Live Office/RAG runtime and Windows: NOT RUN.

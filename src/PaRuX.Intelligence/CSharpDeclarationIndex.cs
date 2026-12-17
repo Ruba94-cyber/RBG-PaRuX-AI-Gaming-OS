@@ -630,11 +630,14 @@ public static class CSharpDeclarationIndex
         if (result.Count < MaxDeclarations && !finalizersOverflow && finalizers is not null)
             AddQualifiedFinalizers(finalizers);
         if (result.Count < MaxDeclarations && conversionLocalBodies is not null)
-            AddConversionLocalLocations(conversionLocalBodies);
+            AddBoundLocalLocations(conversionLocalBodies, "conversion local ");
+        List<(BlockSyntax Body, string Name, string Label)>? staticLocalBodies = null;
         if (result.Count < MaxDeclarations && !staticConstructorsOverflow && staticConstructors is not null)
             AddQualifiedStaticConstructors(staticConstructors);
         if (result.Count < MaxDeclarations && root is CompilationUnitSyntax compilation)
             AddTopLevelLocalFunctions(compilation);
+        if (result.Count < MaxDeclarations && staticLocalBodies is not null)
+            AddBoundLocalLocations(staticLocalBodies, "static constructor local ");
         cancellationToken.ThrowIfCancellationRequested();
         return result;
 
@@ -674,7 +677,7 @@ public static class CSharpDeclarationIndex
             const string prefix = "static constructor ";
             const int maximumNameLength = 256;
             var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            var locations = new List<(SyntaxToken Identifier, string Name, string Label)>();
+            var locations = new List<(ConstructorDeclarationSyntax Declaration, string Name, string Label)>();
             foreach (ConstructorDeclarationSyntax declaration in declarations)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -697,14 +700,18 @@ public static class CSharpDeclarationIndex
                         && (declaration.ExpressionBody is null || declaration.SemicolonToken.IsMissing)))
                     continue;
 
-                locations.Add((declaration.Identifier, name, prefix + type.Label));
+                locations.Add((declaration, name, prefix + type.Label));
             }
 
-            foreach (var (identifier, name, label) in locations)
+            foreach (var (declaration, name, label) in locations)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (result.Count == MaxDeclarations) return;
-                if (counts[name] == 1) Add(identifier, label, name);
+                if (counts[name] != 1) continue;
+                Add(declaration.Identifier, label, name);
+                // Only an already-admitted unique initializer can own a local.
+                if (declaration.Body is { } body)
+                    (staticLocalBodies ??= new()).Add((body, name[prefix.Length..], label[prefix.Length..]));
             }
         }
 
@@ -823,9 +830,8 @@ public static class CSharpDeclarationIndex
             }
         }
 
-        void AddConversionLocalLocations(List<(BlockSyntax Body, string Name, string Label)> bodies)
+        void AddBoundLocalLocations(List<(BlockSyntax Body, string Name, string Label)> bodies, string prefix)
         {
-            const string prefix = "conversion local ";
             const int maximumNameLength = 256;
             int candidates = 0;
             var locations = new List<(SyntaxToken Identifier, string Name, string Label)>();

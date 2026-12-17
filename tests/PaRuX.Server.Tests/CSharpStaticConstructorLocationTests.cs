@@ -69,6 +69,89 @@ public sealed class CSharpStaticConstructorLocationTests
     }
 
     [Fact]
+    public void Static_constructor_locals_follow_the_exact_initializer_and_skip_nested_callable_scopes()
+    {
+        var rows = CSharpDeclarationIndex.TryRead(
+        [
+            "namespace Lighthouse;",
+            "class Bay<T> {",
+            "    public Bay() { void Warm() {} }",
+            "    static Bay() {",
+            "#line 700",
+            "        void @Warm() { void Hidden() {} }",
+            "        System.Action callback = () => { void LambdaLocal() {} };",
+            "        if (true) { void Repeat() {} } else { void repeat() {} }",
+            "#line default",
+            "    }",
+            "}",
+            "partial class Lamp { static Lamp() { void Ambiguous() {} } }",
+            "partial class lamp { static lamp() {} }"
+        ])!;
+
+        var local = Assert.Single(rows, row => row.Name.StartsWith("static constructor local ", StringComparison.Ordinal));
+        Assert.Equal(("static constructor local Lighthouse.Bay<>.Warm",
+            "static constructor local Lighthouse.Bay<>.@Warm", 6), local);
+        Assert.Contains(rows, row => row.Name == "constructor local Lighthouse.Bay<>/0.Warm" && row.LineNumber == 3);
+    }
+
+    [Fact]
+    public void Static_constructor_local_epoch_backfills_only_the_new_saved_location()
+    {
+        var temp = Directory.CreateTempSubdirectory("parux-static-local-");
+        try
+        {
+            string root = temp.CreateSubdirectory(".parux-agents").CreateSubdirectory("repo").FullName;
+            const string file = "Fixture.cs";
+            const string name = "static constructor local Lighthouse.Lamp.Warm";
+            File.WriteAllText(Path.Combine(root, file),
+                "namespace Lighthouse;\nclass Lamp {\n    static Lamp() {\n        void Warm() {}\n    }\n}\n");
+            File.WriteAllText(Path.Combine(root, "Sibling.cpp"), "int unrelated() { return 1; }");
+            string state = temp.CreateSubdirectory("state").FullName;
+            var graph = new ContextGraphStore(state);
+            var projector = new RepoIndexService(graph) { GitHistoryEvidenceProviderForTest = _ =>
+                new Dictionary<string, (int CommitCount, long LastCommitUnix)>() };
+            var index = new SemanticIndexV2Service(state, projector);
+            index.Register(new RegisterSemanticRepositoryRequest { Alias = "repo", RepositoryRoot = root });
+            var request = new SemanticIndexSyncRequest { Aliases = ["repo"], VerifyAllHashes = true };
+            index.Sync(request);
+            index.Sync(request);
+            var existing = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "static constructor Lighthouse.Lamp");
+            foreach (var item in graph.ListEntities("symbol").Where(item => item.Name == name))
+                Assert.True(graph.DeleteEntity(item.Id));
+            using (var sql = new SqliteConnection(new SqliteConnectionStringBuilder
+                { DataSource = Path.Combine(state, "semantic-index-v2.db"), Pooling = false }.ToString()))
+            {
+                sql.Open();
+                using var command = sql.CreateCommand();
+                command.CommandText = "UPDATE semantic_csharp_projection SET epoch=37 WHERE alias='repo'";
+                Assert.Equal(1, command.ExecuteNonQuery());
+            }
+
+            var projected = new List<string>();
+            projector.AfterFileProjectedForTest = projected.Add;
+            var reopened = new SemanticIndexV2Service(state, projector);
+            var refresh = Assert.Single(reopened.Sync(request).Repositories);
+            Assert.False(refresh.FullRebuild);
+            Assert.Equal(0, refresh.ChangedFiles);
+            Assert.Equal(new[] { file }, projected);
+            string key = SavedRepoSymbolSearchPolicy.RepositoryKey(root)!;
+            var page = graph.BrowseSavedSymbols(key, name, default);
+            var found = Assert.Single(page.Symbols);
+            Assert.Equal(file + ":4", SavedRepoSymbolSearchPolicy.IndexedLocationForCopy(page, page, found));
+            Assert.Contains(graph.ListEntities("symbol"), row => row.Id == existing.Id);
+
+            File.WriteAllText(Path.Combine(root, file), "namespace Lighthouse; class Lamp { static Lamp() {} }");
+            Assert.Equal(1, Assert.Single(reopened.Sync(request).Repositories).ChangedFiles);
+            Assert.Empty(graph.BrowseSavedSymbols(key, name, default).Symbols);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            temp.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void Warm_graph_appends_only_the_new_location_without_resetting_existing_related_symbols()
     {
         var temp = Directory.CreateTempSubdirectory("parux-static-constructor-");
