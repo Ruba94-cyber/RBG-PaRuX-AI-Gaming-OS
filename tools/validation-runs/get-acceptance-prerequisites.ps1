@@ -6,9 +6,11 @@
     a custom path; use -PlayniteFolder for an explicit local folder. GPU adapters and memory do not establish physical, clean-machine,
     graphics-performance, eGPU, controller, or HDR acceptance. The SDK inventory checks
     local file metadata only; the acceptance runner still validates actual SDK resolution.
+    Use -NativeDpiPreflight to check the current BIC-06 scale input and adjacent desktop
+    artifact metadata without launching PaRuX or reading/changing Windows display scaling.
 #>
 [CmdletBinding()]
-param([AllowEmptyString()][string]$PlayniteFolder)
+param([AllowEmptyString()][string]$PlayniteFolder, [switch]$NativeDpiPreflight)
 
 $ErrorActionPreference = 'Stop'
 $isWindowsHost = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
@@ -25,6 +27,16 @@ $record = [ordered]@{
     playniteComponents = $null
     gpuClasses = $null
     nativeTests = 'BLOCKED'
+}
+if ($NativeDpiPreflight) {
+    $record.nativeDpi = [ordered]@{
+        scaleInput = 'NOT CHECKED'
+        expectedWindowDpi = $null
+        artifactSelection = 'NOT CHECKED'
+        artifactMetadata = 'NOT CHECKED'
+        ownedWindowMonitorAndDpi = 'NOT RUN'
+        nativeDpiCases = if ($isWindowsHost) { 'NOT RUN' } else { 'BLOCKED' }
+    }
 }
 if (-not $isWindowsHost) {
     $record | ConvertTo-Json -Depth 5
@@ -108,14 +120,51 @@ function Get-PlainLocalFolder([string]$Folder) {
     } catch { return $null }
 }
 
-function Test-PlainLocalLeaf([string]$Folder, [string]$Leaf, [switch]$AllowEmpty) {
+function Test-PlainLocalLeaf([string]$Folder, [string]$Leaf, [switch]$AllowEmpty, [long]$MaximumLength = [long]::MaxValue) {
     try {
         $item = Get-Item -LiteralPath ([IO.Path]::Combine($Folder, $Leaf)) -Force -ErrorAction Stop
         if ($item.PSIsContainer -or -not (Test-AvailableLocalMetadata $item.Attributes)) { return $false }
         # A portable marker can be empty. A zero-byte executable cannot
         # establish even local executable presence. No content is opened.
-        return $AllowEmpty -or $item.Length -gt 0
+        return $item.Length -le $MaximumLength -and ($AllowEmpty -or $item.Length -gt 0)
     } catch { return $false }
+}
+
+# This mirrors the source harness inputs, not its runtime ownership proof.
+if ($NativeDpiPreflight) {
+    $dpi = $record.nativeDpi
+    $scale = [Environment]::GetEnvironmentVariable('PARUX_BIC06_EXPECTED_DPI_SCALE', 'Process')
+    $dpi.expectedWindowDpi = switch -CaseSensitive ($scale) {
+        '100' { 96 }
+        '125' { 120 }
+        '150' { 144 }
+    }
+    $dpi.scaleInput = if ($null -ne $dpi.expectedWindowDpi) { 'VALID EXACT OPT-IN' }
+        elseif ($null -eq $scale) { 'NOT SET: DIAGNOSTIC ONLY' }
+        else { 'INVALID: USE EXACTLY 100, 125 OR 150' }
+
+    $selectedApplication = [Environment]::GetEnvironmentVariable('PARUX_UI_APP_PATH', 'Process')
+    $dpi.artifactSelection = if ($null -eq $selectedApplication) { 'HARNESS DEFAULT' } else { 'EXPLICIT HARNESS PATH' }
+    if ($null -eq $selectedApplication) {
+        $selectedApplication = Join-Path (Join-Path $PSScriptRoot '../..') 'src/PaRuX.App/bin/x64/Debug/net10.0-windows10.0.19041.0/win-x64/PaRuX.exe'
+    }
+    $dpi.artifactMetadata = 'EXACT LOCAL PARUX EXE AND ADJACENT DLL NOT OBSERVED'
+    try {
+        $leaf = [IO.Path]::GetFileName($selectedApplication)
+        $folder = Get-PlainLocalFolder ([IO.Path]::GetDirectoryName($selectedApplication))
+        if ($leaf -ieq 'PaRuX.exe' -and $folder -and
+            (Test-PlainLocalLeaf $folder $leaf -MaximumLength 128MB) -and
+            (Test-PlainLocalLeaf $folder ([IO.Path]::ChangeExtension($leaf, '.dll')) -MaximumLength 128MB)) {
+            $dpi.artifactMetadata = 'BOUNDED LOCAL EXE AND DLL METADATA OBSERVED'
+        }
+    } catch {
+        # Invalid paths and unreadable metadata cannot satisfy the artifact gate.
+    }
+    if (-not $nativeAmd64Runner -or $uiSmokeSession -cne 'OBSERVED INTERACTIVE SESSION SIGNALS' -or
+        $null -eq $dpi.expectedWindowDpi -or
+        $dpi.artifactMetadata -cne 'BOUNDED LOCAL EXE AND DLL METADATA OBSERVED') {
+        $dpi.nativeDpiCases = 'BLOCKED'
+    }
 }
 
 # The presence of dotnet on PATH does not distinguish SDKs from runtimes.

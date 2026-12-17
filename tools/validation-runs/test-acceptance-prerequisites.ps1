@@ -147,6 +147,81 @@ $env:PROCESSOR_ARCHITEW6432 = 'AMD64'
             throw 'Unsupported SDK policy was presented as positively understood.'
         }
 
+        if ($null -ne $observed.PSObject.Properties['nativeDpi']) { throw 'Unrequested DPI prerequisites were inventoried.' }
+        $savedScale = [Environment]::GetEnvironmentVariable('PARUX_BIC06_EXPECTED_DPI_SCALE')
+        $savedApp = [Environment]::GetEnvironmentVariable('PARUX_UI_APP_PATH')
+        $desktop = [IO.Directory]::CreateDirectory((Join-Path $temp 'desktop-private-test')).FullName
+        $desktopApp = Join-Path $desktop 'PaRuX.exe'
+        $desktopDll = Join-Path $desktop 'PaRuX.dll'
+        try {
+            Remove-Item Env:PARUX_BIC06_EXPECTED_DPI_SCALE -ErrorAction SilentlyContinue
+            Remove-Item Env:PARUX_UI_APP_PATH -ErrorAction SilentlyContinue
+            $missing = (Invoke-Projection -NativeDpiPreflight | ConvertFrom-Json).nativeDpi
+            if ($missing.scaleInput -cne 'NOT SET: DIAGNOSTIC ONLY' -or $missing.nativeDpiCases -cne 'BLOCKED' -or
+                $missing.artifactSelection -cne 'HARNESS DEFAULT') { throw 'DPI defaults were presented as native acceptance.' }
+
+            $env:PARUX_UI_APP_PATH = $desktopApp
+            $env:PARUX_BIC06_EXPECTED_DPI_SCALE = '125'
+            [IO.File]::WriteAllText($desktopApp, 'inert executable fixture')
+            $partial = (Invoke-Projection -NativeDpiPreflight | ConvertFrom-Json).nativeDpi
+            if ($partial.expectedWindowDpi -ne 120 -or $partial.nativeDpiCases -cne 'BLOCKED' -or
+                $partial.artifactSelection -cne 'EXPLICIT HARNESS PATH') { throw 'Missing adjacent DLL did not block DPI acceptance.' }
+            [IO.File]::WriteAllText($desktopDll, 'inert assembly fixture')
+
+            foreach ($case in @('100:96','125:120','150:144')) {
+                $env:PARUX_BIC06_EXPECTED_DPI_SCALE, $dpi = $case -split ':'
+                $artifactEvidence = Invoke-Projection -NativeDpiPreflight
+                $ready = ($artifactEvidence | ConvertFrom-Json).nativeDpi
+                if ($ready.expectedWindowDpi -ne [int]$dpi -or $ready.artifactMetadata -cne 'BOUNDED LOCAL EXE AND DLL METADATA OBSERVED' -or
+                    $ready.nativeDpiCases -cne 'NOT RUN' -or $ready.ownedWindowMonitorAndDpi -cne 'NOT RUN' -or
+                    $artifactEvidence.Contains($temp) -or $artifactEvidence.Contains('inert assembly fixture')) {
+                    throw 'BIC-06 readiness leaked a path or became measured Windows evidence.'
+                }
+            }
+
+            foreach ($unsupported in @('125%', ' 125', '126', 'private-test-scale')) {
+                $env:PARUX_BIC06_EXPECTED_DPI_SCALE = $unsupported
+                $wrongScaleJson = Invoke-Projection -NativeDpiPreflight
+                $wrongScale = ($wrongScaleJson | ConvertFrom-Json).nativeDpi
+                if ($wrongScale.nativeDpiCases -cne 'BLOCKED' -or $null -ne $wrongScale.expectedWindowDpi -or
+                    $wrongScaleJson.Contains('private-test-scale')) { throw 'Invalid DPI scale did not fail closed.' }
+            }
+
+            $env:PARUX_BIC06_EXPECTED_DPI_SCALE = '125'
+            $env:PARUX_TEST_DEFERRED_PATH = $desktopDll
+            $env:PARUX_TEST_DEFERRED_ATTRIBUTE = '4194304'
+            if ((Invoke-Projection -NativeDpiPreflight | ConvertFrom-Json).nativeDpi.nativeDpiCases -cne 'BLOCKED') {
+                throw 'Deferred desktop assembly did not block the DPI prerequisite.'
+            }
+            [Environment]::SetEnvironmentVariable('PARUX_TEST_DEFERRED_PATH', $previousDeferredPath)
+            [Environment]::SetEnvironmentVariable('PARUX_TEST_DEFERRED_ATTRIBUTE', $previousDeferredAttribute)
+            $env:PARUX_TEST_NATIVE_AMD64 = 'no'
+            if ((Invoke-Projection -NativeDpiPreflight | ConvertFrom-Json).nativeDpi.nativeDpiCases -cne 'BLOCKED') {
+                throw 'DPI prerequisites ignored the native x64 host requirement.'
+            }
+        } finally {
+            if ($null -eq $savedScale) { Remove-Item Env:PARUX_BIC06_EXPECTED_DPI_SCALE -ErrorAction SilentlyContinue }
+            else { $env:PARUX_BIC06_EXPECTED_DPI_SCALE = $savedScale }
+            if ($null -eq $savedApp) { Remove-Item Env:PARUX_UI_APP_PATH -ErrorAction SilentlyContinue }
+            else { $env:PARUX_UI_APP_PATH = $savedApp }
+            [Environment]::SetEnvironmentVariable('PARUX_TEST_DEFERRED_PATH', $previousDeferredPath)
+            [Environment]::SetEnvironmentVariable('PARUX_TEST_DEFERRED_ATTRIBUTE', $previousDeferredAttribute)
+            $env:PARUX_TEST_NATIVE_AMD64 = 'yes'
+        }
+
+        # These are only source-parity assertions; no native assembly is loaded.
+        $harnessRoot = Join-Path $PSScriptRoot '../../tests/PaRuX.UITests/Infrastructure'
+        $harness = Get-Content -LiteralPath (Join-Path $harnessRoot 'NativeDpiAcceptance.cs') -Raw
+        $harnessPath = Get-Content -LiteralPath (Join-Path $harnessRoot 'Repository.cs') -Raw
+        foreach ($expected in @('PARUX_BIC06_EXPECTED_DPI_SCALE', '"100" => 96', '"125" => 120',
+            '"150" => 144', '128 * 1024 * 1024', 'Path.ChangeExtension(path, ".dll")')) {
+            if (-not $harness.Contains($expected)) { throw 'DPI prerequisite projection drifted from the native harness.' }
+        }
+        if (-not $harnessPath.Contains('Environment.GetEnvironmentVariable("PARUX_UI_APP_PATH")') -or
+            -not $harnessPath.Contains('"src", "PaRuX.App", "bin", "x64", "Debug", "net10.0-windows10.0.19041.0", "win-x64", "PaRuX.exe"')) {
+            throw 'DPI preflight artifact selection drifted from the native harness.'
+        }
+
         # Compatible files are present, but only the supported typed pin earns
         # the positive observation. The synthetic host must still never start.
         $manifest = Join-Path $temp 'global.json'
