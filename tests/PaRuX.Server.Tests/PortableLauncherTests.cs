@@ -86,6 +86,197 @@ public sealed class PortableLauncherTests : IDisposable
         else Assert.DoesNotContain("Windows error", message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(FileAttributes.ReparsePoint)]
+    [InlineData(FileAttributes.Offline)]
+    [InlineData(FileAttributes.Device)]
+    [InlineData((FileAttributes)0x00040000)]
+    [InlineData((FileAttributes)0x00400000)]
+    public void Observed_unavailable_ancestor_stops_before_metadata_for_the_child_or_dispatch(FileAttributes unavailable)
+    {
+        var plan = LauncherCore.Plan(_package, []);
+        var reads = new List<string>();
+        var problems = new List<string>();
+        int dispatched = 0;
+        int state = LauncherCore.RunWithPathPreflight(plan, problems.Add, _ => ++dispatched, path =>
+        {
+            reads.Add(path);
+            Assert.NotEqual(plan.AppExecutable, path);
+            return path == _package ? FileAttributes.Directory | unavailable : FileAttributes.Directory;
+        });
+        Assert.Equal(LauncherCore.ExitStartFailed, state);
+        Assert.Equal(0, dispatched);
+        Assert.Equal(_package, reads[^1]);
+        Assert.DoesNotContain(plan.WorkingDirectory, reads);
+        Assert.Contains("redirected or not available", Assert.Single(problems), StringComparison.Ordinal);
+        Assert.DoesNotContain(_package, problems[0], StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(FileAttributes.ReparsePoint)]
+    [InlineData(FileAttributes.Offline)]
+    [InlineData(FileAttributes.Device)]
+    [InlineData((FileAttributes)0x00040000)]
+    [InlineData((FileAttributes)0x00400000)]
+    public void Observed_unavailable_payload_never_dispatches_even_with_an_ordinary_folder(FileAttributes unavailable)
+    {
+        var plan = LauncherCore.Plan(_package, []);
+        var problems = new List<string>();
+        int dispatched = 0;
+        Assert.Equal(LauncherCore.ExitStartFailed,
+            LauncherCore.RunWithPathPreflight(plan, problems.Add, _ => ++dispatched, path =>
+                path == plan.AppExecutable ? unavailable : FileAttributes.Directory));
+        Assert.Equal(0, dispatched);
+        Assert.Contains("redirected or not available", Assert.Single(problems), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("missing", LauncherCore.ExitAppMissing, "Extract the complete ZIP")]
+    [InlineData("denied", LauncherCore.ExitStartFailed, "Access was denied")]
+    [InlineData("io", LauncherCore.ExitStartFailed, "could not start")]
+    public void Missing_and_inaccessible_metadata_are_not_ordinary_and_preserve_existing_messages(
+        string failure, int expectedCode, string expectedMessage)
+    {
+        var plan = LauncherCore.Plan(_package, []);
+        var messages = new List<string>();
+        int dispatched = 0;
+        Assert.Equal(expectedCode, LauncherCore.RunWithPathPreflight(plan, messages.Add, _ => ++dispatched, path =>
+        {
+            if (path != plan.WorkingDirectory) return FileAttributes.Directory;
+            throw failure switch
+            {
+                "missing" => new DirectoryNotFoundException(),
+                "denied" => new UnauthorizedAccessException(),
+                _ => new IOException()
+            };
+        }));
+        Assert.Equal(0, dispatched);
+        Assert.Contains(expectedMessage, Assert.Single(messages), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Ordinary_package_metadata_admits_only_the_original_plan_after_ancestor_first_observation()
+    {
+        string[] args = ["--exit", "name with spaces", ""];
+        var plan = LauncherCore.Plan(_package, args);
+        var visited = new List<string>();
+        var errors = new List<string>();
+        int dispatched = 0;
+        int result = LauncherCore.RunWithPathPreflight(plan, errors.Add, actual =>
+        {
+            dispatched++;
+            Assert.Same(plan, actual);
+            Assert.Equal(args, actual.Arguments);
+            Assert.Equal(new[] { _package, plan.WorkingDirectory, plan.AppExecutable }, visited.TakeLast(3));
+            return 17;
+        }, path =>
+        {
+            visited.Add(path);
+            return path == plan.AppExecutable ? FileAttributes.Archive : FileAttributes.Directory;
+        });
+        Assert.Equal(17, result);
+        Assert.Equal(1, dispatched);
+        Assert.Empty(errors);
+    }
+
+    [Theory]
+    [InlineData(@"\\fixture.invalid\share\package\app", @"\\fixture.invalid\share")]
+    [InlineData(@"\\fixture.invalid\share\package\app", @"\\FIXTURE.invalid\share\")]
+    [InlineData(@"\\?\UNC\fixture.invalid\share\package\app", @"\\?\UNC\fixture.invalid\share")]
+    [InlineData(@"\\?\UnC\fixture.invalid\share\package\app", @"\\?\UNC\fixture.invalid\share\")]
+    public void Exact_bare_unc_boundary_skips_the_unsupported_metadata_probe(string working, string observed)
+    {
+        FileAttributes result = LauncherCore.ReadLaunchDirectoryAttributes(working, observed, _ =>
+            throw new IOException("The OS does not provide bare share metadata."));
+        Assert.Equal(FileAttributes.Directory, result);
+    }
+
+    [Theory]
+    [InlineData(@"\\fixture.invalid\share\package\app", @"\\fixture.invalid\share\package")]
+    [InlineData(@"\\?\UNC\fixture.invalid\share\package\app", @"\\?\UNC\fixture.invalid\share\package")]
+    [InlineData(@"\\fixture.invalid\share\package\app", @"\\fixture.invalid\shared")]
+    [InlineData(@"\\fixture.invalid\share\package\app", @"\\fixture.invalid")]
+    [InlineData(@"\\fixture.invalid\share\package\app", @"\\fixture.invalid\share\\")]
+    [InlineData(@"\\?\UNC\fixture.invalid\share\package\app", @"\\fixture.invalid\share")]
+    [InlineData(@"\\fixture.invalid\share", @"\\fixture.invalid\share")]
+    [InlineData(@"\\fixture.invalid\\share\app", @"\\fixture.invalid")]
+    [InlineData(@"\\.\pipe\fixture\app", @"\\.\pipe")]
+    [InlineData(@"\fixture.invalid\share\package\app", @"\fixture.invalid\share")]
+    [InlineData(@"E:\Synthetic Portable\app", @"E:\")]
+    [InlineData(@"\\?\E:\Synthetic Portable\app", @"\\?\E:\")]
+    public void Nonboundaries_still_use_the_exact_metadata_reader(string working, string observed)
+    {
+        int reads = 0;
+        FileAttributes result = LauncherCore.ReadLaunchDirectoryAttributes(working, observed, path =>
+        {
+            reads++;
+            Assert.Equal(observed, path);
+            return FileAttributes.Directory | FileAttributes.ReparsePoint;
+        });
+        Assert.Equal(FileAttributes.Directory | FileAttributes.ReparsePoint, result);
+        Assert.Equal(1, reads);
+    }
+
+    [WindowsLauncherTheory]
+    [InlineData(@"E:\Synthetic Portable", null)]
+    [InlineData(@"\\fixture.invalid\synthetic-share\Synthetic Portable", @"\\fixture.invalid\synthetic-share")]
+    [InlineData(@"\\?\UNC\fixture.invalid\synthetic-share\Synthetic Portable", @"\\?\UNC\fixture.invalid\synthetic-share")]
+    public void Ordinary_windows_volume_or_unc_spellings_still_require_each_real_descendant(string folder, string? share)
+    {
+        var plan = LauncherCore.Plan(folder, []);
+        var errors = new List<string>();
+        var reads = new List<string>();
+        int dispatched = 0;
+        FileAttributes Observe(string path)
+        {
+            reads.Add(path);
+            // On Windows this root normally fails even for a healthy share.
+            if (share is not null && path.TrimEnd('\\').Equals(share, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Synthetic bare share failure.");
+            return path == plan.AppExecutable ? FileAttributes.Archive : FileAttributes.Directory;
+        }
+
+        Assert.Equal(17, LauncherCore.RunWithPathPreflight(plan, errors.Add, _ => { dispatched++; return 17; }, Observe));
+        Assert.Equal(1, dispatched);
+        Assert.Empty(errors);
+        Assert.Contains(plan.WorkingDirectory, reads);
+        Assert.Contains(plan.AppExecutable, reads);
+        if (share is null) Assert.Contains(Path.GetPathRoot(plan.WorkingDirectory)!, reads);
+
+        foreach (string failure in new[] { "flagged", "missing", "denied" })
+        {
+            reads.Clear();
+            errors.Clear();
+            int result = LauncherCore.RunWithPathPreflight(plan, errors.Add, _ => { dispatched++; return 17; }, path =>
+            {
+                if (path == plan.WorkingDirectory)
+                    return failure switch
+                    {
+                        "flagged" => FileAttributes.Directory | FileAttributes.Offline,
+                        "missing" => throw new DirectoryNotFoundException(),
+                        _ => throw new UnauthorizedAccessException(),
+                    };
+                return Observe(path);
+            });
+            Assert.Equal(failure == "missing" ? LauncherCore.ExitAppMissing : LauncherCore.ExitStartFailed, result);
+            Assert.Equal(1, dispatched);
+            Assert.DoesNotContain(plan.AppExecutable, reads);
+            Assert.Single(errors);
+        }
+    }
+
+    [Fact]
+    public void The_packaged_launcher_compiles_the_shared_metadata_observation_without_an_additional_runtime_dependency()
+    {
+        string root = RepoRoot();
+        string project = File.ReadAllText(Path.Combine(root, "src", "PaRuX.Launcher", "PaRuX.Launcher.csproj"));
+        string source = File.ReadAllText(Path.Combine(root, "src", "PaRuX.Launcher", "LauncherCore.cs"));
+        Assert.Contains("PaRuX.Contracts\\CorporatePackagePathObservation.cs", project, StringComparison.Ordinal);
+        Assert.DoesNotContain("<ProjectReference", project, StringComparison.Ordinal);
+        Assert.Contains("CorporatePackagePathObservation.InspectDirectoryChain", source, StringComparison.Ordinal);
+        Assert.Contains("RunWithPathPreflight(Plan(launcherDirectory, arguments), reportError, plan => Start(", source, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void An_existing_invalid_executable_reports_start_failure_without_echoing_its_absolute_path()
     {

@@ -41,4 +41,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\PaRuX.App\Assets\parux.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\PaRuX.Contracts\CorporatePackagePathObservation.cs" Link="CorporatePackagePathObservation.cs" />
+  </ItemGroup>
 </Project>

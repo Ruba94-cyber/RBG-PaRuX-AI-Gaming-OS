@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using PaRuX.Contracts;
 
 namespace PaRuX.Launcher;
 
@@ -34,14 +35,28 @@ internal static class LauncherCore
     /// <summary>Starts the application, waits for it and returns its exit code. When the child cannot be
     /// started a message is reported and a non-zero code is returned. <paramref name="useJob"/> ties the
     /// child's life to this process (kill-on-close Job Object).</summary>
-    internal static int Run(string launcherDirectory, IReadOnlyList<string> arguments, Action<string> reportError, bool useJob = true)
+    internal static int Run(string launcherDirectory, IReadOnlyList<string> arguments, Action<string> reportError, bool useJob = true) =>
+        RunWithPathPreflight(Plan(launcherDirectory, arguments), reportError, plan => Start(plan, reportError, useJob));
+
+    internal static int RunWithPathPreflight(LaunchPlan plan, Action<string> reportError, Func<LaunchPlan, int> start,
+        Func<string, FileAttributes>? readAttributes = null)
     {
-        LaunchPlan plan = Plan(launcherDirectory, arguments);
+        readAttributes ??= File.GetAttributes;
         try
         {
-            // File.Exists collapses access denied and I/O errors into "missing". Keep
-            // those failures distinguishable before advising a standard user to re-extract.
-            if ((File.GetAttributes(plan.AppExecutable) & FileAttributes.Directory) != 0)
+            // Metadata only. Stop before inspecting the child when an
+            // ancestor is observed redirected or waiting for a provider.
+            DirectoryObservation directory = CorporatePackagePathObservation.InspectDirectoryChain(plan.WorkingDirectory,
+                path => ReadLaunchDirectoryAttributes(plan.WorkingDirectory, path, readAttributes));
+            if (directory == DirectoryObservation.Unconfirmed)
+                return RefuseUnavailablePath(reportError);
+            if (directory == DirectoryObservation.Missing)
+                throw new DirectoryNotFoundException();
+
+            FileAttributes attributes = readAttributes(plan.AppExecutable);
+            if ((attributes & CorporatePackagePathObservation.UnavailableLocalPath) != 0)
+                return RefuseUnavailablePath(reportError);
+            if ((attributes & FileAttributes.Directory) != 0)
                 throw new FileNotFoundException();
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
@@ -60,6 +75,63 @@ internal static class LauncherCore
             return ExitStartFailed;
         }
 
+        // Path observation is not an identity lease and cannot guarantee
+        // what the OS observes if a path changes after this preflight.
+        return start(plan);
+    }
+
+    internal static FileAttributes ReadLaunchDirectoryAttributes(string workingDirectory, string observation,
+        Func<string, FileAttributes> readAttributes)
+    {
+        // GetFileAttributesW cannot report attributes for a bare network share.
+        // Treat only that exact namespace boundary as structural: this is not
+        // evidence of share availability. Every real descendant remains checked.
+        return IsUncShareBoundary(workingDirectory, observation)
+            ? FileAttributes.Directory : readAttributes(observation);
+    }
+
+    private static bool IsUncShareBoundary(string workingDirectory, string observation)
+    {
+        const string unc = @"\\";
+        const string extendedUnc = @"\\?\UNC\";
+        int prefix;
+        if (workingDirectory.StartsWith(extendedUnc, StringComparison.OrdinalIgnoreCase)) prefix = extendedUnc.Length;
+        else if (workingDirectory.StartsWith(unc, StringComparison.Ordinal)) prefix = unc.Length;
+        else return false;
+
+        ReadOnlySpan<char> tail = workingDirectory.AsSpan(prefix);
+        int serverEnd = tail.IndexOf('\\');
+        if (serverEnd <= 0 || !IsUncBoundaryName(tail[..serverEnd])) return false;
+        ReadOnlySpan<char> afterServer = tail[(serverEnd + 1)..];
+        int shareEnd = afterServer.IndexOf('\\');
+        if (shareEnd <= 0 || shareEnd + 1 == afterServer.Length || afterServer[shareEnd + 1] == '\\'
+            || !IsUncBoundaryName(afterServer[..shareEnd]))
+            return false;
+        ReadOnlySpan<char> root = workingDirectory.AsSpan(0, prefix + serverEnd + 1 + shareEnd);
+        ReadOnlySpan<char> path = observation.AsSpan();
+        return path.Equals(root, StringComparison.OrdinalIgnoreCase)
+            || (path.Length == root.Length + 1 && path[^1] == '\\'
+                && path[..^1].Equals(root, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool IsUncBoundaryName(ReadOnlySpan<char> name)
+    {
+        if (name[^1] is '.' or ' ') return false;
+        foreach (char ch in name)
+            if (char.IsControl(ch) || ch is '/' or ':' or '<' or '>' or '"' or '|' or '?' or '*')
+                return false;
+        return true;
+    }
+
+    private static int RefuseUnavailablePath(Action<string> reportError)
+    {
+        reportError("PaRuX could not confirm ordinary application files. An application path is redirected or not available as a local file. " +
+            "Use a complete, fully extracted approved Portable ZIP. On a managed PC, ask IT to verify the package location.");
+        return ExitStartFailed;
+    }
+
+    private static int Start(LaunchPlan plan, Action<string> reportError, bool useJob)
+    {
         var info = new ProcessStartInfo(plan.AppExecutable)
         {
             WorkingDirectory = plan.WorkingDirectory,
