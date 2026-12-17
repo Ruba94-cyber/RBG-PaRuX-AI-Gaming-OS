@@ -1,0 +1,134 @@
+[CmdletBinding()]
+param(
+    [string]$Source = (Join-Path $PSScriptRoot '../scripts/benchmark-competitive-inference.ps1')
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+# Compile the production transport without executing the campaign entrypoint.
+# Every request below uses an in-memory handler; no listener or provider is used.
+$tokens = $errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Source, [ref]$tokens, [ref]$errors)
+if ($errors.Count -ne 0) { throw ('Benchmark source parse failed: ' + $errors[0].Message) }
+$literal = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
+        $node.Value.Contains('public sealed class PaRuXBenchResult')
+}, $true)
+if ($null -eq $literal) { throw 'Benchmark transport type not found.' }
+
+$fixture = @'
+public static class PaRuXCompetitiveTargetFixture
+{
+    private sealed class ProbeContent : HttpContent
+    {
+        public int Reads { get; private set; }
+
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext context)
+        {
+            Reads++;
+            byte[] data = Encoding.UTF8.GetBytes("private redirect body");
+            return stream.WriteAsync(data, 0, data.Length);
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    private sealed class FixtureHandler : HttpMessageHandler
+    {
+        private readonly HttpResponseMessage response;
+        public FixtureHandler(HttpResponseMessage response) { this.response = response; }
+        public string RequestedUri { get; private set; }
+        public int Requests { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Requests++;
+            RequestedUri = request.RequestUri.AbsoluteUri;
+            return Task.FromResult(response);
+        }
+    }
+
+    public static bool ProductionDisablesRedirects()
+    {
+        var factory = typeof(PaRuXCompetitiveHttpBench).GetMethod("CreateDirectHandler",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        if (factory == null) return false;
+        using (var handler = (HttpClientHandler)factory.Invoke(null, null))
+            return !handler.AllowAutoRedirect;
+    }
+
+    public static bool RefusesRedirect(int code)
+    {
+        var body = new ProbeContent();
+        var response = new HttpResponseMessage((System.Net.HttpStatusCode)code) { Content = body };
+        response.Headers.Location = new Uri("https://redirect.invalid/private-target");
+        var result = Invoke(response);
+        return !result.Success && !result.Comparable && !result.VisibleTimingComplete
+            && result.ResponseModelEvidence == "missing" && result.WinnerCompletionTokens == 0
+            && result.Error == "HTTP " + code + ": benchmark redirect not followed"
+            && result.InconclusiveReason == "configured benchmark target returned a redirect; no alternate target was contacted"
+            && body.Reads == 0;
+    }
+
+    public static bool RetainsDirectReceipt()
+    {
+        string frames =
+            "data: {\"model\":\"fixture\",\"choices\":[{\"delta\":{\"content\":\"1\"}}]}\n\n" +
+            "data: {\"choices\":[{\"delta\":{\"content\":\",2\"}}]}\n\n" +
+            "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n" +
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":3,\"total_tokens\":43," +
+            "\"prompt_tokens_details\":{\"cached_tokens\":0}}}\n\n";
+        var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        { Content = new StringContent(frames, Encoding.UTF8, "text/event-stream") };
+        var result = Invoke(response);
+        return result.Success && result.Comparable && result.VisibleTimingComplete && result.ExactVisibleOutput
+            && result.ResponseModelEvidence == "matched" && result.WinnerFinishReason == "stop"
+            && result.WinnerPromptTokens == 40 && result.WinnerCompletionTokens == 3
+            && result.WinnerCachedPromptTokens == 0;
+    }
+
+    private static PaRuXBenchResult Invoke(HttpResponseMessage response)
+    {
+        const string target = "https://fixture.invalid/v1/chat/completions";
+        var fixture = new FixtureHandler(response);
+        using (var client = new HttpClient(fixture))
+        {
+            var method = typeof(PaRuXCompetitiveHttpBench).GetMethod("RunOne",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            var task = (Task<PaRuXBenchResult>)method.Invoke(null, new object[] {
+                client, target, "{}", 30, 40, "fixture", "1,2"
+            });
+            var result = task.GetAwaiter().GetResult();
+            if (fixture.Requests != 1 || fixture.RequestedUri != target)
+                throw new InvalidOperationException("The benchmark did not use the single exact requested target.");
+            return result;
+        }
+    }
+}
+'@
+
+Add-Type -Language CSharp -TypeDefinition ($literal.Value + "`n" + $fixture)
+
+$cases = [ordered]@{
+    'production handler does not follow redirects' = (
+        $literal.Value.Contains('new HttpClient(CreateDirectHandler())') -and
+        [PaRuXCompetitiveTargetFixture]::ProductionDisablesRedirects())
+    '301 is inconclusive, and not read' = [PaRuXCompetitiveTargetFixture]::RefusesRedirect(301)
+    '302 is inconclusive, and not read' = [PaRuXCompetitiveTargetFixture]::RefusesRedirect(302)
+    '303 is inconclusive, and not read' = [PaRuXCompetitiveTargetFixture]::RefusesRedirect(303)
+    '307 is inconclusive, and not read' = [PaRuXCompetitiveTargetFixture]::RefusesRedirect(307)
+    '308 is inconclusive, and not read' = [PaRuXCompetitiveTargetFixture]::RefusesRedirect(308)
+    'direct exact receipt remains comparable' = [PaRuXCompetitiveTargetFixture]::RetainsDirectReceipt()
+}
+$failures = 0
+foreach ($case in $cases.GetEnumerator()) {
+    if ($case.Value) { Write-Host ('PASS ' + $case.Key) }
+    else { Write-Host ('FAIL ' + $case.Key); $failures++ }
+}
+Write-Host ("Competitive inference target: {0} passed, {1} failed." -f ($cases.Count - $failures), $failures)
+if ($failures -ne 0) { exit 1 }

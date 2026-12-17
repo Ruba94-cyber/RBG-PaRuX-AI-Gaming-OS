@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep redirected inference out of independent benchmark evidence
+
+- BIC-03: Comparison requests stay at their configured target. Any redirect is inconclusive before its body or destination enters the receipt, so two configured entries cannot silently follow redirects and count one target as two. Exact model, workload, usage and parity on direct requests remain required; disabling redirects does not itself prove independent physical runtimes.
+- Validation against the patch on `895bf81`: 7/7 in-memory transport checks versus 1/7 on the exact parent and 254/254 existing cell and receipt regressions. Seven plan contracts passed. No provider, network or model was contacted. Native provider campaign and matched physical hardware inference: NOT RUN.
+
 ## 2026-12-17 — Keep an ambiguous display relocation from rearming Playnite
 
 - A newly active endpoint with an unreadable hardware identity can temporarily be the previously seen selected TV. The watcher retains the ambiguity until the endpoint resolves or disappears, instead of counting those observations as a disconnect. An unchanged unknown companion does not prevent two genuine absences from rearming the next connection. Automatic startup and connection preferences, Playnite dispatch and controller behavior stay unchanged.

@@ -379,9 +379,14 @@ public static class PaRuXCompetitiveHttpBench
     private static readonly Regex ReasoningContent = new Regex("\\\"(?:reasoning_content|reasoning|thinking)\\\"\\s*:\\s*\\\"((?:\\\\.|[^\\\"])*)\\\"", RegexOptions.Compiled);
     private static readonly Regex FinishReason = new Regex("\\\"finish_reason\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"", RegexOptions.Compiled);
 
+    // Distinct configured targets cannot certify independence if requests are
+    // silently forwarded to an unreviewed alias. Keep redirects out of evidence.
+    internal static HttpClientHandler CreateDirectHandler() =>
+        new HttpClientHandler { AllowAutoRedirect = false };
+
     public static PaRuXBenchResult[] RunMany(string endpoint, string authHeader, string token, string body, int concurrency, int timeoutSeconds, int requestedPromptTokens, string expectedModel, string expectedOutput)
     {
-        using (var client = new HttpClient())
+        using (var client = new HttpClient(CreateDirectHandler()))
         {
             client.Timeout = Timeout.InfiniteTimeSpan;
             if (!string.IsNullOrWhiteSpace(token))
@@ -423,9 +428,18 @@ public static class PaRuXCompetitiveHttpBench
                     request.Content = new StringContent(body, Encoding.UTF8, "application/json");
                     using (HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false))
                     {
+                        int statusCode = (int)response.StatusCode;
+                        if (statusCode >= 300 && statusCode <= 399)
+                        {
+                            // Do not read a redirect body or disclose the unreviewed Location.
+                            result.InconclusiveReason = "configured benchmark target returned a redirect; no alternate target was contacted";
+                            result.Error = "HTTP " + statusCode + ": benchmark redirect not followed";
+                            result.EndToEndMs = watch.Elapsed.TotalMilliseconds;
+                            return result;
+                        }
                         if (!response.IsSuccessStatusCode)
                         {
-                            result.Error = "HTTP " + (int)response.StatusCode + ": " + (await response.Content.ReadAsStringAsync().ConfigureAwait(false));
+                            result.Error = "HTTP " + statusCode + ": " + (await response.Content.ReadAsStringAsync().ConfigureAwait(false));
                             result.EndToEndMs = watch.Elapsed.TotalMilliseconds;
                             return result;
                         }
@@ -1008,7 +1022,7 @@ $summary=[pscustomobject]@{
         runsPerCell=$RunsPerCell;warmupRuns=$WarmupRuns; measuresColdStart=$false; promptCacheEvidence='matched_exact_usage_subset';
         workload='finite-integer-sequence-v1';referenceSequenceLength=(Get-ReferenceSequenceLength $MaxOutputTokens);
         paRuXAuthHeader=$PaRuXAuthHeader;competitorAuthHeader=$CompetitorAuthHeader;
-        note='Distinct request targets are required for an independent-stack campaign but do not attest independent runtimes. Shared or unverified targets retain diagnostic cell metrics only. Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Requested warmup slots must separately satisfy the same matched evidence gate and never enter measured scores. Zero requested warmups means unconditioned, not a verified cold start; no physical cache state is certified. Effective prompt tok/s is client-observed total exact prompt usage, including any reported cached tokens, divided by visible TTFT, not a server-kernel-only timing. Wrong or incomplete visible lists, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, the exact requested API model ID reported in evidence from its response, matching prompt, cached-prompt and completion token counts within the requested limits from one exact standard-dispatched usage object on or after a standard stop, and positive finite latency and throughput evidence. Missing or contradictory cached-prompt usage is inconclusive, not a known zero. Matching cache counts do not certify physical cache residency. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. An EOF or usage trailer is not a visible frame. A win uses the unrounded admitted timings and rates: it must be at least as good on all three gate metrics and strictly better on at least one. The displayed metrics are rounded and can show equal values even when the unrounded values differ. Ties require full comparable evidence and equality on all three; ties, measured losses and inconclusive cells all block the mandatory gate.'
+        note='Distinct request targets are required for an independent-stack campaign but do not attest independent runtimes. Shared or unverified targets retain diagnostic cell metrics only. Redirects are not followed and cannot supply comparable observations. Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Requested warmup slots must separately satisfy the same matched evidence gate and never enter measured scores. Zero requested warmups means unconditioned, not a verified cold start; no physical cache state is certified. Effective prompt tok/s is client-observed total exact prompt usage, including any reported cached tokens, divided by visible TTFT, not a server-kernel-only timing. Wrong or incomplete visible lists, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, the exact requested API model ID reported in evidence from its response, matching prompt, cached-prompt and completion token counts within the requested limits from one exact standard-dispatched usage object on or after a standard stop, and positive finite latency and throughput evidence. Missing or contradictory cached-prompt usage is inconclusive, not a known zero. Matching cache counts do not certify physical cache residency. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. An EOF or usage trailer is not a visible frame. A win uses the unrounded admitted timings and rates: it must be at least as good on all three gate metrics and strictly better on at least one. The displayed metrics are rounded and can show equal values even when the unrounded values differ. Ties require full comparable evidence and equality on all three; ties, measured losses and inconclusive cells all block the mandatory gate.'
     };
     mandatoryCells=$cells.Count;paRuXWins=@($cells|Where-Object{$_.paRuXWin}).Count;paRuXLosses=$losses.Count;
     tiedCells=$ties.Count;inconclusiveCells=$inconclusive.Count;
