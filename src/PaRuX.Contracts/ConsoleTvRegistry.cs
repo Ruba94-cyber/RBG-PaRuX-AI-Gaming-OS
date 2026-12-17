@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Diagnostics;
 using System.Text;
 
 namespace PaRuX.Contracts;
@@ -394,6 +395,7 @@ public static class ConsoleStartupTvProbe
         public bool TvAbsenceConfirmed { get; init; }
         internal IReadOnlyList<string>? ReviewedSelectedTvIds { get; init; }
         internal ConsoleTvSimulation.Mode ReviewedSimulation { get; init; }
+        internal (long Monotonic, DateTimeOffset Utc)? StartupAbsenceStarted { get; init; }
 
         /// <summary>A startup decision may outlive its probe but not the owner's reviewed TV selection.</summary>
         public bool MatchesTvSelection(IEnumerable<ConsoleTvEntry?> selection) =>
@@ -434,6 +436,8 @@ public static class ConsoleStartupTvProbe
             if (!HasSelection())
                 return new Result(false, false, null, null) { ReviewedSelectedTvIds = SelectedTvIds(history) };
 
+            // Age the absence from before the read, never from a resumed UI continuation.
+            var observationStarted = (Stopwatch.GetTimestamp(), DateTimeOffset.UtcNow);
             GamingDisplaySnapshotDto? snapshot = null;
             try { snapshot = await provider.ReadAsync(ct).ConfigureAwait(false); }
             catch (Exception ex) when (ex is not OperationCanceledException) { snapshot = null; }
@@ -458,7 +462,10 @@ public static class ConsoleStartupTvProbe
                     { ReviewedSelectedTvIds = SelectedTvIds(history), ReviewedSimulation = simulation };
             if (step == ConsoleProbeStep.Absent)
                 return new Result(true, false, null, last)
-                    { TvAbsenceConfirmed = true, ReviewedSelectedTvIds = SelectedTvIds(history) };
+                    {
+                        TvAbsenceConfirmed = true, ReviewedSelectedTvIds = SelectedTvIds(history),
+                        ReviewedSimulation = simulation, StartupAbsenceStarted = observationStarted
+                    };
             if (step == ConsoleProbeStep.GiveUp) break;
             await delay(interval ?? TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
         }

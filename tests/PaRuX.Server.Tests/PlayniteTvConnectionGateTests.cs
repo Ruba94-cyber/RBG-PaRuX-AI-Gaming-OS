@@ -492,4 +492,104 @@ public sealed class PlayniteTvConnectionGateTests
         Assert.Null(gate.Observe(true, selected, Snapshot(Display("first", Tv), Display("second", Tv)), true));
         Assert.Null(gate.Observe(true, selected, Snapshot(Display("first", Tv)), true));
     }
+
+    [Fact]
+    public async Task Boot_absence_bridges_an_attachment_before_first_enumeration_but_requires_two_live_reads()
+    {
+        var selection = Select(Tv);
+        var absence = await ConsoleStartupTvProbe.RunAsync(new FakeConsoleTopologyProvider(Snapshot()),
+            () => selection, ConsoleTvSimulation.Mode.Off, (_, _) => Task.CompletedTask, () => false, maxProbes: 2);
+        Assert.True(absence.TvAbsenceConfirmed);
+        Assert.NotNull(absence.StartupAbsenceStarted);
+        var current = Snapshot(Display("tv", Tv));
+        var ordinary = new PlayniteTvConnectionGate();
+        Assert.Null(ordinary.Observe(true, selection, current, false));
+        Assert.Null(ordinary.Observe(true, selection, current, true));
+
+        var bridged = new PlayniteTvConnectionGate();
+        Assert.True(bridged.TrySeedStartupAbsence(absence, selection, current, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1)));
+        Assert.False(bridged.HasPendingFirstAppearance);
+        Assert.Null(bridged.Observe(true, selection, current, true));
+        Assert.True(bridged.HasPendingFirstAppearance);
+        Assert.NotNull(bridged.Observe(true, selection, current, true));
+        Assert.Null(bridged.Observe(true, selection, current, true));
+    }
+
+    [Theory]
+    [InlineData("late")]
+    [InlineData("wall-age")]
+    [InlineData("clock-back")]
+    [InlineData("desktop-only")]
+    [InlineData("ambiguous")]
+    [InlineData("replaced")]
+    [InlineData("empty")]
+    [InlineData("weak")]
+    [InlineData("unsupported")]
+    [InlineData("simulated")]
+    [InlineData("not-confirmed")]
+    [InlineData("already-armed")]
+    public async Task Startup_bridge_retires_old_uncertain_or_unowned_absence(string scenario)
+    {
+        var selection = Select(Tv);
+        var absence = await ConsoleStartupTvProbe.RunAsync(new FakeConsoleTopologyProvider(Snapshot()),
+            () => selection, ConsoleTvSimulation.Mode.Off, (_, _) => Task.CompletedTask, () => false, maxProbes: 2);
+        var current = Snapshot(Display("tv", Tv));
+        var gate = new PlayniteTvConnectionGate();
+        TimeSpan mono = TimeSpan.FromSeconds(1), wall = mono;
+        switch (scenario)
+        {
+            case "late": mono = TimeSpan.FromSeconds(8); break;
+            case "wall-age": wall = TimeSpan.FromMinutes(5); break;
+            case "clock-back": mono = TimeSpan.FromTicks(-1); break;
+            case "desktop-only": current = Snapshot(); break;
+            case "ambiguous": current = Snapshot(Display("tv", Tv), Display("other", Tv)); break;
+            case "replaced": selection = Select(Other); break;
+            case "empty": selection = []; break;
+            case "weak": selection = Select("win:desktop"); break;
+            case "unsupported": current = current with { InventoryIncomplete = true }; break;
+            case "simulated": absence = absence with { ReviewedSimulation = ConsoleTvSimulation.Mode.CurrentPrimary }; break;
+            case "not-confirmed": absence = absence with { TvAbsenceConfirmed = false }; break;
+            case "already-armed": gate.Observe(true, selection, current, canLaunch: false); break;
+        }
+        Assert.False(gate.TrySeedStartupAbsence(absence, selection, current, mono, wall));
+        Assert.False(gate.HasPendingFirstAppearance);
+    }
+
+    [Fact]
+    public async Task An_ambiguous_confirmation_cannot_reuse_the_boot_attachment_witness()
+    {
+        var selection = Select(Tv);
+        var absence = await ConsoleStartupTvProbe.RunAsync(new FakeConsoleTopologyProvider(Snapshot()),
+            () => selection, ConsoleTvSimulation.Mode.Off, (_, _) => Task.CompletedTask, () => false, maxProbes: 2);
+        var current = Snapshot(Display("tv", Tv));
+        var gate = new PlayniteTvConnectionGate();
+        Assert.True(gate.TrySeedStartupAbsence(absence, selection, current, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1)));
+        Assert.Null(gate.Observe(true, selection, current, true));
+        Assert.True(gate.HasPendingFirstAppearance);
+        Assert.Null(gate.Observe(true, selection, Snapshot(Display("tv", Tv), Display("another", Tv)), true));
+        Assert.False(gate.HasPendingFirstAppearance);
+        Assert.Null(gate.Observe(true, selection, current, true));
+    }
+
+    [Fact]
+    public void Startup_bridge_consumes_only_the_first_watcher_ticket_and_never_dry_run_or_retry()
+    {
+        static string Source(string leaf)
+        {
+            string relative = "src/PaRuX.App/MainWindow." + leaf + ".cs";
+            DirectoryInfo? root = new(AppContext.BaseDirectory);
+            while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+            Assert.NotNull(root);
+            return File.ReadAllText(Path.Combine(root.FullName, relative));
+        }
+        var watch = Source("PlayniteTvConnection");
+        var logon = Source("LogonStartup");
+        Assert.Contains("RememberStartupTvAbsence(probe);", Source("ConsoleStartup"));
+        Assert.Contains("if (!quick)\n            {\n                RememberStartupTvAbsence(probe);", logon);
+        Assert.Contains("ReconcilePlayniteTvConnectionObserverCore(null)", watch);
+        Assert.Contains("_initialWatcherAbsence = null;", watch);
+        Assert.Contains("TrySeedStartupAbsence(absence.Review, SettingsStore.Current.Data.ConsoleTvs, first", watch);
+        Assert.Contains("!startupBridgeAdmitted || startupAbsence is { } held", watch);
+        Assert.Contains("ownsAutomaticTv: OwnsProbe", watch);
+    }
 }

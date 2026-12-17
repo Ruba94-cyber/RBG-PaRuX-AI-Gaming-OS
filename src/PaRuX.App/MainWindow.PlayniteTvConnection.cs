@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Windowing;
@@ -21,12 +22,29 @@ public sealed partial class MainWindow
     private string? _tvFailedSelectionKey;
     internal event Action? TvConnectionObservationChanged;
 
+    private sealed record StartupTvAbsence(ConsoleStartupTvProbe.Result Review, long Started, DateTimeOffset Utc);
+    private StartupTvAbsence? _pendingStartupTvAbsence, _initialWatcherAbsence;
+
+    private void RememberStartupTvAbsence(ConsoleStartupTvProbe.Result review)
+    {
+        if (review is not { HasSelection: true, TvPresent: false, TvAbsenceConfirmed: true } ||
+            !ConsoleStartupPreferenceStillEnabled(alwaysConsole: false) ||
+            !SettingsStore.Current.Data.ConsoleStartOnTvConnection || _playniteConsoleHandoffActive ||
+            App.IsShuttingDown || CorporateMode.IsActive ||
+            review.StartupAbsenceStarted is not { } started ||
+            !review.MatchesTvSelection(SettingsStore.Current.Data.ConsoleTvs))
+            return;
+        _pendingStartupTvAbsence = new(review, started.Monotonic, started.Utc);
+    }
+
     internal void StartPlayniteTvConnectionObserver()
     {
         if (_tvConnectionObserverStarted || App.IsShuttingDown || CorporateMode.IsActive) return;
         _tvConnectionObserverStarted = true;
         SettingsStore.Current.Changed += OnTvConnectionSettingsChanged;
-        ReconcilePlayniteTvConnectionObserver();
+        var startupAbsence = _pendingStartupTvAbsence;
+        _pendingStartupTvAbsence = null;
+        ReconcilePlayniteTvConnectionObserverCore(startupAbsence);
     }
 
     private void OnTvConnectionSettingsChanged(object? sender, EventArgs args) =>
@@ -54,7 +72,9 @@ public sealed partial class MainWindow
         ReconcilePlayniteTvConnectionObserver();
     }
 
-    private void ReconcilePlayniteTvConnectionObserver()
+    private void ReconcilePlayniteTvConnectionObserver() => ReconcilePlayniteTvConnectionObserverCore(null);
+
+    private void ReconcilePlayniteTvConnectionObserverCore(StartupTvAbsence? startupAbsence)
     {
         string? key = EligibleTvConnectionSelectionKey();
         if (key is null)
@@ -72,6 +92,7 @@ public sealed partial class MainWindow
         try
         {
             _tvConnectionSelectionKey = key;
+            _initialWatcherAbsence = startupAbsence;
             DisplayAreaWatcher watcher = DisplayArea.CreateWatcher();
             _tvConnectionWatcher = watcher;
             watcher.EnumerationCompleted += OnTvInitialEnumerationCompleted;
@@ -107,7 +128,13 @@ public sealed partial class MainWindow
         {
             if (_tvConnectionWatcher != sender || _tvInitialEnumerationCompleted) return;
             _tvInitialEnumerationCompleted = true;
-            QueuePlayniteTvProbe(PlayniteTvProbeTrigger.ReadOnlyBaseline, retryUnavailableInitialBaseline: true);
+            var startupAbsence = _initialWatcherAbsence;
+            _initialWatcherAbsence = null;
+            if (startupAbsence is null)
+                QueuePlayniteTvProbe(PlayniteTvProbeTrigger.ReadOnlyBaseline, retryUnavailableInitialBaseline: true);
+            else
+                QueuePlayniteTvProbe(PlayniteTvProbeTrigger.ReadOnlyBaseline, retryUnavailableInitialBaseline: true,
+                    startupAbsence: startupAbsence);
         });
 
     private void OnTvDisplayAdded(DisplayAreaWatcher sender, DisplayArea args) =>
@@ -124,7 +151,8 @@ public sealed partial class MainWindow
                 QueuePlayniteTvProbe(PlayniteTvProbeTrigger.Removal);
         });
 
-    private void QueuePlayniteTvProbe(PlayniteTvProbeTrigger trigger, bool retryUnavailableInitialBaseline = false)
+    private void QueuePlayniteTvProbe(PlayniteTvProbeTrigger trigger, bool retryUnavailableInitialBaseline = false,
+        StartupTvAbsence? startupAbsence = null)
     {
         // Fullscreen itself can raise another display-change event. Do not cancel
         // or duplicate an already admitted automatic start because of that event.
@@ -139,14 +167,19 @@ public sealed partial class MainWindow
         _tvProbeMayLaunch = allowLaunch;
         previous?.Cancel();
         _ = ProbePlayniteTvConnectionAsync(ticket, allowLaunch, new PlayniteTvProbeBinding(watcher, ticket, selection),
-            retryUnavailableInitialBaseline);
+            retryUnavailableInitialBaseline, startupAbsence);
     }
 
     private async Task ProbePlayniteTvConnectionAsync(CancellationTokenSource ticket, bool allowLaunch,
-        PlayniteTvProbeBinding binding, bool retryUnavailableInitialBaseline)
+        PlayniteTvProbeBinding binding, bool retryUnavailableInitialBaseline, StartupTvAbsence? startupAbsence)
     {
+        bool startupBridgeAdmitted = false;
         bool OwnsProbe() => binding.IsCurrent(_tvConnectionWatcher, _tvConnectionProbe,
-            _tvConnectionSelectionKey, EligibleTvConnectionSelectionKey());
+            _tvConnectionSelectionKey, EligibleTvConnectionSelectionKey())
+            && (!startupBridgeAdmitted || startupAbsence is { } held
+                && ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)
+                && PlayniteTvConnectionGate.IsStartupAbsenceFresh(
+                    Stopwatch.GetElapsedTime(held.Started), DateTimeOffset.UtcNow - held.Utc));
         try
         {
             CancellationToken ct = ticket.Token;
@@ -154,6 +187,16 @@ public sealed partial class MainWindow
             if (!OwnsProbe()) return;
             GamingDisplaySnapshotDto? first = await GamingCoreTopologyProvider.Provider.ReadAsync(ct);
             if (!OwnsProbe()) return;
+            // This ticket alone can bridge the end of boot to initial enumeration.
+            // A stale/unknown/replaced observation falls back to the read-only baseline.
+            if (!allowLaunch && first is { Supported: true, InventoryIncomplete: false } && startupAbsence is { } absence &&
+                ConsoleStartupPreferenceStillEnabled(alwaysConsole: false) && CanLaunchForTvConnection() &&
+                _tvConnectionGate.TrySeedStartupAbsence(absence.Review, SettingsStore.Current.Data.ConsoleTvs, first,
+                    Stopwatch.GetElapsedTime(absence.Started), DateTimeOffset.UtcNow - absence.Utc))
+            {
+                startupBridgeAdmitted = true;
+                allowLaunch = true;
+            }
             PlayniteConnectedTvLaunchRequest? request = _tvConnectionGate.Observe(true,
                 SettingsStore.Current.Data.ConsoleTvs, first, allowLaunch && CanLaunchForTvConnection());
             if (first is not { Supported: true })
@@ -242,6 +285,7 @@ public sealed partial class MainWindow
         if (_tvConnectionObserverStarted)
             SettingsStore.Current.Changed -= OnTvConnectionSettingsChanged;
         _tvConnectionObserverStarted = false;
+        _pendingStartupTvAbsence = null;
         _tvFailedSelectionKey = null;
         ReleasePlayniteTvConnectionWatcher();
     }
@@ -252,6 +296,7 @@ public sealed partial class MainWindow
         _tvConnectionProbe = null;
         _tvProbeMayLaunch = false;
         _tvInitialEnumerationCompleted = false;
+        _initialWatcherAbsence = null;
         _tvConnectionSelectionKey = null;
         _tvConnectionGate.Reset();
         if (_tvConnectionWatcher is not { } watcher) return;

@@ -35,6 +35,7 @@ public sealed partial class MainWindow
                 ConsoleStartupAbsentConfirmations, ConsoleStartupProbeInterval);
             if (App.IsShuttingDown || !ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)
                 || !probe.MatchesTvSelection(SettingsStore.Current.Data.ConsoleTvs)) return;
+            RememberStartupTvAbsence(probe);
             RefreshTvSettingsFromSnapshot(probe.Snapshot);
 
             var current = SettingsStore.Current.Data;

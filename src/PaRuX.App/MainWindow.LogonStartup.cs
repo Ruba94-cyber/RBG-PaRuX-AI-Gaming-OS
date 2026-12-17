@@ -69,7 +69,11 @@ public sealed partial class MainWindow
             tvSelected = probe.HasSelection;
             tvPresent = probe.TvPresent;
             tvAbsenceConfirmed = probe.TvAbsenceConfirmed;
-            if (!quick) RefreshTvSettingsFromSnapshot(probe.Snapshot);
+            if (!quick)
+            {
+                RememberStartupTvAbsence(probe);
+                RefreshTvSettingsFromSnapshot(probe.Snapshot);
+            }
         }
         bool? gpuPresent = null;
         if (gpuRule is not null && !gaming && !explicitOrForced) gpuPresent = LogonGpuRule.Matches(gpuRule, PresentDisplayAdapters.Read());

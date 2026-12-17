@@ -79,6 +79,29 @@ public sealed class PlayniteTvConnectionGate
         return matched;
     }
 
+    public static bool IsStartupAbsenceFresh(TimeSpan monotonicAge, TimeSpan wallAge) =>
+        monotonicAge >= TimeSpan.Zero && monotonicAge < ObservationWindow &&
+        wallAge >= TimeSpan.Zero && wallAge < ObservationWindow;
+
+    /// <summary>Transfer a real startup absence into the initial watcher only.
+    /// This supplies baseline evidence; it can neither confirm appearance nor launch.</summary>
+    public bool TrySeedStartupAbsence(ConsoleStartupTvProbe.Result review, IEnumerable<ConsoleTvEntry?> selection,
+        GamingDisplaySnapshotDto firstLiveSnapshot, TimeSpan monotonicAge, TimeSpan wallAge)
+    {
+        if (_selection is not null || !IsStartupAbsenceFresh(monotonicAge, wallAge) ||
+            review is not { HasSelection: true, TvPresent: false, TvAbsenceConfirmed: true, ReviewedSimulation: ConsoleTvSimulation.Mode.Off })
+            return false;
+        var current = ConsoleTvRegistry.Sanitize(selection);
+        if (!current.Any(e => e.Selected) || current.Any(e => e.Selected && !IsStrongDisplayId(e.StableId)) ||
+            !review.MatchesTvSelection(current) || ConsoleStartupTvProbe.ReadSelectedTvPresence(current, review.Snapshot) != false ||
+            ConsoleStartupTvProbe.ReadSelectedTvModes(current, firstLiveSnapshot) is not [{ } appeared] ||
+            !current.Any(e => e.Selected && _ids.Equals(e.StableId, appeared.StableId)) ||
+            !Matches(firstLiveSnapshot, new(appeared.DisplayId, appeared.StableId)))
+            return false;
+        Observe(true, current, review.Snapshot, canLaunch: false);
+        return _selection is not null;
+    }
+
     public void Reset()
     {
         _selection = null;
