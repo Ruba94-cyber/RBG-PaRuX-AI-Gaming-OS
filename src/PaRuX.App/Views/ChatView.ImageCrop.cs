@@ -202,6 +202,15 @@ public sealed partial class ChatView
                 content.Children.Add(lasso);
             }
             content.Children.Add(moveSelection);
+            var centerSelection = new Button
+            {
+                Content = T("Center selected rectangle", "Centra il rettangolo selezionato"), IsEnabled = false
+            };
+            AutomationProperties.SetAutomationId(centerSelection, "Chat_ImageCrop_CenterSelection");
+            AutomationProperties.SetHelpText(centerSelection,
+                T("Moves the current rectangle to the image center without resizing or saving it.",
+                    "Sposta il rettangolo corrente al centro dell’immagine senza ridimensionarlo né salvarlo."));
+            if (!opaqueCover) content.Children.Add(centerSelection);
             content.Children.Add(exact);
             var grayscaleRectangle = new Button
             {
@@ -267,6 +276,15 @@ public sealed partial class ChatView
                     || ChatImageCropGeometry.CenteredCustomAspect(width, height, customAspect.Text) is not { } area)
                     return;
                 SetFields(area);
+                Select(ReadFields());
+            };
+            centerSelection.Click += (_, _) =>
+            {
+                if (opaqueCover || pointerId.HasValue || !CanMoveSelection()
+                    || ReadFields() is not { } current || current != selected
+                    || ChatImageCropGeometry.CenterSelection(width, height, current) is not { } centered
+                    || centered == current) return;
+                SetFields(centered);
                 Select(ReadFields());
             };
             foreach (var field in new[] { leftInput, topInput, widthInput, heightInput })
@@ -565,6 +583,9 @@ public sealed partial class ChatView
                 RefreshCustomAspect();
                 if (trimMargins is not null)
                     trimMargins.IsEnabled = !pointerId.HasValue && customAspect.IsEnabled && scope.IsCurrent();
+                centerSelection.IsEnabled = !opaqueCover && !pointerId.HasValue && customAspect.IsEnabled
+                    && area is { } current && ChatImageCropGeometry.CenterSelection(width, height, current) is { } centered
+                    && centered != current;
                 // Keep the checked state while its own pointer move is active.
                 moveSelection.IsEnabled = area.HasValue && !useOval && !useLasso
                     && !pointerId.HasValue && !GamingManager.Current.IsActive;

@@ -6,6 +6,47 @@ namespace PaRuX.Server.Tests;
 public sealed class ChatImageCropMoveTests
 {
     [Theory]
+    [InlineData(9, 8, 2, 3, 3, 2)]
+    [InlineData(8, 9, 2, 3, 3, 3)]
+    [InlineData(2, 3, 2, 3, 0, 0)]
+    public void Centers_the_exact_rectangle_without_changing_its_size(int width, int height, int columns, int rows, int x, int y)
+    {
+        var original = new ChatImageCropBounds(width - columns, height - rows, columns, rows);
+        var expected = new ChatImageCropBounds(x, y, columns, rows);
+        Assert.Equal(expected, ChatImageCropGeometry.CenterSelection(width, height, original));
+        Assert.Equal(expected, ChatImageCropGeometry.CenterSelection(width, height, expected));
+    }
+
+    [Fact]
+    public void Centering_does_not_replace_an_invalid_rectangle_with_a_valid_one()
+    {
+        Assert.Null(ChatImageCropGeometry.CenterSelection(9, 8, new(-1, 0, 2, 3)));
+        Assert.Null(ChatImageCropGeometry.CenterSelection(9, 8, new(8, 0, 2, 3)));
+        Assert.Null(ChatImageCropGeometry.CenterSelection(9, 0, new(0, 0, 2, 3)));
+    }
+
+    [Fact]
+    public void Centering_is_preview_only_and_unavailable_for_covers_ovals_lassos_and_unowned_reviews()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.ImageCrop.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string interaction = view.Split("centerSelection.Click +=", StringSplitOptions.None)[1]
+            .Split("foreach (var field", StringSplitOptions.None)[0];
+        Assert.Contains("opaqueCover || pointerId.HasValue || !CanMoveSelection()", interaction);
+        Assert.Contains("current != selected", interaction);
+        Assert.Contains("SetFields(centered);", interaction);
+        Assert.Contains("Select(ReadFields());", interaction);
+        Assert.DoesNotContain("Save", interaction);
+        Assert.DoesNotContain("await ", interaction);
+        Assert.Contains("if (!opaqueCover) content.Children.Add(centerSelection);", view);
+        Assert.Contains("bool CanMoveSelection() => oval.IsChecked != true && lasso.IsChecked != true", view);
+        Assert.Contains("!GamingManager.Current.IsActive && CanEditSelection();", view);
+    }
+
+    [Theory]
     [InlineData(5, 5, 10, 7, 40, 9)]
     [InlineData(10, 7, 5, 5, 0, 0)]
     [InlineData(5, 5, 100000, -100000, 60, 0)]

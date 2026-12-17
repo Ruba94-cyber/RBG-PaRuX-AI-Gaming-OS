@@ -1,3 +1,9 @@
+## 2026-12-17 — Center the existing rectangular crop selection in Chat
+
+The new existing-dialog action centers the exact valid selected rectangle and retains pixel dimensions, with at most a one-pixel difference in opposite margins. Stale, opaque cover, oval/lasso, active pointer and gaming paths cannot use it, and no bytes are written. Exact managed and wiring: 117/117 across seven classes incl five new; three whole C# files parsed cleanly and the real source link verified. Release-plan contracts: 7/7. Live WinUI/decoder/save: NOT RUN.
+
+Base `2bc154404`.
+
 ## 2026-12-17 — Index parenthesized literal Ruby relative dependencies
 
 Extend the existing exact local require_relative syntax to one quoted literal in balanced parentheses without running code or accepting expressions, extra arguments, chaining or malformed syntax. Ruby-only topology witness refresh preserves existing IDs and exact .rb resolution. Actual linked parser/SQLite fixtures: 69/69 versus 65/69 on the parent, including the changed epoch expectation; three changed C# files parsed cleanly and actual project links verified. Release-plan contracts: 7/7. Live WinUI, LSP and native 50,000-file benchmark: NOT RUN.
