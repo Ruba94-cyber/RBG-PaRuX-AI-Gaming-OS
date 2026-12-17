@@ -499,7 +499,11 @@ public sealed class ExLlamaV3LocalInferenceEngine : ILocalInferenceEngine, ILoca
             using JsonDocument document = JsonDocument.Parse(line);
             if (TryReadExactUsageEnvelope(document.RootElement, out var seen))
             {
-                if (!seen.Contains("promptUsage"))
+                // Only delta and reasoning frames relay generated content. Do
+                // not attach paired usage to a done marker that hides output.
+                bool noUnrelayedCompletionContent = string.IsNullOrEmpty(evt.Content)
+                    && (!seen.Contains("content") || document.RootElement.TryGetProperty("content", out _));
+                if (!seen.Contains("promptUsage") && noUnrelayedCompletionContent)
                     evt.CompletionUsage = ReadCompletionUsage(document.RootElement);
                 if (!seen.Contains("completionUsage"))
                     evt.PromptOnlyTokens = ReadPromptOnlyUsage(document.RootElement);

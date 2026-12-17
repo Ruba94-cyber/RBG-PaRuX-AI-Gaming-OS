@@ -1,3 +1,9 @@
+## 2026-12-17 — Withhold exact paired EXL3 usage for unrelayed terminal text
+
+Only delta and reasoning records relay content. A nonempty terminal content field or alias cannot serve as evidence that the measured aggregate describes the exact relayed answer; absent, null and empty canonical content remain compatible. Prompt-only proof and visible streaming unchanged. Exact engine/parser fixture checks: 64/64 versus 61/64 before; two complete C# files parsed cleanly and real project reference verified. Release-plan contracts: 7/7. Actual EXL3, model and Windows UI: NOT RUN.
+
+Base `db876e628`.
+
 ## 2026-12-17 — Keep two-image idle acceptance bound to consecutive activity
 
 Existing operator-side passive evidence accepts two busy image receipts only with the coordinator's exact release/acquire sequence. Missing or extra transitions may hide another job and remain NOT RUN; one-image behavior and all authority remain unchanged. Exact PowerShell production AST helpers and inert polling: 137/137 versus 132 original and new false acceptance on prior. Full scripts parse. Release-plan contracts: 7/7. Live 4B, Windows and VRAM: NOT RUN.

@@ -61,6 +61,12 @@ public sealed class ExLlamaV3LocalInferenceEngineTests
     [InlineData(""","completionUsage":{"promptTokens":41,"completionTokens":3},"CompletionUsage":null""", "abc", 3, null)]
     [InlineData(""","completionUsage":{"promptTokens":41,"completionTokens":3},"Id":"abc" """, "abc", 3, null)]
     [InlineData(""","completionUsage":{"promptTokens":41,"completionTokens":3},"error":"" """, "abc", 3, null)]
+    [InlineData(""","completionUsage":{"promptTokens":41,"completionTokens":3},"content":null""", "abc", 3, 3)]
+    [InlineData(""","completionUsage":{"promptTokens":41,"completionTokens":3},"content":"" """, "abc", 3, 3)]
+    [InlineData(""","completionUsage":{"promptTokens":41,"completionTokens":3},"content":"⌛ final output" """, "abc", 3, null)]
+    [InlineData(""","completionUsage":{"promptTokens":41,"completionTokens":3},"content":" " """, "abc", 3, null)]
+    [InlineData(""","completionUsage":{"promptTokens":41,"completionTokens":3},"Content":null""", "abc", 3, null)]
+    [InlineData(""","completionUsage":{"promptTokens":41,"completionTokens":3},"content":null,"Content":"extra" """, "abc", 3, null)]
     public void Completion_usage_requires_exact_optional_proof(string fields, string requestId, int maximum, int? expected)
     {
         var evt = ExLlamaV3LocalInferenceEngine.ParseWorkerEvent(
@@ -85,6 +91,8 @@ public sealed class ExLlamaV3LocalInferenceEngineTests
     [InlineData(""","Error":null,"promptUsage":{"promptTokens":41}""", "abc", null)]
     [InlineData(""","completionUsage":{"promptTokens":41}""", "abc", null)]
     [InlineData(""","promptTokens":41""", "abc", null)]
+    [InlineData(""","promptUsage":{"promptTokens":41},"content":"unrelayed" """, "abc", 41)]
+    [InlineData(""","promptUsage":{"promptTokens":41},"Content":null""", "abc", 41)]
     public void Prompt_only_usage_requires_its_own_exact_receipt(string fields, string requestId, int? expected)
     {
         var evt = ExLlamaV3LocalInferenceEngine.ParseWorkerEvent(
