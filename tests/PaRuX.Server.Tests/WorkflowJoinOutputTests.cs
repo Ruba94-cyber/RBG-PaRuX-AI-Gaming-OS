@@ -114,6 +114,50 @@ public sealed class WorkflowJoinOutputTests
         Assert.Equal(snapshot, draft.ToArray());
     }
     [Fact]
+    public void Join_preserves_all_selected_inputs_in_explicit_order_through_the_existing_step_limit()
+    {
+        var draft = Enumerable.Range(0, WorkflowStepEditor.MaximumSteps - 1)
+            .Select(i => new WorkflowStepTemplate { Name = $"Source {i}", Goal = $"Use input {i}" })
+            .ToList();
+        var original = draft.ToArray();
+        var sources = draft.Select((card, index) => (index, card)).Reverse().ToArray();
+
+        var join = Assert.IsType<WorkflowStepEditor.FollowUpInsertion>(
+            WorkflowStepEditor.JoinOutputsWithUndo(draft, sources));
+
+        Assert.Equal(WorkflowStepEditor.MaximumSteps, draft.Count);
+        Assert.Equal(original, draft.Take(original.Length));
+        Assert.Equal(sources.Select(source => source.index), draft[^1].DependsOnStepIndexes);
+        Assert.Empty(draft[^1].Goal);
+        Assert.Null(WorkflowStepEditor.JoinOutputsWithUndo(draft, sources));
+        Assert.True(join.Added.TryUndo(draft));
+        Assert.Equal(original, draft);
+    }
+
+    [Theory]
+    [InlineData("duplicate")]
+    [InlineData("future-self")]
+    [InlineData("stale-third")]
+    [InlineData("one-only")]
+    public void Join_refuses_invalid_ordered_sources_atomically_even_after_valid_sources(string problem)
+    {
+        var draft = SavedWorkflow().Steps;
+        (int, WorkflowStepTemplate)[] sources = [(0, draft[0]), (1, draft[1]), (2, draft[2])];
+        switch (problem)
+        {
+            case "duplicate": sources[2] = sources[0]; break;
+            case "future-self": sources[2] = (draft.Count, draft[2]); break;
+            case "stale-third": draft[2] = WorkflowStepEditor.Copy([draft[2]])[0]; break;
+            case "one-only": sources = sources[..1]; break;
+        }
+        var original = draft.ToArray();
+        var inputs = draft.Select(card => card.DependsOnStepIndexes).ToArray();
+        Assert.Null(WorkflowStepEditor.JoinOutputsWithUndo(draft, sources));
+        Assert.Equal(original, draft);
+        for (int i = 0; i < original.Length; i++) Assert.Same(inputs[i], draft[i].DependsOnStepIndexes);
+    }
+
+    [Fact]
     public void Join_editor_action_uses_exact_rendered_cards_and_never_queues_or_saves()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);
@@ -123,13 +167,17 @@ public sealed class WorkflowJoinOutputTests
         int start = view.IndexOf("join.Click +=", StringComparison.Ordinal);
         Assert.True(start >= 0);
         string handler = view[start..view.IndexOf("rangeActions.Children.Add", start, StringComparison.Ordinal)];
-        Assert.Contains("!RangeVisitCurrent() || rendered != editorRender", handler);
-        Assert.Contains("steps, firstIndex, joinSources[firstIndex]", handler);
-        Assert.Contains("secondIndex, joinSources[secondIndex]", handler);
+        Assert.Contains("RangeVisitCurrent() && rendered == editorRender", view);
+        Assert.Contains("!OwnsJoinEditor() || ordered.Count < 2", handler);
+        Assert.Contains("JoinOutputsWithUndo(steps, ordered)", handler);
         Assert.Contains("lastFollowUp = joined;", handler);
         Assert.Contains("RenderSteps(joined.Added.Position, focusGoal: true);", handler);
         Assert.DoesNotContain("await ", handler);
         Assert.DoesNotContain("WorkflowClient", handler);
-        Assert.Contains("primary.SelectedIndex != secondary.SelectedIndex", view);
+        Assert.Contains("ordered.Add((index, joinSources[index]))", view);
+        Assert.Contains("ReferenceEquals(steps[index], joinSources[index])", view);
+        Assert.Contains("ordered.Any(source => source.Index == index)", view);
+        Assert.Contains("WorkflowStepEditor.StepLabel(source.Card, source.Index", view);
+        Assert.Contains("joinEditor.Expanding += (_, _) => refreshJoinLabels?.Invoke()", view);
     }
 }

@@ -1342,20 +1342,31 @@ internal static class WorkflowStepEditor
         return inserted is int position ? new(source, new AddedDraftStep(steps, position)) : null;
     }
 
-    // Join exactly the two reviewed output cards, in the chosen priority
+    // Join exactly the reviewed output cards, in the chosen priority
     // order. This adds only a blank draft card; no existing edges are changed.
     internal static FollowUpInsertion? JoinOutputsWithUndo(List<WorkflowStepTemplate> steps,
-        int primary, WorkflowStepTemplate expectedPrimary, int secondary, WorkflowStepTemplate expectedSecondary)
+        int primary, WorkflowStepTemplate expectedPrimary, int secondary, WorkflowStepTemplate expectedSecondary) =>
+        JoinOutputsWithUndo(steps, [(primary, expectedPrimary), (secondary, expectedSecondary)]);
+
+    internal static FollowUpInsertion? JoinOutputsWithUndo(List<WorkflowStepTemplate> steps,
+        IReadOnlyList<(int Index, WorkflowStepTemplate Card)> sources)
     {
-        if (steps.Count >= MaximumSteps || primary == secondary
-            || primary < 0 || primary >= steps.Count || secondary < 0 || secondary >= steps.Count
-            || !ReferenceEquals(steps[primary], expectedPrimary)
-            || !ReferenceEquals(steps[secondary], expectedSecondary) || !HasCanonicalEdges(steps))
+        if (steps.Count >= MaximumSteps || sources.Count < 2 || sources.Count > steps.Count)
             return null;
 
+        var seen = new HashSet<int>();
+        var ordered = new List<int>(sources.Count);
+        foreach (var (index, card) in sources)
+        {
+            if (index < 0 || index >= steps.Count || !seen.Add(index) || !ReferenceEquals(steps[index], card))
+                return null;
+            ordered.Add(index);
+        }
+        if (!HasCanonicalEdges(steps)) return null;
+
         int position = steps.Count;
-        steps.Add(new WorkflowStepTemplate { DependsOnStepIndexes = [primary, secondary] });
-        return new(primary, new AddedDraftStep(steps, position));
+        steps.Add(new WorkflowStepTemplate { DependsOnStepIndexes = ordered });
+        return new(ordered[0], new AddedDraftStep(steps, position));
     }
 
     internal static DuplicatedStep? DuplicateWithUndo(List<WorkflowStepTemplate> steps, int index) =>

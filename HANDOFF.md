@@ -1,3 +1,8 @@
+## 2026-12-17 — Combine multiple named outputs in one workflow draft
+
+- PRX-AUTO: The existing editor can link two or more prior outputs, in the chosen order, to one new blank final draft step. Step labels and ordered picks remain visible; the last pick can be removed and reselected. A rename refreshes labels without changing the selected identity. The existing limit is 64 total steps, so at most 63 outputs can feed the new step. No existing step is changed; adding and undoing the draft step neither saves nor runs it.
+- Validation against the patch on `0eaca1e`: 103/103 exact-source editor and workflow policy cases, plus seven plan contracts. Inert UI simulation checked the compiled exact modified block, not WinUI. Native editor, keyboard and accessibility, actual save against Core and live runs: NOT RUN.
+
 ## 2026-12-17 — Bind the Performance receipt to the model that actually loaded
 
 - BIC-16: Ordinary Performance cannot attach a ranking result or speed evidence to a failed or mismatched runtime load. A configured model found only by a post-load lookup is not a ranked winner. The receipt explains when saved history is not used as current speed and distinguishes a fallback without observed file size. Ranking, exact overrides and recommendation/AUTO authority are unchanged.

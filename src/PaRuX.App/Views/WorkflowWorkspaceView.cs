@@ -2558,46 +2558,83 @@ namespace PaRuX.Views
                     removeEditor.Expanding += (_, _) => ReviewRemoval();
                     rangeActions.Children.Add(removeEditor);
                 }
+                Action? refreshJoinLabels = null;
                 if (!rangeVisitRetired && steps.Count >= 2 && remaining >= 1)
                 {
                     var joinSources = steps.ToArray();
-                    var primary = new ComboBox { Header = T("First input", "Primo input") };
-                    var secondary = new ComboBox { Header = T("Second input", "Secondo input") };
-                    var join = new Button { Content = T("Add blank step using both outputs",
-                        "Aggiungi passaggio vuoto con entrambi gli output"), IsEnabled = false };
-                    AutomationProperties.SetAutomationId(primary, "Workflows_JoinOutputs_First");
-                    AutomationProperties.SetAutomationId(secondary, "Workflows_JoinOutputs_Second");
+                    var ordered = new List<(int Index, WorkflowStepTemplate Card)>();
+                    var next = new ComboBox { Header = T("Next input", "Prossimo input") };
+                    var append = new Button { Content = T("Add input", "Aggiungi input"), IsEnabled = false };
+                    var removeLast = new Button { Content = T("Remove last input", "Rimuovi l’ultimo input"), IsEnabled = false };
+                    var order = new TextBlock { TextWrapping = TextWrapping.Wrap };
+                    var join = new Button { Content = T("Add blank step using the selected outputs",
+                        "Aggiungi passaggio vuoto con gli output selezionati"), IsEnabled = false };
+                    AutomationProperties.SetAutomationId(next, "Workflows_JoinOutputs_Next");
+                    AutomationProperties.SetAutomationId(append, "Workflows_JoinOutputs_AddInput");
+                    AutomationProperties.SetAutomationId(removeLast, "Workflows_JoinOutputs_RemoveLast");
+                    AutomationProperties.SetAutomationId(order, "Workflows_JoinOutputs_Order");
                     AutomationProperties.SetAutomationId(join, "Workflows_JoinOutputs_Apply");
-                    for (int i = 0; i < joinSources.Length; i++)
+                    bool OwnsJoinEditor() => RangeVisitCurrent() && rendered == editorRender;
+
+                    void RefreshJoin(int? preservePicker = null)
                     {
-                        primary.Items.Add(T("Step ", "Passaggio ") + (i + 1));
-                        secondary.Items.Add(T("Step ", "Passaggio ") + (i + 1));
+                        if (!OwnsJoinEditor()) return;
+                        var selectedIndexes = ordered.Select(source => source.Index).ToHashSet();
+                        next.Items.Clear();
+                        for (int i = 0; i < joinSources.Length; i++)
+                        {
+                            if (selectedIndexes.Contains(i)) continue;
+                            var option = new ComboBoxItem
+                            {
+                                Tag = i, Content = WorkflowStepEditor.StepLabel(joinSources[i], i, UiText.IsItalian)
+                            };
+                            next.Items.Add(option);
+                            if (preservePicker == i) next.SelectedItem = option;
+                        }
+                        append.IsEnabled = next.SelectedItem is ComboBoxItem;
+                        removeLast.IsEnabled = ordered.Count > 0;
+                        join.IsEnabled = ordered.Count >= 2;
+                        order.Text = ordered.Count == 0 ? T("No inputs selected", "Nessun input selezionato")
+                            : string.Join("\n", ordered.Select((source, i) => $"{i + 1}. "
+                                + WorkflowStepEditor.StepLabel(source.Card, source.Index, UiText.IsItalian)));
                     }
-                    void UpdateJoin() => join.IsEnabled = primary.SelectedIndex >= 0
-                        && secondary.SelectedIndex >= 0 && primary.SelectedIndex != secondary.SelectedIndex;
-                    primary.SelectionChanged += (_, _) => UpdateJoin();
-                    secondary.SelectionChanged += (_, _) => UpdateJoin();
+                    refreshJoinLabels = () => RefreshJoin(
+                        next.SelectedItem is ComboBoxItem { Tag: int index } ? index : null);
+                    next.SelectionChanged += (_, _) => append.IsEnabled =
+                        OwnsJoinEditor() && next.SelectedItem is ComboBoxItem;
+                    append.Click += (_, _) =>
+                    {
+                        if (!OwnsJoinEditor() || next.SelectedItem is not ComboBoxItem { Tag: int index } option
+                            || !next.Items.Contains(option) || index < 0 || index >= joinSources.Length
+                            || index >= steps.Count || !ReferenceEquals(steps[index], joinSources[index])
+                            || ordered.Any(source => source.Index == index)) return;
+                        ordered.Add((index, joinSources[index]));
+                        RefreshJoin();
+                    };
+                    removeLast.Click += (_, _) =>
+                    {
+                        if (!OwnsJoinEditor() || ordered.Count == 0) return;
+                        int index = ordered[^1].Index;
+                        ordered.RemoveAt(ordered.Count - 1);
+                        RefreshJoin(index);
+                    };
                     join.Click += (_, _) =>
                     {
-                        int firstIndex = primary.SelectedIndex, secondIndex = secondary.SelectedIndex;
-                        if (!RangeVisitCurrent() || rendered != editorRender || firstIndex < 0 || secondIndex < 0
-                            || firstIndex >= joinSources.Length || secondIndex >= joinSources.Length)
-                            return;
-                        if (WorkflowStepEditor.JoinOutputsWithUndo(steps, firstIndex, joinSources[firstIndex],
-                            secondIndex, joinSources[secondIndex]) is not { } joined)
+                        if (!OwnsJoinEditor() || ordered.Count < 2) return;
+                        if (WorkflowStepEditor.JoinOutputsWithUndo(steps, ordered) is not { } joined)
                         {
-                            error.Text = T("Choose two distinct steps from the current draft. Nothing was changed.",
-                                "Scegli due passaggi distinti della bozza attuale. Nessuna modifica effettuata.");
+                            error.Text = T("Review the selected steps again. Nothing was changed.",
+                                "Rivedi i passaggi selezionati. Nessuna modifica effettuata.");
                             return;
                         }
                         lastFollowUp = joined;
-                        error.Text = T($"Added a blank step with inputs {firstIndex + 1}, then {secondIndex + 1}. Nothing was saved or run.",
-                            $"Aggiunto un passaggio vuoto con gli input {firstIndex + 1}, poi {secondIndex + 1}. Nulla è stato salvato o eseguito.");
+                        error.Text = T("Added a blank step in the selected input order. Nothing was saved or run.",
+                            "Aggiunto un passaggio vuoto nell’ordine degli input selezionato. Nulla è stato salvato o eseguito.");
                         RenderSteps(joined.Added.Position, focusGoal: true);
                     };
-                    rangeActions.Children.Add(new Expander
+                    var joinEditor = new Expander
                     {
-                        Header = T("Combine two step outputs", "Combina gli output di due passaggi"),
+                        Header = T("Combine step outputs", "Combina gli output dei passaggi"),
                         Content = new StackPanel
                         {
                             Spacing = 6,
@@ -2605,14 +2642,16 @@ namespace PaRuX.Views
                             {
                                 new TextBlock
                                 {
-                                    Text = T("Choose the input order for a new final step. Existing steps and inputs stay unchanged.",
-                                        "Scegli l’ordine degli input per un nuovo passaggio finale. I passaggi e gli input esistenti non cambiano."),
+                                    Text = T("Choose at least two inputs in order for a new final step. Existing steps and inputs stay unchanged.",
+                                        "Scegli in ordine almeno due input per un nuovo passaggio finale. I passaggi e gli input esistenti non cambiano."),
                                     TextWrapping = TextWrapping.Wrap
                                 },
-                                primary, secondary, join
+                                next, append, order, removeLast, join
                             }
                         }
-                    });
+                    };
+                    joinEditor.Expanding += (_, _) => refreshJoinLabels?.Invoke();
+                    rangeActions.Children.Add(joinEditor);
                 }
                 UpdateRangeUndo();
 
@@ -2653,6 +2692,7 @@ namespace PaRuX.Views
                         step.Name = stepName.Text;
                         CheckInsertedDraft();
                         RefreshDraftFinder();
+                        refreshJoinLabels?.Invoke();
                     };
                     goal.TextChanged += (_, _) =>
                     {
