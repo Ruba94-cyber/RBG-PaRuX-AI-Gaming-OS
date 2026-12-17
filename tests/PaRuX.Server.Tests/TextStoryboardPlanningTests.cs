@@ -57,6 +57,103 @@ public sealed class TextStoryboardPlanningTests
         Assert.Equal(new[] { "Pier", "Light" }, ReadTextStoryboard(reopened).Active!.Scenes.Select(x => x.Title));
     }
 
+    [Theory]
+    [InlineData("Undo the last scene prompt edit in the text-only storyboard.", "plan-undo-prompt-edit")]
+    [InlineData("Annulla l’ultima modifica dei prompt nello storyboard testuale", "plan-undo-prompt-edit")]
+    [InlineData("Undo the last storyboard prompt edit", "undo-prompt-edit")]
+    public void Text_only_prompt_undo_restores_exact_text_as_a_new_revision(string prompt, string operation)
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Pier|The old pier|Tracking left"));
+        Apply(owner, new("scene", "Light|Lighthouse at dawn|Static"));
+        var original = ReadTextStoryboard(owner).Active!;
+        Apply(owner, new("edit-motion", "A different movement", 1));
+        Apply(owner, new("plan-rename", "Renamed storyboard")); // This does not retire the scene edit.
+        var edited = ReadTextStoryboard(owner).Active!;
+
+        var route = Parse(prompt, RouteKind.ChatNormal, hasTextStoryboard: true);
+        Assert.Equal(Story, route.Action);
+        Assert.Equal(operation, ParseStoryCommand(route.Prompt).Operation);
+        Apply(owner, ParseStoryCommand(route.Prompt));
+        var reloaded = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(owner))!;
+        var restored = ReadTextStoryboard(reloaded).Active!;
+        var marker = reloaded.Messages[^2];
+        Assert.Equal(StoryTextUndoPromptEdit, marker.CharacterReferenceAction);
+        Assert.True(IsLocalTurn(marker));
+        Assert.True(IsStoryTurn(marker));
+        Assert.Equal(edited.Scenes[0].RevisionId, marker.CharacterStoryPromptEditId);
+        Assert.Equal(original.Scenes[0] with { RevisionId = marker.MessageId! }, restored.Scenes[0]);
+        Assert.Equal(original.Scenes[1], restored.Scenes[1]);
+        Assert.Equal(edited.Title, restored.Title);
+        Assert.Equal(edited.ScopeId, restored.ScopeId);
+        Assert.Null(restored.UndoPromptEdit);
+        Assert.Null(marker.CharacterReferenceDigest);
+        Assert.Empty(marker.Attachments);
+        Assert.Null(ReadStoryboard(reloaded));
+        Assert.Null(TextStoryboardPlanning.Prepare(reloaded, ParseStoryCommand(route.Prompt), Id()));
+    }
+
+    [Fact]
+    public void A_pending_text_undo_fails_closed_after_changes_or_with_the_wrong_exact_marker()
+    {
+        var owner = new Conversation();
+        var route = Parse("Undo the last scene prompt edit in the text-only storyboard", RouteKind.ChatNormal);
+        Assert.Equal(Story, route.Action); // No text plan still yields a local refusal.
+        Assert.True(IsTextStoryboardPrompt(route.Prompt));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, ParseStoryCommand(route.Prompt), Id()));
+        Assert.Null(Parse("Can I undo the last scene prompt edit in the text-only storyboard?", RouteKind.ChatNormal).Action);
+        var pinned = Parse("Undo the last storyboard prompt edit", RouteKind.ChatNormal, hasPin: true);
+        Assert.Equal("undo-prompt-edit", pinned.Prompt); // Existing pinned route remains distinct.
+
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Pier|First still|Move"));
+        Apply(owner, new("edit-still", "Second still", 1));
+        var review = Assert.IsType<TextStoryboardPlanning.Mutation>(
+            TextStoryboardPlanning.Prepare(owner, ParseStoryCommand(route.Prompt), Id()));
+        Apply(owner, new("edit-still", "Third still", 1));
+        Assert.False(TextStoryboardPlanning.MatchesPredecessor(owner, review));
+        owner.Messages.Add(review.Marker);
+        Assert.Equal("Third still", ReadTextStoryboard(owner).Active!.Scenes[0].Still);
+
+        var newer = Assert.IsType<TextStoryboardPlanning.Mutation>(
+            TextStoryboardPlanning.Prepare(owner, ParseStoryCommand(route.Prompt), Id()));
+        Apply(owner, new("plan-close", ""));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, ParseStoryCommand(route.Prompt), Id()));
+        Apply(owner, new("plan-reopen", ""));
+        owner.Messages.Add(newer.Marker); // Delayed marker from the former activation.
+        Assert.Equal("Third still", ReadTextStoryboard(owner).Active!.Scenes[0].Still);
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, ParseStoryCommand(route.Prompt), Id()));
+    }
+
+    [Theory]
+    [InlineData("pinned-action")]
+    [InlineData("pin-digest")]
+    [InlineData("other-revision")]
+    [InlineData("wrong-owner")]
+    public void Untrusted_text_undo_marker_cannot_replace_the_current_prompt(string change)
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Pier|First still|Move"));
+        Apply(owner, new("edit-still", "Second still", 1));
+        var undo = Assert.IsType<TextStoryboardPlanning.Mutation>(
+            TextStoryboardPlanning.Prepare(owner, new(TextStoryUndoPromptCommand, ""), Id()));
+        switch (change)
+        {
+            case "pinned-action": undo.Marker.CharacterReferenceAction = StoryUndoPromptEdit; break;
+            case "pin-digest": undo.Marker.CharacterReferenceDigest = new string('a', 64); break;
+            case "other-revision": undo.Marker.CharacterStoryPromptEditId = Id(); break;
+            case "wrong-owner": undo.Marker.CharacterReferenceOwnerId = Id(); break;
+        }
+        owner.Messages.Add(undo.Marker);
+        owner.Messages.Add(new ChatMessage { Role = "assistant", Content = "Text only.",
+            CharacterReferenceOwnerId = owner.Id, CharacterReferenceAction = StorySummary });
+        Assert.False(TextStoryboardPlanning.MatchesSuccessor(owner, undo));
+        Assert.Equal("Second still", ReadTextStoryboard(owner).Active!.Scenes[0].Still);
+    }
+
     [Fact]
     public void Text_board_rename_refuses_absent_closed_old_activation_and_foreign_marker()
     {
@@ -491,6 +588,7 @@ public sealed class TextStoryboardPlanningTests
         string plan = Source("ChatSession.TextStoryboard.cs");
         Assert.Contains("HistoryStore.SaveTextStoryboardPlan(owner, checkpoint, review)", plan);
         Assert.Contains("requiresExactCheckpoint = command.Operation is TextStoryRenameCommand", plan);
+        Assert.Contains("or TextStoryUndoPromptCommand or \"undo-prompt-edit\"", plan);
         Assert.Contains("requiresExactCheckpoint ? HistoryStore.SaveTextStoryboardPlan(owner, checkpoint, review, Current)", plan);
         Assert.Contains("or \"swap\" or \"undo-move\"", plan);
         Assert.DoesNotContain("RunTurnAsync", plan);

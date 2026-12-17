@@ -1,3 +1,8 @@
+## 2026-12-17 — Undo the most recent text-only storyboard prompt edit in Chat
+
+- An explicit Italian or English instruction can restore the exact previous text of a scene within the active, saved text-only storyboard. The current edit receipt and exact history must still match. The new text revision does not touch title, ordering, other scenes, pinned media or any renderer. The existing pinned-story undo remains separate and there is no permanent button.
+- Validation against the patch on source matching ffcd4c9: 104/104 exact managed routing, JSON reopen, storyboard timeline and plan cases, compared with 96/104 using the prior logic and compile-only fixture constants. Native WinUI, durable in-app writing and rendering: NOT RUN.
+
 ## 2026-12-17 — Reject ambiguity in the paired benchmark schedule before work begins
 
 - BIC-03: The campaign refuses invalid or duplicate context/concurrency cells, including different labels that expand to byte-identical fixed prompts. The same prompt-shape calculation constructs the admitted workload and leaves valid prompt bytes unchanged. No provider or evidence output is opened for a rejected schedule.

@@ -68,7 +68,7 @@ internal static class TextStoryboardPlanning
         }
         string content = command.Text;
         string? scope = before?.ScopeId;
-        string? scene = null, parent = null, removalId = null, moveId = null;
+        string? scene = null, parent = null, removalId = null, moveId = null, promptEditId = null;
         StorySceneInsertionReceipt? insertion = null;
         StorySceneSwapReceipt? swap = null;
         string action;
@@ -129,6 +129,15 @@ internal static class TextStoryboardPlanning
                 swap = receipt;
                 content = FormattableString.Invariant($"Swap storyboard scenes {command.Number} and {command.Destination}");
                 break;
+            case "undo-prompt-edit" or TextStoryUndoPromptCommand
+                when before is { UndoPromptEdit: { } pending } && pending.Index >= 0
+                    && pending.Index < before.Scenes.Count && before.Scenes[pending.Index] == pending.Edited:
+                action = StoryTextUndoPromptEdit;
+                scene = pending.Edited.Id;
+                parent = before.ReopenedById ?? scope;
+                promptEditId = pending.Edited.RevisionId;
+                content = "undo-prompt-edit";
+                break;
             case "undo-move" when before is { UndoMove: { } priorMove }:
                 action = StoryUndoMove;
                 scene = priorMove.Scene.Id;
@@ -156,7 +165,8 @@ internal static class TextStoryboardPlanning
             MessageId = id, Role = "user", Content = content, CharacterReferenceAction = action,
             CharacterReferenceOwnerId = owner.Id, CharacterStoryScopeId = scope,
             CharacterStorySceneId = scene, CharacterStoryLifecycleParentId = parent, CharacterStoryRemovalId = removalId,
-            CharacterStoryInsertion = insertion, CharacterStorySwap = swap, CharacterStoryMoveId = moveId
+            CharacterStoryInsertion = insertion, CharacterStorySwap = swap, CharacterStoryMoveId = moveId,
+            CharacterStoryPromptEditId = promptEditId
         };
         var projected = new Conversation { Id = owner.Id, Messages = owner.Messages.Append(marker).ToList() };
         var (after, closedAfter) = ReadTextStoryboard(projected);
@@ -165,6 +175,14 @@ internal static class TextStoryboardPlanning
         if (command.Operation == TextStoryRenameCommand
             && (!Same(before! with { Title = content }, after) || after?.UndoPromptEdit != before!.UndoPromptEdit))
             return null;
+        if (action == StoryTextUndoPromptEdit)
+        {
+            var pending = before!.UndoPromptEdit!;
+            var restored = new Scene(pending.Previous.Id, id, pending.Previous.Title, pending.Previous.Still, pending.Previous.Motion);
+            var expected = before.Scenes.Select((item, index) => index == pending.Index ? restored : item).ToArray();
+            if (!Same(before with { Scenes = expected, UndoPromptEdit = null, UndoRemoval = null, UndoMove = null }, after))
+                return null;
+        }
         if (command.Operation == TextStoryStartCommand && (after?.ScopeId != id || after.Scenes.Count != 0))
             return null;
         if ((command.Operation is "scene" or "duplicate") && (after is null || after.Scenes.Count != before!.Scenes.Count + 1))
@@ -193,6 +211,7 @@ internal static class TextStoryboardPlanning
             || marker.CharacterStoryInsertion != review.Marker.CharacterStoryInsertion
             || marker.CharacterStorySwap != review.Marker.CharacterStorySwap
             || marker.CharacterStoryMoveId != review.Marker.CharacterStoryMoveId
+            || marker.CharacterStoryPromptEditId != review.Marker.CharacterStoryPromptEditId
             || candidate.Messages[^1] is not { Role: "assistant", Attachments.Count: 0, CharacterReferenceAction: StorySummary } notice
             || notice.CharacterReferenceOwnerId != candidate.Id
             || ReadStoryboard(candidate) is not null || PrepareStoryboardReopen(candidate) is not null)
@@ -204,5 +223,5 @@ internal static class TextStoryboardPlanning
     private static bool Same(Storyboard? left, Storyboard? right) =>
         left is null ? right is null : right is not null && left.Title == right.Title && left.ScopeId == right.ScopeId
             && left.ReopenedById == right.ReopenedById && left.UndoRemoval == right.UndoRemoval && left.UndoMove == right.UndoMove
-            && left.Scenes.SequenceEqual(right.Scenes);
+            && left.UndoPromptEdit == right.UndoPromptEdit && left.Scenes.SequenceEqual(right.Scenes);
 }

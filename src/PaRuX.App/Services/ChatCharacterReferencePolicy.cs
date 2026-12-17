@@ -55,6 +55,8 @@ internal static class ChatCharacterReferencePolicy
     internal const string StoryMove = "story-move";
     internal const string StoryUndoMove = "story-undo-move";
     internal const string StoryUndoPromptEdit = "story-undo-prompt-edit";
+    internal const string StoryTextUndoPromptEdit = "story-text-undo-prompt-edit";
+    internal const string TextStoryUndoPromptCommand = "plan-undo-prompt-edit";
     internal const string StoryRemove = "story-remove";
     internal const string StoryRestore = "story-restore";
     internal const string StorySummary = "story-summary";
@@ -1152,6 +1154,9 @@ internal static class ChatCharacterReferencePolicy
                 or "ripristina l'ultima scena rimossa dallo storyboard" => "restore",
             "undo the last storyboard move" or "annulla l’ultimo spostamento dello storyboard"
                 or "annulla l'ultimo spostamento dello storyboard" => "undo-move",
+            "undo the last scene prompt edit in the text-only storyboard"
+                or "annulla l’ultima modifica dei prompt nello storyboard testuale"
+                or "annulla l'ultima modifica dei prompt nello storyboard testuale" => TextStoryUndoPromptCommand,
             "undo the last storyboard prompt edit" or "annulla l’ultima modifica dei prompt dello storyboard"
                 or "annulla l'ultima modifica dei prompt dello storyboard" => "undo-prompt-edit",
             "show the character storyboard" or "mostra lo storyboard del personaggio"
@@ -1172,7 +1177,7 @@ internal static class ChatCharacterReferencePolicy
     internal static bool IsLocalTurn(ChatMessage message) =>
         message.CharacterReferenceAction is Pin or PinSet or UseSetReference or Clear or Edit or Notice or Render or Video or VideoRender
             or StoryStart or StoryTextStart or StoryTextRename or StoryClose or StoryReopen or StoryRename or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryUndoMove
-            or StoryUndoPromptEdit or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear
+            or StoryUndoPromptEdit or StoryTextUndoPromptEdit or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear
             or StoryComicDraft or StoryComicDiscussion;
 
     internal static bool IsComicTurn(ChatMessage message) =>
@@ -1180,7 +1185,7 @@ internal static class ChatCharacterReferencePolicy
 
     internal static bool IsStoryTurn(ChatMessage message) =>
         message.CharacterReferenceAction is StoryStart or StoryTextStart or StoryTextRename or StoryClose or StoryReopen or StoryRename or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryUndoMove
-            or StoryUndoPromptEdit or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear
+            or StoryUndoPromptEdit or StoryTextUndoPromptEdit or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear
             or StoryComicDraft or StoryComicDiscussion || message.CharacterStorySceneId != null;
 
     internal static bool IsOwnedBy(Conversation chat, ChatMessage message) =>
@@ -1789,7 +1794,7 @@ internal static class ChatCharacterReferencePolicy
             return new(command, string.Empty);
         if ((command is "new" or "start" or TextStoryStartCommand) && IsBoundedLine(value, 96)
             && (command != TextStoryStartCommand || !input.Any(char.IsControl))) return new(command, value);
-        if ((command is TextStoryReopenCommand or "plan-close") && value.Length == 0 && !input.Any(char.IsControl))
+        if ((command is TextStoryReopenCommand or TextStoryUndoPromptCommand or "plan-close") && value.Length == 0 && !input.Any(char.IsControl))
             return new(command, string.Empty);
         if (command is ("rename" or TextStoryRenameCommand) && !input.Any(char.IsControl) && IsStoryboardRenameTitle(value))
             return new(command, value);
@@ -1937,7 +1942,7 @@ internal static class ChatCharacterReferencePolicy
     {
         int end = prompt.AsSpan().IndexOfAny(" \t\r\n");
         string operation = (end < 0 ? prompt : prompt[..end]).ToLowerInvariant();
-        return operation is TextStoryStartCommand or TextStoryRenameCommand or TextStoryReopenCommand or "plan-close";
+        return operation is TextStoryStartCommand or TextStoryRenameCommand or TextStoryReopenCommand or TextStoryUndoPromptCommand or "plan-close";
     }
 
     internal static (Storyboard? Active, ClosedStoryboard? Closed) ReadTextStoryboard(Conversation chat) =>
@@ -1975,13 +1980,17 @@ internal static class ChatCharacterReferencePolicy
             ChatMessage message = chat.Messages[i];
             if (message.Role != "user" || !IsOwnedBy(chat, message)) continue;
             if (textOnly && (message.CharacterReferenceAction is not (StoryTextStart or StoryTextRename or StoryClose or StoryReopen
-                    or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryUndoMove or StoryRemove or StoryRestore)
+                    or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryUndoMove or StoryTextUndoPromptEdit or StoryRemove or StoryRestore)
                 || (message.CharacterReferenceAction == StoryRestore && message.Content != "restore")
                 || message.CharacterReferenceOwnerId != chat.Id || message.CharacterReferenceDigest is not null
                 || message.Attachments is not { Count: 0 }
                 || message.CharacterStoryStillParentRevisionId is not null || message.CharacterStoryStillReuseReceipt is not null
                 || (message.CharacterStorySwap is not null && message.CharacterReferenceAction != StoryMove)
                 || (message.CharacterStoryMoveId is not null && message.CharacterReferenceAction != StoryUndoMove)
+                || (message.CharacterReferenceAction == StoryTextUndoPromptEdit
+                    && (message.CharacterStoryInsertion is not null || message.CharacterStoryRemovalId is not null
+                        || message.CharacterStoryNarration is not null || message.ComicStory is not null
+                        || message.ComicStoryBatchFields is not null))
                 || ((message.CharacterStorySwap is not null || message.CharacterReferenceAction == StoryUndoMove)
                     && (message.CharacterStoryLifecycleParentId != (reopenedBy ?? scopeId)
                         || lifecycleIds.Contains(message.MessageId!)))
@@ -2119,7 +2128,7 @@ internal static class ChatCharacterReferencePolicy
                 }
                 continue;
             }
-            if (message.CharacterReferenceAction == StoryUndoPromptEdit)
+            if (message.CharacterReferenceAction == (textOnly ? StoryTextUndoPromptEdit : StoryUndoPromptEdit))
             {
                 if (promptEdit is { } pending && LocalStoryboardRenderArchive.IsCanonicalId(scopeId)
                     && message.CharacterStoryScopeId == scopeId && message.CharacterStoryLifecycleParentId == (reopenedBy ?? scopeId)
