@@ -369,6 +369,33 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
     }
 
     [Theory]
+    [InlineData("feature-extraction", false)]
+    [InlineData("sentence-similarity", true)]
+    [InlineData("text-ranking", true)]
+    public async Task Current_publisher_task_can_retire_existing_general_chat_speed_without_changing_the_file(
+        string incompatiblePipeline, bool duringPlan)
+    {
+        _candidate.DeclaredPipelineTag = "text-generation";
+        SaveCandidate();
+        AddEvidence(Now);
+        void ChangeTask()
+        {
+            _candidate.DeclaredPipelineTag = incompatiblePipeline;
+            SaveCandidate();
+        }
+
+        if (duringPlan) _runtime.DuringPlan = ChangeTask;
+        else ChangeTask();
+
+        Assert.Null(await Read());
+        if (!duringPlan) Assert.Null(_runtime.ResolvedPath);
+        _runtime.DuringPlan = null;
+        _candidate.DeclaredPipelineTag = "text-generation";
+        SaveCandidate();
+        Assert.NotNull(await Read());
+    }
+
+    [Theory]
     [InlineData(2, false, false)]
     [InlineData(2, true, false)]
     [InlineData(1, false, true)]

@@ -141,7 +141,8 @@ internal sealed partial class CandidateEvidenceService
         CancellationToken ct = budget.Token;
         try
         {
-            CandidateEvidenceIdentity? expected = TryCaptureProvenanceSnapshot(candidateKey, managedFileName);
+            CandidateEvidenceIdentity? expected = TryCaptureProvenanceSnapshot(candidateKey, managedFileName,
+                out _, requireGeneralChatPipeline: true);
             // The revision-derived key does not identify publisher bytes. The exact pin
             // reviewed by Desktop must still match before hashing or planning this model.
             if (expected is null || expected.LocalSha256 != reviewedPublisherSha256
@@ -185,7 +186,8 @@ internal sealed partial class CandidateEvidenceService
             {
                 ct.ThrowIfCancellationRequested();
                 if (!IsManagedFilePathCurrent(managedFileName, expected.SizeBytes)
-                    || !IsProvenanceSnapshotCurrent(expected) || !HasVerifiedPublisherPin(expected))
+                    || !IsProvenanceSnapshotCurrent(expected, requireGeneralChatPipeline: true)
+                    || !HasVerifiedPublisherPin(expected))
                     return null;
 
                 // Choose the latest attempt inside the final locked observation so an already

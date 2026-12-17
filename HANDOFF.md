@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep historical General Chat speed bound to the current eligible publisher task
+
+Initial capture and locked final publication apply the existing General Chat task exclusions. Corrected embedding, similarity or text ranking observations cannot borrow a previous chat measurement at the same byte pin. Exact linked managed synthetic file/plan fixtures: 37/37 versus 34/37 before; unrelated desktop wire fixture excluded. Release-plan contracts: 7/7. Live model, benchmark, provider or AUTO: NOT RUN and unchanged.
+
+Base `752b679fc`.
+
 ## 2026-12-17 — Confirm exact Playnite HotPlug placement before accepting evidence
 
 The final dwell is only a candidate. The same fullscreen HWND is checked around fresh identities and topology; replaced, stale, malformed or missing observations are NOT RUN, not success. No app, setting, startup or placement behavior changed. Exact PowerShell synthetic policy/source fixtures: 141/141; prior fixture set 130/130 and direct PASS fails the new wiring assertion. Release-plan contracts: 7/7. Live Playnite/TV/Windows: NOT RUN.
