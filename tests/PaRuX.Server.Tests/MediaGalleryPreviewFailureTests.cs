@@ -67,6 +67,24 @@ public sealed class MediaGalleryPreviewFailureTests
         Assert.DoesNotContain("DependencyObject? node = this;", method);
     }
 
+    [Fact]
+    public void Refresh_reports_partial_discovery_only_for_the_current_request()
+    {
+        string source = GallerySource();
+        int start = source.IndexOf("public async Task RefreshAsync()", StringComparison.Ordinal);
+        int end = source.IndexOf("private void NavigateGalleryPage", start, StringComparison.Ordinal);
+        string refresh = source[start..end];
+        InOrder(refresh, "await DiscoverMediaOutputsAsync(ct)", "ct.ThrowIfCancellationRequested();",
+            "if (!ReferenceEquals(_refreshCts, request)) return;", "_allItems.AddRange(discovered.Items);",
+            "if (discovered.Incomplete)", "Gallery partially updated:", "else", "Gallery updated:");
+        string discovery = refresh[refresh.IndexOf("private async Task<", StringComparison.Ordinal)..];
+        InOrder(discovery, "FromArtifact(artifact, null), false", "incomplete |= !metadataComplete;",
+            "incomplete = true;", "Log.Write(\"Media directory scan warning: \" + ex.GetType().Name);",
+            "return (results, incomplete);");
+        Assert.DoesNotContain("_status.Text", discovery);
+        Assert.DoesNotContain("ex.Message", refresh);
+    }
+
     private static void InOrder(string method, params string[] findings)
     {
         int offset = 0;
@@ -80,16 +98,21 @@ public sealed class MediaGalleryPreviewFailureTests
 
     private static string DetailsMethod()
     {
+        string source = GallerySource();
+        int start = source.IndexOf("private async Task ShowDetailsAsync", StringComparison.Ordinal);
+        int end = source.IndexOf("private static bool CanPermanentlyDelete", start, StringComparison.Ordinal);
+        return source[start..end];
+    }
+
+    private static string GallerySource()
+    {
         DirectoryInfo? root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root != null)
         {
             string path = Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "MediaGalleryView.cs");
             if (File.Exists(path))
             {
-                string source = File.ReadAllText(path);
-                int start = source.IndexOf("private async Task ShowDetailsAsync", StringComparison.Ordinal);
-                int end = source.IndexOf("private static bool CanPermanentlyDelete", start, StringComparison.Ordinal);
-                return source[start..end];
+                return File.ReadAllText(path);
             }
             root = root.Parent;
         }

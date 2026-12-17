@@ -209,19 +209,24 @@ namespace PaRuX.Views
             try
             {
                 _status.Text = T("Loading media outputs…", "Caricamento degli output multimediali in corso…");
-                List<MediaGalleryItem> discovered = await DiscoverMediaOutputsAsync(ct);
+                var discovered = await DiscoverMediaOutputsAsync(ct);
                 ct.ThrowIfCancellationRequested();
                 if (!ReferenceEquals(_refreshCts, request)) return;
                 _allItems.Clear();
-                _allItems.AddRange(discovered);
+                _allItems.AddRange(discovered.Items);
                 ApplyFilterAndSort();
-                _status.Text = T($"Gallery updated: {_allItems.Count} media output(s) available.", $"Galleria aggiornata: {_allItems.Count} output multimediali disponibili.");
+                if (discovered.Incomplete)
+                    _status.Text = T(
+                        $"Gallery partially updated: {_allItems.Count} media output(s) shown. Some sources or version details could not be checked.",
+                        $"Galleria aggiornata parzialmente: {_allItems.Count} output multimediali mostrati. Non è stato possibile verificare tutte le fonti o le versioni.");
+                else
+                    _status.Text = T($"Gallery updated: {_allItems.Count} media output(s) available.", $"Galleria aggiornata: {_allItems.Count} output multimediali disponibili.");
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-            catch (Exception ex)
+            catch (Exception)
             {
                 if (ReferenceEquals(_refreshCts, request) && !ct.IsCancellationRequested)
-                    _status.Text = T("Gallery refresh failed: ", "Aggiornamento galleria non riuscito: ") + ex.Message;
+                    _status.Text = T("Gallery refresh failed.", "Aggiornamento galleria non riuscito.");
             }
             finally
             {
@@ -237,9 +242,10 @@ namespace PaRuX.Views
             ApplyFilterAndSort();
         }
 
-        private async Task<List<MediaGalleryItem>> DiscoverMediaOutputsAsync(CancellationToken ct)
+        private async Task<(List<MediaGalleryItem> Items, bool Incomplete)> DiscoverMediaOutputsAsync(CancellationToken ct)
         {
             var results = new List<MediaGalleryItem>();
+            bool incomplete = false;
             var knownPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             // 1. Query Artifact Workspace for image and video artifacts
@@ -255,7 +261,7 @@ namespace PaRuX.Views
                 // allocates at most four concurrent metadata requests even
                 // for a 10,000-output library, and cancellation is checked
                 // between batches. Keep local ordering stable for paging.
-                async Task<MediaGalleryItem> LoadArtifactAsync(ArtifactDto artifact)
+                async Task<(MediaGalleryItem Item, bool MetadataComplete)> LoadArtifactAsync(ArtifactDto artifact)
                 {
                     try
                     {
@@ -263,11 +269,11 @@ namespace PaRuX.Views
                             .ListVersionsAsync(artifact.Id, ct).ConfigureAwait(false);
                         ArtifactVersionDto? latest = versions.Versions
                             .OrderByDescending(v => v.VersionNumber).FirstOrDefault();
-                        return MediaGalleryItemMapper.FromArtifact(artifact, latest);
+                        return (MediaGalleryItemMapper.FromArtifact(artifact, latest), true);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
-                        return MediaGalleryItemMapper.FromArtifact(artifact, null);
+                        return (MediaGalleryItemMapper.FromArtifact(artifact, null), false);
                     }
                 }
 
@@ -275,10 +281,11 @@ namespace PaRuX.Views
                 {
                     ct.ThrowIfCancellationRequested();
                     ArtifactDto[] batch = artifacts.Skip(offset).Take(4).ToArray();
-                    MediaGalleryItem[] loaded = await Task.WhenAll(batch.Select(LoadArtifactAsync));
+                    var loaded = await Task.WhenAll(batch.Select(LoadArtifactAsync));
                     ct.ThrowIfCancellationRequested();
-                    foreach (MediaGalleryItem item in loaded)
+                    foreach (var (item, metadataComplete) in loaded)
                     {
+                        incomplete |= !metadataComplete;
                         // Artifact ContentRef is metadata, not a trustworthy
                         // filesystem path. A malformed URL/path must not abort
                         // the rest of a 10,000-item refresh.
@@ -292,7 +299,7 @@ namespace PaRuX.Views
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _status.Text = T("Artifact Workspace media query notice: ", "Notifica query multimediale dell'area di lavoro artefatti: ") + ex.Message;
+                incomplete = true;
             }
 
             // 2. Directory enumeration and FileInfo metadata may involve
@@ -311,7 +318,8 @@ namespace PaRuX.Views
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
-                Log.Write("Media directory scan warning: " + ex.Message);
+                incomplete = true;
+                Log.Write("Media directory scan warning: " + ex.GetType().Name);
             }
 
             void ScanDirectory(string directory, params string[] extensions)
@@ -337,7 +345,7 @@ namespace PaRuX.Views
                 }
             }
 
-            return results;
+            return (results, incomplete);
         }
 
         private void NavigateGalleryPage(Button outgoing, int direction)

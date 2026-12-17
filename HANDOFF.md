@@ -1,6 +1,12 @@
+## 2026-12-17 — Distinguish a partially observed Gallery from a complete refresh
+
+The existing Gallery reports a bounded localized partial outcome when the local directory, artifact list or version-detail observations fail. It retains the current request fence and collected cards without exposing raw exception details. Five inert exact method scenarios passed vs 1/5, and six source wiring cases passed vs 5/6; two complete C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI, actual Core, file scan or decoder ran.
+
+Base `da4f2e0e7`.
+
 ## 2026-12-17 — Keep precise standalone JSON citation locations
 
-The structured extractor distinguishes literal dotted/bracketed and empty property names from actual nested paths and arrays. JSONL/NDJSON locations count physical blank lines. An over-budget location does not fabricate a shortened path and preserves readable values. An explicit same-byte standalone rescan updates the cached projection; archive refresh and duplicate-field semantics are unchanged. Five focused source-linked OpenJSON/SQLite cases passed vs 0/5 on base, plus two adjacent JSON regressions. Four C# files parsed cleanly and release-plan contracts passed 7/7. No native UI or actual user files were opened.
+The structured extractor distinguishes literal dotted/bracketed and empty property names from actual nested paths and arrays. JSONL/NDJSON locations count physical blank lines. An over-budget location does not fabricate a shortened path and preserves readable values. An explicit same-byte standalone rescan updates the cached projection; archive refresh and duplicate-field semantics are unchanged. Five focused source-linked JSON parser and SQLite cases passed vs 0/5 on base, plus two adjacent JSON regressions. Four C# files parsed cleanly and release-plan contracts passed 7/7. No native UI or actual user files were opened.
 
 Base `f139ff54a`.
 
