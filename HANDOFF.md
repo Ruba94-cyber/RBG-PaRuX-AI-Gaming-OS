@@ -1,3 +1,9 @@
+## 2026-12-17 — Check serial case timing in dated native DPI evidence
+
+Within each native 100/125/150 scale run, checked case intervals must be positive, remain inside the run, and not overlap after clock normalization. Back-to-back cases and unordered TRX rows are valid; legacy undated reports stay incomplete. Exact PowerShell synthetic evidence checks: 93/93; 89/89 old fixture set and three expanded cases reproduce false acceptance with the old checker. Release-plan contracts: 7/7. Actual WinUI, monitor/scaling and full native DPI matrix: NOT RUN.
+
+Base `01df56814`.
+
 ## 2026-12-17 — Check diagonal clearance when verifying a round STL bore
 
 The existing round-bore confirmation now samples diagonal rays near both opening bounds. Synthetic CSG proves that equal-volume oblique ellipses which matched all old cardinal witnesses are refused, while the circular control is accepted. Focused builder/geometry checks: 26/26 versus 24/26 exact prior. Production managed resize/restoration for centered/offset plates and a two-hole raised stand: 4/4 on both versions; flat-bed cable clip: 1/1 from unchanged builder. Release-plan contracts: 7/7. Live Chat/3D UI, Windows, slicer and printer: NOT RUN.

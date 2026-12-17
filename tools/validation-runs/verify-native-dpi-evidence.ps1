@@ -115,6 +115,7 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
     }
     $declaredHost = $null
     $hostCases = 0
+    $caseIntervals = [Collections.Generic.List[object]]::new()
     foreach ($row in $records) {
         # The TRX row owns the reported test host. It is not necessarily the
         # report writer's computer or an independently attested machine.
@@ -143,8 +144,19 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
         }
         $caseStart = Read-DpiEvidenceTime ($row.GetAttribute('startTime'))
         $caseFinish = Read-DpiEvidenceTime ($row.GetAttribute('endTime'))
-        if ($caseStart -lt $declaredStart -or $caseStart -gt $caseFinish -or $caseFinish -gt $declaredFinish) {
-            throw 'Native DPI case timing falls outside its run interval.'
+        if ($caseStart -lt $declaredStart -or $caseStart -ge $caseFinish -or $caseFinish -gt $declaredFinish) {
+            throw 'Native DPI case timing must be positive and within its run interval.'
+        }
+        $caseIntervals.Add([pscustomobject]@{ StartUtc = $caseStart.UtcTicks; FinishUtc = $caseFinish.UtcTicks })
+    }
+
+    # The FlaUI cases share a non-parallel test collection and the desktop.
+    # TRX file order is not execution order, but two distinct cases cannot
+    # claim the same or overlapping wall-clock interval on this desktop.
+    $orderedCases = @($caseIntervals | Sort-Object -Property StartUtc)
+    for ($i = 1; $i -lt $orderedCases.Count; $i++) {
+        if ($orderedCases[$i].StartUtc -lt $orderedCases[$i - 1].FinishUtc) {
+            throw 'Native DPI cases overlap within one declared run.'
         }
     }
 

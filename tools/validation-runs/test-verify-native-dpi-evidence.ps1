@@ -30,19 +30,12 @@ function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$Ru
     if ($TimeFault -eq 'overlap') { $start = '2026-02-01T10:12:20Z' }
     $startTime = [DateTimeOffset]::Parse($start, [Globalization.CultureInfo]::InvariantCulture)
     $finish = $startTime.AddMinutes(1).ToString('o', [Globalization.CultureInfo]::InvariantCulture)
-    $rowStart = $startTime.AddSeconds(5).ToString('o', [Globalization.CultureInfo]::InvariantCulture)
-    $rowEnd = $startTime.AddSeconds(6).ToString('o', [Globalization.CultureInfo]::InvariantCulture)
     if ($TimeFault -eq 'run-inverted') { $finish = $startTime.AddTicks(-1).ToString('o') }
     if ($TimeFault -eq 'run-imaginary-offset') { $start = $start.Replace('+01:00', '-00:00') }
     if ($TimeFault -eq 'run-unqualified') { $start = $start.Replace('+01:00', '') }
-    if ($TimeFault -eq 'case-outside') { $rowEnd = $startTime.AddMinutes(2).ToString('o') }
-    if ($TimeFault -eq 'case-inverted') { $rowEnd = $startTime.AddSeconds(2).ToString('o') }
     $runTimes = '<Times creation="' + $finish + '" queuing="' + $finish + '" start="' + $start + '" finish="' + $finish + '"/>'
     if ($TimeFault -eq 'duplicate-run-times') { $runTimes += $runTimes }
     if ($Undated -or $TimeFault -eq 'rows-only') { $runTimes = '' }
-    $resultTimes = ' startTime="' + $rowStart + '" endTime="' + $rowEnd + '"'
-    if ($TimeFault -eq 'case-missing') { $resultTimes = ' startTime="' + $rowStart + '"' }
-    if ($Undated) { $resultTimes = '' }
     $rows = [Collections.Generic.List[string]]::new()
     $definitions = [Collections.Generic.List[string]]::new()
     $entries = [Collections.Generic.List[string]]::new()
@@ -52,6 +45,24 @@ function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$Ru
             $size = $case.Bounds[$label]
             $width, $height = $size -split 'x'
             $ordinal = $rows.Count
+            # Deliberately serialize the results in reverse time order. Test
+            # groups in a TRX need not be written in execution order.
+            $spacing = if ($TimeFault -eq 'adjacent-cases') { 1 } else { 2 }
+            $rowStart = $startTime.AddSeconds(5 + (7 - $ordinal) * $spacing)
+            if ($ordinal -eq 1 -and $TimeFault -eq 'case-same-interval') {
+                $rowStart = $startTime.AddSeconds(19).ToOffset([TimeSpan]::Zero)
+            }
+            if ($ordinal -eq 1 -and $TimeFault -eq 'case-overlap') { $rowStart = $rowStart.AddMilliseconds(1500) }
+            $rowEnd = $rowStart.AddSeconds(1)
+            if ($TimeFault -eq 'case-outside') { $rowEnd = $startTime.AddMinutes(2) }
+            if ($TimeFault -eq 'case-inverted') { $rowEnd = $startTime.AddSeconds(2) }
+            if ($ordinal -eq 1 -and $TimeFault -eq 'case-zero-duration') { $rowEnd = $rowStart }
+            $resultTimes = ' startTime="' + $rowStart.ToString('o', [Globalization.CultureInfo]::InvariantCulture) +
+                '" endTime="' + $rowEnd.ToString('o', [Globalization.CultureInfo]::InvariantCulture) + '"'
+            if ($TimeFault -eq 'case-missing') {
+                $resultTimes = ' startTime="' + $rowStart.ToString('o', [Globalization.CultureInfo]::InvariantCulture) + '"'
+            }
+            if ($Undated) { $resultTimes = '' }
             $qualifiedCase = $case.Method + ('(label: &quot;{0}&quot;, width: {1}, height: {2})' -f $label, $width, $height)
             $test = "$class.$qualifiedCase"
             $caseId = $testIds[$ordinal]
@@ -249,13 +260,21 @@ try {
     if (-not $refused) { $failures.Add('mixed-dated-and-undated') }
     $checked++
     foreach ($fault in @('overlap', 'run-inverted', 'run-imaginary-offset', 'run-unqualified',
-        'case-outside', 'case-inverted', 'case-missing', 'duplicate-run-times', 'rows-only')) {
+        'case-outside', 'case-inverted', 'case-missing', 'duplicate-run-times', 'rows-only',
+        'case-same-interval', 'case-overlap', 'case-zero-duration')) {
         $timing = New-Fixture "$fault.trx" 120 -TimeFault $fault
         $refused = $false
         try { $null = & $checker $a $timing $c } catch { $refused = $true }
         if (-not $refused) { $failures.Add($fault) }
         $checked++
     }
+    $adjacentCases = New-Fixture 'adjacent-cases.trx' 120 -TimeFault 'adjacent-cases'
+    $LASTEXITCODE = -1
+    $adjacent = (& $checker $a $adjacentCases $c) | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $adjacent.status -cne 'EVIDENCE_COMPLETE') {
+        $failures.Add('back-to-back case intervals must be allowed in any report order')
+    }
+    $checked++
     $noBuild = @(New-Fixture 'legacy-100.trx' 96 -Unbound; New-Fixture 'legacy-125.trx' 120 -Unbound;
         New-Fixture 'legacy-150.trx' 144 -Unbound)
     $LASTEXITCODE = -1
