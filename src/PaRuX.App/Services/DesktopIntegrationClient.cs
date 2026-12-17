@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
+using PaRuX.Server;
 
 namespace PaRuX.Services
 {
@@ -27,6 +28,47 @@ namespace PaRuX.Services
             SendAsync<DesktopIntegrationStatus>(
                 HttpMethod.Post, "/api/v1/desktop/integrations/" + Uri.EscapeDataString(id) + "/connect",
                 new ConnectDesktopIntegrationRequest { Path = path }, ct);
+
+        internal Task<List<DesktopIntegrationStatus>> GetReviewedStatusesAsync(WorkflowQueueIdentity core, CancellationToken ct) =>
+            SendReviewedSourceAsync<List<DesktopIntegrationStatus>>(core, HttpMethod.Get, "/api/v1/desktop/integrations",
+                body: null, ownsSelection: static () => true, ct);
+
+        internal Task<DesktopIntegrationStatus> ConnectReviewedSourceAsync(WorkflowQueueIdentity core,
+            string id, string path, Func<bool> ownsSelection, CancellationToken ct)
+        {
+            if (!LocalSourceViewRevision.IsExplicitLocalSelection(path))
+                throw new InvalidOperationException("An explicit reviewed local source path is required.");
+            return SendReviewedSourceAsync<DesktopIntegrationStatus>(core, HttpMethod.Post,
+                "/api/v1/desktop/integrations/" + Uri.EscapeDataString(id) + "/connect",
+                new ConnectDesktopIntegrationRequest { Path = path }, ownsSelection, ct);
+        }
+
+        // This owner-only local lane never starts, rediscovers or retries on a
+        // replacement Core. The socket callback sees no WinUI objects.
+        private static async Task<T> SendReviewedSourceAsync<T>(WorkflowQueueIdentity core, HttpMethod method,
+            string route, object? body, Func<bool> ownsSelection, CancellationToken ct) where T : class
+        {
+            bool IsCurrent() => !ct.IsCancellationRequested && ownsSelection()
+                && PaRuXServerController.TryReadReviewedCoreIdentity() == core;
+            if (!IsCurrent()) throw new InvalidOperationException("The reviewed local Core changed.");
+            var peer = new ExpectedPeerIdentity(core.ProcessId, core.ProcessStartUtcTicks, core.ImagePath);
+            using var client = new HttpClient(AttestedLoopbackHttp.CreateHandler(
+                endpoint => endpoint.Port == core.Endpoint.Port && IsCurrent()
+                    ? new[] { peer } : Array.Empty<ExpectedPeerIdentity>(),
+                allowUnattestedWhenPlatformUnsupported: false))
+            { Timeout = TimeSpan.FromSeconds(30), MaxResponseContentBufferSize = 128 * 1024 };
+            using var request = new HttpRequestMessage(method, new Uri(core.Endpoint, route));
+            request.Headers.Add("X-PaRuX-Token", core.OwnerToken);
+            if (body != null) request.Content = JsonContent.Create(body);
+            if (!IsCurrent()) throw new InvalidOperationException("The reviewed local Core changed.");
+            using HttpResponseMessage response = await client.SendAsync(request, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode || !IsCurrent())
+                throw new InvalidOperationException("The reviewed local source request could not be confirmed.");
+            T? result = await response.Content.ReadFromJsonAsync<T>(cancellationToken: ct).ConfigureAwait(false);
+            if (!IsCurrent() || result is null)
+                throw new InvalidOperationException("The reviewed local source request returned no current receipt.");
+            return result;
+        }
 
         public Task<LocalSourceRemovalReceipt> RemoveReviewedSelectionAsync(
             string id, Guid revision, CancellationToken ct) =>

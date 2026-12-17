@@ -55,15 +55,17 @@ public sealed class LocalSourceSettingsContractTests
     {
         string source = File.ReadAllText(View("SettingsView.DesktopIntegrations.cs"));
         Assert.Contains("LocalSourceViewRevision.Refresh refresh = _localSourceView.BeginRefresh();", source);
-        Assert.Contains("if (!IsCurrent()) return;\n                RenderDesktopIntegrations(statuses, refresh);", source);
+        Assert.Contains("if (!IsCurrent() || PaRuXServerController.TryReadReviewedCoreIdentity() != core) return;\n                RenderDesktopIntegrations(statuses, refresh, core);", source);
         Assert.Contains("PreviewDesktopIntegrationAsync(id, previewRevision, status.DisplayName, rendered, preview)", source);
         Assert.Contains("_localSourceView.CanPreview(rendered) && IsLocalSourcePreviewVisible(origin)", source);
         Assert.Contains("if (!origin.IsEnabled || !IsCurrent() || !_localSourcePreviewsInFlight.Add(origin)) return;", source);
         Assert.Contains("finally { _localSourcePreviewsInFlight.Remove(origin); }", source);
-        Assert.DoesNotContain("origin.IsEnabled =", source);
+        string preview = source[source.IndexOf("private async Task PreviewDesktopIntegrationAsync", StringComparison.Ordinal)
+            ..source.IndexOf("private bool IsLocalSourcePreviewVisible", StringComparison.Ordinal)];
+        Assert.DoesNotContain("origin.IsEnabled =", preview);
         Assert.Contains("if (IsCurrent()) await dialog.ShowAsync();", source);
         Assert.Contains("if (!IsCurrent()) return; // the response belongs to a prior local selection", source);
-        foreach (string mutation in new[] { "ConnectAsync(id, path", "RemoveReviewedSelectionAsync(" })
+        foreach (string mutation in new[] { "ConnectReviewedSourceAsync(", "RemoveReviewedSelectionAsync(" })
         {
             int call = source.IndexOf(mutation, StringComparison.Ordinal);
             int start = source.LastIndexOf("private async Task", call, StringComparison.Ordinal);
@@ -188,6 +190,70 @@ public sealed class LocalSourceSettingsContractTests
         Assert.Null(await pending);
         Assert.Equal("replacement source", await PreviewAsync(replacement, Task.FromResult("replacement source")));
         Assert.Equal(2, reads);
+    }
+
+    [Theory]
+    [InlineData("current", true)]
+    [InlineData("cancelled picker", false)]
+    [InlineData("blank path", false)]
+    [InlineData("relative path", false)]
+    [InlineData("replacement Core", false)]
+    [InlineData("new row", false)]
+    [InlineData("hidden row", false)]
+    [InlineData("left and revisited", false)]
+    [InlineData("prior mutation", false)]
+    public async Task Source_picker_can_apply_only_the_original_visible_peer_row_and_explicit_path(string state, bool applies)
+    {
+        var view = new LocalSourceViewRevision();
+        var rendered = view.BeginRefresh();
+        var picker = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reviewedPeer = new object();
+        object currentPeer = reviewedPeer;
+        bool visible = true;
+        string legitimate = Path.GetFullPath("synthetic notes");
+        var sent = new List<string>();
+
+        Task<bool> pending = LocalSourceViewRevision.WithCurrentConnectionPathAsync(
+            () => view.CanPreview(rendered) && visible && ReferenceEquals(currentPeer, reviewedPeer),
+            () => picker.Task,
+            path => { sent.Add(path); return Task.CompletedTask; });
+
+        switch (state)
+        {
+            case "replacement Core": currentPeer = new object(); break;
+            case "new row": view.BeginRefresh(); break;
+            case "hidden row": visible = false; break;
+            case "left and revisited": view.Retire(); view.BeginRefresh(); break;
+            case "prior mutation": view.BeginMutation(); view.EndMutation(); break;
+        }
+        picker.SetResult(state switch { "cancelled picker" => null, "blank path" => "  ",
+            "relative path" => "notes", _ => legitimate });
+        Assert.Equal(applies, await pending);
+        if (applies) Assert.Equal(legitimate, Assert.Single(sent)); else Assert.Empty(sent);
+    }
+
+    [Fact]
+    public void Existing_local_lane_uses_exact_paths_and_the_already_running_reviewed_peer_only()
+    {
+        string view = View("SettingsView.DesktopIntegrations.cs");
+        string source = File.ReadAllText(view);
+        Assert.Contains("GetReviewedStatusesAsync(core, CancellationToken.None)", source);
+        Assert.Contains("RenderDesktopIntegrations(statuses, refresh, core);", source);
+        Assert.Contains("() => Task.FromResult<string?>(detectedPath)", source);
+        Assert.Contains("WithCurrentConnectionPathAsync(IsCurrent, acquirePath,", source);
+        Assert.Contains("ConnectDesktopIntegrationAsync(id, path, core, rendered, origin)", source);
+        Assert.DoesNotContain("ConnectDesktopIntegrationAsync(id, null)", source);
+        string settings = File.ReadAllText(View("SettingsView.xaml.cs"));
+        Assert.Contains("category != \"Your PC apps\") _localSourceView.Retire();", settings);
+        string client = File.ReadAllText(Path.Combine(Path.GetDirectoryName(view)!, "..", "Services", "DesktopIntegrationClient.cs"));
+        string reviewed = client[client.IndexOf("private static async Task<T> SendReviewedSourceAsync", StringComparison.Ordinal)
+            ..client.IndexOf("public Task<LocalSourceRemovalReceipt>", StringComparison.Ordinal)];
+        Assert.Contains("ownsSelection()", reviewed);
+        Assert.Contains("TryReadReviewedCoreIdentity() == core", reviewed);
+        Assert.Contains("allowUnattestedWhenPlatformUnsupported: false", reviewed);
+        Assert.Contains("core.OwnerToken", reviewed);
+        Assert.DoesNotContain("EnsureRunningAsync", reviewed);
+        Assert.Single(reviewed.Split("client.SendAsync(request, ct)").Skip(1));
     }
 
     private static string View(string file)

@@ -100,7 +100,11 @@ namespace PaRuX.Views
             };
             RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
             {
-                if (Visibility != Visibility.Visible) RetireBackupRestoreReview();
+                if (Visibility != Visibility.Visible)
+                {
+                    RetireBackupRestoreReview();
+                    _localSourceView.Retire();
+                }
             });
             Unloaded += (_, _) =>
             {
@@ -108,6 +112,7 @@ namespace PaRuX.Views
                 _diagTimer.Stop();
                 RetireBackupRestoreReview();
                 RetireBackupExport();
+                _localSourceView.Retire();
                 _consoleCurrentMonitorRevision++;
                 RetireBenchmarkTargetDisplay();
                 UnsubscribeFromTvConnectionObservation();
@@ -360,6 +365,7 @@ namespace PaRuX.Views
                 RetireBenchmarkTargetDisplay();
             }
             if (_selectedSettingsCategory == "Data" && category != "Data") RetireBackupExport();
+            if (_selectedSettingsCategory == "Your PC apps" && category != "Your PC apps") _localSourceView.Retire();
             _selectedSettingsCategory = category;
             if (category != "Advanced")
                 _diagnosticRefresh?.Cancel();

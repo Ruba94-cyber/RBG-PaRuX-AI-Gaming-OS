@@ -1,4 +1,7 @@
+using System;
+using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace PaRuX.Services;
 
@@ -17,6 +20,28 @@ internal sealed class LocalSourceViewRevision
 
     internal bool CanPreview(Refresh rendered) =>
         Volatile.Read(ref _pendingMutations) == 0 && IsCurrent(rendered);
+
+    internal void Retire()
+    {
+        Interlocked.Increment(ref _scan);
+        Interlocked.Increment(ref _selection);
+    }
+
+    // Acquisition may suspend in the native picker, unlike selection of the
+    // exact detected path already displayed in the reviewed row.
+    internal static async Task<bool> WithCurrentConnectionPathAsync(Func<bool> ownsReview,
+        Func<Task<string?>> acquirePath, Func<string, Task> apply)
+    {
+        if (!ownsReview()) return false;
+        string? path = await acquirePath();
+        if (!ownsReview() || !IsExplicitLocalSelection(path)) return false;
+        await apply(path!);
+        return true;
+    }
+
+    internal static bool IsExplicitLocalSelection(string? path) =>
+        !string.IsNullOrWhiteSpace(path) && string.Equals(path, path.Trim(), StringComparison.Ordinal)
+        && Path.IsPathFullyQualified(path);
 
     internal long BeginMutation()
     {
