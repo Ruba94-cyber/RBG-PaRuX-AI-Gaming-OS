@@ -1,3 +1,9 @@
+## 2026-12-17 — Confirm exact Playnite startup placement before accepting evidence
+
+A successful placement dwell now produces a candidate only. Fresh process and topology inventories are bracketed by the same visible Fullscreen window on the selected monitor; a changed, stalled, late or unavailable final sample cannot certify success. PowerShell policy, fixtures and source wiring: 130/130; the earlier suite was 118/118 and the prior direct PASS fails the first new assertion. Release-plan contracts: 7/7. Windows, actual Playnite startup and HDMI/TV placement: NOT RUN. No settings or Playnite launch behavior changed.
+
+Base `8fdac56a4`.
+
 ## 2026-12-17 — Re-attest a reviewed GGUF runtime before transfer
 
 A fresh exact publisher lookup must retain the reviewed task and GGUF architecture along with the existing license and byte pin before the transfer. Also distinguish case-only aliases from repeated basenames in distinct paths in the publisher fixture; no assertions were removed. Focused managed provider/discovery tests with inert HTTP fixtures: 52/52, versus 48/52 with the earlier service on the repaired and expanded fixture set. Release-plan contracts: 7/7. Live provider/download, hardware, runtime and promotion: NOT RUN.

@@ -51,7 +51,33 @@ foreach ($sample in @(1.75, 2.5, 3.25)) {
 $d.Seconds = 3.99
 Assert-Result 'Placement sustained less than three seconds does not pass' (Update-PlayniteTvStartupObservation -State $s @d) $null
 $d.Seconds = 4
-Assert-Result 'Same exact identities with stable placement pass' (Update-PlayniteTvStartupObservation -State $s @d) 'PASS:one-fullscreen-window-on-target-after-parux-startup'
+Assert-Result 'Same identities with stable placement require final recheck' (Update-PlayniteTvStartupObservation -State $s @d) 'CONFIRM STARTUP'
+
+function New-FinalStartup {
+    @{ Seconds = 4.25; TopologyUnchanged = $true; PaRuXIdentity = 'p1'; FullscreenIdentity = 'f1';
+        WindowBefore = 44L; WindowAfter = 44L }
+}
+Assert-Result 'Only a fresh matching final observation can confirm startup placement' (
+    Confirm-PlayniteTvStartupCandidate $s 44L 4 10 { New-FinalStartup }) 'PASS:one-fullscreen-window-on-target-after-parux-startup'
+foreach ($variant in @(
+    @{ Name = 'Exact cutoff'; Key = 'Seconds'; Value = 5.0; Reason = 'stale-or-outside-deadline' }
+    @{ Name = 'Stalled final acquisition'; Key = 'Seconds'; Value = 5.5; Reason = 'stale-or-outside-deadline' }
+    @{ Name = 'Regressed sample clock'; Key = 'Seconds'; Value = 3.9; Reason = 'stale-or-outside-deadline' }
+    @{ Name = 'Changed topology'; Key = 'TopologyUnchanged'; Value = $false; Reason = 'changed-or-unconfirmed' }
+    @{ Name = 'Replacement PaRuX'; Key = 'PaRuXIdentity'; Value = 'p2'; Reason = 'changed-or-unconfirmed' }
+    @{ Name = 'Replacement fullscreen'; Key = 'FullscreenIdentity'; Value = 'f2'; Reason = 'changed-or-unconfirmed' }
+    @{ Name = 'Window absent before inventory'; Key = 'WindowBefore'; Value = 0L; Reason = 'changed-or-unconfirmed' }
+    @{ Name = 'Window changed after inventory'; Key = 'WindowAfter'; Value = 77L; Reason = 'changed-or-unconfirmed' }
+)) {
+    $observed = New-FinalStartup
+    $observed[$variant.Key] = $variant.Value
+    Assert-Result "Startup final guard: $($variant.Name)" (
+        Confirm-PlayniteTvStartupCandidate $s 44L 4 5 { $observed }) ('NOT RUN:startup-placement-recheck-' + $variant.Reason)
+}
+Assert-Result 'An unavailable final acquisition is not a startup pass' (
+    Confirm-PlayniteTvStartupCandidate $s 44L 4 10 { throw 'Synthetic inventory unavailable' }) 'NOT RUN:startup-placement-recheck-unavailable'
+Assert-Result 'An unrelated window cannot request startup final acquisition' (
+    Confirm-PlayniteTvStartupCandidate $s 77L 4 10 { throw 'Unexpected call' }) 'NOT RUN:startup-placement-recheck-unconfirmed'
 
 # The native caller marks the cutoff inclusively. A viable uninterrupted
 # dwell still cannot use the sample at that cutoff or after a polling overrun.
@@ -78,7 +104,7 @@ foreach ($sample in @(5.75, 6.5, 7.25)) {
     $null = Update-PlayniteTvStartupObservation -State $s @d
 }
 $d.Seconds = 8
-Assert-Result 'Fresh uninterrupted dwell passes after a sample gap' (Update-PlayniteTvStartupObservation -State $s @d) 'PASS:one-fullscreen-window-on-target-after-parux-startup'
+Assert-Result 'Fresh uninterrupted dwell can request final recheck after a sample gap' (Update-PlayniteTvStartupObservation -State $s @d) 'CONFIRM STARTUP'
 
 $placement = New-PlayniteTvPlacementDwell
 $null = Update-PlayniteTvPlacementDwell $placement $true 1 44L
@@ -213,6 +239,18 @@ Assert-Result 'Startup monitor query and dwell consume the same captured handle'
     $source.Contains('$window = $playniteApp.MainWindowHandle') -and
     $source.Contains('::WindowMonitor($window, [uint32]$playniteApp.Id)') -and
     $source.Contains('-WindowIdentity ($window.ToInt64())')) $true
+$startupFinal = $source.Substring($source.IndexOf('Confirm-PlayniteTvStartupCandidate $startupState', [StringComparison]::Ordinal))
+$startupFinal = $startupFinal.Substring(0, $startupFinal.IndexOf('$report.paRuXStartupObserved', [StringComparison]::Ordinal))
+$startupWindowBefore = $startupFinal.IndexOf('$windowBefore = Get-ObservedStartupWindow', [StringComparison]::Ordinal)
+$startupFreshPaRuX = $startupFinal.IndexOf('$runningPaRuX = @(Get-ObservedPaRuX)', [StringComparison]::Ordinal)
+$startupFreshPlaynite = $startupFinal.IndexOf('$runningPlaynite = @(Get-ObservedPlaynite)', [StringComparison]::Ordinal)
+$startupFreshTopology = $startupFinal.IndexOf('ActiveMonitors()', [StringComparison]::Ordinal)
+$startupWindowAfter = $startupFinal.IndexOf('Get-ObservedStartupWindow $runningPlaynite[0]', [StringComparison]::Ordinal)
+Assert-Result 'Native final startup evidence brackets fresh inventories with the exact startup window' (
+    $startupWindowBefore -ge 0 -and $startupWindowBefore -lt $startupFreshPaRuX -and
+    $startupFreshPaRuX -lt $startupFreshPlaynite -and $startupFreshPlaynite -lt $startupFreshTopology -and
+    $startupFreshTopology -lt $startupWindowAfter) $true
+
 Assert-Result 'HotPlug monitor query and dwell consume the same captured handle' (
     $source.Contains('$window = $process.MainWindowHandle') -and
     $source.Contains('::WindowMonitor($window, [uint32]$process.Id)') -and

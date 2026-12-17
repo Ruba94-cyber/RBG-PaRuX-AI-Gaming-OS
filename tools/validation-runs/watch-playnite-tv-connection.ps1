@@ -209,6 +209,19 @@ public static class ParuxPlayniteTvObservation
         return $handle.ToInt64()
     }
 
+    function Get-ObservedStartupWindow($Process, [string]$ExpectedIdentity, [string]$Target) {
+        $Process.Refresh()
+        if ($Process.HasExited -or (Get-ObservedProcessIdentity $Process) -cne $ExpectedIdentity) { return 0L }
+        $handle = $Process.MainWindowHandle
+        $device = [ParuxPlayniteTvObservation]::WindowMonitor($handle, [uint32]$Process.Id)
+        $Process.Refresh()
+        if (-not $device -or $device -ne $Target -or $Process.HasExited -or
+            (Get-ObservedProcessIdentity $Process) -cne $ExpectedIdentity -or $Process.MainWindowHandle -ne $handle) {
+            return 0L
+        }
+        return $handle.ToInt64()
+    }
+
     if ($Scenario -eq 'ControllerSwitchReturn') {
         $monitors = @([ParuxPlayniteTvObservation]::ActiveMonitors())
         $parux = @(Get-ObservedPaRuX)
@@ -347,6 +360,26 @@ public static class ParuxPlayniteTvObservation
                 -PaRuXCount $paruxApps.Count -PaRuXIdentity $paruxIdentity -PlayniteCount $playniteApps.Count `
                 -IsFullscreen $fullscreen -PlayniteIdentity $playniteIdentity -PlayniteStartedBeforePaRuX $playniteEarlier `
                 -WindowOnTarget $placed -WindowIdentity ($window.ToInt64()) -Seconds $elapsed -Deadline:($elapsed -ge $TimeoutSeconds)
+            if ($verdict -eq 'CONFIRM STARTUP') {
+                $verdict = Confirm-PlayniteTvStartupCandidate $startupState ($window.ToInt64()) $elapsed $TimeoutSeconds {
+                    $windowBefore = Get-ObservedStartupWindow $playniteApp $playniteIdentity $StartupDisplayDevice
+                    $runningPaRuX = @(Get-ObservedPaRuX)
+                    $runningPlaynite = @(Get-ObservedPlaynite)
+                    $topologyUnchanged = @(Compare-Object $startupBaseline @([ParuxPlayniteTvObservation]::ActiveMonitors())).Count -eq 0
+                    $appIdentity = if ($runningPaRuX.Count -eq 1) { Get-ObservedProcessIdentity $runningPaRuX[0] } else { '' }
+                    $fullscreenIdentity = if ($runningPlaynite.Count -eq 1 -and $runningPlaynite[0].ProcessName -eq 'Playnite.FullscreenApp') {
+                        Get-ObservedProcessIdentity $runningPlaynite[0]
+                    } else { '' }
+                    $windowAfter = if ($windowBefore -ne 0 -and $fullscreenIdentity -ceq $playniteIdentity) {
+                        Get-ObservedStartupWindow $runningPlaynite[0] $playniteIdentity $StartupDisplayDevice
+                    } else { 0L }
+                    @{
+                        Seconds = $startupClock.Elapsed.TotalSeconds; TopologyUnchanged = $topologyUnchanged
+                        PaRuXIdentity = $appIdentity; FullscreenIdentity = $fullscreenIdentity
+                        WindowBefore = $windowBefore; WindowAfter = $windowAfter
+                    }
+                }
+            }
             $report.paRuXStartupObserved = $startupState.paRuXObserved
             $report.fullscreenProcessObserved = $startupState.fullscreenObserved
             $report.visibleWindowOnTarget = $startupState.visibleOnTarget

@@ -91,9 +91,38 @@ function Update-PlayniteTvStartupObservation {
     # As in HotPlug, a placement sampled at or after the configured cutoff
     # cannot finish the dwell, even when the last poll overshot only slightly.
     if (-not $Deadline -and (Update-PlayniteTvPlacementDwell $State.placement $State.visibleOnTarget $Seconds $WindowIdentity)) {
-        return 'PASS:one-fullscreen-window-on-target-after-parux-startup'
+        return 'CONFIRM STARTUP'
     }
     if ($Deadline) { return 'FAIL:fullscreen-placement-not-confirmed-after-parux-startup' }
+}
+
+# Candidate dwell cannot certify placement from an acquisition already
+# superseded by a new process, window, or topology. Re-observe the same
+# identities and bracket the fresh inventories with the same window.
+function Confirm-PlayniteTvStartupCandidate {
+    param([hashtable]$State, [long]$CandidateWindow, [double]$CandidateSeconds,
+        [double]$TimeoutSeconds, [scriptblock]$ReadFinalObservation)
+
+    if (-not $State.paRuXObserved -or -not $State.fullscreenObserved -or -not $State.visibleOnTarget -or
+        $CandidateWindow -eq 0 -or $CandidateWindow -ne $State.placement.windowIdentity -or
+        $null -eq $State.placement.since -or $CandidateSeconds -ne $State.placement.last -or
+        $CandidateSeconds - $State.placement.since -lt 3 -or $CandidateSeconds -ge $TimeoutSeconds) {
+        return 'NOT RUN:startup-placement-recheck-unconfirmed'
+    }
+    try { $observed = & $ReadFinalObservation }
+    catch { return 'NOT RUN:startup-placement-recheck-unavailable' }
+    if ($observed -isnot [hashtable] -or $observed['Seconds'] -isnot [double] -or
+        [double]::IsNaN($observed.Seconds) -or [double]::IsInfinity($observed.Seconds) -or
+        $observed.Seconds -lt $CandidateSeconds -or $observed.Seconds - $CandidateSeconds -gt 1 -or
+        $observed.Seconds -ge $TimeoutSeconds) {
+        return 'NOT RUN:startup-placement-recheck-stale-or-outside-deadline'
+    }
+    if (-not $observed['TopologyUnchanged'] -or $observed['PaRuXIdentity'] -cne $State.paruxIdentity -or
+        $observed['FullscreenIdentity'] -cne $State.fullscreenIdentity -or
+        $observed['WindowBefore'] -ne $CandidateWindow -or $observed['WindowAfter'] -ne $CandidateWindow) {
+        return 'NOT RUN:startup-placement-recheck-changed-or-unconfirmed'
+    }
+    return 'PASS:one-fullscreen-window-on-target-after-parux-startup'
 }
 
 # Only an explicitly reviewed baseline alias may leave during a HotPlug run.
