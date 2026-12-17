@@ -224,13 +224,14 @@ internal sealed class GoalResearchScheduleStore
                     ? target != exactRetiredClaim
                     : globalStopObservedUtc is not { } cutoff || target.ClaimedUtc > cutoff)))
                 return null;
-            // A positively observed global STOP applies to this exact eligible
-            // claim even when the execution lease is still held by another host.
-            // Record intent under the short schedule lock before attempting the
-            // long lease. Otherwise releasing global STOP after a lease conflict
-            // could let that private checkpoint resume.
-            if (globalStopObservedUtc is { } observedStop && state.ActiveRun is { } stoppedRun
-                && stoppedRun.ClaimedUtc <= observedStop && state.StopRequestedRunId != stoppedRun.RunId)
+            // Persist an exact retirement before trying the long execution
+            // lease. That lease can already be owned by another host; a later
+            // release, restart or consent re-enable must not resurrect this run.
+            // Universal STOP still only marks claims from its observed cutoff.
+            if (reconciliation == ReconciliationMode.RetiredConsentOrphans
+                && state.ActiveRun is { } stoppedRun && state.StopRequestedRunId != stoppedRun.RunId
+                && (exactRetiredClaim == stoppedRun
+                    || globalStopObservedUtc is { } observedStop && stoppedRun.ClaimedUtc <= observedStop))
             {
                 state = state with { StopRequestedRunId = stoppedRun.RunId };
                 Write(state);
