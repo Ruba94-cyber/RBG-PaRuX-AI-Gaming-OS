@@ -88,6 +88,37 @@ public sealed class BrowserNetworkEvidencePolicyTests
     }
 
     [Fact]
+    public void Retired_control_errors_confirm_only_the_app_boundary()
+    {
+        var error = new BrowserControlRetiredException();
+        Assert.Contains("PaRuX retired this developer-browser control session", error.Message);
+        Assert.Contains("Browser exit and network blocking were not verified.", error.Message);
+        Assert.DoesNotContain("terminated", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("child target blocked", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Uncontrolled_target_uses_the_fixed_retirement_error_at_all_CDP_command_boundaries()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        const string relative = "src/PaRuX.App/Services/BrowserDevToolsService.cs";
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string service = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int command = service.IndexOf("private async Task<JsonElement> SendCommandAsync", StringComparison.Ordinal);
+        int commandRetired = service.IndexOf("throw new BrowserControlRetiredException();", command, StringComparison.Ordinal);
+        int completion = service.IndexOf("JsonElement outcome = await tcs.Task.WaitAsync", command, StringComparison.Ordinal);
+        int completionRetired = service.IndexOf("throw new BrowserControlRetiredException();", completion, StringComparison.Ordinal);
+        int latch = service.IndexOf("Interlocked.Exchange(ref _uncontrolledChildTargetDetected, 1)", completion, StringComparison.Ordinal);
+        int pendingRetired = service.IndexOf("pending.TrySetException(new BrowserControlRetiredException());", latch, StringComparison.Ordinal);
+        int cleanup = service.IndexOf("_browser.Kill(entireProcessTree: true);", pendingRetired, StringComparison.Ordinal);
+        Assert.True(command >= 0 && command < commandRetired && commandRetired < completion);
+        Assert.True(completion < completionRetired && completionRetired < latch && latch < pendingRetired && pendingRetired < cleanup);
+        Assert.DoesNotContain("child target blocked", service, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("session was terminated", service, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void Capture_keeps_the_last_160_sanitized_rows_in_order_with_the_same_scope_label()
     {
         string[] rows = Enumerable.Range(1, 161).Select(index => $"[network 200] https://example.org/{index}").ToArray();

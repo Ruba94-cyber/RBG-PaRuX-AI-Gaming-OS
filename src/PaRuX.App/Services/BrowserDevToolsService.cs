@@ -513,8 +513,7 @@ namespace PaRuX.Services
         private async Task<JsonElement> SendCommandAsync(string method, object parameters, CancellationToken ct)
         {
             if (Volatile.Read(ref _uncontrolledChildTargetDetected) != 0)
-                throw new InvalidOperationException(
-                    "Developer browser session was terminated because an unguarded child target appeared.");
+                throw new BrowserControlRetiredException();
             ClientWebSocket socket = _socket ?? throw new InvalidOperationException("Developer browser CDP session is not connected.");
             int id = Interlocked.Increment(ref _nextId);
             var tcs = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -536,8 +535,7 @@ namespace PaRuX.Services
                 JsonElement outcome = await tcs.Task.WaitAsync(
                     TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
                 if (Volatile.Read(ref _uncontrolledChildTargetDetected) != 0)
-                    throw new InvalidOperationException(
-                        "Developer browser session was invalidated by an uncontrolled target.");
+                    throw new BrowserControlRetiredException();
                 return outcome;
             }
             finally
@@ -602,8 +600,7 @@ namespace PaRuX.Services
                         EnqueueBounded(_network,
                             BrowserNetworkEvidencePolicy.UncontrolledTarget);
                         foreach (TaskCompletionSource<JsonElement> pending in _pending.Values)
-                            pending.TrySetException(new InvalidOperationException(
-                                "Uncontrolled browser child target blocked."));
+                            pending.TrySetException(new BrowserControlRetiredException());
                         try
                         {
                             if (_browser is { HasExited: false })

@@ -5,6 +5,13 @@ using System.Text.Json;
 
 namespace PaRuX.Services
 {
+    /// <summary>The command channel was retired by PaRuX; this is not a native process or network verdict.</summary>
+    internal sealed class BrowserControlRetiredException : InvalidOperationException
+    {
+        internal BrowserControlRetiredException() : base(
+            "PaRuX retired this developer-browser control session after detecting an uncontrolled child target. Browser exit and network blocking were not verified.") { }
+    }
+
     /// <summary>
     /// Network observations are sent back into local agent context. URL query
     /// strings, fragments and embedded userinfo can carry session credentials.
