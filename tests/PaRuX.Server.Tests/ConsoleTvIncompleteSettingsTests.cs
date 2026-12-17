@@ -376,4 +376,80 @@ public sealed class ConsoleTvIncompleteSettingsTests
         Assert.DoesNotContain("SettingsStore.Current.Save()", edit);
         Assert.DoesNotContain("Saved.", edit);
     }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void Console_power_recovery_is_only_admitted_after_a_successfully_saved_disable(bool previous, bool saved)
+    {
+        var settings = new AppSettings { ConsolePowerProfileEnabled = previous, ConsolePowerPlanId = "old", ConsoleStartOnTvConnection = true };
+        int calls = 0;
+        var outcome = ConsolePowerPreferenceCommit.TrySetEnabled(settings, !previous, () =>
+        {
+            calls++;
+            Assert.Equal(!previous, settings.ConsolePowerProfileEnabled);
+            return saved;
+        });
+        Assert.Equal(saved && previous, outcome == ConsolePowerPreferenceCommit.Result.SavedDisable);
+        Assert.Equal(saved ? !previous : previous, settings.ConsolePowerProfileEnabled);
+        Assert.Equal("old", settings.ConsolePowerPlanId);
+        Assert.True(settings.ConsoleStartOnTvConnection);
+        Assert.Equal(1, calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Console_power_apply_will_only_observe_the_new_plan_after_a_successful_save(bool saved)
+    {
+        var settings = new AppSettings { ConsolePowerProfileEnabled = true, ConsolePowerPlanId = "old" };
+        var result = ConsolePowerPreferenceCommit.TrySetPlan(settings, "new", () =>
+        {
+            Assert.Equal("new", settings.ConsolePowerPlanId);
+            return saved;
+        });
+        Assert.Equal(saved ? ConsolePowerPreferenceCommit.Result.Saved : ConsolePowerPreferenceCommit.Result.NotSaved, result);
+        Assert.Equal(saved ? "new" : "old", settings.ConsolePowerPlanId);
+        Assert.True(settings.ConsolePowerProfileEnabled);
+    }
+
+    [Fact]
+    public void Console_power_ignores_programmatic_noop_unspecified_and_disabled_plan_picks()
+    {
+        var settings = new AppSettings { ConsolePowerProfileEnabled = false, ConsolePowerPlanId = "old" };
+        bool NeverSave() => throw new InvalidOperationException("An unchanged or inadmissible control value must not write.");
+        Assert.Equal(ConsolePowerPreferenceCommit.Result.Unchanged, ConsolePowerPreferenceCommit.TrySetEnabled(settings, false, NeverSave));
+        Assert.Equal(ConsolePowerPreferenceCommit.Result.Unchanged, ConsolePowerPreferenceCommit.TrySetPlan(settings, "new", NeverSave));
+        settings.ConsolePowerProfileEnabled = true;
+        Assert.Equal(ConsolePowerPreferenceCommit.Result.Unchanged, ConsolePowerPreferenceCommit.TrySetPlan(settings, null, NeverSave));
+        Assert.Equal(ConsolePowerPreferenceCommit.Result.Unchanged, ConsolePowerPreferenceCommit.TrySetPlan(settings, "OLD", NeverSave));
+        Assert.Equal("old", settings.ConsolePowerPlanId);
+    }
+
+    [Fact]
+    public void Console_power_controls_use_the_verified_save_before_recovery_or_live_selection()
+    {
+        const string relative = "src/PaRuX.App/Views/SettingsView.ConsoleDisplays.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = view.IndexOf("private void ConsolePowerSwitch_Toggled", StringComparison.Ordinal);
+        int end = view.IndexOf("private void GameBarBlockSwitch_Toggled", start, StringComparison.Ordinal);
+        string toggle = view[start..end];
+        Assert.Contains("TrySetEnabled(data, ConsolePowerSwitch.IsOn, SettingsStore.Current.TrySave)", toggle);
+        Assert.Contains("Result.SavedDisable && !data.ConsolePowerProfileEnabled)", toggle);
+        Assert.Contains("RestorePowerProfileAsync()", toggle);
+        Assert.DoesNotContain("SettingsStore.Current.Save()", toggle);
+        start = view.IndexOf("private void ConsolePowerPlanCombo_SelectionChanged", StringComparison.Ordinal);
+        end = view.IndexOf("private async Task RefreshConsolePowerPlansAsync", start, StringComparison.Ordinal);
+        string plan = view[start..end];
+        Assert.Contains("TrySetPlan(SettingsStore.Current.Data, id, SettingsStore.Current.TrySave)", plan);
+        Assert.Contains("RenderConsolePowerPreference();", plan);
+        Assert.Contains("finally { _syncingOwnedGameRouteSwitch = false; }", plan);
+        Assert.DoesNotContain("SettingsStore.Current.Save()", plan);
+        Assert.DoesNotContain("RestorePowerProfileAsync()", plan);
+    }
 }

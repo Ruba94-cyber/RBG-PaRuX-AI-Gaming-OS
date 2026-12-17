@@ -146,4 +146,33 @@ namespace PaRuX.Services
             }
         }
     }
+
+    /// <summary>Publish a Console power preference on the Settings dispatcher only after
+    /// a successful save. A deliberate saved disable may request existing Core recovery.</summary>
+    internal static class ConsolePowerPreferenceCommit
+    {
+        internal enum Result { Unchanged, Saved, SavedDisable, NotSaved }
+
+        internal static Result TrySetEnabled(AppSettings settings, bool requested, Func<bool> trySave) =>
+            Commit(() => settings.ConsolePowerProfileEnabled, value => settings.ConsolePowerProfileEnabled = value,
+                requested, EqualityComparer<bool>.Default, trySave, requested ? Result.Saved : Result.SavedDisable);
+
+        internal static Result TrySetPlan(AppSettings settings, string? requested, Func<bool> trySave)
+        {
+            if (!settings.ConsolePowerProfileEnabled || string.IsNullOrWhiteSpace(requested)) return Result.Unchanged;
+            return Commit(() => settings.ConsolePowerPlanId, value => settings.ConsolePowerPlanId = value,
+                requested, StringComparer.OrdinalIgnoreCase, trySave, Result.Saved);
+        }
+
+        private static Result Commit<T>(Func<T> read, Action<T> set, T requested,
+            IEqualityComparer<T> comparer, Func<bool> trySave, Result success)
+        {
+            T previous = read();
+            if (comparer.Equals(previous, requested)) return Result.Unchanged;
+            set(requested);
+            if (trySave()) return success;
+            if (EqualityComparer<T>.Default.Equals(read(), requested)) set(previous);
+            return Result.NotSaved;
+        }
+    }
 }

@@ -80,11 +80,13 @@ public sealed partial class SettingsView
     private void ConsolePowerSwitch_Toggled(object sender, RoutedEventArgs e)
     {
         if (!_consoleTvSettingsInitialized || _syncingOwnedGameRouteSwitch) return;
-        SettingsStore.Current.Data.ConsolePowerProfileEnabled = ConsolePowerSwitch.IsOn;
-        SettingsStore.Current.Save();
-        ConsolePowerPlanCombo.IsEnabled = ConsolePowerSwitch.IsOn;
-        // Switching it off while a plan is applied puts the previous plan back right away.
-        if (!ConsolePowerSwitch.IsOn) _ = PlayniteClient.Current.RestorePowerProfileAsync();
+        var data = SettingsStore.Current.Data;
+        var result = ConsolePowerPreferenceCommit.TrySetEnabled(data, ConsolePowerSwitch.IsOn, SettingsStore.Current.TrySave);
+        RenderConsolePowerPreference();
+        if (result == ConsolePowerPreferenceCommit.Result.NotSaved) ShowConsolePowerSaveFailure();
+        // Only an explicitly saved disable reverts an already applied plan.
+        if (result == ConsolePowerPreferenceCommit.Result.SavedDisable && !data.ConsolePowerProfileEnabled)
+            _ = PlayniteClient.Current.RestorePowerProfileAsync();
     }
 
     private void GameBarBlockSwitch_Toggled(object sender, RoutedEventArgs e)
@@ -151,10 +153,30 @@ public sealed partial class SettingsView
     private void ConsolePowerPlanCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_consoleTvSettingsInitialized || _syncingOwnedGameRouteSwitch) return;
-        if ((ConsolePowerPlanCombo.SelectedItem as ComboBoxItem)?.Tag is not string id) return;
-        SettingsStore.Current.Data.ConsolePowerPlanId = id;
-        SettingsStore.Current.Save();
+        string? id = (ConsolePowerPlanCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+        var result = ConsolePowerPreferenceCommit.TrySetPlan(SettingsStore.Current.Data, id, SettingsStore.Current.TrySave);
+        if (result != ConsolePowerPreferenceCommit.Result.NotSaved) return;
+        RenderConsolePowerPreference();
+        ShowConsolePowerSaveFailure();
     }
+
+    private void RenderConsolePowerPreference()
+    {
+        var saved = SettingsStore.Current.Data;
+        _syncingOwnedGameRouteSwitch = true;
+        try
+        {
+            ConsolePowerSwitch.IsOn = saved.ConsolePowerProfileEnabled;
+            ConsolePowerPlanCombo.IsEnabled = saved.ConsolePowerProfileEnabled;
+            ConsolePowerPlanCombo.SelectedItem = ConsolePowerPlanCombo.Items.OfType<ComboBoxItem>()
+                .FirstOrDefault(item => string.Equals(item.Tag as string, saved.ConsolePowerPlanId, StringComparison.OrdinalIgnoreCase));
+        }
+        finally { _syncingOwnedGameRouteSwitch = false; }
+    }
+
+    private void ShowConsolePowerSaveFailure() => ConsoleDisplaysStatus.Text = TvT(
+        "The Console power preference could not be saved. The previous setting is still in effect.",
+        "Impossibile salvare la preferenza di alimentazione della Console. Resta attiva l’impostazione precedente.");
 
     /// <summary>Fills the plan list from the Core (existing Windows plans only). The saved choice stays selected when it still exists.</summary>
     private async Task RefreshConsolePowerPlansAsync()
