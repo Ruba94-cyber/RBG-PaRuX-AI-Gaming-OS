@@ -119,8 +119,8 @@ internal static class StoryMediaClient
         try
         {
             await using Stream input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            await using (var output = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            await using (var output = new FileStream(staging, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
+                64 * 1024, FileOptions.Asynchronous | FileOptions.RandomAccess))
             {
                 created = true;
                 if (!await StoryExportBody.TryCopyAsync(input, output, length, Convert.FromHexString(digest!), ct).ConfigureAwait(false))

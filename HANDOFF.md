@@ -1,3 +1,8 @@
+## 2026-12-17 — Verify the complete MP4 before publishing a Chat story
+
+- Silent and narrated exports now require complete top-level MP4 framing on the same exclusive Desktop staging handle, after length and SHA-256 validation and before publishing the local attachment. Client and existing server assembly share one bounded scanner. A matching digest does not make missing movie/media boxes, malformed lengths or trailing fragments admissible. This does not claim codec, track or frame decoding.
+- Validation: 46/46 source-linked checks, including seven plan contract cases, existing concat publication regressions and verified bytes on a disposable exclusive file handle. The exact prior client accepted all six malformed digest-matching fixtures (40/46). Live encoder, WinUI and playback: NOT RUN.
+
 ## 2026-12-17 — Keep unsettled receipts when onboarding stops a multipart download
 
 - BIC-16: Cancellation records pending receipts before dispatch. When the original admission Core can be independently reattested, each exact stop has a bounded independent attempt. Only an unambiguous terminal status from that Core clears its receipt; acknowledgment, missing, duplicate or untrusted status is not enough. The explicit check is read-only. Pending receipts block automatic re-admission, not the manual path. The checkpoint stores only nonsecret process coordinates, never connection credentials.

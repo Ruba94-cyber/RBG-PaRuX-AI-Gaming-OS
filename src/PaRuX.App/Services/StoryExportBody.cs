@@ -3,10 +3,11 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-/// <summary>Validates the first MP4 box and exact bounded Core response bytes, not the codec or tracks.
+/// <summary>Validates exact bounded Core response bytes and complete MP4 framing, not the codec or tracks.
 /// A false result leaves only caller-owned staging content; it must not be attached or retained.</summary>
 internal static class StoryExportBody
 {
@@ -17,7 +18,9 @@ internal static class StoryExportBody
         CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (length is < MinimumBytes or > MaximumBytes || expectedSha256.Length != 32) return false;
+        if (length is < MinimumBytes or > MaximumBytes || expectedSha256.Length != 32 ||
+            !staging.CanRead || !staging.CanWrite || !staging.CanSeek || staging.Position != 0 || staging.Length != 0)
+            return false;
         byte[] buffer = new byte[64 * 1024];
         const int prefix = ChatVideoRangePolicy.Mp4InspectionBytes;
         int headerRead = await input.ReadAtLeastAsync(buffer.AsMemory(0, prefix), prefix,
@@ -39,6 +42,15 @@ internal static class StoryExportBody
         }
         bool extra = await input.ReadAsync(buffer.AsMemory(0, 1), ct).ConfigureAwait(false) != 0;
         ct.ThrowIfCancellationRequested();
-        return !extra && CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), expectedSha256);
+        if (extra || !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), expectedSha256) ||
+            staging.Length != length)
+            return false;
+
+        // A matching digest binds the received bytes but does not prove that the encoder
+        // emitted a complete container. Check the same exclusive staging handle before publication.
+        try { await CompleteMp4Envelope.RequireCompleteAsync(staging, ct).ConfigureAwait(false); }
+        catch (InvalidDataException) { return false; }
+        ct.ThrowIfCancellationRequested();
+        return staging.Length == length;
     }
 }
