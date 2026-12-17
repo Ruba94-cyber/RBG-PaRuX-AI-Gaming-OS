@@ -1,3 +1,8 @@
+## 2026-12-17 — Retry AI restoration after a verified Playnite exit
+
+- The Playnite watcher can retry AI restoration only for its exact released session, after both providers confirmed their stops. A retry neither restarts the exit sequence nor replays provider stops. Explicit Return to AI invalidates the watcher claim. A Playnite notification cannot close a manual session.
+- Validation: 6/6 source-linked restoration cases with fake runtime/provider boundaries (4/6 on the exact prior sources), plus 7/7 active execution-plan contract cases. Full server suite, native Playnite, actual provider stops and AI restore: NOT RUN.
+
 ## 2026-12-17 — Distinguish identical citations in Document Search
 
 - BIC-08: Visible duplicate citations receive stable per-list source numbers for known, distinct indexed identities. Missing identity receives a result number, not an inferred source claim. Labels survive local filtering and carry through excerpt comparison; the literal citation copied by the existing action is unchanged. No source path, new search or file read is introduced.

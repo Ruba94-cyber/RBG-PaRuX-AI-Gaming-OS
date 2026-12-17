@@ -77,6 +77,109 @@ public sealed class GamingRestoreConfirmationTests
         finally { temp.Delete(recursive: true); }
     }
 
+    [Theory]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    public async Task Watcher_retries_only_the_exact_released_playnite_session(
+        bool playniteSession, bool stopConfirmed, bool manualReturn)
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-playnite-ai-retry-");
+        try
+        {
+            using var stateScope = LocalAiPaths.UseStateDirForTests(temp.FullName);
+            Directory.CreateDirectory(Path.GetDirectoryName(LocalAiPaths.GameMarkerFile)!);
+            File.WriteAllText(LocalAiPaths.GameMarkerFile, "{}");
+            var profiles = new GamingProfileStore(Path.Combine(temp.FullName, "profiles.json"));
+            var profile = new GamingProfileDto
+            {
+                Name = "Retry fixture", SessionType = "local", LauncherProvider = "recording",
+                InputProvider = "recording", QuickResumePolicy = "off", RestoreAiOnExit = false
+            };
+            profiles.Save(profile);
+            var provider = new RecordingProvider(stopConfirmed);
+            string trigger = playniteSession ? WorkloadOrchestrator.PlayniteGameTrigger : "manual-game";
+            GamingSessionRecord.Save(new GamingSessionRecord(profile.Id, trigger, provider.Id, provider.Id, DateTime.UtcNow));
+            var process = new LocalAiProcessManager();
+            using var gpu = process.OverrideVramMibForTests(0);
+            var runtime = new LocalRuntimeService(new FixtureHost(), process, new ExternalTextProviderService());
+            runtime.SetGamingState(true);
+            int attempts = 0;
+            using var orchestrator = new WorkloadOrchestrator(
+                runtime, process, new MediaJobService(null!), new SpeechService(runtime), profiles,
+                inputProviders: new IInputProvider[] { provider }, launcherProviders: new IGameLauncherProvider[] { provider },
+                runtimeHealthCheck: _ => Task.FromResult(true),
+                restoreRuntimeToReady: _ => Task.CompletedTask)
+            {
+                EndGamingForTests = _ =>
+                {
+                    bool confirmed = ++attempts > 1;
+                    if (confirmed) File.Delete(LocalAiPaths.GameMarkerFile);
+                    return Task.FromResult(confirmed);
+                }
+            };
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            CancellationToken ct = deadline.Token;
+            orchestrator.ReconcileWithPersistedRuntimeState();
+            long version = (playniteSession
+                ? orchestrator.ActivePlayniteGameSessionVersion : orchestrator.ActiveManualGameSessionVersion)!.Value;
+            if (!playniteSession)
+            {
+                Assert.False(await orchestrator.ExitPlayniteGameSessionAsync(version, ct));
+                Assert.Equal("GamingLocal", orchestrator.CurrentState);
+                Assert.Equal((0, 0), (provider.InputStops, provider.LauncherStops));
+            }
+
+            Assert.False(playniteSession
+                ? await orchestrator.ExitPlayniteGameSessionAsync(version, ct)
+                : await orchestrator.ExitManualGameSessionAfterProcessExitAsync(version, ct));
+            Assert.Equal("Error", orchestrator.CurrentState);
+            Assert.Equal(stopConfirmed ? 1 : 0, attempts);
+            Assert.Equal((1, 1), (provider.InputStops, provider.LauncherStops));
+            Assert.NotNull(GamingSessionRecord.Load());
+
+            Assert.False(await orchestrator.ExitPlayniteGameSessionAsync(version + 1, ct));
+            if (manualReturn)
+                Assert.True(await orchestrator.ExitGamingSessionAsync(ct));
+
+            bool watcherRecovered = await orchestrator.ExitPlayniteGameSessionAsync(version, ct);
+            Assert.Equal(playniteSession && stopConfirmed && !manualReturn, watcherRecovered);
+            Assert.Equal(stopConfirmed ? (playniteSession ? 2 : 1) : 0, attempts);
+            Assert.Equal(manualReturn ? (2, 2) : (1, 1), (provider.InputStops, provider.LauncherStops));
+            Assert.Equal(watcherRecovered || manualReturn ? "AiReady" : "Error", orchestrator.CurrentState);
+            if (watcherRecovered || manualReturn) Assert.Null(GamingSessionRecord.Load());
+            else Assert.NotNull(GamingSessionRecord.Load());
+
+            Assert.False(await orchestrator.ExitPlayniteGameSessionAsync(version, ct));
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
+    private sealed class RecordingProvider(bool confirmLauncherStop) : IInputProvider, IGameLauncherProvider
+    {
+        public string Id => "recording";
+        public string Name => "Recording";
+        public bool IsInstalled => true;
+        public string? ExecutablePath => null;
+        public int InputStops { get; private set; }
+        public int LauncherStops { get; private set; }
+        public Task<bool> StartAsync(GamingProfileDto profile, CancellationToken ct) =>
+            throw new InvalidOperationException("The fixture never starts input.");
+        public Task<bool> LaunchAsync(GamingProfileDto profile, CancellationToken ct) =>
+            throw new InvalidOperationException("The fixture never launches games.");
+        Task<bool> IInputProvider.StopAsync(GamingProfileDto profile, CancellationToken ct)
+        {
+            InputStops++;
+            return Task.FromResult(true);
+        }
+        Task<bool> IGameLauncherProvider.StopAsync(GamingProfileDto profile, CancellationToken ct)
+        {
+            LauncherStops++;
+            return Task.FromResult(confirmLauncherStop);
+        }
+    }
+
     private sealed class InertInput : IInputProvider
     {
         public string Id => "inert";

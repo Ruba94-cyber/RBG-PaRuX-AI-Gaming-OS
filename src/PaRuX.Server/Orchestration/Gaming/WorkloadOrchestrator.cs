@@ -35,6 +35,8 @@ public sealed class WorkloadOrchestrator : BackgroundService
     // Incremented on accepted transitions and explicit Return to AI requests. Polled
     // triggers carry the version they observed so stale async checks cannot restart Gaming.
     private long _transitionVersion;
+    // The watcher may retry only the restore phase of its exact released session.
+    private (long ObservedVersion, long RecoveryVersion)? _playniteAiRestoreRetry;
     // User-initiated Return to AI must not immediately re-enter on the same held trigger.
     private bool _automaticTriggersNeedReset;
 
@@ -371,7 +373,7 @@ public sealed class WorkloadOrchestrator : BackgroundService
 
     /// <summary>Only the exact observed Playnite session may be closed by a process-exit notification.</summary>
     internal Task<bool> ExitPlayniteGameSessionAsync(long observedVersion, CancellationToken ct) =>
-        ExitManualGameSessionAfterProcessExitAsync(observedVersion, ct);
+        ExitObservedGameSessionAfterProcessExitAsync(observedVersion, ct, playniteExit: true);
 
     internal long? ActiveManualGameSessionVersion
     {
@@ -403,9 +405,13 @@ public sealed class WorkloadOrchestrator : BackgroundService
 
     /// <summary>Only the exact manual session version may be auto-closed on process exit.
     /// A late process notification cannot exit a newer manual, local or remote session.</summary>
-    internal async Task<bool> ExitManualGameSessionAfterProcessExitAsync(long observedVersion, CancellationToken ct)
+    internal Task<bool> ExitManualGameSessionAfterProcessExitAsync(long observedVersion, CancellationToken ct) =>
+        ExitObservedGameSessionAfterProcessExitAsync(observedVersion, ct, playniteExit: false);
+
+    private async Task<bool> ExitObservedGameSessionAfterProcessExitAsync(long observedVersion, CancellationToken ct,
+        bool playniteExit)
     {
-        bool restored = await TransitionToAiAsync(userInitiated: false, ct, observedVersion)
+        bool restored = await TransitionToAiAsync(userInitiated: false, ct, observedVersion, playniteExit)
             .ConfigureAwait(false);
         VerifiedGameReturnSignal? notice = null;
         lock (_stateGate)
@@ -668,7 +674,7 @@ public sealed class WorkloadOrchestrator : BackgroundService
     }
 
     private async Task<bool> TransitionToAiAsync(bool userInitiated, CancellationToken ct,
-        long? observedVersion = null)
+        long? observedVersion = null, bool playniteExit = false)
     {
         // Invalidate outstanding automatic trigger checks immediately, before waiting
         // for any in-flight Gaming entry to complete.
@@ -678,22 +684,30 @@ public sealed class WorkloadOrchestrator : BackgroundService
             {
                 _transitionVersion++;
                 _automaticTriggersNeedReset = true;
+                _playniteAiRestoreRetry = null;
             }
         }
 
         await _transitionGate.WaitAsync(ct).ConfigureAwait(false);
-        try { return await TransitionToAiCoreAsync(userInitiated, ct, observedVersion).ConfigureAwait(false); }
+        try { return await TransitionToAiCoreAsync(userInitiated, ct, observedVersion, playniteExit).ConfigureAwait(false); }
         finally { _transitionGate.Release(); }
     }
 
     private async Task<bool> TransitionToAiCoreAsync(bool userInitiated, CancellationToken ct,
-        long? observedVersion)
+        long? observedVersion, bool playniteExit)
     {
         GamingProfileDto profile;
+        bool restoreOnly;
+        long recoveryVersion;
         lock (_stateGate)
         {
-            // An automatic remote disconnect is valid only for the session actually observed.
-            if (observedVersion.HasValue &&
+            if (playniteExit && _activeTriggerId != PlayniteGameTrigger) return false;
+            restoreOnly = playniteExit && _state == "Error" &&
+                _playniteAiRestoreRetry is { } retry && retry.ObservedVersion == observedVersion &&
+                retry.RecoveryVersion == _transitionVersion;
+            // An automatic exit is valid only for the session actually observed, except for
+            // the restore-only retry after both providers confirmed their stop.
+            if (!restoreOnly && observedVersion.HasValue &&
                 (_transitionVersion != observedVersion.Value ||
                  !(_state == "GamingRemote" ||
                    (_state == "GamingLocal" && _activeTriggerId is "manual-game" or PlayniteGameTrigger))))
@@ -703,53 +717,27 @@ public sealed class WorkloadOrchestrator : BackgroundService
             // AiReady, and Return to AI returned here without clearing it (live test: every AI
             // request refused, no way out from the UI).
             if (_state == "RestoringAi" || (_state == "AiReady" && !_runtime.GamingMode)) return true;
-            _transitionVersion++;
-            SetState("ExitingGaming");
+            if (!restoreOnly) _transitionVersion++;
+            recoveryVersion = _transitionVersion;
+            SetState(restoreOnly ? "RestoringAi" : "ExitingGaming");
             profile = _activeProfile ?? _profileStore.GetActiveOrDefault();
         }
 
+        bool restoringResources = false;
         try
         {
-            // 1. Check Quick Resume / Suspend policy if game is running
-            if (!string.Equals(profile.QuickResumePolicy, "off", StringComparison.OrdinalIgnoreCase))
-            {
-                int? activeGamePid = FindOwnedSuspendableGameProcessId();
-                if (activeGamePid.HasValue)
-                {
-                    IGameSuspendProvider suspendProvider = ResolveSuspendProvider(profile.SuspendProvider);
-                    bool suspended = await suspendProvider.SuspendProcessAsync(activeGamePid.Value, ct).ConfigureAwait(false);
-                    if (suspended)
-                    {
-                        long? vram = await MeasureProcessVramMibAsync(activeGamePid.Value).ConfigureAwait(false);
-                        lock (_stateGate)
-                        {
-                            _suspendedProcessId = activeGamePid.Value;
-                            try { _suspendedProcessName = Process.GetProcessById(activeGamePid.Value).ProcessName; } catch { _suspendedProcessName = "GameProcess"; }
-                            _suspendedVramMib = vram;
-                        }
-                    }
-                }
-            }
-
-            // 2. Stop input helper
-            IInputProvider inputProvider = ResolveInputProvider(profile.InputProvider);
-            if (!await inputProvider.StopAsync(profile, ct).ConfigureAwait(false))
-                throw new InvalidOperationException(
-                    $"Gaming input provider '{inputProvider.Id}' did not confirm a safe stop.");
-
-            // 3. Release the launcher provider's PaRuX-owned session resources.
-            // This does not authorize terminating Playnite, Steam or any game.
-            IGameLauncherProvider launcherProvider = ResolveLauncherProvider(profile.LauncherProvider);
-            if (!await launcherProvider.StopAsync(profile, ct).ConfigureAwait(false))
-                throw new InvalidOperationException(
-                    $"Gaming launcher provider '{launcherProvider.Id}' did not confirm a safe stop.");
+            if (!restoreOnly)
+                await ReleaseGamingProvidersAsync(profile, ct).ConfigureAwait(false);
 
             // 4. Restore AI resources
             lock (_stateGate) SetState("RestoringAi");
+            restoringResources = true;
             await RestoreAiResourcesAsync(ct, userInitiated || profile.RestoreAiOnExit, profile.RestoreAiOnExit).ConfigureAwait(false);
+            restoringResources = false;
 
             lock (_stateGate)
             {
+                _playniteAiRestoreRetry = null;
                 GamingSessionRecord.Delete();
                 _activeProfile = null;
                 _activeLauncherId = null;
@@ -769,11 +757,51 @@ public sealed class WorkloadOrchestrator : BackgroundService
         {
             lock (_stateGate)
             {
+                if (restoringResources && playniteExit && observedVersion is long originalVersion &&
+                    _transitionVersion == recoveryVersion && _activeTriggerId == PlayniteGameTrigger)
+                    _playniteAiRestoreRetry = (originalVersion, recoveryVersion);
                 _lastErrorMessage = RestoreErrorPrefix + ex.Message;
                 SetState("Error");
             }
             return false;
         }
+    }
+
+    private async Task ReleaseGamingProvidersAsync(GamingProfileDto profile, CancellationToken ct)
+    {
+        // 1. Check Quick Resume / Suspend policy if game is running
+        if (!string.Equals(profile.QuickResumePolicy, "off", StringComparison.OrdinalIgnoreCase))
+        {
+            int? activeGamePid = FindOwnedSuspendableGameProcessId();
+            if (activeGamePid.HasValue)
+            {
+                IGameSuspendProvider suspendProvider = ResolveSuspendProvider(profile.SuspendProvider);
+                bool suspended = await suspendProvider.SuspendProcessAsync(activeGamePid.Value, ct).ConfigureAwait(false);
+                if (suspended)
+                {
+                    long? vram = await MeasureProcessVramMibAsync(activeGamePid.Value).ConfigureAwait(false);
+                    lock (_stateGate)
+                    {
+                        _suspendedProcessId = activeGamePid.Value;
+                        try { _suspendedProcessName = Process.GetProcessById(activeGamePid.Value).ProcessName; } catch { _suspendedProcessName = "GameProcess"; }
+                        _suspendedVramMib = vram;
+                    }
+                }
+            }
+        }
+
+        // 2. Stop input helper
+        IInputProvider inputProvider = ResolveInputProvider(profile.InputProvider);
+        if (!await inputProvider.StopAsync(profile, ct).ConfigureAwait(false))
+            throw new InvalidOperationException(
+                $"Gaming input provider '{inputProvider.Id}' did not confirm a safe stop.");
+
+        // 3. Release the launcher provider's PaRuX-owned session resources.
+        // This does not authorize terminating Playnite, Steam or any game.
+        IGameLauncherProvider launcherProvider = ResolveLauncherProvider(profile.LauncherProvider);
+        if (!await launcherProvider.StopAsync(profile, ct).ConfigureAwait(false))
+            throw new InvalidOperationException(
+                $"Gaming launcher provider '{launcherProvider.Id}' did not confirm a safe stop.");
     }
 
     public async Task ReleaseResourcesForGamingAsync(CancellationToken ct)
