@@ -92,6 +92,45 @@ public static class PaRuXCompetitiveTargetFixture
             && result.WinnerCachedPromptTokens == 0;
     }
 
+    public static bool ChecksBodyEncoding(string mode, bool expected)
+    {
+        const string frames =
+            "data: {\"model\":\"fixture\",\"metadata\":\"caffè\",\"choices\":[{\"delta\":{\"content\":\"1\"}}]}\r\n\r\n" +
+            "data: {\"choices\":[{\"delta\":{\"content\":\",2\"},\"finish_reason\":\"stop\"}]}\r\n\r\n" +
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":3,\"total_tokens\":43," +
+            "\"prompt_tokens_details\":{\"cached_tokens\":0}}}\r\n\r\n" +
+            "data: [DONE]\r\n\r\n";
+        byte[] body = Encoding.UTF8.GetBytes(frames);
+        switch (mode)
+        {
+            case "utf8-bom":
+                body = Encoding.UTF8.GetPreamble().Concat(body).ToArray();
+                break;
+            case "bad-metadata":
+                int firstByte = Array.IndexOf(body, (byte)0xC3);
+                if (firstByte < 0) throw new InvalidOperationException("The multibyte fixture is missing.");
+                body[firstByte] = 0xFF;
+                break;
+            case "bad-tail":
+                body = body.Concat(Encoding.UTF8.GetBytes(": diagnostic ")).Concat(new byte[] { 0xEF, 0xBB }).ToArray();
+                break;
+            case "utf16-bom":
+                body = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(frames)).ToArray();
+                break;
+            case "utf8":
+                break;
+            default:
+                throw new InvalidOperationException("Unrecognized fixture.");
+        }
+        var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(body) };
+        response.Content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
+        var result = Invoke(response);
+        return expected
+            ? result.Success && result.VisibleTimingComplete && result.ExactVisibleOutput
+                && result.WinnerCachedPromptTokens == 0 && result.WinnerCompletionTokens == 3
+            : !result.Success && !result.VisibleTimingComplete && !result.Comparable && result.WinnerCompletionTokens == 0;
+    }
+
     private static PaRuXBenchResult Invoke(HttpResponseMessage response)
     {
         const string target = "https://fixture.invalid/v1/chat/completions";
@@ -124,6 +163,11 @@ $cases = [ordered]@{
     '307 is inconclusive, and not read' = [PaRuXCompetitiveTargetFixture]::RefusesRedirect(307)
     '308 is inconclusive, and not read' = [PaRuXCompetitiveTargetFixture]::RefusesRedirect(308)
     'direct exact receipt remains comparable' = [PaRuXCompetitiveTargetFixture]::RetainsDirectReceipt()
+    'canonical UTF-8 body remains comparable' = [PaRuXCompetitiveTargetFixture]::ChecksBodyEncoding('utf8', $true)
+    'UTF-8 preamble stays compatible' = [PaRuXCompetitiveTargetFixture]::ChecksBodyEncoding('utf8-bom', $true)
+    'corrupt UTF-8 in ignored metadata cannot certify a win' = [PaRuXCompetitiveTargetFixture]::ChecksBodyEncoding('bad-metadata', $false)
+    'incomplete UTF-8 after terminal marker cannot certify a win' = [PaRuXCompetitiveTargetFixture]::ChecksBodyEncoding('bad-tail', $false)
+    'UTF-16 preamble cannot switch benchmark response encoding' = [PaRuXCompetitiveTargetFixture]::ChecksBodyEncoding('utf16-bom', $false)
 }
 $failures = 0
 foreach ($case in $cases.GetEnumerator()) {

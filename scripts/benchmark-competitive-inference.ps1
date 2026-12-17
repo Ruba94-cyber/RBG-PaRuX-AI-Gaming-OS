@@ -503,8 +503,12 @@ public static class PaRuXCompetitiveHttpBench
                             return result;
                         }
 
+                        // Allow an optional UTF-8 preamble, but never switch encodings
+                        // or repair invalid bytes that could corrupt benchmark evidence.
                         using (Stream stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                        using (var reader = new StreamReader(stream, Encoding.UTF8))
+                        using (var reader = new StreamReader(stream,
+                            new UTF8Encoding(encoderShouldEmitUTF8Identifier: true, throwOnInvalidBytes: true),
+                            detectEncodingFromByteOrderMarks: false))
                         {
                             while (true)
                             {

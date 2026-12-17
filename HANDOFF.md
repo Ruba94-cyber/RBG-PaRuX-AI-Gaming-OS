@@ -1,3 +1,9 @@
+## 2026-12-17 — Require strict UTF-8 for competitive inference response evidence
+
+The existing competitive inference stream reader validates UTF-8, accepts an optional UTF-8 preamble, and does not auto-switch encodings. Three corrupt synthetic responses that previously produced exact credit are now inconclusive. The embedded production transport passed 12/12 in-memory cases (base 9/12), the offline matrix/clock checks passed 263/263, and release-plan contracts passed 7/7. No live model, provider or hardware benchmark was run.
+
+Base `8eb93b41e`.
+
 ## 2026-12-17 — Rescue Playnite launcher focus when a command becomes busy
 
 The Playnite launcher captures a currently focused Home command before disabling its busy action controls. The existing deferred rescue keeps a replacement focus and never activates another action. Exact-method inert tests passed 7/7 vs 6/7 on base; both source-wiring tests and the 7/7 release-plan contracts passed. Whole edited C# syntax verified. Native WinUI, controller and Playnite operation remain NOT RUN.
