@@ -146,7 +146,7 @@ public sealed class ChatProxyService
 
         // Document chat: deterministic lookup / explicit "not enough information" are answered here without a model; otherwise
         // the normal pipeline runs with the passages and a grounding instruction.
-        bool documentMode = !request.ContinueFinalMessage && request.Documents is { Enabled: true };
+        bool documentMode = IsDocumentChat(request);
         if (documentMode)
         {
             string documentQuestion = request.Messages.LastOrDefault(m => m.Role == "user")?.Content ?? string.Empty;
@@ -369,8 +369,12 @@ public sealed class ChatProxyService
                 request.IncludeConversationHistory, cancellationToken, request.Documents,
                 ContextEngineService.CharactersForContextWindow(windowForContext, replyReserveTokens));
             trace?.Mark("retrieval");
-            ApplyContextPack(request, context.Pack);
-            if (documentMode) PaRuX.Server.Knowledge.DocumentChatPlanner.ApplyGrounding(request);
+            if (documentMode)
+            {
+                if (!await TryApplyDocumentContextAsync(request, context.Pack, downstream, cancellationToken))
+                    return;
+            }
+            else ApplyContextPack(request, context.Pack);
             sources = DisplaySources(context.Pack);
             // Document questions are answered from the cited passages only. Tool definitions (about 1,200 tokens) add nothing there and, on a
             // 2,048-token window chosen under memory pressure, left no room for the passages and the reply.
@@ -1251,6 +1255,7 @@ public sealed class ChatProxyService
     internal static bool ShouldUseLowLatencyPath(
         ChatCompletionRequest request, SkillRouteResult routed, bool hasVisualInput) =>
         request.PreferLowLatency
+        && !IsDocumentChat(request)
         && !hasVisualInput
         && string.IsNullOrWhiteSpace(request.SkillId)
         && (routed.Skill == null || string.Equals(routed.Skill.Id, "general", StringComparison.OrdinalIgnoreCase));
@@ -1964,6 +1969,34 @@ public sealed class ChatProxyService
         .Where(label => !string.IsNullOrWhiteSpace(label))
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToList();
+
+    internal const string DocumentPromptEvidenceUnavailable =
+        "PaRuX could not confirm any usable passage in the selected documents for this reply, so it did not send the question to a model. "
+        + "Try again or check that the right folders are selected and indexed.";
+
+    private static bool IsDocumentChat(ChatCompletionRequest request) =>
+        !request.ContinueFinalMessage && request.Documents is { Enabled: true };
+
+    internal static async Task<bool> TryApplyDocumentContextAsync(
+        ChatCompletionRequest request, ContextPackDto pack, HttpResponse downstream, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        // The preliminary plan authorized reasoning, not sending its old passages. Require evidence in the
+        // actual second-pass prompt after budgeting: history, ledger entries and empty excerpts do not qualify.
+        if (string.IsNullOrWhiteSpace(pack.PromptText) || !pack.Items.Any(item =>
+            (item.Kind is "rag" or "rag_web") && !string.IsNullOrWhiteSpace(item.Content) && item.Content.Trim() != "…"))
+        {
+            await PaRuX.Server.Knowledge.DocumentChatResponder.WriteAsync(downstream, request.Stream,
+                new(PaRuX.Server.Knowledge.DocumentChatKind.NotEnoughInformation,
+                    DocumentPromptEvidenceUnavailable, Array.Empty<string>(), []),
+                cancellationToken);
+            return false;
+        }
+
+        ApplyContextPack(request, pack);
+        PaRuX.Server.Knowledge.DocumentChatPlanner.ApplyGrounding(request);
+        return true;
+    }
 
     internal static void ApplyContextPack(ChatCompletionRequest request, ContextPackDto pack)
     {

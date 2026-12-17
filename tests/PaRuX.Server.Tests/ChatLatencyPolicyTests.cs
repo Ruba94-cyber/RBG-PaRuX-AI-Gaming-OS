@@ -45,6 +45,23 @@ public sealed class ChatLatencyPolicyTests
         Assert.False(ChatProxyService.ShouldUseLowLatencyPath(forced, GeneralRoute(), hasVisualInput: false));
     }
 
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, true)]
+    public void Low_latency_can_skip_optional_context_but_never_scoped_document_evidence(
+        bool documentsEnabled, bool continuation, bool expected)
+    {
+        var request = new ChatCompletionRequest
+        {
+            PreferLowLatency = true,
+            Documents = new ChatDocumentScope { Enabled = documentsEnabled },
+            ContinueFinalMessage = continuation
+        };
+
+        Assert.Equal(expected, ChatProxyService.ShouldUseLowLatencyPath(request, GeneralRoute(), hasVisualInput: false));
+    }
+
     [Fact]
     public void Auto_selected_specialist_skill_keeps_its_full_context_path()
     {

@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep Document Chat local when its final prompt has no passages
+
+- BIC-08: The ordinary or low-latency document turn requires a current indexed passage in the actual budgeted prompt before model dispatch. A previously authorized planning answer cannot justify sending an empty second retrieval. Metadata-only or empty text and history cannot qualify. Explicit saved web documents already indexed under the selected local folders keep their existing untrusted-data classification; no live web or tool discovery is added.
+- Validation against the patch on 31e399e: 100/100 focused managed checks, including real local SQLite/synthetic documents, first-plan/second-context transition, local non-model JSON/SSE replies and latency policy. Seven plan contracts passed. Full proxy/native Windows, Office and actual inference: NOT RUN.
+
 ## 2026-12-17 — Admit only the exact uploaded update assets
 
 - BIC-07: Both the MSI and signed envelope must declare the numeric ID in the previously validated GitHub asset URL and report the exact uploaded state. An inconsistent ID or leftover starter asset cannot become an install offer; release information remains visible for otherwise valid metadata. The [GitHub assets contract](https://docs.github.com/en/rest/releases/assets) supplements, not replaces, existing signature and install authorization checks.

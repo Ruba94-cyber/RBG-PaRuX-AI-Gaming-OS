@@ -190,6 +190,10 @@ public sealed class ContextEngineService
             pack = await BuildCoreAsync(buildRequest, skill, webRequired, cancellationToken).ConfigureAwait(false);
         }
 
+        // The proxy never advertises tool schemas for Document Chat. Do not query MCP just to discard
+        // schemas, particularly when scoped evidence was retired and the answer will be local.
+        if (documentMode) return new ChatContextResult(pack, new JsonArray());
+
         IReadOnlyCollection<string>? allowedTools = skill == null ? null : skill.AllowedTools;
         // A short plain question under the default skill cannot use the built-in tools; sending their schemas costs ~900 prompt tokens.
         if (ToolSchemaIntentGate.CanOmitToolSchemas(query, skill?.Id))
@@ -263,7 +267,9 @@ public sealed class ContextEngineService
         {
             // Scoped document chat: only the chosen sources, position-bearing citations, nothing else mixed in.
             IReadOnlyList<PaRuX.Server.Knowledge.KnowledgeHit> scoped =
-                FitPassagesToBudget(PaRuX.Server.Knowledge.DocumentChatPlanner.Search(request.Query, 6, request.DocumentScope!.SourceIds, ct: cancellationToken), maxCharacters);
+                FitPassagesToBudget(PaRuX.Server.Knowledge.DocumentChatPlanner.Search(
+                    request.Query, 6, request.DocumentScope!.SourceIds, ct: cancellationToken)
+                    .Where(PaRuX.Server.Knowledge.DocumentExactEvidence.IsPassage).ToList(), maxCharacters);
             groups.Add(scoped.Select(BuildIndexedDocumentCandidate).ToList());
         }
         if (ragTask != null) groups.Add(await ragTask.ConfigureAwait(false));
