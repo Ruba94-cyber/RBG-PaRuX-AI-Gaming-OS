@@ -1,3 +1,8 @@
+## 2026-12-17 — Guard Documents folder intake across navigation
+
+- BIC-08: The native folder selection, folder drops and existing broad-location review stay tied to one current Documents visit. Indexing requests require the exact confirmed locator and source identity. The result distinguishes registered-disabled, index-acknowledged and indexing-unconfirmed. A request already sent may have committed; no automatic removal or rollback occurs. Ordinary file intake and existing local routes are unchanged.
+- Validation: 31/31 linked checks, including original temporary file/SQLite coverage and new synthetic directory coordinator cases. Parent 15/15 existing cases, plus expected failure of the new folder-route invariant; two production syntax checks and active execution-plan contract 7/7. Live WinUI picker, Core and indexing remain NOT RUN.
+
 ## 2026-12-17 — Reuse one comic visual description with explicit new direction
 
 - BIC-13: An exact saved-chat command reuses one existing panel's visual description verbatim as the prefix plus the user-supplied new visual direction. Only the destination description changes. Captions, order, original rendered images and prior drafts/undo remain intact. Decline missing or duplicate direction/over-limit, unsaved, ambiguous and retired selections. Save against the exact durable predecessor; this is the same local checkpoint used by other literal comic revisions, eligible for the next ordinary complete-conversation sync.

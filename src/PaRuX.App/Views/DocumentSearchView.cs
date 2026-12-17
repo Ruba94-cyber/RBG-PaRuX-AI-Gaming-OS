@@ -91,6 +91,7 @@ namespace PaRuX.Views
         private long _folderVisit;
         private bool _fileImportPending;
         private readonly DocumentFileImportVisit _fileImportVisit = new();
+        private readonly DocumentFolderIntakeVisit _folderIntakeVisit = new();
         private Action? _retireFolderRemoval;
         private Action? _recheckFolderRemoval;
 
@@ -423,6 +424,7 @@ namespace PaRuX.Views
             _shown = false;
             _folderVisit++;
             _fileImportVisit.Retire();
+            _folderIntakeVisit.Retire();
             _folderPagerFocus = null;
             foreach (FolderRowUi row in _rows.Values)
             {
@@ -823,16 +825,23 @@ namespace PaRuX.Views
 
         private async Task AddFolderAsync()
         {
+            using var visit = _folderIntakeVisit.Begin(CaptureFileImportVisit());
+            if (visit is null) return;
             try
             {
                 var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
                 picker.FileTypeFilter.Add("*");
                 WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
                 var folder = await picker.PickSingleFolderAsync();
-                if (folder == null) return;
-                await AddFolderPathAsync(folder.Path);
+                if (!visit.IsCurrent() || folder == null) return;
+                if (await AddFolderPathAsync(folder.Path, visit) is { } outcome && visit.IsCurrent())
+                    _status.Text = outcome;
             }
-            catch (Exception ex) { _status.Text = T("Could not add the folder: ", "Impossibile aggiungere la cartella: ") + ex.Message; }
+            catch (Exception)
+            {
+                if (visit.IsCurrent())
+                    _status.Text = T("Could not select or add the folder.", "Impossibile selezionare o aggiungere la cartella.");
+            }
         }
 
         private Func<bool> CaptureFileImportVisit()
@@ -914,6 +923,7 @@ namespace PaRuX.Views
             if (_fileImportPending || !current()) return;
             var deferral = e.GetDeferral();
             _fileImportPending = true;
+            DocumentFolderIntakeVisit.Lease? folderVisit = null;
             try
             {
                 IReadOnlyList<Windows.Storage.IStorageItem> items = await e.DataView.GetStorageItemsAsync();
@@ -921,18 +931,35 @@ namespace PaRuX.Views
                 DropPlan plan = await PlanDropAsync(items);
                 if (!current()) return;
                 var files = new List<string>();
+                var folderOutcomes = new List<string>();
+                void AddFolderOutcome(string? outcome)
+                {
+                    if (outcome != null && !folderOutcomes.Contains(outcome)) folderOutcomes.Add(outcome);
+                }
                 for (int i = 0; i < items.Count && i < plan.Decisions.Count; i++)
                 {
                     if (!current()) return;
                     if (!plan.Decisions[i].Accepted) continue;
-                    if (items[i] is Windows.Storage.StorageFolder dropped) await AddFolderPathAsync(dropped.Path);
+                    if (items[i] is Windows.Storage.StorageFolder dropped)
+                    {
+                        folderVisit ??= _folderIntakeVisit.Begin(current);
+                        if (folderVisit is not null) AddFolderOutcome(await AddFolderPathAsync(dropped.Path, folderVisit));
+                        else if (current())
+                            AddFolderOutcome(T("Finish the other folder selection first.", "Completa prima l’altra selezione della cartella."));
+                    }
                     else if (items[i] is Windows.Storage.StorageFile file) files.Add(file.Path);
                 }
                 if (files.Count > 0) await ImportDocumentFilesAsync(files, current);
+                if (current() && folderOutcomes.Count > 0)
+                {
+                    if (files.Count > 0 && !string.IsNullOrEmpty(_status.Text)) folderOutcomes.Add(_status.Text);
+                    _status.Text = string.Join(" ", folderOutcomes);
+                }
                 if (current() && plan.Rejected.Count > 0)
                 {
                     string refused = plan.RejectedSummary(UiText.IsItalian);
-                    _status.Text = files.Count > 0 && !string.IsNullOrEmpty(_status.Text) ? _status.Text + " " + refused : refused;
+                    _status.Text = (files.Count > 0 || folderOutcomes.Count > 0) && !string.IsNullOrEmpty(_status.Text)
+                        ? _status.Text + " " + refused : refused;
                 }
             }
             catch (Exception)
@@ -941,6 +968,7 @@ namespace PaRuX.Views
             }
             finally
             {
+                folderVisit?.Dispose();
                 _fileImportPending = false;
                 deferral.Complete();
             }
@@ -993,33 +1021,58 @@ namespace PaRuX.Views
             if (current()) _status.Text = staged.Summary(state, UiText.IsItalian);
         }
 
-        private async Task AddFolderPathAsync(string folderPath)
+        private async Task<string?> AddFolderPathAsync(string folderPath, DocumentFolderIntakeVisit.Lease visit)
         {
-            try
-            {
-                RagSourceDto source;
-                try { source = await RagClient.Current.AddSourceAsync(folderPath, CancellationToken.None); }
-                catch (SensitiveFolderException blocked) when (blocked.Code == "sensitive_blocked")
-                {
-                    _status.Text = T("This folder is not indexed: ", "Questa cartella non viene indicizzata: ") + blocked.Message;
-                    return;
-                }
-                catch (SensitiveFolderException consent) when (consent.Code == "consent_required")
-                {
-                    var dialog = new ContentDialog
-                    {
-                        XamlRoot = XamlRoot, Title = T("Index this broad location?", "Indicizzare questa posizione ampia?"),
-                        Content = new TextBlock { Text = consent.Message + "\n\n" + folderPath, TextWrapping = TextWrapping.Wrap },
-                        PrimaryButtonText = T("Index it", "Indicizza"), CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
-                    };
-                    AutomationProperties.SetAutomationId(dialog, "DocSearch_Consent_Dialog");
-                    if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-                    source = await RagClient.Current.AddSourceAsync(folderPath, CancellationToken.None, consentSensitive: true);
-                }
-                await KnowledgeClient.Current.StartAsync(source.Id, CancellationToken.None);
+            DocumentFolderIntakeResult result = await DocumentFolderIntake.RunAsync(folderPath, visit,
+                (path, consent, ct) => RagClient.Current.AddSourceAsync(path, ct, consentSensitive: consent),
+                (path, reason, ct) => ReviewBroadFolderIntakeAsync(path, reason, visit, ct),
+                (id, ct) => KnowledgeClient.Current.StartAsync(id, ct));
+            if (!visit.IsCurrent() || result is DocumentFolderIntakeResult.Cancelled or DocumentFolderIntakeResult.Retired) return null;
+            if (result is DocumentFolderIntakeResult.IndexAcknowledged or DocumentFolderIntakeResult.RegisteredDisabled
+                or DocumentFolderIntakeResult.RegisteredIndexUnconfirmed)
                 await RefreshFoldersAsync(true, retryIfBusy: true);
-            }
-            catch (Exception ex) { _status.Text = T("Could not add the folder: ", "Impossibile aggiungere la cartella: ") + ex.Message; }
+            if (!visit.IsCurrent()) return null;
+            return result switch
+            {
+                DocumentFolderIntakeResult.IndexAcknowledged => T(
+                    "Folder registered. The indexing request was acknowledged; wait for its status before searching.",
+                    "Cartella registrata. La richiesta di indicizzazione è stata ricevuta; attendi lo stato prima di cercare."),
+                DocumentFolderIntakeResult.RegisteredDisabled => T(
+                    "Folder registered but disabled. Indexing was not requested.",
+                    "Cartella registrata ma disattivata. L’indicizzazione non è stata richiesta."),
+                DocumentFolderIntakeResult.RegisteredIndexUnconfirmed => T(
+                    "Folder registered, but indexing was not confirmed. Check the folder row before retrying.",
+                    "Cartella registrata, ma l’indicizzazione non è stata confermata. Controlla la riga della cartella prima di riprovare."),
+                DocumentFolderIntakeResult.Blocked => T(
+                    "This protected folder is not eligible for indexing.", "Questa cartella protetta non è idonea all’indicizzazione."),
+                DocumentFolderIntakeResult.Invalid => T("Choose a valid folder.", "Scegli una cartella valida."),
+                _ => T("Folder registration was not confirmed. Check the folder list before retrying.",
+                    "La registrazione della cartella non è stata confermata. Controlla l’elenco prima di riprovare.")
+            };
+        }
+
+        private async Task<bool> ReviewBroadFolderIntakeAsync(string folderPath, string reason, DocumentFolderIntakeVisit.Lease visit,
+            CancellationToken ct)
+        {
+            if (!visit.IsCurrent() || XamlRoot is not { } root) return false;
+            var dialog = new ContentDialog
+            {
+                XamlRoot = root, Title = T("Index this broad location?", "Indicizzare questa posizione ampia?"),
+                Content = new TextBlock { Text = reason + "\n\n" + folderPath, TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = T("Index it", "Indicizza"), CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
+            };
+            AutomationProperties.SetAutomationId(dialog, "DocSearch_Consent_Dialog");
+            using var retire = ct.Register(() =>
+            {
+                void Hide()
+                {
+                    try { dialog.Hide(); }
+                    catch (InvalidOperationException) { }
+                }
+                if (DispatcherQueue.HasThreadAccess) Hide();
+                else DispatcherQueue.TryEnqueue(Hide);
+            });
+            return visit.IsCurrent() && await dialog.ShowAsync() == ContentDialogResult.Primary && visit.IsCurrent();
         }
 
         private void UpdateSearchScopeLabel()
