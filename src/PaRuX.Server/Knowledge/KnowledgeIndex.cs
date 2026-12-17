@@ -516,7 +516,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             if (info.Length > admittedFileBytes) { skipped++; AddProblem(Rel(root, file), "skipped", "Larger than the configured size limit."); continue; }
 
             long ticks = info.LastWriteTimeUtc.Ticks;
-            (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion, bool oldArchiveProjection, ProjectionDiagnostic diagnostic, bool oldDelimitedLabel)? existing = Lookup(sourceId, file);
+            (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion, bool oldArchiveProjection, ProjectionDiagnostic diagnostic, bool oldDelimitedLabel, string? legacyTxtLabel)? existing = Lookup(sourceId, file);
             bool delimitedPath = Path.GetExtension(file).ToLowerInvariant() is ".csv" or ".tsv" or ".tab" or ".psv";
             bool warmDelimitedNameMismatch = delimitedPath && existing is { oldDelimitedLabel: true };
             bool imageOcrPath = ImageOcrExtractor.IsImagePath(file);
@@ -549,7 +549,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             // Retrying must re-open it even when the file metadata and digest still match.
             bool refreshParser = existing is { } old
                 && (recoverPdfOcr || old.failed || NeedsOcrRefresh(old.ocrMode, old.textProjection) || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null || additiveExisting);
-            if (existing is { } e && e.size == info.Length && e.mtime == ticks && !e.previousIndexedVersion && !refreshParser && !warmDelimitedNameMismatch)
+            if (existing is { } e && e.size == info.Length && e.mtime == ticks && !e.previousIndexedVersion && !refreshParser && !warmDelimitedNameMismatch && e.legacyTxtLabel == null)
             {
                 RecordProjectionProblems(file, e.diagnostic);
                 unchanged++;
@@ -573,6 +573,23 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             }
 
             await Checkpoint().ConfigureAwait(false);
+            if (existing is { legacyTxtLabel: { } oldLabel } legacy && legacy.hash == hash)
+            {
+                ExtractedDocument? projection = await ReplaceLegacyTextCsvAsync(sourceId, legacy.id, file, oldLabel,
+                    info.Length, ticks, hash, limits, priority, Checkpoint, ct).ConfigureAwait(false);
+                if (projection == null)
+                {
+                    MarkPreviousIndexedVersion(legacy.id, sourceId, file, hash);
+                    failed++;
+                    AddProblem(Rel(root, file), "changed", "Could not verify the replacement table projection. Search results are from the previous index; retry this source.");
+                }
+                else
+                {
+                    indexed++;
+                    RecordProjectionProblems(file, new(projection.Note, false, projection.Truncated, false, 0));
+                }
+                continue;
+            }
             if (existing is { } same && same.hash == hash && !refreshParser)
             {
                 if (warmDelimitedNameMismatch)
@@ -894,7 +911,20 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         }
     }
 
-    private (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion, bool oldArchiveProjection, ProjectionDiagnostic diagnostic, bool oldDelimitedLabel)? Lookup(string sourceId, string path)
+    // Old cross-extension moves changed only the row's path/name. Restrict
+    // this repair to plain TXT text projections with a canonical synthetic
+    // .txt filename witness under an actual .csv row; unknown fallbacks stay untouched.
+    private const string LegacyTxtCsvLabelSql = @"CASE WHEN f.extractor='text' AND f.tier='Text'
+  AND LOWER(SUBSTR(f.name,-4))='.csv' THEN (
+    SELECT k.text FROM kn_chunks k WHERE k.file_id=f.id AND k.ord=0 AND k.heading='file name'
+      AND k.page IS NULL AND k.sheet IS NULL AND k.cell_range IS NULL AND k.slide IS NULL
+      AND k.archive_member_path IS NULL AND k.embedding IS NULL AND k.char_offset=0
+      AND SUBSTR(k.text,1,6)='File: ' AND LENGTH(k.text)>10 AND LOWER(SUBSTR(k.text,-4))='.txt'
+      AND INSTR(SUBSTR(k.text,7),'/')=0 AND INSTR(SUBSTR(k.text,7),CHAR(92))=0
+      AND INSTR(k.text,CHAR(0))=0 AND (SELECT COUNT(*) FROM kn_chunks h WHERE h.file_id=f.id AND h.ord=0)=1
+      LIMIT 1) END";
+
+    private (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion, bool oldArchiveProjection, ProjectionDiagnostic diagnostic, bool oldDelimitedLabel, string? legacyTxtLabel)? Lookup(string sourceId, string path)
     {
         lock (_gate)
         {
@@ -908,14 +938,15 @@ COALESCE((SELECT SUBSTR(k.text,1,6)='File: ' AND k.text<>'File: ' || $name FROM 
   WHERE k.file_id=f.id AND k.ord=0 AND k.heading='file name' LIMIT 1),0) ELSE 0 END";
             cmd.CommandText = "SELECT id,size,mtime_ticks,hash,ocr_mode,extractor,tier,previous_indexed_version, "
                 + WithheldArchiveProjectionSql + ",note,projection_truncated,pdf_empty_pages,pdf_ocr_available,pdf_ocr_last_unimproved_ticks,"
-                + oldDelimitedLabel + " FROM kn_files f WHERE source_id=$s AND path=$p;";
+                + oldDelimitedLabel + ", CASE WHEN f.name=$name THEN " + LegacyTxtCsvLabelSql
+                + " END FROM kn_files f WHERE source_id=$s AND path=$p;";
             cmd.Parameters.AddWithValue("$s", sourceId); cmd.Parameters.AddWithValue("$p", path);
             cmd.Parameters.AddWithValue("$name", Path.GetFileName(path));
             using SqliteDataReader r = cmd.ExecuteReader();
             return r.Read() ? (r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetString(3), r.GetInt32(4) != 0,
                 r.IsDBNull(5) ? string.Empty : r.GetString(5), r.GetString(6) == nameof(DocumentTier.Failed),
                 r.GetString(6) is nameof(DocumentTier.Structured) or nameof(DocumentTier.Text), r.GetInt64(7) != 0, r.GetInt64(8) != 0,
-                ReadProjectionDiagnostic(r, 5, 6, 9), r.GetInt64(14) != 0) : null;
+                ReadProjectionDiagnostic(r, 5, 6, 9), r.GetInt64(14) != 0, r.IsDBNull(15) ? null : r.GetString(15)) : null;
         }
     }
 
@@ -936,7 +967,8 @@ COALESCE((SELECT SUBSTR(k.text,1,6)='File: ' AND k.text<>'File: ' || $name FROM 
             const string twinFormat = " AND (($odfExtension IS NULL AND (f.extractor IS NULL OR f.extractor NOT IN ($odfPrior,$odfCurrent)))"
                 + " OR ($odfExtension IS NOT NULL AND f.extractor IN ($odfPrior,$odfCurrent) AND LOWER(SUBSTR(f.name,-4))=$odfExtension))";
             cmd.CommandText = "SELECT id,path,extractor,tier, " + WithheldArchiveProjectionSql
-                + ",previous_indexed_version,note,projection_truncated,pdf_empty_pages,pdf_ocr_available,pdf_ocr_last_unimproved_ticks,ocr_mode FROM kn_files f WHERE source_id=$s AND hash=$h AND path<>$p AND kn_same_projection_extension(f.name,$name)" + twinFormat + " ORDER BY id LIMIT 1;";
+                + ",previous_indexed_version,note,projection_truncated,pdf_empty_pages,pdf_ocr_available,pdf_ocr_last_unimproved_ticks,ocr_mode FROM kn_files f WHERE source_id=$s AND hash=$h AND path<>$p AND kn_same_projection_extension(f.name,$name)" + twinFormat
+                + " AND (" + LegacyTxtCsvLabelSql + ") IS NULL ORDER BY id LIMIT 1;";
             cmd.Parameters.AddWithValue("$s", sourceId); cmd.Parameters.AddWithValue("$h", hash); cmd.Parameters.AddWithValue("$p", excludePath);
             cmd.Parameters.AddWithValue("$name", Path.GetFileName(excludePath));
             cmd.Parameters.AddWithValue("$odfPrior", OpenDocumentExtractor.PriorName);
@@ -1317,8 +1349,49 @@ WHERE file_id=$f AND id>$after ORDER BY id LIMIT 256;";
         del.ExecuteNonQuery();
     }
 
-    private void Store(string sourceId, string path, FileInfo info, long ticks, string hash, ExtractedDocument doc,
-        long? duplicateOf, long? existingId, bool ocrMode, CancellationToken refreshCancellation)
+    private sealed record LegacyCsvReplacement(string OldLabel, Func<bool> IsCurrent);
+
+    private async Task<ExtractedDocument?> ReplaceLegacyTextCsvAsync(string sourceId, long id, string path,
+        string oldLabel, long size, long ticks, string hash, ExtractionLimits limits, ThreadPriority priority,
+        Func<Task> checkpoint, CancellationToken ct)
+    {
+        if (size > limits.MaxStructuredFileBytes) return null;
+        var observed = new FileInfo(path);
+        try
+        {
+            await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
+            bool StillObserved()
+            {
+                observed.Refresh();
+                return observed.Exists && observed.Length == size && observed.LastWriteTimeUtc.Ticks == ticks
+                    && file.Length == size && File.GetLastWriteTimeUtc(file.SafeFileHandle).Ticks == ticks;
+            }
+            if (!StillObserved() || !string.Equals(hash,
+                await HashStreamAsync(file, ct, checkpoint, null).ConfigureAwait(false), StringComparison.Ordinal))
+                return null;
+            await checkpoint().ConfigureAwait(false);
+            ExtractedDocument doc = await LowPriorityRunner.Run(() =>
+            {
+                file.Position = 0;
+                var sink = new ExtractionSink(limits, ct);
+                var csv = new CsvExtractor();
+                csv.Read(file, Path.GetFileName(path), sink);
+                return sink.Build(path, csv.Name);
+            }, priority, ct).ConfigureAwait(false);
+            await checkpoint().ConfigureAwait(false);
+            if (doc.Tier != DocumentTier.Structured || !StillObserved()) return null;
+            return Store(sourceId, path, observed, ticks, hash, doc, null, id, false, ct,
+                new LegacyCsvReplacement(oldLabel, StillObserved)) ? doc : null;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException || ex is IOException && !IsIndexDiskFull(ex))
+        {
+            return null;
+        }
+    }
+
+    private bool Store(string sourceId, string path, FileInfo info, long ticks, string hash, ExtractedDocument doc,
+        long? duplicateOf, long? existingId, bool ocrMode, CancellationToken refreshCancellation,
+        LegacyCsvReplacement? legacyCsv = null)
     {
         refreshCancellation.ThrowIfCancellationRequested();
         var chunks = new List<(string text, DocumentPosition pos)>();
@@ -1331,7 +1404,20 @@ WHERE file_id=$f AND id>$after ORDER BY id LIMIT 256;";
         {
             refreshCancellation.ThrowIfCancellationRequested();
             using SqliteConnection c = Open();
-            using SqliteTransaction tx = c.BeginTransaction();
+            using SqliteTransaction tx = c.BeginTransaction(deferred: false);
+            if (legacyCsv != null)
+            {
+                using SqliteCommand guard = c.CreateCommand();
+                guard.Transaction = tx;
+                guard.CommandText = "SELECT (" + LegacyTxtCsvLabelSql + ") FROM kn_files f"
+                    + " WHERE id=$id AND source_id=$source AND path=$path AND name=$name AND hash=$hash;";
+                guard.Parameters.AddWithValue("$id", existingId!.Value);
+                guard.Parameters.AddWithValue("$source", sourceId);
+                guard.Parameters.AddWithValue("$path", path);
+                guard.Parameters.AddWithValue("$name", Path.GetFileName(path));
+                guard.Parameters.AddWithValue("$hash", hash);
+                if (guard.ExecuteScalar() as string != legacyCsv.OldLabel || !legacyCsv.IsCurrent()) return false;
+            }
             if (existingId.HasValue) { DeleteChunks(c, tx, existingId.Value); using var del = c.CreateCommand(); del.Transaction = tx; del.CommandText = "DELETE FROM kn_files WHERE id=$i;"; del.Parameters.AddWithValue("$i", existingId.Value); del.ExecuteNonQuery(); }
             long fileId;
             using (SqliteCommand ins = c.CreateCommand())
@@ -1380,7 +1466,9 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
                 f2.ExecuteNonQuery();
             }
             refreshCancellation.ThrowIfCancellationRequested();
+            if (legacyCsv != null && !legacyCsv.IsCurrent()) return false;
             tx.Commit();
+            return true;
         }
     }
 

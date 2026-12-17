@@ -754,6 +754,155 @@ UPDATE kn_chunks SET sheet='unproved.csv' WHERE ord>0 AND $ambiguous=1;";
         Assert.Equal(before["peer.csv"].Position, competing.Position);
     }
 
+    [Fact]
+    public async Task Warm_txt_projection_at_csv_path_is_reparsed_with_new_position_ids()
+    {
+        W("unrelated.txt", "unrelated plain reference");
+        W("healthy.csv", "Name,Value\nseparate,85\n");
+        var legacy = await StageLegacyTxtCsvMove();
+        var before = _index.ScanChunks(["s1"], 10).ToDictionary(hit => hit.FileName);
+        using var reopened = new KnowledgeIndex(Path.Combine(_root, "knowledge.db"));
+        var sweep = await reopened.IndexFolderAsync("s1", _docs);
+        Assert.Equal(1, sweep.Indexed);
+        Assert.Equal(2, sweep.Unchanged);
+        var after = reopened.ScanChunks(["s1"], 10).ToDictionary(hit => hit.FileName);
+        var table = after[Path.GetFileName(legacy.Path)];
+        Assert.NotEqual(legacy.Body.ChunkId, table.ChunkId);
+        Assert.NotEqual(legacy.FileId, Assert.Single(reopened.FindFiles("legacy.csv", ["s1"])).Id);
+        Assert.False(table.IsPreviousIndexedVersion);
+        Assert.Equal("legacy.csv", table.Position.Sheet);
+        Assert.Equal("rows 1-2", table.Position.CellRange);
+        Assert.Contains("Name=calibrationmarker", table.Text);
+        Assert.Equal(before["unrelated.txt"].ChunkId, after["unrelated.txt"].ChunkId);
+        Assert.Equal(before["healthy.csv"].ChunkId, after["healthy.csv"].ChunkId);
+    }
+
+    [Theory]
+    [InlineData("File: legacy.csv")]
+    [InlineData("File: earlier.csv")]
+    [InlineData("File: folder/legacy.txt")]
+    public async Task Legacy_plain_csv_without_an_exact_old_txt_basename_stays_untouched(string label)
+    {
+        var legacy = await StageLegacyTxtCsvMove();
+        UpdateLegacyTxtCsvHeader(label);
+        var sweep = await Index();
+        Assert.Equal(0, sweep.Indexed);
+        Assert.Equal(1, sweep.Unchanged);
+        var untouched = Assert.Single(_index.ScanChunks(["s1"], 10));
+        Assert.Equal(legacy.Body.ChunkId, untouched.ChunkId);
+        Assert.Null(untouched.Position.Sheet);
+        Assert.False(untouched.IsPreviousIndexedVersion);
+    }
+
+    [Fact]
+    public async Task Stale_txt_csv_repair_abstains_if_an_independent_writer_replaces_its_witness()
+    {
+        var legacy = await StageLegacyTxtCsvMove();
+        _index.InitialHashReadForTests = _ => UpdateLegacyTxtCsvHeader("File: competing.txt");
+        var sweep = await Index(new IndexControl());
+        Assert.Equal(1, sweep.Failed);
+        Assert.Equal(0, sweep.Indexed);
+        var kept = Assert.Single(_index.ScanChunks(["s1"], 10));
+        Assert.Equal(legacy.Body.ChunkId, kept.ChunkId);
+        Assert.Equal(legacy.Body.Text, kept.Text);
+        Assert.Null(kept.Position.Sheet);
+        Assert.True(kept.IsPreviousIndexedVersion);
+        Assert.Equal("File: competing.txt", ReadDelimitedSyntheticHeader());
+    }
+
+    [Fact]
+    public async Task Stale_txt_csv_repair_rehashes_held_bytes_and_keeps_old_projection_on_mismatch()
+    {
+        var legacy = await StageLegacyTxtCsvMove();
+        DateTime oldTime = File.GetLastWriteTimeUtc(legacy.Path);
+        _index.InitialHashReadForTests = _ =>
+        {
+            File.WriteAllText(legacy.Path, CalibrationTable.Replace(",42", ",99"));
+            File.SetLastWriteTimeUtc(legacy.Path, oldTime);
+        };
+        var sweep = await Index(new IndexControl());
+        Assert.Equal(1, sweep.Failed);
+        Assert.Equal(0, sweep.Indexed);
+        var kept = Assert.Single(_index.ScanChunks(["s1"], 10));
+        Assert.Equal(legacy.Body.ChunkId, kept.ChunkId);
+        Assert.Contains(",42", kept.Text);
+        Assert.True(kept.IsPreviousIndexedVersion);
+        Assert.Null(kept.Position.Sheet);
+    }
+
+    [Fact]
+    public async Task Cancellation_cannot_publish_or_discard_a_warm_txt_csv_replacement()
+    {
+        var legacy = await StageLegacyTxtCsvMove();
+        using var cts = new CancellationTokenSource();
+        _index.InitialHashReadForTests = _ => cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Index(new IndexControl(), cts.Token));
+        var kept = Assert.Single(_index.ScanChunks(["s1"], 10));
+        Assert.Equal(legacy.Body.ChunkId, kept.ChunkId);
+        Assert.False(kept.IsPreviousIndexedVersion);
+        Assert.Equal("File: legacy.txt", ReadDelimitedSyntheticHeader());
+    }
+
+    [Fact]
+    public async Task Unsupported_warm_txt_csv_repair_leaves_prior_data_with_no_false_new_position()
+    {
+        var legacy = await StageLegacyTxtCsvMove();
+        using var limited = new KnowledgeIndex(Path.Combine(_root, "knowledge.db"), new KnowledgeIndexOptions
+        {
+            Limits = ExtractionLimits.Default with { MaxStructuredFileBytes = 4 },
+            EmbedChunks = false
+        });
+        var sweep = await limited.IndexFolderAsync("s1", _docs);
+        Assert.Equal(1, sweep.Failed);
+        Assert.Equal(0, sweep.Indexed);
+        var kept = Assert.Single(limited.ScanChunks(["s1"], 10));
+        Assert.Equal(legacy.Body.ChunkId, kept.ChunkId);
+        Assert.True(kept.IsPreviousIndexedVersion);
+        Assert.Null(kept.Position.Sheet);
+    }
+
+    [Fact]
+    public async Task Refused_warm_txt_csv_row_cannot_authorize_a_same_digest_table_copy()
+    {
+        var legacy = await StageLegacyTxtCsvMove();
+        W("copy.csv", CalibrationTable);
+        _index.ReadEntryAttributes = path => path == legacy.Path
+            ? throw new UnauthorizedAccessException() : File.GetAttributes(path);
+        var scan = await Index();
+        Assert.Equal(0, scan.Duplicates);
+        Assert.Equal(1, scan.Indexed);
+        var after = _index.ScanChunks(["s1"], 10).ToDictionary(hit => hit.FileName);
+        Assert.Equal(legacy.Body.ChunkId, after["legacy.csv"].ChunkId);
+        Assert.True(after["legacy.csv"].IsPreviousIndexedVersion);
+        Assert.Equal("copy.csv", after["copy.csv"].Position.Sheet);
+    }
+
+    private async Task<(string Path, KnowledgeHit Body, long FileId)> StageLegacyTxtCsvMove()
+    {
+        string txt = W("legacy.txt", CalibrationTable);
+        await Index();
+        var body = Assert.Single(_index.ScanChunks(["s1"], 10), hit => hit.FileName == "legacy.txt");
+        long fileId = Assert.Single(_index.FindFiles("legacy.txt", ["s1"])).Id;
+        string csv = Path.Combine(_docs, "legacy.csv");
+        File.Move(txt, csv);
+        using var db = OpenDelimitedFixtureDatabase();
+        using var update = db.CreateCommand();
+        update.CommandText = "UPDATE kn_files SET path=$path,name='legacy.csv' WHERE source_id='s1' AND path=$old;";
+        update.Parameters.AddWithValue("$path", csv);
+        update.Parameters.AddWithValue("$old", txt);
+        Assert.Equal(1, update.ExecuteNonQuery());
+        return (csv, body, fileId);
+    }
+
+    private void UpdateLegacyTxtCsvHeader(string label)
+    {
+        using var db = OpenDelimitedFixtureDatabase();
+        using var update = db.CreateCommand();
+        update.CommandText = "UPDATE kn_chunks SET text=$label WHERE ord=0 AND file_id=(SELECT id FROM kn_files WHERE name='legacy.csv');";
+        update.Parameters.AddWithValue("$label", label);
+        Assert.Equal(1, update.ExecuteNonQuery());
+    }
+
     private Microsoft.Data.Sqlite.SqliteConnection OpenDelimitedFixtureDatabase()
     {
         var db = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + Path.Combine(_root, "knowledge.db") + ";Pooling=False");
