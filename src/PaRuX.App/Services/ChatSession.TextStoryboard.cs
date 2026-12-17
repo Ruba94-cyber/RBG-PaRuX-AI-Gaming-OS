@@ -63,10 +63,10 @@ public sealed partial class ChatSession
         }
 
         if (!TextStoryboardPlanning.IsFieldEdit(command.Operation)
-            && command.Operation is not (TextStoryStartCommand or TextStoryRenameCommand or TextStoryReopenCommand or TextStoryUndoPromptCommand or "undo-prompt-edit" or "plan-close" or "close" or "scene" or "duplicate" or "edit" or "move" or "swap" or "undo-move" or "remove" or "restore" or SwapNamedStoryboardScenes or MoveStoryboardSceneBefore or MoveNamedStoryboardSceneBefore))
+            && command.Operation is not (TextStoryStartCommand or TextStoryRenameCommand or TextStoryReopenCommand or TextStoryUndoPromptCommand or "undo-prompt-edit" or "plan-close" or "close" or "scene" or "insert" or "duplicate" or "edit" or "move" or "swap" or "undo-move" or "remove" or "restore" or SwapNamedStoryboardScenes or MoveStoryboardSceneBefore or MoveNamedStoryboardSceneBefore))
         {
-            RecordStoryNotice(T("This storyboard is text only. Add, duplicate, edit, move, remove, restore or show scenes, or close the storyboard. It does not run any media jobs.",
-                "Questo storyboard è testuale. Puoi aggiungere, duplicare, modificare, spostare, rimuovere, ripristinare o mostrare le scene, oppure chiudere lo storyboard. Non avvia lavori multimediali."),
+            RecordStoryNotice(T("This storyboard is text only. Add, insert, duplicate, edit, move, remove, restore or show scenes, or close the storyboard. It does not run any media jobs.",
+                "Questo storyboard è testuale. Puoi aggiungere, inserire, duplicare, modificare, spostare, rimuovere, ripristinare o mostrare le scene, oppure chiudere lo storyboard. Non avvia lavori multimediali."),
                 error: true, persist: false);
             return true;
         }
@@ -88,7 +88,7 @@ public sealed partial class ChatSession
             var checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true);
             if (!Current()) return true;
             bool requiresExactCheckpoint = command.Operation is TextStoryRenameCommand or TextStoryUndoPromptCommand or "undo-prompt-edit"
-                or MoveStoryboardSceneBefore or MoveNamedStoryboardSceneBefore;
+                or "insert" or MoveStoryboardSceneBefore or MoveNamedStoryboardSceneBefore;
             if (requiresExactCheckpoint && (checkpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)))
             {
                 Refused();
@@ -106,6 +106,8 @@ public sealed partial class ChatSession
                         "Titolo dello storyboard aggiornato. Scene, ordine e media restano invariati."),
                     "plan-close" or "close" => T("Text-only storyboard closed. Say Reopen the text-only storyboard to continue the saved plan later.",
                         "Storyboard testuale chiuso. Scrivi Riapri lo storyboard testuale per continuare la bozza salvata."),
+                    "insert" => T("Scene inserted before the selected scene. Existing scene text is unchanged; no media was generated.",
+                        "Scena inserita prima di quella indicata. Il testo delle scene esistenti resta invariato; nessun media generato."),
                     "duplicate" => T("Scene text duplicated. No media or character reference was copied.",
                         "Testo della scena duplicato. Nessun media o riferimento al personaggio è stato copiato."),
                     MoveStoryboardSceneBefore or MoveNamedStoryboardSceneBefore =>

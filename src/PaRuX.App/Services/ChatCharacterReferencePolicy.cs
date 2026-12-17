@@ -3584,7 +3584,7 @@ internal static class ChatCharacterReferencePolicy
             ? fields : null;
     }
 
-    private static Scene? ParseScene(string id, string text)
+    internal static Scene? ParseScene(string id, string text)
     {
         if (text.Length > MaximumSceneTextLength) return null;
         string[] fields = text.Split('|', 4, StringSplitOptions.TrimEntries);

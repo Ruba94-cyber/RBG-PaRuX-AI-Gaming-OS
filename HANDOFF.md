@@ -1,3 +1,9 @@
+## 2026-12-17 — Insert scenes into a text-only storyboard from normal Chat
+
+The existing EN/IT natural-language insertion command adds new scene text before the selected scene, including in a reopened text-only storyboard. The saved anchor and checkpoint prevent a concurrent edit from changing what was selected. Existing scene identities and text are preserved; no character media, provider, or render is involved. Focused managed and source-linked checks: 107/107 including 7/7 plan contracts, versus 103/107 before the fix. Live WinUI, Windows history, image and video generation: NOT RUN.
+
+Base `25fd47acc`.
+
 ## 2026-12-17 — Confirm exact Playnite startup placement before accepting evidence
 
 A successful placement dwell now produces a candidate only. Fresh process and topology inventories are bracketed by the same visible Fullscreen window on the selected monitor; a changed, stalled, late or unavailable final sample cannot certify success. PowerShell policy, fixtures and source wiring: 130/130; the earlier suite was 118/118 and the prior direct PASS fails the first new assertion. Release-plan contracts: 7/7. Windows, actual Playnite startup and HDMI/TV placement: NOT RUN. No settings or Playnite launch behavior changed.

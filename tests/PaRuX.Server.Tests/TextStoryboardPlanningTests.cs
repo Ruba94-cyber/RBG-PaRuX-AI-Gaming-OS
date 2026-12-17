@@ -58,6 +58,61 @@ public sealed class TextStoryboardPlanningTests
     }
 
     [Theory]
+    [InlineData("Insert before storyboard scene 2: Fog | Dense fog over the pier | Dolly in")]
+    [InlineData("Inserisci prima della scena 2 dello storyboard: Fog | Dense fog over the pier | Dolly in")]
+    public void Text_story_inserts_a_new_scene_before_the_exact_anchor_in_normal_chat(string prompt)
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Pier|The old pier|Tracking left"));
+        Apply(owner, new("scene", "Light|Lighthouse at dawn|Static"));
+        Apply(owner, new("plan-close", ""));
+        Apply(owner, new("plan-reopen", ""));
+        var before = ReadTextStoryboard(owner).Active!;
+
+        var route = Parse(prompt, RouteKind.ChatNormal, hasTextStoryboard: true);
+        Assert.Equal(Story, route.Action);
+        var command = ParseStoryCommand(route.Prompt);
+        Assert.Equal(("insert", 2), (command.Operation, command.Number));
+        Apply(owner, command);
+
+        var reloaded = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(owner))!;
+        var after = ReadTextStoryboard(reloaded).Active!;
+        var marker = reloaded.Messages[^2];
+        Assert.Equal("Outline", after.Title);
+        Assert.Equal(new[] { "Pier", "Fog", "Light" }, after.Scenes.Select(x => x.Title));
+        Assert.Equal(before.Scenes[0], after.Scenes[0]);
+        Assert.Equal(before.Scenes[1], after.Scenes[2]);
+        Assert.Equal(new Scene(marker.MessageId!, marker.MessageId!, "Fog", "Dense fog over the pier", "Dolly in"),
+            after.Scenes[1]);
+        Assert.Equal(StoryInsert, marker.CharacterReferenceAction);
+        Assert.True(IsLocalTurn(marker));
+        Assert.True(IsStoryTurn(marker));
+        Assert.Equal(before.Scenes[1].Id, marker.CharacterStorySceneId);
+        Assert.Equal(before.Scenes[1].RevisionId, marker.CharacterStoryInsertion!.AnchorRevision);
+        Assert.Equal(before.ReopenedById, marker.CharacterStoryLifecycleParentId);
+        Assert.Empty(marker.Attachments);
+        Assert.Null(marker.CharacterReferenceDigest);
+        Assert.Null(ReadStoryboard(reloaded));
+    }
+
+    [Fact]
+    public void Text_story_insert_refuses_changed_revisions_and_absent_anchors()
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Pier|Still|Move"));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("insert", "Fog|Still|Move", 2), Id()));
+        var review = Assert.IsType<TextStoryboardPlanning.Mutation>(
+            TextStoryboardPlanning.Prepare(owner, new("insert", "Fog|Still|Move", 1), Id()));
+        Apply(owner, new("edit-motion", "A different movement", 1));
+        Assert.False(TextStoryboardPlanning.MatchesPredecessor(owner, review));
+        owner.Messages.Add(review.Marker);
+        Assert.Equal("Pier", Assert.Single(ReadTextStoryboard(owner).Active!.Scenes).Title);
+    }
+
+    [Theory]
     [InlineData("Undo the last scene prompt edit in the text-only storyboard.", "plan-undo-prompt-edit")]
     [InlineData("Annulla l’ultima modifica dei prompt nello storyboard testuale", "plan-undo-prompt-edit")]
     [InlineData("Undo the last storyboard prompt edit", "undo-prompt-edit")]
@@ -590,6 +645,8 @@ public sealed class TextStoryboardPlanningTests
         Assert.Contains("requiresExactCheckpoint = command.Operation is TextStoryRenameCommand", plan);
         Assert.Contains("or TextStoryUndoPromptCommand or \"undo-prompt-edit\"", plan);
         Assert.Contains("requiresExactCheckpoint ? HistoryStore.SaveTextStoryboardPlan(owner, checkpoint, review, Current)", plan);
+        Assert.Contains("or \"scene\" or \"insert\" or \"duplicate\"", plan);
+        Assert.Contains("or \"insert\" or MoveStoryboardSceneBefore or MoveNamedStoryboardSceneBefore;", plan);
         Assert.Contains("or \"swap\" or \"undo-move\"", plan);
         Assert.DoesNotContain("RunTurnAsync", plan);
         Assert.DoesNotContain("StartAsync", plan);

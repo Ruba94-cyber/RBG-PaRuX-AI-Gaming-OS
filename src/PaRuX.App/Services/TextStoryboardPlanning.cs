@@ -96,6 +96,13 @@ internal static class TextStoryboardPlanning
             case "scene" when before is { Scenes.Count: < MaximumScenes }:
                 action = StoryScene;
                 break;
+            case "insert" when before is { Scenes.Count: < MaximumScenes }
+                && NumberedScene(before, command.Number) is { } insertionAnchor:
+                action = StoryInsert;
+                scene = insertionAnchor.Id;
+                parent = before.ReopenedById ?? scope;
+                insertion = new(command.Number, insertionAnchor.RevisionId);
+                break;
             case "duplicate" when before is { Scenes.Count: < MaximumScenes }
                 && NumberedScene(before, command.Number) is { } source:
                 // Start a new scene from the saved text, never from a media revision or receipt.
@@ -185,6 +192,14 @@ internal static class TextStoryboardPlanning
         }
         if (command.Operation == TextStoryStartCommand && (after?.ScopeId != id || after.Scenes.Count != 0))
             return null;
+        if (command.Operation == "insert")
+        {
+            if (ParseScene(id, content) is not { } inserted) return null;
+            var expected = before!.Scenes.ToList();
+            expected.Insert(command.Number - 1, inserted);
+            if (!Same(before with { Scenes = expected, UndoPromptEdit = null, UndoRemoval = null, UndoMove = null }, after))
+                return null;
+        }
         if ((command.Operation is "scene" or "duplicate") && (after is null || after.Scenes.Count != before!.Scenes.Count + 1))
             return null;
         return new(before, closed, marker, after, closedAfter);
