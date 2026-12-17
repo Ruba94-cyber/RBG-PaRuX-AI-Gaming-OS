@@ -147,6 +147,24 @@ try {
         if ((Read-PaRuXTrxEvidence -Path $fixture -RequiredTests $native).status -eq 'PASS') { $case.Key }
     })
     Assert-Equal ($accepted -join ', ') '' 'only the exact native smoke result set may pass'
+    $aliasCases = @(
+        @{ Name = 'aliased failure counter'; Counters = $greenCounters + ' Failed="1"'; Rows = $greenRows },
+        @{ Name = 'foreign failure counter'; Counters = $greenCounters + ' xmlns:q="urn:fixture" q:failed="1"'; Rows = $greenRows },
+        @{ Name = 'aliased row outcome'; Counters = $greenCounters; Rows = $greenRows.Replace('outcome="Passed"', 'Outcome="Failed" outcome="Passed"') },
+        @{ Name = 'foreign execution identity'; Counters = $greenCounters; Rows = $greenRows.Replace('testName="Example.First"', 'xmlns:q="urn:fixture" q:executionId="wrong" testName="Example.First"') },
+        @{ Name = 'foreign sibling summary'; Counters = $greenCounters; Rows = $greenRows; Extra = '<ResultSummary xmlns="urn:fixture" outcome="Failed" />' },
+        @{ Name = 'aliased sibling results'; Counters = $greenCounters; Rows = $greenRows; Extra = '<results />' },
+        @{ Name = 'foreign result row'; Counters = $greenCounters; Rows = $greenRows.Replace('</Results>', '<UnitTestResult xmlns="urn:fixture" outcome="Failed" /></Results>') }
+    )
+    $unrejected = @(foreach ($case in $aliasCases) {
+        Write-Sample 'Completed' $case.Counters $case.Rows $case['Extra']
+        try {
+            if ((Read-PaRuXTrxEvidence -Path $fixture).status -eq 'PASS') { $case.Name }
+        } catch { }
+    })
+    Assert-Equal ($unrejected -join ', ') '' 'never credit ambiguous known TRX evidence aliases'
+    Write-Sample 'Completed' ($greenCounters + ' xmlns:failed="urn:fixture" failed:diagnostic="other"') $greenRows '<Extensions xmlns="urn:fixture" />'
+    Assert-Equal (Read-PaRuXTrxEvidence -Path $fixture).status 'PASS' 'unrelated extension and namespace declaration remain inert'
     Write-Host 'TRX evidence tests: PASS'
 } finally {
     Remove-Item -LiteralPath $fixture -Force -ErrorAction SilentlyContinue

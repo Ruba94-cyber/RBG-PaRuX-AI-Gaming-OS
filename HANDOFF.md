@@ -1,3 +1,9 @@
+## 2026-12-17 — Reject ambiguous outcome and counter identities in shared TRX evidence
+
+The common bounded TRX reader rejects alternate case/namespace representations of consumed result-summary, counter and result-row evidence. Unrelated extensions and legacy missing identity are unchanged. Existing suite plus eight new synthetic cases passed; six false passes reproduce on the prior parser. Adjacent DPI evidence: 97/97. Release-plan contracts: 7/7. Live VSTest execution, Windows and native acceptance: NOT RUN.
+
+Base `b52f4f777`.
+
 ## 2026-12-17 — Navigate standalone Go constants in Saved Symbols
 
 The existing bounded constant-spec projection now publishes unambiguous top-level standalone declarations at their physical lines as well as grouped declarations. It does not evaluate source. A Go-only refresh preserves graph identities and manual relationships and withdraws invalidated entries. Focused exact parser/index/real temporary SQLite: 14/14 versus 12/14 before. Release-plan contracts: 7/7. Live WinUI, LSP and native 50,000-file benchmark: NOT RUN.

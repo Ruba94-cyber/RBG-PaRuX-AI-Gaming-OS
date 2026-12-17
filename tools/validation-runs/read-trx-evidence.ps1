@@ -27,6 +27,27 @@ function Read-PaRuXTrxEvidence {
         -RequiredTests $RequiredTests -RequiredMethods $RequiredMethods
 }
 
+# Only exact, non-namespaced attributes and canonical TRX children can
+# describe known evidence. Ignore unrelated extensions, never aliases.
+function Assert-PaRuXTrxCanonicalAttributes([System.Xml.XmlElement]$Element, [string[]]$Names) {
+    foreach ($attribute in $Element.Attributes) {
+        if ($attribute.NamespaceURI -ceq 'http://www.w3.org/2000/xmlns/') { continue }
+        if ($attribute.LocalName -iin $Names -and
+            ($attribute.Name -cnotin $Names -or $attribute.NamespaceURI -cne '')) {
+            throw 'TRX contains an ambiguous evidence attribute.'
+        }
+    }
+}
+
+function Assert-PaRuXTrxCanonicalChildren([System.Xml.XmlElement]$Element, [string[]]$Names, [string]$Namespace) {
+    foreach ($child in $Element.ChildNodes) {
+        if ($child -is [System.Xml.XmlElement] -and $child.LocalName -iin $Names -and
+            ($child.LocalName -cnotin $Names -or $child.NamespaceURI -cne $Namespace)) {
+            throw 'TRX contains an ambiguous evidence element.'
+        }
+    }
+}
+
 # Allows a caller that already parsed its bounded input to validate the
 # counters and rows from that exact snapshot, not a second file observation.
 function Read-PaRuXTrxEvidenceDocument {
@@ -39,16 +60,22 @@ function Read-PaRuXTrxEvidenceDocument {
     $doc = $Document
     if ($null -ne $doc.DocumentType) { throw 'TRX document type definitions are prohibited.' }
     $ns = New-Object System.Xml.XmlNamespaceManager($doc.NameTable)
-    $ns.AddNamespace('trx', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
+    $trxNamespace = 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010'
+    $ns.AddNamespace('trx', $trxNamespace)
+    Assert-PaRuXTrxCanonicalChildren $doc.DocumentElement @('ResultSummary', 'Results') $trxNamespace
     $summaries = $doc.SelectNodes('/trx:TestRun/trx:ResultSummary', $ns)
     if ($summaries.Count -ne 1) { throw 'TRX requires exactly one result summary.' }
     $summary = $summaries[0]
+    Assert-PaRuXTrxCanonicalAttributes $summary @('outcome')
+    Assert-PaRuXTrxCanonicalChildren $summary @('Counters') $trxNamespace
     $counterNodes = $summary.SelectNodes('trx:Counters', $ns)
     if ($counterNodes.Count -ne 1) { throw 'TRX requires exactly one result counter set.' }
     $counters = $counterNodes[0]
 
     $result = [ordered]@{}
-    foreach ($field in @('total', 'executed', 'passed', 'failed', 'error', 'timeout', 'aborted', 'inconclusive', 'notExecuted')) {
+    $counterFields = @('total', 'executed', 'passed', 'failed', 'error', 'timeout', 'aborted', 'inconclusive', 'notExecuted')
+    Assert-PaRuXTrxCanonicalAttributes $counters $counterFields
+    foreach ($field in $counterFields) {
         $value = 0
         if (-not [int]::TryParse($counters.GetAttribute($field), [ref]$value) -or $value -lt 0) {
             throw "TRX counter is absent or invalid: $field."
@@ -62,7 +89,13 @@ function Read-PaRuXTrxEvidenceDocument {
     $result['reportedNotExecuted'] = $result.notExecuted
     $resultSections = $doc.SelectNodes('/trx:TestRun/trx:Results', $ns)
     if ($resultSections.Count -gt 1) { throw 'TRX contains multiple result sections.' }
+    if ($resultSections.Count -eq 1) {
+        Assert-PaRuXTrxCanonicalChildren $resultSections[0] @('UnitTestResult') $trxNamespace
+    }
     $resultRows = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult', $ns)
+    foreach ($row in $resultRows) {
+        Assert-PaRuXTrxCanonicalAttributes $row @('outcome', 'testName', 'executionId', 'testId')
+    }
     $reportedSkippedRows = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult[@outcome="NotExecuted"]', $ns).Count
     $passRows = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult[@outcome="Passed"]', $ns)
     if ($reportedSkippedRows -gt $unexecuted) {
