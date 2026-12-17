@@ -34,7 +34,7 @@ internal sealed class GuidedMediaCheckpointIdentity
         return new(registry, family.Id, name, loader.Folder);
     }
 
-    // Only called for an explicit local verification. Recheck ordinary
+    // Explicit local verification and guided dependency preflight both recheck ordinary
     // paths before accessing the exact existing file; never stage or download.
     internal static async Task<FileStream> OpenInstalledDiscoveryProofAsync(string managedModelsRoot, string type,
         GuidedMediaDiscoveryPin pin, CancellationToken ct, Func<string, bool>? isOrdinaryVolume = null)

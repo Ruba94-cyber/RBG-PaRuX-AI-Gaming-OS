@@ -408,6 +408,88 @@ public sealed class GuidedMediaCheckpointIdentityTests
         }
     }
 
+    [Theory]
+    [InlineData("exact")]
+    [InlineData("wrong-bytes")]
+    [InlineData("changed-while-queued")]
+    [InlineData("changed-after-verification")]
+    [InlineData("changed-after-first-dependency")]
+    [InlineData("legacy")]
+    public async Task GuidedDependenciesRequirePreviouslyAdmittedExactInstalledFile(string mode)
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-guided-repair-");
+        try
+        {
+            byte[] bytes = Header(ZImage);
+            byte[] onDisk = (byte[])bytes.Clone();
+            if (mode == "wrong-bytes") onDisk[^1] ^= 1;
+            string target = Path.Combine(temp.CreateSubdirectory("diffusion_models").FullName, Leaf);
+            await File.WriteAllBytesAsync(target, onDisk);
+            var pin = new GuidedMediaDiscoveryPin("z-image", Leaf, "fixture/media", new string('a', 40),
+                "weights/" + Leaf, bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes)), "apache-2.0");
+            var changedPin = pin with { Revision = new string('b', 40) };
+            GuidedMediaDiscoveryPin current = pin;
+            int mainChecks = 0, assistantSteps = 0, companionSteps = 0;
+            var internet = new InternetSettingsService(temp.FullName);
+            internet.SetEnabled(true);
+            var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService(),
+                internet: internet)
+            {
+                PlanOverride = (_, workerRead) =>
+                {
+                    if (workerRead && mode == "changed-while-queued") current = changedPin;
+                    return new MediaSetupPlan([
+                        new("image-checkpoint", "Checkpoint", MediaSetupStepState.Done, 0, "Fixture", Leaf)
+                        { DiscoveryPin = current },
+                        new("assistant", "Assistant", assistantSteps > 0 ? MediaSetupStepState.Done : MediaSetupStepState.Pending, 0, "Fixture"),
+                        new("image-companions", "Companions", companionSteps > 0 ? MediaSetupStepState.Done : MediaSetupStepState.Pending, 0, "Fixture")
+                    ]) { CompanionInventoryStamp = companionSteps > 0 ? "inventory-observation" : null };
+                },
+                StepOverride = (step, _, _) =>
+                {
+                    if (step.Id == "assistant")
+                    {
+                        Interlocked.Increment(ref assistantSteps);
+                        if (mode == "changed-after-first-dependency") current = changedPin;
+                    }
+                    else
+                    {
+                        Assert.Equal("image-companions", step.Id);
+                        Interlocked.Increment(ref companionSteps);
+                    }
+                    return Task.CompletedTask;
+                },
+                InstalledDiscoveryVerifyOverride = async (type, reviewed, ct) =>
+                {
+                    Assert.Equal(pin, reviewed);
+                    Interlocked.Increment(ref mainChecks);
+                    var lease = await GuidedMediaCheckpointIdentity.OpenInstalledDiscoveryProofAsync(
+                        temp.FullName, type, reviewed, ct, isOrdinaryVolume: _ => true);
+                    if (mode == "changed-after-verification") current = changedPin;
+                    return lease;
+                }
+            };
+
+            _ = service.Start("image", discover: mode != "legacy");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (service.IsBusy) await Task.Delay(5, timeout.Token);
+
+            Assert.Equal(mode is "changed-while-queued" or "legacy" ? 0 : 1, mainChecks);
+            Assert.Equal(mode is "exact" or "legacy" or "changed-after-first-dependency" ? 1 : 0, assistantSteps);
+            Assert.Equal(mode is "exact" or "legacy" ? 1 : 0, companionSteps);
+            var status = service.GetStatus("image", discover: mode != "legacy");
+            Assert.Equal(mode is "exact" or "legacy" ? "idle" : "failed", status.State);
+            if (mode == "changed-after-first-dependency")
+            {
+                Assert.Contains("Remaining setup steps were not started", status.Error);
+                Assert.DoesNotContain("no download was started", status.Error!, StringComparison.OrdinalIgnoreCase);
+            }
+            Assert.False(status.Ready);
+            Assert.Equal(onDisk, await File.ReadAllBytesAsync(target));
+        }
+        finally { temp.Delete(true); }
+    }
+
     private static byte[] Header(params string[] names)
     {
         int offset = 0;

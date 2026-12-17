@@ -1,3 +1,8 @@
+## 2026-12-17 — Guard guided media repair before touching dependencies
+
+- The existing reviewed discovery pin must match admission, the current plan and exact installed bytes/loader, not just the filename or family badge. Pending guided dependency work only uses this held proof; a changed selection retires remaining steps without claiming an earlier step did not start. No user-managed file mutation/replacement. Final explicit Verify remains necessary; no Ready signal is granted by preflight.
+- Validation: 119/119 focused exact service/planner/source-linked cases with temporary synthetic data (114/119 exact previous), including a change after the first dependency and honest refusal text. With repaired offline fixtures the independent existing recovery checks passed 13/13. Active execution-plan contract 7/7. Live setup, download, ComfyUI, WinUI and GPU rendering: NOT RUN.
+
 ## 2026-12-17 — Repair obsolete guided media recovery test fixtures
 
 - Test-only: Align the inert pre-settlement call with the existing optional discovery pin, and use the exact existing pinned ACE-Step workflow offer for the music case. The SHA, state, recovery and readiness assertions are retained; no skips, relaxed production policy or live provider.

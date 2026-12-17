@@ -21,7 +21,7 @@ public sealed class MediaSetupService
     private readonly MediaSetupInventoryCache<ThreedEngineStatus> _threedStatus = new();
     private readonly object _gate = new();
     private sealed record SetupRequest(string Type, bool Discover, string? Offer, bool VerifyOnly, CancellationToken InternetEpoch,
-        string? VerificationStamp, GuidedMediaDiscoveryPin? VerificationPin, CancellationToken ComfyInternetEpoch, LocalAiPaths.GuidedMediaOverrideSnapshot? PriorMediaOverride);
+        string? VerificationStamp, GuidedMediaDiscoveryPin? InstalledPin, CancellationToken ComfyInternetEpoch, LocalAiPaths.GuidedMediaOverrideSnapshot? PriorMediaOverride);
     private readonly Queue<SetupRequest> _queuedTypes = new();
     private CancellationTokenSource? _cts;
     // True from the moment a run is started until the drain under _gate finds nothing queued. Decisions read this flag
@@ -351,10 +351,11 @@ public sealed class MediaSetupService
             !verifyOnly && type is ("image" or "edit" or "video") && StepOverride is null
                 ? LocalAiPaths.ReadGuidedMediaOverride(type) : null;
         MediaSetupPlan? current = discover || verifyOnly ? PlanFor(type, discover: discoverSetup, observeOnly: verifyOnly) : null;
-        GuidedMediaDiscoveryPin? verificationPin = verifyOnly && current is not null ? InstalledDiscoveryPin(current, type) : null;
+        GuidedMediaDiscoveryPin? installedPin = current is not null && (verifyOnly || discoverSetup)
+            ? InstalledDiscoveryPin(current, type) : null;
         var request = new SetupRequest(type, discoverSetup, checkpointOffer, verifyOnly, epoch,
-            verifyOnly && (type == "music" || verificationPin is not null) ? current?.CompanionInventoryStamp : null,
-            verificationPin, supportsComfy ? currentEpoch : CancellationToken.None, prior);
+            verifyOnly && (type == "music" || installedPin is not null) ? current?.CompanionInventoryStamp : null,
+            installedPin, supportsComfy ? currentEpoch : CancellationToken.None, prior);
         if (verifyOnly && !CanVerifyOnly(current!, type)) return InventoryChanged();
         if (discoverSetup && !verifyOnly && type is ("image" or "edit" or "video")
             && current?.Steps.FirstOrDefault(step => step.Id == MediaSetupPlanner.GuidedCheckpointStepId(type)
@@ -484,9 +485,10 @@ public sealed class MediaSetupService
         {
             MediaSetupPlan plan = PlanFor(type, freshSpeech: true, discover: request.Discover, ct: ct, observeOnly: request.VerifyOnly);
             GuidedMediaDiscoveryPin? plannedInstalledPin = InstalledDiscoveryPin(plan, type);
-            if (request.VerifyOnly && (!CanVerifyOnly(plan, type) || request.VerificationPin != plannedInstalledPin
-                || ((type == "music" || plannedInstalledPin is not null)
-                    && !string.Equals(request.VerificationStamp, plan.CompanionInventoryStamp, StringComparison.Ordinal))))
+            if (((request.VerifyOnly || request.Discover) && request.InstalledPin != plannedInstalledPin)
+                || (request.VerifyOnly && (!CanVerifyOnly(plan, type)
+                    || ((type == "music" || plannedInstalledPin is not null)
+                        && !string.Equals(request.VerificationStamp, plan.CompanionInventoryStamp, StringComparison.Ordinal)))))
             {
                 Finish("failed", InventoryChanged().Message, null, VerificationStepId(type));
                 return;
@@ -496,26 +498,6 @@ public sealed class MediaSetupService
             {
                 await VerifyMusicSetupAsync(request, plan, ct);
                 return;
-            }
-            if (request.VerifyOnly && plannedInstalledPin is not null)
-            {
-                string checkpointStep = MediaSetupPlanner.GuidedCheckpointStepId(type);
-                Update(checkpointStep, "Verifying the exact installed checkpoint (no downloads).", 0, 0);
-                using var verifyBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                verifyBudget.CancelAfter(StepTimeout);
-                try
-                {
-                    heldInstalledCheckpoint = await (InstalledDiscoveryVerifyOverride is { } verify
-                        ? verify(type, plannedInstalledPin, verifyBudget.Token)
-                        : GuidedMediaCheckpointIdentity.OpenInstalledDiscoveryProofAsync(
-                            Path.Combine(LocalAiPaths.ComfyApp, "models"), type, plannedInstalledPin, verifyBudget.Token));
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
-                    || (ex is OperationCanceledException && !ct.IsCancellationRequested))
-                {
-                    throw new MediaSetupException(checkpointStep,
-                        "The installed checkpoint could not be verified against the reviewed publisher bytes. No file was changed.");
-                }
             }
             MediaSetupStep? acquisition = plan.Steps.FirstOrDefault(step => RequiresInternetEpoch(request, step));
             if (acquisition is not null) RequireCurrentInternetEpoch(request, acquisition.Id);
@@ -527,6 +509,36 @@ public sealed class MediaSetupService
             foreach (MediaSetupStep step in plan.Steps)
             {
                 if (step.State == MediaSetupStepState.Blocked) { Finish("blocked", step.Detail, step.Detail, step.Id); return; }
+            }
+            // An installed same-name checkpoint may be a user's different copy.
+            // Before repairing dependencies, hold the exact publisher file without changing it.
+            bool repairInstalledPinnedCheckpoint = request.Discover && !request.VerifyOnly
+                && acquisition is not null && plannedInstalledPin is not null;
+            if (plannedInstalledPin is not null && (request.VerifyOnly || repairInstalledPinnedCheckpoint))
+            {
+                string checkpointStep = MediaSetupPlanner.GuidedCheckpointStepId(type);
+                Update(checkpointStep, "Verifying the exact installed checkpoint (no downloads).", 0, 0);
+                using var verifyBudget = CancellationTokenSource.CreateLinkedTokenSource(ct,
+                    acquisition is null ? CancellationToken.None : request.InternetEpoch);
+                verifyBudget.CancelAfter(StepTimeout);
+                try
+                {
+                    heldInstalledCheckpoint = await (InstalledDiscoveryVerifyOverride is { } verify
+                        ? verify(type, plannedInstalledPin, verifyBudget.Token)
+                        : GuidedMediaCheckpointIdentity.OpenInstalledDiscoveryProofAsync(
+                            Path.Combine(LocalAiPaths.ComfyApp, "models"), type, plannedInstalledPin, verifyBudget.Token));
+                }
+                catch (OperationCanceledException) when (acquisition is not null && !ct.IsCancellationRequested
+                    && !IsCurrentInternetEpoch(request))
+                {
+                    throw new MediaSetupException(checkpointStep, InternetRevokedMessage);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+                    || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+                {
+                    throw new MediaSetupException(checkpointStep,
+                        "The installed checkpoint could not be verified against the reviewed publisher bytes. No file was changed.");
+                }
             }
             string companionsStepId = VerificationStepId(type);
             if (type == "3d" && !request.VerifyOnly && plan.Ready)
@@ -550,6 +562,17 @@ public sealed class MediaSetupService
                     ct.ThrowIfCancellationRequested();
                     if (requiresInternet) RequireCurrentInternetEpoch(request, step.Id);
                     stepTimeout.Token.ThrowIfCancellationRequested();
+                    if (repairInstalledPinnedCheckpoint && step.State == MediaSetupStepState.Pending)
+                    {
+                        // No setup receives a different local publisher selection while verification or
+                        // earlier dependencies were in flight. This read never starts setup or discovery.
+                        MediaSetupPlan observed = PlanFor(type, discover: true, ct: stepTimeout.Token, observeOnly: true);
+                        if (InstalledDiscoveryPin(observed, type) != plannedInstalledPin)
+                            throw new MediaSetupException(step.Id,
+                                "The reviewed installed checkpoint changed. Remaining setup steps were not started; review setup again.");
+                        stepTimeout.Token.ThrowIfCancellationRequested();
+                        if (requiresInternet) RequireCurrentInternetEpoch(request, step.Id);
+                    }
                     if (request.Discover && step.IsDiscovered
                         && step.Id is MediaSetupPlanner.MusicStepId or MediaSetupPlanner.CutoutModelStepId)
                     {
@@ -640,7 +663,7 @@ public sealed class MediaSetupService
                 Finish("failed", InventoryChanged().Message, null, MediaSetupPlanner.GuidedCheckpointStepId(type));
                 return;
             }
-            if (after.Ready && afterPin is not null && heldInstalledCheckpoint is null)
+            if (after.Ready && afterPin is not null && !request.VerifyOnly)
             {
                 Finish("idle", "Verify the installed checkpoint and its pinned companions without downloading anything.", null, null);
                 return;
