@@ -49,9 +49,59 @@ public sealed class MediaHubDiscoveryPresenterTests
         Assert.Contains("saved discovery results", after.DiscoveredMessage);
         Assert.Contains("never downloads", MediaHubPresenter.DiscoveryStatusLine(new MediaCatalogueResponse()));
         Assert.StartsWith("Offline", MediaHubPresenter.DiscoveryStatusLine(new MediaCatalogueResponse { DiscoveryStatus = "offline_cached" }));
-        Assert.Contains("kept", MediaHubPresenter.RefreshResultLine(new MediaDiscoveryRefreshResultDto { Outcome = "offline_cached" }));
+        Assert.Contains("No new catalogue was verified", MediaHubPresenter.RefreshResultLine(new MediaDiscoveryRefreshResultDto { Outcome = "offline_cached" }));
         Assert.Contains("3 model(s)", MediaHubPresenter.RefreshResultLine(new MediaDiscoveryRefreshResultDto { Outcome = "ok", CandidateCount = 3 }));
     }
+    [Theory]
+    [InlineData("cooldown", "No new check", "Nessuna nuova verifica")]
+    [InlineData("offline_cached", "No new catalogue was verified", "Nessun nuovo catalogo verificato")]
+    [InlineData("failed_cached", "No new catalogue was verified", "Nessun nuovo catalogo verificato")]
+    [InlineData("partial", "was incomplete", "Ricerca incompleta")]
+    [InlineData("unknown", "did not complete", "Ricerca non completata")]
+    public void Refresh_receipts_do_not_turn_failed_or_skipped_attempts_into_current_catalogues(
+        string outcome, string english, string italian)
+    {
+        var receipt = new MediaDiscoveryRefreshResultDto { Outcome = outcome, Message = "unverified report" };
+        string copy = MediaHubPresenter.RefreshResultLine(receipt);
+        Assert.Contains(english, copy);
+        Assert.Contains(italian, MediaHubPresenter.RefreshResultLine(receipt, italian: true));
+        Assert.DoesNotContain("current", copy);
+        Assert.DoesNotContain("is kept", copy);
+        Assert.DoesNotContain(receipt.Message, copy);
+    }
+
+    [Fact]
+    public void Media_refresh_receipt_remains_separate_from_displayed_catalogue_and_global_reload_status()
+    {
+        const string relative = "src/PaRuX.App/Views/ModelHubView.MediaCatalogue.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        Assert.Contains("ModelHub_MediaDiscoveryStatus", view);
+        Assert.Contains("ModelHub_MediaDiscoveryReceipt", view);
+        Assert.Contains("discoveryRow.Children.Add(refreshLine);", view);
+        Assert.Contains("discoveryRow.Children.Add(receiptLine);", view);
+        int start = view.IndexOf("private async Task RefreshMediaDiscoveryAsync", StringComparison.Ordinal);
+        int end = view.IndexOf("private async Task SearchMediaDiscoveryAsync", start, StringComparison.Ordinal);
+        string handler = view[start..end];
+        Assert.Contains("visit == _mediaSelectionEpoch && lane == _mediaLane", handler);
+        Assert.Contains("ReferenceEquals(_mediaDiscoveryReceiptLine, receiptLine)", handler);
+        Assert.Contains("if (Visibility != Visibility.Visible) retired = true;", handler);
+        Assert.Contains("This does not confirm the displayed list was reloaded.", handler);
+        int completion = handler.IndexOf("if (!OwnsSource()) return;", StringComparison.Ordinal);
+        int separateReceipt = handler.IndexOf("SetReceipt(receiptLine, outcome);", StringComparison.Ordinal);
+        int reload = handler.IndexOf("await refresh;", StringComparison.Ordinal);
+        int publish = handler.IndexOf("SetReceipt(currentReceipt, outcome);", StringComparison.Ordinal);
+        Assert.True(completion >= 0 && separateReceipt > completion && reload > separateReceipt && publish > reload);
+        Assert.Contains("OwnsVisit() && expectedRefresh == _refreshGeneration", handler[reload..publish]);
+        Assert.DoesNotContain("_status.Text", handler);
+        Assert.DoesNotContain("_mediaCatalogue", handler);
+        Assert.DoesNotContain("ex.Message", handler);
+        Assert.Contains("button.IsEnabled = true; // Restore only the button disabled by this request.", handler);
+        Assert.Contains("UnregisterPropertyChangedCallback(VisibilityProperty, visibilityCallback);", handler);
+    }
+
     [Theory]
     [InlineData(true, 23, "ok")]
     [InlineData(true, 24, "ok")]

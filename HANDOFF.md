@@ -1,3 +1,9 @@
+## 2026-12-17 — Separate manual discovery results from the displayed catalogue status
+
+The existing Media refresh shows a bounded localized receipt for its own request and exact visit. A deferred or failed local reload retains its separate status. Cooldown, offline and incomplete results are not presented as current listings and raw exception text is omitted. Presenter and actual view wiring checks passed 21/21 (20/21 with the old view); three complete C# files parsed cleanly and release-plan contracts passed 7/7. No live Hugging Face request, runtime, renderer or Windows UI was run.
+
+Base `5155649db`.
+
 ## 2026-12-17 — Index exact nested local locations in static initializers
 
 The C# syntax-only projection appends one named local level below an exact unique local in a static constructor. Anonymous or ambiguous scope is omitted. Physical lines, direct-parent identity across the C#-only projection epoch, and removal of a stale child after a source edit were verified in disposable SQLite. Selected tests passed 15/15 vs 12/15, all three full C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI, LSP or 50,000-file benchmark ran.

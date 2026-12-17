@@ -221,16 +221,32 @@ public static class MediaHubPresenter
     }
 
     /// <summary>The status text after pressing Refresh, built from the server's honest outcome.</summary>
-    public static string RefreshResultLine(MediaDiscoveryRefreshResultDto r) => r.Outcome switch
+    public static string RefreshResultLine(MediaDiscoveryRefreshResultDto r, bool italian = false) => (r.Outcome, italian) switch
     {
-        "ok" => "Hugging Face checked: " + r.CandidateCount + " model(s) PaRuX can run, " + r.RepositoriesRejected
-            + " repositories not usable (gated, unknown licence or unsupported family).",
-        "cooldown" => "Already checked a moment ago; the list is current.",
-        "offline_cached" => "Hugging Face is not reachable (offline?). The last known list is kept.",
-        "failed_cached" => "Hugging Face did not answer (" + (r.ErrorCode ?? "error") + "). The last known list is kept.",
-        "skipped_gaming" => "Gaming mode is on, so discovery did not run.",
-        "busy" => "A discovery refresh is already running.",
-        _ => string.IsNullOrWhiteSpace(r.Message) ? "Discovery did not complete." : r.Message
+        ("ok", false) => "Discovery completed: " + r.CandidateCount + " model(s) in the saved catalogue. Compatibility is estimated.",
+        ("ok", true) => "Ricerca completata: " + r.CandidateCount + " modelli nel catalogo salvato. La compatibilità è stimata.",
+        ("partial", false) => "Discovery was incomplete. Some model listings could not be verified.",
+        ("partial", true) => "Ricerca incompleta. Alcuni elenchi di modelli non sono stati verificati.",
+        ("cooldown", false) => "No new check: the most recent attempt is still within the retry interval.",
+        ("cooldown", true) => "Nessuna nuova verifica: l’ultimo tentativo è ancora nell’intervallo di attesa.",
+        ("offline_cached", false) => "Discovery could not reach Hugging Face. No new catalogue was verified.",
+        ("offline_cached", true) => "Impossibile raggiungere Hugging Face. Nessun nuovo catalogo verificato.",
+        ("failed_cached", false) when r.ErrorCode == "newer_access_proof" =>
+            "Update PaRuX to refresh this catalogue; this version did not replace it.",
+        ("failed_cached", true) when r.ErrorCode == "newer_access_proof" =>
+            "Aggiorna PaRuX per aggiornare il catalogo: questa versione non lo ha sostituito.",
+        ("failed_cached", false) when r.ErrorCode == "clock_unverified" =>
+            "The PC clock could not verify the refresh date. No new catalogue was verified.",
+        ("failed_cached", true) when r.ErrorCode == "clock_unverified" =>
+            "L’orologio del PC non ha permesso di verificare la data. Nessun nuovo catalogo verificato.",
+        ("skipped_gaming", false) => "Gaming mode is on, so discovery did not run.",
+        ("skipped_gaming", true) => "La modalità Gaming è attiva: ricerca non eseguita.",
+        ("busy", false) => "A discovery refresh is already running.",
+        ("busy", true) => "È già in corso un aggiornamento della ricerca.",
+        ("cancelled_internet_off", false) => "Discovery did not complete because Internet access is off.",
+        ("cancelled_internet_off", true) => "Ricerca non completata perché l’accesso a Internet è disattivato.",
+        (_, false) => "Discovery did not complete. No new catalogue was verified.",
+        _ => "Ricerca non completata. Nessun nuovo catalogo verificato."
     };
 
     internal static string FormatBytes(long bytes)

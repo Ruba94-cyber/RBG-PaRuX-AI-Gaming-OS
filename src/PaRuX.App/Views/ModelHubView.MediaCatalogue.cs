@@ -30,6 +30,7 @@ namespace PaRuX.Views
         private TextBox? _mediaSearchInput;
         private Button? _mediaSearchButton;
         private TextBlock? _mediaSearchStatusLine;
+        private TextBlock? _mediaDiscoveryReceiptLine;
         private StackPanel? _mediaSearchResultPanel;
         private string _mediaSearchFeedback = string.Empty;
 
@@ -84,6 +85,7 @@ namespace PaRuX.Views
         /// older same-family list is shown instead of nothing.</summary>
         private bool RenderMediaCatalogue(IReadOnlyList<MediaCheckpointStatus> current)
         {
+            _mediaDiscoveryReceiptLine = null;
             if (_mediaCatalogue == null) return false;
             _media.Children.Clear();
             _media.Children.Add(new TextBlock
@@ -116,9 +118,13 @@ namespace PaRuX.Views
                 VerticalAlignment = VerticalAlignment.Center
             };
             AutomationProperties.SetAutomationId(refreshLine, "ModelHub_MediaDiscoveryStatus");
-            refresh.Click += async (_, _) => await RefreshMediaDiscoveryAsync(refresh, refreshLine);
+            var receiptLine = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+            AutomationProperties.SetAutomationId(receiptLine, "ModelHub_MediaDiscoveryReceipt");
+            _mediaDiscoveryReceiptLine = receiptLine;
+            refresh.Click += async (_, _) => await RefreshMediaDiscoveryAsync(refresh, receiptLine);
             discoveryRow.Children.Add(refresh);
             discoveryRow.Children.Add(refreshLine);
+            discoveryRow.Children.Add(receiptLine);
             _media.Children.Add(discoveryRow);
 
             var searchBox = new TextBox { PlaceholderText = T("Search media checkpoints on Hugging Face", "Cerca checkpoint multimediali su Hugging Face"), HorizontalAlignment = HorizontalAlignment.Stretch, Text = _mediaSearchSelection.Draft };
@@ -513,21 +519,76 @@ namespace PaRuX.Views
             }
         }
 
-        private async Task RefreshMediaDiscoveryAsync(Button button, TextBlock statusLine)
+        private async Task RefreshMediaDiscoveryAsync(Button button, TextBlock receiptLine)
         {
+            if (_activeTab != ModelHubTab.Media || Visibility != Visibility.Visible || !IsLoaded || _refreshBusy
+                || XamlRoot is not { } root || !button.IsLoaded || button.XamlRoot != root || !button.IsEnabled
+                || !ReferenceEquals(_mediaDiscoveryReceiptLine, receiptLine)) return;
+            long visit = _mediaSelectionEpoch;
+            string lane = _mediaLane;
+            int requestGeneration = _refreshGeneration;
+            bool retired = false;
+            RoutedEventHandler unloaded = (_, _) => retired = true;
+            Unloaded += unloaded;
+            long visibilityCallback = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible) retired = true;
+            });
+            bool OwnsVisit() => !retired && visit == _mediaSelectionEpoch && lane == _mediaLane
+                && _activeTab == ModelHubTab.Media && Visibility == Visibility.Visible && IsLoaded && XamlRoot == root;
+            bool OwnsSource() => OwnsVisit() && requestGeneration == _refreshGeneration
+                && ReferenceEquals(_mediaDiscoveryReceiptLine, receiptLine) && button.IsLoaded && button.XamlRoot == root;
+
             button.IsEnabled = false;
-            statusLine.Text = T("Reading Hugging Face (public listings only, this can take a minute)…", "Lettura di Hugging Face (solo elenchi pubblici, può richiedere un minuto)…");
+            SetReceipt(receiptLine, T("Reading Hugging Face (public listings only, this can take a minute)…",
+                "Lettura di Hugging Face (solo elenchi pubblici, può richiedere un minuto)…"));
             try
             {
-                MediaDiscoveryRefreshResultDto result = await MediaCheckpointsClient.Current.RefreshDiscoveryAsync(CancellationToken.None);
-                _status.Text = MediaHubPresenter.RefreshResultLine(result);
-                await RefreshAllAsync();
+                MediaDiscoveryRefreshResultDto result;
+                try { result = await MediaCheckpointsClient.Current.RefreshDiscoveryAsync(CancellationToken.None); }
+                catch (Exception)
+                {
+                    if (OwnsSource())
+                        SetReceipt(receiptLine, T("The discovery request could not be confirmed.",
+                            "Non è stato possibile confermare la richiesta di ricerca."));
+                    return;
+                }
+                if (!OwnsSource()) return;
+                string outcome = T("Discovery request: ", "Richiesta di ricerca: ")
+                    + MediaHubPresenter.RefreshResultLine(result, StartItalian)
+                    + " " + T("This does not confirm the displayed list was reloaded.",
+                        "Questo esito non conferma che l’elenco mostrato sia stato ricaricato.");
+                SetReceipt(receiptLine, outcome);
+
+                try
+                {
+                    Task refresh = RefreshAllAsync();
+                    int expectedRefresh = _refreshGeneration;
+                    await refresh;
+                    // Publish only the remote request receipt, separately from
+                    // the displayed list and the global reload result. Do not
+                    // treat a deferred, failed or retained catalogue as reloaded.
+                    if (OwnsVisit() && expectedRefresh == _refreshGeneration
+                        && _mediaDiscoveryReceiptLine is { Parent: not null } currentReceipt)
+                        SetReceipt(currentReceipt, outcome);
+                }
+                catch (Exception)
+                {
+                    // The receipt explicitly does not certify the local reload.
+                    // Leave the global reload status to RefreshAllAsync.
+                }
             }
-            catch (Exception ex)
+            finally
             {
-                _status.Text = T("Could not refresh from Hugging Face: ", "Impossibile aggiornare da Hugging Face: ") + CustomCheckpointPresenter.ExtractServerError(ex.Message);
-                statusLine.Text = _status.Text;
-                button.IsEnabled = true;
+                button.IsEnabled = true; // Restore only the button disabled by this request.
+                Unloaded -= unloaded;
+                UnregisterPropertyChangedCallback(VisibilityProperty, visibilityCallback);
+            }
+
+            static void SetReceipt(TextBlock target, string text)
+            {
+                target.Text = text;
+                target.Visibility = Visibility.Visible;
             }
         }
 
