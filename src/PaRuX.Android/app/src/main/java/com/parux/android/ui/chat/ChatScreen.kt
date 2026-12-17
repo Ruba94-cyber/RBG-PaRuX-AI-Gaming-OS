@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -116,7 +117,11 @@ fun ChatScreen(viewModel: ChatViewModel) {
     // The ordinary composer remains untouched even if submission is uncertain.
     var showMediaDialog by remember(state.current.id, state.incognito, state.attachmentComposerVisit, localCore) { mutableStateOf(false) }
     val context = LocalContext.current
-    val listState = rememberLazyListState()
+    val ordinaryListState = rememberLazyListState()
+    // Scroll position is transcript metadata too. Never pass a private viewport
+    // through the saveable ordinary list or retain it after its display visit.
+    val privateListState = remember(composerChatId, privateDisplayVisit, privateChatVisible) { LazyListState() }
+    val listState = if (composerIncognito) privateListState else ordinaryListState
     val visibleReceipt = state.mediaReceipt?.takeIf {
         ordinaryChatVisible && !state.incognito && state.mediaReceiptConversation == state.current.id
     }
@@ -148,7 +153,8 @@ fun ChatScreen(viewModel: ChatViewModel) {
             viewModel.refreshProjects()
         }
     }
-    LaunchedEffect(visibleMessages.size) {
+    LaunchedEffect(listState, composerChatId, visibleMessages.size) {
+        if (composerIncognito && !isPrivateComposerCurrent()) return@LaunchedEffect
         if (visibleMessages.isNotEmpty()) listState.animateScrollToItem(visibleMessages.size - 1)
     }
 

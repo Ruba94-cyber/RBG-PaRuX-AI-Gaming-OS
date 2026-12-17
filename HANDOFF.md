@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep Incognito viewport metadata out of the ordinary saved Android view
+
+Private transcript scrolling is held only in its exact in-memory visit and reset across private visibility/chat changes. It never uses the saveable ordinary list state. Current private ownership gates auto-scroll; history, Core and sync are unchanged. Exact JUnit: 10/10 versus 9/10 previous source, and two full Kotlin files parsed cleanly. Release-plan contracts: 7/7. Live Compose UI, rotation and phone-PC pairing: NOT RUN.
+
+Base `9d4e1d721`.
+
 ## 2026-12-17 — Withhold exact paired EXL3 usage for unrelayed terminal text
 
 Only delta and reasoning records relay content. A nonempty terminal content field or alias cannot serve as evidence that the measured aggregate describes the exact relayed answer; absent, null and empty canonical content remain compatible. Prompt-only proof and visible streaming unchanged. Exact engine/parser fixture checks: 64/64 versus 61/64 before; two complete C# files parsed cleanly and real project reference verified. Release-plan contracts: 7/7. Actual EXL3, model and Windows UI: NOT RUN.

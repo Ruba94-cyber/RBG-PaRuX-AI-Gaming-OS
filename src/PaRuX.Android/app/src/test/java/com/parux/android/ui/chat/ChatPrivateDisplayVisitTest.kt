@@ -42,6 +42,22 @@ class ChatPrivateDisplayVisitTest {
     }
 
     @Test
+    fun privateTranscriptScrollingNeverUsesTheSavedOrdinaryViewport() {
+        val view = generateSequence(File(".").absoluteFile) { it.parentFile }
+            .map { File(it, "src/PaRuX.Android/app/src/main/java/com/parux/android/ui/chat/ChatScreen.kt") }
+            .first(File::isFile).readText()
+        assertTrue(view.contains("val ordinaryListState = rememberLazyListState()"))
+        assertTrue(view.contains(
+            "val privateListState = remember(composerChatId, privateDisplayVisit, privateChatVisible) { LazyListState() }"))
+        assertTrue(view.contains("val listState = if (composerIncognito) privateListState else ordinaryListState"))
+        val scroll = view.substringAfter("LaunchedEffect(listState, composerChatId, visibleMessages.size) {")
+            .substringBefore("\n    }")
+        assertTrue(scroll.contains("if (composerIncognito && !isPrivateComposerCurrent()) return@LaunchedEffect"))
+        assertTrue(scroll.contains("listState.animateScrollToItem(visibleMessages.size - 1)"))
+        assertFalse(scroll.contains("ordinaryListState"))
+    }
+
+    @Test
     fun independentScreenAndClientPublicationsFenceDisplayAndInMemoryComposer() {
         val source = generateSequence(File(".").absoluteFile) { it.parentFile }
             .map { File(it, "src/PaRuX.Android/app/src/main/java/com/parux/android/ui/chat") }
