@@ -81,6 +81,8 @@ public sealed class PlayniteSessionDto
     public bool PaRuXLaunchedPlaynite { get; set; }
     public string? LaunchedMode { get; set; }
     public int TrackedProcessCount { get; set; }
+    /// <summary>A confirmed game session can still be active while no process is present during exit grace.</summary>
+    public bool GameSessionActive { get; set; }
     public string? GameProcessName { get; set; }
     public DateTime? SessionStartedUtc { get; set; }
     public DateTime? LastEndedUtc { get; set; }
@@ -105,6 +107,9 @@ public sealed class PlayniteSessionDto
 /// </summary>
 public static class PlayniteReturnWatchPolicy
 {
+    internal static bool HasActiveGame(PlayniteSessionDto session) =>
+        session.GameSessionActive || session.TrackedProcessCount != 0;
+
     public static bool ShouldBringForward(long? beforeLaunchCounter, PlayniteStatusDto? current, bool forceReturn = false) =>
         beforeLaunchCounter.HasValue &&
         current is not null &&
@@ -112,7 +117,7 @@ public static class PlayniteReturnWatchPolicy
         !current.Session.PaRuXLaunchedPlaynite &&
         !current.Session.PlayniteRunning &&
         !current.Component.Running &&
-        current.Session.TrackedProcessCount == 0 &&
+        !HasActiveGame(current.Session) &&
         current.Session.PaRuXLaunchedClosedCounter > beforeLaunchCounter.Value;
 
     /// <summary>
@@ -126,7 +131,7 @@ public static class PlayniteReturnWatchPolicy
         !current.Session.PaRuXLaunchedPlaynite &&
         !current.Session.PlayniteRunning &&
         !current.Component.Running &&
-        current.Session.TrackedProcessCount == 0 &&
+        !HasActiveGame(current.Session) &&
         current.Session.PaRuXLaunchedClosedCounter > beforeLaunchCounter.Value;
 
     /// <summary>
@@ -137,13 +142,13 @@ public static class PlayniteReturnWatchPolicy
         observedRunning && current is not null &&
         !current.Session.PlayniteRunning &&
         !current.Component.Running &&
-        current.Session.TrackedProcessCount == 0;
+        !HasActiveGame(current.Session);
 
     /// <summary>Keep watching a long-running user-launched Playnite, not only PaRuX-owned processes.</summary>
     public static bool HasActiveFrontendOrGames(PlayniteStatusDto? current) =>
         current is not null &&
         (current.Session.PaRuXLaunchedPlaynite || current.Session.PlayniteRunning ||
-         current.Component.Running || current.Session.TrackedProcessCount > 0);
+         current.Component.Running || HasActiveGame(current.Session));
 
     /// <summary>
     /// A game can outlive Playnite itself. Do not steal focus while it is running;
@@ -154,7 +159,7 @@ public static class PlayniteReturnWatchPolicy
         current is not null &&
         (current.Settings.ReturnToPaRuXOnClose || forceReturn) &&
         !current.Session.PaRuXLaunchedPlaynite &&
-        current.Session.TrackedProcessCount > 0 &&
+        HasActiveGame(current.Session) &&
         current.Session.PaRuXLaunchedClosedCounter > beforeLaunchCounter.Value;
 }
 

@@ -119,7 +119,7 @@ public static class PlayniteReturnWatcher
                 {
                     long counter = session.PaRuXLaunchedClosedCounter;
                     if (counter > knownCounter && session.PaRuXLaunchedPlaynite && session.PlayniteRunning &&
-                        session.LaunchedMode == PlayniteModes.Desktop && session.TrackedProcessCount == 0 &&
+                        session.LaunchedMode == PlayniteModes.Desktop && !PlayniteReturnWatchPolicy.HasActiveGame(session) &&
                         string.IsNullOrEmpty(session.GameProcessName) && session.ProcessObservationSequence > 0 &&
                         session.ProcessObservationSequence >= latestObservation)
                     {

@@ -308,6 +308,51 @@ public sealed class PlayniteConsoleReturnTests
         Assert.Equal(4, s.Polls);
     }
 
+    [Theory]
+    [InlineData(false, true, PlayniteReturnWatchOutcome.Returned)]
+    [InlineData(false, false, PlayniteReturnWatchOutcome.SettledNoReturn)]
+    [InlineData(true, true, PlayniteReturnWatchOutcome.SettledNoReturn)]
+    public async Task Zero_processes_during_game_exit_grace_do_not_settle_the_return_watch(
+        bool external, bool bringForward, PlayniteReturnWatchOutcome expected)
+    {
+        var grace = Status(6, returnPref: bringForward);
+        grace.Session.GameSessionActive = true;
+        var s = new Script(grace, Status(6, games: 1, returnPref: bringForward), Status(6, returnPref: bringForward));
+
+        Assert.False(PlayniteReturnWatchPolicy.ShouldBringForward(5, grace, forceReturn: true));
+        Assert.False(PlayniteReturnWatchPolicy.OwnedCloseSettled(5, grace));
+        Assert.False(PlayniteReturnWatchPolicy.ExternalCloseSettled(grace, observedRunning: true));
+        Assert.True(PlayniteReturnWatchPolicy.HasActiveFrontendOrGames(grace));
+        Assert.Equal(expected, await Run(s, 5, force: false, external: external, externalRunning: external));
+        Assert.Equal(3, s.Polls);
+    }
+
+    [Fact]
+    public async Task Zero_processes_during_game_exit_grace_reset_Desktop_release_confirmation()
+    {
+        PlayniteStatusDto Desktop() => Status(6, ownedAlive: true, running: true, mode: PlayniteModes.Desktop);
+        var grace = Desktop();
+        grace.Session.GameSessionActive = true;
+        var s = new Script(Desktop(), grace, Desktop(), Desktop(), Status(7));
+        var releasePolls = new List<int>();
+
+        Assert.Equal(PlayniteReturnWatchOutcome.Returned, await Run(s, 5, release: () =>
+        {
+            releasePolls.Add(s.Polls);
+            return Task.FromResult(true);
+        }));
+
+        Assert.Equal(new[] { 4 }, releasePolls);
+    }
+
+    [Fact]
+    public void Live_Core_status_projects_confirmed_game_session_independently_of_process_count()
+    {
+        string service = Src("src", "PaRuX.Server", "Orchestration", "Gaming", "Playnite", "PlayniteSessionService.cs");
+        Assert.Contains("GameSessionActive = _last?.GameActive ?? false,", service);
+        Assert.Contains("TrackedProcessCount = _last?.Game.Count ?? 0,", service);
+    }
+
     [Fact]
     public async Task Repeated_process_observation_never_turns_a_close_into_proof()
     {

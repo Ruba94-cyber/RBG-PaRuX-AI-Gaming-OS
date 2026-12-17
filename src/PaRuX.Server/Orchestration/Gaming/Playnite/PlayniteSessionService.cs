@@ -136,6 +136,7 @@ internal sealed class PlayniteSessionService : BackgroundService
                 PaRuXLaunchedPlaynite = _launcher.PaRuXLaunched,
                 LaunchedMode = _launcher.LaunchedMode,
                 TrackedProcessCount = _last?.Game.Count ?? 0,
+                GameSessionActive = _last?.GameActive ?? false,
                 GameProcessName = _last?.Primary?.Name,
                 SessionStartedUtc = _sessionStartedUtc,
                 LastEndedUtc = _lastEndedUtc,

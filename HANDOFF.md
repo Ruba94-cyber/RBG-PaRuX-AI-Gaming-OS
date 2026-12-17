@@ -1,4 +1,8 @@
-## 2026-12-17 — Preserve recorded publisher identity during managed update discovery
+## 2026-12-17 — Keep Playnite Console support during game-exit grace
+
+Core now projects confirmed game-session activity independently of process count. The existing watcher consumes both before it declares owned or external Playnite settled or confirms early support-app cleanup. Focused managed policy, watcher and Core wiring tests: 42/42, versus 37/42 with the earlier policy and an inert property on the old DTO. Release-plan contracts: 7/7. Live Playnite, WinUI, a physical TV/controller and native resource restoration: NOT RUN.
+
+Base `e9a9e8584`.
 
 ## 2026-12-17 — BIC-11 native Ollama usage evidence
 
@@ -14,6 +18,7 @@ Opening a new preview or hiding/unloading the workspace retires the previous loc
 
 The selected filename now scopes search without counting as content evidence. The named subject must occur as a whole term in a passage or its heading before passing the relevance gate. Focused SQLite/FTS, citation and scoped failure regressions: 78/78 versus 76/78 before the fix. Release-plan contracts: 7/7. Live Office, inference and Windows acceptance: NOT RUN.
 
+## 2026-12-17 — Preserve recorded publisher identity during managed update discovery
 
 - BIC-16: The existing managed GGUF update check retains the exact publisher and path pin even when the display inventory omits a stale provenance observation. A missing observation is not permission to change directory or basename identity; the installed file is rehashed before a verified update offer. Unreadable ownership refuses; true legacy absence remains distinct. No settings, update launch or download behavior changes.
 - Validation against the patch on source matching 2e126e9: 83/83 focused exact managed source/store cases with synthetic local files and in-memory metadata replies, plus seven plan contracts. Native, live publisher requests and actual managed updates: NOT RUN.
