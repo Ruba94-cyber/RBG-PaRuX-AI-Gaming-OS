@@ -282,6 +282,8 @@ is authorized. Revisit this scope with the owner only after Windows meets the ap
 
 ## Validation prerequisites
 
+- Managed diagnostic on exact `9e7bdb3c9dcb264abd1342cc9dbeee790bf4c5de`: actual Contracts and Core compiled with zero errors and 11 portable framework-reference warnings. 355 offline cases passed, zero failed, across nine targeted classes including exact runtime offer and installer admission with inert transport, RAG/CSV and paged PDF recovery using disposable SQLite, and the passive idle gate. It is not a full suite, branch coverage, an actual provider download, native installation or physical acceptance.
+
 - Managed diagnostic on exact `7febe69ca25e4ec923d81c73bc9d6060513e7591`: actual Contracts and Core sources plus embedded resources compiled in the portable Roslyn harness, zero errors and 11 framework-compatibility warnings. 775 selected cases passed, zero failed, with isolated application and temporary data directories. The selected scope includes the benchmark store, held synthetic input, Ollama buffered and streamed usage, backup projection, Go indexing and PDF recovery. It is not a full suite, Windows UI/build run, provider test or branch-coverage result.
 
 - Managed diagnostic on exact `f7cbedb2a0108d0f8e557581279aae0a68c53aeb`: actual Core source and embedded resources compiled in the portable Roslyn harness with zero errors and 11 framework-compatibility warnings. 624 selected offline cases across 30 classes passed, zero failed, adding actual backup projection, exact Google Drive binding and Go index coverage. No real backup/profile, model service, native Windows run, full suite or branch coverage was exercised.
