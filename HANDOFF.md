@@ -1,3 +1,8 @@
+## 2026-12-17 — Confirm the same idle 4B assistant before retiring it
+
+- The passive release re-observes an initially quiet, attested 4B listener within the same five-second budget. A fresh busy slot defers that exact assistant, while missing, ambiguous or retired evidence causes no stop. The existing final retained-process check, foreground swap and ComfyUI handling stay unchanged. Two observations cannot prevent a non-Core request racing the final process stop.
+- Validation against the patch on `f1101c7`: 67/67 exact-source focused cases, including deterministic busy/idle, sleep-to-busy, ambiguity, lost ownership, reader-arrival, budget and single-stop checks (60/67 using prior single-observation behavior). Seven plan contract cases passed. Physical Windows, real process exit and same-adapter VRAM recovery: NOT RUN.
+
 ## 2026-12-17 — Compare saved decode rates within the same reported settings
 
 - BIC-16: The [upstream JSON fields](https://github.com/ggml-org/llama.cpp/blob/master/tools/llama-bench/README.md#json) for threads, batch and microbatch, offload layer count, main GPU, flash attention and KV offload distinguish same-build benchmarks. An unknown setting does not match an observed one, and legacy samples remain readable. The key stays internal, using the existing nullable history field; reported settings do not attest the physical adapter, driver or live Chat speed. Performance routing and AUTO authority are unchanged.

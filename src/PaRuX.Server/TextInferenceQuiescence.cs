@@ -47,13 +47,32 @@ public static class TextInferenceQuiescence
         Task<HttpResponseMessage> ReadAsync(string path, CancellationToken token) =>
             client.GetAsync(endpoint + path, token);
 
-        return await ObservePassiveAssistantSlotsAsync(async token =>
-        {
-            if (await IsSleepingAsync(token, ReadAsync, requireUnambiguous: true).ConfigureAwait(false))
-                return new SlotProbe(SlotState.Idle, 0, 0, ServerResponded: true);
-            return await ProbeSlotsEndpointAsync(endpoint + "/slots", port, token, ReadAsync).ConfigureAwait(false);
-        }, isCurrent, static () => MediaExecutionCoordinator.Current.Snapshot().ActiveTextReaders > 0,
+        return await ConfirmPassiveAssistantIdleAsync(port, ReadAsync, isCurrent,
+            static () => MediaExecutionCoordinator.Current.Snapshot().ActiveTextReaders > 0,
             cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<PassiveMediaAssistantRelease.Observation> ConfirmPassiveAssistantIdleAsync(
+        int port, Func<string, CancellationToken, Task<HttpResponseMessage>> exactRead, Func<bool> isCurrent,
+        Func<bool> hasCoreReaders, CancellationToken ct)
+    {
+        Task<PassiveMediaAssistantRelease.Observation> ObserveAsync() =>
+            ObservePassiveAssistantSlotsAsync(async token =>
+            {
+                if (await IsSleepingAsync(token, exactRead, requireUnambiguous: true).ConfigureAwait(false))
+                    return new SlotProbe(SlotState.Idle, 0, 0, ServerResponded: true);
+                return await ProbeSlotsEndpointAsync("http://127.0.0.1:" + port + "/slots", port, token, exactRead)
+                    .ConfigureAwait(false);
+            }, isCurrent, hasCoreReaders, ct);
+
+        var first = await ObserveAsync().ConfigureAwait(false);
+        if (first != PassiveMediaAssistantRelease.Observation.Idle) return first;
+
+        // Loopback clients outside Core's reader lease can arrive after the first
+        // quiet reply. Confirm this exact listener again within the same probe
+        // budget. The stop still needs its retained process check; two responses
+        // are observations, not an atomic runtime admission lock.
+        return await ObserveAsync().ConfigureAwait(false);
     }
 
     internal static async Task<PassiveMediaAssistantRelease.Observation> ObservePassiveAssistantSlotsAsync(

@@ -61,6 +61,81 @@ public sealed class PassiveMediaAssistantQuiescenceTests
     }
 
     [Theory]
+    [InlineData("busy", "DeferredBusy", 2)]
+    [InlineData("ambiguous", "Unconfirmed", 2)]
+    [InlineData("unavailable", "Unconfirmed", 2)]
+    [InlineData("ownership-changed", "Unconfirmed", 1)]
+    [InlineData("reader-arrived", "Unconfirmed", 2)]
+    [InlineData("idle", "Exited", 2)]
+    [InlineData("sleep-wakes-busy", "DeferredBusy", 2)]
+    [InlineData("busy-first", "DeferredBusy", 1)]
+    public async Task PassiveAssistantRetirementConfirmsQuietAgainWithoutSubstitutingUnknownEvidence(
+        string scenario, string expected, int expectedObservations)
+    {
+        int observations = 0, slotsReads = 0, stops = 0;
+        bool current = true, coreReader = false;
+        Task<HttpResponseMessage> ReadAsync(string path, CancellationToken _)
+        {
+            if (path == "/props")
+            {
+                observations++;
+                bool asleep = scenario == "sleep-wakes-busy" && observations == 1;
+                return Reply(asleep ? """{"is_sleeping":true}""" : """{"is_sleeping":false}""");
+            }
+            Assert.Equal("/slots", path);
+            slotsReads++;
+            if (observations == 1 && scenario == "ownership-changed") current = false;
+            if (observations == 2 && scenario == "reader-arrived") coreReader = true;
+            if (observations == 2 && scenario == "unavailable")
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));
+            return Reply((observations, scenario) switch
+            {
+                (1, "busy-first") or (2, "busy" or "sleep-wakes-busy") => """[{"id":0,"is_processing":true}]""",
+                (2, "ambiguous") => """[{"id":0,"is_processing":false,"IS_PROCESSING":true}]""",
+                _ => """[{"id":0,"is_processing":false}]"""
+            });
+        }
+        static Task<HttpResponseMessage> Reply(string body) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) });
+
+        var result = await PassiveMediaAssistantRelease.ObserveAndTryStopAsync(() => current,
+            ct => TextInferenceQuiescence.ConfirmPassiveAssistantIdleAsync(1, ReadAsync, () => current, () => coreReader, ct),
+            canCommit => { Assert.True(canCommit()); stops++; return true; }, default, default);
+        Assert.Equal(expected, result.ToString());
+        Assert.Equal(expectedObservations, observations);
+        Assert.Equal(scenario == "sleep-wakes-busy" ? expectedObservations - 1 : expectedObservations, slotsReads);
+        Assert.Equal(expected == "Exited" ? 1 : 0, stops);
+    }
+
+    [Theory]
+    [InlineData(false, 2)]
+    [InlineData(true, 3)]
+    public async Task PassiveAssistantRetirementCannotSpendAnotherBudgetOnTheSecondObservation(
+        bool cancelDuringSecondRead, int expectedRequests)
+    {
+        using var budget = new CancellationTokenSource();
+        int reads = 0, stops = 0;
+        var result = await PassiveMediaAssistantRelease.ObserveAndTryStopAsync(() => true,
+            ct => TextInferenceQuiescence.ConfirmPassiveAssistantIdleAsync(1, (path, token) =>
+            {
+                reads++;
+                if (cancelDuringSecondRead && reads == 3) budget.Cancel();
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent(path == "/props" ? """{"is_sleeping":false}""" : """[{"id":0,"is_processing":false}]""")
+                });
+            }, () => true, () =>
+            {
+                if (!cancelDuringSecondRead && reads == 2) budget.Cancel();
+                return false;
+            }, ct), _ => { stops++; return true; }, default, budget.Token);
+        Assert.Equal(PassiveMediaAssistantRelease.StopOutcome.Unconfirmed, result);
+        Assert.Equal(expectedRequests, reads);
+        Assert.Equal(0, stops);
+    }
+
+    [Theory]
     [InlineData("TextServerAbsent", false)]
     [InlineData("Unsupported", false)]
     [InlineData("Unsupported", true)]
