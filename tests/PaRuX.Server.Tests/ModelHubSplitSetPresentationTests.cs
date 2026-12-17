@@ -51,6 +51,13 @@ public sealed class ModelHubSplitSetPresentationTests
     [InlineData("capital-digest", true)]
     [InlineData("hash-unknown", true)]
     [InlineData("size-unknown", true)]
+    [InlineData("sized-parts-subtotal", true)]
+    [InlineData("partial-contradictory-aggregate", false)]
+    [InlineData("wrong-aggregate", false)]
+    [InlineData("aggregate-counts-projector", false)]
+    [InlineData("negative-aggregate", false)]
+    [InlineData("legacy-aggregate-changed", false)]
+    [InlineData("legacy-aggregate-unknown", true)]
     [InlineData("legacy-arrays", true)]
     [InlineData("legacy-no-paths", true)]
     [InlineData("changed-revision", false)]
@@ -94,6 +101,13 @@ public sealed class ModelHubSplitSetPresentationTests
             case "capital-digest": choice.PartSha256[0] = a.ToUpperInvariant(); break;
             case "hash-unknown": choice.PartSha256[1] = null; break;
             case "size-unknown": choice.PartSizeBytes[1] = 0; break;
+            case "sized-parts-subtotal": choice.PartSizeBytes[1] = 0; choice.SizeBytes = 31; break;
+            case "partial-contradictory-aggregate": choice.PartSizeBytes[1] = 0; choice.SizeBytes = 37; break;
+            case "wrong-aggregate": choice.SizeBytes = 31; break;
+            case "aggregate-counts-projector": choice.SizeBytes = 90; break;
+            case "negative-aggregate": choice.SizeBytes = -1; break;
+            case "legacy-aggregate-changed": choice.PartSha256.Clear(); choice.PartSizeBytes.Clear(); choice.SizeBytes = 47; break;
+            case "legacy-aggregate-unknown": choice.PartSha256.Clear(); choice.PartSizeBytes.Clear(); choice.SizeBytes = 0; break;
             case "legacy-arrays": choice.PartSha256.Clear(); choice.PartSizeBytes.Clear(); break;
             case "legacy-no-paths": choice.FilePaths.Clear(); choice.PartSha256.Clear(); choice.PartSizeBytes.Clear(); break;
             case "changed-hash": plan.Parts[0].Sha256 = a; break;

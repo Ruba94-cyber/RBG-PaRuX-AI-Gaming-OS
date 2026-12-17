@@ -1,3 +1,9 @@
+## 2026-12-17 — Bind the observed GGUF weight total to the exact reviewed plan
+
+Manual GGUF review checks that a positive listed weight aggregate matches the exact reviewed weights, excluding the projector. A coherent known-part subtotal is allowed for sparse listings, and legacy absent totals remain compatible. This is a review guard, not a transfer or runtime action. Source-linked selected checks passed 30/30 vs 25/30, two complete C# files parsed cleanly and release-plan contracts passed 7/7. No live provider, files, download, WinUI, hardware or AUTO ran.
+
+Base `f0755f676`.
+
 ## 2026-12-17 — Bind the strict Corporate package receipt to the exact child invocation
 
 The existing wrapper passes its non-secret random suffix to the exact child and verifies the returned receipt's bound run ID. Same package, source and recent time alone are insufficient. Standalone run IDs, collector result shape and host actions are unchanged. The production helper suite passed 93/93 and adjacent collector 69/69 with inert inputs; the exact prior reader admitted the foreign same-window receipt. Three scripts parsed cleanly and release-plan contracts passed 7/7. No process, package or physical Windows validation ran.

@@ -261,6 +261,9 @@ namespace PaRuX.Services
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var indexes = new HashSet<int>();
             long bytesLeft = long.MaxValue;
+            long weightBytes = 0;
+            long listedWeightSubtotal = 0;
+            bool listingHasUnknownWeight = false;
             foreach (ModelDownloadPlanFile part in plan.Parts.Concat(plan.Projector is { } projector ? new[] { projector } : Array.Empty<ModelDownloadPlanFile>()))
             {
                 if (part is null || part.Sha256 is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit)
@@ -282,7 +285,22 @@ namespace PaRuX.Services
                     return null;
                 pins.Add(new RecommendedModelPublisherFile { Path = path, SizeBytes = part.SizeBytes, Sha256 = digest.ToLowerInvariant() });
                 bytesLeft -= part.SizeBytes;
+                if (part.Index > 0)
+                {
+                    weightBytes += part.SizeBytes;
+                    if (choice.PartSizeBytes is { Count: > 0 } listedSizes)
+                    {
+                        if (listedSizes[part.Index - 1] == 0) listingHasUnknownWeight = true;
+                        else listedWeightSubtotal += part.SizeBytes;
+                    }
+                }
             }
+
+            // The search total excludes any projector. Legacy listings can provide only
+            // that total; partial current listings can instead sum just their known parts.
+            if (choice.SizeBytes < 0 || choice.SizeBytes > 0 && choice.SizeBytes != weightBytes
+                && (!listingHasUnknownWeight || choice.SizeBytes != listedWeightSubtotal))
+                return null;
             return pins;
         }
 
