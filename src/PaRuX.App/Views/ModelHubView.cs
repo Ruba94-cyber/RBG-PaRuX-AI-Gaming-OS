@@ -4682,6 +4682,12 @@ namespace PaRuX.Views
             "candidate_provenance_unavailable" => StartItalian
                 ? "Valutazione bloccata: Core non ha potuto confermare l'origine esatta e i byte locali dopo il riavvio. Nessuna valutazione avviata e il file installato è rimasto invariato."
                 : "Evaluation blocked: Core could not confirm the exact source and local bytes after restart. No evaluation started and the installed file was left unchanged.",
+            "evaluation_history_unavailable" => StartItalian
+                ? "Nessuna valutazione avviata: la cronologia delle valutazioni non è disponibile."
+                : "No evaluation started: evaluation history is unavailable.",
+            "server_stopping" => StartItalian
+                ? "Nessuna valutazione avviata: Core si sta arrestando."
+                : "No evaluation started: Core is stopping.",
             _ => StartItalian
                 ? "La valutazione è stata rifiutata prima dell'avvio. Nessuna azione sui modelli; aggiorna il Model Hub e riprova se opportuno."
                 : "Evaluation was rejected before it started. No model action occurred; refresh Model Hub and retry if appropriate."

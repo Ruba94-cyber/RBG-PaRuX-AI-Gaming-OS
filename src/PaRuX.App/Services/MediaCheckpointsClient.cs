@@ -124,13 +124,16 @@ namespace PaRuX.Services
         internal static async Task<T> SendReviewedAsync<T>(WorkflowQueueIdentity identity, string route, object? body,
             CancellationToken ct, bool readConflict = false, HttpMethod? method = null,
             int maximumResponseBytes = 8192, TimeSpan? timeout = null,
-            Func<System.Net.HttpStatusCode, T?>? knownFailure = null) where T : class
+            Func<System.Net.HttpStatusCode, T?>? knownFailure = null,
+            Func<HttpResponseMessage, CancellationToken, Task<T>>? readServiceUnavailable = null) where T : class
         {
             using var client = CreateReviewedClient(identity, maximumResponseBytes, timeout ?? TimeSpan.FromMinutes(5));
             using var request = new HttpRequestMessage(method ?? HttpMethod.Post, new Uri(identity.Endpoint, route));
             if (body != null) request.Content = JsonContent.Create(body);
             request.Headers.Add("X-PaRuX-Token", identity.OwnerToken);
             using HttpResponseMessage response = await client.SendAsync(request, ct).ConfigureAwait(false);
+            if (response.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable && readServiceUnavailable is not null)
+                return await readServiceUnavailable(response, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode && !(readConflict && response.StatusCode == System.Net.HttpStatusCode.Conflict))
                 return knownFailure?.Invoke(response.StatusCode)
                     ?? throw new LocalAiException("Core did not confirm the requested checkpoint action.");

@@ -1,4 +1,7 @@
 using System;
+using System.Net;
+using System.Net.Http;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
@@ -7,6 +10,7 @@ namespace PaRuX.Services;
 
 internal sealed class SimpleCandidateEvaluation(GeneralChatCandidateReview candidate, WorkflowQueueIdentity peer)
 {
+    internal const int MaximumStartResponseBytes = 4096;
     private int _used;
     internal WorkflowQueueIdentity Peer { get; } = peer;
     internal GeneralChatCandidateReview Candidate { get; } = candidate;
@@ -19,8 +23,41 @@ internal sealed class SimpleCandidateEvaluation(GeneralChatCandidateReview candi
     }
 
     internal sealed record Capability(string? Protocol);
-    internal sealed record StartReply(string? JobId, string? Error = null);
+    internal sealed record StartReply(string? JobId, string? Error = null)
+    {
+        // An ordinary success/conflict body cannot assert that a 503 was attested.
+        internal bool ConfirmedServiceRefusal { get; init; }
+    }
     internal sealed record Outcome(Receipt? Accepted, string? KnownRefusal);
+
+    internal static async Task<StartReply> ReadServiceUnavailableAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        var unconfirmed = new StartReply(null);
+        if (response.StatusCode != HttpStatusCode.ServiceUnavailable
+            || response.Content.Headers.ContentLength is > MaximumStartResponseBytes
+            || !string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
+            return unconfirmed;
+        try
+        {
+            byte[] bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            if (bytes.Length > MaximumStartResponseBytes) return unconfirmed;
+            using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 2 });
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return unconfirmed;
+            var properties = document.RootElement.EnumerateObject();
+            if (!properties.MoveNext()) return unconfirmed;
+            JsonProperty error = properties.Current;
+            if (!error.NameEquals("error") || error.Value.ValueKind != JsonValueKind.String || properties.MoveNext())
+                return unconfirmed;
+            string? code = error.Value.GetString();
+            return code is "evaluation_history_unavailable" or "server_stopping"
+                ? new StartReply(null, code) { ConfirmedServiceRefusal = true }
+                : unconfirmed;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            return unconfirmed;
+        }
+    }
 
     internal async Task<Outcome?> StartAsync(bool confirmed, Func<bool> stillCurrent,
         Func<WorkflowQueueIdentity?> observe,
@@ -55,6 +92,9 @@ internal sealed class SimpleCandidateEvaluation(GeneralChatCandidateReview candi
         // no job ran. The caller must not retry the request automatically.
         if (observe() != Peer || ct.IsCancellationRequested)
             return new(null, null);
+        if (reply.ConfirmedServiceRefusal && reply.JobId is null && stillCurrent()
+            && (reply.Error is "evaluation_history_unavailable" or "server_stopping"))
+            return new(null, reply.Error);
         if (reply.Error is "candidate_evaluation_on_battery" or "candidate_evaluation_power_unknown"
             or "AI paused by Gaming — Return to AI." or "evaluation_busy" or "candidate_license_evidence_missing"
             or "candidate_license_metadata_changed" or "candidate_license_review_required"

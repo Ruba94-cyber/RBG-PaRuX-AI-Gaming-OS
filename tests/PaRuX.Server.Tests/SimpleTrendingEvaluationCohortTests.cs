@@ -19,6 +19,7 @@ public sealed class SimpleTrendingEvaluationCohortTests
         internal WorkflowQueueIdentity? Observed = Peer;
         internal string? Protocol = StartCandidateEvaluationJobRequest.EvaluationOnlyProtocol;
         internal string? Refusal;
+        internal SimpleCandidateEvaluation.StartReply? AttestedRefusal;
         internal IReadOnlyList<CandidateUtilityComparisonRequest>? Compared;
         internal int Checks, CompareCount;
         internal CandidateMeasuredShortlistRead? Comparison;
@@ -59,6 +60,7 @@ public sealed class SimpleTrendingEvaluationCohortTests
                 Assert.Equal(CandidateEvaluationScope.GeneralChatQualityProfileId, request.QualityProfileId);
                 Starts.Add(request);
                 if (CancelledStart) throw new InvalidOperationException("inert start uncertainty");
+                if (AttestedRefusal is { } attested) return Task.FromResult(attested);
                 if (Refusal is not null) return Task.FromResult(new SimpleCandidateEvaluation.StartReply(null, Refusal));
                 if (ReuseJobId) return Task.FromResult(new SimpleCandidateEvaluation.StartReply(Jobs.Keys.First()));
                 var id = Starts.Count.ToString("x32");
@@ -636,4 +638,31 @@ public sealed class SimpleTrendingEvaluationCohortTests
         Assert.Equal(0, f.CompareCount);
         Assert.Single(f.Starts);
     }
+    [Theory]
+    [InlineData("evaluation_history_unavailable")]
+    [InlineData("server_stopping")]
+    public async Task ExactPreScheduling503RetainsTheSameNextFileWithoutAutomaticallyRetrying(string code)
+    {
+        var fixture = new Fixture(0);
+        var file = Assert.IsType<GeneralChatCandidateReview>(fixture.Batch.Next);
+        using var response = new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable)
+        { Content = new StringContent("{\"error\":\"" + code + "\"}", System.Text.Encoding.UTF8, "application/json") };
+        fixture.AttestedRefusal = await SimpleCandidateEvaluation.ReadServiceUnavailableAsync(response, default);
+        Assert.Equal(code, await fixture.Batch.StartNextAsync(file, true, fixture.Ports, () => fixture.Owned, default));
+        Assert.False(fixture.Batch.UnknownStart);
+        Assert.False(fixture.Batch.Waiting);
+        Assert.Equal(file, fixture.Batch.Next);
+        Assert.Single(fixture.Starts);
+        Assert.Empty(fixture.Jobs);
+
+        fixture.AttestedRefusal = null;
+        Assert.Equal("not_sent", await fixture.Batch.StartNextAsync(file, false, fixture.Ports, () => fixture.Owned, default));
+        Assert.Single(fixture.Starts);
+        Assert.Equal("accepted", await fixture.Batch.StartNextAsync(file, true, fixture.Ports, () => fixture.Owned, default));
+        Assert.Equal(2, fixture.Starts.Count);
+        Assert.Single(fixture.Jobs);
+        Assert.False(fixture.Batch.CanCompare);
+        Assert.Equal(0, fixture.CompareCount);
+    }
+
 }

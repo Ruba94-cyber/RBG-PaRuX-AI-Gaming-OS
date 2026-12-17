@@ -1,4 +1,5 @@
 using PaRuX.Contracts;
+using System.Net;
 using PaRuX.Services;
 using Xunit;
 
@@ -94,6 +95,83 @@ public sealed class SimpleCandidateEvaluationTests
         Assert.NotNull(reply);
         Assert.Null(reply.Accepted);
         Assert.Equal(known ? error : null, reply.KnownRefusal);
+    }
+
+    [Theory]
+    [InlineData(503, "{\"error\":\"evaluation_history_unavailable\"}", "evaluation_history_unavailable")]
+    [InlineData(503, "{\"error\":\"server_stopping\"}", "server_stopping")]
+    [InlineData(409, "{\"error\":\"server_stopping\"}", null)]
+    [InlineData(202, "{\"error\":\"server_stopping\"}", null)]
+    [InlineData(503, "{\"error\":\"unknown_failure\"}", null)]
+    [InlineData(503, "{\"error\":\"server_stopping\",\"jobId\":null}", null)]
+    [InlineData(503, "{\"error\":\"server_stopping\",\"jobId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}", null)]
+    [InlineData(503, "{\"error\":\"server_stopping\",\"error\":\"server_stopping\"}", null)]
+    [InlineData(503, "{\"Error\":\"server_stopping\"}", null)]
+    [InlineData(503, "{\"error\":", null)]
+    [InlineData(503, "", null)]
+    public async Task OnlyAnExactServiceUnavailableBodyFromTheOwnedCoreProvesNoRun(
+        int status, string json, string? expected)
+    {
+        using var response = new HttpResponseMessage((HttpStatusCode)status)
+        { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };
+        var operation = new SimpleCandidateEvaluation(Candidate(), Peer);
+        var result = await operation.StartAsync(true, () => true, () => Peer, Supported,
+            (_, _, _, token) => SimpleCandidateEvaluation.ReadServiceUnavailableAsync(response, token), default);
+        Assert.NotNull(result);
+        Assert.Null(result.Accepted);
+        Assert.Equal(expected, result.KnownRefusal);
+    }
+
+    [Theory]
+    [InlineData("text/plain", 0)]
+    [InlineData("application/json", 4096)]
+    public async Task UnboundedOrNonJsonServiceRefusalDoesNotProveNoRun(string mediaType, int leadingSpaces)
+    {
+        using var response = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+        {
+            Content = new StringContent(new string(' ', leadingSpaces) + "{\"error\":\"server_stopping\"}",
+                System.Text.Encoding.UTF8, mediaType)
+        };
+        var parsed = await SimpleCandidateEvaluation.ReadServiceUnavailableAsync(response, default);
+        Assert.False(parsed.ConfirmedServiceRefusal);
+        Assert.Null(parsed.Error);
+    }
+
+    [Theory]
+    [InlineData("peer")]
+    [InlineData("review")]
+    [InlineData("token")]
+    [InlineData("not_attested_503")]
+    [InlineData("lost")]
+    public async Task AChangedOrUnconfirmedRequestCannotCreditEvenARecognizedRefusal(string reason)
+    {
+        using var response = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+        { Content = new StringContent("{\"error\":\"server_stopping\"}", System.Text.Encoding.UTF8, "application/json") };
+        var operation = new SimpleCandidateEvaluation(Candidate(), Peer);
+        var current = Peer;
+        bool review = true;
+        using var cancellation = new CancellationTokenSource();
+        async Task<SimpleCandidateEvaluation.StartReply> Dispatch(
+            WorkflowQueueIdentity _, string __, StartCandidateEvaluationJobRequest ___, CancellationToken token)
+        {
+            if (reason == "lost") throw new HttpRequestException("inert request lost");
+            if (reason == "not_attested_503") return new(null, "server_stopping");
+            var reply = await SimpleCandidateEvaluation.ReadServiceUnavailableAsync(response, token);
+            if (reason == "peer") current = Peer with { ProcessId = 42 };
+            if (reason == "review") review = false;
+            if (reason == "token") cancellation.Cancel();
+            return reply;
+        }
+        var pending = operation.StartAsync(true, () => review, () => current, Supported, Dispatch, cancellation.Token);
+        if (reason == "lost")
+        {
+            await Assert.ThrowsAsync<HttpRequestException>(() => pending);
+            return;
+        }
+        var result = await pending;
+        Assert.NotNull(result);
+        Assert.Null(result.Accepted);
+        Assert.Null(result.KnownRefusal);
     }
 
     [Fact]
