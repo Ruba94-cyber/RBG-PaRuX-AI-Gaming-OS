@@ -1,3 +1,9 @@
+## 2026-12-17 — Jump to the highest observed sample peak in saved speech review
+
+The existing bounded PCM review can select the earliest highest nonzero interval in its exact current timeline. Silence offers no jump; negative full-scale and tied partial intervals remain correct. No playback, source read, save or native measurement is triggered. Four source-linked selected cases passed (3/4 with the previous view), three complete C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI or actual audio runtime ran.
+
+Base `3d8364abf`.
+
 ## 2026-12-17 — Check local candidate metadata before writing a pre-signing receipt
 
 The unsigned receipt helper verifies an ordinary fully qualified local path and observes each ancestor before reaching the candidate leaf. Linked, offline and deferred metadata is refused before receipt hashing; existing expected artifact digest and no-overwrite checks remain. Seven inert metadata checks passed vs 0/7 on base, the existing pre-signing tests and 7/7 plan contracts passed and both changed scripts parsed cleanly. The earlier build's own reads, physical Windows, real packages, installation, signing and publication were not executed.

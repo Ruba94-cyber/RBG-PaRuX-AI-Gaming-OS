@@ -18,6 +18,20 @@ internal sealed class SpeechPcmTimeline
     internal int Rate { get; }
     internal IReadOnlyList<Segment> Sections { get; }
 
+    /// <summary>First interval containing the highest nonzero sample peak, if one was observed.</summary>
+    internal int? HighestSamplePeakIndex()
+    {
+        int peak = 0;
+        int? index = null;
+        for (int i = 0; i < Sections.Count; i++)
+        {
+            if (Sections[i].Peak <= peak) continue;
+            peak = Sections[i].Peak;
+            index = i;
+        }
+        return index;
+    }
+
     internal sealed class Collector(int rate)
     {
         private readonly int[] _peaks = new int[MaximumSeconds];

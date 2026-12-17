@@ -345,3 +345,54 @@ public sealed class SpeechPcmWavStreamWriterTests
         public void Report(T value) => report(value);
     }
 }
+
+public sealed class SpeechSavedPeakReviewTests
+{
+    [Fact]
+    public void Highest_pcm_peak_selects_first_exact_interval_across_chunk_boundaries()
+    {
+        const int rate = 16_000;
+        var collector = new SpeechPcmTimeline.Collector(rate);
+        byte[] firstPart = new byte[(rate - 1) * 2];
+        BinaryPrimitives.WriteInt16LittleEndian(firstPart, 12_000);
+        collector.Observe(firstPart);
+        byte[] rest = new byte[(rate + 2) * 2];
+        BinaryPrimitives.WriteInt16LittleEndian(rest.AsSpan(2), short.MinValue);
+        BinaryPrimitives.WriteInt16LittleEndian(rest.AsSpan((rate + 1) * 2), short.MinValue);
+        collector.Observe(rest);
+
+        var timeline = Assert.IsType<SpeechPcmTimeline>(collector.Complete());
+        Assert.Equal(1, timeline.HighestSamplePeakIndex());
+        Assert.Equal(new[] { 12_000, 32_768, 32_768 }, timeline.Sections.Select(section => section.Peak));
+        Assert.Equal(new SpeechPcmTimeline.Segment(rate * 2, rate * 2 + 1, 32_768), timeline.Sections[2]);
+    }
+
+    [Fact]
+    public void All_zero_intervals_have_no_peak_to_jump_to()
+    {
+        var collector = new SpeechPcmTimeline.Collector(16_000);
+        collector.Observe(new byte[2]);
+        Assert.Null(Assert.IsType<SpeechPcmTimeline>(collector.Complete()).HighestSamplePeakIndex());
+    }
+
+    [Fact]
+    public void Jump_uses_the_owned_existing_review_without_starting_playback_or_opening_files()
+    {
+        const string relative = "src/PaRuX.App/Views/CreateWorkspaceView.SpeechTimeline.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        Assert.Contains("Create_TTS_ReviewHighestSamplePeak", view);
+        int start = view.IndexOf("private void SelectHighestSpeechPeak()", StringComparison.Ordinal);
+        int end = view.IndexOf("private void ShowSpeechInterval()", start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string flow = view[start..end];
+        Assert.Contains("IsCurrentTranscriptionVisit(_speechTimelineVisit)", flow);
+        Assert.Contains("_speechTimelineSection.Items.Count != exact.Sections.Count", flow);
+        Assert.Contains("_speechTimelineSection.SelectedIndex = index;", flow);
+        Assert.Contains("ShowSpeechInterval();", flow);
+        Assert.DoesNotContain("File.", flow);
+        Assert.DoesNotContain("Play(", flow);
+    }
+}

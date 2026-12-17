@@ -12,6 +12,7 @@ public sealed partial class CreateWorkspaceView
     private readonly Button _reviewSpeech = new() { Visibility = Visibility.Collapsed };
     private readonly StackPanel _speechTimelinePanel = new() { Spacing = 5, Visibility = Visibility.Collapsed };
     private readonly ComboBox _speechTimelineSection = new();
+    private readonly Button _speechHighestSamplePeak = new() { Visibility = Visibility.Collapsed };
     private readonly TextBlock _speechTimelineText = new() { TextWrapping = TextWrapping.Wrap };
     private SpeechPcmTimeline? _savedSpeechTimeline;
     private long _speechTimelineVisit;
@@ -35,7 +36,14 @@ public sealed partial class CreateWorkspaceView
         AutomationProperties.SetAutomationId(_speechTimelineSection, "Create_TTS_ReviewPcmInterval");
         _speechTimelineSection.SelectionChanged += (_, _) => ShowSpeechInterval();
         AutomationProperties.SetLiveSetting(_speechTimelineText, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        _speechHighestSamplePeak.Content = T("Go to highest sample peak", "Vai al picco massimo dei campioni");
+        AutomationProperties.SetAutomationId(_speechHighestSamplePeak, "Create_TTS_ReviewHighestSamplePeak");
+        AutomationProperties.SetHelpText(_speechHighestSamplePeak, T(
+            "Select the first observed interval with the highest nonzero sample peak. This does not play audio.",
+            "Seleziona il primo intervallo con il picco non nullo più alto. Non avvia la riproduzione."));
+        _speechHighestSamplePeak.Click += (_, _) => SelectHighestSpeechPeak();
         _speechTimelinePanel.Children.Add(_speechTimelineSection);
+        _speechTimelinePanel.Children.Add(_speechHighestSamplePeak);
         _speechTimelinePanel.Children.Add(_speechTimelineText);
         row.Children.Add(_speechTimelinePanel);
         return row;
@@ -44,7 +52,9 @@ public sealed partial class CreateWorkspaceView
     private void OfferSpeechTimeline(SpeechPcmTimeline? timeline, long visit)
     {
         if (timeline is null || !IsCurrentTranscriptionVisit(visit)) return;
+        ClearSpeechTimeline();
         _savedSpeechTimeline = timeline;
+        _speechHighestSamplePeak.Visibility = timeline.HighestSamplePeakIndex() is null ? Visibility.Collapsed : Visibility.Visible;
         _speechTimelineVisit = visit;
         _reviewSpeech.Visibility = Visibility.Visible;
     }
@@ -53,6 +63,7 @@ public sealed partial class CreateWorkspaceView
     {
         _savedSpeechTimeline = null;
         _reviewSpeech.Visibility = _speechTimelinePanel.Visibility = Visibility.Collapsed;
+        _speechHighestSamplePeak.Visibility = Visibility.Collapsed;
         _speechTimelineSection.Items.Clear();
         _speechTimelineText.Text = string.Empty;
         _reviewSpeech.Content = T("Review saved speech timing", "Esamina i tempi della voce salvata");
@@ -77,6 +88,16 @@ public sealed partial class CreateWorkspaceView
         _speechTimelinePanel.Visibility = Visibility.Visible;
         _reviewSpeech.Content = T("Hide speech timing", "Nascondi i tempi della voce");
         if (_speechTimelineSection.SelectedIndex < 0) _speechTimelineSection.SelectedIndex = 0;
+        ShowSpeechInterval();
+    }
+
+    private void SelectHighestSpeechPeak()
+    {
+        if (_savedSpeechTimeline is not { } exact || _speechTimelinePanel.Visibility != Visibility.Visible
+            || !IsCurrentTranscriptionVisit(_speechTimelineVisit)
+            || exact.HighestSamplePeakIndex() is not int index
+            || _speechTimelineSection.Items.Count != exact.Sections.Count) return;
+        _speechTimelineSection.SelectedIndex = index;
         ShowSpeechInterval();
     }
 
