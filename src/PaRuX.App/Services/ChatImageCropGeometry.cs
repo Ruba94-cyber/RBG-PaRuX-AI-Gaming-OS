@@ -383,6 +383,21 @@ internal static class ChatImageCanvasFit
         Layout layout, CancellationToken ct, Background background = Background.Transparent, Rgb? custom = null)
     {
         Validate(source, width, height, layout, background, custom, ct);
+        return RenderPreview(source, width, height, layout, background, custom, ct);
+    }
+
+    /// <summary>A bounded, display-only sample of the same decoded source, preserving its original alpha.</summary>
+    internal static (byte[] Pixels, int Width, int Height) PreviewOriginal(byte[] source, int width, int height,
+        CancellationToken ct)
+    {
+        ValidateSource(source, width, height, ct);
+        // Original dimensions are not an admissible no-op canvas edit.
+        return RenderPreview(source, width, height, new(width, height, 0, 0), Background.Transparent, null, ct);
+    }
+
+    private static (byte[] Pixels, int Width, int Height) RenderPreview(byte[] source, int width, int height,
+        Layout layout, Background background, Rgb? custom, CancellationToken ct)
+    {
         double scale = Math.Min(1, Math.Min(440d / layout.Width, 310d / layout.Height));
         int columns = Math.Max(1, (int)Math.Round(layout.Width * scale));
         int rows = Math.Max(1, (int)Math.Round(layout.Height * scale));

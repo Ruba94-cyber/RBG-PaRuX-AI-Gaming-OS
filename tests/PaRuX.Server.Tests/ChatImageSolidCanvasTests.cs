@@ -155,6 +155,49 @@ public sealed class ChatImageSolidCanvasTests
     }
 
     [Fact]
+    public void Original_comparison_keeps_exact_alpha_dimensions_and_does_not_confirm_a_canvas_edit()
+    {
+        byte[] source = [40, 80, 120, 128, 12, 72, 132, 0];
+        byte[] originalBytes = source.ToArray();
+        var choice = new Canvas.Choice(new(2, 2, 0, 0), Canvas.Background.White);
+        var review = new Canvas.Review();
+        review.MarkPreviewed(choice);
+
+        // Switching to the original retires the edited preview. The original
+        // does not acquire a save receipt, even though choices are unchanged.
+        Assert.False(review.RetirePreview());
+        var original = Canvas.PreviewOriginal(source, 2, 1, default);
+        Assert.Equal((2, 1), (original.Width, original.Height));
+        Assert.Equal(new byte[] { 20, 40, 60, 128, 0, 0, 0, 0 }, original.Pixels);
+        Assert.Equal(originalBytes, source);
+        Assert.False(review.TryConfirm(choice));
+
+        var edited = Canvas.Preview(source, 2, 1, choice.Layout, default, choice.Background);
+        Assert.Equal((2, 2), (edited.Width, edited.Height));
+        Assert.Equal(255, edited.Pixels[3]);
+        Assert.Equal(255, edited.Pixels[7]);
+        review.MarkPreviewed(choice);
+        Assert.True(review.TryConfirm(choice));
+        Assert.True(review.CanUse(choice));
+        Assert.True(review.RetirePreview());
+        Canvas.PreviewOriginal(source, 2, 1, default);
+        review.MarkPreviewed(choice);
+        Assert.False(review.CanUse(choice)); // Toggling back does not revive an accepted review.
+    }
+
+    [Fact]
+    public void Original_comparison_is_bounded_and_refuses_cancelled_or_mismatched_pixels()
+    {
+        byte[] source = new byte[880 * 620 * 4];
+        var original = Canvas.PreviewOriginal(source, 880, 620, default);
+        Assert.Equal((440, 310), (original.Width, original.Height));
+        Assert.Equal(440 * 310 * 4, original.Pixels.Length);
+        Assert.Throws<InvalidDataException>(() => Canvas.PreviewOriginal([0, 0, 0], 1, 1, default));
+        Assert.Throws<OperationCanceledException>(() => Canvas.PreviewOriginal(source, 880, 620, new CancellationToken(true)));
+        Assert.Throws<InvalidDataException>(() => Canvas.Preview(source, 880, 620, new(880, 620, 0, 0), default));
+    }
+
+    [Fact]
     public void Existing_viewer_requires_exact_review_and_pixel_readback_before_the_separate_copy()
     {
         const string relative = "src/PaRuX.App/Views/ChatView.ImageCanvasFit.cs";
@@ -170,6 +213,17 @@ public sealed class ChatImageSolidCanvasTests
         Assert.Contains("|| hasTransparency)", view);
         Assert.Contains("review.TryConfirm(CurrentChoice())", view);
         Assert.Contains("review.CanUse(CurrentChoice())", view);
+        int refresh = view.IndexOf("bool retired = review.RetirePreview();", StringComparison.Ordinal);
+        int original = view.IndexOf("ChatImageCanvasFit.PreviewOriginal(sourcePixels, width, height, ct)", StringComparison.Ordinal);
+        int confirmable = view.IndexOf("review.MarkPreviewed(choice);", StringComparison.Ordinal);
+        Assert.True(refresh >= 0 && original > refresh && confirmable > original);
+        string compareOnly = view[original..view.IndexOf("if (CurrentChoice() is not", original, StringComparison.Ordinal)];
+        Assert.Contains("scope.IsCurrent() && showOriginal.IsChecked == true", compareOnly);
+        Assert.Contains("return;", compareOnly);
+        Assert.Contains("showOriginal.Checked += (_, _) => RefreshPreview();", view);
+        Assert.Contains("showOriginal.Unchecked += (_, _) => RefreshPreview();", view);
+        Assert.Contains("showOriginal.IsChecked != true && review.CanUse(CurrentChoice())", view);
+        Assert.Contains("showOriginal.IsChecked == true || !review.TryConfirm(CurrentChoice())", view);
         Assert.Contains("reviewCancellation.Cancel();", view);
         Assert.Contains("chosenLayout, ct, chosenBackground", view);
         int confirm = view.IndexOf("ContentDialogResult.Primary", StringComparison.Ordinal);

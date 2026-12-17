@@ -1,3 +1,9 @@
+## 2026-12-17 — Compare the original image with the current Chat canvas edit
+
+The existing canvas dialog offers Show original from the same bounded oriented bitmap and preserves its fit, placement and background selections. The original does not acquire save authority, and returning to the canvas redraws it under the existing exact visit and choice checks. Managed pixel, geometry and wiring checks: 112/112 (110 prior plus two new); three C# syntax checks passed. Release-plan contracts: 7/7. Live WinUI, file decode and save: NOT RUN.
+
+Base `7c016cccb`.
+
 ## 2026-12-17 — Find exact matching files beyond the saved-diff result limit
 
 Count matching files over the already-admitted snapshot before the 128-row display cap. Selecting a result group narrows the existing saved-file scope and reruns the same literal query and side only while its review owns the panel. No new access to files, Git, permissions or Apply. Focused managed planner, read-only and wiring tests: 60/60; extracted real view callback against inert controls: 2/2. Release-plan contracts: 7/7. Live WinUI and actual workspace interaction: NOT RUN.

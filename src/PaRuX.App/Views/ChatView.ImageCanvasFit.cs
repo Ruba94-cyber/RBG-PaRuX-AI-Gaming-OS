@@ -94,6 +94,11 @@ public sealed partial class ChatView
                 PlaceholderText = "#3C5269", MaxLength = 32, Visibility = Visibility.Collapsed
             };
             AutomationProperties.SetAutomationId(customColor, "Chat_ImageFitCanvas_CustomColor");
+            var showOriginal = new CheckBox { Content = T("Show original", "Mostra originale") };
+            AutomationProperties.SetAutomationId(showOriginal, "Chat_ImageFitCanvas_ShowOriginal");
+            AutomationProperties.SetHelpText(showOriginal,
+                T("Compare with the original without clearing your canvas settings. Return to the canvas preview before saving.",
+                    "Confronta l’originale senza cancellare le impostazioni della tela. Prima di salvare, torna all’anteprima della tela."));
             var preview = new Image { Stretch = Stretch.Uniform, MaxWidth = 440, MaxHeight = 310 };
             var details = new TextBlock { TextWrapping = TextWrapping.Wrap };
             var canvasPreview = new Border
@@ -111,6 +116,7 @@ public sealed partial class ChatView
             body.Children.Add(placement);
             body.Children.Add(background);
             body.Children.Add(customColor);
+            body.Children.Add(showOriginal);
             body.Children.Add(canvasPreview);
             body.Children.Add(details);
             var dialog = new ContentDialog
@@ -171,6 +177,16 @@ public sealed partial class ChatView
                     return;
                 }
                 if (!scope.IsCurrent()) return;
+                if (showOriginal.IsChecked == true)
+                {
+                    (byte[] Pixels, int Width, int Height) original;
+                    try { original = ChatImageCanvasFit.PreviewOriginal(sourcePixels, width, height, ct); }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+                    if (!SetPreviewBitmap(original, () => scope.IsCurrent() && showOriginal.IsChecked == true)) return;
+                    details.Text = T($"Original preview · {width} × {height} px. Canvas settings are kept.",
+                        $"Anteprima originale · {width} × {height} px. Le impostazioni della tela restano.");
+                    return;
+                }
                 if (CurrentChoice() is not { } choice)
                 {
                     details.Text = background.SelectedIndex == 3 && ChatImageCanvasFit.ParseCustomColor(customColor.Text) is null
@@ -188,11 +204,8 @@ public sealed partial class ChatView
                 (byte[] Pixels, int Width, int Height) sample;
                 try { sample = ChatImageCanvasFit.Preview(sourcePixels, width, height, plan, ct, paint, color); }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
-                if (!scope.IsCurrent() || CurrentChoice() != choice) return;
-                var bitmap = new WriteableBitmap(sample.Width, sample.Height);
-                using (Stream pixels = bitmap.PixelBuffer.AsStream()) pixels.Write(sample.Pixels);
-                bitmap.Invalidate();
-                preview.Source = bitmap;
+                bool Current() => scope.IsCurrent() && showOriginal.IsChecked != true && CurrentChoice() == choice;
+                if (!SetPreviewBitmap(sample, Current) || !Current()) return;
                 details.Text = paint switch
                 {
                     ChatImageCanvasFit.Background.White => T($"{plan.Width} × {plan.Height} px. White fills the canvas and any transparency. No crop or resize.",
@@ -205,11 +218,26 @@ public sealed partial class ChatView
                     _ => T($"{plan.Width} × {plan.Height} px. Adds transparent margins only. The image is not cropped or resized.",
                         $"{plan.Width} × {plan.Height} px. Aggiunge solo margini trasparenti, senza ritagliare o ridimensionare l’immagine.")
                 };
+                if (!Current()) return;
                 review.MarkPreviewed(choice);
                 dialog.IsPrimaryButtonEnabled = true;
             }
 
-            bool StillReviewed() => !ct.IsCancellationRequested && scope.IsCurrent() && review.CanUse(CurrentChoice());
+            bool SetPreviewBitmap((byte[] Pixels, int Width, int Height) sample, Func<bool> current)
+            {
+                if (!current()) return false;
+                var bitmap = new WriteableBitmap(sample.Width, sample.Height);
+                using (Stream pixels = bitmap.PixelBuffer.AsStream()) pixels.Write(sample.Pixels);
+                bitmap.Invalidate();
+                if (!current()) return false;
+                preview.Source = bitmap;
+                return true;
+            }
+
+            bool StillReviewed() => !ct.IsCancellationRequested && scope.IsCurrent()
+                && showOriginal.IsChecked != true && review.CanUse(CurrentChoice());
+            showOriginal.Checked += (_, _) => RefreshPreview();
+            showOriginal.Unchecked += (_, _) => RefreshPreview();
             ratio.SelectionChanged += (_, _) =>
             {
                 exactSize.Visibility = ratio.SelectedIndex == 4 ? Visibility.Visible : Visibility.Collapsed;
@@ -226,7 +254,7 @@ public sealed partial class ChatView
             placement.SelectionChanged += (_, _) => RefreshPreview();
             dialog.PrimaryButtonClick += (_, args) =>
             {
-                if (!scope.IsCurrent() || !review.TryConfirm(CurrentChoice())) args.Cancel = true;
+                if (!scope.IsCurrent() || showOriginal.IsChecked == true || !review.TryConfirm(CurrentChoice())) args.Cancel = true;
             };
             ratio.SelectedIndex = width >= height ? 2 : 1;
             if (await scope.ShowAsync(dialog) != ContentDialogResult.Primary || review.Accepted is not { } chosen
