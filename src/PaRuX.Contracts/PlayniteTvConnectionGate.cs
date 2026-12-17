@@ -30,6 +30,7 @@ public sealed class PlayniteTvConnectionGate
     private HashSet<string> _missingOnce = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _lastKnownEndpoints = new(StringComparer.OrdinalIgnoreCase);
     private HashSet<string> _lastUnidentifiedEndpoints = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _possibleRelocationEndpoints = new(StringComparer.OrdinalIgnoreCase);
     private PlayniteConnectedTvLaunchRequest? _candidate;
     private PlayniteConnectedTvLaunchRequest? _lastConfirmation;
     private readonly StringComparer _ids = StringComparer.OrdinalIgnoreCase;
@@ -109,6 +110,7 @@ public sealed class PlayniteTvConnectionGate
         _present.Clear();
         _lastKnownEndpoints.Clear();
         _lastUnidentifiedEndpoints.Clear();
+        _possibleRelocationEndpoints.Clear();
         ClearPending();
     }
 
@@ -212,9 +214,24 @@ public sealed class PlayniteTvConnectionGate
         // or a display mode change). Do not re-arm an already consumed TV on that observation.
         // An active last-known endpoint without its hardware identity is not
         // evidence of physical removal. It interrupts consecutive absences.
-        var missing = _present.Where(id => !present.Contains(id)
-            && !(_lastKnownEndpoints.TryGetValue(id, out string? endpoint) && unidentifiedEndpoints.Contains(endpoint)))
-            .ToHashSet(_ids);
+        var missing = _present.Where(id => !present.Contains(id)).ToHashSet(_ids);
+        if (missing.Count == 0)
+            _possibleRelocationEndpoints.Clear();
+        else
+        {
+            // A new unreadable endpoint appearing as a consumed TV vanishes
+            // can be that TV during re-enumeration. Carry the ambiguity until
+            // the endpoint is gone, identified, or the consumed TVs are seen
+            // again. An unchanged unrelated companion does not block rearming.
+            _possibleRelocationEndpoints.IntersectWith(unidentifiedEndpoints);
+            _possibleRelocationEndpoints.UnionWith(unidentifiedEndpoints.Where(endpoint =>
+                !previousUnidentified.Contains(endpoint)));
+            if (_possibleRelocationEndpoints.Count != 0)
+                missing.Clear();
+            else
+                missing.RemoveWhere(id => _lastKnownEndpoints.TryGetValue(id, out string? endpoint)
+                    && unidentifiedEndpoints.Contains(endpoint));
+        }
         foreach (string id in missing.Where(id => _missingOnce.Contains(id)))
         {
             _present.Remove(id);

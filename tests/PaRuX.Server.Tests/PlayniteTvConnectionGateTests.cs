@@ -271,17 +271,60 @@ public sealed class PlayniteTvConnectionGateTests
         Assert.Null(gate.Observe(true, selected, connected, true));
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("weak-identity", false)]
+    [InlineData(null, true)]
+    public void A_new_unidentified_endpoint_cannot_prove_that_a_consumed_tv_was_disconnected(
+        string? unidentified, bool interrupt)
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var connected = Snapshot(Display("original-tv", Tv));
+        var ambiguous = Snapshot(Display("unreadable-replacement", unidentified));
+        var recovered = Snapshot(Display("final-tv", Tv));
+        Assert.Null(gate.Observe(true, selected, connected, false));
+        Assert.Null(gate.Observe(true, selected, ambiguous, true));
+        if (interrupt) Assert.Null(gate.Observe(true, selected, null, false));
+        Assert.Null(gate.Observe(true, selected, ambiguous, true));
+        Assert.Null(gate.Observe(true, selected, ambiguous, true));
+        Assert.Null(gate.Observe(true, selected, recovered, true));
+        Assert.False(gate.HasPendingFirstAppearance);
+        Assert.Null(gate.Observe(true, selected, recovered, true));
+    }
+
+    [Fact]
+    public void Resolving_an_ambiguous_endpoint_to_another_identity_starts_two_fresh_absences()
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var connected = Snapshot(Display("tv", Tv));
+        var unidentified = Snapshot(Display("companion", null));
+        var resolved = Snapshot(Display("companion", Other));
+        Assert.Null(gate.Observe(true, selected, connected, false));
+        Assert.Null(gate.Observe(true, selected, unidentified, false));
+        Assert.Null(gate.Observe(true, selected, resolved, false));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        Assert.False(gate.HasPendingFirstAppearance);
+
+        Assert.Null(gate.Observe(true, selected, resolved, false));
+        Assert.Null(gate.Observe(true, selected, resolved, false));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        Assert.Equal(new PlayniteConnectedTvLaunchRequest("tv", Tv), gate.Observe(true, selected, connected, true));
+    }
+
     [Fact]
     public void Unidentified_sample_breaks_absence_but_a_true_disconnect_can_still_rearm()
     {
         var gate = new PlayniteTvConnectionGate();
         ConsoleTvEntry[] selected = Select(Tv);
-        var connected = Snapshot(Display("tv", Tv));
-        var off = Snapshot(Display("different-endpoint", null));
+        var companion = Display("different-endpoint", null);
+        var connected = Snapshot(companion, Display("tv", Tv));
+        var off = Snapshot(companion);
         Assert.Null(gate.Observe(true, selected, connected, false));
 
         Assert.Null(gate.Observe(true, selected, off, false));
-        Assert.Null(gate.Observe(true, selected, Snapshot(Display("tv", null)), false));
+        Assert.Null(gate.Observe(true, selected, Snapshot(companion, Display("tv", null)), false));
         Assert.Null(gate.Observe(true, selected, off, false));
         Assert.Null(gate.Observe(true, selected, connected, true));
         Assert.Null(gate.Observe(true, selected, connected, true));

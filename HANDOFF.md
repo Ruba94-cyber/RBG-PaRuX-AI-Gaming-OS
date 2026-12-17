@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep an ambiguous display relocation from rearming Playnite
+
+- A newly active endpoint with an unreadable hardware identity can temporarily be the previously seen selected TV. The watcher retains the ambiguity until the endpoint resolves or disappears, instead of counting those observations as a disconnect. An unchanged unknown companion does not prevent two genuine absences from rearming the next connection. Automatic startup and connection preferences, Playnite dispatch and controller behavior stay unchanged.
+- Validation against the patch on source matching `360ca01`: 122/122 exact-source observer, gate, launcher and wiring cases versus 118/122 on the parent. Seven plan contracts passed. HDMI hot-plug, native Windows, Playnite and real controllers: NOT RUN.
+
 ## 2026-12-17 — Accept the native dimension in Ollama-compatible embeddings
 
 - BIC-05: `/api/embed` now accepts an explicit request for the local encoder's native 384 dimensions. Zero follows [Ollama's default behavior](https://github.com/ollama/ollama/blob/main/server/routes.go); the [documented dimensions field](https://docs.ollama.com/api/embed) does not imply support for arbitrary sizes. The route verifies response width without truncation, padding or changes to coordinates, ordering or token evidence. The legacy route is unchanged apart from field guidance.
