@@ -4,6 +4,8 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -175,7 +177,7 @@ namespace PaRuX.Services
 
                 await ObserveSignedEnvelopeAsync(status, latest, msi, ReleaseTrustAnchor.PublicKeyPem,
                     envelopeCt => DownloadSmallTextAsync(CurrentBrowserDownloads + latest + "/" + envelope.Name, envelope.ApiUrl,
-                        SignedAppUpdateVerifier.MaximumEnvelopeBytes, githubToken, envelopeCt), ct).ConfigureAwait(false);
+                        envelope, githubToken, envelopeCt), ct).ConfigureAwait(false);
                 return status;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -442,28 +444,55 @@ namespace PaRuX.Services
         }
 
         private static async Task<string> DownloadSmallTextAsync(
-            string browserUrl, string? apiUrl, int maxBytes, string? githubToken, CancellationToken ct)
+            string browserUrl, string? apiUrl, ReleaseAsset envelope, string? githubToken, CancellationToken ct)
         {
             using HttpRequestMessage request = CreateAssetDownloadRequest(browserUrl, apiUrl, githubToken);
             using HttpResponseMessage response = await DownloadHttp.SendAsync(
                 request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
                 throw new InvalidDataException("Signed manifest download returned HTTP " + (int)response.StatusCode + ".");
-            if (response.Content.Headers.ContentLength is long length && length > maxBytes)
-                throw new InvalidDataException("Signed manifest is larger than the allowed bound.");
+            return await ReadPublishedEnvelopeAsync(response.Content, envelope, ct).ConfigureAwait(false);
+        }
 
-            await using Stream stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            using var memory = new MemoryStream();
-            byte[] buffer = new byte[8192];
-            while (true)
+        internal static async Task<string> ReadPublishedEnvelopeAsync(
+            HttpContent content, ReleaseAsset envelope, CancellationToken ct)
+        {
+            if (envelope.Size <= 0 || envelope.Size > SignedAppUpdateVerifier.MaximumEnvelopeBytes
+                || !HasCanonicalOptionalAssetDigest(envelope.Digest)
+                || content.Headers.ContentLength is long length && length != envelope.Size)
+                throw new InvalidDataException("Signed manifest metadata does not match the exact published asset.");
+
+            // The signed contents remain the trust anchor. The independent release
+            // evidence must still describe the exact bytes offered for review.
+            ct.ThrowIfCancellationRequested();
+            byte[] bytes = new byte[(int)envelope.Size];
+            await using Stream stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            try { await stream.ReadExactlyAsync(bytes.AsMemory(), ct).ConfigureAwait(false); }
+            catch (EndOfStreamException ex)
             {
-                int read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
-                if (read == 0) break;
-                if (memory.Length + read > maxBytes)
-                    throw new InvalidDataException("Signed manifest is larger than the allowed bound.");
-                await memory.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                throw new InvalidDataException("The published signed manifest was truncated.", ex);
             }
-            return System.Text.Encoding.UTF8.GetString(memory.ToArray());
+            if (await stream.ReadAsync(new byte[1].AsMemory(), ct).ConfigureAwait(false) != 0)
+                throw new InvalidDataException("The signed manifest exceeded its published length.");
+            ct.ThrowIfCancellationRequested();
+
+            if (envelope.Digest is { } digest &&
+                !string.Equals(digest, "sha256:" + Convert.ToHexStringLower(SHA256.HashData(bytes)), StringComparison.Ordinal))
+                throw new InvalidDataException("The signed manifest did not match its published SHA-256.");
+            try { return new UTF8Encoding(false, true).GetString(bytes); }
+            catch (DecoderFallbackException ex)
+            {
+                throw new InvalidDataException("The published signed manifest was not valid UTF-8.", ex);
+            }
+        }
+
+        private static bool HasCanonicalOptionalAssetDigest(string? digest)
+        {
+            if (digest is null) return true; // Older release metadata may not include a digest.
+            if (digest.Length != 71 || !digest.StartsWith("sha256:", StringComparison.Ordinal)) return false;
+            foreach (char c in digest.AsSpan(7))
+                if (c is not (>= '0' and <= '9') and not (>= 'a' and <= 'f')) return false;
+            return true;
         }
 
         internal static HttpRequestMessage CreateAssetDownloadRequest(
@@ -534,7 +563,8 @@ namespace PaRuX.Services
                 string.Equals(asset.Name, name, StringComparison.Ordinal)
                 && IsExpectedBrowserAsset(asset.BrowserDownloadUrl, version, name)
                 && TryReadOfficialAssetId(asset.ApiUrl, out _)
-                && asset.Size > 0 && asset.Size <= maxSize;
+                && asset.Size > 0 && asset.Size <= maxSize
+                && HasCanonicalOptionalAssetDigest(asset.Digest);
         }
 
         // Call after detached signature verification. A legacy signed URL and a current
@@ -548,7 +578,9 @@ namespace PaRuX.Services
                 && string.Equals(msi.Name, name, StringComparison.Ordinal)
                 && string.Equals(manifest.PackageUrl, LegacyBrowserDownloads + version + "/" + name, StringComparison.Ordinal)
                 && IsExpectedBrowserAsset(msi.BrowserDownloadUrl, version, name)
-                && manifest.PackageSizeBytes == msi.Size;
+                && manifest.PackageSizeBytes == msi.Size
+                && (msi.Digest is null ||
+                    string.Equals(msi.Digest, "sha256:" + manifest.PackageSha256, StringComparison.Ordinal));
         }
 
         private static bool IsExpectedBrowserAsset(string raw, string version, string name)
@@ -630,6 +662,7 @@ namespace PaRuX.Services
             [JsonPropertyName("url")] public string? ApiUrl { get; set; }
             [JsonPropertyName("browser_download_url")] public string BrowserDownloadUrl { get; set; } = string.Empty;
             [JsonPropertyName("size")] public long Size { get; set; }
+            [JsonPropertyName("digest")] public string? Digest { get; set; }
         }
     }
 

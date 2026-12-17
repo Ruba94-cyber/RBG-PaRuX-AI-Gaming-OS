@@ -169,6 +169,42 @@ public sealed class AppUpdateAssetIdentityTests
         if (mismatch == "signed-current-namespace") Assert.NotNull(SignedAppUpdateVerifier.ValidateManifest(manifest));
     }
 
+    [Theory]
+    [InlineData(null, true, true)]
+    [InlineData("match", true, true)]
+    [InlineData("different", true, false)]
+    [InlineData("upper", false, false)]
+    [InlineData("empty", false, false)]
+    [InlineData("wrong-algorithm", false, false)]
+    [InlineData("suffix", false, false)]
+    public void Supplied_msi_digest_must_agree_with_the_signed_identity(
+        string? published, bool selectsCandidate, bool matchesSignedPackage)
+    {
+        AppUpdateClient.ReleaseAsset msi = Msi();
+        SignedAppUpdateManifest manifest = Manifest(msi.Size);
+        msi.Digest = published switch
+        {
+            null => null,
+            "match" => "sha256:" + manifest.PackageSha256,
+            "different" => "sha256:" + new string('0', 64),
+            "upper" => "sha256:" + new string('B', 64),
+            "empty" => "",
+            "wrong-algorithm" => "sha512:" + manifest.PackageSha256,
+            _ => "sha256:" + manifest.PackageSha256 + " "
+        };
+
+        Assert.Equal(selectsCandidate, AppUpdateClient.SelectInstallerAssets(Version, [msi, Envelope()]).HasValue);
+        Assert.Equal(matchesSignedPackage, AppUpdateClient.MatchesSignedInstallerAsset(Version, manifest, msi));
+    }
+
+    [Fact]
+    public void Malformed_published_envelope_digest_is_not_an_installer_candidate()
+    {
+        AppUpdateClient.ReleaseAsset envelope = Envelope();
+        envelope.Digest = "sha256:bad";
+        Assert.Null(AppUpdateClient.SelectInstallerAssets(Version, [Msi(), envelope]));
+    }
+
     private static SignedAppUpdateManifest Manifest(long size) => new()
     {
         Version = Version, SourceCommit = new string('a', 40), PackageSha256 = new string('b', 64),
