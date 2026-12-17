@@ -516,7 +516,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             if (info.Length > admittedFileBytes) { skipped++; AddProblem(Rel(root, file), "skipped", "Larger than the configured size limit."); continue; }
 
             long ticks = info.LastWriteTimeUtc.Ticks;
-            (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion, bool oldArchiveProjection, ProjectionDiagnostic diagnostic)? existing = Lookup(sourceId, file);
+            (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion, bool oldArchiveProjection, ProjectionDiagnostic diagnostic, bool oldDelimitedLabel)? existing = Lookup(sourceId, file);
+            bool delimitedPath = Path.GetExtension(file).ToLowerInvariant() is ".csv" or ".tsv" or ".tab" or ".psv";
+            bool warmDelimitedNameMismatch = delimitedPath && existing is { oldDelimitedLabel: true };
             bool imageOcrPath = ImageOcrExtractor.IsImagePath(file);
             bool ocrMode = limits.Ocr != null && (imageOcrPath
                 || Path.GetExtension(file).Equals(".pdf", StringComparison.OrdinalIgnoreCase));
@@ -547,7 +549,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             // Retrying must re-open it even when the file metadata and digest still match.
             bool refreshParser = existing is { } old
                 && (recoverPdfOcr || old.failed || NeedsOcrRefresh(old.ocrMode, old.textProjection) || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null || additiveExisting);
-            if (existing is { } e && e.size == info.Length && e.mtime == ticks && !e.previousIndexedVersion && !refreshParser)
+            if (existing is { } e && e.size == info.Length && e.mtime == ticks && !e.previousIndexedVersion && !refreshParser && !warmDelimitedNameMismatch)
             {
                 RecordProjectionProblems(file, e.diagnostic);
                 unchanged++;
@@ -573,7 +575,18 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             await Checkpoint().ConfigureAwait(false);
             if (existing is { } same && same.hash == hash && !refreshParser)
             {
-                Touch(same.id, info.Length, ticks);
+                if (warmDelimitedNameMismatch)
+                {
+                    if (!await RebindDelimitedCitationAsync(sourceId, same.id, file, file, info.Length, ticks, hash,
+                        clearPrevious: true, Checkpoint, ct).ConfigureAwait(false))
+                    {
+                        MarkPreviousIndexedVersion(same.id, sourceId, file, hash);
+                        failed++;
+                        AddProblem(Rel(root, file), "changed", "Could not verify the renamed table citation. Retry this source.");
+                        continue;
+                    }
+                }
+                else Touch(same.id, info.Length, ticks);
                 RecordProjectionProblems(file, same.diagnostic);
                 unchanged++;
                 continue;
@@ -589,9 +602,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             // A digest match is not a move without positive absence evidence for the
             // original path. File.Exists alone also returns false on denied access.
             bool confirmedTwinMove = existing == null && twin is { } candidate
-                && !onDisk.Contains(candidate.path)
                 && !IsIncompleteObservation(candidate.path, unreadableDirectories, failedDirs, unclassifiedEntries)
-                && IsConfirmedAbsent(candidate.path);
+                && ((!onDisk.Contains(candidate.path) && IsConfirmedAbsent(candidate.path))
+                    || (delimitedPath && candidate is { extractor: "csv", textProjection: true }
+                        && IsConfirmedCaseOnlyDelimitedMove(candidate.path, file)));
             var movedAdditiveTwin = additiveTwin && confirmedTwinMove ? twin : null;
             if (confirmedTwinMove && twin is { failed: false, previousIndexedVersion: false } movedPdf
                 && await CanRecoverPdfOcr(movedPdf.ocrMode, movedPdf.diagnostic, sameObservedPath: false).ConfigureAwait(false))
@@ -609,7 +623,22 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             {
                 if (confirmedTwinMove)
                 {
-                    Rename(t.id, file, info.Length, ticks);
+                    if (delimitedPath && t.extractor == "csv" && t.textProjection
+                        && !string.Equals(Path.GetFileName(t.path), Path.GetFileName(file), StringComparison.Ordinal))
+                    {
+                        if (!await RebindDelimitedCitationAsync(sourceId, t.id, t.path, file, info.Length, ticks, hash,
+                            clearPrevious: false, Checkpoint, ct).ConfigureAwait(false))
+                        {
+                            // Keep the old citation only at its former path and visibly as previous.
+                            // A raced or ambiguous move must not re-home it to the new table.
+                            onDisk.Add(t.path);
+                            MarkPreviousIndexedVersion(t.id, sourceId, t.path, hash);
+                            failed++;
+                            AddProblem(Rel(root, file), "changed", "Could not verify the renamed table citation. Retry this source.");
+                            continue;
+                        }
+                    }
+                    else Rename(t.id, file, info.Length, ticks);
                     if (!t.previousIndexedVersion) RecordProjectionProblems(file, t.diagnostic);
                     renamed++;
                     continue;
@@ -802,6 +831,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
     {
         if (checkpoint != null) await checkpoint().ConfigureAwait(false);
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 81920, true);
+        return await HashStreamAsync(stream, ct, checkpoint, afterRead).ConfigureAwait(false);
+    }
+
+    private static async Task<string> HashStreamAsync(Stream stream, CancellationToken ct,
+        Func<Task>? checkpoint, Action<int>? afterRead)
+    {
         if (checkpoint == null)
             return Convert.ToHexString(await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false));
 
@@ -859,20 +894,28 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         }
     }
 
-    private (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion, bool oldArchiveProjection, ProjectionDiagnostic diagnostic)? Lookup(string sourceId, string path)
+    private (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion, bool oldArchiveProjection, ProjectionDiagnostic diagnostic, bool oldDelimitedLabel)? Lookup(string sourceId, string path)
     {
         lock (_gate)
         {
             using SqliteConnection c = Open();
             using SqliteCommand cmd = c.CreateCommand();
+            // Inspect the single synthetic label in the same lookup. The
+            // CASE avoids another read for unrelated extractors; healthy CSVs
+            // need no extra connection, hash or body walk.
+            const string oldDelimitedLabel = @"CASE WHEN f.extractor='csv' AND f.tier IN ('Structured','Text') THEN
+COALESCE((SELECT SUBSTR(k.text,1,6)='File: ' AND k.text<>'File: ' || $name FROM kn_chunks k
+  WHERE k.file_id=f.id AND k.ord=0 AND k.heading='file name' LIMIT 1),0) ELSE 0 END";
             cmd.CommandText = "SELECT id,size,mtime_ticks,hash,ocr_mode,extractor,tier,previous_indexed_version, "
-                + WithheldArchiveProjectionSql + ",note,projection_truncated,pdf_empty_pages,pdf_ocr_available,pdf_ocr_last_unimproved_ticks FROM kn_files f WHERE source_id=$s AND path=$p;";
+                + WithheldArchiveProjectionSql + ",note,projection_truncated,pdf_empty_pages,pdf_ocr_available,pdf_ocr_last_unimproved_ticks,"
+                + oldDelimitedLabel + " FROM kn_files f WHERE source_id=$s AND path=$p;";
             cmd.Parameters.AddWithValue("$s", sourceId); cmd.Parameters.AddWithValue("$p", path);
+            cmd.Parameters.AddWithValue("$name", Path.GetFileName(path));
             using SqliteDataReader r = cmd.ExecuteReader();
             return r.Read() ? (r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetString(3), r.GetInt32(4) != 0,
                 r.IsDBNull(5) ? string.Empty : r.GetString(5), r.GetString(6) == nameof(DocumentTier.Failed),
                 r.GetString(6) is nameof(DocumentTier.Structured) or nameof(DocumentTier.Text), r.GetInt64(7) != 0, r.GetInt64(8) != 0,
-                ReadProjectionDiagnostic(r, 5, 6, 9)) : null;
+                ReadProjectionDiagnostic(r, 5, 6, 9), r.GetInt64(14) != 0) : null;
         }
     }
 
@@ -965,6 +1008,16 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         }
     }
 
+    private void MarkPreviousIndexedVersion(long id, string sourceId, string path, string hash)
+    {
+        lock (_gate)
+        {
+            using SqliteConnection c = Open();
+            Exec(c, "UPDATE kn_files SET previous_indexed_version=1 WHERE id=$i AND source_id=$s AND path=$p AND hash=$h AND previous_indexed_version=0;",
+                ("$i", id), ("$s", sourceId), ("$p", path), ("$h", hash));
+        }
+    }
+
     private void Touch(long id, long size, long ticks)
     {
         lock (_gate) { using SqliteConnection c = Open(); Exec(c, "UPDATE kn_files SET size=$z, mtime_ticks=$m, previous_indexed_version=0 WHERE id=$i;", ("$z", size), ("$m", ticks), ("$i", id)); }
@@ -978,6 +1031,124 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             Exec(c, "UPDATE kn_files SET path=$p, name=$n, size=$z, mtime_ticks=$m, pdf_ocr_last_unimproved_ticks=NULL WHERE id=$i;",
                 ("$p", newPath), ("$n", Path.GetFileName(newPath)), ("$z", size), ("$m", ticks), ("$i", id));
         }
+    }
+
+    private static bool IsConfirmedCaseOnlyDelimitedMove(string oldPath, string newPath)
+    {
+        if (oldPath == newPath || !oldPath.Equals(newPath, StringComparison.OrdinalIgnoreCase)) return false;
+        string? parent = Path.GetDirectoryName(newPath);
+        if (parent == null || parent != Path.GetDirectoryName(oldPath)) return false;
+        string name = Path.GetFileName(newPath);
+        if (name.IndexOfAny(['*', '?']) >= 0) return false;
+        try
+        {
+            // File.Exists(oldPath) also accepts the new spelling on Windows.
+            // Enumerate this single literal basename and require exactly its
+            // new spelling; both spellings may really exist on a case-sensitive volume.
+            var options = new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive, AttributesToSkip = 0 };
+            using var entries = Directory.EnumerateFileSystemEntries(parent, name, options).GetEnumerator();
+            return entries.MoveNext() && entries.Current == newPath && !entries.MoveNext();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return false;
+        }
+    }
+
+    private async Task<bool> RebindDelimitedCitationAsync(string sourceId, long id, string oldPath, string path,
+        long size, long ticks, string expectedHash, bool clearPrevious, Func<Task> checkpoint, CancellationToken ct)
+    {
+        if (!SameFormat(oldPath, path)) return false;
+        var observed = new FileInfo(path);
+        try
+        {
+            await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
+            bool StillObserved()
+            {
+                observed.Refresh();
+                return observed.Exists && observed.Length == size && observed.LastWriteTimeUtc.Ticks == ticks
+                    && file.Length == size && File.GetLastWriteTimeUtc(file.SafeFileHandle).Ticks == ticks
+                    && (oldPath == path || IsConfirmedAbsent(oldPath) || IsConfirmedCaseOnlyDelimitedMove(oldPath, path));
+            }
+
+            if (!StillObserved()) return false;
+            string digest = await HashStreamAsync(file, ct, checkpoint, null).ConfigureAwait(false);
+            if (!string.Equals(digest, expectedHash, StringComparison.Ordinal) || !StillObserved()) return false;
+
+            string name = Path.GetFileName(path);
+            lock (_gate)
+            {
+                ct.ThrowIfCancellationRequested();
+                using SqliteConnection c = Open();
+                using SqliteTransaction tx = c.BeginTransaction(deferred: false);
+                using SqliteCommand cmd = c.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.Parameters.AddWithValue("$i", id);
+                cmd.Parameters.AddWithValue("$source", sourceId);
+                cmd.Parameters.AddWithValue("$oldPath", oldPath);
+                cmd.Parameters.AddWithValue("$path", path);
+                cmd.Parameters.AddWithValue("$oldRowName", Path.GetFileName(oldPath));
+                cmd.Parameters.AddWithValue("$digest", digest);
+                cmd.CommandText = @"SELECT k.id,k.text FROM kn_files f JOIN kn_chunks k ON k.file_id=f.id
+WHERE f.id=$i AND f.source_id=$source AND f.path=$oldPath AND f.name=$oldRowName AND f.hash=$digest
+  AND f.extractor='csv' AND f.tier IN ('Structured','Text')
+  AND NOT EXISTS(SELECT 1 FROM kn_files target WHERE target.source_id=$source AND target.path=$path AND target.id<>f.id)
+  AND k.ord=0 AND k.heading='file name' AND k.sheet IS NULL AND k.cell_range IS NULL
+  AND k.page IS NULL AND k.slide IS NULL AND k.archive_member_path IS NULL AND k.embedding IS NULL
+  AND (SELECT COUNT(*) FROM kn_chunks WHERE file_id=f.id AND ord=0)=1;";
+                long headerId;
+                string oldLabel;
+                using (SqliteDataReader reader = cmd.ExecuteReader())
+                {
+                    if (!reader.Read()) return false;
+                    headerId = reader.GetInt64(0);
+                    oldLabel = reader.GetString(1);
+                }
+                if (!oldLabel.StartsWith("File: ", StringComparison.Ordinal)) return false;
+                string oldName = oldLabel["File: ".Length..];
+                if (oldName.Length == 0 || oldName.Contains('/') || oldName.Contains('\\') || oldName != Path.GetFileName(oldName)
+                    || oldName == name || !SameFormat(oldName, name)) return false;
+
+                cmd.Parameters.AddWithValue("$oldName", oldName);
+                cmd.CommandText = @"SELECT EXISTS(SELECT 1 FROM kn_chunks WHERE file_id=$i AND ord>0)
+  AND NOT EXISTS(SELECT 1 FROM kn_chunks WHERE file_id=$i AND ord>0 AND
+      (sheet IS NOT $oldName OR cell_range IS NULL OR page IS NOT NULL OR slide IS NOT NULL OR archive_member_path IS NOT NULL));";
+                if (cmd.ExecuteScalar() is not 1L) return false;
+
+                string label = "File: " + name;
+                cmd.Parameters.AddWithValue("$header", headerId);
+                cmd.Parameters.AddWithValue("$oldLabel", oldLabel);
+                cmd.Parameters.AddWithValue("$label", label);
+                cmd.Parameters.AddWithValue("$name", name);
+                cmd.Parameters.AddWithValue("$size", size);
+                cmd.Parameters.AddWithValue("$ticks", ticks);
+                cmd.Parameters.AddWithValue("$clearPrevious", clearPrevious ? 1 : 0);
+                if (_hasFts5)
+                {
+                    cmd.CommandText = @"INSERT INTO kn_fts(kn_fts,rowid,text,heading) VALUES('delete',$header,$oldLabel,'file name');
+INSERT INTO kn_tri(kn_tri,rowid,text) VALUES('delete',$header,$oldLabel);
+INSERT INTO kn_fts(rowid,text,heading) VALUES($header,$label,'file name');
+INSERT INTO kn_tri(rowid,text) VALUES($header,$label);";
+                    cmd.ExecuteNonQuery();
+                }
+                cmd.CommandText = @"UPDATE kn_chunks SET text=$label WHERE id=$header;
+UPDATE kn_chunks SET sheet=$name WHERE file_id=$i AND ord>0;
+UPDATE kn_files SET path=$path,name=$name,size=$size,mtime_ticks=$ticks,
+    previous_indexed_version=CASE WHEN $clearPrevious=1 THEN 0 ELSE previous_indexed_version END WHERE id=$i;";
+                cmd.ExecuteNonQuery();
+                ct.ThrowIfCancellationRequested();
+                if (!StillObserved()) return false;
+                tx.Commit();
+                return true;
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException || ex is IOException && !IsIndexDiskFull(ex))
+        {
+            return false;
+        }
+
+        static bool SameFormat(string first, string second) =>
+            string.Equals(Path.GetExtension(first), Path.GetExtension(second), StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsUnclassified(string path, Dictionary<string, bool> unclassifiedEntries)

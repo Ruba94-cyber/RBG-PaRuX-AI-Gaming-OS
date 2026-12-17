@@ -596,6 +596,188 @@ public sealed class KnowledgeIndexTests : IDisposable
         Assert.Empty(_index.Search("calibrationmarker", KnowledgeSearchMode.Lexical));
     }
 
+    [Theory]
+    [InlineData("oldcalibration.csv", "newcalibration.csv")]
+    [InlineData("oldcalibration.csv", "OLDCALIBRATION.CSV")]
+    public async Task Delimited_move_rebinds_sheet_and_filename_without_reassigning_citation_ids(
+        string originalName, string movedName)
+    {
+        string original = W(originalName, CalibrationTable);
+        await Index();
+        var before = Assert.Single(_index.ScanChunks(["s1"], 10));
+        // The intermediate name permits a case-only rename on Windows, too.
+        string intermediate = Path.Combine(_docs, "intermediate.csv");
+        File.Move(original, intermediate);
+        File.Move(intermediate, Path.Combine(_docs, movedName));
+        var result = await Index();
+        Assert.Equal(1, result.Renamed);
+        Assert.Equal(0, result.Indexed);
+        var after = Assert.Single(_index.ScanChunks(["s1"], 10));
+        Assert.Equal(before.ChunkId, after.ChunkId);
+        Assert.Equal(before.Text, after.Text);
+        Assert.Equal(before.Position.CellRange, after.Position.CellRange);
+        Assert.Equal(movedName, after.Position.Sheet);
+        Assert.Equal(movedName, after.FileName);
+        Assert.Equal("File: " + movedName, ReadDelimitedSyntheticHeader());
+        if (originalName != movedName.ToLowerInvariant())
+        {
+            Assert.Equal(1L, CountDelimitedHeaderFts(movedName));
+            Assert.Equal(0L, CountDelimitedHeaderFts(originalName));
+        }
+        Assert.Equal(1, (await Index()).Unchanged);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Warm_delimited_move_repairs_only_a_consistent_old_citation(bool ambiguous)
+    {
+        string original = W("oldcalibration.csv", CalibrationTable);
+        await Index();
+        var before = Assert.Single(_index.ScanChunks(["s1"], 10));
+        string moved = Path.Combine(_docs, "newcalibration.csv");
+        File.Move(original, moved);
+        using (var db = OpenDelimitedFixtureDatabase())
+        {
+            using var simulatePriorRename = db.CreateCommand();
+            simulatePriorRename.CommandText = @"UPDATE kn_files SET path=$path,name='newcalibration.csv';
+UPDATE kn_chunks SET sheet='unproved.csv' WHERE ord>0 AND $ambiguous=1;";
+            simulatePriorRename.Parameters.AddWithValue("$path", moved);
+            simulatePriorRename.Parameters.AddWithValue("$ambiguous", ambiguous ? 1 : 0);
+            simulatePriorRename.ExecuteNonQuery();
+        }
+        using var reopened = new KnowledgeIndex(Path.Combine(_root, "knowledge.db"));
+        var sweep = await reopened.IndexFolderAsync("s1", _docs);
+        var after = Assert.Single(reopened.ScanChunks(["s1"], 10));
+        Assert.Equal(before.ChunkId, after.ChunkId);
+        Assert.Equal(ambiguous, after.IsPreviousIndexedVersion);
+        Assert.Equal(ambiguous ? "unproved.csv" : "newcalibration.csv", after.Position.Sheet);
+        Assert.Equal(ambiguous ? 1 : 0, sweep.Failed);
+        Assert.Equal(ambiguous ? "File: oldcalibration.csv" : "File: newcalibration.csv", ReadDelimitedSyntheticHeader());
+    }
+
+    [Fact]
+    public async Task Delimited_move_does_not_rebind_when_the_observed_source_changes_after_first_hash()
+    {
+        string original = W("oldcalibration.csv", CalibrationTable);
+        await Index();
+        var before = Assert.Single(_index.ScanChunks(["s1"], 10));
+        string moved = Path.Combine(_docs, "newcalibration.csv");
+        File.Move(original, moved);
+        bool changed = false;
+        _index.InitialHashReadForTests = _ =>
+        {
+            if (changed) return;
+            changed = true;
+            File.SetLastWriteTimeUtc(moved, new DateTime(2001, 7, 9, 11, 31, 0, DateTimeKind.Utc));
+        };
+        var result = await Index(new IndexControl());
+        Assert.True(changed);
+        Assert.Equal(0, result.Renamed);
+        Assert.Equal(1, result.Failed);
+        var kept = Assert.Single(_index.ScanChunks(["s1"], 10));
+        Assert.Equal(before.ChunkId, kept.ChunkId);
+        Assert.Equal("oldcalibration.csv", kept.Position.Sheet);
+        Assert.True(kept.IsPreviousIndexedVersion);
+        Assert.Equal("File: oldcalibration.csv", ReadDelimitedSyntheticHeader());
+
+        _index.InitialHashReadForTests = null;
+        Assert.Equal(1, (await Index()).Renamed);
+        Assert.Equal("newcalibration.csv", Assert.Single(_index.ScanChunks(["s1"], 10)).Position.Sheet);
+    }
+
+    [Fact]
+    public async Task Unchanged_delimited_file_uses_normal_lookup_connection_and_never_hashes()
+    {
+        string original = W("reference.txt", CalibrationTable);
+        await Index();
+        int opened = 0;
+        _index.ConfigureConnectionForTests = _ => opened++;
+        int reads = 0;
+        _index.InitialHashReadForTests = _ => reads++;
+        Assert.Equal(1, (await Index(new IndexControl())).Unchanged);
+        Assert.Equal(0, reads);
+        int plainLookupConnections = opened;
+
+        File.Move(original, Path.Combine(_docs, "calibration.csv"));
+        _index.InitialHashReadForTests = null;
+        Assert.Equal(1, (await Index()).Indexed);
+        opened = 0;
+        _index.InitialHashReadForTests = _ => reads++;
+        var sweep = await Index(new IndexControl());
+        Assert.Equal(1, sweep.Unchanged);
+        Assert.Equal(0, sweep.Failed);
+        Assert.Equal(plainLookupConnections, opened);
+        Assert.Equal(0, reads);
+    }
+
+    [Fact]
+    public async Task Competing_index_writer_at_the_exact_target_refuses_delimited_move_without_replacing_either_row()
+    {
+        string original = W("oldcalibration.csv", CalibrationTable);
+        string peer = W("peer.csv", "Name,Value\npeerwriter,75\n");
+        await Index();
+        var before = _index.ScanChunks(["s1"], 10).ToDictionary(hit => hit.FileName);
+        File.Delete(peer);
+        string moved = Path.Combine(_docs, "newcalibration.csv");
+        File.Move(original, moved);
+
+        bool competingWriter = false;
+        _index.InitialHashReadForTests = _ =>
+        {
+            if (competingWriter) return;
+            competingWriter = true;
+            using var db = OpenDelimitedFixtureDatabase();
+            using var update = db.CreateCommand();
+            // Stage a separate writer's competing path after this walk's
+            // initial lookup, without running a second scan inside the callback.
+            update.CommandText = "UPDATE kn_files SET path=$path,name='newcalibration.csv' WHERE source_id='s1' AND path=$peer;";
+            update.Parameters.AddWithValue("$path", moved);
+            update.Parameters.AddWithValue("$peer", peer);
+            Assert.Equal(1, update.ExecuteNonQuery());
+        };
+
+        var result = await Index(new IndexControl());
+        Assert.True(competingWriter);
+        Assert.Equal(1, result.Failed);
+        Assert.Equal(0, result.Renamed);
+        var after = _index.ScanChunks(["s1"], 10).ToDictionary(hit => hit.FileName);
+        Assert.Equal(2, after.Count);
+        var previous = after["oldcalibration.csv"];
+        Assert.True(previous.IsPreviousIndexedVersion);
+        Assert.Equal(before["oldcalibration.csv"].ChunkId, previous.ChunkId);
+        Assert.Equal("oldcalibration.csv", previous.Position.Sheet);
+        var competing = after["newcalibration.csv"];
+        Assert.False(competing.IsPreviousIndexedVersion);
+        Assert.Equal(before["peer.csv"].ChunkId, competing.ChunkId);
+        Assert.Equal(before["peer.csv"].Text, competing.Text);
+        Assert.Equal(before["peer.csv"].Position, competing.Position);
+    }
+
+    private Microsoft.Data.Sqlite.SqliteConnection OpenDelimitedFixtureDatabase()
+    {
+        var db = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + Path.Combine(_root, "knowledge.db") + ";Pooling=False");
+        db.Open();
+        return db;
+    }
+
+    private long CountDelimitedHeaderFts(string name)
+    {
+        using var db = OpenDelimitedFixtureDatabase();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM kn_fts f JOIN kn_chunks k ON k.id=f.rowid WHERE kn_fts MATCH $name AND k.ord=0;";
+        cmd.Parameters.AddWithValue("$name", "\"" + name + "\"");
+        return Assert.IsType<long>(cmd.ExecuteScalar());
+    }
+
+    private string ReadDelimitedSyntheticHeader()
+    {
+        using var db = OpenDelimitedFixtureDatabase();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT text FROM kn_chunks WHERE ord=0;";
+        return Assert.IsType<string>(cmd.ExecuteScalar());
+    }
+
     [Fact]
     public async Task Exact_identifier_beats_fuzzy_words_and_partial_identifiers_are_found()
     {
