@@ -35,9 +35,15 @@ param(
     [switch]$UnicodeSpacesPath,
     [switch]$ReadOnlyDataRoot,
     # Headroom above the reserve left for the low-memory stage. 1.8 is the original contract; a lower value probes the planner's real refusal point.
-    [double]$LowMemoryExtraGiB = 1.8
+    [double]$LowMemoryExtraGiB = 1.8,
+    # The strict wrapper supplies a fresh non-secret correlation ID for this child only.
+    [string]$EvidenceInvocationId
 )
 $ErrorActionPreference = "Stop"
+if ($PSBoundParameters.ContainsKey('EvidenceInvocationId') -and
+    ($EvidenceInvocationId -cnotmatch '\A[0-9a-f]{32}\z' -or $EvidenceInvocationId -ceq ('0' * 32))) {
+    throw 'The Corporate evidence invocation ID is invalid.'
+}
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem, System.Net.Http
 
 # Keep the evidence checks conservative: a retrieved source is not itself a citation,
@@ -1794,7 +1800,8 @@ finally {
     $http.Dispose()
 
     # ---- write the results file ----
-    $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ') + '-' + [Guid]::NewGuid().ToString('N')
+    $invocationSuffix = if ($EvidenceInvocationId) { $EvidenceInvocationId } else { [Guid]::NewGuid().ToString('N') }
+    $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ') + '-' + $invocationSuffix
     $resFile = Join-Path $ResultsDir "corporate-lite-measurements-$stamp.md"
     $summaryFile = Join-Path $ResultsDir "corporate-lite-measurements-$stamp.json"
     $hostInfo = @{ osVersion = [string]$os.Version; logicalCores = $cores; ramGiB = $totalRamGb }

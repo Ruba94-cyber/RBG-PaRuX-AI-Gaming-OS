@@ -20,6 +20,7 @@ function Check-Rejected([scriptblock]$Operation, [string]$Label) {
 try {
     $sha = 'a' * 64
     $commit = 'b' * 40
+    $invocationId = 'c' * 32
     Assert-PaRuXCorporateInvocation $true $true $true 'C:\fixture\candidate.zip' $sha $commit 'C:\fixture\parent'
     Check-Rejected { Assert-PaRuXCorporateInvocation $false $true $true '/tmp/package.zip' $sha $commit '/tmp' } 'non-Windows blocked'
     Check-Rejected { Assert-PaRuXCorporateInvocation $true $false $true 'C:\fixture\candidate.zip' $sha $commit 'C:\fixture' } 'non-x64 blocked'
@@ -35,13 +36,13 @@ try {
         Remove-Item -LiteralPath $linked
     }
 
-    $child = ConvertTo-PaRuXCorporateChildCommand "C:\Repo's x\measure.ps1" 'C:\fixture\candidate.zip' $sha $commit 'C:\unique\work' 'C:\unique\reports'
+    $child = ConvertTo-PaRuXCorporateChildCommand "C:\Repo's x\measure.ps1" 'C:\fixture\candidate.zip' $sha $commit 'C:\unique\work' 'C:\unique\reports' $invocationId
     Check ($child.Contains("'C:\Repo''s x\measure.ps1'")) 'quoted literal child path'
     Check ($child.Contains('-EnforceAcceptance -UnicodeSpacesPath -ReadOnlyDataRoot')) 'strict argument set'
     Check (-not $child.Contains('ExecutionPolicy') -and -not $child.Contains('RunAs')) 'no policy bypass or elevation'
 
     $now = [DateTime]::UtcNow
-    $id = $now.ToString('yyyyMMddTHHmmssZ') + '-' + ('c' * 32)
+    $id = $now.ToString('yyyyMMddTHHmmssZ') + '-' + $invocationId
     $baseModel = [ordered]@{
         schemaVersion = 1; runId = $id; status = 'PASS'; scope = 'synthetic-corpus offline package; clean-machine certification is separate'
         package = [ordered]@{ sha256 = $sha; manifestSourceCommit = $commit; bindingStatus = 'PASS'; exactArtifactVerified = $true; memberHashesVerified = $true }
@@ -50,7 +51,7 @@ try {
     }
     $file = Join-Path $base "corporate-lite-measurements-$id.json"
     $canonical = $baseModel | ConvertTo-Json -Depth 5
-    function Read-Fixture { Read-PaRuXCorporateLaneReceipt $base $sha $commit $now.AddMinutes(-1) $now.AddMinutes(1) $windows }
+    function Read-Fixture { Read-PaRuXCorporateLaneReceipt $base $sha $commit $now.AddMinutes(-1) $now.AddMinutes(1) $windows $invocationId }
     Check-Rejected { Read-Fixture } 'zero summaries rejected'
     $canonical | Set-Content -LiteralPath $file -Encoding UTF8
     $verified = Read-Fixture
@@ -109,9 +110,9 @@ try {
     $canonical | Set-Content -LiteralPath $extra -Encoding UTF8
     Check-Rejected { Read-Fixture } 'ambiguous summaries rejected'
     Remove-Item -LiteralPath $extra
-    Check-Rejected { Read-PaRuXCorporateLaneReceipt $base $sha $commit $now.AddMinutes(1) $now.AddMinutes(2) $windows } 'stale timestamp'
-    Check-Rejected { Read-PaRuXCorporateLaneReceipt $base ('d' * 64) $commit $now.AddMinutes(-1) $now.AddMinutes(1) $windows } 'wrong ZIP'
-    Check-Rejected { Read-PaRuXCorporateLaneReceipt $base $sha ('d' * 40) $now.AddMinutes(-1) $now.AddMinutes(1) $windows } 'wrong source'
+    Check-Rejected { Read-PaRuXCorporateLaneReceipt $base $sha $commit $now.AddMinutes(1) $now.AddMinutes(2) $windows $invocationId } 'stale timestamp'
+    Check-Rejected { Read-PaRuXCorporateLaneReceipt $base ('d' * 64) $commit $now.AddMinutes(-1) $now.AddMinutes(1) $windows $invocationId } 'wrong ZIP'
+    Check-Rejected { Read-PaRuXCorporateLaneReceipt $base $sha ('d' * 40) $now.AddMinutes(-1) $now.AddMinutes(1) $windows $invocationId } 'wrong source'
     (($canonical | ConvertFrom-Json) | ForEach-Object { $_.status = 'FAIL'; $_ }) | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $file -Encoding UTF8
     Check-Rejected { Read-Fixture } 'failed result'
     (($canonical | ConvertFrom-Json) | ForEach-Object { $_.stages.portable_stage_lowmemory = 'NOT RUN'; $_ }) |
@@ -189,5 +190,47 @@ try {
     Check (([IO.File]::ReadAllText($inventoryPath) -ceq $inventoryText)) 'prerequisite receipt retains exact UTF-8 contents'
     Check (((Get-FileHash -LiteralPath $inventoryPath).Hash.ToLowerInvariant() -ceq $inventoryEvidence.sha256)) 'prerequisite receipt binds written bytes'
     Check-Rejected { New-PaRuXCorporatePrerequisiteEvidence ('x' * 65537) } 'oversized prerequisite inventory rejected'
+    # The same exact ZIP and commit in the current window still do not
+    # identify the wrapper's child if its run suffix belongs to another invocation.
+    $wrongSuffix = 'f' * 32
+    $wrongId = $now.ToString('yyyyMMddTHHmmssZ') + '-' + $wrongSuffix
+    $wrongFile = Join-Path $base ('corporate-lite-measurements-' + $wrongId + '.json')
+    Remove-Item -LiteralPath $file
+    [IO.File]::WriteAllText($wrongFile, $canonical.Replace($id, $wrongId))
+    $mismatch = $false
+    try { $null = Read-Fixture }
+    catch { $mismatch = $_.Exception.Message -like '*launched child invocation*' }
+    Write-Host ("Fresh foreign child receipt rejected: " + $mismatch)
+    Check $mismatch 'same artifact and timestamp cannot stand in for the launched child'
+    Remove-Item -LiteralPath $wrongFile
+    [IO.File]::WriteAllText($file, $canonical)
+    Check-Rejected { Read-PaRuXCorporateLaneReceipt $base $sha $commit $now.AddMinutes(-1) $now.AddMinutes(1) $windows '' } 'missing invocation'
+    Check-Rejected { ConvertTo-PaRuXCorporateChildCommand 'harness' 'zip' $sha $commit 'work' 'report' ('0' * 32) } 'zero invocation'
+    Check ($child.Contains("-EvidenceInvocationId '$invocationId'")) 'exact opaque invocation sent to child'
+
+    # Parse the producer, invoking only the two inert result-ID assignments.
+    $producer = Join-Path $PSScriptRoot '../../tests/corporate/measure-corporate-lite.ps1'
+    $tokens = $errors = $null
+    $producerAst = [System.Management.Automation.Language.Parser]::ParseFile($producer, [ref]$tokens, [ref]$errors)
+    Check ($errors.Count -eq 0) 'complete Corporate producer parses'
+    $assignments = @(foreach ($name in @('invocationSuffix', 'stamp')) {
+        $producerAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                $node.Left.VariablePath.UserPath -ceq $name
+        }, $true)
+    })
+    Check ($assignments.Count -eq 2) 'extract only run-ID assignments'
+    $newline = [Environment]::NewLine
+    $runIdSnippet = [scriptblock]::Create(($assignments.Extent.Text -join $newline) + $newline + 'return $stamp')
+    $EvidenceInvocationId = $invocationId
+    $boundId = & $runIdSnippet
+    Check ($boundId.EndsWith("-$invocationId", [StringComparison]::Ordinal)) 'producer emits wrapper-selected suffix'
+    $EvidenceInvocationId = ''
+    $standaloneId = & $runIdSnippet
+    Check ($standaloneId -cmatch '^\d{8}T\d{6}Z-[0-9a-f]{32}$' -and $standaloneId -cne $boundId) 'standalone producer keeps generated identity'
+    $producerText = $producerAst.Extent.Text
+    Check ($producerText.Contains('New-CorporateRunSummary $R $hostInfo $packageIdentity $stamp')) 'observed identity is used by existing summary'
     Write-Host "PASS: $count Corporate package planner/receipt assertions."
 } finally { Remove-Item -LiteralPath $base -Recurse -Force }

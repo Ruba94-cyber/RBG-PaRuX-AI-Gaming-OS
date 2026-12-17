@@ -46,12 +46,19 @@ function Get-PaRuXPlainCorporatePath([string]$Path, [bool]$Directory, [bool]$Win
     return $item
 }
 
+function Test-PaRuXCorporateInvocationId([string]$Value) {
+    return $Value -cmatch '\A[0-9a-f]{32}\z' -and $Value -cne ('0' * 32)
+}
+
 function ConvertTo-PaRuXCorporateChildCommand(
-    [string]$Harness, [string]$Zip, [string]$Sha, [string]$Commit, [string]$Work, [string]$Results) {
+    [string]$Harness, [string]$Zip, [string]$Sha, [string]$Commit, [string]$Work, [string]$Results,
+    [string]$InvocationId) {
+    if (-not (Test-PaRuXCorporateInvocationId $InvocationId)) { throw 'The Corporate child invocation ID is invalid.' }
     function Quote-Literal([string]$Text) { return "'" + $Text.Replace("'", "''") + "'" }
     return ('try { & ' + (Quote-Literal $Harness) + ' -ZipPath ' + (Quote-Literal $Zip) +
         ' -ExpectedZipSha256 ' + (Quote-Literal $Sha) + ' -ExpectedSourceCommit ' + (Quote-Literal $Commit) +
         ' -WorkRoot ' + (Quote-Literal $Work) + ' -ResultsDir ' + (Quote-Literal $Results) +
+        ' -EvidenceInvocationId ' + (Quote-Literal $InvocationId) +
         ' -EnforceAcceptance -UnicodeSpacesPath -ReadOnlyDataRoot; exit 0 } catch { Write-Error $_; exit 1 }')
 }
 
@@ -148,7 +155,8 @@ function Assert-PaRuXCorporatePrerequisiteRecord([byte[]]$Utf8) {
 }
 
 function Read-PaRuXCorporateLaneReceipt([string]$Directory, [string]$Sha, [string]$Commit,
-    [DateTime]$StartedUtc, [DateTime]$FinishedUtc, [bool]$Windows) {
+    [DateTime]$StartedUtc, [DateTime]$FinishedUtc, [bool]$Windows, [string]$InvocationId) {
+    if (-not (Test-PaRuXCorporateInvocationId $InvocationId)) { throw 'The Corporate child invocation ID is invalid.' }
     $folder = Get-PaRuXPlainCorporatePath $Directory $true $Windows
     $candidates = @(Get-ChildItem -LiteralPath $folder.FullName -Filter 'corporate-lite-measurements-*.json' -Force | Select-Object -First 2)
     if ($candidates.Count -ne 1) { throw 'Expected exactly one Corporate harness summary in the new reports folder.' }
@@ -182,7 +190,9 @@ function Read-PaRuXCorporateLaneReceipt([string]$Directory, [string]$Sha, [strin
         throw 'Corporate harness summary schema or scope is not recognized.'
     }
     if ($item.runId -isnot [string] -or $item.runId -cnotmatch '^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}$' -or
-        $item.runId.EndsWith(('-' + ('0' * 32)), [StringComparison]::Ordinal)) { throw 'Corporate harness run ID is invalid.' }
+        -not $item.runId.EndsWith(('-' + $InvocationId), [StringComparison]::Ordinal)) {
+        throw 'Corporate harness run ID does not match the launched child invocation.'
+    }
     $stamp = $item.runId.Substring(0, 16)
     $declared = [DateTime]::MinValue
     if (-not [DateTime]::TryParseExact($stamp, "yyyyMMdd'T'HHmmss'Z'", [Globalization.CultureInfo]::InvariantCulture,
@@ -268,7 +278,8 @@ try {
         $actual = (Get-FileHash -InputStream $lease -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($actual -cne $ExpectedZipSha256) { throw 'The local Corporate ZIP does not match the expected SHA-256.' }
         $receipt.byteIdentity = 'PASS'
-        $command = ConvertTo-PaRuXCorporateChildCommand $harness.FullName $zip.FullName $ExpectedZipSha256 $ExpectedSourceCommit $work.FullName $reports.FullName
+        $invocationId = [Guid]::NewGuid().ToString('N')
+        $command = ConvertTo-PaRuXCorporateChildCommand $harness.FullName $zip.FullName $ExpectedZipSha256 $ExpectedSourceCommit $work.FullName $reports.FullName $invocationId
         $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
         $hostExe = if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell.exe' } else { 'pwsh.exe' }
         $started = [DateTime]::UtcNow
@@ -287,7 +298,7 @@ try {
             }
             if ($child.ExitCode -ne 0) { throw 'Corporate harness failed. Inspect its local logs and restore the disposable snapshot if cleanup is uncertain.' }
         } finally { $child.Dispose() }
-        $receipt.corporate = Read-PaRuXCorporateLaneReceipt $reports.FullName $ExpectedZipSha256 $ExpectedSourceCommit $started ([DateTime]::UtcNow) $true
+        $receipt.corporate = Read-PaRuXCorporateLaneReceipt $reports.FullName $ExpectedZipSha256 $ExpectedSourceCommit $started ([DateTime]::UtcNow) $true $invocationId
         $receipt.status = 'PASS'
     } finally { $lease.Dispose() }
 } catch {

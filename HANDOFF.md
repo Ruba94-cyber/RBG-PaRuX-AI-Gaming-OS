@@ -1,3 +1,9 @@
+## 2026-12-17 — Bind the strict Corporate package receipt to the exact child invocation
+
+The existing wrapper passes its non-secret random suffix to the exact child and verifies the returned receipt's bound run ID. Same package, source and recent time alone are insufficient. Standalone run IDs, collector result shape and host actions are unchanged. The production helper suite passed 93/93 and adjacent collector 69/69 with inert inputs; the exact prior reader admitted the foreign same-window receipt. Three scripts parsed cleanly and release-plan contracts passed 7/7. No process, package or physical Windows validation ran.
+
+Base `87e4f8a42`.
+
 ## 2026-12-17 — Keep shared tokenizer accounting in the exact model route
 
 The tokenizer cache no longer uses an unrelated active marker when a selected path is missing or a bounded router snapshot cannot prove the alias, default or file. Known router absence keeps the existing single-model fallback; an unknown identity only allows per-call measurement. Exact inert selection and metadata cases passed 20/20 vs 4/20 on the prior fallback through the differential harness. Three complete C# files parsed cleanly and release-plan contracts passed 7/7. No live model, files, process, network or native inference ran.
