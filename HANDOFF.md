@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep two-image idle acceptance bound to consecutive activity
+
+Existing operator-side passive evidence accepts two busy image receipts only with the coordinator's exact release/acquire sequence. Missing or extra transitions may hide another job and remain NOT RUN; one-image behavior and all authority remain unchanged. Exact PowerShell production AST helpers and inert polling: 137/137 versus 132 original and new false acceptance on prior. Full scripts parse. Release-plan contracts: 7/7. Live 4B, Windows and VRAM: NOT RUN.
+
+Base `18ee7ade8`.
+
 ## 2026-12-17 — Center the existing rectangular crop selection in Chat
 
 The new existing-dialog action centers the exact valid selected rectangle and retains pixel dimensions, with at most a one-pixel difference in opposite margins. Stale, opaque cover, oval/lasso, active pointer and gaming paths cannot use it, and no bytes are written. Exact managed and wiring: 117/117 across seven classes incl five new; three whole C# files parsed cleanly and the real source link verified. Release-plan contracts: 7/7. Live WinUI/decoder/save: NOT RUN.

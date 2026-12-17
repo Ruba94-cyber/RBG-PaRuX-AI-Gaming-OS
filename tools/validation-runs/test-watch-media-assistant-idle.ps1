@@ -267,6 +267,15 @@ $secondBusy = State busy '2026-01-01T10:01:30Z' 14
 Check 'accept new same-Core image well before the first timeout' 1 ([int](Test-SecondImageCycle $busy $secondBusy $firstArmed 30))
 Check 'same image cycle is never a second job' 0 ([int](Test-SecondImageCycle $busy (State busy $secondBusy.atUtc 12) $firstArmed 30))
 Check 'older image cycle is never the second job' 0 ([int](Test-SecondImageCycle $busy (State busy $secondBusy.atUtc 10) $firstArmed 30))
+Check 'one transition cannot contain the first release and second acquisition' 0 ([int](
+    Test-SecondImageCycle $busy (State busy $secondBusy.atUtc 13) $firstArmed 30))
+Check 'an intervening unobserved transition prevents two-image attribution' 0 ([int](
+    Test-SecondImageCycle $busy (State busy $secondBusy.atUtc 15) $firstArmed 30))
+Check 'an entire unobserved job prevents two-image attribution' 0 ([int](
+    Test-SecondImageCycle $busy (State busy $secondBusy.atUtc 16) $firstArmed 30))
+$boundaryFirst = State busy $busy.atUtc ([long]::MaxValue - 2)
+Check 'large consecutive cycles do not require overflow-prone index addition' 1 ([int](
+    Test-SecondImageCycle $boundaryFirst (State busy $secondBusy.atUtc ([long]::MaxValue)) $firstArmed 30))
 Check 'Core restart cannot establish a second job' 0 ([int](Test-SecondImageCycle $busy (State busy $secondBusy.atUtc 14 $restart) $firstArmed 30))
 Check 'already armed is not proof the second job began' 0 ([int](Test-SecondImageCycle $busy (State armed $secondBusy.atUtc 14) $firstArmed 30))
 $otherJob = State busy $secondBusy.atUtc 14
@@ -282,7 +291,8 @@ Check 'first job cannot pass for a requested second job' 1 ([int]($watchWhile.Co
 # memory samples. Nothing in this probe can start a watcher, runtime or helper.
 $polled = [scriptblock]::Create($watchWhile + [Environment]::NewLine +
     '@{ peak = $peak; busyReceipt = $busyReceipt; armedStamp = $armedStamp; elapsed = ($seconds - $armedAt); second = $secondImageObserved }')
-$pollResult = & {
+$pollFixture = {
+    param([int]$SecondCycle)
     $TwoImageJobs = $true
     $secondImageObserved = $false
     $busyAt = $busyStamp = $busyReceipt = $armedAt = $armedStamp = $null
@@ -295,9 +305,9 @@ $pollResult = & {
     $baselineAnchor = State idle
     $statuses = [Collections.Generic.Queue[object]]::new()
     $firstBusy = State busy '2026-01-01T10:00:00Z' 12
-    $secondBusy = State busy '2026-01-01T10:00:04Z' 14
+    $secondBusy = State busy '2026-01-01T10:00:04Z' $SecondCycle
     foreach ($row in @($firstBusy, $firstBusy, (State armed '2026-01-01T10:00:02Z' 12),
-            $secondBusy, $secondBusy, (State armed '2026-01-01T10:00:06Z' 14), (State released '2026-01-01T10:10:06Z' 14))) {
+            $secondBusy, $secondBusy, (State armed '2026-01-01T10:00:06Z' $SecondCycle), (State released '2026-01-01T10:10:06Z' $SecondCycle))) {
         $statuses.Enqueue($row)
     }
     function Read-IdleStatus { return $statuses.Dequeue() }
@@ -310,9 +320,15 @@ $pollResult = & {
         $clock.Elapsed.TotalSeconds += $(if ($clock.Elapsed.TotalSeconds -eq 6) { 600 } else { $Seconds })
     }
     function Write-Information($MessageData, $InformationAction) {}
+    function Complete-Observation($state, $reason, $code) { throw "$state/${reason}/$code" }
     & $polled
 }
+$pollResult = & $pollFixture 14
 Check 'exact observer transitions from first arm to second using only the second peak and timeout' 1 ([int](
     $pollResult.second -and $pollResult.peak -eq 1350 -and $pollResult.busyReceipt.cycle -eq 14 -and
     $pollResult.armedStamp -ceq '2026-01-01T10:00:06Z' -and $pollResult.elapsed -eq 600))
+$interrupted = $null
+try { $null = & $pollFixture 16 } catch { $interrupted = $_.Exception.Message }
+Check 'exact polling refuses an unobserved intervening job instead of crediting a second peak' 1 ([int](
+    $interrupted -ceq 'NOT RUN/another-media-job-started/2'))
 Write-Output "Passed $count offline VRAM phase checks."

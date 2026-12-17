@@ -132,12 +132,15 @@ function Test-ImageIdleCycle($expected, $observed) {
 }
 
 # The second job must begin under the same Core before the first timer
-# could expire. Require a genuinely new image cycle, not a replay/counter reset.
+# could expire. The coordinator increments once for the first job's release
+# and once for the next acquisition. A larger gap leaves unobserved work and
+# cannot isolate the two-image test (even if the intervening work was benign).
 function Test-SecondImageCycle($first, $next, $firstArmedStamp, [double]$observedSeconds) {
     if ($null -eq $first -or $null -eq $next -or $first.state -cne 'busy' -or $next.state -cne 'busy' -or
         $first.observationScope -cne $next.observationScope -or
         -not (Test-ImageIdleCycle $first $first) -or -not (Test-ImageIdleCycle $next $next) -or
-        $next.cycle -le $first.cycle -or -not (Test-IdleStampAfter $firstArmedStamp $first.atUtc) -or
+        $next.cycle -le $first.cycle -or ($next.cycle - $first.cycle) -ne 2 -or
+        -not (Test-IdleStampAfter $firstArmedStamp $first.atUtc) -or
         -not (Test-IdleStampAfter $next.atUtc $firstArmedStamp) -or
         -not [double]::IsFinite($observedSeconds) -or $observedSeconds -lt 0 -or $observedSeconds -gt 80) {
         return $false
