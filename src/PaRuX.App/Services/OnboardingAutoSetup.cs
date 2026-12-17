@@ -707,7 +707,8 @@ namespace PaRuX.Services
             // Internet or catalogue change even if its old measurements are within their age limit.
             FirstModelAdvice advice = await _host.GetAdviceAsync(ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            if (!_state.DownloadAdmissionUnconfirmed && _state.DownloadIds.Count == 0 && _state.RepoId is null)
+            bool newSelection = !_state.DownloadAdmissionUnconfirmed && _state.DownloadIds.Count == 0 && _state.RepoId is null;
+            if (newSelection)
             {
                 // An unrepresented manual choice is not an invitation to look up or
                 // install a replacement. Establish the preference even with no eligible inventory row.
@@ -850,6 +851,22 @@ namespace PaRuX.Services
                         ct.ThrowIfCancellationRequested();
                         fit = await _host.EstimateFitAsync(reviewedBytes, ct).ConfigureAwait(false);
                         ct.ThrowIfCancellationRequested();
+                        if (AutoSetupModelPicker.CanAdmitMeasuredFit(fit) && newSelection)
+                        {
+                            // Local Chat may have acquired an owner's manual choice while the
+                            // licence dialog or the fit read was in flight. This is still pre-POST.
+                            ChatRoutingPreferenceDto? current;
+                            try { current = await _host.ReadChatPreferenceAsync(ct).ConfigureAwait(false); }
+                            catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested)
+                            {
+                                throw new DiscoveryAdmissionException("The current Chat choice could not be checked. "
+                                    + "No download was requested. Review the choice in Model Hub and start a new setup if needed.");
+                            }
+                            ct.ThrowIfCancellationRequested();
+                            if (current is { Mode: RouteMode.Manual } or { Unreadable: true })
+                                throw new DiscoveryAdmissionException("Your current Chat choice was kept. "
+                                    + "No download was requested. Review it in Model Hub or choose Verify local Chat.");
+                        }
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
                     {

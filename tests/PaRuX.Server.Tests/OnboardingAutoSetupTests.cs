@@ -35,6 +35,7 @@ namespace PaRuX.Server.Tests
             public bool FailQuantLookup;
             public int QuantLookupCalls, AdmissionCalls, AdviceCalls, ManualPreferenceReads;
             public ChatRoutingPreferenceDto? ChatPreference;
+            public Func<CancellationToken, Task<ChatRoutingPreferenceDto?>>? OnReadChatPreference;
             public Action? OnRuntimeCheck;
             public bool FailAdviceLookup;
             public bool LicenceAccepted = true;
@@ -58,7 +59,7 @@ namespace PaRuX.Server.Tests
             public Task<AutoSetupRuntimeInfo> GetTextRuntimeAsync(CancellationToken ct)
             { OnRuntimeCheck?.Invoke(); return Task.FromResult(Runtime); }
             public Task<ChatRoutingPreferenceDto?> ReadChatPreferenceAsync(CancellationToken ct)
-            { ManualPreferenceReads++; return Task.FromResult(ChatPreference); }
+            { ManualPreferenceReads++; return OnReadChatPreference?.Invoke(ct) ?? Task.FromResult(ChatPreference); }
             public Task<bool> ConfirmRuntimeInstallAsync(AutoSetupRuntimeOffer offer, CancellationToken ct)
             { RuntimeConfirmCalls++; return Task.FromResult(ConfirmRuntime); }
             public Task InstallRuntimeAsync(AutoSetupRuntimeOffer offer, IProgress<InstallProgressPresentation> progress, CancellationToken ct)
@@ -688,6 +689,43 @@ namespace PaRuX.Server.Tests
             Assert.Equal(0, host.VerifyCalls);
         }
 
+        [Theory]
+        [InlineData("manual")]
+        [InlineData("unreadable")]
+        [InlineData("read-failed")]
+        [InlineData("fit-changed-choice")]
+        public async Task New_setup_rechecks_owner_choice_at_licence_acceptance_before_admission(string mode)
+        {
+            bool duringAdmission = false;
+            var host = new FakeHost { Advice = FreshDiscoveryAdvice(), VerifiedAlreadyInstalled = true };
+            host.OnStart = _ =>
+            {
+                duringAdmission = true;
+                if (mode == "manual") host.ChatPreference = ExistingManualChoice();
+                if (mode == "unreadable") host.ChatPreference = new() { Mode = RouteMode.Auto, Unreadable = true };
+                return Task.CompletedTask;
+            };
+            host.OnFit = (bytes, _) =>
+            {
+                if (duringAdmission && mode == "fit-changed-choice") host.ChatPreference = ExistingManualChoice();
+                return Task.FromResult(host.Fit(bytes));
+            };
+            host.OnReadChatPreference = _ => duringAdmission && mode == "read-failed"
+                ? Task.FromException<ChatRoutingPreferenceDto?>(new InvalidOperationException("fixture read failed"))
+                : Task.FromResult(host.ChatPreference);
+            AutoSetupState result = await Make(host).RunAsync(CancellationToken.None);
+
+            Assert.Equal(AutoSetupPhase.NoModelFits, result.Phase);
+            Assert.Contains("No download was requested", result.Message);
+            Assert.False(result.DownloadAdmissionUnconfirmed);
+            Assert.Empty(result.DownloadIds);
+            Assert.Equal(2, host.ManualPreferenceReads);
+            Assert.Equal(1, host.LicenceCalls);
+            Assert.Equal(0, host.AdmissionCalls);
+            Assert.Equal(0, host.AssignCalls);
+            Assert.Equal(0, host.VerifyCalls);
+        }
+
         [Fact]
         public async Task Ordinary_auto_still_uses_the_existing_discovery_consent_path()
         {
@@ -1286,8 +1324,10 @@ namespace PaRuX.Server.Tests
             public void Clear() { }
         }
 
-        [Fact]
-        public async Task Restart_MidDownload_ResumesFromPersistedState_WithoutReplanning()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Restart_MidDownload_ResumesFromPersistedState_WithoutReplanning(bool newManualChoice)
         {
             // First "process": runs until the download is under way; we keep what it had persisted then.
             var recorder = new SnapshotStore();
@@ -1302,7 +1342,7 @@ namespace PaRuX.Server.Tests
             var store = new InMemoryAutoSetupStateStore();
             store.Save(System.Text.Json.JsonSerializer.Deserialize<AutoSetupState>(
                 System.Text.Json.JsonSerializer.Serialize(recorder.AtDownloading))!);
-            var host2 = new FakeHost();
+            var host2 = new FakeHost { ChatPreference = newManualChoice ? ExistingManualChoice() : null };
             host2.Polls.Enqueue(new() { ReviewedProgress("downloading", 2 * Gb, 4 * Gb) });
             host2.Polls.Enqueue(new() { ReviewedCompletion(4 * Gb, ModelPath) });
             var resumed = new OnboardingAutoSetupService(host2, store, delay: (_, _) => Task.CompletedTask);
@@ -1314,6 +1354,7 @@ namespace PaRuX.Server.Tests
             Assert.Equal(AutoSetupPhase.Ready, result.Phase);
             Assert.Equal(0, host2.PlanCalls);
             Assert.Equal(0, host2.LicenceCalls);   // already reviewed and started before the restart
+            Assert.Equal(0, host2.ManualPreferenceReads);
             Assert.Equal(1, host2.AssignCalls);
         }
 

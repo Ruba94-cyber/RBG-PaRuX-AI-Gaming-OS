@@ -1,3 +1,8 @@
+## 2026-12-17 — Guard a fresh onboarding admission after licence review
+
+- BIC-16: The existing fresh setup callback rechecks current Chat preferences after fit and licence review but before contacting the download endpoint. A newly manual, unreadable or inaccessible setting prevents the request and its role path. The current callback clears uncertainty only when it positively stopped before dispatch. Already accepted transfers preserve existing recovery; no automatic retry.
+- Validation: 149/149 linked onboarding tests vs 145/149 exact previous behavior, including four post-review refusal situations and existing accepted-transfer recovery. Active execution-plan contract 7/7. Live Core, runtime/download and native WinUI: NOT RUN.
+
 ## 2026-12-17 — Fit exact independent GLB dimensions in the viewer
 
 - The existing GLB edit/review surface can accept exact X; Y; Z in millimetres. Compute separate world-axis scales from indexed visible geometry at zero model rotation and verify all extents on the serialized copy within the existing whole/fractional tolerance. Report actual decoded values alongside requested dimensions. Invalid, flat or conflicting edits do not grant reviewed save. Original bytes and mesh payload are preserved and prior proportional/percentage operations stay separate.
