@@ -610,6 +610,47 @@ public sealed class ExternalChatTokenUsageTests
         Assert.False(seen.CanPublish);
     }
 
+    [Theory]
+    [InlineData("""{"choices":[]}""", true)]
+    [InlineData("""{"choices":[],"id":"reply-a","model":"actual-a"}""", true)]
+    [InlineData("""{"model":"actual-a"}""", true)]
+    [InlineData("""{"choices":[],"id":"reply-b"}""", false)]
+    [InlineData("""{"choices":[],"id":null}""", false)]
+    [InlineData("""{"id":"reply-b"}""", false)]
+    [InlineData("""{"choices":[],"model":"actual-b"}""", false)]
+    [InlineData("""{"model":"Actual-A"}""", false)]
+    [InlineData("""{"choices":[],"model":null}""", false)]
+    public void Non_choice_frames_do_not_mask_contradictory_stream_identity(string heartbeat, bool exact)
+    {
+        const string visible = """{"id":"reply-a","model":"actual-a","choices":[{"delta":{"content":"visible"}}]}""";
+        const string finish = """{"id":"reply-a","model":"actual-a","choices":[{"finish_reason":"stop"}]}""";
+        const string report = """{"id":"reply-a","model":"actual-a","choices":[],"usage":{}}""";
+        // An empty envelope may arrive first, between reply and finish, or
+        // after usage while transport is still open; contradictions always win.
+        foreach (int at in new[] { 0, 1, 3 })
+        {
+            var identity = new ExternalChatUsageIdentity();
+            List<string> frames = [visible, finish, report];
+            frames.Insert(at, heartbeat);
+            foreach (string data in frames)
+            {
+                JsonObject frame = JsonNode.Parse(data)!.AsObject();
+                identity.Observe(frame, ExternalChatUsageIdentity.IsTerminalUsageFrame(frame));
+            }
+            Assert.Equal(exact, identity.CanPublish);
+        }
+    }
+
+    [Fact]
+    public void A_heartbeat_completion_id_alone_does_not_bind_an_idless_reply_to_usage()
+    {
+        var seen = new ExternalChatUsageIdentity();
+        seen.Observe(JsonNode.Parse("""{"id":"unbound","choices":[]}""")!.AsObject(), false);
+        seen.Observe(JsonNode.Parse("""{"choices":[{"finish_reason":"stop"}]}""")!.AsObject(), false);
+        seen.Observe(JsonNode.Parse("""{"choices":[],"usage":{}}""")!.AsObject(), true);
+        Assert.False(seen.CanPublish);
+    }
+
     [Fact]
     public void External_stream_wires_only_its_validated_final_report_to_the_bridge()
     {

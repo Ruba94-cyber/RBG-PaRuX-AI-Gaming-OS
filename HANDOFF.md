@@ -1,3 +1,9 @@
+## 2026-12-17 — Refuse exact external usage when a heartbeat contradicts identity
+
+An otherwise compatible empty SSE envelope does not count as a reply but its declared ID/model must agree. Malformed or contradictory evidence before or after usage cannot certify exact accounting; anonymous and consistent heartbeats are accepted. Visible contents/finish are unchanged. Exact SDK/Roslyn offline provider usage fixtures and wiring: 202/202 versus 195/202. Release-plan contracts: 7/7. Live providers and Windows: NOT RUN.
+
+Base `8c00b1f2f`.
+
 ## 2026-12-17 — Do not certify empty partial Corporate footprint scans
 
 The existing defined-scope before/after observations carry a strict Boolean coverage result. Inaccessible or missing scans cannot certify absence of changes; counts remain diagnostic and private enumeration errors are not serialized. Scope and host action policy are unchanged. Exact PowerShell AST-linked inert fixtures: 53/53; prior original 38/38 and expanded incomplete-empty case fails before the fix. Release-plan contracts: 7/7. Live files/registry, Windows and no-admin Corporate: NOT RUN.

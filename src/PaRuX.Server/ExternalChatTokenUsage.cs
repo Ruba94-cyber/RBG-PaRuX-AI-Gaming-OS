@@ -111,6 +111,7 @@ internal sealed class ExternalChatUsageIdentity
         ["role", "content", "reasoning_content", "reasoning", "thinking", "tool_calls", "function_call", "refusal", "audio"];
     private string? _replyId;
     private string? _usageId;
+    private string? _heartbeatId;
     private string? _observedModel;
     private bool _replyFrameWithoutId;
     private bool _sawFinish;
@@ -136,6 +137,7 @@ internal sealed class ExternalChatUsageIdentity
                 return;
             }
 
+            bool heartbeat = false;
             if (usageReport)
             {
                 if (!_sawFinish || _sawUsageReport)
@@ -154,42 +156,47 @@ internal sealed class ExternalChatUsageIdentity
                     _ambiguous = true;
                     return;
                 }
-                if (!frame.TryGetPropertyValue("choices", out JsonNode? choices)) return;
-                if (choices is JsonArray { Count: 0 }) return; // Compatible heartbeat.
-                if (choices is not JsonArray { Count: 1 } only || only[0] is not JsonObject visible
-                    || visible.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, ChoiceEvidenceFields))
-                    // Legacy completion text and a buffered assistant message are not
-                    // streamed deltas. Their tokens cannot certify only the relayed reply.
-                    || !IsEmptyText(visible["text"])
-                    || visible["message"] is not (null or JsonObject { Count: 0 })
-                    || HasUnrenderedOutput(visible["delta"])
-                    || (visible.TryGetPropertyValue("index", out JsonNode? index)
-                        && (index is not JsonValue literal || !literal.TryGetValue<int>(out int number) || number != 0)))
+                // Empty envelopes do not count as replies, but an explicitly
+                // reported identity in one is still evidence about this stream.
+                heartbeat = !frame.TryGetPropertyValue("choices", out JsonNode? choices)
+                    || choices is JsonArray { Count: 0 };
+                if (!heartbeat)
                 {
-                    // The view renders only one choice. Aggregate or mixed-choice usage is not evidence for it.
-                    _ambiguous = true;
-                    return;
-                }
-                // Exactly one visible choice must finish before the aggregate report.
-                // Any later choice (even an empty delta) means the report is not terminal.
-                if (_sawFinish)
-                {
-                    _ambiguous = true;
-                    return;
-                }
-                if (visible["finish_reason"] is { } reportedFinish)
-                {
-                    // A filtered, interrupted or unknown ending can include
-                    // output not relayed by this adapter. This is only an
-                    // accounting fence, not a decision about displayed text.
-                    if (reportedFinish is not JsonValue finish
-                        || !finish.TryGetValue<string>(out string? reason)
-                        || reason is not ("stop" or "length"))
+                    if (choices is not JsonArray { Count: 1 } only || only[0] is not JsonObject visible
+                        || visible.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, ChoiceEvidenceFields))
+                        // Legacy completion text and a buffered assistant message are not
+                        // streamed deltas. Their tokens cannot certify only the relayed reply.
+                        || !IsEmptyText(visible["text"])
+                        || visible["message"] is not (null or JsonObject { Count: 0 })
+                        || HasUnrenderedOutput(visible["delta"])
+                        || (visible.TryGetPropertyValue("index", out JsonNode? index)
+                            && (index is not JsonValue literal || !literal.TryGetValue<int>(out int number) || number != 0)))
+                    {
+                        // The view renders only one choice. Aggregate or mixed-choice usage is not evidence for it.
+                        _ambiguous = true;
+                        return;
+                    }
+                    // Exactly one visible choice must finish before the aggregate report.
+                    // Any later choice (even an empty delta) means the report is not terminal.
+                    if (_sawFinish)
                     {
                         _ambiguous = true;
                         return;
                     }
-                    _sawFinish = true;
+                    if (visible["finish_reason"] is { } reportedFinish)
+                    {
+                        // A filtered, interrupted or unknown ending can include
+                        // output not relayed by this adapter. This is only an
+                        // accounting fence, not a decision about displayed text.
+                        if (reportedFinish is not JsonValue finish
+                            || !finish.TryGetValue<string>(out string? reason)
+                            || reason is not ("stop" or "length"))
+                        {
+                            _ambiguous = true;
+                            return;
+                        }
+                        _sawFinish = true;
+                    }
                 }
             }
 
@@ -211,7 +218,7 @@ internal sealed class ExternalChatUsageIdentity
 
             if (!frame.TryGetPropertyValue("id", out JsonNode? property))
             {
-                if (!usageReport) _replyFrameWithoutId = true;
+                if (!usageReport && !heartbeat) _replyFrameWithoutId = true;
                 return;
             }
             if (property is not JsonValue value || !value.TryGetValue(out string? id)
@@ -226,6 +233,11 @@ internal sealed class ExternalChatUsageIdentity
             {
                 if (_usageId is not null && _usageId != id) _ambiguous = true;
                 _usageId = id;
+            }
+            else if (heartbeat)
+            {
+                if (_heartbeatId is not null && _heartbeatId != id) _ambiguous = true;
+                _heartbeatId = id;
             }
             else
             {
@@ -273,6 +285,7 @@ internal sealed class ExternalChatUsageIdentity
     private static bool IsEmptyText(JsonNode? value) =>
         TryReadOptionalText(value, out string? text) && string.IsNullOrEmpty(text);
 
-    internal bool CanPublish => _sawUsageReport && !_ambiguous && (_replyId is null && _usageId is null
+    internal bool CanPublish => _sawUsageReport && !_ambiguous
+        && (_heartbeatId is null || _heartbeatId == _replyId) && (_replyId is null && _usageId is null
         || (!_replyFrameWithoutId && _replyId is not null && _replyId == _usageId));
 }
