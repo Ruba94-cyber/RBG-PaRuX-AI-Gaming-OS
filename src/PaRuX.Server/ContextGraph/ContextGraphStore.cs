@@ -1183,7 +1183,8 @@ VALUES ($source, $entity, $imports, $calls);";
     /// indexed source range plus the from_entity_id index (never a full relation-table scan), so the
     /// incremental topology pass can diff desired edges against the stored ones for one repository.
     /// </summary>
-    internal List<ScopedRelation> ListFileRelationsByScope(string sourcePrefix, IReadOnlyCollection<string> relationTypes)
+    internal List<ScopedRelation> ListFileRelationsByScope(string sourcePrefix, IReadOnlyCollection<string> relationTypes,
+        bool ownSourceOnly = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePrefix);
         ArgumentNullException.ThrowIfNull(relationTypes);
@@ -1196,7 +1197,9 @@ VALUES ($source, $entity, $imports, $calls);";
             string[] names = relationTypes.Select((_, i) => "$t" + i).ToArray();
             command.CommandText = @"SELECT id, from_entity_id, relation_type, to_entity_id FROM context_relations
 WHERE relation_type IN (" + string.Join(",", names) + @")
-AND from_entity_id IN (SELECT id FROM context_entities WHERE +entity_type = 'file' AND " + ScopeRangeSql + ");";
+AND from_entity_id IN (SELECT id FROM context_entities WHERE +entity_type = 'file' AND " + ScopeRangeSql + ")"
+                + (ownSourceOnly ? " AND source = $relationScope" : string.Empty) + ";";
+            if (ownSourceOnly) command.Parameters.AddWithValue("$relationScope", sourcePrefix);
             int index = 0;
             foreach (string type in relationTypes) command.Parameters.AddWithValue(names[index++], type);
             AddScopeRange(command, sourcePrefix);

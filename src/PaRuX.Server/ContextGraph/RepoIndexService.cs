@@ -490,10 +490,10 @@ public sealed class RepoIndexService
         {
             if (fullTopologyFallback)
             {
-                Dictionary<string, IndexedFile> allFiles = LoadIndexedFiles(repoRoot, root);
-                return LinkTopology(repoRoot, root, allFiles, replaceExisting: true, cancellationToken);
+                Dictionary<string, IndexedFile> allFiles = LoadIndexedFiles(repoRoot, root, expectedHash: expectedHash);
+                return LinkTopology(repoRoot, root, allFiles, replaceExisting: true, cancellationToken, expectedHash: expectedHash);
             }
-            return LinkTopologyIncremental(repoRoot, root, affectedSources, seedPaths, cancellationToken);
+            return LinkTopologyIncremental(repoRoot, root, affectedSources, seedPaths, cancellationToken, expectedHash);
         });
     }
 
@@ -810,7 +810,8 @@ public sealed class RepoIndexService
         }
     }
 
-    private Dictionary<string, IndexedFile> LoadIndexedFiles(string repoRoot, string root, IEnumerable<string>? relativePaths = null)
+    private Dictionary<string, IndexedFile> LoadIndexedFiles(string repoRoot, string root,
+        IEnumerable<string>? relativePaths = null, Func<string, string?>? expectedHash = null)
     {
         string prefix = RepoScope(repoRoot);
         var result = new Dictionary<string, IndexedFile>(StringComparer.OrdinalIgnoreCase);
@@ -824,7 +825,10 @@ public sealed class RepoIndexService
             string full = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
             try
             {
-                if (File.Exists(full)) result[relative] = new IndexedFile(relative, full, entity.Id);
+                // A verified pass uses membership in its captured manifest.
+                // A later missing file must not silently remove pending topology input.
+                if (expectedHash is null ? File.Exists(full) : expectedHash(relative) is not null)
+                    result[relative] = new IndexedFile(relative, full, entity.Id);
             }
             catch { }
         }
@@ -850,7 +854,8 @@ public sealed class RepoIndexService
         string root,
         Dictionary<string, IndexedFile> files,
         bool replaceExisting,
-        CancellationToken cancellationToken = default, bool requireCompleteInputs = false)
+        CancellationToken cancellationToken = default, bool requireCompleteInputs = false,
+        Func<string, string?>? expectedHash = null)
     {
         int tests = 0, dependencies = 0, calls = 0;
         HashSet<string> allPaths = files.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -936,9 +941,8 @@ public sealed class RepoIndexService
             if (covered.Contains(sourcePath)) continue;
             cancellationToken.ThrowIfCancellationRequested();
             if (requireCompleteInputs) throw new InvalidDataException("The private repository topology inputs are incomplete.");
-            string[] lines;
-            try { lines = File.ReadAllLines(source.FullPath); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+            string[]? lines = ReadTopologyBackfillLines(source, cancellationToken, expectedHash);
+            if (lines is null) continue;
             ContextGraphStore.TopologyInputs inputs = BuildTopologyInputs(sourcePath, lines, cancellationToken);
             backfill.Add((FileSource(repoRoot, sourcePath), source.EntityId, inputs));
             Process(sourcePath, source, ParseStringArray(inputs.ImportsJson), ParseStringArray(inputs.CallsJson));
@@ -951,7 +955,7 @@ public sealed class RepoIndexService
             var staleIds = new List<string>();
             if (replaceExisting)
             {
-                foreach (ContextGraphStore.ScopedRelation existing in _graph.ListFileRelationsByScope(scope, TopologyRelationTypes))
+                foreach (ContextGraphStore.ScopedRelation existing in _graph.ListFileRelationsByScope(scope, TopologyRelationTypes, ownSourceOnly: expectedHash is not null))
                 {
                     if (!desired.Remove((existing.FromEntityId, existing.RelationType, existing.ToEntityId)))
                         staleIds.Add(existing.Id);
@@ -977,7 +981,7 @@ public sealed class RepoIndexService
         string root,
         IReadOnlyCollection<string> affectedSourcePaths,
         IReadOnlyCollection<string> changedPaths,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Func<string, string?>? expectedHash)
     {
         string scope = RepoScope(repoRoot);
         var sourcePaths = affectedSourcePaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -1000,7 +1004,7 @@ public sealed class RepoIndexService
             candidatePaths.UnionWith(GetTestCodeCandidatePaths(sourcePath));
         }
 
-        Dictionary<string, IndexedFile> files = LoadIndexedFiles(repoRoot, root, candidatePaths);
+        Dictionary<string, IndexedFile> files = LoadIndexedFiles(repoRoot, root, candidatePaths, expectedHash);
         var allPaths = files.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var sourceFiles = sourcePaths
             .Where(path => files.ContainsKey(path))
@@ -1020,9 +1024,8 @@ public sealed class RepoIndexService
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            string[] lines;
-            try { lines = File.ReadAllLines(source.FullPath); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+            string[]? lines = ReadTopologyBackfillLines(source, cancellationToken, expectedHash);
+            if (lines is null) continue;
             ContextGraphStore.TopologyInputs rebuilt = BuildTopologyInputs(sourcePath, lines, cancellationToken);
             inputsByPath[sourcePath] = rebuilt;
             backfill.Add((FileSource(repoRoot, sourcePath), source.EntityId, rebuilt));
@@ -1097,6 +1100,19 @@ public sealed class RepoIndexService
             _graph.ApplyRelationDelta(staleIds, creates);
             return (tests, dependencies, calls);
         });
+    }
+
+    private static string[]? ReadTopologyBackfillLines(IndexedFile file, CancellationToken ct,
+        Func<string, string?>? expectedHash)
+    {
+        if (expectedHash is not null)
+        {
+            string digest = expectedHash(file.RelativePath) ?? throw SnapshotChanged();
+            byte[] content = ReadIndexableContent(file.FullPath, file.RelativePath, ct, digest) ?? throw SnapshotChanged();
+            return DecodeLines(content);
+        }
+        try { return File.ReadAllLines(file.FullPath); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
     private static void AddSourcePaths(HashSet<string> destination, string scope, IEnumerable<string> sources)
