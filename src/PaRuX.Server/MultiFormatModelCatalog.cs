@@ -138,12 +138,30 @@ public sealed class MultiFormatModelCatalog
             });
         }
 
-        // Read once, and only when an EXL3 variant needs it: DXGI is not free to enumerate per entry.
-        bool hasNvidiaCuda = entries.Any(entry => entry.Variant.Format == ManagedModelFormat.Exl3)
+        // A registration records a past check, not the continued presence of the model inputs.
+        // The EXL3 serving resolver also consumes this flag before admitting its worker.
+        foreach (ManagedModelCatalogEntry entry in entries.Where(entry => entry.Variant.Format == ManagedModelFormat.Exl3))
+        {
+            if (!entry.StructureValidated) continue;
+            (bool valid, string message) = ObserveRegisteredExl3(entry.Variant.ArtifactPath);
+            if (!valid)
+            {
+                entry.StructureValidated = false;
+                entry.ValidationMessage = message;
+            }
+        }
+
+        // Read once, and only when a structurally valid EXL3 variant needs it.
+        bool hasNvidiaCuda = entries.Any(entry => entry.Variant.Format == ManagedModelFormat.Exl3 && entry.StructureValidated)
             && _hasNvidiaCudaAdapter();
 
         foreach (ManagedModelCatalogEntry entry in entries)
         {
+            if (entry.Variant.Format == ManagedModelFormat.Exl3 && !entry.StructureValidated)
+            {
+                entry.CompatibleEngineIds.Clear();
+                continue;
+            }
             IEnumerable<LocalInferenceEngineDescriptor> compatible = engines
                 .CompatibleDescriptors(entry.Variant.Format, HardwareFamilyForFormat(entry.Variant.Format, hasNvidiaCuda), integratedOnly: false);
             // ONNX is a broad container format; Windows ML GenAI needs its generation manifest and
@@ -164,6 +182,19 @@ public sealed class MultiFormatModelCatalog
             .ThenBy(entry => entry.Variant.Format)
             .ThenBy(entry => entry.Variant.VariantId, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    private (bool Valid, string Message) ObserveRegisteredExl3(string path)
+    {
+        try
+        {
+            if (IsInsideRoot(path, _root)) return ValidateStructure(ManagedModelFormat.Exl3, path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            // An unobservable location cannot certify the current layout.
+        }
+        return (false, "EXL3 model directory is not available inside the managed library.");
     }
 
     public ManagedModelCatalogEntry? FindExact(string stableKey)

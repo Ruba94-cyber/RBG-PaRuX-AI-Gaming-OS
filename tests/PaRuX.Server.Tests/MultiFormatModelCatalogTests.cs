@@ -128,6 +128,81 @@ public sealed class MultiFormatModelCatalogTests : IDisposable
         Assert.Equal(cache, File.ReadAllBytes(statePath));
     }
 
+    [Theory]
+    [InlineData("config")]
+    [InlineData("weights")]
+    [InlineData("nested-weights")]
+    [InlineData("directory")]
+    public void Registered_exl3_loses_its_serving_engine_until_the_same_layout_is_restored(string change)
+    {
+        MultiFormatModelCatalog catalog = Catalog();
+        var engines = new LocalInferenceEngineRegistry();
+        string model = Path.Combine(catalog.GetManagedVariantRoot(ManagedModelFormat.Exl3), "fixture");
+        string config = Path.Combine(model, "config.json");
+        string weights = Path.Combine(model, "weights.safetensors");
+        string nested = Path.Combine(model, "nested", "weights.safetensors");
+        Directory.CreateDirectory(model);
+        File.WriteAllText(config, "{}");
+        File.WriteAllBytes(weights, [1, 2, 3]);
+        var registered = catalog.Register(new("fixture/model", "fixture-a", "4bpw", ManagedModelFormat.Exl3, "4bpw", model));
+        string manifest = Path.Combine(_root, ".catalog.json");
+        byte[] saved = File.ReadAllBytes(manifest);
+        Assert.Contains(LocalInferenceEngineRegistry.ExLlamaV3Id, Assert.Single(catalog.List([], engines)).CompatibleEngineIds);
+
+        switch (change)
+        {
+            case "config": File.Delete(config); break;
+            case "weights": File.Delete(weights); break;
+            case "nested-weights":
+                Directory.CreateDirectory(Path.GetDirectoryName(nested)!);
+                File.Move(weights, nested);
+                break;
+            case "directory": Directory.Move(model, model + "-gone"); break;
+        }
+
+        var incomplete = Assert.Single(catalog.List([], engines));
+        Assert.False(incomplete.StructureValidated);
+        Assert.Empty(incomplete.CompatibleEngineIds);
+        Assert.Equal(registered.Variant, incomplete.Variant);
+        Assert.Equal(saved, File.ReadAllBytes(manifest));
+
+        if (change == "directory") Directory.Move(model + "-gone", model);
+        else if (change == "config") File.WriteAllText(config, "{}");
+        else if (change == "nested-weights") File.Move(nested, weights);
+        else File.WriteAllBytes(weights, [1, 2, 3]);
+
+        var restored = Assert.Single(catalog.List([], engines));
+        Assert.True(restored.StructureValidated);
+        Assert.Contains(LocalInferenceEngineRegistry.ExLlamaV3Id, restored.CompatibleEngineIds);
+        Assert.Equal(saved, File.ReadAllBytes(manifest));
+    }
+
+    [Fact]
+    public void An_exl3_registration_outside_the_managed_library_is_not_admitted_by_the_projection()
+    {
+        string managed = Path.Combine(_root, "managed");
+        string outside = Path.Combine(_root, "outside");
+        string manifest = Path.Combine(managed, ".catalog.json");
+        int adapterReads = 0;
+        var catalog = new MultiFormatModelCatalog(managed, manifest,
+            new ManagedModelRevisionStore(Path.Combine(managed, ".revisions.json")),
+            hasNvidiaCudaAdapter: () => { adapterReads++; return true; });
+        string model = Path.Combine(managed, "fixture");
+        Directory.CreateDirectory(model);
+        File.WriteAllText(Path.Combine(model, "config.json"), "{}");
+        File.WriteAllBytes(Path.Combine(model, "weights.safetensors"), [1, 2, 3]);
+        catalog.Register(new("fixture/model", "fixture-a", "4bpw", ManagedModelFormat.Exl3, "4bpw", model));
+        Directory.Move(model, outside);
+        var wire = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(manifest))!;
+        wire[0]!["variant"]!["artifactPath"] = outside;
+        File.WriteAllText(manifest, wire.ToJsonString());
+
+        var entry = Assert.Single(catalog.List([], new LocalInferenceEngineRegistry()));
+        Assert.False(entry.StructureValidated);
+        Assert.Empty(entry.CompatibleEngineIds);
+        Assert.Equal(0, adapterReads);
+    }
+
     [Fact]
     public void Invalid_exl3_structure_is_rejected()
     {
