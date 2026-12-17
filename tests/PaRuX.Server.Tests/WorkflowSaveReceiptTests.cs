@@ -102,7 +102,7 @@ public sealed class WorkflowSaveReceiptTests
         int assignment = view.IndexOf("created = receipt;", validation, StringComparison.Ordinal);
         Assert.True(assignment > validation);
         Assert.Contains("submittedCopy.Text = JsonSerializer.Serialize(request, JsonOptions);", view);
-        Assert.Contains("dialog.IsPrimaryButtonEnabled = !refreshRequired && OwnsSaveVisit() && SameAuthoringCore();", view);
+        Assert.Contains("dialog.IsPrimaryButtonEnabled = !submitted && !refreshRequired && OwnsSaveVisit() && SameAuthoringCore()", view);
         Assert.Contains("Content = submittedCopy, Visibility = Visibility.Collapsed", view);
     }
     [Fact]

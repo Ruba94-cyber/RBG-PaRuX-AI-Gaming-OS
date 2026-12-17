@@ -167,7 +167,7 @@ namespace PaRuX.Views
                 };
                 if (await confirm.ShowAsync() == ContentDialogResult.Primary && IsLoaded
                     && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root) && ReferenceEquals(_keptEditorDraft, kept))
-                    SetKeptEditorDraft(null);
+                    ReplaceKeptEditorDraft(kept, null);
             };
             _keptDraftActions.Children.Add(resumeDraft);
             _keptDraftActions.Children.Add(discardDraft);
@@ -1948,10 +1948,11 @@ namespace PaRuX.Views
                 + "  {\"name\":\"Report\",\"goal\":\"Report the security findings for {{input}}\",\"role\":\"documentation\",\"dependsOnStepIndexes\":[0]}\n]")
         };
 
-        private void SetKeptEditorDraft(KeptEditorDraft? kept)
+        private bool ReplaceKeptEditorDraft(KeptEditorDraft? presented, KeptEditorDraft? replacement)
         {
-            _keptEditorDraft = kept;
-            _keptDraftActions.Visibility = kept is null ? Visibility.Collapsed : Visibility.Visible;
+            if (!WorkflowKeptDraft.ReplaceExactSlot(ref _keptEditorDraft, presented, replacement)) return false;
+            _keptDraftActions.Visibility = replacement is null ? Visibility.Collapsed : Visibility.Visible;
+            return true;
         }
 
         private async Task CreateOrReviseAsync(WorkflowDto? previous, WorkflowDto? copyFrom = null,
@@ -3672,7 +3673,7 @@ namespace PaRuX.Views
             bool resumeAdmitted = resume is null;
             bool OwnsSaveVisit() => resumeAdmitted && !saveVisit.IsCancellationRequested && ReconnectVisitCurrent();
             bool canKeep = copyFrom is null && imported is null && restoreStepsFrom is null
-                && (_keptEditorDraft is null || ReferenceEquals(_keptEditorDraft, resume));
+                && ReferenceEquals(_keptEditorDraft, resume);
             KeptEditorDraft? keepOnReturn = null;
             bool submitted = false;
             var dialog = new ContentDialog
@@ -3701,7 +3702,8 @@ namespace PaRuX.Views
                 else if (resume is not null)
                 {
                     resumeAdmitted = true;
-                    SetKeptEditorDraft(null);
+                    error.Text = T("Closing without saving or keeping edits leaves the last kept draft unchanged.",
+                        "Chiudere senza salvare o conservare le modifiche lascia invariata l’ultima bozza conservata.");
                 }
             };
             dialog.Closed += (_, _) => reconnectEditorOpen = false;
@@ -3719,7 +3721,7 @@ namespace PaRuX.Views
             };
             dialog.SecondaryButtonClick += (_, args) =>
             {
-                if (!canKeep || saving || submitted || refreshRequired || _keptEditorDraft is not null
+                if (!canKeep || saving || submitted || refreshRequired || !ReferenceEquals(_keptEditorDraft, resume)
                     || !OwnsSaveVisit() || !SameAuthoringCore() || !ResumeMatchesCurrent()
                     || WorkflowKeptDraft.Capture(editorPeer!, previous, name.Text, description.Text, steps) is not { } draft
                     || !draft.TryResolve(editorPeer, _workflowHistory, out _))
@@ -3733,7 +3735,7 @@ namespace PaRuX.Views
             };
             dialog.PrimaryButtonClick += async (_, args) =>
             {
-                if (saving || refreshRequired) { args.Cancel = true; return; }
+                if (saving || submitted || refreshRequired) { args.Cancel = true; return; }
                 if (!RestoreIsCurrent() || !ResumeMatchesCurrent())
                 {
                     error.Text = T("The workflow history changed. Close this draft and open it again; nothing was saved.",
@@ -3782,6 +3784,15 @@ namespace PaRuX.Views
                     error.Text = T("Saving…", "Salvataggio…");
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(saveVisit.Token);
                     timeout.CancelAfter(TimeSpan.FromSeconds(30));
+                    // The first dispatch consumes only the draft this editor borrowed.
+                    // An ambiguous result cannot leave the submitted draft reusable.
+                    if (resume is not null && !ReplaceKeptEditorDraft(resume, null))
+                    {
+                        args.Cancel = true;
+                        error.Text = T("The kept draft changed before submission. Nothing was saved.",
+                            "La bozza conservata è cambiata prima dell’invio. Non è stato salvato nulla.");
+                        return;
+                    }
                     submitted = true;
                     dialog.IsSecondaryButtonEnabled = false;
                     WorkflowDto receipt = await WorkflowClient.Current.SaveAuthoringDraftAsync(editorPeer!, request, timeout.Token);
@@ -3808,7 +3819,8 @@ namespace PaRuX.Views
                 {
                     saving = false;
                     scroll.IsEnabled = true;
-                    dialog.IsPrimaryButtonEnabled = !refreshRequired && OwnsSaveVisit() && SameAuthoringCore();
+                    dialog.IsPrimaryButtonEnabled = !submitted && !refreshRequired && OwnsSaveVisit() && SameAuthoringCore()
+                        && (resume is null || ReferenceEquals(_keptEditorDraft, resume));
                     deferral.Complete();
                 }
             };
@@ -3857,9 +3869,9 @@ namespace PaRuX.Views
             }
             if (!ownsReturn) return;
             if (result == ContentDialogResult.Secondary && keepOnReturn is { } kept && !submitted
-                && _keptEditorDraft is null && kept.Snapshot.TryResolve(editorPeer, _workflowHistory, out _))
+                && kept.Snapshot.TryResolve(editorPeer, _workflowHistory, out _)
+                && ReplaceKeptEditorDraft(resume, kept))
             {
-                SetKeptEditorDraft(kept);
                 _status.Text = T("Draft kept in this workspace for this session. Nothing was saved or run.",
                     "Bozza conservata in quest’area per questa sessione. Non è stato salvato né eseguito nulla.");
                 return;

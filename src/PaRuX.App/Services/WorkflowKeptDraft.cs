@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services;
@@ -17,6 +18,11 @@ internal sealed class WorkflowKeptDraft
     internal WorkflowQueueIdentity Core { get; }
     internal string Name { get; }
     internal string Description { get; }
+
+    // The editor borrows a kept snapshot until a deliberate Keep, Discard,
+    // or first Save dispatch. Only the exact slot shown to that visit may change.
+    internal static bool ReplaceExactSlot<T>(ref T? slot, T? presented, T? replacement) where T : class =>
+        ReferenceEquals(Interlocked.CompareExchange(ref slot, replacement, presented), presented);
 
     private WorkflowKeptDraft(WorkflowQueueIdentity core, WorkflowDto? previous, string name, string description,
         IReadOnlyList<WorkflowStepTemplate> steps)

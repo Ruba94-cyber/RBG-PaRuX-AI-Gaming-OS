@@ -73,6 +73,43 @@ public sealed class WorkflowKeptDraftTests
             [new() { Goal = new string('x', 132_000) }]));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Borrowed_kept_snapshot_survives_cancel_or_hidden_visit_until_an_exact_explicit_replacement(bool hidden)
+    {
+        var previous = Previous();
+        var first = Assert.IsType<WorkflowKeptDraft>(WorkflowKeptDraft.Capture(Peer, previous, "original", "", previous.Steps));
+        WorkflowKeptDraft? slot = null;
+        Assert.True(WorkflowKeptDraft.ReplaceExactSlot(ref slot, null, first));
+        List<WorkflowStepTemplate> borrowed = first.OpenSteps();
+        borrowed[0].Goal = "only in the open editor";
+        if (hidden)
+            Assert.False(first.TryResolve(null, null, out _)); // retired visit, no slot transition
+        Assert.Same(first, slot);
+        Assert.Equal("read", slot!.OpenSteps()[0].Goal);
+
+        var revised = Assert.IsType<WorkflowKeptDraft>(WorkflowKeptDraft.Capture(Peer, previous, "updated", "", borrowed));
+        Assert.True(WorkflowKeptDraft.ReplaceExactSlot(ref slot, first, revised));
+        Assert.False(WorkflowKeptDraft.ReplaceExactSlot(ref slot, first, null));
+        Assert.Equal("only in the open editor", slot!.OpenSteps()[0].Goal);
+    }
+
+    [Fact]
+    public void Only_the_exact_borrowed_slot_can_be_consumed_and_late_completion_cannot_restore_or_overwrite_it()
+    {
+        var first = Assert.IsType<WorkflowKeptDraft>(WorkflowKeptDraft.Capture(Peer, null, "original", "", Previous().Steps));
+        var newer = Assert.IsType<WorkflowKeptDraft>(WorkflowKeptDraft.Capture(Peer, null, "newer", "", Previous().Steps));
+        WorkflowKeptDraft? slot = first;
+        Assert.True(WorkflowKeptDraft.ReplaceExactSlot(ref slot, first, null));
+        Assert.Null(slot);
+        Assert.False(WorkflowKeptDraft.ReplaceExactSlot(ref slot, first, first)); // attempted restore after uncertain receipt
+        Assert.True(WorkflowKeptDraft.ReplaceExactSlot(ref slot, null, newer));
+        Assert.False(WorkflowKeptDraft.ReplaceExactSlot(ref slot, first, null)); // delayed old Save
+        Assert.False(WorkflowKeptDraft.ReplaceExactSlot(ref slot, null, first)); // delayed new-draft Keep from before replacement
+        Assert.Same(newer, slot);
+    }
+
     [Fact]
     public void Workspace_keeps_only_an_unsent_draft_and_never_uses_its_keep_action_to_dispatch()
     {
@@ -91,4 +128,31 @@ public sealed class WorkflowKeptDraftTests
         Assert.DoesNotContain("SaveAuthoringDraftAsync", keep);
         Assert.Contains("result == ContentDialogResult.Secondary && keepOnReturn is { } kept && !submitted", view);
     }
+
+    [Fact]
+    public void Workspace_borrows_kept_slot_while_open_then_consumes_only_at_exact_first_save_or_replaces_on_keep()
+    {
+        const string relative = "src/PaRuX.App/Views/WorkflowWorkspaceView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int begin = view.IndexOf("bool canKeep =", StringComparison.Ordinal);
+        int opened = view.IndexOf("dialog.Opened +=", begin, StringComparison.Ordinal);
+        int closed = view.IndexOf("dialog.Closed +=", opened, StringComparison.Ordinal);
+        string open = view[opened..closed];
+        Assert.Contains("resumeAdmitted = true;", open);
+        Assert.DoesNotContain("SetKeptEditorDraft(", open);
+        Assert.DoesNotContain("ReplaceKeptEditorDraft(", open);
+        int consume = view.IndexOf("!ReplaceKeptEditorDraft(resume, null)", closed, StringComparison.Ordinal);
+        int once = view.IndexOf("submitted = true;", closed, StringComparison.Ordinal);
+        int dispatch = view.IndexOf("SaveAuthoringDraftAsync", closed, StringComparison.Ordinal);
+        Assert.True(consume > closed && consume < once && once < dispatch);
+        Assert.Contains("if (saving || submitted || refreshRequired)", view[closed..consume]);
+        int returnKeep = view.IndexOf("result == ContentDialogResult.Secondary && keepOnReturn", dispatch, StringComparison.Ordinal);
+        Assert.True(returnKeep > dispatch);
+        Assert.DoesNotContain("ReplaceKeptEditorDraft(", view[dispatch..returnKeep]);
+        Assert.Contains("ReplaceKeptEditorDraft(resume, kept)", view[returnKeep..]);
+    }
+
 }
