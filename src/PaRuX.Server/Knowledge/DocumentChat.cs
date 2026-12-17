@@ -402,18 +402,21 @@ public static class DocumentChatPlanner
     }
 
     /// <summary>Searches the chosen sources (all enabled sources when none are chosen) and plans the answer.</summary>
-    public static DocumentChatPlan Plan(string query, IReadOnlyCollection<string>? sourceIds, KnowledgeJobService? service = null)
+    public static DocumentChatPlan Plan(string query, IReadOnlyCollection<string>? sourceIds,
+        KnowledgeJobService? service = null, CancellationToken ct = default)
     {
         IReadOnlyList<KnowledgeHit> hits;
-        try { hits = SearchOrThrow(query, 6, sourceIds, service); }
-        catch (Exception ex)
+        try { hits = SearchOrThrow(query, 6, sourceIds, service, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // A failed search is not evidence that the documents lack the answer. Only the error type is written: no
             // question, path or document text.
             Console.Error.WriteLine("Document search failed: " + ex.GetType().Name);
             return new(DocumentChatKind.NotEnoughInformation, SearchFailedText, Array.Empty<string>(), Array.Empty<KnowledgeHit>());
         }
+        ct.ThrowIfCancellationRequested();
         DocumentChatPlan plan = Plan(query, hits);
+        ct.ThrowIfCancellationRequested();
         Trace(query, hits, plan.Kind);
         return plan;
     }
@@ -434,33 +437,36 @@ public static class DocumentChatPlanner
         catch (Exception) { }
     }
 
-    public static IReadOnlyList<KnowledgeHit> Search(string query, int topK, IReadOnlyCollection<string>? sourceIds, KnowledgeJobService? service = null)
+    public static IReadOnlyList<KnowledgeHit> Search(string query, int topK, IReadOnlyCollection<string>? sourceIds,
+        KnowledgeJobService? service = null, CancellationToken ct = default)
     {
-        try { return SearchOrThrow(query, topK, sourceIds, service); }
-        catch (Exception) { return Array.Empty<KnowledgeHit>(); }
+        try { return SearchOrThrow(query, topK, sourceIds, service, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return Array.Empty<KnowledgeHit>(); }
     }
 
     private static IReadOnlyList<KnowledgeHit> SearchOrThrow(string query, int topK, IReadOnlyCollection<string>? sourceIds,
-        KnowledgeJobService? service)
+        KnowledgeJobService? service, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         service ??= KnowledgeContextProvider.Current;
         if (service == null) return Array.Empty<KnowledgeHit>();
-        IReadOnlyCollection<string> allowed = service.ScopedSourceIds(sourceIds);
-        if (allowed.Count == 0) return Array.Empty<KnowledgeHit>();
-        if (TryReadExplicitNamedFile(query, out string? exactName, out string? contentQuery))
+        KnowledgeIndex index = service.Index;
+        return service.WithChatDocumentSources(sourceIds, allowed =>
         {
-            // An explicit choice is a scope, not a relevance hint. Refuse an
-            // unknown, ambiguous or non-basename selection instead of broadening.
-            if (exactName is null || string.IsNullOrWhiteSpace(contentQuery)) return Array.Empty<KnowledgeHit>();
-            var selected = service.Index.SearchNamedFile(contentQuery, exactName, topK, allowed, CancellationToken.None);
-            var focused = FocusOnRelevant(WithFileOverview(query, selected, service.Index, allowed));
-            return allowed.ToHashSet(StringComparer.Ordinal).SetEquals(service.ScopedSourceIds(sourceIds))
-                ? focused : Array.Empty<KnowledgeHit>();
-        }
-        // Unquoted references continue to act as optional filename hints after ranking.
-        IReadOnlyList<KnowledgeHit> pool = service.Index.Search(query, KnowledgeSearchMode.Auto, Math.Max(topK, 30), allowed);
-        IReadOnlyList<KnowledgeHit> named = KeepNamedFiles(query, pool);
-        return FocusOnRelevant(WithFileOverview(query, named.Take(topK).ToList(), service.Index, allowed));
+            if (allowed.Count == 0) return Array.Empty<KnowledgeHit>();
+            if (TryReadExplicitNamedFile(query, out string? exactName, out string? contentQuery))
+            {
+                // An explicit choice is a scope, not a relevance hint. Refuse an
+                // unknown, ambiguous or non-basename selection instead of broadening.
+                if (exactName is null || string.IsNullOrWhiteSpace(contentQuery)) return Array.Empty<KnowledgeHit>();
+                var selected = index.SearchNamedFile(contentQuery, exactName, topK, allowed, ct);
+                return FocusOnRelevant(WithFileOverview(query, selected, index, allowed, ct));
+            }
+            // Unquoted references continue to act as optional filename hints after ranking.
+            var pool = index.Search(query, KnowledgeSearchMode.Auto, Math.Max(topK, 30), allowed, ct);
+            var named = KeepNamedFiles(query, pool);
+            return FocusOnRelevant(WithFileOverview(query, named.Take(topK).ToList(), index, allowed, ct));
+        }, ct) ?? throw new InvalidOperationException("The enabled document scope changed during retrieval.");
     }
 
     private static readonly Regex ExplicitFileCue = new(
@@ -558,8 +564,10 @@ public static class DocumentChatPlanner
     /// summary), which ranks below the per-ID passages for such words. When the question names an indexed file and asks for metadata, the
     /// overview is put first so the model has it; nothing is added for any other question, and a file with no passages adds nothing.
     /// </summary>
-    internal static IReadOnlyList<KnowledgeHit> WithFileOverview(string query, IReadOnlyList<KnowledgeHit> hits, KnowledgeIndex index, IReadOnlyCollection<string>? allowed)
+    internal static IReadOnlyList<KnowledgeHit> WithFileOverview(string query, IReadOnlyList<KnowledgeHit> hits,
+        KnowledgeIndex index, IReadOnlyCollection<string>? allowed, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         if (hits.Count == 0 || !AsksFileMetadata(query)) return hits;
         var named = FindNamedFiles(query, hits);
         // Two separately named files are not permission to promote one arbitrarily.
@@ -571,7 +579,7 @@ public static class DocumentChatPlanner
             && hit.IsPreviousIndexedVersion == first.IsPreviousIndexedVersion;
         if (hits.Any(h => string.Equals(h.FileName, first.FileName, StringComparison.OrdinalIgnoreCase) && !SameVersion(h)))
             return hits; // The requested basename can refer to more than one returned document version.
-        KnowledgeHit? overview = index.ReadNamedFileOverview(first, allowed);
+        KnowledgeHit? overview = index.ReadNamedFileOverview(first, allowed, ct);
         if (overview is null) return hits;
         // Shared boilerplate on another page is not the same cited passage.
         if (hits.Any(h => SameVersion(h) && (h.ChunkId == overview.ChunkId

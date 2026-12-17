@@ -263,7 +263,7 @@ public sealed class ContextEngineService
         {
             // Scoped document chat: only the chosen sources, position-bearing citations, nothing else mixed in.
             IReadOnlyList<PaRuX.Server.Knowledge.KnowledgeHit> scoped =
-                FitPassagesToBudget(PaRuX.Server.Knowledge.DocumentChatPlanner.Search(request.Query, 6, request.DocumentScope!.SourceIds), maxCharacters);
+                FitPassagesToBudget(PaRuX.Server.Knowledge.DocumentChatPlanner.Search(request.Query, 6, request.DocumentScope!.SourceIds, ct: cancellationToken), maxCharacters);
             groups.Add(scoped.Select(BuildIndexedDocumentCandidate).ToList());
         }
         if (ragTask != null) groups.Add(await ragTask.ConfigureAwait(false));

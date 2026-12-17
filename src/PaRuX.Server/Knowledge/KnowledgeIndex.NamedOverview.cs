@@ -56,14 +56,17 @@ FROM kn_searchable_files f WHERE f.name=$name COLLATE parux_named_file_ordinal"
     }
 
     /// <summary>Read only the first bounded passage for an exact admitted ordinary file version.</summary>
-    internal KnowledgeHit? ReadNamedFileOverview(KnowledgeHit admitted, IReadOnlyCollection<string>? sourceIds)
+    internal KnowledgeHit? ReadNamedFileOverview(KnowledgeHit admitted, IReadOnlyCollection<string>? sourceIds,
+        CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         if (admitted.IndexedFileId <= 0 || string.IsNullOrEmpty(admitted.IndexedFileHash)
             || sourceIds is { Count: 0 } || !admitted.Position.ArchiveMemberPath.IsDefaultOrEmpty
             || ArchiveExtractor.IsArchivePath(admitted.FilePath)) return null;
         EnsureSchema();
         lock (_gate)
         {
+            ct.ThrowIfCancellationRequested();
             using SqliteConnection db = Open();
             using SqliteCommand cmd = db.CreateCommand();
             // Both index writers insert ascending ordinals. Integer primary key
@@ -84,7 +87,7 @@ WHERE f.id=$id AND f.hash=$hash AND f.path=$path AND f.name=$name AND f.previous
             long firstChunk = 0;
             int expectedOrdinal = 1;
             var text = new StringBuilder();
-            while (text.Length < NamedOverviewCharacters && reader.Read())
+            while (text.Length < NamedOverviewCharacters && DocumentSearchReadFence.ReadCurrent(reader.Read, ct))
             {
                 if (reader.GetInt64(9) != expectedOrdinal++) return null;
                 if (!reader.IsDBNull(8)) break; // This is an ordinary document overview, never an archived sibling.
@@ -111,6 +114,7 @@ WHERE f.id=$id AND f.hash=$hash AND f.path=$path AND f.name=$name AND f.previous
                 text.Append(fragment, skip, take);
             }
 
+            ct.ThrowIfCancellationRequested();
             return first is null || text.Length == 0 ? null : admitted with
             {
                 ChunkId = firstChunk, Text = text.ToString(), Position = first, Match = "overview", Score = 1.0, Relevance = null

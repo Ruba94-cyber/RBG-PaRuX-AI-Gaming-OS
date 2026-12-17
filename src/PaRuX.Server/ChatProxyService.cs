@@ -154,7 +154,7 @@ public sealed class ChatProxyService
             PaRuX.Server.Knowledge.DocumentSkillInvocation? skill = PaRuX.Server.Knowledge.DocumentSkills.TryParse(documentQuestion);
             PaRuX.Server.Knowledge.DocumentChatPlan documentPlan = skill != null
                 ? PaRuX.Server.Knowledge.DocumentSkills.Run(skill, request.Documents!.SourceIds)
-                : PaRuX.Server.Knowledge.DocumentChatPlanner.Plan(documentQuestion, request.Documents!.SourceIds);
+                : PaRuX.Server.Knowledge.DocumentChatPlanner.Plan(documentQuestion, request.Documents!.SourceIds, ct: cancellationToken);
             if (documentPlan.Kind != PaRuX.Server.Knowledge.DocumentChatKind.NeedsModel)
             {
                 await PaRuX.Server.Knowledge.DocumentChatResponder.WriteAsync(downstream, request.Stream, documentPlan, cancellationToken);

@@ -238,6 +238,17 @@ public sealed partial class KnowledgeJobService : IDisposable
         return enabled.Where(selected.Contains).ToList();
     }
 
+    // Keep the full Chat retrieval (including an optional exact overview)
+    // inside one reviewed source interval. The callback runs without the
+    // registry lock; an enabled-source transition retires its result.
+    internal IReadOnlyList<KnowledgeHit>? WithChatDocumentSources(IReadOnlyCollection<string>? chosen,
+        Func<IReadOnlyCollection<string>, IReadOnlyList<KnowledgeHit>> search, CancellationToken ct)
+    {
+        var selected = chosen is { Count: > 0 } ? new HashSet<string>(chosen, StringComparer.Ordinal) : null;
+        return _sources.WithEnabledDocumentSources(ids => search(
+            selected is null ? ids : ids.Where(selected.Contains).ToArray()), ct);
+    }
+
     // Metadata only: the exact same enabled source gate and searchable-file view as Document Chat.
     // Scope must be intentional so an empty/invalid explicit selection cannot become all folders.
     internal string GetDocumentChatReadiness(string scope, IReadOnlyCollection<string> ids)

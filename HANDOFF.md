@@ -1,3 +1,8 @@
+## 2026-12-17 — Retire Document Chat retrieval when its source or turn changes
+
+- BIC-08: Both named and ordinary Document Chat, including an optional exact indexed overview, now retain the enabled-source snapshot through retrieval. A disable/re-enable cycle or same-ID root rebind invalidates the recovered passages. Explicit folder intersection remains unchanged and both existing turn entry points propagate cancellation without silently treating it as no match. A separate second-pass prompt issue is still open; slash skills were not changed.
+- Validation against the patch on `f04cc91`: 11/11 new real SQLite and offline deterministic retrieval race/cancellation cases passed; an expanded check with the unchanged existing workbook expectation had 48 passes and one failure (the checkout's exact C3 citation disagrees with that fixture's older A3:C3 expectation). Seven plan contracts passed. Windows, actual Office, live inference and real document use: NOT RUN.
+
 ## 2026-12-17 — Keep declared embedding and ranking models out of General Chat evaluation
 
 - BIC-16: The [Hugging Face model-card pipeline declaration](https://huggingface.co/docs/hub/model-cards) is negative evidence when it explicitly says feature extraction, sentence similarity or text ranking. General Chat Trending, measured review, evaluation launch and promotion proof refuse those candidates, with the current exact declaration checked again before launch. The relevant official field cannot be aliased or duplicated. Missing declarations preserve legacy behavior, and passing this check does not prove capability. Other catalogue browsing and AUTO authority are unchanged.
