@@ -44,6 +44,8 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
                                 "portable_stage_killrecovery": "PASS", "portable_stage_unicode": "PASS",
                                 "portable_stage_readonly": "PASS", "portable_stage_lowmemory": "PASS",
                             })
+        self.clean["repairBeforeFile"] = {"sha256": "c" * 64, "sizeBytes": 12}
+        self.upgrade["repairBeforeFile"] = dict(self.clean["repairBeforeFile"])
         self.emit("clean.json", self.clean)
         self.emit("upgrade.json", self.upgrade)
         self.emit("corp.json", self.offline)
@@ -191,6 +193,17 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
             "lifecycleReport": {"sha256": hashlib.sha256(raw).hexdigest(), "sizeBytes": len(raw)},
             "privateDiagnostic": "must-not-echo",
         }
+
+    def test_collector_does_not_credit_different_restored_cli_bytes(self):
+        observation = self.repair_fixture("clean.json", self.clean)
+        observation["restoredFile"] = {"sha256": "d" * 64, "sizeBytes": 12}
+        self.emit("repair.json", observation)
+        code, report = self.run_collector(repair="repair.json", repair_lane="clean")
+        self.assertEqual(1, code)
+        self.assertEqual("FAIL", report["lanes"]["msiRepairObservation"]["status"])
+        self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+        self.assertEqual("PASS", report["lanes"]["msiUpgrade"]["status"])
+        self.assertEqual("PASS", report["lanes"]["corporateSyntheticPackage"]["status"])
 
     def test_optional_repair_only_matches_the_selected_exact_passing_lifecycle_bytes(self):
         for lane, body in (("clean", self.clean), ("upgrade", self.upgrade)):

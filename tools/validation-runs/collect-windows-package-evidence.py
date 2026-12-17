@@ -276,7 +276,7 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
             # A PASS already proves the exact run-ID format.
             key = "msiUpgrade" if is_upgrade else "msiClean"
             lane_tokens[key] = report["runId"].rsplit("-", 1)[-1]
-            msi_summaries[key] = (report["runId"], {"sizeBytes": size, "sha256": digest})
+            msi_summaries[key] = (report, {"sizeBytes": size, "sha256": digest})
         return result
 
     clean = evaluate(clean_name, "msiClean", current, lambda report, digest, size: check_msi(report, False, digest, size),
@@ -336,10 +336,10 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         if repair_parent not in msi_summaries:
             repair = lane("BLOCKED", ["the selected lifecycle lane did not establish exact passing evidence"])
         else:
-            run_id, parent_summary = msi_summaries[repair_parent]
+            lifecycle, parent_summary = msi_summaries[repair_parent]
 
             def check_repair(report, _digest, _size):
-                problems = MSI["repair_observation_failures"](report, current, run_id, parent_summary)
+                problems = MSI["repair_observation_failures"](report, current, lifecycle["runId"], parent_summary, lifecycle)
                 result = lane("FAIL" if problems else "PASS", problems,
                               lanes[repair_parent]["timestampEvidence"] if not problems else "NOT AVAILABLE")
                 if not problems:

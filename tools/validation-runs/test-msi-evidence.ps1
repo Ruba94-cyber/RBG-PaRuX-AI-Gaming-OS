@@ -213,7 +213,8 @@ try {
         catch { $problem = $_.Exception.Message }
         if ($script:repairDispatches -ne $case.Calls -or
             ($case.ExpectedError -and ($problem -notlike $case.ExpectedError -or $null -ne $observed)) -or
-            (-not $case.ExpectedError -and ($problem -or $observed.sha256 -cne $original.sha256 -or $observed.sizeBytes -ne $original.sizeBytes)) -or
+            (-not $case.ExpectedError -and ($problem -or $observed.Before.sha256 -cne $original.sha256 -or $observed.Before.sizeBytes -ne $original.sizeBytes -or
+                $observed.Restored.sha256 -cne $original.sha256 -or $observed.Restored.sizeBytes -ne $original.sizeBytes)) -or
             ($case.Mode -eq 'CandidateBefore' -and -not (Test-Path -LiteralPath $probe -PathType Leaf))) {
             throw "Repair evidence fixture failed ($($case.Mode)): $problem"
         }
@@ -221,7 +222,7 @@ try {
 
     $summaryFile = Join-Path $fixtureRoot 'synthetic-summary.json'
     Set-Content -LiteralPath $summaryFile -Value '{"synthetic":true}' -Encoding UTF8
-    $life = @{ status = 'PASS'; runId = 'synthetic-run'; currentInput = $candidate }
+    $life = @{ status = 'PASS'; runId = 'synthetic-run'; currentInput = $candidate; repairBeforeFile = $candidate }
     $writtenSummary = Get-MsiInputEvidence $summaryFile
     $sidecar = New-MsiRepairObservation $summaryFile $life $candidate
     if ($sidecar.observationVersion -ne 2 -or $sidecar.status -cne 'PASS' -or
@@ -235,11 +236,20 @@ try {
     if ((New-MsiRepairObservation $summaryFile $life $null).status -cne 'FAIL') {
         throw 'Missing restored bytes reported a repair pass.'
     }
+    $life.repairBeforeFile = @{ sha256 = ('d' * 64); sizeBytes = $candidate.sizeBytes }
+    if ((New-MsiRepairObservation $summaryFile $life $candidate).status -cne 'FAIL') {
+        throw 'Mismatched pre-repair bytes reported a repair pass.'
+    }
+    $life.Remove('repairBeforeFile')
+    if ((New-MsiRepairObservation $summaryFile $life $candidate).status -cne 'FAIL') {
+        throw 'Missing pre-repair identity reported a repair pass.'
+    }
+    $life.repairBeforeFile = $candidate
     $life.status = 'FAIL'
     if ((New-MsiRepairObservation $summaryFile $life $candidate).status -cne 'FAIL') {
         throw 'A failed lifecycle run reported a repair pass.'
     }
-    Write-Host 'MSI repair sidecar: exact summary binding and two refusal checks passed.'
+    Write-Host 'MSI repair sidecar: exact summary binding and four refusal checks passed.'
 
     # Actual opt-in surrounds the only repair call and existing clean/elevated guards remain earlier.
     $call = $ast.Find({

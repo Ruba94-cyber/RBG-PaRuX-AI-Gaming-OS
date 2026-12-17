@@ -413,7 +413,8 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
     def repair_files(self, root, lane="clean"):
         clean, upgrade, repair = (Path(root) / name for name in ("clean.json", "upgrade.json", "repair.json"))
         for path, lifecycle in ((clean, self.clean), (upgrade, self.upgrade)):
-            path.write_text(json.dumps(lifecycle) + " ", encoding="utf-8-sig")
+            body = lifecycle | {"repairBeforeFile": {"sha256": "c" * 64, "sizeBytes": 12}}
+            path.write_text(json.dumps(body) + " ", encoding="utf-8-sig")
         source, lifecycle = (clean, self.clean) if lane == "clean" else (upgrade, self.upgrade)
         raw = source.read_bytes()
         observation = {"observationVersion": 2, "status": "PASS", "runId": lifecycle["runId"],
@@ -422,6 +423,30 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
                        "lifecycleReport": {"sha256": hashlib.sha256(raw).hexdigest(), "sizeBytes": len(raw)}}
         repair.write_text(json.dumps(observation) + " ", encoding="utf-8-sig")
         return clean, upgrade, repair, observation
+
+    def test_repair_requires_same_before_and_after_cli_bytes_even_when_exact_report_binding_matches(self):
+        with tempfile.TemporaryDirectory() as root:
+            clean, upgrade, repair, observation = self.repair_files(root)
+            for replacement in ({"sha256": "d" * 64, "sizeBytes": 12},
+                                {"sha256": "c" * 64, "sizeBytes": 13}):
+                with self.subTest(replacement=replacement):
+                    repair.write_text(json.dumps(observation | {"restoredFile": replacement}), encoding="utf-8-sig")
+                    result = CHECKER.evaluate_report_files(self.current, self.previous, clean, upgrade,
+                                                           repair_path=repair, repair_lane="clean")
+                    self.assertEqual("FAIL", result["repairObservation"]["status"])
+            for fields in ({}, {"RepairBeforeFile": observation["restoredFile"]},
+                           {"repairBeforeFile": observation["restoredFile"] | {"SizeBytes": 12}}):
+                with self.subTest(fields=fields):
+                    clean.write_text(json.dumps(self.clean | fields), encoding="utf-8-sig")
+                    raw = clean.read_bytes()
+                    repair.write_text(json.dumps(observation | {
+                        "lifecycleReport": {"sha256": hashlib.sha256(raw).hexdigest(), "sizeBytes": len(raw)},
+                    }), encoding="utf-8-sig")
+                    self.assertEqual("PASS", CHECKER.evaluate_report_files(self.current, self.previous, clean, upgrade)["status"])
+                    result = CHECKER.evaluate_report_files(self.current, self.previous, clean, upgrade,
+                                                           repair_path=repair, repair_lane="clean")
+                    self.assertEqual("FAIL", result["repairObservation"]["status"])
+                    self.assertIn("repair not verified", result["repairObservation"]["failures"][0])
 
     def test_optional_repair_declaration_binds_either_exact_lane_and_reports_witnesses(self):
         for lane in ("clean", "upgrade"):

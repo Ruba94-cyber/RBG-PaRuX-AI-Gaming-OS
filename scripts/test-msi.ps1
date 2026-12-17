@@ -314,16 +314,20 @@ function Invoke-MsiMissingCliRepair([string]$Path, $Expected, [string]$ProbeFile
     }
     Assert-MsiInputEvidence $Path $Expected
     Assert-Installed
-    return $restored
+    return [pscustomobject]@{ Before = $before; Restored = $restored }
 }
 
 function New-MsiRepairObservation([string]$SummaryFile, $Lifecycle, $Restored) {
     # Separately scoped observation of the exact written summary, not a
     # lifecycle gate or release collector verdict.
+    $before = $Lifecycle.repairBeforeFile
+    $exactRestoration = $null -ne $before -and $null -ne $Restored -and
+        $before.sizeBytes -gt 0 -and $before.sha256 -cmatch '^[0-9a-f]{64}$' -and
+        $Restored.sizeBytes -eq $before.sizeBytes -and $Restored.sha256 -ceq $before.sha256
     [ordered]@{
         observationVersion = 2
         lifecycleReport = Get-MsiInputEvidence $SummaryFile
-        status = if ($Lifecycle.status -ceq 'PASS' -and $null -ne $Restored) { 'PASS' } else { 'FAIL' }
+        status = if ($Lifecycle.status -ceq 'PASS' -and $exactRestoration) { 'PASS' } else { 'FAIL' }
         runId = $Lifecycle.runId
         candidateInput = $Lifecycle.currentInput
         probe = 'missing-installed-cli'
@@ -388,7 +392,11 @@ try {
 
     if ($VerifyRepair) {
         Write-Host "=== Repair missing installed CLI using the current MSI ==="
-        $repairProbe = Invoke-MsiMissingCliRepair $CurrentMsi $msiResult.currentInput $cliExe
+        $repair = Invoke-MsiMissingCliRepair $CurrentMsi $msiResult.currentInput $cliExe
+        # Bind the exact pre-probe identity in the lifecycle bytes, separately
+        # from the restored-file identity that will appear in the sidecar.
+        $msiResult.repairBeforeFile = $repair.Before
+        $repairProbe = $repair.Restored
     }
 
     $msiResult.uninstall = 'FAIL'

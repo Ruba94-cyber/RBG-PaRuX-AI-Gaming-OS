@@ -206,7 +206,8 @@ def evaluate(current, previous, clean, upgrade, not_before=None, *, baseline=Non
          if candidate_product_version is not None else {}) | ({"requestedPreviousMsiBaseline": baseline} if baseline is not None else {})
 
 
-def repair_observation_failures(report, current, expected_run, expected_summary):
+def repair_observation_failures(report, current, expected_run, expected_summary, lifecycle):
+    """Compare evidence declarations, not the actual installed CLI or signer."""
     if (not isinstance(report, dict) or type(report.get("observationVersion")) is not int
             or report["observationVersion"] != REPAIR_OBSERVATION_VERSION):
         return ["unsupported repair observation schema"]
@@ -221,8 +222,16 @@ def repair_observation_failures(report, current, expected_run, expected_summary)
         failures.append("repair observation does not match the exact candidate MSI")
     if not matches_identity(report.get("lifecycleReport"), expected_summary):
         failures.append("repair observation does not match the exact lifecycle report bytes")
-    if not valid_identity(report.get("restoredFile")):
-        failures.append("repair observation does not declare restored CLI bytes")
+    before = lifecycle.get("repairBeforeFile")
+    if (has_case_alias(lifecycle, ("repairBeforeFile",))
+            or has_case_alias(before, IDENTITY_FIELDS) or not valid_identity(before)):
+        failures.append("repair not verified: the exact lifecycle report lacks an unambiguous pre-repair CLI identity")
+    else:
+        restored = report.get("restoredFile")
+        if not valid_identity(restored):
+            failures.append("repair observation does not declare restored CLI bytes")
+        elif not matches_identity(restored, before):
+            failures.append("restored CLI bytes differ from the lifecycle report's pre-repair CLI identity")
     return failures
 
 
@@ -273,7 +282,7 @@ def evaluate_report_files(current, previous, clean_path, upgrade_path, not_befor
             problems = ["passing lifecycle evidence is required for repair consistency"]
         else:
             problems = repair_observation_failures(reports["repair"], current, reports[repair_lane]["runId"],
-                                                   identities[repair_lane])
+                                                   identities[repair_lane], reports[repair_lane])
         if repair_drift:
             problems.append("repair report changed before evidence validation completed")
         repair = {"scope": "missing installed CLI observation consistency only", "lane": repair_lane,
