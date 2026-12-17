@@ -209,12 +209,40 @@ public sealed partial class SettingsView
         catch (Exception ex) { Log.Write("Console power plan list failed: " + ex.GetType().Name); }
     }
 
+    private bool _syncingStartupWithoutTv;
+
     private void ConsoleStartWithoutTvCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!_consoleTvSettingsInitialized || _syncingOwnedGameRouteSwitch) return;
-        string chosen = (ConsoleStartWithoutTvCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "normal";
-        SettingsStore.Current.Data.StartupWithoutTv = chosen == "minimized" ? "minimized" : "normal";
-        SettingsStore.Current.Save();
+        if (!_consoleTvSettingsInitialized || _syncingOwnedGameRouteSwitch || _syncingStartupWithoutTv) return;
+        ApplyStartupWithoutTvSelection(ConsoleStartWithoutTvCombo, ConsoleDisplaysStatus, reportSuccess: false);
+    }
+
+    private void ApplyStartupWithoutTvSelection(ComboBox source, TextBlock? status, bool reportSuccess)
+    {
+        if (_syncingStartupWithoutTv) return;
+        var data = SettingsStore.Current.Data;
+        string? chosen = (source.SelectedItem as ComboBoxItem)?.Tag as string;
+        var result = ConsoleStartupPreferenceCommit.TryApplyWithoutTv(data, chosen, SettingsStore.Current.TrySave);
+        if (result == ConsoleStartupPreferenceCommit.Result.Unchanged) return;
+
+        // Both controls edit the same value. Mirror the committed choice or
+        // roll both back after failure without dispatching another save.
+        int index = data.StartupWithoutTv == ConsoleStartupPolicy.FallbackMinimized ? 1 : 0;
+        _syncingStartupWithoutTv = true;
+        try
+        {
+            if (ConsoleStartWithoutTvCombo is { } console) console.SelectedIndex = index;
+            if (_logonWindow is { } logon) logon.SelectedIndex = index;
+        }
+        finally { _syncingStartupWithoutTv = false; }
+
+        if (status is null) return;
+        if (result == ConsoleStartupPreferenceCommit.Result.NotSaved)
+            status.Text = TvT(
+                "The desktop startup preference could not be saved. The previous setting is still in effect.",
+                "Impossibile salvare la preferenza di avvio in modalità desktop. Resta attiva l’impostazione precedente.");
+        else if (reportSuccess)
+            status.Text = TvT("Saved.", "Salvato.");
     }
 
     private GamingDisplaySnapshotDto? _lastConsoleDisplaySnapshot;

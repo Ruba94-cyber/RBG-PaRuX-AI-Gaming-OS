@@ -110,6 +110,19 @@ namespace PaRuX.Services
         internal enum Preference { AlwaysConsole, TvPresentAtStartup }
         internal enum Result { Unchanged, Saved, NotSaved }
 
+        internal static Result TryApplyWithoutTv(AppSettings settings, string? requested, Func<bool> trySave)
+        {
+            if (requested is not (ConsoleStartupPolicy.FallbackNormal or ConsoleStartupPolicy.FallbackMinimized))
+                return Result.Unchanged;
+
+            string previous = settings.StartupWithoutTv;
+            if (previous == requested) return Result.Unchanged;
+            settings.StartupWithoutTv = requested;
+            if (trySave()) return Result.Saved;
+            if (settings.StartupWithoutTv == requested) settings.StartupWithoutTv = previous;
+            return Result.NotSaved;
+        }
+
         internal static Result TryApply(AppSettings settings, Preference preference, bool requested, Func<bool> trySave)
         {
             bool previous = Read();

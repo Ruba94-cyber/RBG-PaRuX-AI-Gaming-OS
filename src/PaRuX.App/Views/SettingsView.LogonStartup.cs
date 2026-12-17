@@ -61,13 +61,10 @@ namespace PaRuX.Views
             _logonWindow.Items.Add(new ComboBoxItem { Content = T("Starts minimised on the taskbar", "Parte ridotta a icona sulla barra delle applicazioni"), Tag = ConsoleStartupPolicy.FallbackMinimized });
             AutomationProperties.SetAutomationId(_logonWindow, LogonIdPrefix + "_Window_Combo");
             _logonWindow.SelectedIndex = string.Equals(SettingsStore.Current.Data.StartupWithoutTv, ConsoleStartupPolicy.FallbackMinimized, StringComparison.Ordinal) ? 1 : 0;
-            _logonWindow.SelectionChanged += (_, _) =>
+            _logonWindow.SelectionChanged += (sender, _) =>
             {
-                if (_logonLoading) return;
-                string chosen = (_logonWindow.SelectedItem as ComboBoxItem)?.Tag as string ?? ConsoleStartupPolicy.FallbackNormal;
-                SettingsStore.Current.Data.StartupWithoutTv = chosen == ConsoleStartupPolicy.FallbackMinimized ? ConsoleStartupPolicy.FallbackMinimized : ConsoleStartupPolicy.FallbackNormal;
-                SettingsStore.Current.Save();
-                _logonStatus!.Text = T("Saved.", "Salvato.");
+                if (_logonLoading || _syncingStartupWithoutTv || !ReferenceEquals(sender, _logonWindow)) return;
+                ApplyStartupWithoutTvSelection((ComboBox)sender, _logonStatus, reportSuccess: true);
             };
             card.Children.Insert(2, _logonWindow);
 

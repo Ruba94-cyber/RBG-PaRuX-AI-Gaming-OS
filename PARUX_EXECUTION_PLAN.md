@@ -231,6 +231,7 @@ prove Fullscreen opens on the chosen monitor. An independent, default-off deskto
 confirmed by two Core observations, then sends one owner-only launch that rechecks the exact identity after the process inventory and before dispatch. Two absent observations are required to re-arm the same TV. An active last-known display endpoint without a strong hardware identity interrupts the absence check instead of triggering a duplicate. This does not switch or focus
 a running Playnite instance or change manual/startup behavior. Native hot-plug launch, controller regression and actual
 Fullscreen placement on the selected monitor remain NOT RUN; Playnite still owns its monitor and theme preferences.
+The Console/TV and Windows sign-in selectors now share a validated save for the desktop fallback. A failed write restores both controls and cannot report a saved choice. Actual boot, TV attachment and Playnite remain NOT RUN.
 
 **Pending (work stops here, do not decide silently):**
 1. Returning any SUPERSEDED native-library item is not in the agreed Playnite architecture and requires a separate owner decision.

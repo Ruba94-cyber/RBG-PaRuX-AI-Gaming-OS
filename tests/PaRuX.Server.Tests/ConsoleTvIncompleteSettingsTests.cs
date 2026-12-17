@@ -276,4 +276,104 @@ public sealed class ConsoleTvIncompleteSettingsTests
         Assert.Equal(always ? value : !value, settings.StartInConsoleMode);
         Assert.Equal(always ? !value : value, settings.ConsoleStartOnTvWhenPresent);
     }
+    [Theory]
+    [InlineData("normal", "minimized", false)]
+    [InlineData("minimized", "normal", false)]
+    [InlineData("normal", "minimized", true)]
+    [InlineData("minimized", "normal", true)]
+    public void Confirmed_absence_uses_only_the_durable_desktop_fallback(string previous, string requested, bool saved)
+    {
+        var settings = new AppSettings
+        {
+            StartupWithoutTv = previous,
+            ConsoleStartOnTvWhenPresent = true,
+            ConsoleStartOnTvConnection = true,
+            ConsoleTargetDisplayId = Tv.DisplayId,
+            ConsoleTvs = [new() { StableId = Tv.StableId!, Selected = true }]
+        };
+        var selected = settings.ConsoleTvs;
+        int writes = 0;
+        var result = ConsoleStartupPreferenceCommit.TryApplyWithoutTv(settings, requested, () =>
+        {
+            writes++;
+            Assert.Equal(requested, settings.StartupWithoutTv);
+            return saved;
+        });
+        Assert.Equal(saved ? ConsoleStartupPreferenceCommit.Result.Saved : ConsoleStartupPreferenceCommit.Result.NotSaved, result);
+        Assert.Equal(1, writes);
+        Assert.Equal(saved ? requested : previous, settings.StartupWithoutTv);
+        Assert.Equal(settings.StartupWithoutTv == "minimized" ? ConsoleStartupDecision.Minimize : ConsoleStartupDecision.Normal,
+            ConsoleStartupPolicy.Decide(settings.ConsoleStartOnTvWhenPresent, Tv.DisplayId, false, settings.StartupWithoutTv));
+        Assert.Equal(ConsoleStartupDecision.EnterConsole,
+            ConsoleStartupPolicy.Decide(settings.ConsoleStartOnTvWhenPresent, Tv.DisplayId, true, settings.StartupWithoutTv));
+        Assert.True(settings.ConsoleStartOnTvConnection);
+        Assert.Equal(Tv.DisplayId, settings.ConsoleTargetDisplayId);
+        Assert.Same(selected, settings.ConsoleTvs);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("normal")]
+    [InlineData("MINIMIZED")]
+    [InlineData("")]
+    public void Unchanged_or_indeterminate_fallback_selection_does_not_write(string? requested)
+    {
+        var settings = new AppSettings { StartupWithoutTv = "normal" };
+        Assert.Equal(ConsoleStartupPreferenceCommit.Result.Unchanged,
+            ConsoleStartupPreferenceCommit.TryApplyWithoutTv(settings, requested,
+                () => throw new InvalidOperationException("No validated edit; no write.")));
+        Assert.Equal("normal", settings.StartupWithoutTv);
+    }
+
+    [Fact]
+    public void Failed_fallback_save_does_not_erase_a_replacement_choice()
+    {
+        var settings = new AppSettings { StartupWithoutTv = "normal" };
+        Assert.Equal(ConsoleStartupPreferenceCommit.Result.NotSaved,
+            ConsoleStartupPreferenceCommit.TryApplyWithoutTv(settings, "minimized", () =>
+            {
+                settings.StartupWithoutTv = "replacement";
+                return false;
+            }));
+        Assert.Equal("replacement", settings.StartupWithoutTv);
+    }
+
+    [Fact]
+    public void Fallback_combo_rolls_back_without_notifying_on_a_failed_save()
+    {
+        const string relative = "src/PaRuX.App/Views/SettingsView.ConsoleDisplays.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = view.IndexOf("private void ConsoleStartWithoutTvCombo_SelectionChanged", StringComparison.Ordinal);
+        int end = view.IndexOf("    private GamingDisplaySnapshotDto? _lastConsoleDisplaySnapshot", start, StringComparison.Ordinal);
+        string edit = view[start..end];
+        Assert.Contains("TryApplyWithoutTv(data, chosen, SettingsStore.Current.TrySave)", edit);
+        Assert.Contains("ApplyStartupWithoutTvSelection(ConsoleStartWithoutTvCombo, ConsoleDisplaysStatus, reportSuccess: false)", edit);
+        Assert.Contains("_syncingStartupWithoutTv = true;", edit);
+        Assert.Contains("console.SelectedIndex = index;", edit);
+        Assert.Contains("logon.SelectedIndex = index;", edit);
+        Assert.Contains("finally { _syncingStartupWithoutTv = false; }", edit);
+        Assert.Contains("if (result == ConsoleStartupPreferenceCommit.Result.NotSaved)", edit);
+        Assert.Contains("else if (reportSuccess)", edit);
+        Assert.DoesNotContain("SettingsStore.Current.Save()", edit);
+    }
+
+    [Fact]
+    public void Sign_in_combo_uses_shared_save_and_rejects_retired_controls()
+    {
+        const string relative = "src/PaRuX.App/Views/SettingsView.LogonStartup.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = view.IndexOf("_logonWindow.SelectionChanged +=", StringComparison.Ordinal);
+        int end = view.IndexOf("card.Children.Insert(2, _logonWindow)", start, StringComparison.Ordinal);
+        string edit = view[start..end];
+        Assert.Contains("_logonLoading || _syncingStartupWithoutTv || !ReferenceEquals(sender, _logonWindow)", edit);
+        Assert.Contains("ApplyStartupWithoutTvSelection((ComboBox)sender, _logonStatus, reportSuccess: true)", edit);
+        Assert.DoesNotContain("SettingsStore.Current.Save()", edit);
+        Assert.DoesNotContain("Saved.", edit);
+    }
 }
