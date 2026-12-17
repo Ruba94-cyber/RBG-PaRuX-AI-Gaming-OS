@@ -676,6 +676,9 @@ public static class OllamaCompatibilityEndpoints
         TranslateThinking(root, request);
         TranslateLogprobs(root, request);
         TranslateOptions(root, request);
+        // An exactly empty local Ollama Generate prompt is a preload request, not a completion.
+        if (generate && string.IsNullOrEmpty(ReadOptionalString(root, "prompt")))
+            throw Unsupported("model preload with an empty generate prompt", "PaRuX owns model residency; supply a non-empty prompt for generation");
         return request.ToJsonString();
     }
 
@@ -736,7 +739,7 @@ public static class OllamaCompatibilityEndpoints
     {
         var messages = new JsonArray();
         if (root["system"] != null) _ = ReadOptionalString(root, "system");
-        if (root["prompt"] != null) _ = ReadOptionalString(root, "prompt");
+        string prompt = ReadOptionalString(root, "prompt") ?? string.Empty;
         if (root["images"] != null && root["images"] is not JsonArray)
             throw new OllamaCompatibilityException("'images' must be an array of base64 strings");
         if (root["system"] is JsonValue systemValue && systemValue.TryGetValue(out string? system)
@@ -745,9 +748,6 @@ public static class OllamaCompatibilityEndpoints
             messages.Add(new JsonObject { ["role"] = "system", ["content"] = system });
         }
 
-        string prompt = root["prompt"] is JsonValue promptValue && promptValue.TryGetValue(out string? value)
-            ? value ?? string.Empty
-            : string.Empty;
         var user = new JsonObject { ["role"] = "user" };
         user["content"] = BuildContent(prompt, root["images"] as JsonArray, "generate.images");
         messages.Add(user);
