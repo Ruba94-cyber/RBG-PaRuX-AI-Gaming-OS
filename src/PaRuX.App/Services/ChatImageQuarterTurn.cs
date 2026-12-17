@@ -170,7 +170,7 @@ internal static class ChatImageQuarterTurn
                     byte alpha = rotated[i + 3];
                     if (grayscale || saturationPercent != NeutralSaturation)
                     {
-                        int y = (19 * rotated[i] + 183 * rotated[i + 1] + 54 * rotated[i + 2] + 128) >> 8;
+                        int y = PremultipliedLuma(rotated[i], rotated[i + 1], rotated[i + 2]);
                         int amount = grayscale ? 0 : saturationPercent;
                         for (int channel = i; channel < i + 3; channel++)
                             rotated[channel] = (byte)Math.Clamp((100 * y + (rotated[channel] - y) * amount + 50) / 100, 0, alpha);
@@ -206,6 +206,9 @@ internal static class ChatImageQuarterTurn
         ct.ThrowIfCancellationRequested();
         return (rotated, outputWidth, outputHeight);
     }
+
+    internal static byte PremultipliedLuma(byte blue, byte green, byte red) =>
+        (byte)((19 * blue + 183 * green + 54 * red + 128) >> 8);
 
     /// <summary>Canonical straight-alpha representation for lossless PNG readback
     /// of the reviewed premultiplied transform. Transparent RGB is always zero.</summary>

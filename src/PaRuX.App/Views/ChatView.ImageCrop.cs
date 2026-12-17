@@ -33,6 +33,7 @@ public sealed partial class ChatView
         // or leaving Gaming Mode cannot revive work from an interrupted dialog or save.
         using var scope = new ImageTransformScope(this, root, session, owner, source, selectedPath);
         CancellationToken ct = scope.Token;
+        bool reviewingRectangleGrayscale = false;
         try
         {
             if (!scope.IsCurrent()) return;
@@ -202,6 +203,18 @@ public sealed partial class ChatView
             }
             content.Children.Add(moveSelection);
             content.Children.Add(exact);
+            var grayscaleRectangle = new Button
+            {
+                Content = T("Preview grayscale in rectangle", "Anteprima in scala di grigi nel rettangolo"),
+                IsEnabled = false
+            };
+            AutomationProperties.SetAutomationId(grayscaleRectangle, "Chat_ImageCrop_GrayscaleRectangle");
+            AutomationProperties.SetHelpText(grayscaleRectangle, T(
+                "Preview a local color effect without cropping. Only rectangular selections are supported.",
+                "Visualizza un effetto colore locale senza ritagliare. Sono supportate solo selezioni rettangolari."));
+            if (!opaqueCover && ChatImageRegionPixels.SupportsGrayscaleRectangle(width, height, new ChatImageCropBounds(0, 0, 1, 1)))
+                content.Children.Add(grayscaleRectangle);
+
             var dialog = new ContentDialog
             {
                 XamlRoot = root, Title = opaqueCover ? T("Cover part of an image copy", "Oscura una parte della copia")
@@ -220,6 +233,16 @@ public sealed partial class ChatView
             bool updatingFields = false, lassoAtPress = false, ovalAtPress = false, overflow = false;
             var trace = new List<ChatImageLassoPoint>();
             ChatImageLassoPoint[]? reviewedLasso = null, lassoBeforePress = null;
+            ChatImageCropBounds? grayscaleRequested = null;
+            grayscaleRectangle.Click += (_, _) =>
+            {
+                if (opaqueCover || grayscaleRequested.HasValue || pointerId.HasValue || oval.IsChecked == true
+                    || lasso.IsChecked == true || !CanEditSelection() || ReadFields() is not { } reviewedArea
+                    || reviewedArea != selected || !ChatImageRegionPixels.SupportsGrayscaleRectangle(width, height, reviewedArea)) return;
+                grayscaleRequested = reviewedArea;
+                dialog.Hide();
+            };
+
             foreach (var (button, area) in presets)
             {
                 button.IsEnabled = area.HasValue;
@@ -364,6 +387,15 @@ public sealed partial class ChatView
             {
                 if (choice == ContentDialogResult.Primary && scope.IsCurrent())
                     await SaveCoveredCopyAsync(scope, session, owner, source, selectedPath, original, width, height, area);
+                return;
+            }
+            if (grayscaleRequested is { } requestedArea)
+            {
+                if (choice == ContentDialogResult.None && area == requestedArea && oval.IsChecked != true && lasso.IsChecked != true)
+                {
+                    reviewingRectangleGrayscale = true;
+                    await ReviewGrayscaleRectangleAsync(scope, session, owner, source, selectedPath, original, width, height, requestedArea);
+                }
                 return;
             }
             if (choice == ContentDialogResult.Secondary)
@@ -540,6 +572,10 @@ public sealed partial class ChatView
                 ovalBorder.Visibility = area.HasValue && useOval ? Visibility.Visible : Visibility.Collapsed;
                 lassoBorder.Visibility = area.HasValue && useLasso ? Visibility.Visible : Visibility.Collapsed;
                 dialog.IsPrimaryButtonEnabled = area.HasValue && !pointerId.HasValue && !useOval && !useLasso;
+                grayscaleRectangle.IsEnabled = !opaqueCover && !pointerId.HasValue && !useOval && !useLasso
+                    && area is { } grayscaleArea && ChatImageRegionPixels.SupportsGrayscaleRectangle(width, height, grayscaleArea)
+                    && !GamingManager.Current.IsActive;
+
                 dialog.IsSecondaryButtonEnabled = !opaqueCover && area is { } region && !pointerId.HasValue
                     && ChatImageRegionPixels.Supports(width, height, region) && !GamingManager.Current.IsActive;
                 if (area is not { } rectangle)
@@ -568,6 +604,13 @@ public sealed partial class ChatView
             or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
             if (!scope.IsCurrent()) return;
+            if (reviewingRectangleGrayscale)
+            {
+                Log.Write("Local grayscale rectangle failed: " + ex.GetType().Name);
+                ShowTransientStatus(T("The grayscale copy could not be verified or saved. The original is unchanged.",
+                    "Non è stato possibile verificare o salvare la copia in scala di grigi. L’originale è invariato."));
+                return;
+            }
             Log.Write((opaqueCover ? "Local image cover failed: " : "Local image crop failed: ") + ex.GetType().Name);
             ShowTransientStatus(opaqueCover
                 ? T("The covered copy could not be verified or saved.", "Non è stato possibile verificare o salvare la copia oscurata.")

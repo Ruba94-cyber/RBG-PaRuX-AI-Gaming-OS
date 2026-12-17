@@ -1,3 +1,8 @@
+## 2026-12-17 — Preview a local grayscale rectangle in Chat
+
+- Exact rectangular image selection now offers a local grayscale effect without cropping. Require bounded dimensions, unchanged alpha and all outside pixels, and recheck decoded PNG against the exact selected effect before preview. An explicit current-scope Save Copy is the only persistence action; the original is untouched. Oval/lasso and opaque cover remain separate, and this is not redaction or inference.
+- Validation: 122/122 focused linked policy and wiring cases (110 existing plus 12 new; the route invariant was absent on the exact parent); six source syntax passes and active execution-plan contract 7/7. Live WIC readback, WinUI and native save: NOT RUN.
+
 ## 2026-12-17 — Navigate exact C# static constructors from Saved Symbols
 
 - BIC-10: Add a conservative Roslyn file-local alias for an eligible class, struct or record static constructor at its physical source identifier. Same-file malformed, duplicate and case/partial competitors cannot create an ambiguous alias. The C# declaration epoch refreshes unchanged rows without altering existing symbol identities, manual relations, unrelated languages or ordinary ranking.

@@ -53,6 +53,14 @@ public sealed partial class ChatSession
                 $"Copia ridimensionata: {width} × {height} px. L’originale è invariato."),
             requireGamingIdle: true, ct: ct);
 
+    internal Task<bool> SaveGrayscaleRectangleImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
+        byte[] png, int width, int height, ChatImageCropBounds area, CancellationToken ct) =>
+        !ChatImageRegionPixels.SupportsGrayscaleRectangle(width, height, area) ? Task.FromResult(false)
+        : SaveChatImageCopyAsync(owner, source, selectedPath, png, "grayscale-region-",
+            T($"Grayscale rectangle in a separate {width} × {height} px copy. The original is unchanged.",
+                $"Rettangolo in scala di grigi in una copia separata da {width} × {height} px. L’originale è invariato."),
+            requireGamingIdle: true, ct: ct);
+
     internal Task<bool> SaveOpaqueCoveredImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
         byte[] png, CancellationToken ct) =>
         SaveChatImageCopyAsync(owner, source, selectedPath, png, "covered-",

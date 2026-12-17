@@ -17,6 +17,74 @@ internal static class ChatImageRegionPixels
         && area.Width <= width - area.X && area.Height <= height - area.Y
         && ((long)area.Width * area.Height) < (long)width * height;
 
+    internal static bool SupportsGrayscaleRectangle(int width, int height, ChatImageCropBounds area) =>
+        width is >= 1 and <= 4096 && height is >= 1 and <= 4096 && (long)width * height <= 4_000_000
+        && area.X >= 0 && area.Y >= 0 && area.Width >= 1 && area.Height >= 1
+        && area.Width <= width - area.X && area.Height <= height - area.Y;
+
+    // Produce a separate BGRA image. The same weighted luma as the existing
+    // whole-image editor is applied only inside the exact half-open rectangle.
+    internal static byte[]? CopyGrayscaleRectangle(ReadOnlySpan<byte> original, int width, int height,
+        ChatImageCropBounds area, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!SupportsGrayscaleRectangle(width, height, area) || original.Length != checked(width * height * 4))
+            throw new ArgumentException("The selected image or grayscale rectangle is invalid.");
+        byte[] edited = original.ToArray();
+        bool changed = false;
+        for (int y = area.Y; y < area.Y + area.Height; y++)
+        {
+            ct.ThrowIfCancellationRequested();
+            int begin = (y * width + area.X) * 4;
+            int end = begin + area.Width * 4;
+            for (int offset = begin; offset < end; offset += 4)
+            {
+                byte blue = original[offset], green = original[offset + 1], red = original[offset + 2], alpha = original[offset + 3];
+                if (blue > alpha || green > alpha || red > alpha)
+                    throw new ArgumentException("Expected premultiplied grayscale input.");
+                byte gray = ChatImageQuarterTurn.PremultipliedLuma(blue, green, red);
+                changed |= blue != gray || green != gray || red != gray;
+                edited[offset] = edited[offset + 1] = edited[offset + 2] = gray;
+            }
+        }
+        ct.ThrowIfCancellationRequested();
+        return changed ? edited : null;
+    }
+
+    // Verify the actual decoded PNG, not just the bytes expected by the encoder.
+    internal static bool MatchesGrayscaleRectangle(ReadOnlySpan<byte> original, ReadOnlySpan<byte> decoded,
+        int width, int height, ChatImageCropBounds area, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!SupportsGrayscaleRectangle(width, height, area) || original.Length != width * height * 4
+            || decoded.Length != original.Length) return false;
+        int right = area.X + area.Width, bottom = area.Y + area.Height;
+        bool changed = false;
+        for (int y = 0; y < height; y++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var from = original.Slice(y * width * 4, width * 4);
+            var to = decoded.Slice(y * width * 4, width * 4);
+            if (y < area.Y || y >= bottom)
+            {
+                if (!from.SequenceEqual(to)) return false;
+                continue;
+            }
+            if (!from[..(area.X * 4)].SequenceEqual(to[..(area.X * 4)])
+                || !from[(right * 4)..].SequenceEqual(to[(right * 4)..])) return false;
+            for (int i = area.X * 4; i < right * 4; i += 4)
+            {
+                byte blue = from[i], green = from[i + 1], red = from[i + 2], alpha = from[i + 3];
+                if (blue > alpha || green > alpha || red > alpha) return false;
+                byte gray = ChatImageQuarterTurn.PremultipliedLuma(blue, green, red);
+                if (to[i] != gray || to[i + 1] != gray || to[i + 2] != gray || to[i + 3] != alpha) return false;
+                changed |= blue != gray || green != gray || red != gray;
+            }
+        }
+        ct.ThrowIfCancellationRequested();
+        return changed;
+    }
+
     internal static byte[] BuildMask(int width, int height, ChatImageCropBounds area, bool oval = false)
     {
         if (!Supports(width, height, area)) throw new ArgumentOutOfRangeException(nameof(area));
