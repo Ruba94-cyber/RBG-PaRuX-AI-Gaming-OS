@@ -88,7 +88,7 @@ internal static class MediaCatalogueView
                     Installed = v.Installed, Downloadable = downloadable,
                     IsRecommended = recommended && (!v.Variant.IsDiscovered || offerCurrent || v.Installed),
                     UsedAutomatically = ReferenceEquals(v, sel.Automatic),
-                    Reason = MediaSelectionEngine.ReasonFor(v, recommended), Evidence = evidence,
+                    Reason = MediaSelectionEngine.ReasonFor(v, recommended, unsupportedGguf), Evidence = evidence,
                     Discovered = disc is not null, IsBestProposed = isBestProposed,
                     Downloads = disc?.Downloads ?? 0, Likes = disc?.Likes ?? 0, LastModifiedUtc = disc?.LastModifiedUtc,
                     Revision = v.Variant.Revision ?? string.Empty, Sha256 = v.Variant.Sha256 ?? string.Empty,

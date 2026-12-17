@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep GGUF media card wording consistent with the loader gate
+
+- Model Hub card reasons now use the same loader gate used for availability and support. A verified loader no longer produces the missing-loader warning. Discovery and manual-selection caveats remain, and a resolver-only family still reports its workflow restriction. No ranking, download, install or permission changes.
+- Validation: 8/8 source-linked cases (five repository assertions and three exact card view projections with a fixture gate), vs 2/8 with the exact prior reason logic and an unused signature adapter; 7/7 active plan contract cases. Live WinUI and ComfyUI: NOT RUN.
+
 ## 2026-12-17 — Verify the complete MP4 before publishing a Chat story
 
 - Silent and narrated exports now require complete top-level MP4 framing on the same exclusive Desktop staging handle, after length and SHA-256 validation and before publishing the local attachment. Client and existing server assembly share one bounded scanner. A matching digest does not make missing movie/media boxes, malformed lengths or trailing fragments admissible. This does not claim codec, track or frame decoding.

@@ -141,11 +141,11 @@ internal static class MediaSelectionEngine
         _ => "too large for this PC,"
     };
 
-    /// <summary>The reason line shown on a catalogue card, built only from catalogue and estimate facts.</summary>
-    internal static string ReasonFor(MediaEvaluatedVariant v, bool isRecommended)
+    /// <summary>The card reason uses the same GGUF dependency decision as its support and download fields.</summary>
+    internal static string ReasonFor(MediaEvaluatedVariant v, bool isRecommended, bool unsupportedGguf)
     {
         string head = isRecommended ? "Best fit for this PC: " : string.Empty;
-        string run = MediaCheckpointResolution.IsGguf(v.Variant.FileName)
+        string run = unsupportedGguf
             ? MediaCheckpointResolution.GgufUnavailableMessage
             : !v.Family.IsSupported
             ? "PaRuX cannot run this family yet: " + (v.Family.Reason ?? "workflow unavailable") + "."
