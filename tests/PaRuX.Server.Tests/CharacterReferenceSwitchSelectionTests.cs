@@ -142,6 +142,69 @@ public sealed class CharacterReferenceSwitchSelectionTests
             < method.IndexOf("MessageAdded?.Invoke(pin);", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("unchanged", true)]
+    [InlineData("unselected tail", true)]
+    [InlineData("reordered", false)]
+    [InlineData("removed", false)]
+    [InlineData("same metadata replacement", false)]
+    [InlineData("modified size", false)]
+    [InlineData("modified path", false)]
+    [InlineData("duplicate id", false)]
+    public void Initial_set_review_owns_only_its_exact_ordered_original_inputs(string change, bool expected)
+    {
+        var (_, marker) = Fixture();
+        var input = marker.Attachments;
+        var review = Assert.IsType<IncomingReferenceSet>(CaptureIncomingReferenceSet("2,1", input, 1024));
+        Assert.Equal("side.png", review.Entries[0].Snapshot.FileName);
+        Assert.Equal("front.png", review.Entries[1].Snapshot.FileName);
+        switch (change)
+        {
+            case "unselected tail": input.Add(new()); break;
+            case "reordered": input.Reverse(); break;
+            case "removed": input.RemoveAt(0); break;
+            case "same metadata replacement": input[1] = review.Entries[0].Snapshot; break;
+            case "modified size": input[1].SizeBytes++; break;
+            case "modified path": input[1].LocalPath = "another.png"; break;
+            case "duplicate id": input[0].Id = input[1].Id; break;
+        }
+        Assert.Equal(expected, review.Matches("2,1", input, 1024));
+        if (change == "duplicate id")
+            Assert.Null(CaptureIncomingReferenceSet("2,1", input, 1024));
+    }
+
+    [Fact]
+    public void Initial_set_confirmation_follows_save_and_failed_save_rolls_back_only_its_candidate()
+    {
+        string router = Read("ChatSession.cs");
+        Assert.Contains("await PinAttachedCharacterSetAsync(owner, prompt, input);", router);
+        const string signature = "private async Task PinAttachedCharacterSetAsync";
+        string intake = Read("ChatSession.CharacterAttachmentPin.cs");
+        int begin = intake.IndexOf(signature, StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        string method = intake[begin..];
+        Assert.DoesNotContain("RecordCharacterReferenceSet(", router);
+        Assert.Contains("ConversationRevision == visit", method);
+        Assert.Contains("!owner.IsIncognito", method);
+        Assert.Contains("!HasPin(owner) && ReferenceEquals(observed, ReferenceEvent())", method);
+        Assert.Contains("ConversationChanged += Retire", method);
+        Assert.Contains("gaming.StateChanged += RetireForGaming", method);
+        Assert.Contains("review.Matches(prompt, input, limit)", method);
+        int addLease = method.IndexOf("leases.Add(lease);", StringComparison.Ordinal);
+        int guardedRead = method.IndexOf("await CaptureViewerPinDigestAsync(lease, source, limit, lifetime.Token)", StringComparison.Ordinal);
+        int write = method.IndexOf("saved = HistoryStore.Save(owner, localCheckpoint);", StringComparison.Ordinal);
+        int emit = method.IndexOf("MessageAdded?.Invoke(pin);", StringComparison.Ordinal);
+        int release = method.IndexOf("foreach (FileStream lease in leases) lease.Dispose();", StringComparison.Ordinal);
+        Assert.True(addLease >= 0 && guardedRead > addLease && write > guardedRead && emit > write && release > emit);
+        string acceptance = method[write..emit];
+        Assert.Contains("owner.Messages.Remove(notice);", acceptance);
+        Assert.Contains("owner.Messages.Remove(pin);", acceptance);
+        Assert.Contains("owner.Title = previousTitle;", acceptance);
+        Assert.Contains("owner.ProjectId = previousProject;", acceptance);
+        Assert.Contains("No reference was changed.", acceptance);
+        Assert.DoesNotContain("Persist();", method);
+    }
+
     private static string Read(string file)
     {
         string relative = Path.Combine("src", "PaRuX.App", "Services", file);

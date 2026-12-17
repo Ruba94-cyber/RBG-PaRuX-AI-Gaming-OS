@@ -1,3 +1,8 @@
+## 2026-12-17 — Save the exact initial multi-reference character set
+
+- Ordinary Chat initial reference-set pin captures the current visit and exact ordered two or three managed images. Rechecks selected attachment identity, metadata and digest while keeping local read handles through the standard history save. A refused save rolls back the staged pin, title and project and does not announce a saved active reference. Fresh chats and prior unsaved ordinary discussion remain supported. No training, uploading, new multi-image inference or independent durable-history compare-and-swap.
+- Validation: 288/288 sealed cases, including eight new selection checks, one route/save wiring check and six handler cases using real synthetic local bytes with inert persistence/UI. Parent comparator 273/274 with the new route invariant absent. Four production syntax checks and active execution-plan contract 7/7. Live WinUI, Windows handle sharing, real cross-process history, visual identity and generation: NOT RUN.
+
 ## 2026-12-17 — Decode external chat stream lines without corrupting accounting
 
 - BIC-11: The external compatible stream frames bounded byte lines before strict UTF-8 decoding. Corruption interrupts the stream without certifying usage or replacing invalid bytes with display text, while complete earlier events remain available even in the same transport read. One leading UTF-8 BOM, exact line endings, multilingual content and existing idle/deadline limits remain supported.

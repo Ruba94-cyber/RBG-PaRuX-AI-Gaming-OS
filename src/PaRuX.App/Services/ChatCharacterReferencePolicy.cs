@@ -3570,9 +3570,40 @@ internal static class ChatCharacterReferencePolicy
             if (!TryAttachmentIndex(field.AsSpan(), out int number) || number > input.Count || !seen.Add(number)
                 || SingleImage([input[number - 1]], limit) is not { } image || !paths.Add(image.LocalPath))
                 return null;
-            selected.Add(image);
+            selected.Add(input[number - 1]); // Keep the original object for reviewed selection identity.
         }
         return selected;
+    }
+
+    internal sealed record IncomingReferenceImage(ChatAttachment Input, ChatAttachment Snapshot)
+    {
+        internal bool Matches(ChatAttachment image) => ReferenceEquals(Input, image)
+            && Snapshot.Id == image.Id && Snapshot.FileName == image.FileName && Snapshot.LocalPath == image.LocalPath
+            && Snapshot.MediaType == image.MediaType && Snapshot.SizeBytes == image.SizeBytes
+            && Snapshot.MediaJobId == image.MediaJobId;
+    }
+
+    internal sealed record IncomingReferenceSet(IReadOnlyList<IncomingReferenceImage> Entries)
+    {
+        internal bool Matches(string command, IReadOnlyList<ChatAttachment>? input, long limit) =>
+            SelectPinImages(command, input, limit) is { } selected && selected.Count == Entries.Count
+            && Entries.Select((entry, i) => entry.Matches(selected[i])).All(match => match);
+    }
+
+    internal static IncomingReferenceSet? CaptureIncomingReferenceSet(
+        string command, IReadOnlyList<ChatAttachment>? input, long limit)
+    {
+        if (SelectPinImages(command, input, limit) is not { } selected) return null;
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var entries = new List<IncomingReferenceImage>(selected.Count);
+        foreach (ChatAttachment image in selected)
+        {
+            if (SingleImage([image], limit) is not { } snapshot || string.IsNullOrWhiteSpace(snapshot.Id)
+                || !ids.Add(snapshot.Id) || !paths.Add(snapshot.LocalPath)) return null;
+            entries.Add(new(image, snapshot));
+        }
+        return new(entries);
     }
 
     internal sealed record ReferenceReviewRow(int Number, string? DisplayName, bool Active);

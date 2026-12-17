@@ -2680,40 +2680,7 @@ namespace PaRuX.Services
         {
             if (action == ChatCharacterReferencePolicy.PinSet)
             {
-                if (ChatCharacterReferencePolicy.HasPin(owner))
-                {
-                    RecordCharacterNotice(T("Clear this chat's existing reference before pinning a set.",
-                        "Rimuovi il riferimento di questa chat prima di fissarne un gruppo."), error: true);
-                    return;
-                }
-                IReadOnlyList<ChatAttachment>? images = ChatCharacterReferencePolicy.SelectPinImages(prompt, input, CharacterImageLimit);
-                var digests = new List<string>();
-                if (images is not null && images.All(IsManagedCharacterImage))
-                {
-                    _characterIntake = true;
-                    try
-                    {
-                        foreach (ChatAttachment image in images)
-                        {
-                            if (!ReferenceEquals(owner, Conversation)) return;
-                            digests.Add(await ChatCharacterReferencePolicy.CaptureDigestAsync(image, CharacterImageLimit, CancellationToken.None));
-                        }
-                    }
-                    catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
-                    {
-                        digests.Clear();
-                    }
-                    finally { _characterIntake = false; }
-                }
-                if (!ReferenceEquals(owner, Conversation) || IsBusy || ChatCharacterReferencePolicy.HasPin(owner)) return;
-                if (images is null || digests.Count != images.Count
-                    || digests.Distinct(StringComparer.OrdinalIgnoreCase).Count() != images.Count)
-                {
-                    RecordCharacterNotice(T("Choose two or three distinct supported local image attachments in this message.",
-                        "Scegli due o tre immagini locali distinte e supportate tra gli allegati di questo messaggio."), error: true);
-                    return;
-                }
-                RecordCharacterReferenceSet(images, digests, 1);
+                await PinAttachedCharacterSetAsync(owner, prompt, input);
                 return;
             }
 
@@ -2808,22 +2775,6 @@ namespace PaRuX.Services
             lines.Add(T("Use Check reference files on the current pin to verify the local files without switching.",
                 "Usa Controlla i file dei riferimenti sul riferimento fissato corrente per verificare i file locali senza cambiarlo."));
             RecordCharacterNotice(string.Join("\n", lines));
-        }
-
-        private void RecordCharacterReferenceSet(IReadOnlyList<ChatAttachment> images, IReadOnlyList<string> digests, int index)
-        {
-            var marker = new ChatMessage
-            {
-                Role = "user", Content = "/character references",
-                Attachments = images.ToList(), CharacterReferenceAction = ChatCharacterReferencePolicy.Pin,
-                CharacterReferenceOwnerId = Conversation.Id, CharacterReferenceDigest = digests[index - 1],
-                CharacterReferenceDigests = digests.ToList(), CharacterReferenceIndex = index
-            };
-            Conversation.Messages.Add(marker);
-            MessageAdded?.Invoke(marker);
-            RecordCharacterNotice(T(
-                FormattableString.Invariant($"Saved {images.Count} references for this chat. Reference {index} is active; PaRuX uses one image at a time. Say Show character references to review the saved order, or Use character reference 2 to switch before creating a storyboard."),
-                FormattableString.Invariant($"Salvati {images.Count} riferimenti per questa chat. Il riferimento {index} è attivo: PaRuX usa un’immagine alla volta. Scrivi Mostra i riferimenti del personaggio per rivedere l’ordine salvato o Usa il riferimento 2 del personaggio per cambiarlo prima di creare uno storyboard.")));
         }
 
         private void RecordCharacterNotice(string text, bool error = false)
