@@ -113,7 +113,28 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
         $declaredFinish = Read-DpiEvidenceTime ($times[0].GetAttribute('finish'))
         if ($declaredStart -ge $declaredFinish) { throw 'Invalid native DPI run interval.' }
     }
+    $declaredHost = $null
+    $hostCases = 0
     foreach ($row in $records) {
+        # The TRX row owns the reported test host. It is not necessarily the
+        # report writer's computer or an independently attested machine.
+        foreach ($attribute in $row.Attributes) {
+            if ($attribute.LocalName -ieq 'computerName' -and
+                ($attribute.Name -cne 'computerName' -or $attribute.NamespaceURI -cne '')) {
+                throw 'Ambiguous declared native DPI test host field.'
+            }
+        }
+        if ($row.HasAttribute('computerName')) {
+            $name = $row.GetAttribute('computerName')
+            if ($name -cnotmatch '\A[\p{L}\p{Nd}_](?:[\p{L}\p{Nd}_.-]{0,253}[\p{L}\p{Nd}_])?\z') {
+                throw 'Invalid declared native DPI test host.'
+            }
+            if ($null -ne $declaredHost -and ![string]::Equals($declaredHost, $name, [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Native DPI cases report different test hosts.'
+            }
+            $declaredHost = $name
+            $hostCases++
+        }
         if ($null -eq $declaredStart) {
             if ($row.HasAttribute('startTime') -or $row.HasAttribute('endTime')) {
                 throw 'Partial native DPI timing evidence.'
@@ -125,6 +146,10 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
         if ($caseStart -lt $declaredStart -or $caseStart -gt $caseFinish -or $caseFinish -gt $declaredFinish) {
             throw 'Native DPI case timing falls outside its run interval.'
         }
+    }
+
+    if ($hostCases -ne 0 -and $hostCases -ne $numberOfCases) {
+        throw 'Native DPI run mixes case rows with and without a declared test host.'
     }
 
     # VSTest writes a declared method and an execution entry independently
@@ -289,6 +314,7 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
         throw 'Native DPI run mixes bound and unbound desktop artifact observations.'
     }
     [pscustomobject]@{
+        declaredHost = $declaredHost
         observedDesktopFiles = $artifact
         scalePercent = $Scale; observedDpi = $ExpectedDpi; cases = $seen.Count; trxSha256 = $digest
         historySearchFocusCases = $focusCases
@@ -329,22 +355,38 @@ try {
             }
         }
     }
+    $hosts = @($records | Where-Object { $null -ne $_.declaredHost })
+    if ($hosts.Count -ne 0 -and $hosts.Count -ne $records.Count) {
+        throw 'The native DPI matrix mixes runs with and without declared test hosts.'
+    }
+    if ($hosts.Count -ne 0) {
+        $expectedHost = $hosts[0].declaredHost
+        foreach ($record in $hosts) {
+            if (![string]::Equals($record.declaredHost, $expectedHost, [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Native DPI runs report different test hosts.'
+            }
+        }
+    }
+    # Keep private host labels out of the evidence summary.
+    foreach ($record in $records) { $record.PSObject.Properties.Remove('declaredHost') }
     $focusComplete = @($records | Where-Object { $_.historySearchFocusCases -eq 2 }).Count -eq $records.Count
     [ordered]@{
         schemaVersion = 2
         status = if ($dated.Count -eq 0) { 'INCOMPLETE_TIMELINE' }
             elseif ($bound.Count -eq 0) { 'INCOMPLETE_ARTIFACT_BINDING' }
-            elseif (!$focusComplete) { 'INCOMPLETE_FOCUS_BINDING' } else { 'EVIDENCE_COMPLETE' }
+            elseif (!$focusComplete) { 'INCOMPLETE_FOCUS_BINDING' }
+            elseif ($hosts.Count -eq 0) { 'INCOMPLETE_HOST_BINDING' } else { 'EVIDENCE_COMPLETE' }
         scope = 'BIC-06 operator-recorded navigation and history search focus tests only'
         nativeExecutionIndependentlyAttested = $false
         artifactSourceIndependentlyAttested = $false
         recordedDesktopFiles = if ($bound.Count -eq 0) { 'NOT REPORTED' } else { 'MATCHING DECLARED FILE DIGESTS' }
+        recordedTestHost = if ($hosts.Count -eq 0) { 'NOT REPORTED' } else { 'MATCHING DECLARED TEST HOST LABELS' }
         recordedHistorySearchFocus = if ($focusComplete) { 'COMPLETE' } else { 'INCOMPLETE OR NOT REPORTED' }
         recordedTimeline = if ($dated.Count -eq 0) { 'NOT REPORTED' } else { 'DISJOINT DECLARED WINDOWS' }
         scales = $records
     } | ConvertTo-Json -Depth 4
     # Incomplete old receipts describe missing evidence, not a native UI failure.
-    if ($dated.Count -eq 0 -or $bound.Count -eq 0 -or !$focusComplete) { exit 2 }
+    if ($dated.Count -eq 0 -or $bound.Count -eq 0 -or !$focusComplete -or $hosts.Count -eq 0) { exit 2 }
     exit 0
 } catch {
     throw 'The BIC-06 evidence is incomplete or inconsistent; no DPI matrix result was issued.'

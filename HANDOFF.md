@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep DPI reports scoped to one declared test computer
+
+- BIC-06: The three-scale evidence checker requires compatible declared VSTest host labels on the exact measured rows and rejects aliases, mixed omission and contradictions. Entirely hostless historical reports remain diagnostic and cannot say complete. Output does not reveal the label and a reported match does not authenticate a machine or certify native DPI.
+- Validation against the patch on source matching 0a7154d: 89/89 synthetic PowerShell evidence cases plus seven plan contracts. Targeted prior/new comparison saw the old verifier accept the mixed-host fixture and current reject it. Windows WinUI and physical 100/125/150 percent tests: NOT RUN.
+
 ## 2026-12-17 — Keep exact non-Chat publisher tasks out of guided Standard advice
 
 - BIC-16: The existing negative publisher task rule now applies to each exact selected Standard Chat publisher part and to an unassigned installed model only when fresh publisher evidence matches its exact verified observation. A separate compatible artifact remains selectable. Legacy missing data and manual assignments do not acquire a new veto; there is no download or authority change.

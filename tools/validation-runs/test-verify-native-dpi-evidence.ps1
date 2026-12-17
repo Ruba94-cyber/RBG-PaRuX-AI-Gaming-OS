@@ -16,10 +16,11 @@ $cases = @(
 )
 # Test IDs identify the same theory cases across separate runs; only execution IDs must be disjoint.
 $testIds = @(1..8 | ForEach-Object { [Guid]::NewGuid().ToString('D') })
+$declaredFixtureHost = 'Synthetic-DPI-Review-Host'
 function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$RunId = ([Guid]::NewGuid().ToString('D')),
     [string]$FirstExecutionId = ([Guid]::NewGuid().ToString('D')), [switch]$UpperCaseExecutionIds,
     [switch]$ParameterizedDefinitions, [switch]$ShareFirstMethodDefinition, [switch]$Undated, [string]$TimeFault = '',
-    [switch]$Unbound, [string]$AssemblyHash = ('b' * 64)) {
+    [switch]$Unbound, [string]$AssemblyHash = ('b' * 64), [string]$HostFault = '') {
     # Date scales out of order and include an explicit non-UTC producer offset.
     $start = switch ($Dpi) {
         96 { '2026-02-01T10:12:00Z' }
@@ -167,7 +168,19 @@ function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$Ru
                 }
             }
             $executionAttribute = if ($null -ne $executionId) { ' executionId="' + $executionId + '"' } else { '' }
-            $rows.Add('<UnitTestResult' + $executionAttribute + $resultTimes + ' testId="' + $resultTestId + '" testName="' +
+            $testHost = ' computerName="' + $declaredFixtureHost + '"'
+            switch ($HostFault) {
+                'missing-all' { $testHost = '' }
+                'other-host' { $testHost = ' computerName="Synthetic-Other-Host"' }
+                'equivalent-case' { $testHost = ' computerName="' + $declaredFixtureHost.ToUpperInvariant() + '"' }
+                'missing-row' { if ($ordinal -eq 1) { $testHost = '' } }
+                'foreign-row' { if ($ordinal -eq 1) { $testHost = ' computerName="Synthetic-Foreign-Row"' } }
+                'empty-label' { if ($ordinal -eq 1) { $testHost = ' computerName=""' } }
+                'padded-label' { if ($ordinal -eq 1) { $testHost = ' computerName=" Synthetic-Host"' } }
+                'case-alias' { if ($ordinal -eq 1) { $testHost += ' ComputerName="Conflicting-Host"' } }
+                'namespace-alias' { if ($ordinal -eq 1) { $testHost += ' xmlns:fake="urn:parux:synthetic" fake:computerName="Conflicting-Host"' } }
+            }
+            $rows.Add('<UnitTestResult' + $executionAttribute + $resultTimes + $testHost + ' testId="' + $resultTestId + '" testName="' +
                 $test + '" outcome="Passed"><Output><StdOut>' + $body + '</StdOut>' + $diagnostics +
                 '</Output>' + $otherOutput + $innerResults + '</UnitTestResult>')
             if ($emitDefinition) {
@@ -208,7 +221,8 @@ try {
         $proof.artifactSourceIndependentlyAttested -or $proof.scales.Count -ne 3 -or
         ($proof.scales.cases | Measure-Object -Sum).Sum -ne 24 -or
         ($proof.scales.historySearchFocusCases | Measure-Object -Sum).Sum -ne 6 -or
-        $proof.recordedHistorySearchFocus -cne 'COMPLETE') { throw 'Synthetic complete matrix was misreported.' }
+        $proof.recordedHistorySearchFocus -cne 'COMPLETE' -or
+        $proof.recordedTestHost -cne 'MATCHING DECLARED TEST HOST LABELS') { throw 'Synthetic complete matrix was misreported.' }
     for ($i = 0; $i -lt 3; $i++) {
         $observed = (Get-FileHash -LiteralPath (@($a, $b, $c)[$i]) -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($proof.scales[$i].trxSha256 -cne $observed) { throw 'Recorded proof hash is not the input snapshot.' }
@@ -265,6 +279,27 @@ try {
         $failures.Add('older navigation receipt must remain readable without satisfying the focus case')
     }
     $checked++
+    $oldHosts = @(New-Fixture 'hostless-100.trx' 96 -HostFault 'missing-all'
+        New-Fixture 'hostless-125.trx' 120 -HostFault 'missing-all'
+        New-Fixture 'hostless-150.trx' 144 -HostFault 'missing-all')
+    $LASTEXITCODE = -1
+    $withoutHosts = (& $checker $oldHosts[0] $oldHosts[1] $oldHosts[2]) | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 2 -or $withoutHosts.status -cne 'INCOMPLETE_HOST_BINDING' -or
+        $withoutHosts.recordedTestHost -cne 'NOT REPORTED') { $failures.Add('no-host-proof') }
+    $checked++
+    $caseHost = New-Fixture 'same-host-case.trx' 120 -HostFault 'equivalent-case'
+    $same = (& $checker $a $caseHost $c) | ConvertFrom-Json
+    if ($same.status -cne 'EVIDENCE_COMPLETE') { $failures.Add('same-host-label-case') }
+    $checked++
+    foreach ($fault in @('other-host', 'missing-all', 'missing-row', 'foreign-row',
+        'empty-label', 'padded-label', 'case-alias', 'namespace-alias')) {
+        $hostTrx = New-Fixture "host-fault-$fault.trx" 120 -HostFault $fault
+        $refused = $false
+        try { $null = & $checker $a $hostTrx $c } catch { $refused = $true }
+        if (-not $refused) { $failures.Add("host-$fault") }
+        $checked++
+    }
+
     $parameterized = New-Fixture 'parameterized.trx' 120 -ParameterizedDefinitions
     $sharedMethod = New-Fixture 'shared-method-id.trx' 120 -ShareFirstMethodDefinition
     $unrelatedOutput = New-Fixture 'unrelated-output.trx' 120 'unrelated-output'
@@ -293,8 +328,10 @@ try {
         $checked++
     }
     $summary = $proof | ConvertTo-Json -Depth 4
-    if ($summary -match [regex]::Escape($runId) -or $summary -match [regex]::Escape($firstExecutionId)) {
-        throw 'Private run or result identity escaped the evidence summary.'
+    if ($summary -match [regex]::Escape($runId) -or $summary -match [regex]::Escape($firstExecutionId) -or
+        $summary -match [regex]::Escape($declaredFixtureHost) -or
+        @($proof.scales | Where-Object { $null -ne $_.PSObject.Properties['declaredHost'] }).Count -ne 0) {
+        throw 'Private run, result or host identity escaped the evidence summary.'
     }
     # Keep a fresh TestRun ID but reuse one execution from another scale.
     $reused = New-Fixture 'reused-row-across-scales.trx' 144 -FirstExecutionId $firstExecutionId.ToUpperInvariant()
