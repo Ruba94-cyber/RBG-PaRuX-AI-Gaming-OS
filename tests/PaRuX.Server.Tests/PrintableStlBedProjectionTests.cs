@@ -128,7 +128,7 @@ public sealed class PrintableStlBedProjectionTests
         Assert.Contains("width.TextChanged += ClearResult;", control);
         Assert.Contains("depth.TextChanged += ClearResult;", control);
         Assert.Contains("height.TextChanged += ClearResult;", control);
-        Assert.Contains("scene.CompareBuildVolume", control);
+        Assert.Contains("scene.ReviewBuildVolume", control);
         Assert.DoesNotContain("Publish", control);
         Assert.DoesNotContain("Save", control);
     }

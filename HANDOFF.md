@@ -1,3 +1,9 @@
+## 2026-12-17 — Show per-axis clearance in the existing STL volume review
+
+The same full bounds now report signed millimeter spare or excess on X/Y/Z in both reviewed orientations. Exact fit is unchanged, tiny nonzero differences remain visibly signed, and no mesh or output is written/rotated. Exact synthetic geometry, BedProjection, viewport and wiring fixtures: 57/57 including representative clip/stand. Four complete changed C# files parsed cleanly; the broad 93-file syntax audit before this slice also found zero errors. Release-plan contracts: 7/7. Live WinUI, slicer and printer: NOT RUN.
+
+Base `51b5e38f7`.
+
 ## 2026-12-17 — Reject ambiguous consumed fields in each retained Android message
 
 The existing predecode snapshot check now extends descriptor-derived canonical member evidence to saved turns. A duplicate or aliased Role, Content, action or attachment field cannot overwrite typed history; unknown nested extensions stay inert. Exact Kotlin serialization/JUnit fixtures: 10/10 versus 9/10 on earlier source, with the six ambiguity fixtures in the new rejection test. Release-plan contracts: 7/7. Live Android, APK and phone-PC pairing: NOT RUN.

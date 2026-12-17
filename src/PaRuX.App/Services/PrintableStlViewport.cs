@@ -66,21 +66,39 @@ internal sealed class PrintableStlViewport
         TriangleCount = triangleCount;
     }
 
+    internal readonly record struct AxisClearance(double X, double Y, double Z)
+    {
+        internal bool Fits => X >= 0 && Y >= 0 && Z >= 0;
+
+        internal static string Describe(double margin, bool italian)
+        {
+            if (margin == 0) return italian ? "0 (a filo)" : "0 (exact)";
+            string sign = margin > 0 ? "+" : "−";
+            double magnitude = Math.Abs(margin);
+            if (magnitude < 0.1) return sign + (italian ? "(<0,1)" : "(<0.1)");
+            return sign + magnitude.ToString("0.#", CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US"));
+        }
+    }
+
+    internal readonly record struct BuildVolumeReview(AxisClearance Current, AxisClearance QuarterTurn)
+    {
+        internal PrintableBuildVolumeFit Fit => Current.Fits ? PrintableBuildVolumeFit.CurrentAxes
+            : QuarterTurn.Fits ? PrintableBuildVolumeFit.QuarterTurnOnBed : PrintableBuildVolumeFit.ExceedsVolume;
+    }
+
+    internal PrintableBuildVolumeFit CompareBuildVolume(string width, string depth, string height) =>
+        ReviewBuildVolume(width, depth, height)?.Fit ?? PrintableBuildVolumeFit.InvalidVolume;
+
     /// <summary>Compares full mesh extents with caller-entered usable volume. No positioning or slicer clearance is assumed.</summary>
-    internal PrintableBuildVolumeFit CompareBuildVolume(string width, string depth, string height)
+    internal BuildVolumeReview? ReviewBuildVolume(string width, string depth, string height)
     {
         if (!TryReadVolumeAxis(width, out double x) || !TryReadVolumeAxis(depth, out double y)
             || !TryReadVolumeAxis(height, out double z))
-            return PrintableBuildVolumeFit.InvalidVolume;
+            return null;
         double meshX = (double)_max.X - _min.X;
         double meshY = (double)_max.Y - _min.Y;
         double meshZ = (double)_max.Z - _min.Z;
-        if (meshZ <= z)
-        {
-            if (meshX <= x && meshY <= y) return PrintableBuildVolumeFit.CurrentAxes;
-            if (meshY <= x && meshX <= y) return PrintableBuildVolumeFit.QuarterTurnOnBed;
-        }
-        return PrintableBuildVolumeFit.ExceedsVolume;
+        return new(new(x - meshX, y - meshY, z - meshZ), new(x - meshY, y - meshX, z - meshZ));
     }
 
     private static bool TryReadVolumeAxis(string? input, out double value)

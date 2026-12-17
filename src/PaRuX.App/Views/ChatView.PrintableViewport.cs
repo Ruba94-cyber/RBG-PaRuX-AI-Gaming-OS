@@ -839,7 +839,8 @@ public sealed partial class ChatView
         compare.Click += (_, _) =>
         {
             if (!ownsView()) return;
-            result.Text = scene.CompareBuildVolume(width.Text, depth.Text, height.Text) switch
+            var review = scene.ReviewBuildVolume(width.Text, depth.Text, height.Text);
+            string summary = review?.Fit switch
             {
                 PrintableBuildVolumeFit.CurrentAxes => T("The mesh dimensions fit along the current axes.",
                     "Le dimensioni della mesh rientrano sugli assi attuali."),
@@ -850,6 +851,19 @@ public sealed partial class ChatView
                 _ => T("Enter three positive dimensions up to 10,000 mm, with at most one decimal digit.",
                     "Inserisci tre dimensioni positive fino a 10.000 mm, con al massimo una cifra decimale.")
             };
+            if (review is { } margins)
+            {
+                bool italian = T("en", "it") == "it";
+                string Axes(PrintableStlViewport.AxisClearance clearance) =>
+                    $"X {PrintableStlViewport.AxisClearance.Describe(clearance.X, italian)} · "
+                    + $"Y {PrintableStlViewport.AxisClearance.Describe(clearance.Y, italian)} · "
+                    + $"Z {PrintableStlViewport.AxisClearance.Describe(clearance.Z, italian)}";
+                summary += "\n" + T("Bounds difference in mm (+ spare, − over), rounded for display:",
+                    "Differenza d’ingombro in mm (+ margine, − eccedenza), arrotondata per la visualizzazione:")
+                    + "\n" + T("Current: ", "Attuale: ") + Axes(margins.Current)
+                    + "\n" + T("90° around Z: ", "90° attorno a Z: ") + Axes(margins.QuarterTurn);
+            }
+            if (ownsView()) result.Text = summary;
         };
         panel.Children.Add(new TextBlock
         {
