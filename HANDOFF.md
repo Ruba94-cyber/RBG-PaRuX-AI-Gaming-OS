@@ -1,3 +1,9 @@
+## 2026-12-17 — Report progress in the exact saved text-only storyboard
+
+The existing bilingual progress instruction reports current durable scene count and available positions after rechecking the same board, checkpoint and visit. It explicitly reports that no media or character reference is bound and does not save, render or invoke any new route. Exact managed and neighboring wiring: 124/124; three complete changed C# files parsed cleanly. Release-plan contracts: 7/7. WinUI/app acceptance: NOT RUN.
+
+Base `e9649c152`.
+
 ## 2026-12-17 — Keep a Corporate summary bound to exact artifact evidence
 
 The redacted summary cannot report exact artifact/member verification without the exact package hash, source commit, and Boolean member evidence. Enforced PASS also rejects contradictory recorded failures and type-coerced flags; intentionally unbound diagnostics stay distinct. Production AST synthetic suite plus eight new evidence cases passed; prior reporter falsely credited missing SHA. Release-plan contracts: 7/7. Live package, Windows, signatures and no-admin Corporate: NOT RUN.

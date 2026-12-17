@@ -241,6 +241,11 @@ internal static class TextStoryboardPlanning
             ? DescribeScenePair(pair.First, pair.Second, first, second) : null;
     }
 
+    internal static (int SceneCount, int RemainingSlots)? ReadSavedTextProgress(
+        Conversation owner, Conversation persisted, Storyboard reviewed) =>
+        IsExactSavedTextBoard(owner, persisted, reviewed)
+            ? (reviewed.Scenes.Count, MaximumScenes - reviewed.Scenes.Count) : null;
+
     private static bool IsExactSavedTextBoard(Conversation owner, Conversation persisted, Storyboard reviewed)
         => !owner.IsIncognito && !persisted.IsIncognito && owner.Id == persisted.Id
             && LocalStoryboardRenderArchive.IsCanonicalId(reviewed.ScopeId)

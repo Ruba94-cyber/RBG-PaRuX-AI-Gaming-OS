@@ -8,6 +8,47 @@ namespace PaRuX.Server.Tests;
 public sealed class TextStoryboardPlanningTests
 {
     [Theory]
+    [InlineData("Show storyboard progress?", 0)]
+    [InlineData("Mostra l’avanzamento dello storyboard.", 3)]
+    [InlineData("Mostra l'avanzamento dello storyboard", MaximumScenes)]
+    public void Normal_chat_reports_written_scenes_and_free_slots_only_for_the_exact_saved_text_board(string prompt, int count)
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        for (int i = 0; i < count; i++) Apply(owner, new("scene", $"Pier {i}|Still|Track left"));
+        string json = System.Text.Json.JsonSerializer.Serialize(owner);
+        var persisted = System.Text.Json.JsonSerializer.Deserialize<Conversation>(json)!;
+        var board = ReadTextStoryboard(owner).Active!;
+        var route = Parse(prompt, RouteKind.ChatNormal, hasTextStoryboard: true);
+        Assert.Equal(Story, route.Action);
+        Assert.Equal(ShowStoryboardProgress, ParseStoryCommand(route.Prompt).Operation);
+        Assert.Equal((count, MaximumScenes - count), TextStoryboardPlanning.ReadSavedTextProgress(owner, persisted, board));
+        Assert.Equal(json, System.Text.Json.JsonSerializer.Serialize(owner));
+        Assert.Equal(json, System.Text.Json.JsonSerializer.Serialize(persisted));
+        persisted.IsIncognito = true;
+        Assert.Null(TextStoryboardPlanning.ReadSavedTextProgress(owner, persisted, board));
+        persisted.IsIncognito = false;
+        Apply(owner, new(TextStoryRenameCommand, "New title"));
+        Assert.Null(TextStoryboardPlanning.ReadSavedTextProgress(owner, persisted, board));
+    }
+
+    [Fact]
+    public void Text_progress_stays_in_existing_general_chat_and_rechecks_saved_identity_without_saving()
+    {
+        string source = Source("ChatSession.TextStoryboard.cs");
+        int begin = source.IndexOf("private void ShowSavedTextStoryboardProgress", StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        string body = source[begin..source.IndexOf("private void CompareSavedTextStoryboardScenes", begin, StringComparison.Ordinal)];
+        Assert.Contains("command.Operation == ShowStoryboardProgress", source[..begin]);
+        Assert.Contains("ConversationRevision == visit && !owner.IsIncognito", body);
+        Assert.Contains("ReadSavedTextProgress(owner, checkpoint.Conversation, board)", body);
+        Assert.Contains("?.Identity != checkpoint.Identity", body);
+        Assert.Contains("persist: false", body);
+        Assert.DoesNotContain("SaveTextStoryboard", body);
+        Assert.DoesNotContain("RunTurnAsync", body);
+    }
+
+    [Theory]
     [InlineData("Compare storyboard scenes 1 and 2.")]
     [InlineData("Confronta le scene 1 e 2 dello storyboard.")]
     [InlineData("Compare storyboard scene named \"Pier\" with scene named \"Lamp\".")]

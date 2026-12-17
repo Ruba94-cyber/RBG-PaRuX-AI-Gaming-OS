@@ -24,6 +24,12 @@ public sealed partial class ChatSession
             return true;
         }
 
+        if (plan is not null && command.Operation == ShowStoryboardProgress)
+        {
+            ShowSavedTextStoryboardProgress(owner, visit, plan);
+            return true;
+        }
+
         if (plan is not null && command.Operation == ComparePromptEdit)
         {
             CompareSavedTextStoryboardPromptEdit(owner, visit, plan);
@@ -175,6 +181,32 @@ public sealed partial class ChatSession
         }
         return true;
     }
+    private void ShowSavedTextStoryboardProgress(Conversation owner, long visit, Storyboard board)
+    {
+        bool Current() => ReferenceEquals(Conversation, owner) && ConversationRevision == visit && !owner.IsIncognito
+            && !IsBusy && !_characterIntake && _comicDiscussion is null && !GamingManager.Current.IsActive;
+
+        lock (_persistGate)
+        {
+            if (!Current()) return;
+            var checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true);
+            if (!Current()) return;
+            if (checkpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                || TextStoryboardPlanning.ReadSavedTextProgress(owner, checkpoint.Conversation, board) is not { } progress)
+            {
+                RecordStoryNotice(T("Saved text storyboard progress could not be verified.",
+                    "Non è stato possibile verificare l’avanzamento dello storyboard testuale salvato."), error: true, persist: false);
+                return;
+            }
+
+            if (HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true)?.Identity != checkpoint.Identity
+                || !Current() || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)) return;
+            RecordStoryNotice(T($"Saved text storyboard: {board.Title}\nScenes written: {progress.SceneCount}/{MaximumScenes}. Slots left: {progress.RemainingSlots}.\nThis draft has no linked media or character reference.",
+                $"Storyboard testuale salvato: {board.Title}\nScene scritte: {progress.SceneCount}/{MaximumScenes}. Spazi disponibili: {progress.RemainingSlots}.\nQuesta bozza non ha media o riferimenti al personaggio associati."),
+                persist: false);
+        }
+    }
+
     private void CompareSavedTextStoryboardScenes(Conversation owner, long visit, Storyboard board, StoryCommand command)
     {
         bool Current() => ReferenceEquals(Conversation, owner) && ConversationRevision == visit && !owner.IsIncognito
