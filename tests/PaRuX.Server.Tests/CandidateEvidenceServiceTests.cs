@@ -948,6 +948,9 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData("winner", "ReviewOnly", "one_meets_policy_for_review")]
     [InlineData("tie", "NoWinner", "measured_throughput_tied")]
     [InlineData("latency-miss", "NoWinner", "no_unique_policy_qualified_leader")]
+    [InlineData("different-cache-zero", "NoWinner", "performance_cache_conditions_differ")]
+    [InlineData("different-cache-fraction", "NoWinner", "performance_cache_conditions_differ")]
+    [InlineData("same-cache-fraction", "ReviewOnly", "one_meets_policy_for_review")]
     [InlineData("complete-cohort", "ReviewOnly", "one_meets_policy_for_review")]
     [InlineData("missing-row", "NoWinner", "quality_insufficient_runs")]
     [InlineData("quality-challenger", "NoWinner", "quality_insufficient_runs")]
@@ -994,7 +997,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         CandidateEvidenceIdentity incumbent = (await _service.TryCaptureSnapshotAsync(
             activeCandidate.Key, "active.gguf", CancellationToken.None))!;
         CandidateEvidenceIdentity? second = null;
-        if (scenario is "complete-cohort" or "missing-row")
+        if (scenario is "complete-cohort" or "missing-row" or "different-cache-zero" or "different-cache-fraction" or "same-cache-fraction")
         {
             ModelDiscoveryCandidate secondCandidate = AddComparisonCandidate("org/second", "second.gguf");
             second = (await _service.TryCaptureSnapshotAsync(secondCandidate.Key, "second.gguf", CancellationToken.None))!;
@@ -1041,6 +1044,27 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
                 foreach (CandidatePerformanceSample repetition in sample.Samples)
                     repetition.CompletionMilliseconds = 450;
                 sample.Metrics.Single(metric => metric.Name == CandidatePerformanceMetric.CompletionMillisecondsId).Value = 450;
+            }
+            if (identity != incumbent && scenario is
+                ("different-cache-zero" or "different-cache-fraction" or "same-cache-fraction"))
+            {
+                // Both separately compare with the historical reference, which
+                // has no cache counters; only the declared challenger receipts
+                // establish whether a three-way throughput order is admissible.
+                CandidatePerformanceSample repetition = sample.Samples[1];
+                int reuse = identity == challenger ? 20 : scenario switch
+                {
+                    "different-cache-zero" => 0,
+                    "different-cache-fraction" => 10,
+                    _ => 40
+                };
+                if (scenario == "same-cache-fraction" && identity == second)
+                {
+                    repetition.PromptTokens = 40;
+                    repetition.PromptMilliseconds = 200;
+                }
+                repetition.CachedPromptTokens = reuse;
+                repetition.WholePromptTokens = repetition.PromptTokens + reuse;
             }
             sample.Environment = performance;
             sample.RecordedUtc = Now.AddSeconds(scenario == "future-speed" && identity == challenger ? 1 : -1);
@@ -1194,7 +1218,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             selection, fence, CancellationToken.None, ScopeStillCurrent, trending);
         Assert.Equal(disposition, result.Disposition);
         Assert.Equal(reason, result.ReasonCode);
-        if (scenario is "winner" or "tie" or "complete-cohort" or "trending-match" or "latency-miss" or "stable-adapter")
+        if (scenario is "winner" or "tie" or "complete-cohort" or "same-cache-fraction" or "trending-match" or "latency-miss" or "stable-adapter")
         {
             Assert.Equal(identities.Count, result.Items.Count);
             Assert.Equal(new DateTimeOffset(Now), result.VerifiedUtc);

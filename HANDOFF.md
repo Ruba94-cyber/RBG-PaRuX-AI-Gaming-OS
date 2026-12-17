@@ -1,3 +1,8 @@
+## 2026-12-17 — Compare cache conditions across the exact measured shortlist
+
+- BIC-16: Two measured challengers with known contradictory cache conditions cannot enter the same visible rank merely because the older incumbent's cache accounting is unknown. The existing per-repetition accounting also permits equal fractions where tokenizer totals differ. Single-challenger policy, execution and routing authority are unchanged.
+- Validation against the patch on e4f9233: 127/127 focused exact evaluator, shortlist, on-disk fixture and plan cases, compared with 125/127 prior; both known contradictory scenarios were previously accepted. Actual model, runtime, network and Windows benchmark: NOT RUN.
+
 ## 2026-12-17 — Recheck Playnite closure before confirming the foreground return
 
 - The passive ControllerSwitchReturn observation treats the first focus match as a candidate. The same exact PaRuX foreground window must bracket a fresh Playnite closure and unchanged monitor topology before the deadline. Replacement, timing, unavailable or changed observations cannot certify return. No startup, focus, input or TV-setting behavior is changed.

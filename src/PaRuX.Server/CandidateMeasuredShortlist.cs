@@ -190,6 +190,14 @@ internal sealed partial class CandidateEvidenceService
                 });
             }
 
+            // Pairing each challenger with a reference whose cache accounting
+            // is unknown does not make the challengers comparable to each
+            // other. Do not rank or publish a verified leader across a known
+            // mismatch in a matched repetition of the same workload.
+            if (subjects.Count == 3 && CandidateUtilityComparisonEvaluator.CacheConditionsDiffer(
+                    subjects[1].Performance!, subjects[2].Performance!))
+                return CandidateMeasuredShortlistResult.Refuse("performance_cache_conditions_differ");
+
             CandidateLaunchHost? host = await exactFence.CaptureHostForLaunchAsync(launch, ct).ConfigureAwait(false);
             if (host is null && !ReferenceEquals(launch, exactFence.ReadVerifiedLaunch()))
                 return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");

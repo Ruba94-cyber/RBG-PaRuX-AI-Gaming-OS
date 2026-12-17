@@ -92,11 +92,8 @@ internal static class CandidateUtilityComparisonEvaluator
         // describe the same share of work with different token totals.
         // Missing counts and equal shares prove neither a cold runtime nor
         // independent cache histories.
-        for (int index = 0; index < candidate.Performance.Samples.Count; index++)
-        {
-            if (CacheConditionsDiffer(candidate.Performance.Samples[index], referenceCandidate.Performance.Samples[index]))
-                return NoWinner("performance_cache_conditions_differ");
-        }
+        if (CacheConditionsDiffer(candidate.Performance, referenceCandidate.Performance))
+            return NoWinner("performance_cache_conditions_differ");
 
         // PerformanceReady pins both sides to the same workload and repetition count.
         // Compare equal-sized totals directly; averaging doubles before applying the
@@ -119,6 +116,16 @@ internal static class CandidateUtilityComparisonEvaluator
         return marginMet
             ? new(CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin, "candidate_meets_reference_margin", decodeSpeed)
             : new(CandidateUtilityComparisonDisposition.NoWinner, "candidate_does_not_meet_reference_margin", decodeSpeed);
+    }
+
+    // Called after existing performance eligibility has attested the
+    // same workload and repetition count for the compared records.
+    internal static bool CacheConditionsDiffer(CandidatePerformanceEvidence left, CandidatePerformanceEvidence right)
+    {
+        for (int index = 0; index < left.Samples.Count; index++)
+            if (CacheConditionsDiffer(left.Samples[index], right.Samples[index]))
+                return true;
+        return false;
     }
 
     private static bool CacheConditionsDiffer(CandidatePerformanceSample challenger, CandidatePerformanceSample reference)
