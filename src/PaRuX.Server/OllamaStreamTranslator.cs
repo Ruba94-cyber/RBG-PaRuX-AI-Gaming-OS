@@ -29,6 +29,7 @@ internal sealed class OllamaStreamTranslator : Stream
     private JsonArray? _completedToolProposals;
     private bool _confirmedToolStream;
     private int _logprobTokens;
+    private readonly OllamaStructuredCompletion? _structuredOutput;
     private readonly StringBuilder _pending = new();
     private string? _doneReason;
     private bool _doneReasonConflict;
@@ -59,7 +60,8 @@ internal sealed class OllamaStreamTranslator : Stream
     {
     }
 
-    internal OllamaStreamTranslator(Stream destination, string model, bool generate, bool includeThinking, bool includeLogprobs, int? requestedTopLogprobs, HashSet<string>? offeredTools = null)
+    internal OllamaStreamTranslator(Stream destination, string model, bool generate, bool includeThinking, bool includeLogprobs, int? requestedTopLogprobs, HashSet<string>? offeredTools = null,
+        OllamaStructuredFormat requestedFormat = OllamaStructuredFormat.None)
     {
         _destination = destination;
         _model = model;
@@ -67,6 +69,8 @@ internal sealed class OllamaStreamTranslator : Stream
         _includeThinking = includeThinking;
         _includeLogprobs = includeLogprobs;
         _requestedTopLogprobs = requestedTopLogprobs;
+        if (requestedFormat != OllamaStructuredFormat.None)
+            _structuredOutput = new OllamaStructuredCompletion(requestedFormat);
         if (offeredTools != null) _toolProposals = new OllamaStreamToolProposals(offeredTools);
         _createdAt = DateTime.UtcNow.ToString("o");
     }
@@ -75,6 +79,8 @@ internal sealed class OllamaStreamTranslator : Stream
     internal bool WroteAnyContent { get; private set; }
 
     internal bool HasLogprobs => _logprobTokens > 0;
+    internal bool StructuredOutputIsComplete =>
+        _structuredOutput?.IsComplete(_completedToolProposals is { Count: > 0 }) ?? true;
 
     public override bool CanRead => false;
     public override bool CanSeek => false;
@@ -83,10 +89,12 @@ internal sealed class OllamaStreamTranslator : Stream
     public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
     public override void Flush()
     {
-        if (WroteAnyContent || (!_includeLogprobs && _toolProposals == null)) _destination.Flush();
+        if (WroteAnyContent || !WithholdsUnstartedFlush) _destination.Flush();
     }
+    private bool WithholdsUnstartedFlush => _includeLogprobs || _toolProposals != null || _structuredOutput != null;
+
     public override Task FlushAsync(CancellationToken cancellationToken) =>
-        !WroteAnyContent && (_includeLogprobs || _toolProposals != null)
+        !WroteAnyContent && WithholdsUnstartedFlush
             ? Task.CompletedTask : _destination.FlushAsync(cancellationToken);
     public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
@@ -135,6 +143,8 @@ internal sealed class OllamaStreamTranslator : Stream
         _toolProposals?.Observe(message);
         if (parsed == null) return SseSignal.None;
         ObserveDispatchedMessage(parsed);
+        if (parsed.Content is { Length: > 0 } content && _structuredOutput?.Append(content) == false)
+            throw new IOException(OllamaStructuredCompletion.InvalidResult);
 
         if (_includeLogprobs && parsed.Content is { Length: > 0 } && parsed.Logprobs is not { Count: > 0 })
             throw new IOException(OllamaLogprobs.Unavailable);

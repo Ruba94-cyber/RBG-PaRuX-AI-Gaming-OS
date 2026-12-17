@@ -1,3 +1,8 @@
+## 2026-12-17 — Do not mark incomplete structured Ollama-compatible replies as successful
+
+- BIC-05: When the caller requests a structured format on compatible [Chat](https://docs.ollama.com/api/chat) or [Generate](https://docs.ollama.com/api/generate), the translator requires one complete bounded JSON response before clean completion. Duplicate keys, partial values and text outside the JSON cannot produce success. Existing tools-only and ordinary text behavior remain; an already exposed partial stream ends in an error. This validates JSON shape, not full JSON Schema conformance.
+- Validation against the patch on source matching 86dcbb2: 19/19 exact managed buffered and stream translator/wiring cases versus 11/19 substituting prior buffered behavior with a compile-only adapter. Seven plan contracts and changed source syntax passed. Actual Ollama SDK/provider, hosted transport and native inference: NOT RUN.
+
 ## 2026-12-17 — Compare direct saved input wiring between workflow versions
 
 - PRX-AUTO: When a step retains the same direct dependencies, the exact version comparison distinguishes changed saved text in those inputs from a change in their own dependency positions or order. Output is bounded and labels direct evidence only. No raw detail, transitive runtime inference, save, dispatch or mutation was added.

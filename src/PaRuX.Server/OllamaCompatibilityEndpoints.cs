@@ -498,6 +498,7 @@ public static class OllamaCompatibilityEndpoints
         bool includeLogprobs;
         bool requiresManagedReasoningReplay;
         int? requestedTopLogprobs;
+        OllamaStructuredFormat requestedFormat;
         string openAiRequest;
         HashSet<string>? offeredTools = null;
         try
@@ -509,6 +510,7 @@ public static class OllamaCompatibilityEndpoints
             stream = ReadCompletionFlag(request, "stream", defaultValue: true);
             openAiRequest = TranslateCompletionRequest(request, logicalModel, generate,
                 allowManagedReasoningReplay: !stream, out requiresManagedReasoningReplay);
+            requestedFormat = OllamaStructuredCompletion.ForRequest(request["format"]);
             includeThinking = ReadCompletionFlag(request, "think", defaultValue: false);
             includeLogprobs = ReadCompletionFlag(request, "logprobs", defaultValue: false);
             requestedTopLogprobs = request["top_logprobs"] is JsonValue top && top.TryGetValue(out int count) ? count : null;
@@ -550,7 +552,7 @@ public static class OllamaCompatibilityEndpoints
             }
 
             string frame;
-            try { frame = FrameFromOpenAi(logicalModel, DateTime.UtcNow.ToString("o"), buffered.Body, generate, includeThinking, includeLogprobs, requestedTopLogprobs, offeredTools); }
+            try { frame = FrameWithStructuredFormat(logicalModel, DateTime.UtcNow.ToString("o"), buffered.Body, generate, includeThinking, includeLogprobs, requestedTopLogprobs, offeredTools, requestedFormat); }
             catch (OllamaCompatibilityException ex)
             {
                 response.StatusCode = StatusCodes.Status502BadGateway;
@@ -567,7 +569,8 @@ public static class OllamaCompatibilityEndpoints
         response.Headers.CacheControl = "no-cache";
         response.Headers["X-Accel-Buffering"] = "no";
 
-        var translator = new OllamaStreamTranslator(response.Body, logicalModel, generate, includeThinking, includeLogprobs, requestedTopLogprobs, offeredTools);
+        var translator = new OllamaStreamTranslator(response.Body, logicalModel, generate, includeThinking, includeLogprobs,
+            requestedTopLogprobs, offeredTools, requestedFormat);
         LocalApiCompletionResult streamed = await localApi.StreamOllamaAsync(WithStreaming(openAiRequest), translator, ct);
 
         if (streamed.StatusCode >= 400 && !translator.WroteAnyContent)
@@ -592,6 +595,19 @@ public static class OllamaCompatibilityEndpoints
             {
                 response.StatusCode = StatusCodes.Status502BadGateway;
                 await response.WriteAsJsonAsync(new { error = OllamaLogprobs.Unavailable }, cancellationToken: ct);
+            }
+            return;
+        }
+
+        if (!translator.StructuredOutputIsComplete)
+        {
+            if (translator.WroteAnyContent)
+                await translator.WriteErrorAsync(OllamaStructuredCompletion.InvalidResult, ct);
+            else
+            {
+                response.StatusCode = StatusCodes.Status502BadGateway;
+                response.ContentType = "application/json";
+                await response.WriteAsJsonAsync(new { error = OllamaStructuredCompletion.InvalidResult }, cancellationToken: ct);
             }
             return;
         }
@@ -1213,7 +1229,13 @@ public static class OllamaCompatibilityEndpoints
 
     private static string FrameFromOpenAi(
         string model, string createdAt, string openAiBody, bool generate, bool includeThinking, bool includeLogprobs, int? requestedTopLogprobs,
-        IReadOnlySet<string>? offeredTools)
+        IReadOnlySet<string>? offeredTools) =>
+        FrameWithStructuredFormat(model, createdAt, openAiBody, generate, includeThinking, includeLogprobs,
+            requestedTopLogprobs, offeredTools, OllamaStructuredFormat.None);
+
+    internal static string FrameWithStructuredFormat(
+        string model, string createdAt, string openAiBody, bool generate, bool includeThinking, bool includeLogprobs, int? requestedTopLogprobs,
+        IReadOnlySet<string>? offeredTools, OllamaStructuredFormat requestedFormat)
     {
         using JsonDocument document = ParseBufferedReply(openAiBody);
         JsonElement root = document.RootElement;
@@ -1275,6 +1297,9 @@ public static class OllamaCompatibilityEndpoints
         // text without requested thinking or supported tool calls is not a reply.
         if (text.ValueKind != JsonValueKind.String && string.IsNullOrEmpty(thinking) && !hasToolCalls)
             throw new OllamaCompatibilityException("local model did not return usable buffered assistant content");
+
+        if (!OllamaStructuredCompletion.IsValid(requestedFormat, content, hasToolCalls))
+            throw new OllamaCompatibilityException(OllamaStructuredCompletion.InvalidResult);
 
         var payload = new JsonObject
         {
