@@ -14,7 +14,10 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int Completion, int? C
             using JsonDocument document = JsonDocument.Parse(data, new JsonDocumentOptions
             { MaxDepth = 12, AllowDuplicateProperties = false });
             JsonElement root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || HasCaseAlias(root, "usage", "choices", "id", "model")
+            if (root.ValueKind != JsonValueKind.Object || HasCaseAlias(root, "usage", "choices", "id", "model", "error")
+                || root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null
+                || !root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array
+                || choices.GetArrayLength() != 0
                 || !root.TryGetProperty("usage", out var usage)
                 || usage.ValueKind != JsonValueKind.Object
                 || HasCaseAlias(usage, "prompt_tokens", "completion_tokens", "total_tokens")
@@ -102,7 +105,7 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int Completion, int? C
 internal sealed class ExternalChatUsageIdentity
 {
     private const int MaximumIdCharacters = 256;
-    private static readonly string[] FrameEvidenceFields = ["usage", "choices", "id", "model"];
+    private static readonly string[] FrameEvidenceFields = ["usage", "choices", "id", "model", "error"];
     private static readonly string[] ChoiceEvidenceFields = ["index", "finish_reason", "delta", "text", "message"];
     private static readonly string[] DeltaOutputFields =
         ["role", "content", "reasoning_content", "reasoning", "thinking", "tool_calls", "function_call", "refusal", "audio"];
@@ -123,7 +126,11 @@ internal sealed class ExternalChatUsageIdentity
 
         try
         {
-            if (frame.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, FrameEvidenceFields)))
+            // Do not certify any report after a frame that carries
+            // contradictory failure metadata, even if the UI could keep
+            // rendering earlier text. An alias cannot act as absent evidence.
+            if (frame.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, FrameEvidenceFields))
+                || frame["error"] is not null)
             {
                 _ambiguous = true;
                 return;

@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep exact provider token counts off contradictory response frames
+
+- BIC-11: An OpenAI-compatible stream can no longer certify exact usage when a canonical non-null error or ambiguous error alias appears before or in the final report. The parsed usage report requires the explicit empty choices envelope. Earlier visible output, model/ID binding and existing transport behavior are unchanged; missing or contradictory accounting is not a measured zero.
+- Validation against the patch on source matching 3d2bba1: 208/208 focused exact stream/UTF-8 reader, usage and plan checks versus 196/208 substituting the prior accounting. Live provider, account, model inference and Windows: NOT RUN.
+
 ## 2026-12-17 — Keep exact-file symbol navigation on its reviewed Core
 
 - BIC-10: File outline and in-file search reached from an attested Saved Symbols match now go through the same Core and original scope. A replacement process cannot inherit the match even at the same endpoint. Dependent navigation and restore refuse stale sources; ordinary legacy whole-repository browsing remains read-only. No source body or live index is loaded through this change.

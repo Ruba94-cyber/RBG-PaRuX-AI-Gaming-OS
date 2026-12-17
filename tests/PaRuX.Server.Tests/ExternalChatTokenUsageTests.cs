@@ -124,6 +124,49 @@ public sealed class ExternalChatTokenUsageTests
         Assert.Equal(7, usage.CachedPrompt);
     }
 
+    [Theory]
+    [InlineData("""{"choices":[]}""", true)]
+    [InlineData("""{"choices":[],"error":null}""", true)]
+    [InlineData("""{"choices":[],"error":{"message":"provider failure"}}""", false)]
+    [InlineData("""{"choices":[],"error":false}""", false)]
+    [InlineData("""{"choices":[],"error":""}""", false)]
+    [InlineData("""{"choices":[],"Error":{"message":"provider failure"}}""", false)]
+    [InlineData("""{"choices":[],"error":null,"ERROR":null}""", false)]
+    [InlineData("""{"choices":[{"index":0}]}""", false)]
+    [InlineData("""{"choices":null}""", false)]
+    [InlineData("{}", false)]
+    public void A_report_requires_an_empty_success_envelope_to_certify_exact_usage(string envelope, bool exact)
+    {
+        JsonObject frame = JsonNode.Parse(envelope)!.AsObject();
+        frame["usage"] = new JsonObject { ["prompt_tokens"] = 24, ["completion_tokens"] = 3, ["total_tokens"] = 27 };
+        var seen = new ExternalChatUsageIdentity();
+        seen.Observe(JsonNode.Parse("""{"choices":[{"index":0,"finish_reason":"stop"}]}""")!.AsObject(), false);
+        seen.Observe(frame, ExternalChatUsageIdentity.IsTerminalUsageFrame(frame));
+        Assert.Equal(exact, seen.CanPublish);
+        var report = ExternalChatTokenUsage.ReadFinalReport(frame.ToJsonString());
+        Assert.Equal(exact, report is not null);
+        if (exact)
+        {
+            Assert.Equal(24, report!.Prompt);
+            Assert.Equal(3, report.Completion);
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"error":null}""", true)]
+    [InlineData("""{"error":{"message":"provider error"}}""", false)]
+    [InlineData("""{"Error":{"message":"provider error"}}""", false)]
+    [InlineData("""{"Error":null}""", false)]
+    [InlineData("""{"choices":[{"index":0,"delta":{"content":"visible"}}],"ERROR":false}""", false)]
+    public void A_clean_later_report_cannot_certify_counts_after_earlier_failure_evidence(string earlier, bool exact)
+    {
+        var seen = new ExternalChatUsageIdentity();
+        seen.Observe(JsonNode.Parse(earlier)!.AsObject(), false);
+        seen.Observe(JsonNode.Parse("""{"choices":[{"index":0,"finish_reason":"stop"}]}""")!.AsObject(), false);
+        seen.Observe(JsonNode.Parse(Report("""{"cached_tokens":7}"""))!.AsObject(), true);
+        Assert.Equal(exact, seen.CanPublish);
+    }
+
     [Fact]
     public void Alternate_casing_cannot_hide_reported_reasoning_detail()
     {
