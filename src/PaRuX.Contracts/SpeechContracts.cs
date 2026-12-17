@@ -59,14 +59,16 @@ public sealed class TranscribeRequest
     /// <summary>Base64-encoded audio (wav/mp3/etc - decoded by the Python side via soundfile/ffmpeg).</summary>
     public string AudioBase64 { get; set; } = string.Empty;
     public string FileName { get; set; } = "audio.wav";
-    /// <summary>ISO 639-1 code, empty for auto-detect.</summary>
+    /// <summary>Optional legacy language hint. The built-in Parakeet path does not use this hint.</summary>
     public string Language { get; set; } = string.Empty;
 }
 
 public sealed class TranscribeResponse
 {
     public string Text { get; set; } = string.Empty;
+    /// <summary>Detected language when supported. The built-in Parakeet path leaves this empty.</summary>
     public string LanguageDetected { get; set; } = string.Empty;
+    /// <summary>Worker processing time, not the duration of the submitted audio; zero when unavailable.</summary>
     public double DurationSeconds { get; set; }
 }
 

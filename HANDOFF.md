@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep transcription language and elapsed time truthful
+
+- BIC-13: The built-in Parakeet path uses the documented text result from [Transformers ASR](https://huggingface.co/docs/transformers/main/en/main_classes/pipelines#transformers.AutomaticSpeechRecognitionPipeline) rather than an arbitrary string conversion or the supplied language hint as detection. Create labels a valid elapsed measurement as processing time. Missing legacy timing and silent speech remain valid; malformed or contradictory results cannot become transcripts or trigger a replacement run.
+- Validation against the patch on source matching 25d40b4: 19/19 exact managed parser and wiring cases versus 5/19 using earlier response and wiring behavior, plus seven plan contracts. Changed C# and embedded Python syntax parsed. Actual voice runtime, native microphone/ASR and Windows: NOT RUN.
+
 ## 2026-12-17 — Bind 50,000-file metrics to the exact passing execution
 
 - BIC-10: The verifier now joins the exact named VSTest result, method execution and one test entry, then accepts only its single flat output. Missing or detached identities and contradictory nested failures cannot become benchmark evidence. Workload, current metrics and scheduling are unchanged.

@@ -238,8 +238,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
             {
                 result = await GetWorker("transcribe").ExecuteAsync(new
                 {
-                    audioPath,
-                    language = request.Language ?? string.Empty
+                    audioPath
                 }, ct, TimeSpan.FromMinutes(3), generation).ConfigureAwait(false);
             }
             catch (LocalSttAssetsUnavailableException)
@@ -252,15 +251,12 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
             {
                 EnsureInferenceAllowed();
                 _admission.Check(generation);
-                result = await RunTranscribeOneShotAsync(audioPath, request.Language ?? string.Empty, ct, generation).ConfigureAwait(false);
+                result = await RunTranscribeOneShotAsync(audioPath, ct, generation).ConfigureAwait(false);
             }
 
-            return new TranscribeResponse
-            {
-                Text = result.GetProperty("text").GetString() ?? string.Empty,
-                LanguageDetected = result.TryGetProperty("language", out JsonElement lang) ? lang.GetString() ?? string.Empty : string.Empty,
-                DurationSeconds = result.TryGetProperty("duration", out JsonElement dur) ? dur.GetDouble() : 0
-            };
+            ct.ThrowIfCancellationRequested();
+            _admission.Check(generation);
+            return SpeechTranscriptionCompletion.Read(result);
         }
         finally
         {
@@ -333,10 +329,10 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
     /// Requests created before Gaming carry invalid generations and cannot revive.</summary>
     public void AllowWorkersAfterGaming() => _admission.ReopenAfterGaming();
 
-    private async Task<JsonElement> RunTranscribeOneShotAsync(string audioPath, string language, CancellationToken ct, long generation)
+    private async Task<JsonElement> RunTranscribeOneShotAsync(string audioPath, CancellationToken ct, long generation)
     {
         (int exitCode, string stdout, string stderr) = await RunCapturedAsync(VenvPython,
-            ["-I", "-X", "utf8", ScriptPath, "transcribe", audioPath, language], ct, TimeSpan.FromMinutes(3),
+            ["-I", "-X", "utf8", ScriptPath, "transcribe", audioPath], ct, TimeSpan.FromMinutes(3),
             admission: _admission, generation: generation, onlyLocalProbe: true);
         if (exitCode != 0) throw new InvalidOperationException("Transcription failed: " + Trim(stderr.Length > 0 ? stderr : stdout));
         return ParseLastJsonObject(stdout);
@@ -626,7 +622,7 @@ def load_stt():
             raise
 
 
-def transcribe(asr, audio_path, language):
+def transcribe(asr, audio_path):
     start = time.monotonic()
     recognizer, assets = asr
     assets.require_current()
@@ -636,8 +632,9 @@ def transcribe(asr, audio_path, language):
     finally:
         assets.require_current()
     elapsed = time.monotonic() - start
-    text = result['text'] if isinstance(result, dict) else str(result)
-    return {'text': text, 'language': language or '', 'duration': elapsed}
+    if not isinstance(result, dict) or not isinstance(result.get('text'), str):
+        raise RuntimeError('The local recognizer did not return transcript text.')
+    return {'text': result['text'], 'duration': elapsed}
 
 
 def load_tts_modules():
@@ -686,7 +683,7 @@ if mode == 'transcribe':
     try:
         asr = load_stt()
         try:
-            payload = transcribe(asr, sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else '')
+            payload = transcribe(asr, sys.argv[2])
         finally:
             asr[1].close()
     except LocalSttAssetsUnavailable as exc:
@@ -712,7 +709,7 @@ elif mode == 'worker-transcribe':
         for line in sys.stdin:
             try:
                 request = json.loads(line)
-                payload = transcribe(asr, request['audioPath'], request.get('language', ''))
+                payload = transcribe(asr, request['audioPath'])
                 payload['ok'] = True
                 print(json.dumps(payload), flush=True)
             except LocalSttAssetsUnavailable:

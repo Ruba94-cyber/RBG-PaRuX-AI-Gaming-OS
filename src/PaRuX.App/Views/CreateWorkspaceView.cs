@@ -1513,7 +1513,10 @@ namespace PaRuX.Views
                 SetTranscriptionText(result.Text);
                 outcome = T("Transcription completed locally", "Trascrizione completata in locale")
                     + (string.IsNullOrWhiteSpace(result.LanguageDetected) ? "." : T(" · language ", " · lingua ") + result.LanguageDetected + ".");
-                _lastOutput.Text = T("Transcribed: ", "Trascritto: ") + Path.GetFileName(source) + " · " + result.DurationSeconds.ToString("0.0") + "s";
+                _lastOutput.Text = T("Transcribed: ", "Trascritto: ") + Path.GetFileName(source)
+                    + (double.IsFinite(result.DurationSeconds) && result.DurationSeconds > 0
+                        ? T(" · processed in ", " · elaborato in ") + result.DurationSeconds.ToString("0.0") + " s"
+                        : string.Empty);
             }
             catch (OperationCanceledException) { outcome = T("Transcription cancelled.", "Trascrizione annullata."); }
             catch (InvalidDataException)
