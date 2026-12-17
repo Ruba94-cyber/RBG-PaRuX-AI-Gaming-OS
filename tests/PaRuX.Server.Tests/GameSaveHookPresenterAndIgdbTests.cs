@@ -8,6 +8,79 @@ public sealed class GameSaveHookPresenterTests
     private static GameSaveRestorePlanDto Plan(params (string Name, string Action)[] items) =>
         new("id", true, "ok", items.Select(i => new GameSaveRestoreItemDto(i.Name, 10, i.Action)).ToList());
 
+    private static GameSaveRestorePlanDto? CaptureReview(GameSaveRestorePlanDto plan, string expectedId)
+    {
+        var method = typeof(GameSaveHookPresenter).GetMethod("CaptureRestoreReview");
+        Assert.NotNull(method);
+        return (GameSaveRestorePlanDto?)method.Invoke(null, new object[] { plan, expectedId });
+    }
+
+    [Fact]
+    public void Complete_exact_noop_preview_keeps_its_snapshot_without_leading_to_any_write()
+    {
+        var rows = new[] { new GameSaveRestoreItemDto("one folder/slot.dat", 0, "unchanged") };
+        var plan = new GameSaveRestorePlanDto("exact", true, "ok", rows) { ReviewedFingerprint = new('a', 64) };
+        var reviewed = Assert.IsType<GameSaveRestorePlanDto>(CaptureReview(plan, "exact"));
+        rows[0] = new("other.dat", 5, "overwrite");
+        var summary = GameSaveHookPresenter.Summarize(reviewed);
+        Assert.Equal((0, 0, 1), (summary.Create, summary.Overwrite, summary.Unchanged));
+        Assert.Equal("one folder/slot.dat", Assert.Single(reviewed.Items).Name);
+        Assert.Equal(plan.ReviewedFingerprint, reviewed.ReviewedFingerprint);
+    }
+
+    [Theory]
+    [InlineData("foreign-id")]
+    [InlineData("missing-fingerprint")]
+    [InlineData("noncanonical-fingerprint")]
+    [InlineData("empty-items")]
+    [InlineData("unknown")]
+    [InlineData("duplicate")]
+    [InlineData("unsafe-label")]
+    [InlineData("negative-size")]
+    [InlineData("oversized-total")]
+    [InlineData("overlong-name")]
+    [InlineData("null-row")]
+    [InlineData("too-many")]
+    public void Ambiguous_or_incomplete_restore_review_can_never_claim_that_the_folder_matches(string scenario)
+    {
+        var plan = Plan(("slot.dat", "unchanged")) with { ReviewedFingerprint = new('a', 64) };
+        var changed = scenario switch
+        {
+            "foreign-id" => plan with { Id = "foreign" },
+            "missing-fingerprint" => plan with { ReviewedFingerprint = null },
+            "noncanonical-fingerprint" => plan with { ReviewedFingerprint = new('A', 64) },
+            "empty-items" => plan with { Items = [] },
+            "unknown" => plan with { Items = [new("save/slot.dat", 0, "unconfirmed")] },
+            "duplicate" => plan with { Items = [new("slot.dat", 0, "unchanged"), new("sLoT.dat", 0, "overwrite")] },
+            "unsafe-label" => plan with { Items = [new("slot.dat\n+ other.dat", 0, "unchanged")] },
+            "negative-size" => plan with { Items = [new("slot.dat", -1, "unchanged")] },
+            "oversized-total" => plan with { Items = [new("one.dat", 512L * 1024 * 1024, "unchanged"), new("two.dat", 1, "unchanged")] },
+            "overlong-name" => plan with { Items = [new(new string('x', 513), 0, "unchanged")] },
+            "null-row" => plan with { Items = [null!] },
+            _ => plan with { Items = Enumerable.Range(1, 513).Select(i => new GameSaveRestoreItemDto(i + ".dat", 0, "unchanged")).ToArray() }
+        };
+        Assert.Null(CaptureReview(changed, "id"));
+    }
+
+    [Fact]
+    public void Exact_preview_admission_precedes_noop_confirmation_and_any_existing_restore_dispatch()
+    {
+        const string relative = "src/PaRuX.App/Views/GameSaveBackupPanel.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, relative))) directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, relative));
+        int begin = view.IndexOf("private async Task RestoreAsync(", StringComparison.Ordinal);
+        int end = view.IndexOf("private async Task VerifyAsync(", begin, StringComparison.Ordinal);
+        string restore = view[begin..end];
+        int gate = restore.IndexOf("GameSaveHookPresenter.CaptureRestoreReview(plan.Value, id)", StringComparison.Ordinal);
+        int noop = restore.IndexOf("The folder already matches this backup.", StringComparison.Ordinal);
+        int confirmation = restore.IndexOf("GameSaveHookPresenter.ConfirmationText(review, Italian)", StringComparison.Ordinal);
+        int dispatch = restore.IndexOf("RestoreGameSaveAsync(id, target, review.ReviewedFingerprint!", StringComparison.Ordinal);
+        Assert.True(gate >= 0 && noop > gate && confirmation > noop && dispatch > confirmation);
+        Assert.Contains("await confirmation.ShowAsync() != ContentDialogResult.Primary", restore[confirmation..dispatch]);
+    }
+
     [Fact]
     public void Confirmation_states_the_counts_and_the_safety_guarantees()
     {

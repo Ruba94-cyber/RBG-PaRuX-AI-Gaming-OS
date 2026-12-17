@@ -1,3 +1,9 @@
+## 2026-12-17 — Validate the complete exact plan before claiming a backup matches
+
+The existing folder-match and restore-confirmation paths use the same immutable and bounded preview, matched on backup ID and canonical fingerprint. Unknown, duplicated, unsafe, missing and over-budget rows are refused. Zero-byte files remain valid and the existing explicit restore confirmation and Core request are unchanged. Source-linked selected cases passed 36/36 vs 22/36, three complete C# files parsed cleanly and release-plan contracts passed 7/7. No native Windows, live save data or restore operation ran.
+
+Base `3aaf7d0ad`.
+
 ## 2026-12-17 — Allow counterbalanced same-device comparison runs
 
 The owner can opt into a separate competitor-first run using the existing identical per-stack workload and optional manual handoff. Default PaRuX-first, benchmark evidence and winner rules remain unchanged. The v13 summary binds the actual order and explicitly does not certify thermal state, residency or order independence. Four inert exact orchestration cases passed; the selected matrix/clock/report fixture passed 267/267 and in-memory transport 12/12. Both scripts parsed and release-plan contracts passed 7/7. No live stacks, hardware, process handoff or benchmark measurements ran.

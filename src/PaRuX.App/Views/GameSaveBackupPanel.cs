@@ -548,17 +548,16 @@ internal sealed class GameSaveBackupPanel : StackPanel
                 _status.Text = T("Restore refused, nothing was changed: ", "Ripristino rifiutato, nulla è stato modificato: ") + plan.Value.Message;
                 return;
             }
-            var (create, overwrite, _, _) = GameSaveHookPresenter.Summarize(plan.Value);
-            if (create + overwrite == 0)
-            {
-                _status.Text = T("The folder already matches this backup. Nothing to restore.", "La cartella coincide già con questo backup. Niente da ripristinare.");
-                return;
-            }
-            if (plan.Value.ReviewedFingerprint is not { Length: 64 } fingerprint ||
-                !string.Equals(plan.Value.Id, id, StringComparison.Ordinal))
+            if (GameSaveHookPresenter.CaptureRestoreReview(plan.Value, id) is not { } review)
             {
                 _status.Text = T("PaRuX could not verify this preview. Refresh or update the Core before restoring.",
                     "PaRuX non ha potuto verificare questa anteprima. Aggiorna i dati o il Core prima di ripristinare.");
+                return;
+            }
+            var (create, overwrite, _, _) = GameSaveHookPresenter.Summarize(review);
+            if (create + overwrite == 0)
+            {
+                _status.Text = T("The folder already matches this backup. Nothing to restore.", "La cartella coincide già con questo backup. Niente da ripristinare.");
                 return;
             }
             var confirmation = new ContentDialog
@@ -572,7 +571,7 @@ internal sealed class GameSaveBackupPanel : StackPanel
                     Content = new TextBlock
                     {
                         Text = T("Target folder: ", "Cartella di destinazione: ") + target + "\n\n" +
-                            GameSaveHookPresenter.ConfirmationText(plan.Value, Italian),
+                            GameSaveHookPresenter.ConfirmationText(review, Italian),
                         TextWrapping = TextWrapping.Wrap
                     }
                 },
@@ -588,7 +587,7 @@ internal sealed class GameSaveBackupPanel : StackPanel
             _status.Text = T("Restoring and verifying...", "Ripristino e verifica in corso...");
             _operation.Token.ThrowIfCancellationRequested();
             requestStarted = true;
-            var done = await GamingOrchestratorClient.Current.RestoreGameSaveAsync(id, target, fingerprint, _operation.Token);
+            var done = await GamingOrchestratorClient.Current.RestoreGameSaveAsync(id, target, review.ReviewedFingerprint!, _operation.Token);
             _status.Text = done.Succeeded && done.Value is { } result &&
                 string.Equals(result.Id, id, StringComparison.Ordinal)
                 ? GameSaveHookPresenter.RestoreOutcome(result, Italian)

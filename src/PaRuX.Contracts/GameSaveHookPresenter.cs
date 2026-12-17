@@ -10,6 +10,37 @@ public static class GameSaveHookPresenter
 {
     public const int PreviewNames = 8;
 
+    /// <summary>Admit one complete local preview before displaying match or write counts. This does not authorize a restore.</summary>
+    public static GameSaveRestorePlanDto? CaptureRestoreReview(GameSaveRestorePlanDto plan, string expectedId)
+    {
+        // Bounds mirror the local GameSaveBackupService manifest.
+        const int maximumItems = 512;
+        const int maximumNameLength = 512;
+        long remainingBytes = 512L * 1024 * 1024;
+        if (!plan.Ok || string.IsNullOrEmpty(expectedId) || !string.Equals(plan.Id, expectedId, StringComparison.Ordinal)
+            || plan.ReviewedFingerprint is not { Length: 64 } fingerprint
+            || fingerprint.Any(c => c is not (>= '0' and <= '9' or >= 'a' and <= 'f'))
+            || plan.Items is not { Count: > 0 and <= maximumItems } items) return null;
+
+        var rows = new GameSaveRestoreItemDto[items.Count];
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < rows.Length; i++)
+        {
+            if (items[i] is not { Bytes: >= 0 } item || item.Bytes > remainingBytes
+                || item.Action is not ("create" or "overwrite" or "unchanged")
+                || item.Name is not { Length: > 0 and <= maximumNameLength } name
+                || name.Contains('\\') || name.Contains(':')
+                || name.Any(ch => char.IsControl(ch) || ch is '\u2028' or '\u2029'
+                    || char.GetUnicodeCategory(ch) == UnicodeCategory.Format)
+                || name.Split('/').Any(part => part.Length == 0 || part is "." or "..")
+                || !seen.Add(name)) return null;
+            rows[i] = item;
+            remainingBytes -= item.Bytes;
+        }
+        // Freeze what will be counted and displayed separately from the reply object.
+        return plan with { Items = Array.AsReadOnly(rows) };
+    }
+
     /// <summary>Counts by action plus a short list of the first affected file names. Names are file names inside the target only.</summary>
     public static (int Create, int Overwrite, int Unchanged, IReadOnlyList<string> Preview) Summarize(GameSaveRestorePlanDto plan)
     {
