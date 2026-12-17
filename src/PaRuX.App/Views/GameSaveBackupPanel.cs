@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
@@ -7,6 +8,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using PaRuX.Contracts;
 using PaRuX.Services;
 using Windows.Storage.Pickers;
@@ -513,6 +515,96 @@ internal sealed class GameSaveBackupPanel : StackPanel
         finally { _busy = false; _refresh.IsEnabled = true; }
     }
 
+    // A restore review belongs to one exact visible panel and target. Observe
+    // both ancestor visibility and Expander state: a collapsed template can
+    // keep the child mounted, and reopening it must not revive old consent.
+    private sealed class RestoreReviewVisit : IDisposable
+    {
+        private const int MaximumAncestors = 64;
+        private readonly GameSaveBackupPanel _panel;
+        private readonly XamlRoot _root;
+        private readonly string _target;
+        private readonly List<DependencyObject> _chain;
+        private readonly List<(DependencyObject Element, DependencyProperty Property, long Key)> _watches = new();
+        private bool _retired;
+
+        internal static RestoreReviewVisit? Capture(GameSaveBackupPanel panel, string target)
+        {
+            try
+            {
+                if (!panel.IsLoaded || panel.XamlRoot is not { } root || ReadVisibleChain(panel) is not { } chain)
+                    return null;
+                return new(panel, root, target, chain);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException
+                or System.Runtime.InteropServices.COMException) { return null; }
+        }
+
+        private RestoreReviewVisit(GameSaveBackupPanel panel, XamlRoot root, string target, List<DependencyObject> chain)
+        {
+            _panel = panel;
+            _root = root;
+            _target = target;
+            _chain = chain;
+            try
+            {
+                _panel.Unloaded += OnUnloaded;
+                _panel._source.TextChanged += OnTargetChanged;
+                foreach (DependencyObject element in chain)
+                {
+                    if (element is UIElement) Watch(element, UIElement.VisibilityProperty);
+                    if (element is Expander) Watch(element, Expander.IsExpandedProperty);
+                }
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        internal bool IsCurrent()
+        {
+            if (_retired || !_panel.IsLoaded || !ReferenceEquals(_panel.XamlRoot, _root)
+                || !string.Equals((_panel._source.Text ?? "").Trim(), _target, StringComparison.Ordinal)
+                || ReadVisibleChain(_panel) is not { } current || current.Count != _chain.Count) return false;
+            for (int i = 0; i < _chain.Count; i++)
+                if (!ReferenceEquals(current[i], _chain[i])) return false;
+            return true;
+        }
+
+        private static List<DependencyObject>? ReadVisibleChain(GameSaveBackupPanel panel)
+        {
+            var chain = new List<DependencyObject>();
+            for (DependencyObject? element = panel; element is not null; element = VisualTreeHelper.GetParent(element))
+            {
+                if (chain.Count == MaximumAncestors || element is UIElement { Visibility: not Visibility.Visible }
+                    || element is Expander { IsExpanded: false }) return null;
+                chain.Add(element);
+            }
+            return chain;
+        }
+
+        private void Watch(DependencyObject element, DependencyProperty property)
+        {
+            long key = element.RegisterPropertyChangedCallback(property, (_, _) => _retired = true);
+            _watches.Add((element, property, key));
+        }
+
+        private void OnUnloaded(object sender, RoutedEventArgs args) => _retired = true;
+        private void OnTargetChanged(object sender, TextChangedEventArgs args) => _retired = true;
+
+        public void Dispose()
+        {
+            _retired = true;
+            _panel.Unloaded -= OnUnloaded;
+            _panel._source.TextChanged -= OnTargetChanged;
+            foreach (var (element, property, key) in _watches)
+                element.UnregisterPropertyChangedCallback(property, key);
+            _watches.Clear();
+        }
+    }
+
     /// <summary>
     /// Dry run first (nothing written), then an explicit confirmation that states exactly what will happen, then the restore.
     /// The Core makes the automatic pre-restore copy, refuses path escapes/links and re-verifies every file; any refusal is
@@ -528,6 +620,8 @@ internal sealed class GameSaveBackupPanel : StackPanel
                 "Scegli prima la cartella in cui ripristinare (il campo cartella salvataggi qui sopra).");
             return;
         }
+        using var visit = RestoreReviewVisit.Capture(this, target);
+        if (visit is null) return;
         _busy = true;
         _create.IsEnabled = false;
         _refresh.IsEnabled = false;
@@ -538,6 +632,12 @@ internal sealed class GameSaveBackupPanel : StackPanel
         {
             _status.Text = T("Checking the backup and what a restore would change...", "Controllo del backup e delle modifiche del ripristino...");
             var plan = await GamingOrchestratorClient.Current.PlanGameSaveRestoreAsync(id, target, _operation.Token);
+            _operation.Token.ThrowIfCancellationRequested();
+            if (!visit.IsCurrent())
+            {
+                _status.Text = GameSaveHookPresenter.RestoreUnconfirmedOutcome(false, Italian);
+                return;
+            }
             if (!plan.Succeeded || plan.Value is null)
             {
                 _status.Text = T("The restore preview could not be completed: ", "Anteprima del ripristino non riuscita: ") + (plan.Error ?? "");
@@ -586,6 +686,12 @@ internal sealed class GameSaveBackupPanel : StackPanel
             }
             _status.Text = T("Restoring and verifying...", "Ripristino e verifica in corso...");
             _operation.Token.ThrowIfCancellationRequested();
+            if (!visit.IsCurrent())
+            {
+                _status.Text = T("The restore view or target changed. Open a new preview; no save files were written.",
+                    "La vista o la cartella di ripristino è cambiata. Apri una nuova anteprima; nessun salvataggio è stato scritto.");
+                return;
+            }
             requestStarted = true;
             var done = await GamingOrchestratorClient.Current.RestoreGameSaveAsync(id, target, review.ReviewedFingerprint!, _operation.Token);
             _status.Text = done.Succeeded && done.Value is { } result &&

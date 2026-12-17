@@ -1,3 +1,9 @@
+## 2026-12-17 — Retire a pending game-save restore when its exact view changes
+
+The existing restore preview and owner consent now require the same loaded, visible view, XamlRoot, ancestor chain and target. Editing and changing back, hiding or collapsing the panel cannot revive consent. Already dispatched known/unconfirmed receipts remain unchanged; no new restore route exists. Source-linked selected checks passed 38/38 vs 36/38, with 10 inert witness probes, two full C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI or actual save operation ran.
+
+Base `d176662c4`.
+
 ## 2026-12-17 — Keep GGUF advice tied to the exact inventoried adapter
 
 Model Hub uses the existing discrete selected-adapter observation before counting AMD/Intel live headroom. Complete conflicting or ambiguous inventory cannot supply a fallback estimate for that disputed adapter; incomplete inventory is labeled estimate only. A matching observed zero and explicit manual choice are unchanged. Source-linked selected checks passed 37/37 vs 31/37, both edited files parsed and release-plan contracts passed 7/7. No native GPU, WinUI, downloads or model ran.
