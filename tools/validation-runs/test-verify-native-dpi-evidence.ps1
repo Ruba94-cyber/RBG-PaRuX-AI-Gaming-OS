@@ -346,6 +346,26 @@ try {
         if (-not $refused) { $failures.Add($bad) }
         $checked++
     }
+    $timingXml = [IO.File]::ReadAllText($b)
+    foreach ($fault in @(
+        @{ Name = 'aliased-run-start'; Needle = '<Times '; Replacement = '<Times Start="contradiction" ' },
+        @{ Name = 'foreign-run-times'; Needle = '</Times>'; Replacement = '</Times><times xmlns="urn:synthetic"/>' },
+        @{ Name = 'aliased-case-start'; Needle = ' startTime='; Replacement = ' STARTTIME="contradiction" startTime=' },
+        @{ Name = 'foreign-case-end'; Needle = ' endTime='; Replacement = ' xmlns:z="urn:synthetic" z:endTime="contradiction" endTime=' }
+    )) {
+        $path = Join-Path $temp ($fault.Name + '.trx')
+        $needle = $fault.Needle
+        if ($fault.Name -eq 'foreign-run-times' -and !$timingXml.Contains($needle)) {
+            $needle = '<Results>'
+            $fault.Replacement = '<times xmlns="urn:synthetic"/><Results>'
+        }
+        if (!$timingXml.Contains($needle)) { throw "Missing timing fixture anchor: $needle" }
+        [IO.File]::WriteAllText($path, $timingXml.Replace($needle, $fault.Replacement))
+        $refused = $false
+        try { $null = & $checker $a $path $c } catch { $refused = $true }
+        if (-not $refused) { $failures.Add($fault.Name) }
+        $checked++
+    }
     $summary = $proof | ConvertTo-Json -Depth 4
     if ($summary -match [regex]::Escape($runId) -or $summary -match [regex]::Escape($firstExecutionId) -or
         $summary -match [regex]::Escape($declaredFixtureHost) -or

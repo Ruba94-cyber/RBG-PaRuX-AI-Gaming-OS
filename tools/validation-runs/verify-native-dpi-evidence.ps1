@@ -49,6 +49,15 @@ function Read-DpiEvidenceTime([string]$Text) {
     return $time
 }
 
+function Assert-DpiTimingFields([Xml.XmlElement]$Element, [string[]]$Names) {
+    foreach ($attribute in $Element.Attributes) {
+        if ($attribute.LocalName -iin $Names -and
+            ($attribute.Name -cnotin $Names -or $attribute.NamespaceURI -cne '')) {
+            throw 'Ambiguous native DPI timing field.'
+        }
+    }
+}
+
 function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
     [Collections.Generic.HashSet[Guid]]$SeenRuns,
     [Collections.Generic.HashSet[Guid]]$SeenExecutions) {
@@ -103,10 +112,17 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
     }
     $records = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult[@outcome="Passed"]', $ns)
     $times = $run.SelectNodes('trx:Times', $ns)
+    foreach ($child in $run.ChildNodes) {
+        if ($child -is [Xml.XmlElement] -and $child.LocalName -ieq 'Times' -and
+            ($child.LocalName -cne 'Times' -or $child.NamespaceURI -cne $ns.LookupNamespace('trx'))) {
+            throw 'Ambiguous native DPI run times.'
+        }
+    }
     if ($times.Count -gt 1) { throw 'Duplicate native DPI run times.' }
     $declaredStart = $null
     $declaredFinish = $null
     if ($times.Count -eq 1) {
+        Assert-DpiTimingFields $times[0] @('start', 'finish')
         # VSTest writes creation/queuing when it creates the report; those
         # fields need not precede the actual recorded start of the run.
         $declaredStart = Read-DpiEvidenceTime ($times[0].GetAttribute('start'))
@@ -117,6 +133,7 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
     $hostCases = 0
     $caseIntervals = [Collections.Generic.List[object]]::new()
     foreach ($row in $records) {
+        Assert-DpiTimingFields $row @('startTime', 'endTime')
         # The TRX row owns the reported test host. It is not necessarily the
         # report writer's computer or an independently attested machine.
         foreach ($attribute in $row.Attributes) {

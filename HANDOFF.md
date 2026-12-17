@@ -1,3 +1,9 @@
+## 2026-12-17 — Reject ambiguous timing identities in native DPI evidence
+
+Dated TRX cannot qualify when a known run or case timing field is present under a contradictory case or namespace alias. Unrelated XML extensions and legacy undated diagnostics remain compatible. Exact PowerShell synthetic receipts: 97/97 versus 93/97 before; all four added defects were missed by the old checker. Release-plan contracts: 7/7. Live Windows and display scaling: NOT RUN.
+
+Base `56d2f1b4d`.
+
 ## 2026-12-17 — Move a saved storyboard scene after an exact anchor from Chat
 
 Before/after scene ordering uses the same exact reviewed source/anchor and saves only the existing resolved ordinal. Both story modes retain their exact checkpoint and undo; no media is changed or rendered. Focused managed parser, projection, JSON roundtrip and wiring: 110/110; seven C# syntax checks passed. Release-plan contracts: 7/7. Live WinUI and rendering: NOT RUN.
