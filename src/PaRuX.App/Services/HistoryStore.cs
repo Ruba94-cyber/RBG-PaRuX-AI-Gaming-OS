@@ -562,6 +562,33 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             return saved ? new(finished, candidate.UpdatedUtc) : null;
         }
 
+        // Scoped manual Retry may target a valid adjacent pair that is no longer the latest
+        // chat turn. It still uses one guarded checkpoint and publishes no live reply before CAS.
+        internal static TrackedStoryboardClipCommit? SaveAcceptedStoryboardRetryClip(Conversation owner,
+            NamedStoryboardCheckpoint checkpoint, ChatCharacterReferencePolicy.ScopedStoryboardVideoRetry retry,
+            string acceptedJobId, long imageLimit, ChatAttachment clip, string digest,
+            string description, Func<bool> ownsVisit)
+        {
+            if (!ownsVisit() || retry.MatchAccepted(owner, acceptedJobId, imageLimit) is null
+                || retry.MatchAccepted(checkpoint.Conversation, acceptedJobId, imageLimit, durableCopy: true) is not { } savedReply
+                || !ChatCharacterReferencePolicy.IsDigest(digest) || !ChatCharacterReferencePolicy.IsVideoOutput(clip.MediaType)
+                || clip.SizeBytes is < 12 or > ChatCharacterReferencePolicy.MaximumStoryClipBytes
+                || CloneConversation(owner) is not { } candidate
+                || retry.MatchAccepted(candidate, acceptedJobId, imageLimit, durableCopy: true) is not { } finished) return null;
+
+            finished.MediaProgressPercent = savedReply.MediaProgressPercent;
+            finished.MediaProgressStage = savedReply.MediaProgressStage;
+            finished.MediaEtaSeconds = savedReply.MediaEtaSeconds;
+            if (!MatchesNamedStoryboardEditableHistory(candidate, checkpoint) || !ownsVisit()) return null;
+            finished.CharacterReferenceDigest = digest;
+            ChatMediaJobReconciler.ApplyCompleted(finished, clip, acceptedJobId, description);
+            bool saved = SaveCore(candidate, localCheckpoint: true, checkpoint, (_, durable) =>
+                ownsVisit() && retry.MatchAccepted(owner, acceptedJobId, imageLimit) is not null
+                && retry.MatchAccepted(durable, acceptedJobId, imageLimit, durableCopy: true) is not null,
+                retainSupersededPath: false);
+            return saved ? new(finished, candidate.UpdatedUtc) : null;
+        }
+
         internal static bool SaveNamedStoryboardSceneEdit(Conversation conversation, ChatCharacterReferencePolicy.Storyboard reviewed,
             NamedStoryboardCheckpoint checkpoint) => SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
                 ChatCharacterReferencePolicy.MatchesNamedSceneEditPredecessor(candidate, durable, reviewed));

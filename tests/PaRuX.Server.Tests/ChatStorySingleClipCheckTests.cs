@@ -486,6 +486,94 @@ public sealed class ChatStorySingleClipCheckTests
         }
     }
 
+    [Theory]
+    [InlineData("accepted", true)]
+    [InlineData("settled", false)]
+    [InlineData("later-pair", false)]
+    [InlineData("retired-live-owner", false)]
+    [InlineData("unchanged-durable-copy", true)]
+    [InlineData("missing-job", false)]
+    [InlineData("original-job", false)]
+    [InlineData("different-job", false)]
+    public void Scoped_video_retry_completion_requires_the_exact_accepted_job_and_frozen_pair(string kind, bool eligible)
+    {
+        var story = Build("recorded-fixture", writeClip: false);
+        var owner = story.Chat;
+        var reply = owner.Messages[^1];
+        var request = owner.Messages[^2];
+        reply.Attachments.Clear();
+        reply.MediaJobState = ChatMediaJobReconciler.Failed;
+        var proof = ChatCharacterReferencePolicy.CaptureScopedStoryboardVideoRetry(owner, reply, Limit)!;
+        Assert.NotNull(proof);
+        ChatMediaJobReconciler.BeginStep(reply, "video", false);
+        string accepted = Guid.NewGuid().ToString("N");
+        reply.MediaJobId = accepted;
+        switch (kind)
+        {
+            case "settled": reply.MediaJobState = ChatMediaJobReconciler.Failed; break;
+            case "later-pair":
+                Add(owner, ChatCharacterReferencePolicy.Video, "Sit", story.Board.ScopeId, story.Board.Scenes[1].RevisionId,
+                    ImageDigest, Assert.Single(request.Attachments));
+                break;
+            case "retired-live-owner":
+            case "unchanged-durable-copy":
+                owner = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+                    System.Text.Json.JsonSerializer.Serialize(owner))!;
+                break;
+            case "missing-job": accepted = string.Empty; break;
+            case "original-job": accepted = proof.OldJob; reply.MediaJobId = proof.OldJob; break;
+            case "different-job": reply.MediaJobId = Guid.NewGuid().ToString("N"); break;
+        }
+        Assert.Equal(eligible, proof.MatchAccepted(owner, accepted, Limit,
+            durableCopy: kind == "unchanged-durable-copy") is not null);
+    }
+
+    [Fact]
+    public void Scoped_video_retry_routes_completion_through_checkpoint_not_generic_file_save()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        var file = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "ChatSession.MediaRecovery.cs"));
+        int callback = file.IndexOf("captureJobId: scopedVideo ? id => scopedAcceptedJob = id", StringComparison.Ordinal);
+        int completion = file.IndexOf("SaveScopedStoryboardRetryResult(owner", StringComparison.Ordinal);
+        Assert.True(callback >= 0 && completion > callback);
+        Assert.Contains("return;", file[completion..file.IndexOf("RequirePinnedRetryScope();", completion, StringComparison.Ordinal)]);
+        string scoped = file[file.IndexOf("private void SaveScopedStoryboardRetryResult", StringComparison.Ordinal)..];
+        int verified = scoped.IndexOf("RequireExactAcceptedResult();", StringComparison.Ordinal);
+        int save = scoped.IndexOf("SaveMediaAsset(asset, true, verifySource: RequireExactAcceptedResult", StringComparison.Ordinal);
+        int durable = scoped.IndexOf("HistoryStore.SaveAcceptedStoryboardRetryClip(", StringComparison.Ordinal);
+        Assert.True(verified >= 0 && save > verified && durable > save);
+        Assert.Contains("keepUnattachedStoryboardStage: true", scoped);
+        Assert.Contains("ownsCopy && !keepUnattachedStoryboardStage", file);
+        Assert.Contains("StoryNarrationWav.OpenOrdinaryWindowsStageRead(path)", file);
+        Assert.Contains("CryptographicOperations.FixedTimeEquals(digest,", file);
+        Assert.DoesNotContain("Guid.NewGuid()", scoped);
+    }
+
+    [Fact]
+    public void Scoped_video_retry_reobserves_fixed_ordinary_stage_before_create_and_move()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        var services = Path.Combine(root.FullName, "src", "PaRuX.App", "Services");
+        string session = File.ReadAllText(Path.Combine(services, "ChatSession.MediaRecovery.cs"));
+        int create = session.IndexOf("new FileStream(partial, FileMode.CreateNew", StringComparison.Ordinal);
+        int move = session.IndexOf("File.Move(partial, path, overwrite: false)", StringComparison.Ordinal);
+        Assert.True(create >= 0 && move > create);
+        Assert.Contains("if (keepUnattachedStoryboardStage)\n                        StoryNarrationWav.RequireOrdinaryWindowsStagePath(folder, directory: true);",
+            session[(create - 220)..create]);
+        Assert.Contains("if (keepUnattachedStoryboardStage)\n                        StoryNarrationWav.RequireOrdinaryWindowsStagePath(partial, directory: false);",
+            session[(move - 220)..move]);
+        string local = File.ReadAllText(Path.Combine(services, "StoryNarrationWav.cs"));
+        string guard = local[local.IndexOf("internal static void RequireOrdinaryWindowsStagePath", StringComparison.Ordinal)
+            ..local.IndexOf("internal static FileStream OpenOrdinaryWindowsStageRead", StringComparison.Ordinal)];
+        Assert.Contains("DriveType.Fixed", guard);
+        Assert.Contains("RefuseRedirects(path, allowMissing: false, isDirectory: directory)", guard);
+        Assert.Contains("FileAttributes.ReparsePoint | FileAttributes.Offline | RecallAttributes", local);
+    }
+
     private static void PreparePreviewMp4(ChatAttachment clip, ChatMessage render)
     {
         byte[] source = [0, 0, 0, 16, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 0, 0,

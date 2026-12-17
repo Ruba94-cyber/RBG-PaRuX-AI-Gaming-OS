@@ -592,6 +592,21 @@ internal static class StoryNarrationWav
         return bytes;
     }
 
+    // A bounded observation, not a lease on the directory or its ancestors.
+    internal static void RequireOrdinaryWindowsStagePath(string path, bool directory)
+    {
+        if (!OperatingSystem.IsWindows() || !IsOrdinaryDosPath(path) || !Path.IsPathFullyQualified(path)
+            || !string.Equals(Path.GetFullPath(path), path, StringComparison.Ordinal)
+            || new DriveInfo(path[..3]).DriveType != DriveType.Fixed) throw Invalid();
+        RefuseRedirects(path, allowMissing: false, isDirectory: directory);
+    }
+
+    internal static FileStream OpenOrdinaryWindowsStageRead(string path)
+    {
+        RequireOrdinaryWindowsStagePath(path, directory: false);
+        return OpenVerifiedWindowsReadHandle(path);
+    }
+
     private static FileStream OpenVerifiedWindowsReadHandle(string expected)
     {
         const uint genericRead = 0x80000000, shareRead = 1, openExisting = 3;

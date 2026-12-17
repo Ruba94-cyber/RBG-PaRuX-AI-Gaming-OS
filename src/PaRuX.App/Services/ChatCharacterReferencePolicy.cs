@@ -1396,7 +1396,7 @@ internal static class ChatCharacterReferencePolicy
     }
 
     internal sealed record StoryboardRetrySelection(
-        Conversation Owner, ChatMessage Request, ChatMessage Reply, string RequestId, string ReplyId,
+        Conversation Owner, ChatMessage Request, ChatMessage Reply, string OwnerId, string RequestId, string ReplyId,
         string Scope, string? Activation, string SceneId, string Revision, string Motion, string Digest,
         string StillId, string StillName, string StillPath, string StillType, long StillSize,
         string? StillJob, ChatMessage Pin, string PinId, string PinDigest,
@@ -1409,6 +1409,33 @@ internal static class ChatCharacterReferencePolicy
 
     internal sealed record ScopedStoryboardVideoRetry(StoryboardRetrySelection Selection, string OldJob, string OldState)
     {
+        internal ChatMessage? MatchAccepted(Conversation owner, string acceptedJobId, long limit, bool durableCopy = false)
+        {
+            if (!LocalStoryboardRenderArchive.IsCanonicalId(acceptedJobId) || acceptedJobId == OldJob
+                || owner.IsIncognito || owner.Id != Selection.OwnerId
+                || (!durableCopy && !ReferenceEquals(owner, Selection.Owner))) return null;
+            try
+            {
+                var reply = durableCopy
+                    ? owner.Messages.SingleOrDefault(row => row.MessageId == Selection.ReplyId)
+                    : Selection.Reply;
+                if (reply is null || reply.MediaJobId != acceptedJobId || reply.IsStreaming || reply.IsError
+                    || reply.MediaJobState != ChatMediaJobReconciler.Running
+                    || ReadStoryboardRetrySelection(owner, reply, limit) is not { } selected) return null;
+                if (!durableCopy) return selected == Selection ? reply : null;
+                // The durable checkpoint is detached. The canonical marker ids and all
+                // frozen content must agree; only CLR identity differs across copies.
+                return selected == (Selection with
+                {
+                    Owner = owner, Request = selected.Request, Reply = reply, Pin = selected.Pin
+                }) ? reply : null;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException)
+            {
+                return null;
+            }
+        }
+
         internal bool Matches(Conversation owner, ChatMessage reply, long limit, bool trackingStarted)
         {
             try
@@ -1449,7 +1476,7 @@ internal static class ChatCharacterReferencePolicy
             || owner.Messages.IndexOf(reply) is not (> 0 and var index)) return null;
         ChatMessage request = owner.Messages[index - 1];
         if (!Unique(request.MessageId) || !Unique(reply.MessageId) || !Unique(pin.MessageId)) return null;
-        return new(owner, request, reply, request.MessageId!, reply.MessageId!, scope, active.ReopenedById,
+        return new(owner, request, reply, owner.Id, request.MessageId!, reply.MessageId!, scope, active.ReopenedById,
             selected.Id, selected.RevisionId, selected.Motion, digest!, still.Id, still.FileName, still.LocalPath,
             still.MediaType, still.SizeBytes, still.MediaJobId, pin, pin.MessageId!, pin.CharacterReferenceDigest!,
             pinImage.Id, pinImage.FileName, pinImage.LocalPath, pinImage.MediaType, pinImage.SizeBytes, pinImage.MediaJobId);

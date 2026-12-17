@@ -118,11 +118,13 @@ namespace PaRuX.Services
 
         private static ChatAttachment SaveMediaAsset(MediaAsset asset, bool video, ChatMessage? trackedReply = null,
             Action? verifySource = null, Action<string>? captureOutputDigest = null,
-            Action<ChatAttachment, string>? commitStoryboardClip = null)
+            Action<ChatAttachment, string>? commitStoryboardClip = null, bool keepUnattachedStoryboardStage = false)
         {
             AppSettings settings = SettingsStore.Current.Data;
             bool pinnedEdit = verifySource is not null && !video;
             string encoded = asset.Base64Data, mediaType = asset.MediaType;
+            if (keepUnattachedStoryboardStage && (commitStoryboardClip is null || !OperatingSystem.IsWindows()))
+                throw new IOException("A verified local storyboard stage is not available.");
             if (commitStoryboardClip is not null && (verifySource is null || !video
                 || encoded is not { Length: > 0 }
                 || encoded.Length > ((ChatCharacterReferencePolicy.MaximumStoryClipBytes + 2) / 3) * 4
@@ -147,9 +149,12 @@ namespace PaRuX.Services
             {
                 if (bytes.LongLength is < 12 or > ChatCharacterReferencePolicy.MaximumStoryClipBytes)
                     throw new IOException("The tracked storyboard video is outside the supported size.");
-                for (DirectoryInfo? directory = new(Path.GetFullPath(folder)); directory is not null; directory = directory.Parent)
-                    if (!directory.Exists || (directory.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0)
-                        throw new IOException("The managed storyboard output folder is not ordinary local storage.");
+                if (keepUnattachedStoryboardStage)
+                    StoryNarrationWav.RequireOrdinaryWindowsStagePath(folder, directory: true);
+                else
+                    for (DirectoryInfo? directory = new(Path.GetFullPath(folder)); directory is not null; directory = directory.Parent)
+                        if (!directory.Exists || (directory.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0)
+                            throw new IOException("The managed storyboard output folder is not ordinary local storage.");
             }
             if (StorageQuotaService.IsManagedPath(folder)) StorageQuotaService.EnsureCapacity(bytes.LongLength);
             if (commitStoryboardClip is null) Directory.CreateDirectory(folder);
@@ -163,6 +168,8 @@ namespace PaRuX.Services
                 try
                 {
                     verifySource();
+                    if (keepUnattachedStoryboardStage)
+                        StoryNarrationWav.RequireOrdinaryWindowsStagePath(folder, directory: true);
                     using (var file = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                     {
                         ownsCopy = true;
@@ -170,6 +177,9 @@ namespace PaRuX.Services
                         if (commitStoryboardClip is not null) file.Flush(flushToDisk: true);
                     }
                     verifySource();
+                    // This existing file and its fixed parent must still be present and ordinary.
+                    if (keepUnattachedStoryboardStage)
+                        StoryNarrationWav.RequireOrdinaryWindowsStagePath(partial, directory: false);
                     File.Move(partial, path, overwrite: false);
                     published = true;
                     verifySource();
@@ -181,8 +191,10 @@ namespace PaRuX.Services
                             MediaType = mediaType, SizeBytes = bytes.LongLength };
                         if (!ChatCharacterReferencePolicy.IsManagedSource(clip, folder, folder))
                             throw new IOException("The staged storyboard clip is no longer in the managed folder.");
-                        using var lease = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
-                            64 * 1024, FileOptions.SequentialScan);
+                        using var lease = keepUnattachedStoryboardStage
+                            ? StoryNarrationWav.OpenOrdinaryWindowsStageRead(path)
+                            : new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                                64 * 1024, FileOptions.SequentialScan);
                         byte[] digest = System.Security.Cryptography.SHA256.HashData(bytes);
                         if (lease.Length != bytes.LongLength
                             || !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(digest,
@@ -195,7 +207,7 @@ namespace PaRuX.Services
                 }
                 catch
                 {
-                    if (ownsCopy)
+                    if (ownsCopy && !keepUnattachedStoryboardStage)
                     {
                         try { File.Delete(published ? path : partial); }
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
@@ -553,7 +565,12 @@ namespace PaRuX.Services
             reply.IsStreaming = false;
             _retryingMediaReply = reply;
             RaiseState();
-            bool scopedTrackingBegan = false;
+            bool scopedTrackingBegan = false, scopedResultHandled = false;
+            string? scopedAcceptedJob = null;
+            bool OwnsScopedOriginalVisit() => ReferenceEquals(owner, Conversation) && ConversationRevision == visit
+                && ReferenceEquals(_cts, cts) && ReferenceEquals(_retryingMediaReply, reply);
+            bool MayAttachScopedResult() => OwnsScopedOriginalVisit() && !cts.IsCancellationRequested
+                && !GamingManager.Current.IsActive;
             void RequireScopedRetry(bool trackingStarted)
             {
                 if (!scopedVideo) return;
@@ -684,11 +701,20 @@ namespace PaRuX.Services
                         }, StatusProgress(reply), cts.Token, pinsVideo ? RequirePinnedRetryScope
                             : scopedVideo ? () => RequireScopedRetry(trackingStarted: true)
                             : plan.ExplicitVideoRequest is not null ? RequireExplicitRetryScope : null,
+                        captureJobId: scopedVideo ? id => scopedAcceptedJob = id : null,
                         verifyBeforeTracking: scopedVideo ? () =>
                         {
                             RequireScopedRetry(trackingStarted: false);
                             scopedTrackingBegan = true;
                         } : null).ConfigureAwait(false);
+                    if (scopedVideo)
+                    {
+                        scopedResultHandled = true;
+                        if (scopedRetry is not null)
+                            SaveScopedStoryboardRetryResult(owner, reply, scopedRetry, scopedAcceptedJob, video,
+                                OwnsScopedOriginalVisit, MayAttachScopedResult);
+                        return;
+                    }
                     RequirePinnedRetryScope();
                     if (character && !ChatCharacterReferencePolicy.IsVideoOutput(video.MediaType))
                         throw new LocalAiException(T("The local engine did not return a video for this scene.",
@@ -748,8 +774,69 @@ namespace PaRuX.Services
                 Status = null;
                 _cts = null;
                 try { cts.Dispose(); } catch { }
-                NotifyMediaChanged(reply);
-                Persist();
+                if (!scopedVideo || (ReferenceEquals(owner, Conversation) && ConversationRevision == visit))
+                {
+                    NotifyMediaChanged(reply);
+                    if (!scopedResultHandled) Persist();
+                }
+            }
+        }
+
+        private void SaveScopedStoryboardRetryResult(Conversation owner, ChatMessage reply,
+            ChatCharacterReferencePolicy.ScopedStoryboardVideoRetry retry, string? acceptedJobId, MediaAsset asset,
+            Func<bool> ownsOriginalVisit, Func<bool> mayAttach)
+        {
+            void RequireExactAcceptedResult()
+            {
+                if (!mayAttach() || acceptedJobId is null
+                    || !ReferenceEquals(retry.MatchAccepted(owner, acceptedJobId, CharacterImageLimit), reply))
+                    throw new IOException("The accepted storyboard retry is no longer current.");
+            }
+
+            var note = T("Clip saved locally. Its storyboard receipt still needs verification.",
+                "Clip salvata in locale. La ricevuta dello storyboard deve ancora essere verificata.");
+            HistoryStore.TrackedStoryboardClipCommit? committed = null;
+            try
+            {
+                RequireExactAcceptedResult();
+                SaveMediaAsset(asset, true, verifySource: RequireExactAcceptedResult, commitStoryboardClip: (clip, digest) =>
+                {
+                    lock (_persistGate)
+                    {
+                        RequireExactAcceptedResult();
+                        var checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true);
+                        if (checkpoint is null || (committed = HistoryStore.SaveAcceptedStoryboardRetryClip(
+                                owner, checkpoint, retry, acceptedJobId!, CharacterImageLimit, clip, digest, note, mayAttach)) is null)
+                            throw new IOException("The accepted storyboard retry could not be committed.");
+                    }
+                }, keepUnattachedStoryboardStage: true);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException
+                or NotSupportedException or FormatException or LocalAiException)
+            {
+                lock (_persistGate)
+                {
+                    if (ownsOriginalVisit() && owner.Messages.Contains(reply) && acceptedJobId is not null
+                        && reply.MessageId == retry.Selection.ReplyId && reply.MediaJobId == acceptedJobId)
+                        // Do not persist the full live conversation over the competing checkpoint
+                        // that may have refused the CAS. Restart reconciliation preserves unconfirmed.
+                        ChatCharacterReferencePolicy.TryMarkUnconfirmedStoryboardVideo(owner, reply, T(
+                            "The video was not attached to this storyboard. It was not restarted.",
+                            "Il video non è stato allegato a questo storyboard. Non è stato riavviato."));
+                }
+                return;
+            }
+
+            if (committed is null || acceptedJobId is null) return;
+            lock (_persistGate)
+            {
+                // The SQLite projection is already durable; do not overwrite it with
+                // a generic retry save or transfer it to a replacement visit.
+                if (!ownsOriginalVisit()
+                    || !ReferenceEquals(retry.MatchAccepted(owner, acceptedJobId, CharacterImageLimit), reply)) return;
+                reply.CharacterReferenceDigest = committed.Reply.CharacterReferenceDigest;
+                ChatMediaJobReconciler.ApplyCompleted(reply, committed.Reply.Attachments.Single(), acceptedJobId, note);
+                owner.UpdatedUtc = committed.UpdatedUtc;
             }
         }
 
