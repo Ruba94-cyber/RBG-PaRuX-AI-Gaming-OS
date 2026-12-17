@@ -24,6 +24,17 @@ public sealed partial class ChatSession
             return true;
         }
 
+        if (command.Operation == FindTextStoryboardScenes)
+        {
+            if (plan is null || command.Text.Length == 0)
+                RecordStoryNotice(T("Open a saved text-only storyboard and put part of a scene title in quotes.",
+                    "Apri uno storyboard testuale salvato e racchiudi tra virgolette parte del titolo di una scena."),
+                    error: true, persist: false);
+            else
+                SearchSavedTextStoryboardTitles(owner, visit, plan, command.Text);
+            return true;
+        }
+
         if (plan is not null && command.Operation == ShowStoryboardProgress)
         {
             ShowSavedTextStoryboardProgress(owner, visit, plan);
@@ -158,6 +169,34 @@ public sealed partial class ChatSession
         }
         return true;
     }
+    private void SearchSavedTextStoryboardTitles(Conversation owner, long visit, Storyboard board, string fragment)
+    {
+        bool Current() => ReferenceEquals(Conversation, owner) && ConversationRevision == visit && !owner.IsIncognito
+            && !IsBusy && !_characterIntake && _comicDiscussion is null && !GamingManager.Current.IsActive;
+
+        lock (_persistGate)
+        {
+            if (!Current()) return;
+            var checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true);
+            if (!Current()) return;
+            if (checkpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                || TextStoryboardPlanning.FindSavedSceneTitles(owner, checkpoint.Conversation, board, fragment) is not { } matches)
+            {
+                RecordStoryNotice(T("The exact saved text storyboard could not be verified.",
+                    "Non è stato possibile verificare lo storyboard testuale salvato."), error: true, persist: false);
+                return;
+            }
+
+            if (HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true)?.Identity != checkpoint.Identity
+                || !Current() || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)) return;
+            RecordStoryNotice(matches.Length == 0
+                ? T("No scene titles match in this saved text storyboard.", "Nessun titolo corrisponde in questo storyboard testuale salvato.")
+                : T("Matching saved scene titles:", "Titoli delle scene salvate corrispondenti:") + "\n"
+                    + string.Join("\n", matches.Select(row => $"{row.Number}. {row.Title}")),
+                persist: false);
+        }
+    }
+
     private void ShowSavedTextStoryboardOutline(Conversation owner, long visit, Storyboard board, StoryCommand command)
     {
         bool Current() => ReferenceEquals(Conversation, owner) && ConversationRevision == visit && !owner.IsIncognito

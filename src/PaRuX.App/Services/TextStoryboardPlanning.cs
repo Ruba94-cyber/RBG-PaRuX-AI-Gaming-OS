@@ -261,6 +261,14 @@ internal static class TextStoryboardPlanning
         return (true, first, reviewed.Scenes.Skip(first - 1).Take(last - first + 1).ToArray());
     }
 
+    internal static (int Number, string Title)[]? FindSavedSceneTitles(
+        Conversation owner, Conversation persisted, Storyboard reviewed, string fragment)
+    {
+        if (!IsExactSavedTextBoard(owner, persisted, reviewed)
+            || FindSceneTitleOrdinals(reviewed, fragment) is not { } ordinals) return null;
+        return ordinals.Select(number => (number, reviewed.Scenes[number - 1].Title)).ToArray();
+    }
+
     internal static (int SceneCount, int RemainingSlots)? ReadSavedTextProgress(
         Conversation owner, Conversation persisted, Storyboard reviewed) =>
         IsExactSavedTextBoard(owner, persisted, reviewed)

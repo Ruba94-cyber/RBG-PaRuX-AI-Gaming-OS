@@ -8,6 +8,93 @@ namespace PaRuX.Server.Tests;
 public sealed class TextStoryboardPlanningTests
 {
     [Theory]
+    [InlineData("Find text storyboard scenes with title containing \"CAFÉ\".")]
+    [InlineData("Trova scene dello storyboard testuale con titolo contenente «Cafe\u0301».")]
+    public void Normal_chat_finds_duplicate_partial_title_matches_only_in_the_exact_saved_story(string prompt)
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Café north|First still|First motion"));
+        Apply(owner, new("scene", "Market|Café in a prompt only|No movement"));
+        Apply(owner, new("scene", "Old Cafe\u0301|Third still|Third motion"));
+        string json = System.Text.Json.JsonSerializer.Serialize(owner);
+        var persisted = System.Text.Json.JsonSerializer.Deserialize<Conversation>(json)!;
+        var board = ReadTextStoryboard(owner).Active!;
+        var route = Parse(prompt, RouteKind.ChatNormal, hasTextStoryboard: true);
+        Assert.Equal(Story, route.Action);
+        Assert.True(IsTextStoryboardPrompt(route.Prompt));
+        var command = ParseStoryCommand(route.Prompt);
+        Assert.Equal(FindTextStoryboardScenes, command.Operation);
+        Assert.Equal(new[] { (1, "Café north"), (3, "Old Cafe\u0301") },
+            TextStoryboardPlanning.FindSavedSceneTitles(owner, persisted, board, command.Text));
+        Assert.Empty(TextStoryboardPlanning.FindSavedSceneTitles(owner, persisted, board, "cafe")!);
+        Assert.Equal(json, System.Text.Json.JsonSerializer.Serialize(owner));
+        Assert.Equal(json, System.Text.Json.JsonSerializer.Serialize(persisted));
+    }
+
+    [Fact]
+    public void Search_refuses_missing_invalid_foreign_private_or_replaced_saved_boards_without_a_model_fallback()
+    {
+        const string invalid = "Find text storyboard scenes with title containing \"unterminated";
+        var route = Parse(invalid, RouteKind.ChatNormal);
+        Assert.Equal(Story, route.Action);
+        Assert.True(IsTextStoryboardPrompt(route.Prompt));
+        var command = ParseStoryCommand(route.Prompt);
+        Assert.Equal(FindTextStoryboardScenes, command.Operation);
+        Assert.Empty(command.Text);
+        Assert.Null(Parse("Can you find text storyboard scenes with title containing a lighthouse?", RouteKind.ChatNormal).Action);
+
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Pier|Still|Motion"));
+        var persisted = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(owner))!;
+        var board = ReadTextStoryboard(owner).Active!;
+        Assert.Null(TextStoryboardPlanning.FindSavedSceneTitles(owner, persisted, board, ""));
+        Assert.Null(TextStoryboardPlanning.FindSavedSceneTitles(owner, new Conversation(), board, "Pier"));
+        persisted.IsIncognito = true;
+        Assert.Null(TextStoryboardPlanning.FindSavedSceneTitles(owner, persisted, board, "Pier"));
+        persisted.IsIncognito = false;
+        Apply(owner, new(TextStoryRenameCommand, "New title"));
+        Assert.Null(TextStoryboardPlanning.FindSavedSceneTitles(owner, persisted, board, "Pier"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Title_search_refuses_unnormalizable_queries_and_skips_unnormalizable_saved_titles(bool invalidQuery)
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Pier\uFFFE north|Still|Motion"));
+        Apply(owner, new("scene", "Pier south|Still|Motion"));
+        var persisted = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(owner))!;
+        var board = ReadTextStoryboard(owner).Active!;
+        Assert.Equal("Pier\uFFFE north", board.Scenes[0].Title);
+        if (invalidQuery)
+            Assert.Null(TextStoryboardPlanning.FindSavedSceneTitles(owner, persisted, board, "\uFFFE"));
+        else
+            Assert.Equal(new[] { (2, "Pier south") }, TextStoryboardPlanning.FindSavedSceneTitles(owner, persisted, board, "Pier"));
+    }
+
+    [Fact]
+    public void Title_search_requires_a_fresh_local_checkpoint_and_does_not_save_or_send_any_turn()
+    {
+        string source = Source("ChatSession.TextStoryboard.cs");
+        int begin = source.IndexOf("private void SearchSavedTextStoryboardTitles", StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        string body = source[begin..source.IndexOf("private void ShowSavedTextStoryboardOutline", begin, StringComparison.Ordinal)];
+        Assert.Contains("command.Operation == FindTextStoryboardScenes", source[..begin]);
+        Assert.Contains("ConversationRevision == visit && !owner.IsIncognito", body);
+        Assert.Contains("CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true)", body);
+        Assert.Contains("?.Identity != checkpoint.Identity", body);
+        Assert.Contains("persist: false", body);
+        Assert.DoesNotContain("SaveTextStoryboard", body);
+        Assert.DoesNotContain("RunTurnAsync", body);
+    }
+
+    [Theory]
     [InlineData("Show storyboard scenes 2 to 3.", 2, "Lamp", "Hill")]
     [InlineData("Mostra le scene dalla 1 alla 2 dello storyboard.", 1, "Pier", "Lamp")]
     public void Normal_chat_reads_only_the_requested_exact_saved_range(string prompt, int first, string a, string b)

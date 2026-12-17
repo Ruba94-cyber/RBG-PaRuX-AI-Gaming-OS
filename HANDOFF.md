@@ -1,3 +1,9 @@
+## 2026-12-17 — Find exact saved storyboard scenes by title from general Chat
+
+The current saved text storyboard can be searched by a quoted part of a title in the general Chat. The exact current-history checkpoint is rechecked and results show only saved positions and titles. Invalid Unicode requests are refused and malformed saved titles do not suppress valid matches. There is no model request, rendering, or new button. Source-linked checks passed 134/134 vs 132/134 with the new Unicode guard removed; all four complete C# files parsed cleanly and release-plan contracts passed 7/7. Windows UI, history and actual rendering remain NOT RUN.
+
+Base `2eea56f81`.
+
 ## 2026-12-17 — Require strict UTF-8 for competitive inference response evidence
 
 The existing competitive inference stream reader validates UTF-8, accepts an optional UTF-8 preamble, and does not auto-switch encodings. Three corrupt synthetic responses that previously produced exact credit are now inconclusive. The embedded production transport passed 12/12 in-memory cases (base 9/12), the offline matrix/clock checks passed 263/263, and release-plan contracts passed 7/7. No live model, provider or hardware benchmark was run.

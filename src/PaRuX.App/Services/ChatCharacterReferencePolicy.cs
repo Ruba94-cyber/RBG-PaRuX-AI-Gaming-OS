@@ -152,6 +152,9 @@ internal static class ChatCharacterReferencePolicy
         if (IsReopenStoryFollowUp(trimmed)) return (Story, "reopen");
         if (IsStoryboardPromptComparisonFollowUp(trimmed)) return (Story, ComparePromptEdit);
         if (TryNamedStoryboardSceneEditFollowUp(trimmed) is { } namedEdit) return (Story, namedEdit);
+        if (TryQuotedStoryboardTitleFollowUp(trimmed, "find text storyboard scenes with title containing",
+            "trova scene dello storyboard testuale con titolo contenente", FindTextStoryboardScenes) is { } findTitles)
+            return (Story, findTitles);
         if (TryNamedStoryboardSceneFollowUp(trimmed) is { } namedInspection) return (Story, namedInspection);
         if ((TryNamedStoryboardScenePairFollowUp(trimmed) ?? TryStoryboardScenePairFollowUp(trimmed)) is { } pairInspection) return (Story, pairInspection);
         if (TryStoryboardSceneRangeFollowUp(trimmed) is { } inspection) return (Story, inspection);
@@ -894,14 +897,19 @@ internal static class ChatCharacterReferencePolicy
     }
 
     private const string NamedSceneInspection = "show-scene-title";
+    internal const string FindTextStoryboardScenes = "find-text-scene-titles";
 
     internal static bool IsNamedStoryboardSceneInspection(string command) =>
         command.StartsWith(NamedSceneInspection, StringComparison.OrdinalIgnoreCase)
         && (command.Length == NamedSceneInspection.Length || char.IsWhiteSpace(command[NamedSceneInspection.Length]));
 
-    private static string? TryNamedStoryboardSceneFollowUp(string text)
+    private static string? TryNamedStoryboardSceneFollowUp(string text) =>
+        TryQuotedStoryboardTitleFollowUp(text, "show storyboard scene named",
+            "mostra la scena dello storyboard intitolata", NamedSceneInspection);
+
+    private static string? TryQuotedStoryboardTitleFollowUp(string text, string english, string italian, string operation)
     {
-        int prefix = PrefixLength(text, "show storyboard scene named", "mostra la scena dello storyboard intitolata");
+        int prefix = PrefixLength(text, english, italian);
         if (prefix == 0 || text.Length <= prefix || !char.IsWhiteSpace(text[prefix])
             || text.EndsWith('?')) return null;
         ReadOnlySpan<char> tail = text.AsSpan(prefix).TrimStart();
@@ -910,7 +918,7 @@ internal static class ChatCharacterReferencePolicy
         // Once the user supplies a quoted imperative, keep even malformed input
         // under the local guard rather than passing saved-story intent to a model.
         return IsBoundedLine(text, 150) && TryReadQuotedSceneTitle(tail, out _)
-            ? NamedSceneInspection + " " + tail.ToString() : NamedSceneInspection;
+            ? operation + " " + tail.ToString() : operation;
     }
 
     private static bool TryReadQuotedSceneTitle(ReadOnlySpan<char> quoted, out string title)
@@ -1893,9 +1901,10 @@ internal static class ChatCharacterReferencePolicy
         }
         if (command is NamedSceneEdit or NamedSceneStillEdit or NamedSceneMotionEdit or NamedSceneTitleEdit)
             return input.Any(char.IsControl) ? new("invalid", string.Empty) : ParseNamedStoryboardSceneEdit(value, command);
-        if (command == NamedSceneInspection)
+        if (command is NamedSceneInspection or FindTextStoryboardScenes)
             return !input.Any(char.IsControl) && TryReadQuotedSceneTitle(value.AsSpan(), out string namedTitle)
-                ? new(command, namedTitle) : new("invalid", string.Empty);
+                ? new(command, namedTitle)
+                : new(command == FindTextStoryboardScenes ? command : "invalid", string.Empty);
         if (command == "show-scenes" && !input.Any(char.IsControl))
         {
             string[] range = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -1936,6 +1945,22 @@ internal static class ChatCharacterReferencePolicy
             }).ToArray();
     }
 
+    internal static int[]? FindSceneTitleOrdinals(Storyboard board, string fragment)
+    {
+        static string? NormalizeTitle(string title)
+        {
+            if (!IsSceneTitle(title)) return null;
+            // A well-formed UTF-16 sequence can still be rejected by the platform normalizer.
+            try { return title.Normalize(NormalizationForm.FormC); }
+            catch (ArgumentException) { return null; }
+        }
+
+        if (board.Scenes.Count > MaximumScenes || NormalizeTitle(fragment) is not { } key) return null;
+        return Enumerable.Range(1, board.Scenes.Count)
+            .Where(number => NormalizeTitle(board.Scenes[number - 1].Title) is { } saved
+                && saved.Contains(key, StringComparison.OrdinalIgnoreCase)).ToArray();
+    }
+
     internal static Storyboard? ReadStoryboard(Conversation chat) => ReadStoryboardHistory(chat).Active;
 
     internal static ClosedStoryboard? PrepareStoryboardReopen(Conversation chat) =>
@@ -1947,7 +1972,7 @@ internal static class ChatCharacterReferencePolicy
     {
         int end = prompt.AsSpan().IndexOfAny(" \t\r\n");
         string operation = (end < 0 ? prompt : prompt[..end]).ToLowerInvariant();
-        return operation is TextStoryStartCommand or TextStoryRenameCommand or TextStoryReopenCommand or TextStoryUndoPromptCommand or "plan-close";
+        return operation is TextStoryStartCommand or TextStoryRenameCommand or TextStoryReopenCommand or TextStoryUndoPromptCommand or FindTextStoryboardScenes or "plan-close";
     }
 
     internal static (Storyboard? Active, ClosedStoryboard? Closed) ReadTextStoryboard(Conversation chat) =>
