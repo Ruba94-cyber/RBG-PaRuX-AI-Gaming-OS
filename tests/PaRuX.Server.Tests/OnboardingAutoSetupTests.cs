@@ -651,6 +651,57 @@ namespace PaRuX.Server.Tests
         }
 
         [Theory]
+        [InlineData("not-indexed")]
+        [InlineData("not-assigned")]
+        [InlineData("other-role")]
+        [InlineData("unreadable-auto")]
+        [InlineData("changed-during-runtime-check")]
+        public async Task Owner_choice_blocks_a_fresh_online_replacement_even_without_matching_standard_inventory(string mode)
+        {
+            FirstModelAdvice discovery = FreshDiscoveryAdvice();
+            var host = new FakeHost { Advice = discovery, VerifiedAlreadyInstalled = true, ChatPreference = ExistingManualChoice() };
+            if (mode is "not-assigned" or "other-role")
+            {
+                FirstModelCandidate candidate = ExistingStandardAdvice(offline: false).Candidates.Single();
+                candidate.IsCurrentlyAssigned = mode == "other-role";
+                if (candidate.IsCurrentlyAssigned) candidate.AssignedRole = "fast";
+                discovery.Candidates.Add(candidate);
+            }
+            if (mode == "unreadable-auto")
+                host.ChatPreference = new() { Mode = RouteMode.Auto, Unreadable = true };
+            if (mode == "changed-during-runtime-check")
+            {
+                host.ChatPreference = new() { Mode = RouteMode.Auto };
+                host.OnRuntimeCheck = () => host.ChatPreference = ExistingManualChoice();
+            }
+
+            AutoSetupState result = await Make(host).RunAsync(CancellationToken.None);
+
+            Assert.Equal(AutoSetupPhase.NoModelFits, result.Phase);
+            Assert.Contains("Verify local Chat", result.Message);
+            Assert.Equal(1, host.ManualPreferenceReads);
+            Assert.Equal(0, host.QuantLookupCalls);
+            Assert.Equal(0, host.PlanCalls);
+            Assert.Equal(0, host.LicenceCalls);
+            Assert.Equal(0, host.AdmissionCalls);
+            Assert.Equal(0, host.AssignCalls);
+            Assert.Equal(0, host.VerifyCalls);
+        }
+
+        [Fact]
+        public async Task Ordinary_auto_still_uses_the_existing_discovery_consent_path()
+        {
+            var host = new FakeHost
+            {
+                Advice = FreshDiscoveryAdvice(), ChatPreference = new() { Mode = RouteMode.Auto }, LicenceAccepted = false
+            };
+            _ = await Make(host).RunAsync(CancellationToken.None);
+            Assert.Equal(1, host.LicenceCalls);
+            Assert.Equal(0, host.AdmissionCalls);
+            Assert.Equal(0, host.AssignCalls);
+        }
+
+        [Theory]
         [InlineData(false)]
         [InlineData(true)]
         public async Task Existing_manual_assignment_does_not_mask_a_prior_unfinished_transfer(bool unconfirmed)

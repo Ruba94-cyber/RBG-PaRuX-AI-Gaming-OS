@@ -707,12 +707,14 @@ namespace PaRuX.Services
             // Internet or catalogue change even if its old measurements are within their age limit.
             FirstModelAdvice advice = await _host.GetAdviceAsync(ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            if (!_state.DownloadAdmissionUnconfirmed && _state.DownloadIds.Count == 0 && _state.RepoId is null
-                && AutoSetupModelPicker.FindExistingStandardAssignment(advice) is { } existing)
+            if (!_state.DownloadAdmissionUnconfirmed && _state.DownloadIds.Count == 0 && _state.RepoId is null)
             {
+                // An unrepresented manual choice is not an invitation to look up or
+                // install a replacement. Establish the preference even with no eligible inventory row.
                 ChatRoutingPreferenceDto? preference = await _host.ReadChatPreferenceAsync(ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
-                if (AutoSetupModelPicker.MatchesOwnerManualChat(existing, preference))
+                if (AutoSetupModelPicker.FindExistingStandardAssignment(advice) is { } existing
+                    && AutoSetupModelPicker.MatchesOwnerManualChat(existing, preference))
                 {
                     // The normal challenge verifies the actual local route, not
                     // the identity or quality of this inventory entry.
@@ -723,7 +725,7 @@ namespace PaRuX.Services
                 if (preference is { Mode: RouteMode.Manual } or { Unreadable: true })
                 {
                     Move(AutoSetupPhase.NoModelFits, "The existing Chat choice could not be matched to the installed Standard model. "
-                        + "Review it in Model Hub or choose Verify local Chat. Nothing was changed.");
+                        + "Review it in Model Hub or choose Verify local Chat. No model or role changes were made.");
                     return;
                 }
             }

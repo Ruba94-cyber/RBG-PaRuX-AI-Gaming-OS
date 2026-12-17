@@ -1,3 +1,8 @@
+## 2026-12-17 — Respect a manual Chat choice in fresh onboarding
+
+- BIC-16: Fresh guided selection checks the existing preference even when there is no unique installed Standard candidate. An unrepresented manual choice or unreadable settings cannot authorize the quantization, transfer consent or role-assignment path; exact existing manual verification and previously admitted recovery remain separate. Known ordinary automatic setup still uses its existing review.
+- Validation: 144/144 source-linked onboarding tests vs 139/144 exact previous logic; five reproduced online-choice fixture bypasses now refuse replacement. Active execution-plan contract 7/7. Live Core, model installation and Windows UI: NOT RUN.
+
 ## 2026-12-17 — Guard guided media repair before touching dependencies
 
 - The existing reviewed discovery pin must match admission, the current plan and exact installed bytes/loader, not just the filename or family badge. Pending guided dependency work only uses this held proof; a changed selection retires remaining steps without claiming an earlier step did not start. No user-managed file mutation/replacement. Final explicit Verify remains necessary; no Ready signal is granted by preflight.
