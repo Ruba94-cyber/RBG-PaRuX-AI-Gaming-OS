@@ -103,6 +103,51 @@ public sealed class MediaDiscoveryRefreshClockTests
         }
     }
 
+    [Theory]
+    [InlineData(-60, true, true, true)]
+    [InlineData(0, true, true, true)]
+    [InlineData(60, true, true, false)]
+    [InlineData(-60, false, true, false)]
+    [InlineData(60, true, false, false)]
+    public async Task Single_page_revalidation_requires_a_dated_nonfuture_cache(
+        int offset, bool utc, bool notModified, bool expectedReuse)
+    {
+        using var rig = new Rig(-60, null, null);
+        const string validator = "\"stored-page\"";
+        var query = new MediaSearchQuery("text-to-image", "trendingScore", ["safetensors"], 1);
+        string cacheKey = query.CacheKey + "|access-proof-v" + MediaDiscoveryCatalog.CurrentAccessProofVersion;
+        var catalogue = rig.Store.Load();
+        DateTime savedObservation = DateTime.SpecifyKind(Now.AddMinutes(offset), utc ? DateTimeKind.Utc : DateTimeKind.Unspecified);
+        catalogue.SearchCache.Add(new MediaSearchCacheEntry
+        {
+            Key = cacheKey, ETag = validator, FetchedUtc = savedObservation,
+            Repos = [new MediaRepoSummary { Id = "fixture/old-page", Sha = EmptyProvider.Revision }]
+        });
+        rig.Store.Save(catalogue);
+        rig.Provider.SinglePageResponse = new MediaSearchPage(notModified, validator, []);
+
+        var refresh = await rig.Service.RefreshAsync(true, default);
+
+        Assert.Equal(expectedReuse ? validator : null, Assert.Single(rig.Provider.SinglePageValidators));
+        var saved = rig.Store.Load();
+        var cache = Assert.Single(saved.SearchCache, row => row.Key == cacheKey);
+        if (notModified && !expectedReuse)
+        {
+            Assert.Equal("unverified_search_not_modified", refresh.ErrorCode);
+            Assert.Equal(Now.AddHours(-1), saved.LastSuccessUtc);
+            Assert.Equal(savedObservation, cache.FetchedUtc);
+            Assert.Equal(savedObservation.Kind, cache.FetchedUtc.Kind);
+            Assert.Equal("fixture/old-page", Assert.Single(cache.Repos).Id);
+        }
+        else
+        {
+            Assert.Equal("ok", refresh.Outcome);
+            Assert.Equal(Now, cache.FetchedUtc);
+            if (expectedReuse) Assert.Equal("fixture/old-page", Assert.Single(cache.Repos).Id);
+            else Assert.Empty(cache.Repos);
+        }
+    }
+
     private sealed class Rig : IDisposable
     {
         private readonly string _root = Path.Combine(Path.GetTempPath(), "media-clock-" + Guid.NewGuid().ToString("N"));
@@ -140,11 +185,19 @@ public sealed class MediaDiscoveryRefreshClockTests
         public bool EmitMultiPageMetadata { get; set; }
         public bool Unsolicited304 { get; set; }
         public List<string?> MultiPageValidators { get; } = new();
+        public List<string?> SinglePageValidators { get; } = new();
+        public MediaSearchPage? SinglePageResponse { get; set; }
         public int Calls { get; private set; }
         public int ListCalls { get; private set; }
         public Task<MediaSearchPage> SearchAsync(MediaSearchQuery query, string? knownETag, CancellationToken ct)
         {
             Calls++;
+            if (SinglePageResponse is { } singlePage && query is
+                { PipelineTag: "text-to-image", Sort: "trendingScore", MaxPages: 1 })
+            {
+                SinglePageValidators.Add(knownETag);
+                return Task.FromResult(singlePage);
+            }
             if (EmitMultiPageMetadata && query.MaxPages > 1)
             {
                 MultiPageValidators.Add(knownETag);

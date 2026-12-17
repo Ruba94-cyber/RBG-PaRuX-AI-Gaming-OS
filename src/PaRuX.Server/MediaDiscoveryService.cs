@@ -532,7 +532,10 @@ internal sealed class MediaDiscoveryService
             MediaSearchCacheEntry? cached = catalog.SearchCache.FirstOrDefault(e => e.Key == cacheKey);
             // The first page's validator cannot renew an aggregate of multiple pages.
             bool singlePage = query.MaxPages <= 1;
-            string? validator = singlePage ? cached?.ETag : null;
+            // A clock correction cannot turn a future or undated local page
+            // into a verified current observation through HTTP 304 alone.
+            string? validator = singlePage && cached is not null
+                && IsAdmissibleUtc(cached.FetchedUtc) && cached.FetchedUtc <= now ? cached.ETag : null;
             MediaSearchPage page = await _provider.SearchAsync(query, validator, ct).ConfigureAwait(false);
             IReadOnlyList<MediaRepoSummary> repos;
             if (page.NotModified && validator is null)

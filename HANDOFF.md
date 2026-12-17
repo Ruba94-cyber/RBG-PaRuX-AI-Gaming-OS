@@ -1,3 +1,9 @@
+## 2026-12-17 — Require dated guided media cache evidence for conditional refresh
+
+A prior local search response with a future, unspecified or missing timestamp cannot carry its validator into a guided catalogue refresh. Fresh response bodies can replace it; same-page valid dated conditional reuse and multi-page safeguards are unchanged. Exact managed service/store and publisher fixture tests: 29/29 versus 26/29 before the fix. Release-plan contracts: 7/7. Live publisher, ComfyUI, Windows guided setup and image/video acceptance: NOT RUN.
+
+Base `6ebc072c3`.
+
 ## 2026-12-17 — Insert scenes into a text-only storyboard from normal Chat
 
 The existing EN/IT natural-language insertion command adds new scene text before the selected scene, including in a reopened text-only storyboard. The saved anchor and checkpoint prevent a concurrent edit from changing what was selected. Existing scene identities and text are preserved; no character media, provider, or render is involved. Focused managed and source-linked checks: 107/107 including 7/7 plan contracts, versus 103/107 before the fix. Live WinUI, Windows history, image and video generation: NOT RUN.
