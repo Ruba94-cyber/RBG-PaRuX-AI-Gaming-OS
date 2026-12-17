@@ -1,3 +1,9 @@
+## 2026-12-17 — Confirm exact Playnite HotPlug placement before accepting evidence
+
+The final dwell is only a candidate. The same fullscreen HWND is checked around fresh identities and topology; replaced, stale, malformed or missing observations are NOT RUN, not success. No app, setting, startup or placement behavior changed. Exact PowerShell synthetic policy/source fixtures: 141/141; prior fixture set 130/130 and direct PASS fails the new wiring assertion. Release-plan contracts: 7/7. Live Playnite/TV/Windows: NOT RUN.
+
+Base `499dc9292`.
+
 ## 2026-12-17 — Inspect the exact saved text-only scene by title
 
 Use the same-chat durable storyboard and exact view to resolve the existing quoted-title EN/IT instruction for text-only scenes. Ambiguity yields candidate numbers, no text or media; no saved history is modified. Focused managed parser, projection, JSON and source wiring: 114/114. Release-plan contracts: 7/7. Live WinUI, OS history and renderer: NOT RUN.

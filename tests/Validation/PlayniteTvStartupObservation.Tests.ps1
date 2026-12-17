@@ -478,3 +478,37 @@ try {
 }
 Assert-Result 'Foreign, bad and not yet inspected process objects were all disposed' (
     $foreign.Disposed -and $denied.Disposed -and $valid.Disposed -and $lease.Count -eq 0) $true
+
+# A complete dwell is not a PASS if this final topology or window has changed.
+$placement = @{ since = 1.0; last = 4.0; windowIdentity = 42L }
+$stable = @{
+    Seconds = 4.25; TopologyUnchanged = $true; PaRuXIdentity = 'app'; FullscreenIdentity = 'full'
+    WindowBefore = 42L; WindowAfter = 42L
+}
+$pass = 'PASS:one-fullscreen-process-with-visible-window-on-new-monitor'
+$changed = 'NOT RUN:hotplug-placement-recheck-changed-or-unconfirmed'
+$unavailable = 'NOT RUN:hotplug-placement-recheck-unavailable'
+$late = 'NOT RUN:hotplug-placement-recheck-outside-observation-window'
+foreach ($case in @(
+    @{ name = 'stable'; key = ''; value = ''; expected = $pass },
+    @{ name = 'topology changed'; key = 'TopologyUnchanged'; value = $false; expected = $changed },
+    @{ name = 'untyped topology'; key = 'TopologyUnchanged'; value = 'false'; expected = $unavailable },
+    @{ name = 'replacement PaRuX'; key = 'PaRuXIdentity'; value = 'app2'; expected = $changed },
+    @{ name = 'replacement Fullscreen'; key = 'FullscreenIdentity'; value = 'full2'; expected = $changed },
+    @{ name = 'wrong starting window'; key = 'WindowBefore'; value = 0L; expected = $changed },
+    @{ name = 'wrong ending window'; key = 'WindowAfter'; value = 43L; expected = $changed },
+    @{ name = 'deadline'; key = 'Seconds'; value = 5.0; expected = $late },
+    @{ name = 'clock regressed'; key = 'Seconds'; value = 3.9; expected = $late }
+)) {
+    $observed = $stable.Clone()
+    if ($case.key) { $observed[$case.key] = $case.value }
+    Assert-Result "HotPlug final check: $($case.name)" (
+        Confirm-PlayniteHotPlugPlacementCandidate $placement 42L 4.0 5.0 'app' 'full' { $observed }) $case.expected
+}
+Assert-Result 'HotPlug final read failure cannot confirm placement' (
+    Confirm-PlayniteHotPlugPlacementCandidate $placement 42L 4.0 5.0 'app' 'full' { throw 'Synthetic failure' }) $unavailable
+Assert-Result 'HotPlug live PASS runs only through the final same-window confirmation' (
+    $source.Contains('Confirm-PlayniteHotPlugPlacementCandidate $placement ($window.ToInt64()) $sampleCompleted') -and
+    $source.Contains('Get-ObservedStartupWindow $process $identity $tv') -and
+    $source.Contains('Get-ObservedStartupWindow $runningPlaynite[0] $identity $tv') -and
+    -not $source.Contains("Complete-Observation 'PASS' 'one-fullscreen-process-with-visible-window-on-new-monitor'")) $true

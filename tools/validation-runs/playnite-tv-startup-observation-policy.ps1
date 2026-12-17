@@ -165,6 +165,38 @@ function Update-PlayniteTvHotPlugTopology {
     if ($Added.Count -eq 1) { $State.target = $Added[0] }
 }
 
+# Dwell is a candidate, not final proof. Its last topology and window reads
+# need one bounded corroboration against the exact two process generations.
+function Confirm-PlayniteHotPlugPlacementCandidate {
+    param([hashtable]$Placement, [long]$Window, [double]$CandidateSeconds, [double]$TimeoutSeconds,
+        [string]$PaRuXIdentity, [string]$FullscreenIdentity, [scriptblock]$ReadFinalObservation)
+
+    if (!$PaRuXIdentity -or !$FullscreenIdentity -or $Window -eq 0 -or $Window -ne $Placement.windowIdentity -or
+        $null -eq $Placement.since -or $CandidateSeconds -ne $Placement.last -or
+        $CandidateSeconds - $Placement.since -lt 3 -or $CandidateSeconds -ge $TimeoutSeconds) {
+        return 'NOT RUN:hotplug-placement-recheck-unconfirmed'
+    }
+    try { $observed = & $ReadFinalObservation }
+    catch { return 'NOT RUN:hotplug-placement-recheck-unavailable' }
+    if ($observed -isnot [hashtable] -or $observed['Seconds'] -isnot [double] -or
+        $observed['TopologyUnchanged'] -isnot [bool] -or
+        $observed['PaRuXIdentity'] -isnot [string] -or $observed['FullscreenIdentity'] -isnot [string] -or
+        $observed['WindowBefore'] -isnot [long] -or $observed['WindowAfter'] -isnot [long]) {
+        return 'NOT RUN:hotplug-placement-recheck-unavailable'
+    }
+    if ([double]::IsNaN($observed.Seconds) -or [double]::IsInfinity($observed.Seconds) -or
+        $observed.Seconds -lt $CandidateSeconds -or $observed.Seconds - $CandidateSeconds -gt 1 -or
+        $observed.Seconds -ge $TimeoutSeconds) {
+        return 'NOT RUN:hotplug-placement-recheck-outside-observation-window'
+    }
+    if (!$observed.TopologyUnchanged -or $observed.PaRuXIdentity -cne $PaRuXIdentity -or
+        $observed.FullscreenIdentity -cne $FullscreenIdentity -or
+        $observed.WindowBefore -ne $Window -or $observed.WindowAfter -ne $Window) {
+        return 'NOT RUN:hotplug-placement-recheck-changed-or-unconfirmed'
+    }
+    return 'PASS:one-fullscreen-process-with-visible-window-on-new-monitor'
+}
+
 # Correlate a switch and return. The observations cannot attribute them to a controller event.
 function New-PlayniteControllerSwitchObservation {
     param([string]$PaRuXIdentity, [string]$DesktopIdentity)

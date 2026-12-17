@@ -470,7 +470,27 @@ public static class ParuxPlayniteTvObservation
         $matchesPlacement = -not (-not $report.visibleWindowOnNewMonitor -or
             ($expectsRemoval -and -not $topology.expectedRemovalObserved))
         if (Update-PlayniteHotPlugPlacementDwell $placement $matchesPlacement $sampleStarted $sampleCompleted ($window.ToInt64())) {
-            Complete-Observation 'PASS' 'one-fullscreen-process-with-visible-window-on-new-monitor' 0
+            $verdict = Confirm-PlayniteHotPlugPlacementCandidate $placement ($window.ToInt64()) $sampleCompleted `
+                $TimeoutSeconds $paruxIdentity $identity {
+                $windowBefore = Get-ObservedStartupWindow $process $identity $tv
+                $runningPaRuX = @(Get-ObservedPaRuX)
+                $runningPlaynite = @(Get-ObservedPlaynite)
+                $topologyUnchanged = @(Compare-Object $samples @([ParuxPlayniteTvObservation]::ActiveMonitors())).Count -eq 0
+                $appIdentity = if ($runningPaRuX.Count -eq 1) { Get-ObservedProcessIdentity $runningPaRuX[0] } else { '' }
+                $fullscreenIdentity = if ($runningPlaynite.Count -eq 1 -and $runningPlaynite[0].ProcessName -eq 'Playnite.FullscreenApp') {
+                    Get-ObservedProcessIdentity $runningPlaynite[0]
+                } else { '' }
+                $windowAfter = if ($windowBefore -ne 0 -and $fullscreenIdentity -ceq $identity) {
+                    Get-ObservedStartupWindow $runningPlaynite[0] $identity $tv
+                } else { 0L }
+                @{
+                    Seconds = $clock.Elapsed.TotalSeconds; TopologyUnchanged = $topologyUnchanged
+                    PaRuXIdentity = $appIdentity; FullscreenIdentity = $fullscreenIdentity
+                    WindowBefore = $windowBefore; WindowAfter = $windowAfter
+                }
+            }
+            $status, $reason = $verdict -split ':', 2
+            Complete-Observation $status $reason $(if ($status -ceq 'PASS') { 0 } else { 2 })
         }
     }
 
