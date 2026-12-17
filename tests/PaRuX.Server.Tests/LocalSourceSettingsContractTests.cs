@@ -241,7 +241,9 @@ public sealed class LocalSourceSettingsContractTests
         Assert.Contains("RenderDesktopIntegrations(statuses, refresh, core);", source);
         Assert.Contains("() => Task.FromResult<string?>(detectedPath)", source);
         Assert.Contains("WithCurrentConnectionPathAsync(IsCurrent, acquirePath,", source);
-        Assert.Contains("ConnectDesktopIntegrationAsync(id, path, core, rendered, origin)", source);
+        Assert.Contains("ConnectDesktopIntegrationAsync(id, path, expected, core, rendered, origin)", source);
+        Assert.Contains("TryRead(status.ReviewedConnectPrecondition, out var expected)", source);
+        Assert.Contains("expected.RequiresAbsence && status.SelectionRevision is null", source);
         Assert.DoesNotContain("ConnectDesktopIntegrationAsync(id, null)", source);
         string settings = File.ReadAllText(View("SettingsView.xaml.cs"));
         Assert.Contains("category != \"Your PC apps\") _localSourceView.Retire();", settings);
@@ -252,8 +254,28 @@ public sealed class LocalSourceSettingsContractTests
         Assert.Contains("TryReadReviewedCoreIdentity() == core", reviewed);
         Assert.Contains("allowUnattestedWhenPlatformUnsupported: false", reviewed);
         Assert.Contains("core.OwnerToken", reviewed);
+        Assert.Contains("request.Headers.Add(LocalSourceConnectPrecondition.Header, reviewed.Encode())", reviewed);
         Assert.DoesNotContain("EnsureRunningAsync", reviewed);
         Assert.Single(reviewed.Split("client.SendAsync(request, ct)").Skip(1));
+    }
+
+    [Fact]
+    public void Reviewed_connect_headers_are_parsed_before_the_only_legacy_route_branch()
+    {
+        string path = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(View("SettingsView.DesktopIntegrations.cs"))!,
+            "..", "..", "PaRuX.Server", "Program.cs"));
+        string source = File.ReadAllText(path);
+        const string route = "app.MapPost(\"/api/v1/desktop/integrations/{id}/connect\"";
+        int start = source.IndexOf(route, StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        var block = source[start..source.IndexOf("app.MapDelete", start, StringComparison.Ordinal)];
+        Assert.Single(source.Split(route).Skip(1));
+        Assert.Contains("if (!IsDesktopOwner(context))", block);
+        Assert.Contains("reviewed.Count != 1 || !LocalSourceConnectPrecondition.TryRead(reviewed[0]", block);
+        Assert.Contains("ConnectReviewedSelection(id, request?.Path, expected)", block);
+        Assert.Contains("Results.Conflict", block);
+        Assert.True(block.IndexOf("ConnectReviewedSelection", StringComparison.Ordinal)
+            < block.IndexOf("desktop.Connect(id, request?.Path)", StringComparison.Ordinal));
     }
 
     private static string View(string file)

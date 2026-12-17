@@ -18,6 +18,8 @@ public sealed class DesktopIntegrationStatus
     public string? ConnectedPath { get; set; }
     public bool ReadsPaused { get; set; }
     public Guid? SelectionRevision { get; set; }
+    // Null on older or unreadable Core. Never use the unguarded legacy write as fallback.
+    public string? ReviewedConnectPrecondition { get; set; }
     public DateTime? LastReadUtc { get; set; }
     public int LastItemCount { get; set; }
     public string? LastError { get; set; }
@@ -26,6 +28,28 @@ public sealed class DesktopIntegrationStatus
 public sealed class ConnectDesktopIntegrationRequest
 {
     public string? Path { get; set; }
+}
+
+/// <summary>Versioned, process-scoped evidence for exactly one existing source slot.</summary>
+public readonly record struct LocalSourceConnectPrecondition(bool RequiresAbsence, Guid Revision)
+{
+    public const string Header = "X-PaRuX-Local-Connect-Review";
+
+    public string Encode() => (RequiresAbsence ? "v1:absent:" : "v1:present:") + Revision.ToString("N");
+
+    public static bool TryRead(string? value, out LocalSourceConnectPrecondition result)
+    {
+        result = default;
+        if (value is not { Length: 42 or 43 }) return false;
+        bool absent = value.StartsWith("v1:absent:", StringComparison.Ordinal);
+        if (!absent && !value.StartsWith("v1:present:", StringComparison.Ordinal)) return false;
+        if (!Guid.TryParseExact(value.AsSpan(absent ? 10 : 11), "N", out Guid revision) || revision == Guid.Empty)
+            return false;
+        var candidate = new LocalSourceConnectPrecondition(absent, revision);
+        if (!string.Equals(value, candidate.Encode(), StringComparison.Ordinal)) return false;
+        result = candidate;
+        return true;
+    }
 }
 
 public sealed class SetLocalSourceReadPolicyRequest

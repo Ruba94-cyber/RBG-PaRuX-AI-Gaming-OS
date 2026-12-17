@@ -32,6 +32,8 @@ public sealed class DesktopIntegrationService
     private readonly string _stateDirectory;
     private readonly object _gate = new();
     private Dictionary<string, ConnectedSource>? _cache;
+    private readonly Dictionary<string, Guid> _absentRevisions = new(StringComparer.Ordinal);
+    private bool _reviewableState;
 
     public DesktopIntegrationService() : this(ServerState.StateDirectory) { }
 
@@ -58,15 +60,39 @@ public sealed class DesktopIntegrationService
 
     /// <summary>Every app PaRuX can read, whether it was found on this machine, and whether the user
     /// has connected it. Detection alone changes nothing.</summary>
-    public List<DesktopIntegrationStatus> GetStatuses()
+    public List<DesktopIntegrationStatus> GetStatuses() => GetStatusesWithDetection(DesktopIntegrationCatalog.DetectPath);
+
+    internal List<DesktopIntegrationStatus> GetStatusesWithDetection(Func<DesktopSourceDefinition, string?> detect)
     {
-        Dictionary<string, ConnectedSource> connected = Load();
+        Dictionary<string, ConnectedSource> connected;
+        var preconditions = new Dictionary<string, string>(StringComparer.Ordinal);
+        lock (_gate)
+        {
+            var retained = LoadUnsafe();
+            connected = new Dictionary<string, ConnectedSource>(retained, _reviewableState
+                ? StringComparer.OrdinalIgnoreCase : retained.Comparer);
+            if (_reviewableState)
+            {
+                foreach (DesktopSourceDefinition definition in DesktopIntegrationCatalog.All)
+                {
+                    var selected = GetSelection(connected, definition.Id, out _);
+                    if (selected is not null)
+                        preconditions.Add(definition.Id, new LocalSourceConnectPrecondition(false, selected.Revision).Encode());
+                    else
+                    {
+                        if (!_absentRevisions.TryGetValue(definition.Id, out Guid stamp))
+                            _absentRevisions.Add(definition.Id, stamp = Guid.NewGuid());
+                        preconditions.Add(definition.Id, new LocalSourceConnectPrecondition(true, stamp).Encode());
+                    }
+                }
+            }
+        }
         var results = new List<DesktopIntegrationStatus>();
 
         foreach (DesktopSourceDefinition definition in DesktopIntegrationCatalog.All)
         {
             ConnectedSource? state = GetSelection(connected, definition.Id, out bool paused);
-            string? detected = DesktopIntegrationCatalog.DetectPath(definition);
+            string? detected = detect(definition);
 
             results.Add(new DesktopIntegrationStatus
             {
@@ -81,6 +107,7 @@ public sealed class DesktopIntegrationService
                 ConnectedPath = state?.Path,
                 ReadsPaused = paused,
                 SelectionRevision = state?.Revision,
+                ReviewedConnectPrecondition = preconditions.GetValueOrDefault(definition.Id),
                 LastReadUtc = state?.LastReadUtc,
                 LastItemCount = state?.LastItemCount ?? 0,
                 LastError = state?.LastError
@@ -99,6 +126,62 @@ public sealed class DesktopIntegrationService
         DesktopSourceDefinition definition = DesktopIntegrationCatalog.Find(id)
             ?? throw new InvalidDataException("Unknown desktop integration \"" + id + "\".");
 
+        string resolved = ResolveSourcePath(definition, path);
+        lock (_gate)
+        {
+            Dictionary<string, ConnectedSource> retained = LoadUnsafe();
+            var connected = new Dictionary<string, ConnectedSource>(retained, retained.Comparer);
+            connected.Remove(PausedKey(definition.Id));
+            connected[definition.Id] = new ConnectedSource { Path = resolved };
+            SaveUnsafe(connected);
+        }
+
+        return GetStatuses().First(s => s.Id == definition.Id);
+    }
+
+    internal DesktopIntegrationStatus? ConnectReviewedSelection(string id, string? explicitPath,
+        LocalSourceConnectPrecondition expected, Func<DesktopSourceDefinition, string, string>? validatePath = null)
+    {
+        if (DesktopIntegrationCatalog.Find(id) is not { } definition || definition.Id != id)
+            throw new InvalidDataException("Unknown local source.");
+        if (string.IsNullOrWhiteSpace(explicitPath) || !string.Equals(explicitPath, explicitPath.Trim(), StringComparison.Ordinal)
+            || !Path.IsPathFullyQualified(explicitPath))
+            throw new InvalidDataException("An exact local source path is required.");
+
+        lock (_gate)
+            if (!MatchesConnectPrecondition(LoadUnsafe(), id, expected)) return null;
+
+        string resolved = validatePath is null ? ResolveSourcePath(definition, explicitPath) : validatePath(definition, explicitPath);
+        lock (_gate)
+        {
+            var retained = LoadUnsafe();
+            if (!MatchesConnectPrecondition(retained, id, expected)) return null;
+            var next = new Dictionary<string, ConnectedSource>(retained, retained.Comparer);
+            var selected = new ConnectedSource { Path = resolved };
+            next.Remove(PausedKey(id));
+            next[id] = selected;
+            SaveUnsafe(next);
+            return new DesktopIntegrationStatus
+            {
+                Id = id, DisplayName = definition.DisplayName, Kind = definition.Kind, WhatItReads = definition.WhatItReads,
+                Connected = true, ConnectedPath = selected.Path, SelectionRevision = selected.Revision,
+                ReviewedConnectPrecondition = new LocalSourceConnectPrecondition(false, selected.Revision).Encode()
+            };
+        }
+    }
+
+    private bool MatchesConnectPrecondition(Dictionary<string, ConnectedSource> retained, string id,
+        LocalSourceConnectPrecondition expected)
+    {
+        if (!_reviewableState || expected.Revision == Guid.Empty) return false;
+        ConnectedSource? current = GetSelection(retained, id, out _);
+        return expected.RequiresAbsence
+            ? current is null && _absentRevisions.GetValueOrDefault(id) == expected.Revision
+            : current is not null && current.Revision == expected.Revision;
+    }
+
+    private static string ResolveSourcePath(DesktopSourceDefinition definition, string? path)
+    {
         string resolved = (path ?? string.Empty).Trim();
         if (resolved.Length == 0)
         {
@@ -119,16 +202,7 @@ public sealed class DesktopIntegrationService
                 or DesktopSourceReader.MboxFolder or DesktopSourceReader.OfficeDocuments && !isDirectory)
             throw new InvalidDataException(definition.DisplayName + " reads a folder, not a single file.");
 
-        lock (_gate)
-        {
-            Dictionary<string, ConnectedSource> retained = LoadUnsafe();
-            var connected = new Dictionary<string, ConnectedSource>(retained, retained.Comparer);
-            connected.Remove(PausedKey(definition.Id));
-            connected[definition.Id] = new ConnectedSource { Path = resolved };
-            SaveUnsafe(connected);
-        }
-
-        return GetStatuses().First(s => s.Id == definition.Id);
+        return resolved;
     }
 
     /// <summary>Disconnects a source. Nothing was copied anywhere, so there is nothing to delete
@@ -417,25 +491,51 @@ public sealed class DesktopIntegrationService
         return true;
     }
 
-    private Dictionary<string, ConnectedSource> Load()
-    {
-        lock (_gate) return new Dictionary<string, ConnectedSource>(LoadUnsafe(), StringComparer.OrdinalIgnoreCase);
-    }
-
     private Dictionary<string, ConnectedSource> LoadUnsafe()
     {
         if (_cache != null) return _cache;
         try
         {
-            if (File.Exists(StorePath))
+            string text = File.ReadAllText(StorePath);
+            _cache = JsonSerializer.Deserialize<Dictionary<string, ConnectedSource>>(text, JsonOptions);
+            if (_cache is not null)
             {
-                _cache = JsonSerializer.Deserialize<Dictionary<string, ConnectedSource>>(
-                    File.ReadAllText(StorePath), JsonOptions);
+                using JsonDocument document = JsonDocument.Parse(text);
+                _reviewableState = document.RootElement.ValueKind == JsonValueKind.Object
+                    && UniqueProperties(document.RootElement)
+                    && document.RootElement.EnumerateObject().All(entry =>
+                        entry.Value.ValueKind == JsonValueKind.Object && UniqueProperties(entry.Value)
+                        && entry.Value.EnumerateObject().All(field => IsKnownSelectionField(field.Name)))
+                    && IsReviewableState(_cache);
             }
         }
-        catch { /* a corrupt file means nothing is connected, which is the safe direction */ }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // Unlike a corrupt or inaccessible file, positive absence permits a
+            // new reviewed selection. Keep the existing legacy fail-soft behavior.
+            _reviewableState = true;
+        }
+        catch { /* a corrupt file means nothing is connected; it is not reviewed absence */ }
         return _cache ??= new Dictionary<string, ConnectedSource>(StringComparer.OrdinalIgnoreCase);
     }
+
+    private static bool UniqueProperties(JsonElement value)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        return value.EnumerateObject().All(property => names.Add(property.Name));
+    }
+
+    private static bool IsKnownSelectionField(string name) =>
+        string.Equals(name, "path", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "lastReadUtc", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "lastItemCount", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "lastError", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsReviewableState(Dictionary<string, ConnectedSource> sources) =>
+        sources.All(pair => pair.Value is { Path.Length: > 0 }
+            && Path.IsPathFullyQualified(pair.Value.Path)
+            && DesktopIntegrationCatalog.All.Any(definition =>
+                pair.Key == definition.Id || pair.Key == PausedKey(definition.Id)));
 
     private void SaveUnsafe(Dictionary<string, ConnectedSource> connected)
     {
@@ -453,7 +553,15 @@ public sealed class DesktopIntegrationService
                 File.Replace(temporary, StorePath, destinationBackupFileName: null, ignoreMetadataErrors: false);
             else
                 File.Move(temporary, StorePath);
+            // Changing another slot or writing read diagnostics must not retire
+            // an exact review. A real selection, pause or removal does retire it.
+            if (_cache is { } previous)
+                foreach (var definition in DesktopIntegrationCatalog.All)
+                    if (!ReferenceEquals(GetSelection(previous, definition.Id, out _),
+                            GetSelection(connected, definition.Id, out _)))
+                        _absentRevisions.Remove(definition.Id);
             _cache = connected;
+            _reviewableState = IsReviewableState(connected);
         }
         finally
         {

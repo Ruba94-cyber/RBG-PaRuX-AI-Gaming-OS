@@ -34,19 +34,20 @@ namespace PaRuX.Services
                 body: null, ownsSelection: static () => true, ct);
 
         internal Task<DesktopIntegrationStatus> ConnectReviewedSourceAsync(WorkflowQueueIdentity core,
-            string id, string path, Func<bool> ownsSelection, CancellationToken ct)
+            string id, string path, LocalSourceConnectPrecondition expected, Func<bool> ownsSelection, CancellationToken ct)
         {
-            if (!LocalSourceViewRevision.IsExplicitLocalSelection(path))
+            if (expected.Revision == Guid.Empty || !LocalSourceViewRevision.IsExplicitLocalSelection(path))
                 throw new InvalidOperationException("An explicit reviewed local source path is required.");
             return SendReviewedSourceAsync<DesktopIntegrationStatus>(core, HttpMethod.Post,
                 "/api/v1/desktop/integrations/" + Uri.EscapeDataString(id) + "/connect",
-                new ConnectDesktopIntegrationRequest { Path = path }, ownsSelection, ct);
+                new ConnectDesktopIntegrationRequest { Path = path }, ownsSelection, ct, expected);
         }
 
         // This owner-only local lane never starts, rediscovers or retries on a
         // replacement Core. The socket callback sees no WinUI objects.
         private static async Task<T> SendReviewedSourceAsync<T>(WorkflowQueueIdentity core, HttpMethod method,
-            string route, object? body, Func<bool> ownsSelection, CancellationToken ct) where T : class
+            string route, object? body, Func<bool> ownsSelection, CancellationToken ct,
+            LocalSourceConnectPrecondition? expected = null) where T : class
         {
             bool IsCurrent() => !ct.IsCancellationRequested && ownsSelection()
                 && PaRuXServerController.TryReadReviewedCoreIdentity() == core;
@@ -59,6 +60,8 @@ namespace PaRuX.Services
             { Timeout = TimeSpan.FromSeconds(30), MaxResponseContentBufferSize = 128 * 1024 };
             using var request = new HttpRequestMessage(method, new Uri(core.Endpoint, route));
             request.Headers.Add("X-PaRuX-Token", core.OwnerToken);
+            if (expected is { } reviewed)
+                request.Headers.Add(LocalSourceConnectPrecondition.Header, reviewed.Encode());
             if (body != null) request.Content = JsonContent.Create(body);
             if (!IsCurrent()) throw new InvalidOperationException("The reviewed local Core changed.");
             using HttpResponseMessage response = await client.SendAsync(request, ct).ConfigureAwait(false);

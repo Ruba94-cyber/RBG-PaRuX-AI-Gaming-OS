@@ -1,3 +1,8 @@
+## 2026-12-17 — Compare reviewed Local-First connection under the save lock
+
+- Local-First Settings requires the current Core's exact source-specific review precondition before submitting. Existing owner-authenticated Core route rechecks the reviewed slot before input resolution and under the persistence lock. An intervening connection/removal retires the absent revision, while unrelated slot changes do not. Older callers without the review header retain compatibility; new Settings cannot use that path.
+- Validation: 37/37 source-linked Settings/connection checks, including 19 added checks and temporary JSON persistence; active execution-plan contract 7/7. Live WinUI/Core transport, non-cooperating external settings writers and Microsoft/Google provider sign-in: NOT RUN.
+
 ## 2026-12-17 — Guided text model destination collision guard
 
 - BIC-16: The current immutable publisher roster is checked for case-insensitive flattened destination collisions before licence, lane and SHA qualification. A bad or incomplete competing row cannot make a same-destination offer safe by being hidden. Unrelated variants and advisory offline hints are retained; no download, ranking or AUTO change.

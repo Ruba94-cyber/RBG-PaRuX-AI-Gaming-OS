@@ -210,7 +210,8 @@ namespace PaRuX.Views
                     buttons.Children.Add(disconnect);
                 }
             }
-            else
+            else if (LocalSourceConnectPrecondition.TryRead(status.ReviewedConnectPrecondition, out var expected)
+                && expected.RequiresAbsence && status.SelectionRevision is null)
             {
                 if (status.Detected && !status.RequiresExplicitPath && status.DetectedPath is { } detectedPath
                     && LocalSourceViewRevision.IsExplicitLocalSelection(detectedPath))
@@ -220,15 +221,25 @@ namespace PaRuX.Views
                         Content = T("Use local source", "Usa fonte locale"),
                         Style = (Style)Application.Current.Resources["AccentButtonStyle"]
                     };
-                    connect.Click += async (_, _) => await ChooseDesktopIntegrationPathAsync(id, rendered, core, connect,
+                    connect.Click += async (_, _) => await ChooseDesktopIntegrationPathAsync(id, expected, rendered, core, connect,
                         () => Task.FromResult<string?>(detectedPath));
                     buttons.Children.Add(connect);
                 }
 
                 var choose = new Button { Content = status.Detected ? T("Choose another folder…", "Scegli un'altra cartella…") : T("Choose folder…", "Scegli la cartella…") };
-                choose.Click += async (_, _) => await ChooseDesktopIntegrationPathAsync(id, rendered, core, choose,
+                choose.Click += async (_, _) => await ChooseDesktopIntegrationPathAsync(id, expected, rendered, core, choose,
                     string.Equals(status.Kind, "bookmarks", StringComparison.OrdinalIgnoreCase) ? PickFileAsync : PickFolderAsync);
                 buttons.Children.Add(choose);
+            }
+
+            else
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = T("A reviewed local selection is unavailable. Scan again after checking the local Core.",
+                        "La selezione locale verificata non è disponibile. Ripeti la scansione dopo aver controllato il Core locale."),
+                    TextWrapping = TextWrapping.Wrap
+                });
             }
 
             panel.Children.Add(buttons);
@@ -240,8 +251,8 @@ namespace PaRuX.Views
             };
         }
 
-        private async Task ConnectDesktopIntegrationAsync(string id, string path, WorkflowQueueIdentity core,
-            LocalSourceViewRevision.Refresh rendered, Button origin)
+        private async Task ConnectDesktopIntegrationAsync(string id, string path, LocalSourceConnectPrecondition expected,
+            WorkflowQueueIdentity core, LocalSourceViewRevision.Refresh rendered, Button origin)
         {
             if (!OwnsLocalConnectionReview(rendered, core, origin)) return;
             long mutation = _localSourceView.BeginMutation();
@@ -252,11 +263,13 @@ namespace PaRuX.Views
             {
                 // Only the epoch predicate may be read by the socket worker.
                 var receipt = await DesktopIntegrationClient.Current.ConnectReviewedSourceAsync(
-                    core, id, path, OwnsEpoch, CancellationToken.None);
+                    core, id, path, expected, OwnsEpoch, CancellationToken.None);
                 if (!OwnsVisit()) return;
                 _localSourceView.ObserveMutationResult();
                 if (receipt.Id != id || !receipt.Connected || receipt.ReadsPaused
                     || receipt.SelectionRevision is not Guid revision || revision == Guid.Empty
+                    || !LocalSourceConnectPrecondition.TryRead(receipt.ReviewedConnectPrecondition, out var confirmed)
+                    || confirmed.RequiresAbsence || confirmed.Revision != revision
                     || !string.Equals(receipt.ConnectedPath, System.IO.Path.GetFullPath(path), StringComparison.Ordinal))
                     ShowLocalSourceFailure("Could not confirm the local source selection. Scan this PC to check.",
                         "Impossibile confermare la selezione della fonte locale. Ripeti la scansione del PC per verificare.");
@@ -340,8 +353,8 @@ namespace PaRuX.Views
         /// Bookmarks live in a single file and everything else in a folder, so the picker matches the
         /// source rather than making the user work out which one this is.
         /// </summary>
-        private async Task ChooseDesktopIntegrationPathAsync(string id, LocalSourceViewRevision.Refresh rendered,
-            WorkflowQueueIdentity core, Button origin, Func<Task<string?>> acquirePath)
+        private async Task ChooseDesktopIntegrationPathAsync(string id, LocalSourceConnectPrecondition expected,
+            LocalSourceViewRevision.Refresh rendered, WorkflowQueueIdentity core, Button origin, Func<Task<string?>> acquirePath)
         {
             bool IsCurrent() => OwnsLocalConnectionReview(rendered, core, origin);
             if (!origin.IsEnabled || !IsCurrent()) return;
@@ -349,7 +362,7 @@ namespace PaRuX.Views
             try
             {
                 await LocalSourceViewRevision.WithCurrentConnectionPathAsync(IsCurrent, acquirePath,
-                    path => ConnectDesktopIntegrationAsync(id, path, core, rendered, origin));
+                    path => ConnectDesktopIntegrationAsync(id, path, expected, core, rendered, origin));
             }
             catch (Exception)
             {

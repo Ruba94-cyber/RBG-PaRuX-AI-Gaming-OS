@@ -2030,6 +2030,27 @@ app.MapPost("/api/v1/desktop/integrations/{id}/connect", (
     // Desktop owner only: choosing which of your own files an assistant may read is a decision for the person sitting at
     // the machine, not for a paired phone or a browser session. Loopback alone admits a reverse proxy's requests too.
     if (!IsDesktopOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+    if (context.Request.Headers.TryGetValue(LocalSourceConnectPrecondition.Header, out var reviewed))
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (reviewed.Count != 1 || !LocalSourceConnectPrecondition.TryRead(reviewed[0], out var expected))
+            return Results.BadRequest(new { error = "An exact local source precondition is required." });
+        try
+        {
+            return desktop.ConnectReviewedSelection(id, request?.Path, expected) is { } connected
+                ? Results.Ok(connected)
+                : Results.Conflict(new { error = "The local source selection changed. Refresh before trying again." });
+        }
+        catch (InvalidDataException)
+        {
+            return Results.BadRequest(new { error = "The exact local source could not be selected." });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return Results.Problem("The local source selection could not be saved.");
+        }
+    }
+    // Compatibility is restricted to older callers that did not send a review header.
     try { return Results.Ok(desktop.Connect(id, request?.Path)); }
     catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
 });
