@@ -3,7 +3,9 @@
     Report the locally observed PaRuX acceptance prerequisites without changing host state.
 .DESCRIPTION
     This is planning evidence, not a test pass. An undetected Playnite installation may use
-    a custom path; use -PlayniteFolder for an explicit local folder. GPU adapters and memory do not establish physical, clean-machine,
+    a custom path; use -PlayniteFolder when multiple Fullscreen folders are found or the standard
+    inventory reaches its limit. Counts and selection hints do not include paths or verify launch.
+    GPU adapters and memory do not establish physical, clean-machine,
     graphics-performance, eGPU, controller, or HDR acceptance. The SDK inventory checks
     local file metadata only; the acceptance runner still validates actual SDK resolution.
     Use -NativeDpiPreflight to check the current BIC-06 scale input and adjacent desktop
@@ -241,6 +243,8 @@ $record.playniteComponents = [ordered]@{
     portableMarker = 'NOT CHECKED'
     desktopAndFullscreenInSameFolder = 'NOT CHECKED'
     fullscreenAndPortableMarkerInSameFolder = 'NOT CHECKED'
+    fullscreenCandidateFolders = $null
+    fullscreenSelection = 'NOT CHECKED'
 }
 
 if ($playniteFolderSpecified) {
@@ -256,10 +260,34 @@ if ($playniteFolderSpecified) {
     $roots = @($env:LOCALAPPDATA, $env:APPDATA, $env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ }
     $candidates = @($roots | ForEach-Object { [IO.Path]::Combine($_, 'Playnite') })
     $candidates += @($env:PATH -split [IO.Path]::PathSeparator | Where-Object { $_ })
-    $paths = @($candidates | ForEach-Object { Get-PlainLocalFolder $_ } | Where-Object { $_ } | Select-Object -Unique)
+    # Do not silently truncate the source of a supposedly unique selection.
+    # Bound standard input candidates before any Playnite metadata probes.
+    $inventoryLimit = 256
+    $rawSeen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $raw = [Collections.Generic.List[string]]::new()
+    foreach ($candidate in $candidates) {
+        if ($rawSeen.Add($candidate)) { $raw.Add($candidate) }
+        if ($raw.Count -gt $inventoryLimit) { break }
+    }
+    $paths = @()
+    if ($raw.Count -gt $inventoryLimit) {
+        $record.playniteComponents.folder = 'STANDARD INVENTORY LIMIT REACHED'
+        $record.playniteComponents.fullscreenSelection = 'USE EXPLICIT FOLDER: STANDARD INVENTORY LIMIT REACHED'
+    } else {
+        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $paths = @(foreach ($candidate in $raw) {
+            $folder = Get-PlainLocalFolder $candidate
+            if ($folder) {
+                $identity = $folder.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+                if ($seen.Add($identity)) { $folder }
+            }
+        })
+    }
 }
 
-if ($record.playniteComponents.folder -eq 'INVALID OR UNAVAILABLE') {
+if ($record.playniteComponents.folder -eq 'STANDARD INVENTORY LIMIT REACHED') {
+    $record.playnite = 'STANDARD INVENTORY LIMIT REACHED'
+} elseif ($record.playniteComponents.folder -eq 'INVALID OR UNAVAILABLE') {
     $record.playnite = 'EXPLICIT FOLDER INVALID OR UNAVAILABLE'
 } else {
     $desktop = $false
@@ -267,11 +295,13 @@ if ($record.playniteComponents.folder -eq 'INVALID OR UNAVAILABLE') {
     $portable = $false
     $dualMode = $false
     $portableFullscreen = $false
+    $fullscreenCandidateFolders = 0
     foreach ($path in $paths) {
         $hasDesktop = Test-PlainLocalLeaf $path 'Playnite.DesktopApp.exe'
         $hasFullscreen = Test-PlainLocalLeaf $path 'Playnite.FullscreenApp.exe'
         $desktop = $desktop -or $hasDesktop
         $fullscreen = $fullscreen -or $hasFullscreen
+        if ($hasFullscreen) { $fullscreenCandidateFolders++ }
         $hasPortableMarker = $false
         if ($hasDesktop -or $hasFullscreen -or $playniteFolderSpecified) {
             $hasPortableMarker = Test-PlainLocalLeaf $path 'portable.dat' -AllowEmpty
@@ -285,6 +315,12 @@ if ($record.playniteComponents.folder -eq 'INVALID OR UNAVAILABLE') {
     $record.playniteComponents.portableMarker = if ($portable) { 'OBSERVED' } else { 'NOT OBSERVED' }
     $record.playniteComponents.desktopAndFullscreenInSameFolder = if ($dualMode) { 'OBSERVED' } else { 'NOT OBSERVED' }
     $record.playniteComponents.fullscreenAndPortableMarkerInSameFolder = if ($portableFullscreen) { 'OBSERVED' } else { 'NOT OBSERVED' }
+    $record.playniteComponents.fullscreenCandidateFolders = $fullscreenCandidateFolders
+    $record.playniteComponents.fullscreenSelection = if ($fullscreenCandidateFolders -gt 1) {
+        'USE EXPLICIT FOLDER: MULTIPLE FULLSCREEN CANDIDATES'
+    } elseif ($fullscreenCandidateFolders -eq 1) {
+        'ONE FULLSCREEN FOLDER OBSERVED'
+    } else { 'NO FULLSCREEN FOLDER OBSERVED' }
     $record.playnite = if ($desktop -or $fullscreen) { 'DETECTED' }
         elseif ($playniteFolderSpecified) { 'NOT DETECTED IN EXPLICIT FOLDER' }
         else { 'NOT DETECTED IN STANDARD LOCATIONS' }

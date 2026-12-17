@@ -62,6 +62,7 @@ $env:APPDATA = Join-Path $PSScriptRoot 'roaming'
 $env:ProgramFiles = $PSScriptRoot
 ${env:ProgramFiles(x86)} = $PSScriptRoot
 $env:PATH = $PSScriptRoot
+if ($env:PARUX_TEST_PLAYNITE_PATH) { $env:PATH = $env:PARUX_TEST_PLAYNITE_PATH }
 $env:PROCESSOR_ARCHITEW6432 = 'AMD64'
 '@
     $text = Get-Content -LiteralPath $source -Raw
@@ -353,6 +354,60 @@ $env:PROCESSOR_ARCHITEW6432 = 'AMD64'
                 $invalid.playniteComponents.fullscreenAndPortableMarkerInSameFolder -cne 'NOT CHECKED' -or
                 $invalid.nativeTests -cne 'NOT RUN') { throw 'Invalid explicit folder was treated as absence or fell back.' }
         }
+        $selectionChecks = 0
+        if ($fake.playniteComponents.fullscreenCandidateFolders -eq 1 -and
+            $fake.playniteComponents.fullscreenSelection -ceq 'ONE FULLSCREEN FOLDER OBSERVED') {
+            $selectionChecks++
+        }
+        $multipleJson = Invoke-Projection
+        $multiple = $multipleJson | ConvertFrom-Json
+        if (-not $multipleJson.Contains($temp) -and $multiple.nativeTests -ceq 'NOT RUN' -and
+            $multiple.playniteComponents.fullscreenCandidateFolders -eq 2 -and
+            $multiple.playniteComponents.fullscreenSelection -ceq 'USE EXPLICIT FOLDER: MULTIPLE FULLSCREEN CANDIDATES') {
+            $selectionChecks++
+        }
+        if ($combined.playniteComponents.fullscreenCandidateFolders -eq 1 -and
+            $combined.playniteComponents.fullscreenSelection -ceq 'ONE FULLSCREEN FOLDER OBSERVED' -and
+            $combined.playniteComponents.scope -ceq 'EXPLICIT FOLDER') {
+            $selectionChecks++
+        }
+        if ($zero.playniteComponents.fullscreenCandidateFolders -eq 0 -and
+            $zero.playniteComponents.fullscreenSelection -ceq 'NO FULLSCREEN FOLDER OBSERVED' -and
+            $null -eq $missing.playniteComponents.fullscreenCandidateFolders -and
+            $missing.playniteComponents.fullscreenSelection -ceq 'NOT CHECKED') {
+            $selectionChecks++
+        }
+        $savedSearch = [Environment]::GetEnvironmentVariable('PARUX_TEST_PLAYNITE_PATH')
+        try {
+            $env:PARUX_TEST_PLAYNITE_PATH = @($playnite, "$playnite/", "$playnite/../Playnite", $other, "$other/") -join [IO.Path]::PathSeparator
+            $aliases = Invoke-Projection | ConvertFrom-Json
+            if ($aliases.playniteComponents.fullscreenCandidateFolders -eq 2 -and
+                $aliases.playniteComponents.fullscreenSelection -ceq 'USE EXPLICIT FOLDER: MULTIPLE FULLSCREEN CANDIDATES') {
+                $selectionChecks++
+            }
+            $env:PARUX_TEST_PLAYNITE_PATH = (@($playnite) + @(1..260 | ForEach-Object {
+                Join-Path $temp "private-test-extra-$_"
+            })) -join [IO.Path]::PathSeparator
+            $limitedJson = Invoke-Projection
+            $limited = $limitedJson | ConvertFrom-Json
+            if (-not $limitedJson.Contains($temp) -and $limited.nativeTests -ceq 'NOT RUN' -and
+                $limited.playniteComponents.folder -ceq 'STANDARD INVENTORY LIMIT REACHED' -and
+                $limited.playniteComponents.fullscreen -ceq 'NOT CHECKED' -and
+                $null -eq $limited.playniteComponents.fullscreenCandidateFolders -and
+                $limited.playniteComponents.fullscreenSelection -ceq 'USE EXPLICIT FOLDER: STANDARD INVENTORY LIMIT REACHED') {
+                $selectionChecks++
+            }
+            $picked = Invoke-Projection -PlayniteFolder $other | ConvertFrom-Json
+            if ($picked.playniteComponents.fullscreenCandidateFolders -eq 1 -and
+                $picked.playniteComponents.fullscreenSelection -ceq 'ONE FULLSCREEN FOLDER OBSERVED') {
+                $selectionChecks++
+            }
+        } finally {
+            [Environment]::SetEnvironmentVariable('PARUX_TEST_PLAYNITE_PATH', $savedSearch)
+        }
+        Write-Host "Fullscreen selection: $selectionChecks/7 fixture checks passed."
+        if ($selectionChecks -ne 7) { throw 'Fullscreen selection evidence was missing, ambiguous or overstated.' }
+
         if ($fake.nativeTests -cne 'NOT RUN' -or $fake.windows.ramGiB -ne 16 -or
             $fake.windows.architecture -cne 'AMD64' -or
             $fake.windows.nativeAmd64Runner -cne 'OBSERVED NATIVE AMD64' -or $fake.playnite -cne 'DETECTED' -or

@@ -1,3 +1,9 @@
+## 2026-12-17 — Disambiguate Fullscreen candidates in the Windows prerequisite report
+
+The read-only preflight counts distinct candidate folders without printing any path or probing a live process. Empty, unique, multiple, explicit-invalid and capped observations remain separate; the owner can supply an exact local folder rather than assuming ordinary discovery picked one. Seven isolated fixture checks passed vs 0/7 on base along with the existing prerequisite suite; both script ASTs parsed and release-plan contracts passed 7/7. Physical Windows, Playnite, controls and startup remain NOT RUN.
+
+Base `de6de719e`.
+
 ## 2026-12-17 — Review mixed saved diffs containing canonical spaced paths
 
 The existing saved diff picker and literal search now handle mixed ordinary and canonical tab-marked paths with internal spaces. Each complete section must pass its existing exact read-only parser; caps and case uniqueness are retained and unsupported sections refuse the whole structured projection. Raw diff and Apply behavior are unchanged. Source-linked selected cases passed 77/77 vs 76/77, and four inert real Git fixture assertions passed. Both C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI or actual user workspace/apply ran.
