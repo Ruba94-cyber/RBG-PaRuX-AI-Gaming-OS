@@ -467,7 +467,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             if (projection.Note is { } note) AddProblem(rel, projection.MetadataOnly ? "metadata-only" : "partial", note);
             if (projection.Truncated) AddProblem(rel, "truncated", ProjectionTruncatedWarning);
         }
-        foreach (string dir in failedDirs) AddProblem(Rel(root, dir), "folder", "Folder is not accessible; its files were left as they were.");
+        foreach (string dir in failedDirs) AddProblem(Rel(root, dir), "folder", "Folder is not accessible; any affected search results are from the previous index.");
         // Entry names have not passed the hidden/sensitive policy. Keep them private
         // to this scan and report at most one source-level problem for each class.
         int unavailable = 0, denied = 0;
@@ -478,9 +478,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         }
         failed += denied + unavailable;
         if (denied > 0)
-            AddProblem(".", "access", "Access to some entry metadata was denied; affected previous index entries were left unchanged.");
+            AddProblem(".", "access", "Access to some entry metadata was denied; any affected search results are from the previous index.");
         if (unavailable > 0)
-            AddProblem(".", "io", "Some entry metadata could not be read; affected previous index entries were left unchanged.");
+            AddProblem(".", "io", "Some entry metadata could not be read; any affected search results are from the previous index.");
         foreach ((string rel, string reason) in skippedByPolicy) { skipped++; AddProblem(rel, "skipped(policy)", reason); }
 
         foreach (string file in files)
@@ -529,7 +529,18 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             string hash;
             try { hash = await HashAsync(file, ct, control == null ? null : Checkpoint, InitialHashReadForTests).ConfigureAwait(false); }
             catch (OperationCanceledException) { throw; }
-            catch (Exception) { failed++; AddProblem(Rel(root, file), "access", "File could not be read (in use or no permission)."); continue; }
+            catch (Exception)
+            {
+                failed++;
+                if (existing is { failed: false } prior)
+                {
+                    MarkPreviousIndexedVersion(prior.id);
+                    AddProblem(Rel(root, file), "access",
+                        "File could not be read (in use or no permission). Any search results are from the previous index; retry this source.");
+                }
+                else AddProblem(Rel(root, file), "access", "File could not be read (in use or no permission).");
+                continue;
+            }
 
             await Checkpoint().ConfigureAwait(false);
             if (existing is { } same && same.hash == hash && !refreshParser)
@@ -946,6 +957,23 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         return false;
     }
 
+    private static bool HasExactRefusal(string path, HashSet<string> refusedDirectories,
+        Dictionary<string, bool> unclassifiedEntries)
+    {
+        if (refusedDirectories.Count == 0 && unclassifiedEntries.Count == 0) return false;
+        // An ambiguous legacy spelling may preserve a row, not change its
+        // freshness. Normal current paths and literal UNC ancestors work here.
+        bool literal;
+        try { literal = Path.IsPathFullyQualified(path) && !Path.EndsInDirectorySeparator(path)
+                && Path.GetFullPath(path).Equals(path, StringComparison.Ordinal); }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException) { literal = false; }
+        if (!literal) return false;
+        if (IsUnclassified(path, unclassifiedEntries)) return true;
+        for (string? parent = Path.GetDirectoryName(path); parent != null; parent = Path.GetDirectoryName(parent))
+            if (refusedDirectories.Contains(parent)) return true;
+        return false;
+    }
+
     private static bool IsConfirmedAbsent(string path)
     {
         try { File.GetAttributes(path); return false; }
@@ -957,21 +985,51 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         Dictionary<string, bool> unclassifiedEntries)
     {
         int removed = 0;
+        // Keep old conservative deletion protection separate from freshness
+        // marking, which needs exact ancestry under this platform's path comparer.
+        var exactRefusedDirectories = OperatingSystem.IsWindows() ? unreadableDirectories
+            : new HashSet<string>(failedDirs.Select(Path.TrimEndingDirectorySeparator), StringComparer.Ordinal);
         lock (_gate)
         {
             using SqliteConnection c = Open();
             var gone = new List<long>();
+            var refused = new List<long>();
             using (SqliteCommand cmd = c.CreateCommand())
             {
-                cmd.CommandText = "SELECT id,path FROM kn_files WHERE source_id=$s;";
+                cmd.CommandText = "SELECT id,path,tier,previous_indexed_version FROM kn_files WHERE source_id=$s;";
                 cmd.Parameters.AddWithValue("$s", sourceId);
                 using SqliteDataReader r = cmd.ExecuteReader();
                 while (r.Read())
                 {
                     string path = r.GetString(1);
-                    if (onDisk.Contains(path) || IsIncompleteObservation(path, unreadableDirectories, failedDirs, unclassifiedEntries)) continue;
+                    // A positively collected path wins over incomplete ancestry.
+                    // Its own failed hash is recorded by the per-file scan.
+                    if (onDisk.Contains(path)) continue;
+                    if (IsIncompleteObservation(path, unreadableDirectories, failedDirs, unclassifiedEntries))
+                    {
+                        // Keep the exact row and passages, but never present them as the
+                        // current file after this walk explicitly failed to observe it.
+                        if (r.GetInt64(3) == 0 && r.GetString(2) != nameof(DocumentTier.Failed)
+                            && HasExactRefusal(path, exactRefusedDirectories, unclassifiedEntries))
+                            refused.Add(r.GetInt64(0));
+                        continue;
+                    }
                     gone.Add(r.GetInt64(0));
                 }
+            }
+            if (refused.Count > 0)
+            {
+                using SqliteTransaction tx = c.BeginTransaction();
+                using SqliteCommand mark = c.CreateCommand();
+                mark.Transaction = tx;
+                mark.CommandText = "UPDATE kn_files SET previous_indexed_version=1 WHERE id=$i;";
+                SqliteParameter idParameter = mark.Parameters.Add("$i", SqliteType.Integer);
+                foreach (long id in refused)
+                {
+                    idParameter.Value = id;
+                    mark.ExecuteNonQuery();
+                }
+                tx.Commit();
             }
             foreach (long id in gone) { DeleteFile(c, id); removed++; }
         }

@@ -300,8 +300,9 @@ public sealed class KnowledgeIndexTests : IDisposable
         Assert.Equal(2, p.Removed);
         Assert.Equal(fileId, Assert.Single(_index.FindFiles("notes.txt", new[] { "s1" })).Id);
         Assert.Equal(childId, Assert.Single(_index.FindFiles("child.txt", new[] { "s1" })).Id);
-        foreach (string word in new[] { "deltastone", "safestone" })
-            Assert.Single(_index.Search(word, KnowledgeSearchMode.Lexical));
+        using (var reopened = new KnowledgeIndex(Path.Combine(_root, "knowledge.db")))
+            foreach (string word in new[] { "deltastone", "safestone" })
+                Assert.True(Assert.Single(reopened.Search(word, KnowledgeSearchMode.Lexical)).IsPreviousIndexedVersion);
         foreach (string word in new[] { "singlemarker", "doublemarker", "forbiddenfreshtext" })
             Assert.Empty(_index.Search(word, KnowledgeSearchMode.Lexical));
         var problems = _index.Problems("s1");
@@ -344,6 +345,9 @@ public sealed class KnowledgeIndexTests : IDisposable
         Assert.Equal(0, p.Removed);
         Assert.Equal(oldId, Assert.Single(_index.FindFiles("old.txt", new[] { "s1" })).Id);
         Assert.NotEqual(oldId, Assert.Single(_index.FindFiles("new.txt", new[] { "s1" })).Id);
+        var hits = _index.Search("protectedstone", KnowledgeSearchMode.Lexical);
+        Assert.True(Assert.Single(hits, hit => hit.FilePath == oldFile).IsPreviousIndexedVersion);
+        Assert.False(Assert.Single(hits, hit => hit.FileName == "new.txt").IsPreviousIndexedVersion);
         Assert.Equal("io", Assert.Single(_index.Problems("s1")).Kind);
     }
 
@@ -374,7 +378,9 @@ public sealed class KnowledgeIndexTests : IDisposable
             Assert.Equal(0, partial.Removed);
             Assert.Equal(originalId, Assert.Single(_index.FindFiles("old.txt", new[] { "s1" })).Id);
             Assert.NotEqual(originalId, Assert.Single(_index.FindFiles("new.txt", new[] { "s1" })).Id);
-            Assert.Contains(_index.Search("twinmarker", KnowledgeSearchMode.Lexical), item => item.FilePath == original);
+            var hits = _index.Search("twinmarker", KnowledgeSearchMode.Lexical);
+            Assert.True(Assert.Single(hits, item => item.FilePath == original).IsPreviousIndexedVersion);
+            Assert.False(Assert.Single(hits, item => item.FilePath == copy).IsPreviousIndexedVersion);
             Assert.Contains(_index.Problems("s1"), item => item.Kind == "folder");
         }
         finally { File.SetUnixFileMode(directory, mode); }
@@ -384,6 +390,102 @@ public sealed class KnowledgeIndexTests : IDisposable
         Assert.Equal(1, complete.Removed);
         Assert.Equal(originalId, Assert.Single(_index.FindFiles("old.txt", new[] { "s1" })).Id);
         Assert.Empty(_index.FindFiles("new.txt", new[] { "s1" }));
+        Assert.False(Assert.Single(_index.Search("twinmarker", KnowledgeSearchMode.Lexical)).IsPreviousIndexedVersion);
+        Assert.Empty(_index.Problems("s1"));
+    }
+
+    [UnixPermissionFact]
+    public async Task Unreadable_subtree_does_not_mark_case_distinct_readable_sibling_stale()
+    {
+        string denied = W(Path.Combine("Manuals", "locked.txt"), "lockedmanualtoken");
+        W(Path.Combine("manuals", "healthy.txt"), "healthymanualtoken");
+        await Index();
+        string folder = Path.GetDirectoryName(denied)!;
+        UnixFileMode permittedMode = File.GetUnixFileMode(folder);
+        try
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.None);
+            Assert.Throws<UnauthorizedAccessException>(() => Directory.GetFiles(folder));
+            Assert.Equal(0, (await Index()).Removed);
+            Assert.True(Assert.Single(_index.Search("lockedmanualtoken", KnowledgeSearchMode.Exact)).IsPreviousIndexedVersion);
+            Assert.False(Assert.Single(_index.Search("healthymanualtoken", KnowledgeSearchMode.Exact)).IsPreviousIndexedVersion);
+        }
+        finally { File.SetUnixFileMode(folder, permittedMode); }
+    }
+
+    [Fact]
+    public async Task Positive_observation_wins_over_an_overlapping_refusal_during_reconciliation()
+    {
+        string observed = W(Path.Combine("mixed", "observed.txt"), "positiveobservationtoken");
+        string refused = W(Path.Combine("mixed", "refused.txt"), "refusedobservationtoken");
+        await Index();
+        string folder = Path.GetDirectoryName(observed)!;
+        string db = Path.Combine(_root, "knowledge.db");
+
+        // Supply the narrow reconciliation inputs directly: a path can be
+        // positively collected even when the scan has an overlapping refusal.
+        // No filesystem ACL, scan concurrency hook or permission change is needed.
+        const System.Reflection.BindingFlags scope = System.Reflection.BindingFlags.Instance
+            | System.Reflection.BindingFlags.NonPublic;
+        var reconcile = typeof(KnowledgeIndex).GetMethod("RemoveMissing", scope);
+        Assert.NotNull(reconcile);
+        Assert.Equal(0, Assert.IsType<int>(reconcile.Invoke(_index,
+            ["s1", new HashSet<string>(StringComparer.OrdinalIgnoreCase) { observed },
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase) { folder },
+                new List<string> { folder }, new Dictionary<string, bool>()])));
+
+        using var reopened = new KnowledgeIndex(db);
+        Assert.False(Assert.Single(reopened.Search("positiveobservationtoken", KnowledgeSearchMode.Exact)).IsPreviousIndexedVersion);
+        var prior = Assert.Single(reopened.Search("refusedobservationtoken", KnowledgeSearchMode.Exact));
+        Assert.Equal(refused, prior.FilePath);
+        Assert.True(prior.IsPreviousIndexedVersion);
+    }
+
+    [Fact]
+    public async Task Failed_read_marks_only_exact_prior_file_and_retry_revalidates_same_timestamp()
+    {
+        const string oldWord = "retainedhashmarker";
+        const string newWord = "replacementhashmarker";
+        string denied = W("denied.txt", oldWord);
+        W("sibling.txt", "unaffectedhashmarker");
+        Assert.Equal(2, (await Index()).Indexed);
+        var before = Assert.Single(_index.Search(oldWord, KnowledgeSearchMode.Exact));
+        DateTime beforeTimestamp = File.GetLastWriteTimeUtc(denied);
+        var original = Assert.Single(_index.FindFiles("denied.txt", ["s1"]));
+        File.WriteAllText(denied, newWord);
+        try
+        {
+            // The existing source-linked seam runs only on a real initial read with a control.
+            _index.InitialHashReadForTests = _ => throw new UnauthorizedAccessException("private fixture error");
+            Assert.Equal(1, (await Index(new IndexControl())).Failed);
+        }
+        finally { _index.InitialHashReadForTests = null; }
+
+        using (var reopened = new KnowledgeIndex(Path.Combine(_root, "knowledge.db")))
+        {
+            var retained = Assert.Single(reopened.Search(oldWord, KnowledgeSearchMode.Exact));
+            Assert.True(retained.IsPreviousIndexedVersion);
+            Assert.Equal(before.ChunkId, retained.ChunkId);
+            Assert.Equal(before.Citation, retained.Citation);
+            Assert.Equal(original.Id, Assert.Single(reopened.FindFiles("denied.txt", ["s1"])).Id);
+            Assert.False(Assert.Single(reopened.Search("unaffectedhashmarker", KnowledgeSearchMode.Exact)).IsPreviousIndexedVersion);
+            Assert.Empty(reopened.Search(newWord, KnowledgeSearchMode.Exact));
+            Assert.DoesNotContain("private fixture error", Assert.Single(reopened.Problems("s1")).Reason);
+        }
+
+        File.WriteAllText(denied, oldWord);
+        File.SetLastWriteTimeUtc(denied, beforeTimestamp);
+        int hashReads = 0;
+        try
+        {
+            _index.InitialHashReadForTests = _ => hashReads++;
+            Assert.Equal(2, (await Index(new IndexControl())).Unchanged);
+        }
+        finally { _index.InitialHashReadForTests = null; }
+        Assert.True(hashReads > 0);
+        var restored = Assert.Single(_index.Search(oldWord, KnowledgeSearchMode.Exact));
+        Assert.False(restored.IsPreviousIndexedVersion);
+        Assert.Equal(before.ChunkId, restored.ChunkId);
         Assert.Empty(_index.Problems("s1"));
     }
 
@@ -404,7 +506,7 @@ public sealed class KnowledgeIndexTests : IDisposable
 
         var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Index(ct: cts.Token));
         Assert.Equal(cts.Token, error.CancellationToken);
-        Assert.Single(_index.Search("alsoretained", KnowledgeSearchMode.Lexical));
+        Assert.False(Assert.Single(_index.Search("alsoretained", KnowledgeSearchMode.Lexical)).IsPreviousIndexedVersion);
         Assert.Empty(_index.Problems("s1"));
     }
 
