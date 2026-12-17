@@ -287,7 +287,9 @@ internal sealed class PlayniteLauncher
                 return new PlayniteLaunchResultDto
                 {
                     Ok = true, Outcome = "started", Mode = mode, Message = note,
-                    OwnedLaunchReturnAnchor = new(ObservationEpoch, beforeStart)
+                    OwnedLaunchReturnAnchor = new(ObservationEpoch, beforeStart),
+                    OwnedFullscreenFocus = mode == PlayniteModes.Console && !requireConnectedDisplay
+                        ? TryObserveFullscreenFocus(started, exe) : null
                 };
             }
             catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
@@ -301,6 +303,24 @@ internal sealed class PlayniteLauncher
             if (startup is not null) return startup.TryRun(effect, out result);
             result = effect();
             return true;
+        }
+    }
+
+    private static PlayniteOwnedFullscreenFocus? TryObserveFullscreenFocus(IOwnedPlayniteProcess owned, string executable)
+    {
+        try
+        {
+            if (owned.HasExited) return null;
+            int pid = owned.Id;
+            DateTime generation = owned.StartUtc;
+            return !owned.HasExited && pid > 0 && generation.Kind == DateTimeKind.Utc && generation != DateTime.MinValue
+                ? new(pid, generation, executable) : null;
+        }
+        catch (Exception)
+        {
+            // The process was already started and its return anchor recorded.
+            // Optional focus metadata must not turn that success into a refusal.
+            return null;
         }
     }
 

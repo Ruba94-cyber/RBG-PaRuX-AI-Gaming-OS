@@ -583,7 +583,7 @@ public sealed class PlayniteConsoleReturnTests
         Assert.Contains("PlayniteReturnWatcher.RunAsync", src);
         Assert.Contains("GetLiveStatusAsync", src);
         Assert.Contains("ReturnToPaRuXAfterPlaynite", src);
-        Assert.Contains("if (automaticTv == null) RaisePlayniteFullscreen(foregroundEpoch);", src);
+        Assert.Contains("if (automaticTv == null && PlayniteFullscreenFocusPolicy.FromLaunch(result.Value) is { } focus)", src);
         string returnMethod = src.Split("private void ReturnToPaRuXAfterPlaynite()", StringSplitOptions.None)[1]
             .Split("private void RaisePlayniteFullscreen(", StringSplitOptions.None)[0];
         Assert.Contains("GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive()", returnMethod);
@@ -594,9 +594,10 @@ public sealed class PlayniteConsoleReturnTests
     public void A_fullscreen_focus_retry_requires_the_exact_unretired_console_handoff()
     {
         string view = Src("src", "PaRuX.App", "MainWindow.PlayniteStartup.cs");
-        string raise = view.Split("private void RaisePlayniteFullscreen(long consoleEpoch)", StringSplitOptions.None)[1];
+        string raise = view.Split("private void RaisePlayniteFullscreen(long consoleEpoch, PlayniteOwnedFullscreenFocus target)", StringSplitOptions.None)[1];
         Assert.Contains("bool MayRaise() => _playniteConsoleHandoffActive", raise);
         Assert.Contains("consoleEpoch == Volatile.Read(ref _playniteConsoleEpoch)", raise);
+        Assert.Contains("consoleEpoch == Volatile.Read(ref _ownedPlayniteConsoleHandoffEpoch)", raise);
         Assert.Contains("consoleEpoch != Volatile.Read(ref _retiredPlayniteForegroundEpoch)", raise);
         Assert.Contains("&& CanChangePlayniteForeground();", raise);
         Assert.Contains("MayRaise, TimeSpan.FromSeconds(12)", raise);
@@ -606,13 +607,68 @@ public sealed class PlayniteConsoleReturnTests
         Assert.True(observed >= 0 && retire > observed && enqueue > retire);
 
         string helper = Src("src", "PaRuX.App", "Services", "ForegroundWindowHelper.cs");
-        string loop = helper.Split("public static async Task<bool> BringProcessWindowForwardAsync", StringSplitOptions.None)[1];
-        int candidate = loop.IndexOf("IntPtr hwnd = p.MainWindowHandle;", StringComparison.Ordinal);
-        int allow = loop.IndexOf("AllowSetForegroundWindow((uint)p.Id)", StringComparison.Ordinal);
-        int raiseWindow = loop.IndexOf("BringToForeground(hwnd)", StringComparison.Ordinal);
-        Assert.True(candidate >= 0 && allow > candidate && raiseWindow > allow);
-        Assert.Contains("if (ct.IsCancellationRequested || !mayTakeFocus()) return false;", loop[candidate..allow]);
-        Assert.Contains("if (ct.IsCancellationRequested || !mayTakeFocus()) return false;", loop[allow..raiseWindow]);
+        string loop = helper.Split("public static async Task<bool> BringOwnedFullscreenForwardAsync", StringSplitOptions.None)[1];
+        Assert.Contains("Process.GetProcessById(expected.Pid)", loop);
+        Assert.Contains("process.MainModule?.FileName", loop);
+        Assert.Contains("PlayniteFullscreenFocusPolicy.Matches(expected", loop);
+        Assert.Contains("GetWindowThreadProcessId(window, out uint liveOwner)", loop);
+        Assert.Contains("BringToForeground(window, StillOwnsWindow, (uint)expected.Pid)", loop);
+        Assert.DoesNotContain("GetProcessesByName", helper);
+        int show = helper.IndexOf("ShowWindow(hwnd,", StringComparison.Ordinal);
+        int set = helper.IndexOf("SetForegroundWindow(hwnd);", show, StringComparison.Ordinal);
+        int guard = helper.LastIndexOf("if (!MayFocus()) return false;", set, StringComparison.Ordinal);
+        Assert.True(show > 0 && guard > show && set > guard);
+    }
+
+    [Theory]
+    [InlineData("exact")]
+    [InlineData("legacy")]
+    [InlineData("unowned")]
+    [InlineData("contradictory-owner")]
+    [InlineData("desktop")]
+    [InlineData("already-running")]
+    [InlineData("no-start")]
+    [InlineData("relative")]
+    public void Delayed_raise_requires_exact_new_owned_fullscreen_launch(string scenario)
+    {
+        var exact = new PlayniteOwnedFullscreenFocus(47, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            Path.GetFullPath(Path.Combine("fixture", "Playnite.FullscreenApp.exe")));
+        var launch = new PlayniteLaunchResultDto
+        {
+            Ok = true, Outcome = "started", Mode = PlayniteModes.Console,
+            OwnedLaunchReturnAnchor = new(Guid.NewGuid(), 3), OwnedFullscreenFocus = exact
+        };
+        switch (scenario)
+        {
+            case "legacy": launch.OwnedFullscreenFocus = null; break;
+            case "unowned": launch.OwnedLaunchReturnAnchor = null; break;
+            case "contradictory-owner": launch.ExistingProcessOwnedByPaRuX = false; break;
+            case "desktop": launch.Mode = PlayniteModes.Desktop; break;
+            case "already-running": launch.Outcome = "already-running"; break;
+            case "no-start": launch.OwnedFullscreenFocus = exact with { StartedUtc = DateTime.MinValue }; break;
+            case "relative": launch.OwnedFullscreenFocus = exact with { ExecutablePath = "Playnite.FullscreenApp.exe" }; break;
+        }
+        Assert.Equal(scenario == "exact" ? exact : null, PlayniteFullscreenFocusPolicy.FromLaunch(launch));
+    }
+
+    [Theory]
+    [InlineData("exact")]
+    [InlineData("pid")]
+    [InlineData("same-pid-new-generation")]
+    [InlineData("same-name-other-installation")]
+    [InlineData("other-window-owner")]
+    [InlineData("missing-image")]
+    public void Delayed_raise_target_must_match_the_observed_generation_image_and_window_owner(string scenario)
+    {
+        var utc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        string path = Path.GetFullPath(Path.Combine("fixture", "Playnite.FullscreenApp.exe"));
+        var expected = new PlayniteOwnedFullscreenFocus(47, utc, path);
+        Assert.Equal(scenario == "exact", PlayniteFullscreenFocusPolicy.Matches(expected,
+            scenario == "pid" ? 48 : 47,
+            scenario == "same-pid-new-generation" ? utc.AddTicks(1) : utc,
+            scenario == "missing-image" ? null : scenario == "same-name-other-installation"
+                ? Path.GetFullPath(Path.Combine("other", "Playnite.FullscreenApp.exe")) : path,
+            scenario == "other-window-owner" ? 48u : 47u));
     }
 
     [Fact]

@@ -57,3 +57,33 @@ public readonly record struct PlayniteLauncherAvailability(
     }
 
 }
+
+/// <summary>Pure admission for a delayed raise; legacy/external/mismatched processes cannot borrow a handoff.</summary>
+public static class PlayniteFullscreenFocusPolicy
+{
+    public static PlayniteOwnedFullscreenFocus? FromLaunch(PlayniteLaunchResultDto? launch) =>
+        launch is { Ok: true, Mode: PlayniteModes.Console, Outcome: "started", ExistingProcessOwnedByPaRuX: not false, OwnedFullscreenFocus: { } focus }
+        && PlayniteLauncherAvailability.ConfirmOwnedLaunchReturn(launch) is not null && IsValid(focus) ? focus : null;
+
+    public static bool Matches(PlayniteOwnedFullscreenFocus expected, int observedPid, DateTime observedStartedUtc,
+        string? observedPath, uint windowOwnerPid) =>
+        IsValid(expected) && observedPid == expected.Pid && windowOwnerPid == (uint)expected.Pid
+        && observedStartedUtc.Kind == DateTimeKind.Utc && observedStartedUtc == expected.StartedUtc
+        && string.Equals(expected.ExecutablePath, observedPath,
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    private static bool IsValid(PlayniteOwnedFullscreenFocus focus)
+    {
+        if (focus.Pid <= 0 || focus.StartedUtc.Kind != DateTimeKind.Utc || focus.StartedUtc == DateTime.MinValue ||
+            string.IsNullOrEmpty(focus.ExecutablePath) || focus.ExecutablePath.Length > 1024 ||
+            focus.ExecutablePath.Any(char.IsControl)) return false;
+        try
+        {
+            return Path.IsPathFullyQualified(focus.ExecutablePath)
+                && string.Equals(Path.GetFileName(focus.ExecutablePath), "Playnite.FullscreenApp.exe", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(Path.GetFullPath(focus.ExecutablePath), focus.ExecutablePath,
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
+    }
+}

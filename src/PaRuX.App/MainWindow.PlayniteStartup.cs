@@ -166,7 +166,8 @@ public sealed partial class MainWindow
             Volatile.Write(ref _ownedPlayniteConsoleHandoffEpoch, anchor is not null ? foregroundEpoch : 0);
             _playniteConsoleHandoffActive = true;
             // The automatic route never raises an unrelated Playnite window by process name.
-            if (automaticTv == null) RaisePlayniteFullscreen(foregroundEpoch);
+            if (automaticTv == null && PlayniteFullscreenFocusPolicy.FromLaunch(result.Value) is { } focus)
+                RaisePlayniteFullscreen(foregroundEpoch, focus);
             Task powerApply = ApplyConsolePowerProfileAsync();
             _ = ApplyConsoleGameBarBlockAsync();
             Guid supportSession = Guid.NewGuid();
@@ -395,17 +396,18 @@ public sealed partial class MainWindow
     /// Raises Playnite Fullscreen above the windows that were already open (an Explorer window must not stay in front of the
     /// Console). Nothing is minimized and nothing is done while a game is running.
     /// </summary>
-    private void RaisePlayniteFullscreen(long consoleEpoch)
+    private void RaisePlayniteFullscreen(long consoleEpoch, PlayniteOwnedFullscreenFocus target)
     {
         bool MayRaise() => _playniteConsoleHandoffActive
             && consoleEpoch == Volatile.Read(ref _playniteConsoleEpoch)
+            && consoleEpoch == Volatile.Read(ref _ownedPlayniteConsoleHandoffEpoch)
             && consoleEpoch != Volatile.Read(ref _retiredPlayniteForegroundEpoch)
             && CanChangePlayniteForeground();
         _ = Task.Run(async () =>
         {
             try
             {
-                bool ok = await ForegroundWindowHelper.BringProcessWindowForwardAsync("Playnite.FullscreenApp",
+                bool ok = await ForegroundWindowHelper.BringOwnedFullscreenForwardAsync(target,
                     MayRaise, TimeSpan.FromSeconds(12));
                 Log.Write(ok ? "Playnite Fullscreen raised to the foreground." : "Playnite Fullscreen could not be raised (Windows kept the focus or a game is active).");
             }

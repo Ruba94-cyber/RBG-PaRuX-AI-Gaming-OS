@@ -234,6 +234,10 @@ public sealed record PlayniteSwitchReturnAnchor(Guid LauncherEpoch, long BeforeC
 /// <summary>Close counter from the exact Core launcher admitting this owned launch, not from an earlier client status.</summary>
 public sealed record PlayniteOwnedLaunchReturnAnchor(Guid LauncherEpoch, long BeforeCloseCounter);
 
+/// <summary>New owned Fullscreen generation and the exact executable the launcher requested.
+/// The Desktop still has to observe the actual process image and window owner.</summary>
+public sealed record PlayniteOwnedFullscreenFocus(int Pid, DateTime StartedUtc, string ExecutablePath);
+
 public sealed class PlayniteLaunchResultDto
 {
     public bool Ok { get; set; }
@@ -245,6 +249,8 @@ public sealed class PlayniteLaunchResultDto
     public bool? ExistingProcessOwnedByPaRuX { get; set; }
     /// <summary>Only for an accepted new or already-running PaRuX-owned frontend.</summary>
     public PlayniteOwnedLaunchReturnAnchor? OwnedLaunchReturnAnchor { get; set; }
+    /// <summary>Optional evidence for delayed Desktop focus of a newly started owned Fullscreen process.</summary>
+    public PlayniteOwnedFullscreenFocus? OwnedFullscreenFocus { get; set; }
     /// <summary>Only for a confirmed different mode started after closing the owned source.</summary>
     public PlayniteSwitchReturnAnchor? SwitchReturnAnchor { get; set; }
 }

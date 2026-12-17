@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep delayed Fullscreen focus on the owned Playnite launch
+
+- Exact successful manual Fullscreen launch can carry optional PID, UTC process start and executable identity. Desktop rechecks its current Console lease and exact window owner before trying foreground operations. Existing and TV startup paths retain their existing handling; no process-name fallback. An unavailable or retired process witness does not turn a successful launch into a failure.
+- Validation: 134/134 focused inert launcher, contracts and Desktop source checks (113 existing checks at baseline; 3 new witness-loss cases fixed); active execution-plan contract 7/7. Live Playnite, Win32 focus, television, controllers and game launch: NOT RUN.
+
 ## 2026-12-17 — Compare reviewed Local-First connection under the save lock
 
 - Local-First Settings requires the current Core's exact source-specific review precondition before submitting. Existing owner-authenticated Core route rechecks the reviewed slot before input resolution and under the persistence lock. An intervening connection/removal retires the absent revision, while unrelated slot changes do not. Older callers without the review header retain compatibility; new Settings cannot use that path.

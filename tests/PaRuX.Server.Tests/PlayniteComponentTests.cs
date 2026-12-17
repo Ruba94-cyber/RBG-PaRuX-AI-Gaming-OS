@@ -231,6 +231,97 @@ public sealed class PlayniteLauncherTests
     }
 
     [Theory]
+    [InlineData("pid")]
+    [InlineData("generation")]
+    [InlineData("exits-during-observation")]
+    public void Missing_optional_focus_observation_never_reverses_an_accepted_launch(string fault)
+    {
+        var (_, _, env, component, directory) = Make();
+        try
+        {
+            var host = new FocusReceiptHost(fault);
+            var launcher = new PlayniteLauncher(host, env, _ => true);
+            var launch = launcher.Launch(component, new(), PlayniteModes.Console, null, explicitRequest: true);
+            Assert.True(launch.Ok);
+            Assert.Equal("started", launch.Outcome);
+            Assert.Equal(PlayniteModes.Console, launch.Mode);
+            Assert.NotNull(launch.OwnedLaunchReturnAnchor);
+            Assert.Null(launch.OwnedFullscreenFocus);
+            Assert.Equal(1, host.StartCount);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    private sealed class FocusReceiptHost(string fault) : IPlayniteProcessHost
+    {
+        public int StartCount;
+        public IOwnedPlayniteProcess Start(string exePath, string workingDirectory, bool minimized)
+        {
+            StartCount++;
+            return new FocusReceiptProcess(fault);
+        }
+        public bool Focus(int pid) => throw new InvalidOperationException("An optional receipt must not focus the process.");
+
+        private sealed class FocusReceiptProcess(string fault) : IOwnedPlayniteProcess
+        {
+            public int Id => fault == "pid" ? throw new InvalidOperationException("Synthetic PID observation failed.") : 42;
+            public DateTime StartUtc
+            {
+                get
+                {
+                    if (fault == "generation") throw new System.ComponentModel.Win32Exception("Synthetic generation unavailable.");
+                    if (fault == "exits-during-observation") { HasExited = true; Exited?.Invoke(); }
+                    return new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+                }
+            }
+            public bool HasExited { get; private set; }
+            public bool CloseMainWindow() => false;
+            public bool WaitForExit(int milliseconds) => HasExited;
+            public event Action? Exited;
+            public void Dispose() { }
+        }
+    }
+
+    [Theory]
+    [InlineData("new-console", true)]
+    [InlineData("existing-console", false)]
+    [InlineData("automatic-tv", false)]
+    [InlineData("new-desktop", false)]
+    public void Only_new_manually_admitted_owned_fullscreen_issues_an_exact_delayed_focus_identity(string request, bool expected)
+    {
+        var (launcher, host, _, component, directory) = Make();
+        try
+        {
+            var settings = new PlayniteSettingsDto { ConsoleStartsPlaynite = true };
+            PlayniteLaunchResultDto result;
+            if (request == "automatic-tv")
+            {
+                var store = new PlayniteSettingsStore(Path.Combine(directory, "focus-settings.json"));
+                Assert.NotNull(store.Save(settings).Saved);
+                result = launcher.LaunchForConnectedTv(component, store, "display:fixture", "ABC1234-001122334455", () => true);
+            }
+            else
+            {
+                string mode = request == "new-desktop" ? PlayniteModes.Desktop : PlayniteModes.Console;
+                result = launcher.Launch(component, settings, mode, null, explicitRequest: true);
+                if (request == "existing-console")
+                    result = launcher.Launch(component, settings, mode, null, explicitRequest: true);
+            }
+            Assert.True(result.Ok);
+            Assert.Single(host.Starts);
+            if (!expected) { Assert.Null(result.OwnedFullscreenFocus); return; }
+
+            var focus = Assert.IsType<PlayniteOwnedFullscreenFocus>(result.OwnedFullscreenFocus);
+            Assert.Equal(host.Last!.Id, focus.Pid);
+            Assert.Equal(host.Last.StartUtc, focus.StartedUtc);
+            Assert.Equal(Path.Combine(directory, "Playnite.FullscreenApp.exe"), focus.ExecutablePath);
+            var wire = System.Text.Json.JsonSerializer.Serialize(result);
+            Assert.Equal(focus, PlayniteFullscreenFocusPolicy.FromLaunch(System.Text.Json.JsonSerializer.Deserialize<PlayniteLaunchResultDto>(wire)));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
     [InlineData("off")]
     [InlineData("off-on")]
     [InlineData("skip-unskip")]
