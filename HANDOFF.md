@@ -1,3 +1,9 @@
+## 2026-12-17 — Honor an explicit model ignore across all reviewed bindings
+
+The existing desktop exact managed bindings now require an active row without an explicit ignore marker, so a stale active disposition cannot revive the Speed/Comparison/General Chat review. No transport, model ordering, download or authority change. Exact scoped production-method fixtures: 46/46 versus 43/46 on prior behavior. Release-plan contracts: 7/7. Live WinUI, provider and model performance: NOT RUN.
+
+Base `476f36a55`.
+
 ## 2026-12-17 — Fit the GLB frame without changing the existing review
 
 The GLB preview can fit and center the model without rotating it or switching the comparison. The camera policy is isolated from WinUI. The real server test project now explicitly compiles the pure camera, direction and goal-preview ownership types; MSBuild item evaluation verified source inclusion without the panel. Focused exact production-source managed/wiring: 22/22. Release-plan contracts: 7/7. Live WinUI/renderer and complete solution build: NOT RUN.

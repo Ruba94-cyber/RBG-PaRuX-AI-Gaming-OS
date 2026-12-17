@@ -466,7 +466,7 @@ public static class ModelDiscoverPolicy
 
         var matching = candidates.Where(candidate =>
             candidate.Provider == "huggingface" && candidate.ProviderAdapterVersion == 1
-            && candidate.Lifecycle == "Candidate" && candidate.Disposition == "active"
+            && HasActiveDiscoveryLifecycle(candidate)
             && IsCanonicalDigest(candidate.Key) && candidate.RepoId == pin.RepoId
             && candidate.Revision == revision && candidate.RepoFilePath == pin.RepoFilePath
             && candidate.PinnedUrl == pin.PinnedSourceUrl && candidate.DeclaredSizeBytes == local.SizeBytes
@@ -476,6 +476,11 @@ public static class ModelDiscoverPolicy
         return new DiscoverSpeedTarget(matching[0].Key, binding, pin.RepoId, revision,
             pin.RepoFilePath, pin.PinnedSourceUrl, pin.ExpectedSha256!);
     }
+
+    // An explicit ignore marker is authoritative even when a retained catalogue
+    // row still carries the generic active disposition.
+    private static bool HasActiveDiscoveryLifecycle(ModelDiscoveryCandidate candidate) =>
+        candidate is { Lifecycle: "Candidate", Disposition: "active", IgnoredUtc: null };
 
     private static bool IsCanonicalDigest(string? value) => value is { Length: 64 }
         && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
@@ -526,8 +531,8 @@ public static class ModelDiscoverPolicy
             || string.IsNullOrWhiteSpace(candidate.RepoId) || string.IsNullOrWhiteSpace(candidate.PinnedUrl)
             || ModelRevisionIdentity.Normalize(candidate.Revision) is not { } revision || revision != candidate.Revision
             || !IsCanonicalDigest(candidate.Key) || candidate.Provider != "huggingface"
-            || candidate.ProviderAdapterVersion != 1 || candidate.Lifecycle != "Candidate"
-            || candidate.Disposition != "active" || !IsCanonicalDigest(candidate.DeclaredSha256)) return null;
+            || candidate.ProviderAdapterVersion != 1 || !HasActiveDiscoveryLifecycle(candidate)
+            || !IsCanonicalDigest(candidate.DeclaredSha256)) return null;
         var matches = inventory.Where(file => string.Equals(file.FileName, fileName, StringComparison.OrdinalIgnoreCase))
             .Take(2).ToArray();
         if (matches.Length != 1 || matches[0] is not { SplitSet: null, Provenance: { IntegrityStatus: "verified" } pin } local

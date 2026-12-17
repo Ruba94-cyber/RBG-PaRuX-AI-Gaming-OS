@@ -766,6 +766,28 @@ public sealed class ModelDiscoverPolicyTests
         Assert.Equal(accepted, review is not null);
     }
 
+    [Theory]
+    [InlineData("individual-speed")]
+    [InlineData("comparison")]
+    [InlineData("general-chat-review")]
+    public void An_explicit_ignore_marker_blocks_an_otherwise_active_exact_publisher_file(string surface)
+    {
+        var (entry, model, candidate) = SpeedFixture();
+        object? Bind() => surface switch
+        {
+            "individual-speed" => ModelDiscoverPolicy.BindVerifiedSpeed(entry, [model], [candidate]),
+            "comparison" => ModelDiscoverPolicy.BindShortlistChallenger(candidate, model.FileName, [model]),
+            _ => ModelDiscoverPolicy.BindGeneralChatReview(candidate.Key, model.FileName, [candidate], [model])
+        };
+
+        Assert.Equal("active", candidate.Disposition);
+        Assert.NotNull(Bind());
+        candidate.IgnoredUtc = model.LastWriteTimeUtc.AddTicks(1);
+        Assert.Null(Bind());
+        candidate.IgnoredUtc = null;
+        Assert.NotNull(Bind());
+    }
+
     [Fact]
     public void Shortlist_binding_refuses_old_or_ambiguous_installed_provenance()
     {
