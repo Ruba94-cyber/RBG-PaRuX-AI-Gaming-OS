@@ -87,6 +87,22 @@ class RetainedChatDocumentTest {
     }
 
     @Test
+    fun two_opens_in_the_same_chat_and_route_cannot_accept_the_earlier_reply() {
+        val visits = RetainedChatOpenVisit()
+        val firstA = visits.begin()
+        val pickB = visits.begin()
+        val secondA = visits.begin()
+        assertEquals(false, visits.owns(firstA))
+        assertEquals(false, visits.owns(pickB))
+        assertEquals(true, visits.owns(secondA))
+        visits.retire()
+        assertEquals(false, visits.owns(secondA))
+        val nextVisit = visits.begin()
+        assertEquals(false, visits.owns(secondA))
+        assertEquals(true, visits.owns(nextVisit))
+    }
+
+    @Test
     fun shared_history_open_never_publishes_or_restores_media_before_admission() {
         val path = "src/PaRuX.Android/app/src/main/java/com/parux/android/ui/chat/ChatViewModel.kt"
         val source = generateSequence(java.io.File(".").absoluteFile) { it.parentFile }
@@ -100,6 +116,12 @@ class RetainedChatDocumentTest {
         org.junit.Assert.assertTrue(current >= 0 && admission > current && refused > admission && publish > refused && media > publish)
         org.junit.Assert.assertTrue(open.substring(refused, publish).contains("if (canApply())"))
         org.junit.Assert.assertTrue(open.contains("chatvm_history_unconfirmed"))
+        org.junit.Assert.assertTrue(open.indexOf("val ticket = retainedChatOpen.begin()") in 0 until open.indexOf("historyOpenJob?.cancel()"))
+        org.junit.Assert.assertTrue(open.contains("retainedChatOpen.owns(ticket) && scope.isCurrent()"))
+        org.junit.Assert.assertTrue(open.contains("ownsOpen() && state.current === opened && state.mediaReceipt === priorReceipt"))
+        val restore = source.substringAfter("private suspend fun restoreMediaHistory(").substringBefore("fun browseHistoryMedia(")
+        org.junit.Assert.assertTrue(restore.indexOf("if (!canApply()) return") in 0 until restore.indexOf("client.api.getConversationMediaRefs"))
+        assertEquals(3, Regex("retainedChatOpen\\.retire\\(\\)\\s+historyOpenJob").findAll(source).count())
         org.junit.Assert.assertFalse(open.contains("friendlyError(e)"))
     }
 

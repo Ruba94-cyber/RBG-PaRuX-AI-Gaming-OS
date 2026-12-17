@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep Android history responses on the latest exact open
+
+A new local open ticket retires the previous open before cancellation and gates its eventual response, errors and existing media lookup. A same-route rapid A/B/A selection cannot recover an earlier reply. New sidebar Chat, Incognito entry and paired Core replacement retire the local ticket. No new transport or saved visibility. Exact offline Kotlin/JUnit: 29/29 and three PSI checks. Release-plan contracts: 7/7. Live paired devices and APK: NOT RUN.
+
+Base `0cf5ac369`.
+
 ## 2026-12-17 — Keep historical General Chat speed bound to the current eligible publisher task
 
 Initial capture and locked final publication apply the existing General Chat task exclusions. Corrected embedding, similarity or text ranking observations cannot borrow a previous chat measurement at the same byte pin. Exact linked managed synthetic file/plan fixtures: 37/37 versus 34/37 before; unrelated desktop wire fixture excluded. Release-plan contracts: 7/7. Live model, benchmark, provider or AUTO: NOT RUN and unchanged.

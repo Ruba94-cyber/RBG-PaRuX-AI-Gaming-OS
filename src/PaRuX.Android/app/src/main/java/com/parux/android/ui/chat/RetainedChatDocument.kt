@@ -18,6 +18,17 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 
+/** Local UI ownership for one history open and its follow-up media lookup. */
+internal class RetainedChatOpenVisit {
+    class Ticket internal constructor()
+
+    private var current: Ticket? = null
+
+    fun begin(): Ticket = Ticket().also { current = it }
+    fun retire() { current = null }
+    fun owns(ticket: Ticket): Boolean = current === ticket
+}
+
 /** A paired (possibly older) Core must not reopen an explicitly private or ambiguous document. */
 internal object RetainedChatDocument {
     fun read(json: Json, requestedId: String, document: ConversationDocument): ConversationDoc? {

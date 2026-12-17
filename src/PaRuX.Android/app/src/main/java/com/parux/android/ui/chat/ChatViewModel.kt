@@ -130,6 +130,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private var liveVoiceScreen: ChatVoicePermissionRequest? = null
     @Volatile private var liveVoiceVisit: ChatLiveVoiceVisit<PaRuXHttpClient.AuthenticatedClient>? = null
     private var historyListJob: Job? = null
+    private val retainedChatOpen = RetainedChatOpenVisit()
     private var historyOpenJob: Job? = null
     private val historyPersistence = ChatHistoryPersistence()
     private val ordinaryPairedVisit = ChatOrdinaryPairingVisit<PaRuXHttpClient.AuthenticatedClient>().apply {
@@ -175,6 +176,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 val displayClient = route?.let { java.lang.ref.WeakReference<Any>(it.client) }
                 val retiredPrivateVisit = privatePairedVisit.observe(client) && _state.value.incognito
                 if (retiredPrivateVisit || retiredOrdinaryVisit && !_state.value.incognito) {
+                    retainedChatOpen.retire()
                     historyOpenJob?.cancel()
                     mediaHistoryJob?.cancel()
                     stopGeneration()
@@ -480,6 +482,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     fun newConversation() {
         if (_state.value.mediaSubmitting || _state.value.isStreaming) return
+        retainedChatOpen.retire()
         historyOpenJob?.cancel()
         mediaHistoryJob?.cancel()
         if (_state.value.voiceModeEnabled) stopVoiceMode()
@@ -491,6 +494,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     fun setIncognito(enabled: Boolean) {
         if (_state.value.isStreaming || _state.value.mediaSubmitting || _state.value.incognito == enabled) return
         if (_state.value.voiceModeEnabled) stopVoiceMode()
+        retainedChatOpen.retire()
         historyOpenJob?.cancel()
         mediaHistoryJob?.cancel()
         val client = if (enabled) container.client.value else null
@@ -614,11 +618,13 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         if (_state.value.mediaSubmitting || _state.value.isStreaming || _state.value.incognito) return
         val client = currentPairedRoutingClient() ?: return
         if (_state.value.voiceModeEnabled) stopVoiceMode()
+        val ticket = retainedChatOpen.begin()
         historyOpenJob?.cancel()
         mediaHistoryJob?.cancel()
         val previous = _state.value.current
-        fun canApply() = scope.isCurrent() &&
-            !_state.value.isStreaming && _state.value.current === previous
+        fun ownsOpen(): Boolean = retainedChatOpen.owns(ticket) && scope.isCurrent() &&
+            !_state.value.incognito && !_state.value.isStreaming && !_state.value.mediaSubmitting
+        fun canApply() = ownsOpen() && _state.value.current === previous
         historyOpenJob = viewModelScope.launch {
             try {
                 val doc = historyPersistence.afterPendingWrites {
@@ -638,8 +644,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         mediaHistoryRetry = null, mediaHistoryRetryPending = false)
                     restoreMediaHistory(id, client) {
                         val state = _state.value
-                        scope.isCurrent() && state.current === opened &&
-                            !state.mediaSubmitting && state.mediaReceipt === priorReceipt
+                        ownsOpen() && state.current === opened && state.mediaReceipt === priorReceipt
                     }
                 }
             } catch (e: CancellationException) {
@@ -657,6 +662,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         client: PaRuXHttpClient.AuthenticatedClient,
         canApply: () -> Boolean,
     ) {
+        if (!canApply()) return
         // Old Core versions do not have this endpoint. Never fall back to downloading
         // a payload or submitting another media job when restoring history.
         val ids = try {
