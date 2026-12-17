@@ -1,3 +1,9 @@
+## 2026-12-17 — Ground Corporate close-window evidence in the same live app
+
+The existing shutdown scenario requires a starting app window, an accepted close request, and the same surviving process generation without a main window after the existing observation interval. A similarly named Core process or unaccepted close cannot satisfy it. This does not claim independent tray-icon visibility. The exact AST-grounded synthetic suite passed including seven inert transitions and typed evidence checks; the prior parser falsely accepted the Core-only fixture. Release-plan contracts: 7/7. Live Windows, actual shutdown and no-admin Corporate acceptance: NOT RUN.
+
+Base `d143a408a`.
+
 ## 2026-12-17 — Reject ambiguous consumed fields in Android retained history
 
 The existing history admission derives its consumed fields from the actual typed document and rejects conflicting duplicates or case aliases before projection. A substituted final Messages array cannot silently override an earlier one. Private markers and identity remain independently checked; nested/unrelated extensions do not become evidence. Exact Kotlin/JUnit: 28/28 versus 27/28 before; two Kotlin PSI checks. Release-plan contracts: 7/7. Live pairing, APK build/storage and Android restart: NOT RUN.

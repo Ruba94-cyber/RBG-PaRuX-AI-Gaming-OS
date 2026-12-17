@@ -27,6 +27,34 @@ $function = $ast.Find({ param($node) $node -is [System.Management.Automation.Lan
 if (-not $function) { throw 'Structured acceptance summary missing' }
 Invoke-Expression $function.Extent.Text
 
+$closeHelper = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Test-CorporateAppAliveAfterWindowClose'
+}, $true)
+if (-not $closeHelper) { throw 'Window-close observation helper missing' }
+. ([scriptblock]::Create($closeHelper.Extent.Text))
+function Start-Sleep { param($Seconds) } # No real wait or host/UI interactions.
+foreach ($mode in @('Hidden', 'Refused', 'StillVisible', 'Exited', 'Replaced', 'NoWindow', 'Unreadable')) {
+    $fixture = [pscustomobject]@{
+        HasExited = $false; MainWindowHandle = [IntPtr]42; Mode = $mode
+        StartTime = [datetime]::new(2025, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    }
+    if ($mode -eq 'NoWindow') { $fixture.MainWindowHandle = [IntPtr]::Zero }
+    $fixture | Add-Member -MemberType ScriptMethod -Name Refresh -Value {
+        if ($this.Mode -eq 'Unreadable') { throw 'Inert unavailable process' }
+    }
+    $fixture | Add-Member -MemberType ScriptMethod -Name CloseMainWindow -Value {
+        if ($this.Mode -eq 'Refused') { return $false }
+        if ($this.Mode -eq 'Exited') { $this.HasExited = $true }
+        if ($this.Mode -eq 'Replaced') { $this.StartTime = $this.StartTime.AddSeconds(1) }
+        if ($this.Mode -ne 'StillVisible') { $this.MainWindowHandle = [IntPtr]::Zero }
+        return $true
+    }
+    if ((Test-CorporateAppAliveAfterWindowClose $fixture) -ne ($mode -eq 'Hidden')) {
+        throw "Unexpected window-close evidence for $mode"
+    }
+}
+
 $hostInfo = @{ osVersion = '10.0.26100'; logicalCores = 8; ramGiB = 16 }
 $identity = @{ sha256 = 'a' * 64; sourceCommit = 'b' * 40 }
 $reportInput = [ordered]@{
@@ -83,7 +111,7 @@ $evidence = @{
     FATAL = $null; conn_error = $null; shutdown_error = $null
     sampler_completed = $true; process_sample_count = 2; network_sample_count = 1; network_sample_errors = 0
     tray_exit = 'clicked Exit (Exit)'; processes_left_after_tray_exit = 'none'
-    processes_after_window_close = 'PaRuX#1'; processes_5s_after_app_killed = 'none'
+    window_close_app_alive = $true; processes_after_window_close = 'PaRuX.Server#1'; processes_5s_after_app_killed = 'none'
     portable_stage_killrecovery = @{ pass = $true }
 }
 if (@(Get-AcceptanceEvidenceFailures $evidence).Count -ne 0) { throw 'Valid evidence rejected' }
@@ -93,8 +121,9 @@ foreach ($case in @(
     @{ key='process_sample_count'; value=0 }, @{ key='network_sample_count'; value=0 },
     @{ key='network_sample_errors'; value=1 }, @{ key='tray_exit'; value='tray icon not found' },
     @{ key='processes_left_after_tray_exit'; value='PaRuX#1' },
-    @{ key='processes_after_window_close'; value=$null },
-    @{ key='processes_after_window_close'; value='none' },
+    @{ key='window_close_app_alive'; value=$null },
+    @{ key='window_close_app_alive'; value=$false },
+    @{ key='window_close_app_alive'; value='true' },
     @{ key='processes_5s_after_app_killed'; value=$null },
     @{ key='processes_5s_after_app_killed'; value='PaRuX.Server#1' }
 )) {

@@ -74,6 +74,21 @@ function Test-NetworkLoopback([string]$Address) {
     return [System.Net.IPAddress]::IsLoopback($addressValue)
 }
 
+# Observe the same app process after closing its window; this does not verify a tray icon.
+function Test-CorporateAppAliveAfterWindowClose($AppProcess) {
+    if ($null -eq $AppProcess) { return $false }
+    try {
+        $AppProcess.Refresh()
+        if ($AppProcess.HasExited -or $AppProcess.MainWindowHandle -eq [IntPtr]::Zero) { return $false }
+        $started = $AppProcess.StartTime.ToUniversalTime()
+        if ($started.Year -le 1 -or $AppProcess.CloseMainWindow() -ne $true) { return $false }
+        Start-Sleep 4
+        $AppProcess.Refresh()
+        return (-not $AppProcess.HasExited -and $AppProcess.StartTime.ToUniversalTime() -eq $started -and
+            $AppProcess.MainWindowHandle -eq [IntPtr]::Zero)
+    } catch { return $false }
+}
+
 function Get-AcceptanceEvidenceFailures($Result, [switch]$RequireUnicode, [switch]$RequireReadOnly, [switch]$RequireLowMemory) {
     $failures = New-Object System.Collections.Generic.List[string]
     if ($Result.FATAL) { $failures.Add('The measurement terminated with a fatal error.') }
@@ -87,8 +102,8 @@ function Get-AcceptanceEvidenceFailures($Result, [switch]$RequireUnicode, [switc
         $failures.Add('Tray exit was not confirmed or package processes remained after exit.')
     }
     # Window close (by design PaRuX stays in the tray): the observation must exist and PaRuX itself must still run.
-    if ($Result.processes_after_window_close -notmatch '\bPaRuX\b') {
-        $failures.Add('Window-close case not satisfied: PaRuX was not observed running in the tray after the window was closed.')
+    if ($Result.window_close_app_alive -isnot [bool] -or -not $Result.window_close_app_alive) {
+        $failures.Add('Window-close case not satisfied: the same PaRuX app was not observed alive without its main window after the close request.')
     }
     # Hard kill of PaRuX.exe: no PaRuX.Server or llama-server may remain within 5 s. "not exercised" is not a pass.
     if ($Result.processes_5s_after_app_killed -ne 'none') {
@@ -1579,10 +1594,10 @@ finally {
         $names = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($extract, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { "$($_.ProcessName)#$($_.Id)" })
         $R.processes_before_shutdown = $names -join ", "
         function Get-Ours { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($extract, [StringComparison]::OrdinalIgnoreCase) }) }
-        $R.processes_after_window_close = "not observed"
+        $R.window_close_app_alive = $false
         # (a) window close: by design PaRuX hides to the tray, so the processes are expected to stay.
         $realApp = if ($app) { Get-PackageAppProcess $app } else { $null }
-        if ($realApp -and -not $realApp.HasExited) { $null = $realApp.CloseMainWindow(); Start-Sleep 4; $R.processes_after_window_close = (Get-Ours | ForEach-Object { $_.ProcessName }) -join ", " }
+        $R.window_close_app_alive = Test-CorporateAppAliveAfterWindowClose $realApp
         # (b) the real exit: the same clean shutdown as the tray menu "Exit", requested for this
         # package's own data folder. The tray icon itself is owned by Explorer and stays untouched.
         Say "Requesting a clean exit (PaRuX.exe --exit) ..."
