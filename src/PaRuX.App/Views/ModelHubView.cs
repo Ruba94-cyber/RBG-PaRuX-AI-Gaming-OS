@@ -4695,6 +4695,9 @@ namespace PaRuX.Views
             "candidate_license_review_required" => StartItalian
                 ? "Valutazione bloccata: la revisione richiesta non è registrata per questa esatta revisione. Nessuna valutazione avviata e il file installato è rimasto invariato. Esamina i termini della scheda del modello bloccato e confermali tramite il flusso esplicito del candidato."
                 : "Evaluation blocked: the required review is not recorded for this exact revision. No evaluation started and the installed file was left unchanged. Review its pinned model-card terms and confirm them through the explicit Candidate flow.",
+            GeneralChatPublisherPipeline.EvaluationRefusal => StartItalian
+                ? "Nessuna valutazione avviata: la funzione dichiarata dal publisher per questo modello non è compatibile con la Chat generale."
+                : "No evaluation started: the publisher's declared task for this model is not compatible with General Chat.",
             "candidate_evaluation_reviewed_pin_changed" => StartItalian
                 ? "Valutazione bloccata: il file verificato da Core non corrisponde alla revisione o ai byte esaminati. Riapri la verifica della chat generale."
                 : "Evaluation blocked: the file verified by Core does not match the reviewed revision or bytes. Reopen General Chat review.",

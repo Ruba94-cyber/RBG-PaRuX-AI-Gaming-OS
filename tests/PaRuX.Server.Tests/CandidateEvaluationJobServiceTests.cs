@@ -730,6 +730,39 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
         Assert.Equal(0, performance.Calls);
     }
 
+    [Theory]
+    [InlineData("feature-extraction")]
+    [InlineData("sentence-similarity")]
+    [InlineData("text-ranking")]
+    public async Task Declared_retrieval_pipeline_blocks_general_chat_jobs_and_a_previously_reviewed_launch(string pipeline)
+    {
+        const string file = "model.gguf";
+        var quality = new FakeQuality((_, _, _) => throw new InvalidOperationException("no quality runtime"));
+        var performance = new FakePerformance((_, _, _) => throw new InvalidOperationException("no performance runtime"));
+        var before = Assert.IsType<CandidateEvidenceIdentity>(await _evidence.TryCaptureSnapshotAsync(
+            _candidate.Key, file, default, FixturePin));
+
+        _candidate.DeclaredPipelineTag = pipeline;
+        _catalog.Save(new ModelDiscoveryCatalog { Candidates = [_candidate] });
+        using var jobs = Jobs(quality, performance);
+        var refused = jobs.TryStart(_candidate.Key, file, default,
+            CandidateEvaluationScope.GeneralChatQualityProfileId, FixturePin, evaluationOnly: true);
+        Assert.Equal(GeneralChatPublisherPipeline.EvaluationRefusal, refused.Outcome);
+        Assert.Null(refused.JobId);
+        Assert.Empty(_jobStore.Load());
+        Assert.Empty(jobs.List());
+        Assert.Equal(0, quality.Calls);
+        Assert.Equal(0, performance.Calls);
+
+        Assert.NotNull(_evidence.TryCaptureProvenanceSnapshot(_candidate.Key, file));
+        Assert.Null(await _evidence.TryCaptureSnapshotAsync(_candidate.Key, file, default, FixturePin));
+        int launched = 0;
+        Assert.False(_evidence.TryBeginEvaluation(before, () => Task.FromResult(++launched),
+            out Task<int>? pending, FixturePin));
+        Assert.Equal(0, launched);
+        Assert.Null(pending);
+    }
+
     [Fact]
     public void Identical_bytes_at_a_replacement_publisher_revision_do_not_match_the_reviewed_revision()
     {

@@ -85,7 +85,8 @@ internal sealed partial class CandidateEvidenceService
         string candidateKey, string managedFileName, CancellationToken cancellationToken,
         CandidateEvaluationReviewedPublisherPin? reviewedPublisherPin = null)
     {
-        CandidateEvidenceIdentity? identity = TryCaptureProvenanceSnapshot(candidateKey, managedFileName);
+        CandidateEvidenceIdentity? identity = TryCaptureProvenanceSnapshot(candidateKey, managedFileName, out _,
+            requireGeneralChatPipeline: reviewedPublisherPin is not null);
         if (identity is null || (reviewedPublisherPin is not null
             && !reviewedPublisherPin.Matches(identity.Revision, identity.LocalSha256, identity.SizeBytes))) return null;
         string? actual = await TryHashManagedFileAsync(managedFileName, identity.SizeBytes, cancellationToken)
@@ -282,7 +283,8 @@ internal sealed partial class CandidateEvidenceService
         => TryCaptureProvenanceSnapshot(candidateKey, managedFileName, out _);
 
     internal CandidateEvidenceIdentity? TryCaptureProvenanceSnapshot(
-        string candidateKey, string managedFileName, out string? rejectionCode)
+        string candidateKey, string managedFileName, out string? rejectionCode,
+        bool requireGeneralChatPipeline = false)
     {
         rejectionCode = "ProvenanceUnavailable";
         if (!ModelDiscoveryIdentity.IsSafeKey(candidateKey)
@@ -299,6 +301,11 @@ internal sealed partial class CandidateEvidenceService
                 || candidate.RepoFilePath.Split('/')[^1] != managedFileName)
             {
                 rejectionCode = "NotFound";
+                return null;
+            }
+            if (requireGeneralChatPipeline && !GeneralChatPublisherPipeline.AllowsGeneralChat(candidate.DeclaredPipelineTag))
+            {
+                rejectionCode = GeneralChatPublisherPipeline.EvaluationRefusal;
                 return null;
             }
             ModelDownloadProvenance? provenance = ModelDownloadProvenanceManifestStore.Get(_modelsDirectory, managedFileName);
@@ -470,10 +477,11 @@ internal sealed partial class CandidateEvidenceService
         return null;
     }
 
-    internal bool IsProvenanceSnapshotCurrent(CandidateEvidenceIdentity expected)
+    internal bool IsProvenanceSnapshotCurrent(CandidateEvidenceIdentity expected, bool requireGeneralChatPipeline = false)
     {
         ArgumentNullException.ThrowIfNull(expected);
-        CandidateEvidenceIdentity? current = TryCaptureProvenanceSnapshot(expected.CandidateKey, expected.ManagedFileName);
+        CandidateEvidenceIdentity? current = TryCaptureProvenanceSnapshot(expected.CandidateKey, expected.ManagedFileName, out _,
+            requireGeneralChatPipeline);
         return current is not null && SameIdentity(expected, current);
     }
 
@@ -491,8 +499,8 @@ internal sealed partial class CandidateEvidenceService
         ArgumentNullException.ThrowIfNull(startRuntime);
         lock (CandidateEvidenceMetadataGate.SyncRoot)
         {
-            if (!IsProvenanceSnapshotCurrent(expected) || (reviewedPublisherPin is not null
-                && (!reviewedPublisherPin.Matches(expected.Revision, expected.LocalSha256, expected.SizeBytes) || !HasVerifiedPublisherPin(expected))))
+            if (!IsProvenanceSnapshotCurrent(expected, requireGeneralChatPipeline: reviewedPublisherPin is not null)
+                || (reviewedPublisherPin is not null && (!reviewedPublisherPin.Matches(expected.Revision, expected.LocalSha256, expected.SizeBytes) || !HasVerifiedPublisherPin(expected))))
             {
                 startTask = null;
                 return false;
@@ -1116,6 +1124,7 @@ internal sealed partial class CandidateEvidenceService
                 ModelDownloadProvenance? provenance = ModelDownloadProvenanceManifestStore.Get(
                     _modelsDirectory, expected.ManagedFileName);
                 return candidates.Length == 1 && provenance is not null
+                    && GeneralChatPublisherPipeline.AllowsGeneralChat(candidates[0].DeclaredPipelineTag)
                     ? CandidateUtilityProofDigest.Provenance(candidates[0], provenance)
                     : null;
             }

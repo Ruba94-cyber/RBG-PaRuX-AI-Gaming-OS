@@ -83,7 +83,8 @@ internal sealed class ColdCandidateDiagnostic(GeneralChatCandidateReview review,
         if (result.JobId is null && result.Error is ("candidate_evaluation_on_battery" or "candidate_evaluation_power_unknown"
             or "AI paused by Gaming — Return to AI." or "evaluation_busy" or "candidate_license_evidence_missing"
             or "candidate_license_metadata_changed" or "candidate_license_review_required"
-            or "candidate_evaluation_reviewed_pin_changed" or "candidate_provenance_unavailable"))
+            or "candidate_evaluation_reviewed_pin_changed" or "candidate_provenance_unavailable"
+            or GeneralChatPublisherPipeline.EvaluationRefusal))
             return new(null, result.Error);
         Receipt? receipt = result.Error is null && result.JobId is { } id ? new(id, file, peer) : null;
         return new(receipt?.IsUsable == true ? receipt : null, null);

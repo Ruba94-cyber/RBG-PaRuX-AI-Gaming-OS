@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep declared embedding and ranking models out of General Chat evaluation
+
+- BIC-16: The [Hugging Face model-card pipeline declaration](https://huggingface.co/docs/hub/model-cards) is negative evidence when it explicitly says feature extraction, sentence similarity or text ranking. General Chat Trending, measured review, evaluation launch and promotion proof refuse those candidates, with the current exact declaration checked again before launch. The relevant official field cannot be aliased or duplicated. Missing declarations preserve legacy behavior, and passing this check does not prove capability. Other catalogue browsing and AUTO authority are unchanged.
+- Validation against the patch on `90ad5d1`: 135/135 extended current evaluation, provenance, provider fixture and plan cases, including real on-disk refusal before runtime callback. An overlapping 83/83 focused run with additional null/refusal-wiring cases passed; prior parser/selection behavior passed 74/83. Provider network, actual model, full production build and Windows acceptance: NOT RUN.
+
 ## 2026-12-17 — Verify cross-file import rebinding in the 50,000-file benchmark
 
 - BIC-10: The versioned v2 benchmark plants same-length Python and TypeScript import changes in existing edit slots, plus JavaScript in the cohorts that include it. Exact outgoing targets, disappearance of the prior edge and both retained declarations are checked outside the timed sections. File counts and the 500-edit, 50-add/50-remove and no-op shapes are unchanged. The TRX verifier requires the matching cohort and import count, not a relabeled legacy receipt.

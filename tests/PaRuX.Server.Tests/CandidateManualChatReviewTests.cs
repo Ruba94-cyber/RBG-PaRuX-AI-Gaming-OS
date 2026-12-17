@@ -36,6 +36,7 @@ public sealed class CandidateManualChatReviewTests
     [InlineData("fallback")]
     [InlineData("alternate-lane")]
     [InlineData("publisher-now-gated")]
+    [InlineData("publisher-declares-embeddings")]
     [InlineData("publisher-changed-revision")]
     [InlineData("publisher-changed-hash")]
     [InlineData("publisher-changed-file")]
@@ -52,6 +53,7 @@ public sealed class CandidateManualChatReviewTests
         {
             case "alternate-lane": candidate.DeclaredTags.Add("uncensored"); break;
             case "publisher-now-gated": candidate.PublicUngatedVerified = false; break;
+            case "publisher-declares-embeddings": candidate.DeclaredPipelineTag = "feature-extraction"; break;
             case "publisher-changed-revision": candidate.Revision = new string('d', 40); break;
             case "publisher-changed-hash": candidate.DeclaredSha256 = new string('d', 64); break;
             case "publisher-changed-file": candidate.RepoFilePath = "other/" + Name; break;
@@ -99,7 +101,9 @@ public sealed class CandidateManualChatReviewTests
         Assert.Contains("reviewed.File.LocalFile.FileName", action);
         Assert.Contains("reviewed.DeclaredLicense", action);
         int consent = action.IndexOf("confirm.ShowAsync()", StringComparison.Ordinal);
-        int recheck = action.IndexOf("if (!IsCurrent())", consent, StringComparison.Ordinal);
+        int primary = action.IndexOf("decision != ContentDialogResult.Primary", consent, StringComparison.Ordinal);
+        int recheck = action.IndexOf("if (!IsCurrent() || !CanUseReviewedComparison())", primary, StringComparison.Ordinal);
+        Assert.True(primary > consent);
         int post = action.IndexOf("UseReviewedLocalModelAsync(", recheck, StringComparison.Ordinal);
         int receipt = action.IndexOf("CandidateManualChatReview.Confirms(reviewed, result)", post, StringComparison.Ordinal);
         int chat = action.IndexOf("ShowChat()", receipt, StringComparison.Ordinal);

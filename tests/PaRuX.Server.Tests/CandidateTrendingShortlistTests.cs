@@ -40,6 +40,26 @@ public sealed class CandidateTrendingShortlistTests
         Assert.Equal(accepted, CandidateTrendingShortlist.Capture(Catalogue(row), [pick], Now) is not null);
     }
 
+    [Theory]
+    [InlineData("feature-extraction", false)]
+    [InlineData("sentence-similarity", false)]
+    [InlineData("text-ranking", false)]
+    [InlineData("text-generation", true)]
+    [InlineData("text2text-generation", true)]
+    [InlineData("conversational", true)]
+    [InlineData("future-task", true)]
+    [InlineData(null, true)]
+    public void Official_publisher_task_is_negative_evidence_only(string? pipeline, bool admitted)
+    {
+        ModelDiscoveryCandidate row = Row();
+        ModelDiscoveryCatalog catalog = Catalogue(row);
+        Assert.NotNull(CandidateTrendingShortlist.Capture(catalog, [Pick], Now));
+        // A metadata correction need not alter the exact publisher revision or bytes.
+        row.DeclaredPipelineTag = pipeline;
+        Assert.Equal(admitted, CandidateTrendingShortlist.Capture(catalog, [Pick], Now) is not null);
+        Assert.Same(row, Assert.Single(catalog.Candidates));
+    }
+
     [Fact]
     public void Fresh_standard_cohort_is_bound_to_the_exact_publisher_row()
     {

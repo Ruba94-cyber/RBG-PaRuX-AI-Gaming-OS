@@ -207,9 +207,9 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         if (root.ValueKind != JsonValueKind.Object || !ModelDiscoveryIdentity.IsSafeRepoId(actualId)
             || !string.Equals(actualId, repoId, StringComparison.OrdinalIgnoreCase))
             throw new ModelDiscoveryFetchException(required ? "invalid_repository_details" : "invalid_feed");
-        // These declarations control public/ungated and lane eligibility. A
+        // These declarations affect public, lane and General Chat eligibility. A
         // differently cased alias cannot be ignored as unrelated metadata.
-        if (HasNoncanonicalField(root, ["private", "gated", "disabled", "tags"]))
+        if (HasNoncanonicalField(root, ["private", "gated", "disabled", "tags", "pipeline_tag"]))
             throw new ModelDiscoveryFetchException(required ? "invalid_repository_details" : "invalid_feed");
 
         // The API id is the stable publisher spelling, not a feed or user alias.
@@ -253,6 +253,10 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             if (laneTag is not null) storedTags[^1] = laneTag;
         }
         string? pipeline = ReadString(root, "pipeline_tag", 128);
+        if (root.TryGetProperty("pipeline_tag", out JsonElement pipelineValue)
+            && (required || pipelineValue.ValueKind != JsonValueKind.Null)
+            && (pipeline is null || !GeneralChatPublisherPipeline.IsCanonical(pipeline)))
+            throw new ModelDiscoveryFetchException(required ? "invalid_repository_details" : "invalid_feed");
         string? publishedDate = ReadString(root, "lastModified", 64);
         DateTime? publisherUpdated = publishedDate is not null
             && (publishedDate.EndsWith("Z", StringComparison.Ordinal) || publishedDate.EndsWith("+00:00", StringComparison.Ordinal))
@@ -265,8 +269,6 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         string? architecture = root.TryGetProperty("gguf", out JsonElement ggufMeta) && ggufMeta.ValueKind == JsonValueKind.Object
             ? ReadString(ggufMeta, "architecture", 64) : null;
         if (architecture is not null && !System.Text.RegularExpressions.Regex.IsMatch(architecture, "^[a-z0-9][a-z0-9._-]{1,63}$")) architecture = null;
-        if (required && pipeline is null && root.TryGetProperty("pipeline_tag", out _))
-            throw new ModelDiscoveryFetchException("invalid_repository_details");
         int before = candidates.Count;
         // Candidate download re-attestation already refuses case-ambiguous paths
         // before selecting the exact publisher spelling. Do not list otherwise

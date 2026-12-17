@@ -186,7 +186,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
             if (candidate is null || candidate.RepoFilePath.Split('/')[^1] != managedFileName)
                 return new("NotFound", null);
             if (_evidence.TryCaptureProvenanceSnapshot(candidateKey, managedFileName,
-                out string? provenanceRejection) is null)
+                out string? provenanceRejection, requireGeneralChatPipeline: needsReviewedPin) is null)
                 return new(provenanceRejection ?? "ProvenanceUnavailable", null);
             if (reviewedPublisherPin is not null && !_evidence.IsReviewedEvaluationPublisherPinCurrent(
                 candidateKey, managedFileName, reviewedPublisherPin))

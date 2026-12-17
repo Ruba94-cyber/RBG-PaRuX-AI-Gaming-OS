@@ -63,6 +63,8 @@ internal static class CandidateColdDiagnosticWire
                 "LicenseMetadataChanged" => Results.Conflict(new { error = "candidate_license_metadata_changed" }),
                 "LicenseReviewRequired" => Results.Conflict(new { error = "candidate_license_review_required" }),
                 "ProvenanceUnavailable" => Results.Conflict(new { error = "candidate_provenance_unavailable" }),
+                GeneralChatPublisherPipeline.EvaluationRefusal =>
+                    Results.Conflict(new { error = GeneralChatPublisherPipeline.EvaluationRefusal }),
                 "ReviewedPinChanged" => Results.Conflict(new { error = "candidate_evaluation_reviewed_pin_changed" }),
                 "Stopping" => Results.Json(new { error = "server_stopping" },
                     statusCode: StatusCodes.Status503ServiceUnavailable),

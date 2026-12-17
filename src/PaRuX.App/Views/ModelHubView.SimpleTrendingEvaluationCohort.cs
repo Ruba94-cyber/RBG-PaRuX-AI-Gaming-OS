@@ -318,7 +318,7 @@ public sealed partial class ModelHubView
         "candidate_evaluation_on_battery" or "candidate_evaluation_power_unknown" or "candidate_license_evidence_missing"
             or "candidate_license_metadata_changed" or "candidate_license_review_required"
             or "candidate_evaluation_reviewed_pin_changed" or "candidate_provenance_unavailable"
-            or "evaluation_history_unavailable" or "server_stopping"
+            or "evaluation_history_unavailable" or "server_stopping" or GeneralChatPublisherPipeline.EvaluationRefusal
                 => CandidateEvaluationStartRejectionMessage(result),
         "AI paused by Gaming — Return to AI." => T("Gaming Mode is active. No run started.", "La modalità Gaming è attiva. Nessuna prova avviata."),
         "evaluation_busy" => T("Another evaluation is active. No run started.", "Un’altra valutazione è attiva. Nessuna prova avviata."),

@@ -58,6 +58,7 @@ internal sealed partial class CandidateEvidenceService
         ModelDiscoveryCandidate? candidate = _catalog.Load().Candidates.SingleOrDefault(item =>
             item.Key == identity.CandidateKey && item.Lifecycle == "Candidate" && item.Disposition == "active");
         return candidate is not null
+            && GeneralChatPublisherPipeline.AllowsGeneralChat(candidate.DeclaredPipelineTag)
             && ModelLaneClassifier.Assign(candidate.RepoId, identity.ManagedFileName, candidate.DeclaredTags).Lane
                 == ModelLaneClassifier.Standard
             && !ModelLicenseReviewRules.RequiresReview(candidate.DeclaredLicense, metadataRetrieved: true);

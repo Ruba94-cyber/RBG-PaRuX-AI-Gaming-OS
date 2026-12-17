@@ -49,6 +49,7 @@ internal sealed record CandidateTrendingShortlist(DateTime ObservedUtc, IReadOnl
                 ModelDiscoveryIdentity.NormalizeSha256(c.DeclaredSha256) is not { } sha ||
                 (request.ReviewedPublisherSha256 is { } reviewed && (sha != reviewed
                     || c.DeclaredSizeBytes != request.ReviewedPublisherSizeBytes)) ||
+                !GeneralChatPublisherPipeline.AllowsGeneralChat(c.DeclaredPipelineTag) ||
                 ModelLaneClassifier.Assign(c.RepoId, request.ManagedFileName, c.DeclaredTags).Lane != ModelLaneClassifier.Standard ||
                 ModelLicenseReviewRules.RequiresReview(c.DeclaredLicense, metadataRetrieved: true))
                 return null;

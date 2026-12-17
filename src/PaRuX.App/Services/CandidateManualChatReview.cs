@@ -23,6 +23,7 @@ internal static class CandidateManualChatReview
             || !GgufFileNaming.IsSinglePrimaryTextWeight(candidate.RepoFilePath)
             || CorporateModelImportPolicy.IsFallbackOnlyModelPath(stored.File.LocalFile.FileName)
             || !candidate.PublicUngatedVerified
+            || !GeneralChatPublisherPipeline.AllowsGeneralChat(candidate.DeclaredPipelineTag)
             || ModelLaneClassifier.Assign(candidate.RepoId, stored.File.LocalFile.FileName, candidate.DeclaredTags).Lane
                 != ModelContentProfileIds.Standard
             || ModelLicenseReviewRules.RequiresReview(candidate.DeclaredLicense, metadataRetrieved: true)

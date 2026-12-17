@@ -98,7 +98,8 @@ internal sealed class SimpleCandidateEvaluation(GeneralChatCandidateReview candi
         if (reply.Error is "candidate_evaluation_on_battery" or "candidate_evaluation_power_unknown"
             or "AI paused by Gaming — Return to AI." or "evaluation_busy" or "candidate_license_evidence_missing"
             or "candidate_license_metadata_changed" or "candidate_license_review_required"
-            or "candidate_evaluation_reviewed_pin_changed" or "candidate_provenance_unavailable")
+            or "candidate_evaluation_reviewed_pin_changed" or "candidate_provenance_unavailable"
+            or GeneralChatPublisherPipeline.EvaluationRefusal)
             return new(null, reply.Error);
         return reply.Error is null && Guid.TryParseExact(reply.JobId, "N", out _)
             ? new(new Receipt(reply.JobId!, file.CandidateKey, Peer) { ReviewedCandidate = Candidate }, null)
