@@ -794,6 +794,47 @@ public sealed class FirstModelAdvisorTests
     }
 
     [Theory]
+    [InlineData("feature-extraction", false)]
+    [InlineData("sentence-similarity", false)]
+    [InlineData("text-ranking", false)]
+    [InlineData("text-generation", true)]
+    [InlineData("text2text-generation", true)]
+    [InlineData(null, true)]
+    public void Guided_setup_requires_compatible_task_declaration_for_exact_standard_chat_artifact(string? pipeline, bool eligible)
+    {
+        ModelDiscoveryCandidate offer = PublishedRow("fixture/llama-8b", 'a');
+        offer.DeclaredPipelineTag = pipeline;
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(offer));
+        FirstModelCandidate candidate = Assert.Single(advice.Candidates);
+        Assert.Equal(eligible, advice.RecommendedId == candidate.Model.Id);
+        Assert.Equal(eligible, FirstModelStarterEligibility.CanRecommend(candidate));
+        Assert.Equal(eligible, candidate.Model.ProviderFiles.Count == 1);
+        Assert.NotEmpty(candidate.Model.QuantVariants);
+        if (!eligible) Assert.Contains("incompatible task metadata", candidate.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void One_incompatible_publisher_part_does_not_authorize_its_split_or_discard_a_distinct_compatible_variant()
+    {
+        ModelDiscoveryCandidate part1 = PublishedRow("fixture/llama-8b", 'a');
+        part1.RepoFilePath = "llama-8b.Q4_K_M-00001-of-00002.gguf";
+        ModelDiscoveryCandidate part2 = PublishedRow(part1.RepoId, 'a');
+        part2.RepoFilePath = "llama-8b.Q4_K_M-00002-of-00002.gguf";
+        part2.DeclaredPipelineTag = "text-ranking";
+        FirstModelAdvice splitOnly = DiscoveryFirstAdvice(false, PublishedCatalog(part1, part2));
+        Assert.Null(splitOnly.RecommendedId);
+        Assert.Empty(Assert.Single(splitOnly.Candidates).Model.ProviderFiles);
+
+        ModelDiscoveryCandidate single = PublishedRow(part1.RepoId, 'a');
+        single.RepoFilePath = "llama-8b.Q5_K_M.gguf";
+        single.DeclaredPipelineTag = "text-generation";
+        FirstModelAdvice withSingle = DiscoveryFirstAdvice(false, PublishedCatalog(part1, part2, single));
+        var selected = Assert.Single(withSingle.Candidates);
+        Assert.Equal(selected.Model.Id, withSingle.RecommendedId);
+        Assert.Equal(single.RepoFilePath, Assert.Single(selected.Model.ProviderFiles).Path);
+    }
+
+    [Theory]
     [InlineData("exact", false)]
     [InlineData("different_revision", true)]
     [InlineData("different_digest", true)]
@@ -805,12 +846,18 @@ public sealed class FirstModelAdvisorTests
     [InlineData("ordinary_tags", true)]
     [InlineData("legacy", true)]
     [InlineData("assigned", true)]
+    [InlineData("exact_pipeline", false)]
+    [InlineData("pipeline_unmatched_digest", true)]
+    [InlineData("pipeline_assigned", true)]
     public void Installed_starter_veto_uses_only_exact_matching_publisher_lane_evidence(string evidence, bool canRecommend)
     {
         ModelDiscoveryCandidate observed = PublishedRow("fixture/llama-8b", 'a');
         observed.Key = ModelDiscoveryIdentity.Key(observed.RepoId, observed.Revision, observed.RepoFilePath);
         observed.PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(observed.RepoId, observed.Revision, observed.RepoFilePath);
-        observed.DeclaredTags = ["uncensored"];
+        if (evidence.Contains("pipeline", StringComparison.Ordinal))
+            observed.DeclaredPipelineTag = "feature-extraction";
+        else
+            observed.DeclaredTags = ["uncensored"];
         const string fileName = "llama-8b.Q4_K_M.gguf";
         var provenance = new ModelDownloadProvenance
         {
@@ -831,6 +878,7 @@ public sealed class FirstModelAdvisorTests
                 observed.Key = ModelDiscoveryIdentity.Key(observed.RepoId, observed.Revision, observed.RepoFilePath);
                 observed.PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(observed.RepoId, observed.Revision, observed.RepoFilePath);
                 break;
+            case "pipeline_unmatched_digest":
             case "different_digest": observed.DeclaredSha256 = new string('b', 64); break;
             case "different_url": provenance.PinnedSourceUrl += "?download=1"; break;
             case "different_write_time": local.LastWriteTimeUtc = local.LastWriteTimeUtc.AddSeconds(1); break;
@@ -858,7 +906,7 @@ public sealed class FirstModelAdvisorTests
             Status = new RuntimeManagerStatus { RamTotalBytes = 16 * Gb },
             Inventory = new GpuInventoryStatus { Available = true, Source = "test-no-gpu" },
             LocalModels = [local], Catalog = [],
-            AssignedRolesByPath = evidence == "assigned" ? new Dictionary<string, string> { [local.FilePath] = "standard" } : null
+            AssignedRolesByPath = evidence is "assigned" or "pipeline_assigned" ? new Dictionary<string, string> { [local.FilePath] = "standard" } : null
         });
 
         FirstModelAdvice advice = Advise(true);

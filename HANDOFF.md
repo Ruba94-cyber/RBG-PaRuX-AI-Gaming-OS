@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep exact non-Chat publisher tasks out of guided Standard advice
+
+- BIC-16: The existing negative publisher task rule now applies to each exact selected Standard Chat publisher part and to an unassigned installed model only when fresh publisher evidence matches its exact verified observation. A separate compatible artifact remains selectable. Legacy missing data and manual assignments do not acquire a new veto; there is no download or authority change.
+- Validation against the patch on source matching 0a7154d: 117/117 focused actual advisor, quantization, catalogue and plan cases, compared with 112/117 from the prior Advisor. Live publisher network, downloads, inference and Windows: NOT RUN.
+
 ## 2026-12-17 — Keep guided onboarding receipt and role checks on the original Core
 
 - BIC-16: Publisher-pinned admission refuses an unattested Core; subsequent exact transfer reads, current preference and role assignment use the same attested process transport and saved nonsecret identity, including a zero-job already-verified selection. A replacement at the same address cannot receive or confirm the pinned operation. Missing or unreadable preferences cannot authorize pinned assignment; legacy unpinned routing remains available. This does not claim atomic preference mutation or change AUTO authority.

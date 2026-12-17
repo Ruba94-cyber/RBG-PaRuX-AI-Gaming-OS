@@ -248,7 +248,8 @@ public static class FirstModelAdvisor
                 if (!isAssigned && contentProfile == ModelContentProfileIds.Standard && installedPublisherRows is not null
                     && local.RepoId is { } installedRepoId
                     && HasExactNonStandardPublisherHint(local, installedPublisherRows[installedRepoId],
-                        installedContext.DiscoveryCatalog?.LastSuccessUtc, utcNow))
+                        installedContext.DiscoveryCatalog?.LastSuccessUtc, utcNow,
+                        caps.Contains(ModelCapabilityIds.GeneralChat, StringComparer.Ordinal)))
                 {
                     // A stored receipt and publisher tag can veto automatic setup,
                     // not classify the current bytes or alter explicit routing/selection.
@@ -513,7 +514,7 @@ public static class FirstModelAdvisor
         if (publisherPolicyConflict)
         {
             rank = 0;
-            reason += " The selected publisher file set has inconsistent licence, capability or architecture information; review it manually.";
+            reason += " The selected publisher file set has incompatible task metadata or inconsistent licence, capability or architecture information; review it manually.";
         }
 
         var candidate = new FirstModelCandidate
@@ -1162,7 +1163,8 @@ public static class FirstModelAdvisor
     }
 
     private static bool HasExactNonStandardPublisherHint(ManagedModelInfo local,
-        IEnumerable<ModelDiscoveryCandidate> publisherRows, DateTime? lastSuccessUtc, DateTime nowUtc)
+        IEnumerable<ModelDiscoveryCandidate> publisherRows, DateTime? lastSuccessUtc, DateTime nowUtc,
+        bool advertisesGeneralChat)
     {
         if (local.SplitSet is not null || local.Provenance is not { IntegrityStatus: "verified" } pin
             || local.RepoId != pin.RepoId || !ModelDiscoveryIdentity.IsSafeRepoId(pin.RepoId)
@@ -1199,7 +1201,8 @@ public static class FirstModelAdvisor
             && observed.Key == ModelDiscoveryIdentity.Key(pin.RepoId, revision, path)
             && observed.PinnedUrl == url && observed.DeclaredSizeBytes == pin.SizeBytes
             && ModelDiscoveryIdentity.NormalizeSha256(observed.DeclaredSha256) == digest
-            && ModelLaneClassifier.Assign(null, null, observed.DeclaredTags).Lane == ModelContentProfileIds.Uncensored;
+            && (ModelLaneClassifier.Assign(null, null, observed.DeclaredTags).Lane == ModelContentProfileIds.Uncensored
+                || advertisesGeneralChat && !GeneralChatPublisherPipeline.AllowsGeneralChat(observed.DeclaredPipelineTag));
     }
 
     private static List<RecommendedModelQuantVariant> ListingVariants(IEnumerable<ModelDiscoveryCandidate> files) =>
@@ -1300,7 +1303,12 @@ public static class FirstModelAdvisor
                 || file is not { Provider: "huggingface", PublicUngatedVerified: true, LastSeenUtc.Kind: DateTimeKind.Utc }
                 || file.LastSeenUtc == default)
                 return;
-            if (!string.Equals(file.DeclaredLicense?.Trim(), model.DeclaredLicense?.Trim(), StringComparison.OrdinalIgnoreCase)
+            // An exact hash identifies the bytes, not their suitability for
+            // Chat. Use a known negative task declaration only as a veto.
+            if ((model.ContentProfileId == ModelContentProfileIds.Standard
+                    && advertisedCapabilities.Contains(ModelCapabilityIds.GeneralChat)
+                    && !GeneralChatPublisherPipeline.AllowsGeneralChat(file.DeclaredPipelineTag))
+                || !string.Equals(file.DeclaredLicense?.Trim(), model.DeclaredLicense?.Trim(), StringComparison.OrdinalIgnoreCase)
                 || !advertisedCapabilities.SetEquals(InferCapabilities(file.RepoFilePath, null, file.RepoId, file.DeclaredTags)))
             {
                 publisherPolicyConflict = true;
