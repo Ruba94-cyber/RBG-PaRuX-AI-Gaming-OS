@@ -11,6 +11,8 @@ public sealed class GuidedMediaCheckpointIdentityTests
 {
     private static readonly string[] ZImage = ["noise_refiner.0.w", "context_refiner.0.w", "cap_embedder.0.w", "x_embedder.w"];
     private static readonly string[] Sdxl = ["model.diffusion_model.input_blocks.0.w", "conditioner.embedders.0.transformer.w", "conditioner.embedders.1.model.w"];
+    private static readonly string[] FluxKlein = ["double_blocks.0.w", "single_blocks.0.w", "img_in.w", "txt_in.w"];
+    private static readonly string[] WanVideo = ["blocks.0.w", "patch_embedding.weight", "text_embedding.w", "time_embedding.w", "head.head.w"];
     private const string Leaf = "fixture.safetensors";
 
     private static GuidedMediaCheckpointIdentity Require(string? family, string type = "image", string name = Leaf) =>
@@ -39,6 +41,123 @@ public sealed class GuidedMediaCheckpointIdentityTests
                 });
             Assert.Same(proof, observed);
             Assert.True(proof!.CanRead);
+        }
+        finally { temp.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("image", "exact")]
+    [InlineData("video", "exact")]
+    [InlineData("edit", "exact")]
+    [InlineData("image", "changed")]
+    [InlineData("edit", "alternate")]
+    [InlineData("image", "missing")]
+    public async Task VerifyInstalledDiscoveryReadsOnlyTheExistingExactManagedFile(string type, string state)
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-guided-installed-");
+        try
+        {
+            string family = type == "video" ? "wan2.2-ti2v-5b" : type == "edit" ? "flux2-klein" : "z-image";
+            string[] layout = type == "video" ? WanVideo : type == "edit" ? FluxKlein : ZImage;
+            var identity = Require(family, type);
+            string folder = temp.CreateSubdirectory(identity.Folder).FullName;
+            string other = temp.CreateSubdirectory(identity.Folder == "checkpoints" ? "diffusion_models" : "checkpoints").FullName;
+            string target = Path.Combine(folder, Leaf);
+            byte[] bytes = Header(layout);
+            var pin = new GuidedMediaDiscoveryPin(family, Leaf, "fixture/media", new string('a', 40),
+                "weights/" + Leaf, bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes)), "apache-2.0");
+            byte[] onDisk = (byte[])bytes.Clone();
+            if (state == "changed") onDisk[^1] ^= 1; // Same size and valid family header, different publisher bytes.
+            if (state != "missing") await File.WriteAllBytesAsync(target, onDisk);
+            if (state == "alternate") await File.WriteAllBytesAsync(Path.Combine(other, Leaf), bytes);
+
+            Task<FileStream> Verify() => GuidedMediaCheckpointIdentity.OpenInstalledDiscoveryProofAsync(
+                temp.FullName, type, pin, default, isOrdinaryVolume: _ => true);
+            if (state == "exact")
+            {
+                await using FileStream verified = await Verify();
+                Assert.Equal(target, verified.Name);
+                Assert.Equal(pin.SizeBytes, verified.Length);
+            }
+            else if (state == "changed") await Assert.ThrowsAsync<IOException>(Verify);
+            else await Assert.ThrowsAsync<InvalidDataException>(Verify);
+
+            Assert.Equal(state == "missing" ? 0 : 1, Directory.GetFiles(folder).Length);
+            Assert.Equal(state == "alternate" ? 1 : 0, Directory.GetFiles(other).Length);
+            if (state != "missing") Assert.Equal(onDisk, await File.ReadAllBytesAsync(target));
+        }
+        finally { temp.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OnlyExplicitInstalledPinVerificationCanSetGuidedReadiness(bool replaced)
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-guided-pin-worker-");
+        try
+        {
+            byte[] bytes = Header(ZImage);
+            string file = Path.Combine(temp.CreateSubdirectory("diffusion_models").FullName, Leaf);
+            byte[] onDisk = (byte[])bytes.Clone();
+            if (replaced) onDisk[^1] ^= 1;
+            await File.WriteAllBytesAsync(file, onDisk);
+            var pin = new GuidedMediaDiscoveryPin("z-image", Leaf, "fixture/media", new string('a', 40),
+                "weights/" + Leaf, bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes)), "apache-2.0");
+            GuidedMediaDiscoveryPin currentPin = pin;
+            int mainChecks = 0, companionPasses = 0;
+            var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService(),
+                internet: new InternetSettingsService(temp.FullName))
+            {
+                PlanOverride = (_, _) => new MediaSetupPlan([
+                    new("image-checkpoint", "Checkpoint", MediaSetupStepState.Done, 0, "Fixture", Leaf)
+                    { DiscoveryPin = currentPin },
+                    new("image-companions", "Companions", MediaSetupStepState.Done, 0, "Fixture")
+                ]) { CompanionInventoryStamp = "inventory-observation" },
+                StepOverride = (step, _, _) =>
+                {
+                    Assert.Equal("image-companions", step.Id);
+                    Interlocked.Increment(ref companionPasses);
+                    return Task.CompletedTask;
+                },
+                InstalledDiscoveryVerifyOverride = (type, reviewed, ct) =>
+                {
+                    Assert.Equal(pin, reviewed);
+                    Interlocked.Increment(ref mainChecks);
+                    return GuidedMediaCheckpointIdentity.OpenInstalledDiscoveryProofAsync(
+                        temp.FullName, type, reviewed, ct, isOrdinaryVolume: _ => true);
+                }
+            };
+
+            async Task WaitForWorkerAsync()
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                while (service.IsBusy) await Task.Delay(5, timeout.Token);
+            }
+
+            Assert.True(service.GetStatus("image", discover: true).InventoryReady);
+            Assert.False(service.GetStatus("image", discover: true).Ready);
+            Assert.Equal(0, mainChecks);
+            _ = service.Start("image", discover: true);
+            await WaitForWorkerAsync();
+            Assert.Equal(1, companionPasses);
+            Assert.Equal(0, mainChecks);
+            Assert.False(service.GetStatus("image", discover: true).Ready);
+
+            _ = service.Start("image", discover: true, verifyOnly: true);
+            await WaitForWorkerAsync();
+            var status = service.GetStatus("image", discover: true);
+            Assert.Equal(!replaced, status.Ready);
+            Assert.Equal(1, mainChecks);
+            Assert.Equal(replaced ? 1 : 2, companionPasses);
+            Assert.Equal(onDisk, await File.ReadAllBytesAsync(file));
+            if (!replaced)
+            {
+                Assert.True(service.GetStatus("image", discover: true).Ready);
+                currentPin = pin with { Revision = new string('b', 40) };
+                Assert.False(service.GetStatus("image", discover: true).Ready);
+                Assert.Equal(1, mainChecks);
+            }
         }
         finally { temp.Delete(true); }
     }
@@ -291,10 +410,18 @@ public sealed class GuidedMediaCheckpointIdentityTests
 
     private static byte[] Header(params string[] names)
     {
-        string json = "{" + string.Join(",", names.Select((name, i) =>
-            JsonSerializer.Serialize(name) + ":{\"dtype\":\"U8\",\"shape\":[1],\"data_offsets\":[" + i + "," + (i + 1) + "]}")) + "}";
+        int offset = 0;
+        string json = "{" + string.Join(",", names.Select(name =>
+        {
+            int length = name == "patch_embedding.weight" ? 48 : 1;
+            string shape = length == 48 ? "1,48" : "1";
+            int start = offset;
+            offset += length;
+            return JsonSerializer.Serialize(name) + ":{\"dtype\":\"U8\",\"shape\":[" + shape + "],\"data_offsets\":["
+                + start + "," + offset + "]}";
+        })) + "}";
         byte[] header = Encoding.UTF8.GetBytes(json);
-        byte[] file = new byte[8 + header.Length + names.Length];
+        byte[] file = new byte[8 + header.Length + offset];
         BinaryPrimitives.WriteUInt64LittleEndian(file, (ulong)header.Length);
         header.CopyTo(file, 8);
         return file;

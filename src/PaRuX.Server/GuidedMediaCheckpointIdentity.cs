@@ -1,5 +1,15 @@
 namespace PaRuX.Server;
 
+/// <summary>The reviewed immutable publisher identity, not an inventory or runtime receipt.</summary>
+internal sealed record GuidedMediaDiscoveryPin(string RegistryFamily, string FileName, string Repository, string Revision,
+    string PublisherPath, long SizeBytes, string Sha256, string License)
+{
+    // A legacy/manual inventory does not require a publisher pin. If guided
+    // discovery does require one, a companion-only receipt is never enough.
+    internal static bool AllowsReceipt(GuidedMediaDiscoveryPin? expected, GuidedMediaDiscoveryPin? verified) =>
+        expected is null || expected == verified;
+}
+
 /// <summary>One guided image/edit/video offer's admitted local loader. No ambient route or
 /// file-name hint can substitute for the family of the verified Safetensors bytes.</summary>
 internal sealed class GuidedMediaCheckpointIdentity
@@ -22,6 +32,41 @@ internal sealed class GuidedMediaCheckpointIdentity
             || (loader.ClassType, loader.Folder) is not (("UNETLoader", "diffusion_models") or ("CheckpointLoaderSimple", "checkpoints")))
             throw new InvalidDataException("This reviewed checkpoint does not identify a supported guided loader.");
         return new(registry, family.Id, name, loader.Folder);
+    }
+
+    // Only called for an explicit local verification. Recheck ordinary
+    // paths before accessing the exact existing file; never stage or download.
+    internal static async Task<FileStream> OpenInstalledDiscoveryProofAsync(string managedModelsRoot, string type,
+        GuidedMediaDiscoveryPin pin, CancellationToken ct, Func<string, bool>? isOrdinaryVolume = null)
+    {
+        var identity = Require(pin.RegistryFamily, pin.FileName, type, MediaCompanionRegistry.Shipped);
+        string expected = Path.Combine(managedModelsRoot, identity.Folder);
+        string other = Path.Combine(managedModelsRoot, identity.Folder == "checkpoints" ? "diffusion_models" : "checkpoints");
+
+        void RequireCurrentFolders()
+        {
+            if (!InstalledMediaTemplateInspection.HasOrdinaryDirectoryChain(expected, IsOrdinaryLocalDirectory,
+                    isOrdinaryVolume: isOrdinaryVolume, ct: ct)
+                || !InstalledMediaTemplateInspection.HasOrdinaryDirectoryChain(other, IsOrdinaryLocalDirectory,
+                    allowMissingLeaf: true, isOrdinaryVolume: isOrdinaryVolume, ct: ct))
+                throw new InvalidDataException("The reviewed loader folders are not ordinary managed directories.");
+            identity.RequireUnambiguousLoaderPaths(expected, other, requireExisting: true);
+        }
+
+        RequireCurrentFolders();
+        FileStream? lease = await MediaCheckpointPlacement.OpenVerifiedFileAsync(
+            Path.Combine(expected, pin.FileName), pin.SizeBytes, pin.Sha256, ct, identity.RequireHeader).ConfigureAwait(false);
+        if (lease is null) throw new InvalidDataException("The exact reviewed checkpoint is unavailable.");
+        try
+        {
+            RequireCurrentFolders();
+            return lease;
+        }
+        catch
+        {
+            await lease.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     internal void RequireHeader(Stream pinnedFile) => ReadRequiredHeader(pinnedFile);

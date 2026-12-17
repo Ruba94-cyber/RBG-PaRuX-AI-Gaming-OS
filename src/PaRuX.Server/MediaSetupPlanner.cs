@@ -11,6 +11,7 @@ internal sealed record MediaSetupStep(
     string? Sha256 = null, bool IsDiscovered = false, string? FamilyId = null, string? RegistryFamilyId = null)
 {
     internal string? PublisherFilePath { get; init; }
+    internal GuidedMediaDiscoveryPin? DiscoveryPin { get; init; }
 }
 
 internal sealed record MediaSetupPlan(IReadOnlyList<MediaSetupStep> Steps, DateTime? DiscoveryLastSuccessUtc = null,
@@ -380,7 +381,10 @@ internal static class MediaSetupPlanner
             .FirstOrDefault();
         if (installed is not null)
             return new(checkpointId, title, MediaSetupStepState.Done, 0, installed.Variant.Title + " is installed.", installed.Variant.FileName,
-                License: installed.Variant.License);
+                License: installed.Variant.License)
+            {
+                DiscoveryPin = requireCurrentDiscovery && installed.Variant.IsDiscovered ? DiscoveryPin(installed) : null
+            };
 
         // Guided setup installs the standard lane only: an uncensored variant is never the default a user gets by
         // pressing "Set up"; it stays an explicit choice in Model Hub.
@@ -433,7 +437,17 @@ internal static class MediaSetupPlanner
             : chosen.DownloadUrl;
         return new(checkpointId, title, MediaSetupStepState.Pending, chosen.SizeBytes ?? pick.Fit.WeightBytes,
             chosen.Title + ": " + pick.Fit.Reason, chosen.FileName, chosen.Repository, download,
-            chosen.Revision, chosen.License, chosen.Sha256, chosen.IsDiscovered, pick.Family.Id, pick.Family.RegistryFamily);
+            chosen.Revision, chosen.License, chosen.Sha256, chosen.IsDiscovered, pick.Family.Id, pick.Family.RegistryFamily)
+        {
+            DiscoveryPin = requireCurrentDiscovery && chosen.IsDiscovered ? DiscoveryPin(pick) : null
+        };
+    }
+
+    private static GuidedMediaDiscoveryPin DiscoveryPin(MediaEvaluatedVariant value)
+    {
+        var file = value.Variant;
+        return new(value.Family.RegistryFamily!, file.FileName, file.Repository!, file.Revision!,
+            file.Path!, file.SizeBytes!.Value, file.Sha256!, file.License);
     }
 
     private static bool IsReviewedLocalDiscovery(MediaEvaluatedVariant value, MediaSetupFacts facts) =>

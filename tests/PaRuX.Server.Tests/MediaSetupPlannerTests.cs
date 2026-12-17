@@ -150,7 +150,24 @@ public sealed class MediaSetupPlannerTests
         Assert.Equal(ready ? MediaSetupStepState.Done : MediaSetupStepState.Blocked, step.State);
         Assert.Equal(ready ? file : null, step.FileName);
         Assert.Equal(ready ? "fixture-inventory" : null, plan.CompanionInventoryStamp);
-        if (!ready) Assert.Contains("could not be verified for Simple setup", step.Detail);
+        if (ready)
+        {
+            var pin = Assert.IsType<GuidedMediaDiscoveryPin>(step.DiscoveryPin);
+            Assert.Equal(file, pin.FileName);
+            Assert.Equal("z-image", pin.RegistryFamily);
+            Assert.Equal(3 * Gib, pin.SizeBytes);
+            Assert.Equal(new string('a', 64), pin.Sha256);
+            Assert.False(GuidedMediaDiscoveryPin.AllowsReceipt(pin, null));
+            Assert.True(GuidedMediaDiscoveryPin.AllowsReceipt(pin, pin with { }));
+            Assert.False(GuidedMediaDiscoveryPin.AllowsReceipt(pin, pin with { Sha256 = new string('b', 64) }));
+            Assert.False(GuidedMediaDiscoveryPin.AllowsReceipt(pin, pin with { Revision = new string('b', 40) }));
+            Assert.True(GuidedMediaDiscoveryPin.AllowsReceipt(null, pin)); // Manual/legacy status remains usable.
+        }
+        else
+        {
+            Assert.Null(step.DiscoveryPin);
+            Assert.Contains("could not be verified for Simple setup", step.Detail);
+        }
         Assert.Null(step.DownloadUrl);
         Assert.Null(MediaSetupPlanner.CheckpointOfferToken(plan, "image"));
     }
