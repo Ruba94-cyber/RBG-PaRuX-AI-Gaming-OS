@@ -75,6 +75,56 @@ public sealed class CorporateVulkanDeviceBindingTests : IDisposable
     }
 
     [Fact]
+    public async Task A_previous_ordinary_failure_does_not_follow_a_reused_ordinal_into_Corporate()
+    {
+        const long mib = 1024L * 1024L;
+        var original = new GpuAdapterStatus
+        {
+            Name = "Former GPU", VendorId = 0x10DE, DeviceId = 123, DxgiLuid = 10, DedicatedVideoMemoryBytes = 8192 * mib
+        };
+        var replacement = new GpuAdapterStatus
+        {
+            Name = "AMD Radeon 780M Graphics", VendorId = 0x1002, DeviceId = 456, DxgiLuid = 20
+        };
+        var other = new GpuAdapterStatus
+        {
+            Name = "Other GPU", VendorId = 0x1002, DeviceId = 789, DxgiLuid = 30, DedicatedVideoMemoryBytes = 8192 * mib
+        };
+        var oldInventory = new GpuInventoryStatus { Available = true, Adapters = [original] };
+        var current = new GpuInventoryStatus { Available = true, Adapters = [replacement, other] };
+        string? previous = Environment.GetEnvironmentVariable(VulkanDeviceSelector.UserDeviceEnvironmentVariable);
+        try
+        {
+            Environment.SetEnvironmentVariable(VulkanDeviceSelector.UserDeviceEnvironmentVariable, null);
+            var prior = VulkanDeviceSelector.Select(
+                VulkanDeviceSelector.ParseDevices("Vulkan2: Former GPU (8192 MiB, 6000 MiB free)"), oldInventory, 2048);
+            Assert.Equal("Vulkan2", prior.Device);
+            VulkanDeviceSelector.MarkFailed(prior.Device);
+
+            VulkanDeviceSelector.ListDevicesOverrideForTests = (_, _) => Task.FromResult(Complete + "\n" + Other);
+            var corporate = await VulkanDeviceSelector.ChooseAsync(current, 2048, "Vulkan2", default, plannedAdapter: replacement);
+            Assert.Equal("Vulkan2", corporate.Device);
+            Assert.False(corporate.CpuFallback);
+
+            var ordinary = await VulkanDeviceSelector.ChooseAsync(current, 2048, null, default);
+            // The original ordinary ordinal cache remains in force.
+            Assert.Equal("Vulkan0", ordinary.Device);
+        }
+        finally { Environment.SetEnvironmentVariable(VulkanDeviceSelector.UserDeviceEnvironmentVariable, previous); }
+    }
+
+    [Fact]
+    public void A_positive_explicit_health_refusal_still_prevents_planned_offload()
+    {
+        var planned = new GpuAdapterStatus { Name = "AMD Radeon 780M Graphics" };
+        var current = new GpuInventoryStatus { Available = true, Adapters = [planned] };
+        var choice = VulkanDeviceSelector.SelectForPlannedAdapter(VulkanDeviceSelector.ParseDevices(Complete),
+            current, planned, 2048, null, _ => false);
+        Assert.True(choice.CpuFallback);
+        Assert.Null(choice.Device);
+    }
+
+    [Fact]
     public async Task Corporate_absent_runtime_does_not_name_a_gpu_and_standard_keeps_its_default()
     {
         string isolated = Path.Combine(Path.GetTempPath(), "parux-missing-vulkan-" + Guid.NewGuid().ToString("N"));

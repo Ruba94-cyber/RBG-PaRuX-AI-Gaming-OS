@@ -389,9 +389,13 @@ internal static partial class VulkanDeviceSelector
                     lock (CacheLock) { Cache.Clear(); Cache[key] = (devices, DateTime.UtcNow); }
             }
             ct.ThrowIfCancellationRequested();
+            // A Vulkan ordinal belongs to this listing, not to a physical
+            // adapter. Corporate admission already uses its per-model DXGI
+            // adapter cooldown; an ordinary failure must not block a
+            // separately memory-checked adapter now reusing that ordinal.
             return plannedAdapter is null
                 ? Select(devices, inventory, requiredMib, null, d => !IsMarkedFailed(d))
-                : SelectForPlannedAdapter(devices, inventory, plannedAdapter, requiredMib, userDevice, d => !IsMarkedFailed(d));
+                : SelectForPlannedAdapter(devices, inventory, plannedAdapter, requiredMib, userDevice, isHealthy: null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch
