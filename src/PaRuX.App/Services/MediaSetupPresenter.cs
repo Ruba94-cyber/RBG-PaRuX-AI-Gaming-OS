@@ -83,7 +83,8 @@ namespace PaRuX.Services
                 || review.Source is not ("discovered" or "seed") || review.Source != status.CheckpointOfferSource
                 || (review.Source == "discovered" && !IsCurrentObservation(status.DiscoveryLastSuccessUtc, nowUtc ?? DateTime.UtcNow))
                 || !SafeFileName(review.FileName) || !SafeRepository(review.Repository)
-                || (review.PublisherFilePath is not null && !SafePublisherFilePath(review))
+                || ((review.PublisherFilePath is not null || review.VisualPublisherFilePath is not null)
+                    && ReviewedPublisherFilePath(review) is null)
                 || ModelRevisionIdentity.Normalize(review.Revision) is not { } revision || revision != review.Revision
                 || !LowerHex(review.Sha256, 64) || review.SizeBytes <= 0 || review.SizeBytes != steps[0].SizeBytes
                 || review.PublisherLicense is not { Length: > 0 } license || license != steps[0].License
@@ -140,13 +141,34 @@ namespace PaRuX.Services
                 && !part.Contains("..", StringComparison.Ordinal)
                 && part.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-' or '.'));
 
-        private static bool SafePublisherFilePath(MediaSetupCheckpointReview review) =>
-            review.Type == "music" && review.Source == "discovered"
-            && review.PublisherFilePath is { Length: > 0 and <= 512 } path
-            && path.Split('/') is { Length: >= 2 and <= 6 } parts && parts[^1] == review.FileName
-            && parts[..^1].All(folder => folder is { Length: >= 1 and <= 64 }
-                && char.IsAsciiLetterOrDigit(folder[0]) && char.IsAsciiLetterOrDigit(folder[^1])
-                && folder.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_'));
+        private static string? ReviewedPublisherFilePath(MediaSetupCheckpointReview review)
+        {
+            if (review.Source != "discovered") return null;
+            string? observed = review.Type switch
+            {
+                "music" when review.VisualPublisherFilePath is null => review.PublisherFilePath,
+                "image" or "edit" or "video" when review.PublisherFilePath is null => review.VisualPublisherFilePath,
+                _ => null
+            };
+            if (observed is not { Length: > 0 and <= 512 } path) return null;
+            string[] parts = path.Split('/');
+            if (parts[^1] != review.FileName || !SafeFileName(review.FileName)) return null;
+            bool valid = review.Type == "music"
+                ? parts.Length is >= 2 and <= 6 && parts[..^1].All(folder =>
+                    folder is { Length: >= 1 and <= 64 } && char.IsAsciiLetterOrDigit(folder[0])
+                    && char.IsAsciiLetterOrDigit(folder[^1])
+                    && folder.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_'))
+                : parts.Length <= 16 && parts.All(IsReadableVisualPublisherPathPart);
+            return valid ? path : null;
+        }
+
+        private static bool IsReadableVisualPublisherPathPart(string part) =>
+            part.Length is >= 1 and <= 240 && part is not "." and not ".." && part == part.Trim()
+            && !part.EndsWith(".", StringComparison.Ordinal)
+            && part.All(ch => !char.IsControl(ch) && !char.IsSurrogate(ch)
+                && char.GetUnicodeCategory(ch) is not (System.Globalization.UnicodeCategory.Format
+                    or System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator)
+                && ch is not ('\\' or ':' or '<' or '>' or '"' or '|' or '?' or '*' or '#' or '%'));
 
         internal static string CheckpointReviewNote(MediaSetupCheckpointReview value, bool italian)
         {
@@ -155,8 +177,8 @@ namespace PaRuX.Services
                 ? Text("Discovered checkpoint", "Checkpoint rilevato") : Text("Bundled catalogue checkpoint", "Checkpoint del catalogo integrato");
             return heading + ": " + value.FileName + "\n"
                 + Text("Publisher repository: ", "Repository del fornitore: ") + value.Repository + "\n"
-                + (SafePublisherFilePath(value)
-                    ? Text("Publisher file: ", "File del fornitore: ") + value.PublisherFilePath + "\n" : string.Empty)
+                + (ReviewedPublisherFilePath(value) is { } path
+                    ? Text("Publisher file: ", "File del fornitore: ") + path + "\n" : string.Empty)
                 + Text("Immutable revision: ", "Revisione immutabile: ") + value.Revision + "\n"
                 + Text("Exact size: ", "Dimensione esatta: ") + value.SizeBytes.ToString("N0",
                     italian ? System.Globalization.CultureInfo.GetCultureInfo("it-IT") : System.Globalization.CultureInfo.InvariantCulture)

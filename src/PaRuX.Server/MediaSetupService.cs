@@ -283,7 +283,11 @@ public sealed class MediaSetupService
                         checkpoint.Revision is { } revision && checkpoint.Sha256 is { } sha256)
                         status.CheckpointReview = new(offer, type, file, repository, revision, checkpoint.SizeBytes, sha256,
                             checkpoint.License, source)
-                        { PublisherFilePath = type == "music" && checkpoint.IsDiscovered ? checkpoint.PublisherFilePath : null };
+                        {
+                            PublisherFilePath = type == "music" && checkpoint.IsDiscovered ? checkpoint.PublisherFilePath : null,
+                            VisualPublisherFilePath = checkpoint.IsDiscovered && type is ("image" or "edit" or "video")
+                                ? checkpoint.DiscoveryPin?.PublisherPath : null
+                        };
                 }
             }
             // A settled block described the old plan. A current fit/offer or

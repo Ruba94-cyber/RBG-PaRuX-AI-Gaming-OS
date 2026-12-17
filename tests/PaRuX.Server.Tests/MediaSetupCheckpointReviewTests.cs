@@ -69,6 +69,69 @@ public sealed class MediaSetupCheckpointReviewTests
         Assert.Contains("CheckpointReviewNote(offer.Review, UiText.IsItalian)", dialog);
     }
 
+    [Theory]
+    [InlineData("image")]
+    [InlineData("edit")]
+    [InlineData("video")]
+    public void Guided_visual_checkpoint_shows_and_rechecks_the_exact_publisher_relative_path(string type)
+    {
+        var status = Pending(type, type + "-checkpoint");
+        status.DiscoveryLastSuccessUtc = DateTime.UtcNow;
+        var proof = status.CheckpointReview! with { VisualPublisherFilePath = "Edition 2/subfolder/" + Filename };
+        status.CheckpointReview = proof;
+        var approval = Assert.IsType<MediaSetupPresenter.CheckpointApproval>(
+            MediaSetupPresenter.CheckpointApproval.Capture(type, status));
+        Assert.Contains("Publisher file: " + proof.VisualPublisherFilePath, MediaSetupPresenter.CheckpointReviewNote(proof, false));
+        Assert.Contains("File del fornitore: " + proof.VisualPublisherFilePath, MediaSetupPresenter.CheckpointReviewNote(proof, true));
+
+        status.CheckpointReview = proof with { VisualPublisherFilePath = "other/" + Filename };
+        Assert.False(approval.Matches(type, status));
+        status.CheckpointReview = proof with { VisualPublisherFilePath = Filename };
+        Assert.Equal(MediaSetupPresenter.CheckpointReviewState.Confirmed,
+            MediaSetupPresenter.ReadCheckpointReview(type, status, out _));
+
+        foreach (string invalid in new[] { "../" + Filename, "folder//" + Filename, "folder\\" + Filename,
+            "folder/another.safetensors", "folder%2fother/" + Filename, "dir\u202e/" + Filename, "folder./" + Filename })
+        {
+            status.CheckpointReview = proof with { VisualPublisherFilePath = invalid };
+            Assert.Equal(MediaSetupPresenter.CheckpointReviewState.Unconfirmed,
+                MediaSetupPresenter.ReadCheckpointReview(type, status, out _));
+            Assert.DoesNotContain("Publisher file:", MediaSetupPresenter.CheckpointReviewNote(status.CheckpointReview, false));
+        }
+
+        status.CheckpointReview = proof with { PublisherFilePath = "older/" + Filename };
+        Assert.Equal(MediaSetupPresenter.CheckpointReviewState.Unconfirmed,
+            MediaSetupPresenter.ReadCheckpointReview(type, status, out _));
+
+        var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        string json = System.Text.Json.JsonSerializer.Serialize(proof, options);
+        Assert.Contains("\"visualPublisherFilePath\"", json);
+        Assert.DoesNotContain("\"publisherFilePath\"", json); // Existing music field stays absent on visual offers.
+        Assert.Equal(proof, System.Text.Json.JsonSerializer.Deserialize<MediaSetupCheckpointReview>(json, options));
+
+        status.CheckpointReview = proof with { VisualPublisherFilePath = null };
+        Assert.False(approval.Matches(type, status));
+        Assert.NotNull(MediaSetupPresenter.CheckpointApproval.Capture(type, status)); // Legacy response; no path invented.
+    }
+
+    [Fact]
+    public void Guided_visual_proof_reads_the_existing_discovery_pin_not_a_download_url()
+    {
+        const string relative = "src/PaRuX.Server/MediaSetupService.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = source.IndexOf("status.CheckpointReview = new(", StringComparison.Ordinal);
+        int end = source.IndexOf("// A settled block", start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string proof = source[start..end];
+        Assert.Contains("PublisherFilePath = type == \"music\" && checkpoint.IsDiscovered", proof);
+        Assert.Contains("VisualPublisherFilePath = checkpoint.IsDiscovered && type is (\"image\" or \"edit\" or \"video\")", proof);
+        Assert.Contains("? checkpoint.DiscoveryPin?.PublisherPath : null", proof);
+        Assert.DoesNotContain("DownloadUrl", proof);
+    }
+
     [Fact]
     public void Older_or_partial_offer_cannot_send_a_download_action()
     {

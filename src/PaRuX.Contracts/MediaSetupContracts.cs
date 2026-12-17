@@ -45,6 +45,10 @@ public sealed record MediaSetupCheckpointReview(string Offer, string Type, strin
     /// <summary>Optional exact remote file path reviewed for guided music, not a URL or local destination.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? PublisherFilePath { get; init; }
+
+    /// <summary>Exact publisher-relative path for a visual discovery pin. Older clients may ignore this display field.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? VisualPublisherFilePath { get; init; }
 }
 
 public sealed class MediaSetupStepDto

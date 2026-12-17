@@ -1,3 +1,9 @@
+## 2026-12-17 — Review the full exact publisher path for visual media checkpoints
+
+The existing Core visual discovery review projects its saved publisher-relative path as a distinct optional field. The owner review displays safe complete paths and binds the full value to confirmation instead of deriving an assumed path from a URL or basename. Legacy omission and music handling are preserved. Source-linked selected policy, approval and wiring cases passed 79/79; four edited C# files parsed cleanly and release-plan contracts passed 7/7. No live Core/publisher, download, model or native WinUI ran.
+
+Base `0d87ed147`.
+
 ## 2026-12-17 — Correlate saved owner evaluation status with its exact run coordinates
 
 The existing status renders canonical evaluation and optional quality invocation IDs and admitted UTC times only. It distinguishes a recorded interruption from an ended run. Focused source-linked checks and a neutral job-store round-trip passed 20/20 vs 13/20; four complete C# files parsed cleanly and release-plan contracts passed 7/7. No path, prompt, new network action, promotion or native model evaluation ran.
