@@ -30,6 +30,12 @@ public sealed partial class ChatSession
             return true;
         }
 
+        if (plan is not null && IsNamedStoryboardSceneInspection(command.Operation))
+        {
+            InspectSavedTextStoryboardScene(owner, visit, plan, command.Text);
+            return true;
+        }
+
         if (plan is not null && command.Operation is ("show" or "show-scenes" or "show-scene" or "checklist"))
         {
             if (command.Operation == "show-scene" && NumberedScene(plan, command.Number) is { } scene)
@@ -163,6 +169,43 @@ public sealed partial class ChatSession
         }
         return true;
     }
+    private void InspectSavedTextStoryboardScene(Conversation owner, long visit, Storyboard board, string title)
+    {
+        bool Current() => ReferenceEquals(Conversation, owner) && ConversationRevision == visit && !owner.IsIncognito
+            && !IsBusy && !_characterIntake && _comicDiscussion is null && !GamingManager.Current.IsActive;
+
+        lock (_persistGate)
+        {
+            if (!Current()) return;
+            var checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true);
+            if (!Current()) return;
+            if (checkpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                || TextStoryboardPlanning.InspectSavedSceneByTitle(owner, checkpoint.Conversation, board, title) is not { } review)
+            {
+                RecordStoryNotice(T("The exact saved text storyboard could not be verified.",
+                    "Non è stato possibile verificare lo storyboard testuale salvato."), error: true, persist: false);
+                return;
+            }
+
+            if (review.Scene is not { } scene)
+            {
+                string numbers = string.Join(", ", review.Matches);
+                RecordStoryNotice(review.Matches.Length == 0
+                    ? T("No scene has that full title in the saved text storyboard.",
+                        "Nessuna scena ha quel titolo completo nello storyboard testuale salvato.")
+                    : T($"More than one scene matches that title ({numbers}). Ask by scene number.",
+                        $"Più scene corrispondono a quel titolo ({numbers}). Indica il numero della scena."),
+                    error: true, persist: false);
+                return;
+            }
+
+            if (Current())
+                RecordStoryNotice(T($"Scene {review.Matches[0]}: {scene.Title}\nImage description: {scene.Still}\nMovement: {scene.Motion}\nSaved text only. No media was opened.",
+                    $"Scena {review.Matches[0]}: {scene.Title}\nDescrizione dell’immagine: {scene.Still}\nMovimento: {scene.Motion}\nSolo testo salvato. Nessun media è stato aperto."),
+                    persist: false);
+        }
+    }
+
     private void CompareSavedTextStoryboardPromptEdit(Conversation owner, long visit, Storyboard board)
     {
         bool Current() => ReferenceEquals(Conversation, owner) && ConversationRevision == visit && !owner.IsIncognito

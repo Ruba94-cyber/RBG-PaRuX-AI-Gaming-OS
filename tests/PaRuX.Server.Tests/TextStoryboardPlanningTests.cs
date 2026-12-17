@@ -8,6 +8,74 @@ namespace PaRuX.Server.Tests;
 public sealed class TextStoryboardPlanningTests
 {
     [Theory]
+    [InlineData("Show storyboard scene named \"Pier\".")]
+    [InlineData("Mostra la scena dello storyboard intitolata «Pier».")]
+    public void Normal_chat_can_inspect_the_exact_saved_text_scene_by_title_without_mutation(string prompt)
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Pier|Still at dawn|Track left"));
+        Apply(owner, new("scene", "Lamp|Different still|Hold"));
+        string json = System.Text.Json.JsonSerializer.Serialize(owner);
+        var persisted = System.Text.Json.JsonSerializer.Deserialize<Conversation>(json)!;
+        var board = ReadTextStoryboard(owner).Active!;
+        var route = Parse(prompt, RouteKind.ChatNormal, hasTextStoryboard: true);
+        Assert.Equal(Story, route.Action);
+        var command = ParseStoryCommand(route.Prompt);
+        Assert.True(IsNamedStoryboardSceneInspection(command.Operation));
+
+        var result = TextStoryboardPlanning.InspectSavedSceneByTitle(owner, persisted, board, command.Text)!.Value;
+        Assert.Equal(new[] { 1 }, result.Matches);
+        Assert.Equal(board.Scenes[0], result.Scene);
+        Assert.Equal(json, System.Text.Json.JsonSerializer.Serialize(owner));
+        Assert.Equal(json, System.Text.Json.JsonSerializer.Serialize(persisted));
+    }
+
+    [Fact]
+    public void Saved_title_inspection_never_picks_duplicate_missing_or_stale_text()
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Pier|First still|Track left"));
+        Apply(owner, new("scene", "PIER|Different still|Hold"));
+        var persisted = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(owner))!;
+        var board = ReadTextStoryboard(owner).Active!;
+        var duplicate = TextStoryboardPlanning.InspectSavedSceneByTitle(owner, persisted, board, "Pier")!.Value;
+        Assert.Equal(new[] { 1, 2 }, duplicate.Matches);
+        Assert.Null(duplicate.Scene);
+        var missing = TextStoryboardPlanning.InspectSavedSceneByTitle(owner, persisted, board, "Pie")!.Value;
+        Assert.Empty(missing.Matches);
+        Assert.Null(missing.Scene);
+
+        Apply(owner, new("edit-motion", "A different movement", 1));
+        Assert.Null(TextStoryboardPlanning.InspectSavedSceneByTitle(owner, persisted, board, "Pier"));
+        var originalId = persisted.Id;
+        persisted.Id = Id();
+        Assert.Null(TextStoryboardPlanning.InspectSavedSceneByTitle(owner, persisted, board, "Pier"));
+        persisted.Id = originalId;
+        persisted.IsIncognito = true;
+        Assert.Null(TextStoryboardPlanning.InspectSavedSceneByTitle(owner, persisted, board, "Pier"));
+    }
+
+    [Fact]
+    public void Named_text_scene_read_requires_the_owned_exact_checkpoint_and_never_renders_or_saves()
+    {
+        string source = Source("ChatSession.TextStoryboard.cs");
+        int begin = source.IndexOf("private void InspectSavedTextStoryboardScene", StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        string body = source[begin..source.IndexOf("private void CompareSavedTextStoryboardPromptEdit", begin, StringComparison.Ordinal)];
+        Assert.Contains("IsNamedStoryboardSceneInspection(command.Operation)", source[..begin]);
+        Assert.Contains("ConversationRevision == visit && !owner.IsIncognito", body);
+        Assert.Contains("CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true)", body);
+        Assert.Contains("MatchesNamedStoryboardEditableHistory(owner, checkpoint)", body);
+        Assert.Contains("checkpoint.Conversation, board, title", body);
+        Assert.Contains("persist: false", body);
+        Assert.DoesNotContain("SaveTextStoryboard", body);
+        Assert.DoesNotContain("RunTurnAsync", body);
+    }
+
+    [Theory]
     [InlineData("Start a storyboard: After the storm", "After the storm")]
     [InlineData("Inizia uno storyboard: Dopo il temporale", "Dopo il temporale")]
     public void Start_accepts_exact_EN_and_IT_text_without_a_pin(string prompt, string title)

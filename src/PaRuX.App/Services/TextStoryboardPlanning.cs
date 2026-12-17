@@ -205,6 +205,20 @@ internal static class TextStoryboardPlanning
         return new(before, closed, marker, after, closedAfter);
     }
 
+    internal static (int[] Matches, Scene? Scene)? InspectSavedSceneByTitle(Conversation owner,
+        Conversation persisted, Storyboard reviewed, string title)
+    {
+        if (owner.IsIncognito || persisted.IsIncognito || owner.Id != persisted.Id
+            || !LocalStoryboardRenderArchive.IsCanonicalId(reviewed.ScopeId)
+            || ReadStoryboard(owner) is not null || ReadStoryboard(persisted) is not null
+            || !Same(reviewed, ReadTextStoryboard(owner).Active)
+            || !Same(reviewed, ReadTextStoryboard(persisted).Active))
+            return null;
+
+        int[] matches = NamedSceneOrdinals(reviewed, title);
+        return (matches, matches is [int exact] ? NumberedScene(reviewed, exact) : null);
+    }
+
     internal static StoryPromptComparison? CompareSavedPromptEdit(Conversation owner, Conversation persisted,
         Storyboard reviewed)
     {

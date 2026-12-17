@@ -1,3 +1,9 @@
+## 2026-12-17 — Inspect the exact saved text-only scene by title
+
+Use the same-chat durable storyboard and exact view to resolve the existing quoted-title EN/IT instruction for text-only scenes. Ambiguity yields candidate numbers, no text or media; no saved history is modified. Focused managed parser, projection, JSON and source wiring: 114/114. Release-plan contracts: 7/7. Live WinUI, OS history and renderer: NOT RUN.
+
+Base `9764aafaf`.
+
 ## 2026-12-17 — Reject ambiguous timing identities in native DPI evidence
 
 Dated TRX cannot qualify when a known run or case timing field is present under a contradictory case or namespace alias. Unrelated XML extensions and legacy undated diagnostics remain compatible. Exact PowerShell synthetic receipts: 97/97 versus 93/97 before; all four added defects were missed by the old checker. Release-plan contracts: 7/7. Live Windows and display scaling: NOT RUN.
