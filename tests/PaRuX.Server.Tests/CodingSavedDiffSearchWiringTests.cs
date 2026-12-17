@@ -27,6 +27,13 @@ public sealed class CodingSavedDiffSearchWiringTests
         Assert.Contains("previous.Click", search);
         Assert.Contains("next.Click", search);
         Assert.Contains("IsTextSelectionEnabled = false", search);
+        int context = search.IndexOf("contextButton.Click", StringComparison.Ordinal);
+        int resolve = search.IndexOf("snapshot.ReadMatchContext(found.Results[selected])", context, StringComparison.Ordinal);
+        Assert.True(context >= 0 && resolve > context);
+        Assert.Contains("!OwnsPanel() || !panel.IsExpanded || found is null", search[context..resolve]);
+        Assert.Contains("ClearMatchContext();", search[search.IndexOf("void ClearResults()", StringComparison.Ordinal)..context]);
+        Assert.Contains("var match = found.Results[selected];\n                ClearMatchContext();",
+            search.Replace("\r\n", "\n", StringComparison.Ordinal));
         Assert.DoesNotContain("readOnly.Text", search);
         Assert.DoesNotContain("Clipboard", search);
         Assert.DoesNotContain("OpenAsync", search);

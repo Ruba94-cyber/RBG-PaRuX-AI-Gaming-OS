@@ -949,11 +949,27 @@ namespace PaRuX.Views
                 IsTextSelectionEnabled = false, TextWrapping = TextWrapping.Wrap,
                 FontFamily = new FontFamily("Consolas, Cascadia Code, Courier New")
             }, "Chat_CodingTask_SavedDiff_SearchRecord");
+            var contextButton = AutoId(new Button
+            {
+                Content = T("Show surrounding saved lines", "Mostra le righe salvate circostanti"), IsEnabled = false
+            }, "Chat_CodingTask_SavedDiff_ShowMatchContext");
+            var contextRows = AutoId(new TextBlock
+            {
+                IsTextSelectionEnabled = false, TextWrapping = TextWrapping.Wrap, FontFamily = row.FontFamily
+            }, "Chat_CodingTask_SavedDiff_MatchContext");
+            AutomationProperties.SetLiveSetting(contextRows, AutomationLiveSetting.Polite);
+            var contextView = new ScrollViewer
+            {
+                Content = contextRows, MaxHeight = 160, Visibility = Visibility.Collapsed
+            };
             var navigation = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { previous, next } };
             var panel = AutoId(new Expander
             {
                 Header = T("Find changed lines in the saved diff", "Trova le righe modificate nel diff salvato"),
-                Content = new StackPanel { Spacing = 6, Children = { query, side, find, navigation, status, row } }
+                Content = new StackPanel
+                {
+                    Spacing = 6, Children = { query, side, find, navigation, status, row, contextButton, contextView }
+                }
             }, "Chat_CodingTask_SavedDiff_Search");
             CodingHunkReviewPlanner.SavedDiffSearchResult? found = null;
             int selected = 0;
@@ -964,11 +980,19 @@ namespace PaRuX.Views
                 retire();
                 return false;
             }
+            void ClearMatchContext()
+            {
+                contextRows.Text = string.Empty;
+                contextView.Visibility = Visibility.Collapsed;
+                contextButton.Content = T("Show surrounding saved lines", "Mostra le righe salvate circostanti");
+            }
             void ClearResults()
             {
                 found = null;
                 selected = 0;
                 status.Text = row.Text = string.Empty;
+                ClearMatchContext();
+                contextButton.IsEnabled = false;
                 previous.IsEnabled = next.IsEnabled = false;
                 find.IsEnabled = query.Text.Length > 0;
             }
@@ -976,6 +1000,8 @@ namespace PaRuX.Views
             {
                 if (found is null || found.Results.Count == 0) return;
                 var match = found.Results[selected];
+                ClearMatchContext();
+                contextButton.IsEnabled = true;
                 string lineSide = match.IsAddition ? T("new line", "nuova riga") : T("old line", "vecchia riga");
                 status.Text = T($"Match {selected + 1} of {found.Total}", $"Risultato {selected + 1} di {found.Total}")
                     + " · " + match.FileLabel + " · " + lineSide + " " + match.Line;
@@ -1022,6 +1048,24 @@ namespace PaRuX.Views
                 if (!OwnsPanel() || !panel.IsExpanded || found is null || selected + 1 >= found.Results.Count) return;
                 selected++;
                 RenderMatch();
+            };
+            contextButton.Click += (_, _) =>
+            {
+                if (!OwnsPanel() || !panel.IsExpanded || found is null || selected >= found.Results.Count) return;
+                if (contextView.Visibility == Visibility.Visible) { ClearMatchContext(); return; }
+                var entries = snapshot.ReadMatchContext(found.Results[selected]);
+                contextRows.Text = entries is null
+                    ? T("The surrounding saved lines could not be verified.", "Non è stato possibile verificare le righe salvate circostanti.")
+                    : T("Old line | New line | Saved record", "Vecchia riga | Nuova riga | Riga salvata") + "\n"
+                        + string.Join("\n", entries.Select(entry =>
+                            (entry.IsMatch ? T("Match: ", "Risultato: ") : string.Empty)
+                            + FormatLineNumber(entry.OldLine) + " | " + FormatLineNumber(entry.NewLine) + " | "
+                            + (entry.EscapedRecord ?? T("[record too long to show in full]", "[riga troppo lunga da mostrare per intero]"))
+                            + (entry.HasNoFinalNewline ? T(" [no final newline]", " [senza fine riga finale]") : string.Empty)));
+                contextView.Visibility = Visibility.Visible;
+                contextButton.Content = T("Hide surrounding saved lines", "Nascondi le righe salvate circostanti");
+
+                static string FormatLineNumber(int? value) => value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "–";
             };
             return panel;
         }

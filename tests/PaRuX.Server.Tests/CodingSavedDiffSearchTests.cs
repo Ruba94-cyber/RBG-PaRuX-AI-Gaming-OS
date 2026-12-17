@@ -111,6 +111,40 @@ public sealed class CodingSavedDiffSearchTests
     }
 
     [Fact]
+    public void Exact_match_context_uses_original_coordinates_not_a_text_search_or_the_other_file()
+    {
+        const string firstBody = "@@ -1 +1,2 @@\n before unrelated\n+insert unrelated\n@@ -10,5 +11,5 @@\n before A\n unique first\n-needle\n+needle\n after A\n end A\n";
+        string first = File("one/same.cs", firstBody);
+        string second = File("two/same.cs", firstBody.Replace("first", "second", StringComparison.Ordinal));
+        var snapshot = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(first + second)!;
+        var found = snapshot.SearchChangedLines("needle", CodingHunkReviewPlanner.SavedDiffSearchSide.Removed)!;
+        Assert.Equal(2, found.Total);
+        Assert.Collection(snapshot.ReadMatchContext(found.Results[0])!,
+            row => Assert.Equal(new(10, 11, false, " before A", false), row),
+            row => Assert.Equal(new(11, 12, false, " unique first", false), row),
+            row => Assert.Equal(new(12, null, true, "-needle", false), row),
+            row => Assert.Equal(new(null, 13, false, "+needle", false), row),
+            row => Assert.Equal(new(13, 14, false, " after A", false), row));
+        Assert.Equal(" unique second", snapshot.ReadMatchContext(found.Results[1])![1].EscapedRecord);
+        Assert.Null(snapshot.ReadMatchContext(found.Results[1] with { }));
+        Assert.Null(CodingHunkReviewPlanner.ReadSavedDiffSnapshot(first + second)!.ReadMatchContext(found.Results[0]));
+    }
+
+    [Fact]
+    public void Context_keeps_hunk_boundary_escaped_whitespace_and_final_newline_evidence()
+    {
+        string exact = File("wide.cs",
+            "@@ -1 +1,2 @@\n-old prior block\n+new prior block\n+new prior block tail\n@@ -40,2 +41,2 @@\n "
+            + new string('x', 2_000) + "\n-before\n+needle\t  \n" + CodingHunkReviewPlanner.NoFinalNewline + "\n");
+        var snapshot = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(exact)!;
+        var match = Assert.Single(snapshot.SearchChangedLines("needle")!.Results);
+        Assert.Collection(snapshot.ReadMatchContext(match)!,
+            row => Assert.Equal(new(40, 41, false, null, false), row),
+            row => Assert.Equal(new(41, null, false, "-before", false), row),
+            row => Assert.Equal(new(null, 42, true, @"+needle\t\s\s", true), row));
+    }
+
+    [Fact]
     public void Queries_that_cannot_be_exact_one_line_and_unadmitted_snapshots_never_yield_results()
     {
         string valid = File("first.cs", "@@ -1 +1 @@\n-old\n+needle\n");

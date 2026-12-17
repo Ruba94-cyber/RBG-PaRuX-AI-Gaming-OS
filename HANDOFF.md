@@ -1,3 +1,8 @@
+## 2026-12-17 — View surrounding records for an exact match in a saved diff
+
+- BIC-09: A selected search result can show two nearby records on either side within the admitted saved hunk, with its original nullable old/new coordinates and visible whitespace, oversize and no-final-newline markers. Lookalike matches in another file or snapshot cannot borrow the context. Navigation or search changes clear it. No current source, Git process, rerun or Apply.
+- Validation against the patch on f04cc91: 39/39 focused exact-source cases including seven plan contracts. Seven additional event simulations compiled the changed method with inert shaped UI controls; all four changed files parsed. Native WinUI and live editor interaction: NOT RUN.
+
 ## 2026-12-17 — Keep the workbook regression fixture exact to its populated cell
 
 - The synthetic Summary sheet in this test explicitly contains only C3; A3 and B3 do not exist. Current indexed metadata names Summary!C3:C3 on both sides of the Document Chat protection change. This test now asserts the exact populated cell instead of a historical wider row span. Extraction, storage and user-visible code are unchanged.

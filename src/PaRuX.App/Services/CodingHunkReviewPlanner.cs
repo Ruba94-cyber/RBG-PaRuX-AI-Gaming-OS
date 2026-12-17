@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -724,6 +725,8 @@ namespace PaRuX.Services
             string? EscapedRecord, bool HasNoFinalNewline);
         internal enum SavedDiffSearchSide { Both, Added, Removed }
 
+        internal sealed record SavedDiffContextLine(int? OldLine, int? NewLine, bool IsMatch,
+            string? EscapedRecord, bool HasNoFinalNewline);
         internal sealed record SavedDiffSearchResult(int Total, IReadOnlyList<SavedDiffChangedLine> Results);
 
         internal sealed class SavedDiffSnapshot
@@ -731,6 +734,10 @@ namespace PaRuX.Services
             internal const int MaximumSearchResults = 128;
             private readonly IReadOnlyList<CodingReviewHunk> _hunks;
             private readonly Dictionary<string, string> _fileLabels;
+            private readonly ConditionalWeakTable<SavedDiffChangedLine, MatchLocation> _matchLocations = new();
+            private sealed record MatchLocation(CodingReviewHunk Hunk, int Offset);
+            private readonly record struct ContextPosition(int Offset, int Length, int? OldLine,
+                int? NewLine, bool IsMatch, bool HasNoFinalNewline);
             internal IReadOnlyList<SavedDiffFile>? NavigationFiles { get; }
 
             internal SavedDiffSnapshot(SavedDiffFile[] files, IReadOnlyList<CodingReviewHunk> hunks)
@@ -758,6 +765,7 @@ namespace PaRuX.Services
                     ReadOnlySpan<char> rest = hunk.Text.AsSpan();
                     while (!rest.IsEmpty)
                     {
+                        int offset = hunk.Text.Length - rest.Length;
                         int end = rest.IndexOf('\n');
                         var record = end < 0 ? rest : rest[..end];
                         rest = end < 0 ? default : rest[(end + 1)..];
@@ -780,20 +788,79 @@ namespace PaRuX.Services
 
                         total++;
                         if (results.Count >= MaximumSearchResults) continue;
-                        string? escaped = null;
-                        if (record.Length <= MaximumFocusedLineCharacters)
-                        {
-                            var readable = new StringBuilder(record.Length);
-                            if (TryAppendVisibleLine(readable, record, leadingMarkers: 1)
-                                && readable.Length <= MaximumFocusedLineCharacters)
-                                escaped = readable.ToString();
-                        }
-                        int next = rest.IndexOf('\n');
-                        bool noFinalNewline = (next < 0 ? rest : rest[..next]).SequenceEqual(NoFinalNewline);
-                        results.Add(new(_fileLabels[hunk.RelativePath], coordinate, addition, escaped, noFinalNewline));
+                        var match = new SavedDiffChangedLine(_fileLabels[hunk.RelativePath], coordinate,
+                            addition, EscapeRecord(record), NextIsNoFinalNewline(rest));
+                        _matchLocations.Add(match, new(hunk, offset));
+                        results.Add(match);
                     }
                 }
                 return new(total, results.AsReadOnly());
+            }
+
+            // Only a result instance emitted by this snapshot locates a row. A
+            // reconstructed lookalike or a result from another snapshot cannot.
+            internal IReadOnlyList<SavedDiffContextLine>? ReadMatchContext(SavedDiffChangedLine match)
+            {
+                if (!_matchLocations.TryGetValue(match, out MatchLocation? location)) return null;
+                const int radius = 2;
+                CodingReviewHunk hunk = location.Hunk;
+                ReadOnlySpan<char> rest = hunk.Text.AsSpan();
+                var preceding = new Queue<ContextPosition>(radius);
+                var visible = new List<ContextPosition>(1 + 2 * radius);
+                int oldConsumed = 0, newConsumed = 0, after = 0;
+                bool selected = false;
+                while (!rest.IsEmpty)
+                {
+                    int offset = hunk.Text.Length - rest.Length;
+                    int end = rest.IndexOf('\n');
+                    var record = end < 0 ? rest : rest[..end];
+                    rest = end < 0 ? default : rest[(end + 1)..];
+                    if (record.SequenceEqual(NoFinalNewline)) continue;
+                    if (record.IsEmpty || record[0] is not (' ' or '-' or '+')) return null;
+                    char marker = record[0];
+                    int? oldLine = marker == '+' ? null : hunk.OldStart + oldConsumed++;
+                    int? newLine = marker == '-' ? null : hunk.NewStart + newConsumed++;
+                    bool isMatch = offset == location.Offset;
+                    if (isMatch && (marker != (match.IsAddition ? '+' : '-')
+                        || (match.IsAddition ? newLine : oldLine) != match.Line)) return null;
+
+                    var row = new ContextPosition(offset, record.Length, oldLine, newLine, isMatch,
+                        NextIsNoFinalNewline(rest));
+                    if (isMatch)
+                    {
+                        selected = true;
+                        visible.AddRange(preceding);
+                        visible.Add(row);
+                    }
+                    else if (selected)
+                    {
+                        visible.Add(row);
+                        if (++after == radius) break;
+                    }
+                    else
+                    {
+                        if (preceding.Count == radius) preceding.Dequeue();
+                        preceding.Enqueue(row);
+                    }
+                }
+                if (!selected) return null;
+                // The scan retains positions only. Escape at most the five display rows.
+                return Array.AsReadOnly(visible.Select(row => new SavedDiffContextLine(row.OldLine, row.NewLine,
+                    row.IsMatch, EscapeRecord(hunk.Text.AsSpan(row.Offset, row.Length)), row.HasNoFinalNewline)).ToArray());
+            }
+
+            private static string? EscapeRecord(ReadOnlySpan<char> record)
+            {
+                if (record.Length > MaximumFocusedLineCharacters) return null;
+                var readable = new StringBuilder(record.Length);
+                return TryAppendVisibleLine(readable, record, leadingMarkers: 1)
+                    && readable.Length <= MaximumFocusedLineCharacters ? readable.ToString() : null;
+            }
+
+            private static bool NextIsNoFinalNewline(ReadOnlySpan<char> rest)
+            {
+                int next = rest.IndexOf('\n');
+                return (next < 0 ? rest : rest[..next]).SequenceEqual(NoFinalNewline);
             }
 
             private static bool IsLiteralQuery(string query)
