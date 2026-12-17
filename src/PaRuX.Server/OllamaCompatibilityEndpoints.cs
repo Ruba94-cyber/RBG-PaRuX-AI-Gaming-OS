@@ -1254,9 +1254,9 @@ public static class OllamaCompatibilityEndpoints
             throw new OllamaCompatibilityException("local model returned an unexpected OpenAI response shape");
 
         JsonElement choice = choices[0];
-        JsonElement message = ReadResponseProperty(choice, "message");
-        JsonElement role = ReadResponseProperty(message, "role");
-        JsonElement text = ReadResponseProperty(message, "content");
+        JsonElement message = ReadResponseProperty(choice, "message", canonicalOnly: true);
+        JsonElement role = ReadResponseProperty(message, "role", canonicalOnly: true);
+        JsonElement text = ReadResponseProperty(message, "content", canonicalOnly: true);
         if (message.ValueKind != JsonValueKind.Object
             || role.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.String)
             || text.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.String))

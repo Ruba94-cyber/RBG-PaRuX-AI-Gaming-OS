@@ -1,3 +1,9 @@
+## 2026-12-17 — Require canonical assistant evidence in buffered Ollama compatibility
+
+The existing buffered adapter now applies the canonical response-field rules already used for streamed evidence. Aliased or conflicting message/role/content fields cannot relabel a nonassistant reply as a successful response. Canonical and legacy genuinely omitted role behavior remain. Exact linked managed/inert endpoints: 194/194 versus 188/194 before. Release-plan contracts: 7/7. Live Ollama caller/provider/Windows: NOT RUN.
+
+Base `1cd5e3f3b`.
+
 ## 2026-12-17 — Review requested model roles in the local workflow draft
 
 The existing editor exposes a read-only role overview by exact current step ordinal and label. It is not model routing and does not resolve or dispatch any role. Editing/reordering and visit retirement clear the view; malformed or control-bearing labels are refused. Exact managed and neighboring wiring: 22/22. Release-plan contracts: 7/7. Live WinUI/workflow runs: NOT RUN.

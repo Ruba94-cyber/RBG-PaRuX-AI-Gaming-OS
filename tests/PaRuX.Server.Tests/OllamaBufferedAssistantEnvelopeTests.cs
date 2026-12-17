@@ -23,6 +23,21 @@ public sealed class OllamaBufferedAssistantEnvelopeTests
     }
 
     [Theory]
+    [InlineData(false, """{"choices":[{"message":{"Role":"tool","content":"private fixture text"}}]}""")]
+    [InlineData(true, """{"choices":[{"message":{"\u0052ole":"user","content":"private fixture text"}}]}""")]
+    [InlineData(false, """{"choices":[{"message":{"role":"assistant","ROLE":"system","content":"private fixture text"}}]}""")]
+    [InlineData(true, """{"choices":[{"message":{"content":"private fixture text","Content":null}}]}""")]
+    [InlineData(false, """{"choices":[{"message":{"content":"private fixture text"},"Message":{"role":"tool"}}]}""")]
+    [InlineData(true, """{"choices":[{"Message":{"content":"private fixture text"}}]}""")]
+    public void Buffered_reply_never_relabels_an_ambiguous_assistant_envelope(bool generate, string body)
+    {
+        var wrapped = Assert.Throws<TargetInvocationException>(() => Render(body, generate));
+        var error = Assert.IsType<OllamaCompatibilityEndpoints.OllamaCompatibilityException>(wrapped.InnerException);
+        Assert.Equal("local model returned an ambiguous OpenAI response field", error.Message);
+        Assert.DoesNotContain("private fixture text", error.Message);
+    }
+
+    [Theory]
     [InlineData("""{"error":{"message":"private backend detail"},"choices":[{"message":{"content":"stale"}}]}""", false)]
     [InlineData("""{"error":false,"choices":[{"message":{"content":"stale"}}]}""", true)]
     [InlineData("""{"error":null,"error":null,"choices":[{"message":{"content":"stale"}}]}""", false)]
