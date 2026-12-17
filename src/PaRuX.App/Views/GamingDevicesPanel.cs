@@ -1011,11 +1011,8 @@ internal sealed class GamingDevicesPanel : StackPanel
         else if (resolved.Mapping is not { } loaded)
             _rawDeviceStatus.Text = T("No game profile or controller mapping is saved. The editor was left unchanged.",
                 "Nessun profilo di gioco o mappatura del controller salvati. L’editor non è stato modificato.");
-        else if (resolved.Source == PadMappingSource.DeviceMapping &&
-            (loaded.Buttons.Values.Distinct().Count() != loaded.Buttons.Count ||
-             loaded.Buttons.Values.Any(bit => !ButtonBoxes.Any(box => box.Bit == bit))))
-            _rawDeviceStatus.Text = T("The game's controller mapping cannot be shown accurately in this editor. Nothing was changed.",
-                "La mappatura del controller usata dal gioco non può essere mostrata fedelmente in questo editor. Nessuna modifica.");
+        else if (!CanShowStoredRawMapping(loaded))
+            ReportUnrepresentableRawMapping();
         else
         {
             ApplyRawMapping(loaded);
@@ -1038,8 +1035,16 @@ internal sealed class GamingDevicesPanel : StackPanel
         }
         PadMapping? mapping = BuildRawMapping(out string? problem);
         if (mapping is null) { _rawDeviceStatus.Text = problem; return Task.CompletedTask; }
-        bool saved = VirtualPadActivationController.Current.Profiles.Save(game, device, mapping, out _);
-        _rawDeviceStatus.Text = saved
+        var profiles = VirtualPadActivationController.Current.Profiles;
+        var result = RawMappingWizardModel.SaveWithoutFlatteningStoredButtons(
+            () => (profiles.Load(game, device, out string? error), error),
+            ButtonBoxes.Select(box => box.Bit), () => profiles.Save(game, device, mapping, out _));
+        if (result == RawMappingWizardModel.StoredEditResult.Unrepresentable)
+        {
+            ReportUnrepresentableRawMapping();
+            return Task.CompletedTask;
+        }
+        _rawDeviceStatus.Text = result == RawMappingWizardModel.StoredEditResult.Saved
             ? T("Profile saved locally. Saving does not start forwarding or change the current mapping.",
                 "Profilo salvato in locale. Il salvataggio non avvia l’inoltro e non cambia la mappatura attiva.")
             : T("Invalid mapping or the saved file is damaged; nothing was overwritten.",
@@ -1092,6 +1097,11 @@ internal sealed class GamingDevicesPanel : StackPanel
                 "Nessuna mappatura salvata per questo controller.");
             return Task.CompletedTask;
         }
+        if (!CanShowStoredRawMapping(loaded))
+        {
+            ReportUnrepresentableRawMapping();
+            return Task.CompletedTask;
+        }
         ApplyRawMapping(loaded);
         _rawDeviceStatus.Text = T("Mapping loaded. No virtual controller was started.",
             "Mappatura caricata. Nessun controller virtuale è stato avviato.");
@@ -1129,6 +1139,14 @@ internal sealed class GamingDevicesPanel : StackPanel
         else _rawInvertRightY.IsChecked = invert;
         return 0;
     }
+
+    private bool CanShowStoredRawMapping(PadMapping mapping) =>
+        RawMappingWizardModel.CanRepresentStoredButtons(mapping, ButtonBoxes.Select(box => box.Bit));
+
+    private void ReportUnrepresentableRawMapping() =>
+        _rawDeviceStatus.Text = T(
+            "This saved mapping has button bindings the editor cannot show. The editor, saved file and forwarding were left unchanged.",
+            "Questa mappatura salvata contiene associazioni che l’editor non può mostrare. Editor, file salvato e inoltro non sono stati modificati.");
 
     private void ApplyRawMapping(PadMapping loaded)
     {
@@ -1218,8 +1236,17 @@ internal sealed class GamingDevicesPanel : StackPanel
         }
         PadMapping? mapping = BuildRawMapping(out string? problem);
         if (mapping is null) { _rawDeviceStatus.Text = problem; return Task.CompletedTask; }
-        bool saved = new RawPadMappingStore().Save(id, mapping, out string? saveError);
-        _rawDeviceStatus.Text = saved
+        var store = new RawPadMappingStore();
+        string? saveError = null;
+        var result = RawMappingWizardModel.SaveWithoutFlatteningStoredButtons(
+            () => (store.Load(id, out saveError), saveError),
+            ButtonBoxes.Select(box => box.Bit), () => store.Save(id, mapping, out saveError));
+        if (result == RawMappingWizardModel.StoredEditResult.Unrepresentable)
+        {
+            ReportUnrepresentableRawMapping();
+            return Task.CompletedTask;
+        }
+        _rawDeviceStatus.Text = result == RawMappingWizardModel.StoredEditResult.Saved
             ? T("Mapping saved locally. Virtual forwarding is still off.", "Mappatura salvata in locale. L'inoltro virtuale resta disattivato.")
             : T("Invalid mapping or saved file is damaged; nothing was overwritten.",
                 "Mappatura non valida o file danneggiato; nessun dato è stato sovrascritto.")

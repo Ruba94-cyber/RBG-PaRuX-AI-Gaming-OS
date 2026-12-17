@@ -52,6 +52,29 @@ namespace PaRuX.Services
     /// </summary>
     public static class RawMappingWizardModel
     {
+        // Forwarding can OR multiple physical buttons into the same output.
+        // The editor instead has just one input box for each displayed bit.
+        internal static bool CanRepresentStoredButtons(PadMapping mapping, IEnumerable<ushort> displayedOutputs)
+        {
+            var available = new HashSet<ushort>(displayedOutputs);
+            foreach (ushort target in mapping.Buttons.Values)
+                if (!available.Remove(target)) return false; // unsupported or already represented
+            return true;
+        }
+
+        internal enum StoredEditResult { Saved, Failed, Unrepresentable }
+
+        internal static StoredEditResult SaveWithoutFlatteningStoredButtons(
+            Func<(PadMapping? Mapping, string? Error)> readExactTarget,
+            IEnumerable<ushort> displayedOutputs, Func<bool> save)
+        {
+            var existing = readExactTarget();
+            if (existing.Error is not null) return StoredEditResult.Failed;
+            if (existing.Mapping is { } stored && !CanRepresentStoredButtons(stored, displayedOutputs))
+                return StoredEditResult.Unrepresentable;
+            return save() ? StoredEditResult.Saved : StoredEditResult.Failed;
+        }
+
         public const double AxisDelta = 0.5;
 
         public static DetectedControl Detect(WizardControl want, RawGamepadState baseline, RawGamepadState current)
