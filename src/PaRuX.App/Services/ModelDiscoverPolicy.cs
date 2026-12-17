@@ -109,6 +109,11 @@ internal sealed record GeneralChatCandidateReview(DiscoverSpeedTarget File, Date
     string? DeclaredLicense, string LicenseStatus, string? StoredLicense, DateTime? LicenseObservedUtc,
     bool ReviewRequired, bool ReviewAcknowledged, DateTime? ReviewAcknowledgedUtc)
 {
+    internal bool PublisherPublicUngated { get; init; }
+    internal string? PublisherPipeline { get; init; }
+    internal string? PublisherArchitecture { get; init; }
+    internal string? PublisherTags { get; init; }
+
     internal static bool Matches(GeneralChatCandidateReview? reviewed, GeneralChatCandidateReview? current) =>
         reviewed is not null && reviewed == current;
 }
@@ -549,7 +554,15 @@ public static class ModelDiscoverPolicy
         var candidate = matches[0];
         return new(target, candidate.LastSeenUtc, candidate.DeclaredLicense, provenance.LicenseMetadataStatus,
             provenance.PublisherDeclaredLicense, provenance.MetadataObservedUtc,
-            provenance.ReviewRequired, provenance.ReviewAcknowledged, provenance.ReviewAcknowledgedUtc);
+            provenance.ReviewRequired, provenance.ReviewAcknowledged, provenance.ReviewAcknowledgedUtc)
+        {
+            PublisherPublicUngated = candidate.PublicUngatedVerified,
+            PublisherPipeline = candidate.DeclaredPipelineTag,
+            PublisherArchitecture = candidate.DeclaredArchitecture,
+            // Capture a value, not the mutable catalog list. A reorder is not new publisher evidence.
+            PublisherTags = System.Text.Json.JsonSerializer.Serialize(candidate.DeclaredTags?
+                .Distinct(StringComparer.Ordinal).OrderBy(tag => tag, StringComparer.Ordinal))
+        };
     }
 
     // Old measurements can be useful, but the byte/configuration verification

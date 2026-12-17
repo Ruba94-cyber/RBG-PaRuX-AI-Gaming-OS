@@ -806,6 +806,11 @@ public sealed class ModelDiscoverPolicyTests
     [InlineData("changed-length", false)]
     [InlineData("changed-path", false)]
     [InlineData("changed-observed-time", false)]
+    [InlineData("public-revoked", false)]
+    [InlineData("changed-pipeline", false)]
+    [InlineData("changed-architecture", false)]
+    [InlineData("changed-tags", false)]
+    [InlineData("reordered-tags", true)]
     [InlineData("changed-license", false)]
     [InlineData("changed-local-ack", false)]
     [InlineData("ambiguous-catalog", false)]
@@ -815,6 +820,10 @@ public sealed class ModelDiscoverPolicyTests
         string change, bool accepted)
     {
         var (_, model, candidate) = SpeedFixture();
+        candidate.PublicUngatedVerified = true;
+        candidate.DeclaredPipelineTag = "text-generation";
+        candidate.DeclaredArchitecture = "fixture-v1";
+        candidate.DeclaredTags = ["chat", "gguf"];
         bool changed = false;
         GeneralChatCandidateReview? Capture() => ModelDiscoverPolicy.BindGeneralChatReview(
             candidate.Key, model.FileName,
@@ -836,6 +845,11 @@ public sealed class ModelDiscoverPolicyTests
                 break;
             case "changed-path": model.FilePath += ".replacement"; break;
             case "changed-observed-time": candidate.LastSeenUtc = candidate.LastSeenUtc.AddSeconds(1); break;
+            case "public-revoked": candidate.PublicUngatedVerified = false; break;
+            case "changed-pipeline": candidate.DeclaredPipelineTag = "sentence-similarity"; break;
+            case "changed-architecture": candidate.DeclaredArchitecture = "fixture-v2"; break;
+            case "changed-tags": candidate.DeclaredTags.Add("different-lane"); break;
+            case "reordered-tags": candidate.DeclaredTags.Reverse(); break;
             case "changed-license": candidate.DeclaredLicense = "a-different-license"; break;
             case "changed-local-ack": provenance.ReviewAcknowledged = !provenance.ReviewAcknowledged; break;
             case "old-wire-missing-pin": provenance.ExpectedSha256 = null; break;

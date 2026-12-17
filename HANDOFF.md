@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep reviews bound to exact Standard publisher metadata
+
+Standard candidate comparison carries the same saved publisher access flag, declared task, architecture and value-copied ordinal tag set in addition to the prior file/license evidence. New metadata cannot reuse an old review, while reordering identical tags remains compatible. Exact focused managed and source wiring: 255/255 versus 251/255 before. Release-plan contracts: 7/7. Live WinUI, publisher, benchmark or promotion: NOT RUN. No authority, download, model ordering or runtime change.
+
+Base `3064c3587`.
+
 ## 2026-12-17 — Reject ambiguous known fields in read-only Computer Use receipts
 
 The presenter and dispatch summary reconcile only unambiguous canonical consumed fields; an aliased optional evidence set cannot look like absence. Unrelated nested and legacy extension fields do not affect presentation. Exact inert focused checks: 98/98 versus 90/98 on the prior parser; seven separate key-producing tests were not run. Release-plan contracts: 7/7. Live verifier, key/signing, actual actions and Windows UI: NOT RUN.
