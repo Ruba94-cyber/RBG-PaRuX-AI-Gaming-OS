@@ -2019,8 +2019,16 @@ namespace PaRuX.Services
                 }
 
                 CheckScope();
-                if (checkpoint != null && verifiedSelection.Count == checkpoint.AllowedRevisions.Length)
-                    HistoryStore.ClearStoryRenderResume(owner, checkpoint.AttemptId);
+                if (checkpoint != null && verifiedSelection.Count == checkpoint.AllowedRevisions.Length
+                    && !HistoryStore.ClearCompletedStoryRenderResume(owner, checkpoint, CheckScope))
+                {
+                    CheckScope();
+                    RecordStoryNotice(T(
+                        "The selected clips were verified, but their saved render selection could not be retired. Check storyboard progress before continuing. Nothing was assembled.",
+                        "Le clip selezionate sono state verificate, ma non è stato possibile chiudere la selezione di generazione salvata. Controlla l’avanzamento dello storyboard prima di continuare. Nessun montaggio eseguito."),
+                        error: true);
+                    return;
+                }
                 if (focusedRevision is not null)
                 {
                     if (preserved + rendered != 1) throw new StoryMediaException("story_selection_unverified");

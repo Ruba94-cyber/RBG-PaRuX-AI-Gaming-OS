@@ -105,6 +105,107 @@ public sealed class LocalStoryboardRenderArchiveTests
         Assert.Equal(1L, count.ExecuteScalar());
     }
 
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("rollback", false)]
+    [InlineData("replacement", false)]
+    [InlineData("same id digest", false)]
+    [InlineData("same id mode", false)]
+    [InlineData("same id order", false)]
+    [InlineData("malformed", false)]
+    public void Automatic_completion_removes_only_the_full_reviewed_selection(string scenario, bool cleared)
+    {
+        using var db = Create();
+        string chat = Guid.NewGuid().ToString("N");
+        string other = Guid.NewGuid().ToString("N");
+        AddChat(db, chat);
+        AddChat(db, other);
+        var original = Ticket() with
+        {
+            NextOnly = scenario == "same id mode",
+            AllowedRevisions = scenario == "same id mode"
+                ? [Guid.NewGuid().ToString("N")]
+                : [Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N")]
+        };
+        Assert.True(LocalStoryboardRenderArchive.Save(db, chat, original));
+        Assert.True(LocalStoryboardRenderArchive.Save(db, other, original));
+        using var change = db.CreateCommand();
+        change.Parameters.AddWithValue("$chat", chat);
+        switch (scenario)
+        {
+            case "replacement":
+                Assert.True(LocalStoryboardRenderArchive.Save(db, chat, Ticket(), original.AttemptId));
+                break;
+            case "same id digest":
+                change.CommandText = "UPDATE local_story_render_resume SET board_sha256=lower(hex(zeroblob(32))) WHERE conversation_id=$chat;";
+                Assert.Equal(1, change.ExecuteNonQuery());
+                break;
+            case "same id mode":
+                change.CommandText = "UPDATE local_story_render_resume SET next_only=0 WHERE conversation_id=$chat;";
+                Assert.Equal(1, change.ExecuteNonQuery());
+                break;
+            case "same id order":
+                change.CommandText = "UPDATE local_story_render_resume SET selected_revisions_json=$ordered WHERE conversation_id=$chat;";
+                change.Parameters.AddWithValue("$ordered",
+                    System.Text.Json.JsonSerializer.Serialize(original.AllowedRevisions.Reverse().ToArray()));
+                Assert.Equal(1, change.ExecuteNonQuery());
+                break;
+            case "malformed":
+                change.CommandText = "UPDATE local_story_render_resume SET selected_revisions_json='[broken' WHERE conversation_id=$chat;";
+                Assert.Equal(1, change.ExecuteNonQuery());
+                break;
+        }
+
+        using (var transaction = db.BeginTransaction(deferred: false))
+        {
+            bool removed = LocalStoryboardRenderArchive.RemoveReviewedSelection(db, transaction, chat, original);
+            Assert.Equal(scenario is "exact" or "rollback", removed);
+            if (scenario != "rollback") transaction.Commit();
+        }
+        Assert.Equal(cleared, LocalStoryboardRenderArchive.ReadDiscardAttempt(db, chat) == null);
+        Assert.Equal(original.AttemptId, LocalStoryboardRenderArchive.ReadDiscardAttempt(db, other));
+        change.CommandText = "SELECT DISTINCT document_json FROM conversations;";
+        Assert.Equal("{}", change.ExecuteScalar());
+    }
+
+    [Fact]
+    public void Automatic_completion_rechecks_before_commit_and_reports_unconfirmed_cleanup()
+    {
+        string path = new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() }
+            .SelectMany(start =>
+            {
+                var directories = new List<string>();
+                for (DirectoryInfo? directory = new(start); directory is not null; directory = directory.Parent)
+                    directories.Add(Path.Combine(directory.FullName, "src", "PaRuX.App", "Services"));
+                return directories;
+            })
+            .First(candidate => File.Exists(Path.Combine(candidate, "ChatSession.cs"))
+                && File.Exists(Path.Combine(candidate, "HistoryStore.cs")));
+
+        string history = File.ReadAllText(Path.Combine(path, "HistoryStore.cs"));
+        int begin = history.IndexOf("internal static bool ClearCompletedStoryRenderResume", StringComparison.Ordinal);
+        int end = history.IndexOf("internal static bool ClearReviewedFocusedStoryRender", StringComparison.Ordinal);
+        Assert.True(begin >= 0 && end > begin);
+        string write = history[begin..end];
+        int transaction = write.IndexOf("connection.BeginTransaction(deferred: false)", StringComparison.Ordinal);
+        int remove = write.IndexOf("RemoveReviewedSelection(connection, transaction, owner.Id, reviewed)", StringComparison.Ordinal);
+        int commit = write.IndexOf("transaction.Commit()", StringComparison.Ordinal);
+        Assert.True(transaction >= 0 && remove > transaction && commit > remove);
+        Assert.Contains("requireCurrentScope();", write[transaction..remove]);
+        Assert.Contains("requireCurrentScope();", write[remove..commit]);
+        Assert.DoesNotContain("RemoveExact(", write);
+
+        string view = File.ReadAllText(Path.Combine(path, "ChatSession.cs"));
+        int verified = view.IndexOf("verifiedSelection.Count == checkpoint.AllowedRevisions.Length", StringComparison.Ordinal);
+        Assert.True(verified >= 0);
+        int success = view.IndexOf("if (focusedRevision is not null)", verified, StringComparison.Ordinal);
+        Assert.True(success > verified);
+        string completion = view[verified..success];
+        Assert.Contains("!HistoryStore.ClearCompletedStoryRenderResume(owner, checkpoint, CheckScope)", completion);
+        Assert.Contains("saved render selection could not be retired", completion);
+        Assert.Contains("return;", completion);
+    }
+
     private static StoryRenderResumeTicket Ticket() =>
         new(Guid.NewGuid().ToString("N"), new string('a', 64), [Guid.NewGuid().ToString("N")], true);
 

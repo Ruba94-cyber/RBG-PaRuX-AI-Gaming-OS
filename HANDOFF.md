@@ -1,3 +1,8 @@
+## 2026-12-17 — Retire only the exact completed story render selection
+
+- Normal Chat automatically clears a completed storyboard's private resume checkpoint only if the exact ticket still matches in one write transaction. A replacement, changed digest, changed order or mode, malformed content, or retired visit cannot authorize clearing it. If the checkpoint cannot be retired, the app distinguishes already verified clips from unfinished cleanup and does not assemble anything. Deliberate explicit discard remains separate.
+- Validation: 21/21 source-linked cases (14 exact SQLite archive and wiring cases, seven plan contracts), compared with 9/14 archive/wiring cases using prior attempt-only behavior. Native WinUI, actual media and restart recovery: NOT RUN.
+
 ## 2026-12-17 — Keep different reported benchmark builds out of one speed comparison
 
 - BIC-16: The existing decode frame keeps a bounded build commit/number when present in the [upstream JSON format](https://github.com/ggml-org/llama.cpp/blob/master/tools/llama-bench/README.md). Local history stores it additively, without backfilling legacy rows or changing the public payload. History and explicit Fast-role comparison avoid mixing different reported builds or known and unknown builds. A report is not an executable hash, driver identity, or a current inference result. No automatic routing or authority change.

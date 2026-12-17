@@ -152,7 +152,13 @@ internal static class LocalStoryboardRenderArchive
 
     internal static bool RemoveReviewedFocus(SqliteConnection connection, SqliteTransaction transaction, string conversationId,
         StoryRenderResumeTicket reviewed) =>
-        reviewed.NextOnly && ChatCharacterReferencePolicy.SameSavedStoryRenderSelection(reviewed, Read(connection, conversationId, transaction))
+        reviewed.NextOnly && RemoveReviewedSelection(connection, transaction, conversationId, reviewed);
+
+    // Automatic completion must reobserve the full ticket inside the same
+    // write transaction. An attempt ID alone is only explicit discard authority.
+    internal static bool RemoveReviewedSelection(SqliteConnection connection, SqliteTransaction transaction,
+        string conversationId, StoryRenderResumeTicket reviewed) =>
+        ChatCharacterReferencePolicy.SameSavedStoryRenderSelection(reviewed, Read(connection, conversationId, transaction))
         && RemoveExact(connection, conversationId, reviewed.AttemptId, transaction);
 
     internal static void DeleteConversation(SqliteConnection connection, SqliteTransaction transaction, string conversationId)

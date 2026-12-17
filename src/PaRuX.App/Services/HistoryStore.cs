@@ -1215,6 +1215,34 @@ ON CONFLICT(id) DO UPDATE SET
             }
         }
 
+        internal static bool ClearCompletedStoryRenderResume(Conversation owner, StoryRenderResumeTicket reviewed,
+            Action requireCurrentScope)
+        {
+            if (owner.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(owner.Id)
+                || !LocalStoryboardRenderArchive.IsValid(reviewed)) return false;
+            try
+            {
+                lock (Gate)
+                {
+                    requireCurrentScope();
+                    using var connection = Open();
+                    using var transaction = connection.BeginTransaction(deferred: false);
+                    requireCurrentScope();
+                    if (!LocalStoryboardRenderArchive.RemoveReviewedSelection(connection, transaction, owner.Id, reviewed))
+                        return false;
+                    requireCurrentScope();
+                    transaction.Commit();
+                    return true;
+                }
+            }
+            catch (Exception ex) when (ex is SqliteException or UnauthorizedAccessException
+                || ex is IOException and not StoryMediaException)
+            {
+                Log.Write("The completed storyboard resume selection could not be retired.");
+                return false;
+            }
+        }
+
         internal static bool ClearReviewedFocusedStoryRender(Conversation owner, ChatCharacterReferencePolicy.Storyboard board,
             int number, long limit, StoryRenderResumeTicket ticket, Func<bool> ownsVisit)
         {

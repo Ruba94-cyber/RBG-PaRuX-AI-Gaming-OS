@@ -178,7 +178,7 @@ public sealed class FocusedStoryboardRenderTests
         int loop = view.IndexOf("foreach (var (scene, number) in targets)", saved, StringComparison.Ordinal);
         int submit = view.IndexOf("storySceneId: scene.RevisionId, storyScopeId: board.ScopeId, storyCancellation: ct", loop, StringComparison.Ordinal);
         int verify = view.IndexOf("VerifyCoreClipAsync(board.ScopeId!, expected, ct)", submit, StringComparison.Ordinal);
-        int cleanup = view.IndexOf("HistoryStore.ClearStoryRenderResume(owner, checkpoint.AttemptId)", verify, StringComparison.Ordinal);
+        int cleanup = view.IndexOf("HistoryStore.ClearCompletedStoryRenderResume(owner, checkpoint, CheckScope)", verify, StringComparison.Ordinal);
         Assert.True(target >= 0 && target < saved && saved < loop && loop < submit && submit < verify && verify < cleanup);
     }
 
