@@ -234,7 +234,7 @@ CREATE TABLE IF NOT EXISTS kn_files (
     id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT NOT NULL, path TEXT NOT NULL, name TEXT NOT NULL,
     size INTEGER NOT NULL, mtime_ticks INTEGER NOT NULL, hash TEXT NOT NULL, tier TEXT NOT NULL, extractor TEXT,
     note TEXT, duplicate_of INTEGER, indexed_utc TEXT NOT NULL, ocr_mode INTEGER NOT NULL DEFAULT 0,
-    previous_indexed_version INTEGER NOT NULL DEFAULT 0, projection_truncated INTEGER, pdf_empty_pages INTEGER,
+    previous_indexed_version INTEGER NOT NULL DEFAULT 0, projection_truncated INTEGER, pdf_empty_pages INTEGER, pdf_ocr_available INTEGER, pdf_ocr_last_unimproved_ticks INTEGER,
     UNIQUE(source_id, path));
 CREATE INDEX IF NOT EXISTS ix_kn_files_hash ON kn_files(source_id, hash);
 CREATE TABLE IF NOT EXISTS kn_chunks (
@@ -274,6 +274,10 @@ CREATE INDEX IF NOT EXISTS ix_kn_pdf_stage_source ON kn_pdf_staging(source_id,pa
             try { Exec(c, "ALTER TABLE kn_files ADD COLUMN projection_truncated INTEGER;"); }
             catch (SqliteException ex) when (ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase)) { }
             try { Exec(c, "ALTER TABLE kn_files ADD COLUMN pdf_empty_pages INTEGER;"); }
+            catch (SqliteException ex) when (ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase)) { }
+            try { Exec(c, "ALTER TABLE kn_files ADD COLUMN pdf_ocr_available INTEGER;"); }
+            catch (SqliteException ex) when (ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase)) { }
+            try { Exec(c, "ALTER TABLE kn_files ADD COLUMN pdf_ocr_last_unimproved_ticks INTEGER;"); }
             catch (SqliteException ex) when (ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase)) { }
             EnsurePdfCheckpointRecipeColumn(c);
             try
@@ -417,8 +421,16 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
 
     // ------------------------------------------------------------------------------------------------------ indexing
 
-    public async Task<IndexProgress> IndexFolderAsync(string sourceId, string folder, IProgress<IndexProgress>? progress = null,
-        IndexControl? control = null, CancellationToken ct = default)
+    public Task<IndexProgress> IndexFolderAsync(string sourceId, string folder, IProgress<IndexProgress>? progress = null,
+        IndexControl? control = null, CancellationToken ct = default) =>
+        IndexFolderCoreAsync(sourceId, folder, progress, control, isWatchedRefresh: false, ct);
+
+    internal Task<IndexProgress> IndexWatchedFolderAsync(string sourceId, string folder, IProgress<IndexProgress>? progress = null,
+        IndexControl? control = null, CancellationToken ct = default) =>
+        IndexFolderCoreAsync(sourceId, folder, progress, control, isWatchedRefresh: true, ct);
+
+    private async Task<IndexProgress> IndexFolderCoreAsync(string sourceId, string folder, IProgress<IndexProgress>? progress,
+        IndexControl? control, bool isWatchedRefresh, CancellationToken ct)
     {
         int seen = 0, indexed = 0, unchanged = 0, metaOnly = 0, failed = 0, skipped = 0, removed = 0, renamed = 0, dupes = 0;
         IndexProgress Snap(string state, string? current = null) =>
@@ -512,13 +524,29 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             // supported extensions. A surviving text projection is not reusable with OCR off.
             bool NeedsOcrRefresh(bool recordedMode, bool hasText) =>
                 recordedMode != ocrMode || (!ocrMode && imageOcrPath && hasText);
+            Task<IOcrEngine?>? availability = null;
+            async Task<bool> CanRecoverPdfOcr(bool recordedMode, ProjectionDiagnostic diagnostic, bool sameObservedPath)
+            {
+                if (!largePdf || !ocrMode || !recordedMode || !diagnostic.PagedPdf
+                    || diagnostic.EmptyPdfPages <= 0 || diagnostic.PdfOcrAvailable) return false;
+                long now = DateTime.UtcNow.Ticks;
+                if (isWatchedRefresh && sameObservedPath && diagnostic.PdfOcrLastUnimprovedTicks > 0
+                    && diagnostic.PdfOcrLastUnimprovedTicks <= now
+                    && now - diagnostic.PdfOcrLastUnimprovedTicks < TimeSpan.TicksPerMinute * 30)
+                    return false;
+                availability ??= LowPriorityRunner.Run(() => ObserveLargePdfOcr(limits.Ocr, ct), priority, ct);
+                return await availability.ConfigureAwait(false) is not null;
+            }
+
+            bool recoverPdfOcr = existing is { failed: false } recovering
+                && await CanRecoverPdfOcr(recovering.ocrMode, recovering.diagnostic, sameObservedPath: true).ConfigureAwait(false);
             string? withheldTarget = VisibilityRefreshTarget(existing?.extractor, existing?.oldArchiveProjection == true);
             bool additiveExisting = withheldTarget == null && existing is { failed: false } &&
                 ArchiveExtractor.NeedsAdditiveLegacyRefresh(existing?.extractor, file, info.Length, limits, ct);
             // A failed decode is an observation, not a successfully reusable projection.
             // Retrying must re-open it even when the file metadata and digest still match.
             bool refreshParser = existing is { } old
-                && (old.failed || NeedsOcrRefresh(old.ocrMode, old.textProjection) || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null || additiveExisting);
+                && (recoverPdfOcr || old.failed || NeedsOcrRefresh(old.ocrMode, old.textProjection) || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null || additiveExisting);
             if (existing is { } e && e.size == info.Length && e.mtime == ticks && !e.previousIndexedVersion && !refreshParser)
             {
                 RecordProjectionProblems(file, e.diagnostic);
@@ -565,6 +593,16 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 && !IsIncompleteObservation(candidate.path, unreadableDirectories, failedDirs, unclassifiedEntries)
                 && IsConfirmedAbsent(candidate.path);
             var movedAdditiveTwin = additiveTwin && confirmedTwinMove ? twin : null;
+            if (confirmedTwinMove && twin is { failed: false, previousIndexedVersion: false } movedPdf
+                && await CanRecoverPdfOcr(movedPdf.ocrMode, movedPdf.diagnostic, sameObservedPath: false).ConfigureAwait(false))
+            {
+                // The exact byte-identical rename is already proven. Keep the
+                // old projection searchable under the live name during repair.
+                Rename(movedPdf.id, file, info.Length, ticks);
+                existing = Lookup(sourceId, file);
+                recoverPdfOcr = existing?.id == movedPdf.id;
+                twin = null;
+            }
             if (twin is { failed: false } t && twinRefreshTarget == null && !additiveTwin
                 && imageOcrPath == ImageOcrExtractor.IsImagePath(t.path)
                 && !NeedsOcrRefresh(t.ocrMode, t.textProjection))
@@ -584,10 +622,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             {
                 try
                 {
+                    int? previousEmptyPages = recoverPdfOcr && existing is { } previous && previous.hash == hash
+                        ? previous.diagnostic.EmptyPdfPages : null;
+                    IOcrEngine? observedOcr = availability is null ? null : await availability.ConfigureAwait(false);
                     LargePdfIndexResult result = await LowPriorityRunner.Run(
                         () => IndexLargePdf(sourceId, file, info, ticks, hash, duplicateOf, existing?.id,
-                            control, progress, Snap, limits, ocrMode, ct), priority, ct).ConfigureAwait(false);
-                    indexed++;
+                            control, progress, Snap, limits, ocrMode, observedOcr, previousEmptyPages, ct), priority, ct).ConfigureAwait(false);
+                    if (result.Promoted) indexed++;
+                    else unchanged++;
                     if (result.EmptyPages > 0)
                         AddProblem(Rel(root, file), "partial", PdfPartialWarning(result.EmptyPages));
                 }
@@ -824,7 +866,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             using SqliteConnection c = Open();
             using SqliteCommand cmd = c.CreateCommand();
             cmd.CommandText = "SELECT id,size,mtime_ticks,hash,ocr_mode,extractor,tier,previous_indexed_version, "
-                + WithheldArchiveProjectionSql + ",note,projection_truncated,pdf_empty_pages FROM kn_files f WHERE source_id=$s AND path=$p;";
+                + WithheldArchiveProjectionSql + ",note,projection_truncated,pdf_empty_pages,pdf_ocr_available,pdf_ocr_last_unimproved_ticks FROM kn_files f WHERE source_id=$s AND path=$p;";
             cmd.Parameters.AddWithValue("$s", sourceId); cmd.Parameters.AddWithValue("$p", path);
             using SqliteDataReader r = cmd.ExecuteReader();
             return r.Read() ? (r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetString(3), r.GetInt32(4) != 0,
@@ -845,7 +887,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             const string twinFormat = " AND (($odfExtension IS NULL AND (f.extractor IS NULL OR f.extractor NOT IN ($odfPrior,$odfCurrent)))"
                 + " OR ($odfExtension IS NOT NULL AND f.extractor IN ($odfPrior,$odfCurrent) AND LOWER(SUBSTR(f.name,-4))=$odfExtension))";
             cmd.CommandText = "SELECT id,path,extractor,tier, " + WithheldArchiveProjectionSql
-                + ",previous_indexed_version,note,projection_truncated,pdf_empty_pages,ocr_mode FROM kn_files f WHERE source_id=$s AND hash=$h AND path<>$p" + twinFormat + " ORDER BY id LIMIT 1;";
+                + ",previous_indexed_version,note,projection_truncated,pdf_empty_pages,pdf_ocr_available,pdf_ocr_last_unimproved_ticks,ocr_mode FROM kn_files f WHERE source_id=$s AND hash=$h AND path<>$p" + twinFormat + " ORDER BY id LIMIT 1;";
             cmd.Parameters.AddWithValue("$s", sourceId); cmd.Parameters.AddWithValue("$h", hash); cmd.Parameters.AddWithValue("$p", excludePath);
             cmd.Parameters.AddWithValue("$odfPrior", OpenDocumentExtractor.PriorName);
             cmd.Parameters.AddWithValue("$odfCurrent", OpenDocumentExtractor.CurrentName);
@@ -853,7 +895,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 ? Path.GetExtension(excludePath).ToLowerInvariant() : DBNull.Value);
             using SqliteDataReader r = cmd.ExecuteReader();
             return r.Read() ? (r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? string.Empty : r.GetString(2), r.GetString(3) == nameof(DocumentTier.Failed),
-                r.GetInt64(4) != 0, r.GetInt64(5) != 0, ReadProjectionDiagnostic(r, 2, 3, 6), r.GetInt32(9) != 0,
+                r.GetInt64(4) != 0, r.GetInt64(5) != 0, ReadProjectionDiagnostic(r, 2, 3, 6), r.GetInt32(11) != 0,
                 r.GetString(3) is nameof(DocumentTier.Structured) or nameof(DocumentTier.Text)) : null;
         }
     }
@@ -864,7 +906,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
     private const string LegacyPdfNoteSuffix = " page(s) have no readable text even after available opt-in OCR."
         + " Those pages are NOT searchable; no technical conclusion is inferred from them.";
 
-    private readonly record struct ProjectionDiagnostic(string? Note, bool MetadataOnly, bool Truncated, bool PagedPdf, int EmptyPdfPages);
+    private readonly record struct ProjectionDiagnostic(string? Note, bool MetadataOnly, bool Truncated, bool PagedPdf, int EmptyPdfPages, bool PdfOcrAvailable = false, long PdfOcrLastUnimprovedTicks = 0);
 
     private static string PdfPartialWarning(int emptyPages) =>
         emptyPages.ToString(CultureInfo.InvariantCulture) + " PDF page(s) have no extracted or successfully recognised OCR text."
@@ -877,11 +919,13 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         if (!row.IsDBNull(extractorColumn) && row.GetString(extractorColumn) == "pdf-paged")
         {
             long count = row.IsDBNull(noteColumn + 2) ? ReadLegacyPdfEmptyPages(note) : row.GetInt64(noteColumn + 2);
-            return new(null, false, false, true, count is > 0 and <= int.MaxValue ? (int)count : 0);
+            return new(null, false, false, true, count is > 0 and <= int.MaxValue ? (int)count : 0,
+                !row.IsDBNull(noteColumn + 3) && row.GetInt64(noteColumn + 3) == 1,
+                row.IsDBNull(noteColumn + 4) ? 0 : row.GetInt64(noteColumn + 4));
         }
         // Old rows did not record truncation. A note or an old scan's warning alone cannot prove it.
         bool truncated = !row.IsDBNull(noteColumn + 1) && row.GetInt64(noteColumn + 1) == 1;
-        return new(note, row.GetString(tierColumn) == nameof(DocumentTier.MetadataOnly), truncated, false, 0);
+        return new(note, row.GetString(tierColumn) == nameof(DocumentTier.MetadataOnly), truncated, false, 0, false);
     }
 
     private static int ReadLegacyPdfEmptyPages(string? note)
@@ -924,7 +968,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         lock (_gate)
         {
             using SqliteConnection c = Open();
-            Exec(c, "UPDATE kn_files SET path=$p, name=$n, size=$z, mtime_ticks=$m WHERE id=$i;",
+            Exec(c, "UPDATE kn_files SET path=$p, name=$n, size=$z, mtime_ticks=$m, pdf_ocr_last_unimproved_ticks=NULL WHERE id=$i;",
                 ("$p", newPath), ("$n", Path.GetFileName(newPath)), ("$z", size), ("$m", ticks), ("$i", id));
         }
     }

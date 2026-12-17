@@ -66,11 +66,12 @@ public sealed partial class KnowledgeJobService : IDisposable
     private readonly IdleModelUnloader? _unloader;
     private readonly RerankerService? _reranker;
     private readonly IdleModelUnloader? _rerankerUnloader;
-    private sealed class FolderJob(Func<bool> gamingActive)
+    private sealed class FolderJob(Func<bool> gamingActive, bool isWatchedRefresh)
     {
         public Guid Revision { get; } = Guid.NewGuid();
         public CancellationTokenSource Cts { get; } = new();
         public IndexControl Control { get; } = new(gamingActive);
+        public bool IsWatchedRefresh { get; } = isWatchedRefresh;
         public Task Task { get; set; } = System.Threading.Tasks.Task.CompletedTask;
         public Task? CancellationNotifications { get; private set; }
         public bool Finishing { get; set; }
@@ -308,9 +309,11 @@ public sealed partial class KnowledgeJobService : IDisposable
 
     // Manual Start remains idempotent. A watcher needs to know whether a fresh
     // scan was actually admitted, rather than counting a running scan as new.
-    public bool Start(string sourceId) => TryStartWatchedFolder(sourceId) != WatchedFolderStart.Rejected;
+    public bool Start(string sourceId) => TryStartFolder(sourceId, isWatchedRefresh: false) != WatchedFolderStart.Rejected;
 
-    internal WatchedFolderStart TryStartWatchedFolder(string sourceId)
+    internal WatchedFolderStart TryStartWatchedFolder(string sourceId) => TryStartFolder(sourceId, isWatchedRefresh: true);
+
+    private WatchedFolderStart TryStartFolder(string sourceId, bool isWatchedRefresh)
     {
         while (true)
         {
@@ -333,7 +336,7 @@ public sealed partial class KnowledgeJobService : IDisposable
                     return WatchedFolderStart.Rejected;
                 }
 
-                var job = new FolderJob(() => GamingActive());
+                var job = new FolderJob(() => GamingActive(), isWatchedRefresh);
                 _jobs[sourceId] = job;
                 _status[sourceId] = new KnowledgeJobStatus(sourceId, "running", null, null, DateTime.UtcNow) { ControlRevision = job.Revision };
                 job.Task = Task.Run(() => RunFolderJobAsync(sourceId, source.FolderPath, job));
@@ -360,7 +363,9 @@ public sealed partial class KnowledgeJobService : IDisposable
             CancellationToken ct = job.Cts.Token;
             ct.ThrowIfCancellationRequested();
             Index.UpdateOptions(BuildOptions());
-            IndexProgress result = await Index.IndexFolderAsync(sourceId, folder, progress, job.Control, ct).ConfigureAwait(false);
+            IndexProgress result = await (job.IsWatchedRefresh
+                ? Index.IndexWatchedFolderAsync(sourceId, folder, progress, job.Control, ct)
+                : Index.IndexFolderAsync(sourceId, folder, progress, job.Control, ct)).ConfigureAwait(false);
             final = new KnowledgeJobStatus(sourceId, result.State, result, null, DateTime.UtcNow);
         }
         catch (OperationCanceledException) { final = new KnowledgeJobStatus(sourceId, "cancelled", null, null, DateTime.UtcNow); }

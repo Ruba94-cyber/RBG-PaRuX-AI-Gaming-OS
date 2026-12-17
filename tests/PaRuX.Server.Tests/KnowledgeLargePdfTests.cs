@@ -41,14 +41,14 @@ public sealed class KnowledgeLargePdfTests : IDisposable
             pages.Select(p => new OcrPageResult(p, "OCR_SERVICE_PAGE_" + p.ToString("D4"), true)).ToArray();
     }
 
-    private string MakePdf(string name, int pages, string prefix, int? blankPage = null, int? secondBlankPage = null)
+    private string MakePdf(string name, int pages, string prefix, int? blankPage = null, int? secondBlankPage = null, int? thirdBlankPage = null)
     {
         var builder = new PdfDocumentBuilder();
         var font = builder.AddStandard14Font(Standard14Font.Helvetica);
         for (int i = 1; i <= pages; i++)
         {
             var page = builder.AddPage(595, 842);
-            if (i != blankPage && i != secondBlankPage)
+            if (i != blankPage && i != secondBlankPage && i != thirdBlankPage)
                 page.AddText(prefix + "_PAGE_" + i.ToString("D4")
                     + " Diagnostic calibration procedure from page " + i, 12,
                     new PdfPoint(45, 740), font);
@@ -270,6 +270,203 @@ public sealed class KnowledgeLargePdfTests : IDisposable
         Assert.DoesNotContain(withOcr.Problems("corporate"),
             p => p.Kind == "partial");
         Assert.True(File.Exists(path));
+    }
+
+    private sealed class RecoveringOcr : IOcrEngine
+    {
+        public bool Available { get; init; }
+        public bool RecognizesText { get; init; }
+        public IReadOnlySet<int>? DecodablePages { get; init; }
+        public int ProbeCount { get; private set; }
+        public List<int> Requested { get; } = [];
+        public string Name => "synthetic-offline-ocr";
+        public OcrAvailability CheckAvailability()
+        {
+            ProbeCount++;
+            return new(Available, null, []);
+        }
+
+        public OcrPageResult RecognizeImage(string path, string? languageTag, CancellationToken ct) =>
+            throw new InvalidOperationException("Only the PDF lane is expected.");
+
+        public IReadOnlyList<OcrPageResult> RecognizePdfPages(string path, IReadOnlyList<int> pages,
+            string? languageTag, CancellationToken ct)
+        {
+            Requested.AddRange(pages);
+            return pages.Select(page =>
+            {
+                bool recognized = RecognizesText && (DecodablePages is null || DecodablePages.Contains(page));
+                return new OcrPageResult(page,
+                    recognized ? "RECOVERED_OCR_PAGE_" + page.ToString("D4") : string.Empty, recognized);
+            }).ToArray();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Restored_OCR_refreshes_an_unchanged_or_exact_renamed_paged_PDF(bool rename)
+    {
+        string path = MakePdf("recover.pdf", 18, "SYNTHETIC_LAYER", blankPage: 7);
+        using (var initial = Index(new RecoveringOcr()))
+        {
+            Assert.Equal(1, (await initial.IndexFolderAsync("corporate", Docs)).Indexed);
+            Assert.Empty(initial.Search("RECOVERED_OCR_PAGE_0007"));
+            Assert.Contains(initial.Problems("corporate"), p => p.Kind == "partial");
+        }
+
+        if (rename) File.Move(path, Path.Combine(Docs, "renamed.pdf"));
+        var ocr = new RecoveringOcr { Available = true, RecognizesText = true };
+        using var recovered = Index(ocr);
+        Assert.Equal(1, (await recovered.IndexFolderAsync("corporate", Docs)).Indexed);
+        Assert.Equal(new[] { 7 }, ocr.Requested);
+        Assert.Equal(7, Assert.Single(recovered.Search("RECOVERED_OCR_PAGE_0007", KnowledgeSearchMode.Exact)).Position.Page);
+        Assert.Equal(18, Assert.Single(recovered.Search("SYNTHETIC_LAYER_PAGE_0018", KnowledgeSearchMode.Exact)).Position.Page);
+        Assert.DoesNotContain(recovered.Problems("corporate"), p => p.Kind == "partial");
+        Assert.Equal(1, ocr.ProbeCount);
+        Assert.Equal(1, (await recovered.IndexFolderAsync("corporate", Docs)).Unchanged);
+        Assert.Equal(1, ocr.ProbeCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Failed_OCR_recovery_retains_the_old_projection_under_the_live_name(bool rename)
+    {
+        string path = MakePdf("recover.pdf", 18, "SYNTHETIC_LAYER", blankPage: 7);
+        long previousId;
+        KnowledgeHit previousHit;
+        using (var initial = Index(new RecoveringOcr()))
+        {
+            await initial.IndexFolderAsync("corporate", Docs);
+            previousId = Assert.Single(initial.FindFiles("recover.pdf", ["corporate"])).Id;
+            previousHit = Assert.Single(initial.Search("SYNTHETIC_LAYER_PAGE_0018", KnowledgeSearchMode.Exact));
+        }
+
+        string name = rename ? "renamed.pdf" : "recover.pdf";
+        if (rename) File.Move(path, Path.Combine(Docs, name));
+        var ocr = new RecoveringOcr { Available = true };
+        using var recovered = Index(ocr);
+        var result = await recovered.IndexFolderAsync("corporate", Docs);
+        Assert.Equal(0, result.Indexed);
+        Assert.Equal(new[] { 7 }, ocr.Requested);
+        Assert.Equal(previousId, Assert.Single(recovered.FindFiles(name, ["corporate"])).Id);
+        var after = Assert.Single(recovered.Search("SYNTHETIC_LAYER_PAGE_0018", KnowledgeSearchMode.Exact));
+        Assert.Equal(previousHit.Position, after.Position);
+        Assert.Equal(previousHit.Text, after.Text);
+        Assert.Equal(previousHit.Citation.Replace("recover.pdf", name, StringComparison.Ordinal), after.Citation);
+        Assert.Contains(recovered.Problems("corporate"), p => p.Kind == "partial" && p.RelativePath == name);
+        Assert.Equal(0, StagedRows(Database, "kn_pdf_progress"));
+    }
+
+    [Fact]
+    public async Task Legacy_unknown_OCR_witness_cannot_swap_an_existing_cited_page_for_other_pages()
+    {
+        MakePdf("recover.pdf", 18, "SYNTHETIC_LAYER", blankPage: 7, secondBlankPage: 8, thirdBlankPage: 9);
+        using (var initial = Index(new RecoveringOcr
+            { Available = true, RecognizesText = true, DecodablePages = new HashSet<int> { 7 } }))
+        {
+            await initial.IndexFolderAsync("corporate", Docs);
+            Assert.Equal(7, Assert.Single(initial.Search("RECOVERED_OCR_PAGE_0007", KnowledgeSearchMode.Exact)).Position.Page);
+        }
+        using (var db = new SqliteConnection("Data Source=" + Database))
+        {
+            db.Open();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('kn_files') WHERE name='pdf_ocr_available';";
+            if (Convert.ToInt32(cmd.ExecuteScalar()) == 1)
+            {
+                cmd.CommandText = "UPDATE kn_files SET pdf_ocr_available=NULL;";
+                cmd.ExecuteNonQuery();
+            }
+        }
+
+        var ocr = new RecoveringOcr
+            { Available = true, RecognizesText = true, DecodablePages = new HashSet<int> { 8, 9 } };
+        using var recovered = Index(ocr);
+        Assert.Equal(1, (await recovered.IndexFolderAsync("corporate", Docs)).Unchanged);
+        Assert.Equal(new[] { 7, 8, 9 }, ocr.Requested);
+        Assert.Equal(7, Assert.Single(recovered.Search("RECOVERED_OCR_PAGE_0007", KnowledgeSearchMode.Exact)).Position.Page);
+        Assert.Empty(recovered.Search("RECOVERED_OCR_PAGE_0008", KnowledgeSearchMode.Exact));
+        Assert.Contains(recovered.Problems("corporate"), p => p.Kind == "partial" && p.Reason.Contains("2 PDF page(s)"));
+    }
+
+    [Fact]
+    public async Task Watched_OCR_retry_cools_down_without_blocking_explicit_retry()
+    {
+        MakePdf("cooldown.pdf", 18, "SYNTHETIC_LAYER", blankPage: 7);
+        using (var initial = Index(new RecoveringOcr()))
+            await initial.IndexFolderAsync("corporate", Docs);
+
+        using (var watched = Index(new RecoveringOcr { Available = true }))
+        {
+            Assert.Equal(1, (await watched.IndexWatchedFolderAsync("corporate", Docs)).Unchanged);
+            Assert.Contains(watched.Problems("corporate"), p => p.Kind == "partial");
+        }
+        var ocr = new RecoveringOcr { Available = true, RecognizesText = true };
+        using var reopened = Index(ocr);
+        Assert.Equal(1, (await reopened.IndexWatchedFolderAsync("corporate", Docs)).Unchanged);
+        Assert.Equal(0, ocr.ProbeCount);
+        Assert.Empty(ocr.Requested);
+        Assert.Equal(18, Assert.Single(reopened.Search("SYNTHETIC_LAYER_PAGE_0018", KnowledgeSearchMode.Exact)).Position.Page);
+        Assert.Contains(reopened.Problems("corporate"), p => p.Kind == "partial");
+        Assert.Equal(1, (await reopened.IndexFolderAsync("corporate", Docs)).Indexed);
+        Assert.Equal(new[] { 7 }, ocr.Requested);
+    }
+
+    [Theory]
+    [InlineData(-31)]
+    [InlineData(60)]
+    public async Task Watched_OCR_timestamp_expiry_and_future_clock_never_hold_a_partial_PDF_indefinitely(int minutes)
+    {
+        MakePdf("cooldown.pdf", 18, "SYNTHETIC_LAYER", blankPage: 7);
+        using (var initial = Index(new RecoveringOcr()))
+            await initial.IndexFolderAsync("corporate", Docs);
+        using (var db = new SqliteConnection("Data Source=" + Database))
+        {
+            db.Open();
+            using var command = db.CreateCommand();
+            command.CommandText = "UPDATE kn_files SET pdf_ocr_last_unimproved_ticks=$ticks;";
+            command.Parameters.AddWithValue("$ticks", DateTime.UtcNow.AddMinutes(minutes).Ticks);
+            command.ExecuteNonQuery();
+        }
+        var ocr = new RecoveringOcr { Available = true, RecognizesText = true };
+        using var reopened = Index(ocr);
+        Assert.Equal(1, (await reopened.IndexWatchedFolderAsync("corporate", Docs)).Indexed);
+        Assert.Equal(new[] { 7 }, ocr.Requested);
+    }
+
+    [Fact]
+    public async Task Watched_OCR_cooldown_does_not_block_indexing_a_different_document_digest()
+    {
+        string path = MakePdf("cooldown.pdf", 18, "PREVIOUS_LAYER", blankPage: 7);
+        using (var initial = Index(new RecoveringOcr()))
+            await initial.IndexFolderAsync("corporate", Docs);
+        using (var watched = Index(new RecoveringOcr { Available = true }))
+            Assert.Equal(1, (await watched.IndexWatchedFolderAsync("corporate", Docs)).Unchanged);
+
+        MakePdf("cooldown.pdf", 18, "REPLACED_LAYER", blankPage: 7);
+        File.SetLastWriteTimeUtc(path, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var ocr = new RecoveringOcr { Available = true, RecognizesText = true };
+        using var reopened = Index(ocr);
+        Assert.Equal(1, (await reopened.IndexWatchedFolderAsync("corporate", Docs)).Indexed);
+        Assert.Equal(new[] { 7 }, ocr.Requested);
+        Assert.Equal(18, Assert.Single(reopened.Search("REPLACED_LAYER_PAGE_0018", KnowledgeSearchMode.Exact)).Position.Page);
+    }
+
+    [Fact]
+    public async Task An_available_but_genuinely_empty_PDF_page_does_not_force_each_rescan_to_retry()
+    {
+        MakePdf("recover.pdf", 18, "SYNTHETIC_LAYER", blankPage: 7);
+        using (var initial = Index(new RecoveringOcr { Available = true }))
+        {
+            await initial.IndexFolderAsync("corporate", Docs);
+        }
+        var ocr = new RecoveringOcr { Available = true };
+        using var after = Index(ocr);
+        Assert.Equal(1, (await after.IndexFolderAsync("corporate", Docs)).Unchanged);
+        Assert.Equal(0, ocr.ProbeCount);
+        Assert.Empty(ocr.Requested);
     }
 
     [Fact]

@@ -25,7 +25,7 @@ public sealed partial class KnowledgeIndex
     private const int PdfMaximumCharactersPerPage = 250_000;
 
     private sealed record PdfStagedChunk(int Ordinal, int Page, long Offset, string Text, float[]? Vector);
-    private sealed record LargePdfIndexResult(int TotalPages, int EmptyPages);
+    private sealed record LargePdfIndexResult(int TotalPages, int EmptyPages, bool Promoted);
 
     private static bool IsLargePdf(string file, FileInfo info, int pageThreshold)
     {
@@ -99,7 +99,7 @@ WHERE source_id=$s AND path=$p;";
         string sourceId, string path, FileInfo info, long ticks, string hash,
         long? duplicateOf, long? existingId, IndexControl? control,
         IProgress<IndexProgress>? progress, Func<string, string?, IndexProgress> snap,
-        ExtractionLimits limits, bool ocrMode, CancellationToken ct)
+        ExtractionLimits limits, bool ocrMode, IOcrEngine? observedOcr, int? previousEmptyPages, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         using PdfDocument pdf = PdfDocument.Open(path);
@@ -113,19 +113,7 @@ WHERE source_id=$s AND path=$p;";
         // empty are rendered and recognised; each Windows OCR call is bounded
         // to at most 16 pages and a documented timeout. No 30k-page list or
         // per-page bitmap is ever retained in managed memory.
-        IOcrEngine? ocr = limits.Ocr;
-        try
-        {
-            if (ocr != null && !ocr.CheckAvailability().Available) ocr = null;
-        }
-        catch (Exception ex) when (WindowsOcrEngine.IsGamingRefusal(ex))
-        {
-            // Gaming interrupted the probe: end the run as a cancellation so the checkpoint stays resumable and the
-            // blank pages are retried later, instead of staging the document without OCR.
-            if (ex is OperationCanceledException) throw;
-            throw new OperationCanceledException(ex.Message, ex, ct);
-        }
-        catch (Exception) { ocr = null; } // Bad OCR availability cannot block readable PDF text.
+        IOcrEngine? ocr = observedOcr ?? ObserveLargePdfOcr(limits.Ocr, ct);
         IRetrievalEmbeddingProvider? ObserveProvider() => !_options.EmbedChunks ? null
             : _embedder is SwitchableEmbedder switchable ? switchable.AvailablePinnedProvider()
             : _embedder is { IsAvailable: true } available ? available : null;
@@ -281,9 +269,27 @@ WHERE source_id=$s AND path=$p;";
             + " · publishing verified search index (previous complete version remains searchable)"));
         WaitForPdfWork(control, ct);
         CheckProvider();
-        PromotePdf(sourceId, path, info, ticks, hash, duplicateOf, existingId, state, totalPages, ocrMode,
-            recipe, pinnedIdentity?.StableKey, ct);
-        return new LargePdfIndexResult(totalPages, state.EmptyPages);
+        bool promoted = PromotePdf(sourceId, path, info, ticks, hash, duplicateOf, existingId, state, totalPages, ocrMode,
+            ocr is not null, previousEmptyPages, recipe, pinnedIdentity?.StableKey, ct);
+        return new LargePdfIndexResult(totalPages, promoted ? state.EmptyPages : previousEmptyPages!.Value, promoted);
+    }
+
+    private static IOcrEngine? ObserveLargePdfOcr(IOcrEngine? ocr, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            if (ocr != null && !ocr.CheckAvailability().Available) ocr = null;
+        }
+        catch (Exception ex) when (WindowsOcrEngine.IsGamingRefusal(ex))
+        {
+            // Gaming interrupted the probe: end the run as a cancellation so the checkpoint stays resumable and the
+            // blank pages are retried later, instead of staging the document without OCR.
+            if (ex is OperationCanceledException) throw;
+            throw new OperationCanceledException(ex.Message, ex, ct);
+        }
+        catch (Exception) { ocr = null; } // Bad OCR availability cannot block readable PDF text.
+        return ocr;
     }
 
     private static InvalidDataException PdfRecipeChanged() =>
@@ -296,9 +302,9 @@ WHERE source_id=$s AND path=$p;";
         ct.ThrowIfCancellationRequested();
     }
 
-    private void PromotePdf(string sourceId, string path, FileInfo info, long ticks,
+    private bool PromotePdf(string sourceId, string path, FileInfo info, long ticks,
         string hash, long? duplicateOf, long? existingId, PdfCheckpoint state,
-        int totalPages, bool ocrMode, string recipe, string? embeddingKey, CancellationToken ct)
+        int totalPages, bool ocrMode, bool ocrAvailable, int? previousEmptyPages, string recipe, string? embeddingKey, CancellationToken ct)
     {
         lock (_gate)
         {
@@ -310,6 +316,30 @@ WHERE source_id=$s AND path=$p;";
             if (state.NextPage - 1 != totalPages
                 || !PdfStagingPrefixIsComplete(db, tx, sourceId, path, totalPages, state, ct))
                 throw new InvalidDataException("Large PDF staging prefix was incomplete; retry indexing this file.");
+            if (previousEmptyPages is int prior && existingId is long existing
+                && (state.EmptyPages >= prior || !PreservesIndexedPdfPages(db, tx, sourceId, path, existing)))
+            {
+                // A completed attempt with no safe improvement is not
+                // resumable work. Keep the published projection and allow a
+                // later explicit scan to re-observe OCR availability.
+                ExecPdf(db, tx, "DELETE FROM kn_pdf_staging WHERE source_id=$s AND path=$p;", sourceId, path);
+                ExecPdf(db, tx, "DELETE FROM kn_pdf_progress WHERE source_id=$s AND path=$p;", sourceId, path);
+                using var coolDown = db.CreateCommand();
+                coolDown.Transaction = tx;
+                coolDown.CommandText = """
+                    UPDATE kn_files SET pdf_ocr_last_unimproved_ticks=$when
+                    WHERE id=$id AND source_id=$s AND path=$p AND hash=$hash;
+                    """;
+                coolDown.Parameters.AddWithValue("$when", DateTime.UtcNow.Ticks);
+                coolDown.Parameters.AddWithValue("$id", existing);
+                coolDown.Parameters.AddWithValue("$s", sourceId);
+                coolDown.Parameters.AddWithValue("$p", path);
+                coolDown.Parameters.AddWithValue("$hash", hash);
+                coolDown.ExecuteNonQuery();
+                ct.ThrowIfCancellationRequested();
+                tx.Commit();
+                return false;
+            }
             // This single commit keeps old content searchable until the complete
             // replacement (chunks AND FTS) is durable.
             if (existingId.HasValue)
@@ -329,8 +359,8 @@ WHERE source_id=$s AND path=$p;";
             using SqliteCommand insertFile = db.CreateCommand();
             insertFile.Transaction = tx;
             insertFile.CommandText = @"INSERT INTO kn_files
-(source_id,path,name,size,mtime_ticks,hash,tier,extractor,note,duplicate_of,indexed_utc,ocr_mode,pdf_empty_pages)
-VALUES($s,$p,$n,$z,$m,$h,$t,'pdf-paged',$o,$d,$u,$ocr,$empty);
+(source_id,path,name,size,mtime_ticks,hash,tier,extractor,note,duplicate_of,indexed_utc,ocr_mode,pdf_empty_pages,pdf_ocr_available)
+VALUES($s,$p,$n,$z,$m,$h,$t,'pdf-paged',$o,$d,$u,$ocr,$empty,$available);
 SELECT last_insert_rowid();";
             insertFile.Parameters.AddWithValue("$s", sourceId);
             insertFile.Parameters.AddWithValue("$p", path);
@@ -344,6 +374,7 @@ SELECT last_insert_rowid();";
             insertFile.Parameters.AddWithValue("$u", DateTime.UtcNow.ToString("O"));
             insertFile.Parameters.AddWithValue("$ocr", ocrMode ? 1 : 0);
             insertFile.Parameters.AddWithValue("$empty", state.EmptyPages);
+            insertFile.Parameters.AddWithValue("$available", ocrMode ? (ocrAvailable ? 1 : 0) : DBNull.Value);
             long fileId = (long)insertFile.ExecuteScalar()!;
             int ord = 0;
             InsertPdfIndexedChunk(db, tx, fileId, ord++, "File: " + Path.GetFileName(path),
@@ -382,7 +413,25 @@ WHERE source_id=$s AND path=$p AND ord>$last ORDER BY ord LIMIT $n;";
             ExecPdf(db, tx, "DELETE FROM kn_pdf_progress WHERE source_id=$s AND path=$p;", sourceId, path);
             ct.ThrowIfCancellationRequested();
             tx.Commit();
+            return true;
         }
+    }
+
+    private static bool PreservesIndexedPdfPages(SqliteConnection db, SqliteTransaction tx,
+        string sourceId, string path, long existingId)
+    {
+        using var check = db.CreateCommand();
+        check.Transaction = tx;
+        check.CommandText = """
+            SELECT page FROM kn_chunks WHERE file_id=$file AND page IS NOT NULL
+            EXCEPT
+            SELECT page FROM kn_pdf_staging WHERE source_id=$s AND path=$p
+            LIMIT 1;
+            """;
+        check.Parameters.AddWithValue("$file", existingId);
+        check.Parameters.AddWithValue("$s", sourceId);
+        check.Parameters.AddWithValue("$p", path);
+        return check.ExecuteScalar() is null;
     }
 
     private void InsertPdfIndexedChunk(SqliteConnection db, SqliteTransaction tx,
