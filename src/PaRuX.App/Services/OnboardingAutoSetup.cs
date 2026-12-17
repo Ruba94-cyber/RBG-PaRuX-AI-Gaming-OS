@@ -87,6 +87,8 @@ namespace PaRuX.Services
         public List<string> DownloadIds { get; set; } = new();
         /// <summary>Exact publisher files for a discovery-first transfer. Null identifies legacy/manual state.</summary>
         public AutoSetupReviewedDownload[]? ReviewedDownloadFiles { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool RequiresManualAdmissionRecovery => DownloadAdmissionUnconfirmed && ReviewedDownloadFiles is not null;
         public Dictionary<string, int> Attempts { get; set; } = new();
         public DateTime UpdatedUtc { get; set; } = DateTime.UtcNow;
 
@@ -547,7 +549,7 @@ namespace PaRuX.Services
         /// failed run untouched. Call <see cref="RunAsync"/> afterwards.</summary>
         public void Start()
         {
-            if (_state.DownloadCancellationPending) return;
+            if (_state.DownloadCancellationPending || _state.RequiresManualAdmissionRecovery) return;
             if (_state.Phase is AutoSetupPhase.NotStarted or AutoSetupPhase.Cancelled
                 or AutoSetupPhase.Skipped or AutoSetupPhase.NoModelFits)
             {
@@ -560,7 +562,7 @@ namespace PaRuX.Services
         /// <summary>Failed -> resume at the failed phase, unless that phase already used its retries.</summary>
         public bool TryPrepareRetry()
         {
-            if (_state.Phase != AutoSetupPhase.Failed) return false;
+            if (_state.Phase != AutoSetupPhase.Failed || _state.RequiresManualAdmissionRecovery) return false;
             string key = _state.FailedPhase.ToString();
             _state.Attempts.TryGetValue(key, out int used);
             if (used >= MaxRetriesPerPhase)
@@ -599,7 +601,7 @@ namespace PaRuX.Services
 
         public void Skip()
         {
-            if (_state.DownloadCancellationPending) return;
+            if (_state.DownloadCancellationPending || _state.RequiresManualAdmissionRecovery) return;
             if (_state.Phase == AutoSetupPhase.Ready) return;
             _state.Phase = AutoSetupPhase.Skipped;
             _state.Message = "Automatic setup skipped. The manual steps below stay available.";
@@ -608,7 +610,7 @@ namespace PaRuX.Services
 
         public void Reset()
         {
-            if (_state.DownloadCancellationPending) return;
+            if (_state.DownloadCancellationPending || _state.RequiresManualAdmissionRecovery) return;
             _state = new AutoSetupState();
             _modelRestarts = 0;
             _store.Clear();
@@ -665,6 +667,14 @@ namespace PaRuX.Services
         internal const string HardwareFitUnavailableMessage =
             "The exact file no longer has a confirmed hardware fit; no download was attempted. "
             + "Try setup again or choose a model manually in Model Hub.";
+
+        internal const string ExactDownloadReceiptsUnavailableMessage =
+            "The original reviewed transfer could not be found. No replacement was requested. "
+            + "Check Model Hub > Downloads, or retry to check the same receipts only.";
+
+        internal const string ExactAdmissionUnconfirmedMessage =
+            "PaRuX could not confirm whether Core accepted the reviewed transfer. Setup will not send it again. "
+            + "Check Model Hub > Downloads before choosing a manual recovery.";
 
         internal const string RoleChoicePausedMessage =
             "The model files were kept, but your current Chat choice is manual or could not be confirmed. "
@@ -734,6 +744,11 @@ namespace PaRuX.Services
         private async Task SelectModelAsync(CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
+            if (_state.RequiresManualAdmissionRecovery)
+            {
+                Fail(AutoSetupPhase.SelectingModel, ExactAdmissionUnconfirmedMessage);
+                return;
+            }
             if (_host.HasBundledStandardPortableStarter())
             {
                 // Do not replace existing model/role choices or query a remote catalogue.
@@ -1029,7 +1044,14 @@ namespace PaRuX.Services
                     throw new InvalidOperationException("Core reported ambiguous download progress. Check Model Hub > Downloads before retrying.");
                 if (mine.Count == 0)
                 {
-                    // Core restarted and forgot the job. Re-plan; an already complete file is detected there
+                    if (_state.ReviewedDownloadFiles is not null)
+                    {
+                        // A missing job is not a licence to choose another file
+                        // or to repeat admission. Retry can only read these IDs.
+                        Fail(AutoSetupPhase.Downloading, ExactDownloadReceiptsUnavailableMessage);
+                        return;
+                    }
+                    // Legacy Core restarted and forgot the job. Re-plan; an already complete file is detected there
                     // and a partial one resumes through the normal download path.
                     if (++_modelRestarts > MaxModelRestarts)
                         throw new InvalidOperationException("The download keeps disappearing from PaRuX Core. Use Model Hub to resume it.");

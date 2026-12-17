@@ -27,6 +27,21 @@ namespace PaRuX.Services
                         : "Some downloads may still be active. Check Model Hub > Downloads. Setup did not complete.",
                     italian ? "Controlla i download" : "Check downloads", state.CanCheckDownloadCancellation,
                     false, false, false, false);
+            if (state is { Phase: AutoSetupPhase.Failed, RequiresManualAdmissionRecovery: true })
+                return new AutoSetupViewModel(
+                    italian ? "Avvio del download non confermato" : "Download start unconfirmed",
+                    italian
+                        ? "PaRuX non ha potuto verificare se Core ha accettato il trasferimento esaminato. La configurazione non lo invierà di nuovo. Controlla Model Hub > Download prima di procedere manualmente."
+                        : OnboardingAutoSetupService.ExactAdmissionUnconfirmedMessage,
+                    italian ? "Configura automaticamente" : "Set up automatically", false, false, false, false, false);
+            if (state is { Phase: AutoSetupPhase.Failed, FailedPhase: AutoSetupPhase.Downloading,
+                Message: OnboardingAutoSetupService.ExactDownloadReceiptsUnavailableMessage })
+                return new AutoSetupViewModel(
+                    italian ? "Trasferimento esaminato non trovato" : "Reviewed transfer not found",
+                    italian
+                        ? "Nessun trasferimento sostitutivo richiesto. Controlla Model Hub > Download oppure premi Riprova per controllare soltanto le stesse ricevute."
+                        : OnboardingAutoSetupService.ExactDownloadReceiptsUnavailableMessage,
+                    italian ? "Configura automaticamente" : "Set up automatically", false, false, true, true, false);
             if (state is { Phase: AutoSetupPhase.Failed, FailedPhase: AutoSetupPhase.AssigningRoles,
                 Message: OnboardingAutoSetupService.RoleChoicePausedMessage })
                 return new AutoSetupViewModel(

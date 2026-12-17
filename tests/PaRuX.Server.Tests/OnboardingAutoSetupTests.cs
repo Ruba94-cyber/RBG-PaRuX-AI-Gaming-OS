@@ -1684,6 +1684,78 @@ namespace PaRuX.Server.Tests
             Assert.Equal(0, host.VerifyCalls);
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task Missing_reviewed_transfer_cannot_choose_or_queue_a_replacement(bool laterReappears)
+        {
+            var store = new InMemoryAutoSetupStateStore();
+            var reviewed = new AutoSetupReviewedDownload("model-Q4_K_M.gguf", 4 * Gb, Hash);
+            store.Save(new AutoSetupState
+            {
+                Phase = AutoSetupPhase.Downloading, RepoId = "fixture/previous", Revision = Rev,
+                PartCount = 1, ReviewedDownloadFiles = [reviewed], TotalBytes = 4 * Gb,
+                DownloadIds = ["dl-1"], DownloadOwner = new(7, 11, 13)
+            });
+            var host = new FakeHost { VerifiedAlreadyInstalled = true };
+            host.Polls.Enqueue([]); // The prior Core evidence is unavailable.
+            var outcome = await Make(host, store).RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.Failed, outcome.Phase);
+            Assert.Equal(AutoSetupPhase.Downloading, outcome.FailedPhase);
+            Assert.Equal(OnboardingAutoSetupService.ExactDownloadReceiptsUnavailableMessage, outcome.Message);
+            Assert.Equal(new[] { "dl-1" }, outcome.DownloadIds);
+            Assert.Equal(new[] { reviewed }, outcome.ReviewedDownloadFiles);
+            Assert.Equal(new AutoSetupDownloadOwner(7, 11, 13), outcome.DownloadOwner);
+            Assert.Equal(0, host.AssignCalls);
+
+            if (laterReappears)
+            {
+                ModelDownloadStatus completed = Dl("completed", 4 * Gb, 4 * Gb);
+                completed.FileName = reviewed.FileName;
+                completed.Revision = Rev;
+                completed.Sha256 = Hash;
+                host.Polls.Enqueue([completed]);
+            }
+            var reopened = Make(host, store);
+            Assert.True(reopened.TryPrepareRetry());
+            AutoSetupState retried = await reopened.RunAsync(CancellationToken.None);
+            Assert.Equal(laterReappears ? AutoSetupPhase.Ready : AutoSetupPhase.Failed, retried.Phase);
+            Assert.Equal(laterReappears ? 1 : 0, host.AssignCalls);
+            Assert.Equal(0, host.AdviceCalls);
+            Assert.Equal(0, host.QuantLookupCalls);
+            Assert.Equal(0, host.AdmissionCalls);
+        }
+
+        [Theory]
+        [InlineData(AutoSetupPhase.SelectingModel)]
+        [InlineData(AutoSetupPhase.Failed)]
+        public async Task Unconfirmed_pinned_admission_cannot_be_replayed_or_cleared_on_resume(AutoSetupPhase phase)
+        {
+            var store = new InMemoryAutoSetupStateStore();
+            store.Save(new AutoSetupState
+            {
+                Phase = phase, FailedPhase = AutoSetupPhase.SelectingModel, RepoId = "fixture/previous",
+                Revision = Rev, PartCount = 1, TotalBytes = 4 * Gb,
+                DownloadAdmissionUnconfirmed = true,
+                ReviewedDownloadFiles = [new("model-Q4_K_M.gguf", 4 * Gb, Hash)]
+            });
+            var host = new FakeHost { VerifiedAlreadyInstalled = true };
+            var reopened = Make(host, store);
+            Assert.False(reopened.TryPrepareRetry());
+            var outcome = await reopened.RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.Failed, outcome.Phase);
+            Assert.True(outcome.RequiresManualAdmissionRecovery);
+            Assert.False(OnboardingAutoSetupPresenter.Present(outcome, false).ShowRetry);
+            Assert.False(OnboardingAutoSetupPresenter.Present(outcome, true).ShowSkip);
+            reopened.Skip();
+            reopened.Reset();
+            reopened.Start();
+            Assert.True(store.Load()!.RequiresManualAdmissionRecovery);
+            Assert.Equal(0, host.AdviceCalls);
+            Assert.Equal(0, host.AdmissionCalls);
+            Assert.Equal(0, host.AssignCalls);
+        }
+
         [Fact]
         public async Task Restart_WhenCoreForgotTheJob_ReplansAndFindsTheCompleteFile()
         {

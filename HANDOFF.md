@@ -1,3 +1,8 @@
+## 2026-12-17 — Preserve exact guided download recovery without replay
+
+- BIC-16: If a previously reviewed transfer's IDs disappear, setup retains its original publisher manifest and owner rather than choosing a new file. Explicit Retry can only recheck those receipts. Persisted unconfirmed admission cannot resend through resume, Reset or Skip, and points the owner to Model Hub Downloads. A crash while showing the initial confirmation may conservatively require manual review. Legacy non-pinned behavior is unchanged.
+- Validation against the patch on source matching e10e374: 179/179 focused managed cases including stored-state roundtrip and seven plan contracts. Prior source with an additive test adapter passed 175/179. Exact live Core peer, transfer, downloads and native WinUI: NOT RUN.
+
 ## 2026-12-17 — Retire launcher controller results across observation changes
 
 - The launcher accepts controller inventory, attach and frame inputs only for the same current observation visit. A foreground reset can invalidate a result even if the polling timer is unchanged; stale readings cannot start a new input hold. XInput priority, display/preferences and automatic play-on-TV behavior are unchanged.
