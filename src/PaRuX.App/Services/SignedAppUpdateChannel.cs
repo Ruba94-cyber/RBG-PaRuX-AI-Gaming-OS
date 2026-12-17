@@ -192,6 +192,12 @@ namespace PaRuX.Services
                 || !manifest.PackageSha256.All(Uri.IsHexDigit)
                 || !string.Equals(manifest.PackageSha256, manifest.PackageSha256.ToLowerInvariant(), StringComparison.Ordinal))
                 return "The signed update package SHA-256 must be canonical lowercase hexadecimal.";
+            // The release tool emits UTC with an explicit Z. System.Text.Json
+            // otherwise converts offset timestamps to the host's local time,
+            // or leaves a missing timezone unspecified. Comparing such wall
+            // clock ticks with UTC could admit different releases per machine.
+            if (manifest.IssuedUtc.Kind != DateTimeKind.Utc)
+                return "The signed update issue time must be explicitly UTC.";
             if (manifest.IssuedUtc == default || manifest.IssuedUtc > DateTime.UtcNow.AddHours(24))
                 return "The signed update issue time is invalid.";
 

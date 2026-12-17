@@ -69,6 +69,64 @@ public sealed class SignedAppUpdateChannelTests : IDisposable
         Assert.Equal(manifest.PackageSha256, result.Manifest.PackageSha256);
     }
 
+    [Theory]
+    [InlineData("2020-02-01T10:00:00Z", true)]
+    [InlineData("2020-02-01T10:00:00.1234567Z", true)]
+    [InlineData("2020-02-01T10:00:00", false)]
+    [InlineData("2020-02-01T10:00:00+00:00", false)]
+    [InlineData("2020-02-01T10:00:00-00:00", false)]
+    [InlineData("2020-02-01T23:00:00+13:00", false)]
+    [InlineData("2020-02-01T01:00:00-09:00", false)]
+    public void Trusted_update_time_requires_the_release_tools_explicit_utc_declaration(string timestamp, bool expected)
+    {
+        using RSA rsa = RSA.Create(2048);
+        var payload = JsonSerializer.SerializeToNode(ValidManifest(), JsonOptions)!.AsObject();
+        payload["issuedUtc"] = timestamp;
+        string envelope = SignPayload(JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions), rsa);
+        SignedAppUpdateVerification result = SignedAppUpdateVerifier.Verify(envelope, rsa.ExportSubjectPublicKeyInfoPem());
+
+        Assert.Equal(expected, result.Valid);
+        if (expected)
+        {
+            var signed = Assert.IsType<SignedAppUpdateManifest>(result.Manifest);
+            Assert.Equal(DateTimeKind.Utc, signed.IssuedUtc.Kind);
+            Assert.Equal(10, signed.IssuedUtc.Hour);
+        }
+        else
+        {
+            Assert.Null(result.Manifest);
+            Assert.Contains("explicitly UTC", result.Message);
+        }
+    }
+
+    [Fact]
+    public void A_future_offset_timestamp_cannot_pass_by_conversion_to_an_earlier_host_clock()
+    {
+        using RSA rsa = RSA.Create(2048);
+        var payload = JsonSerializer.SerializeToNode(ValidManifest(), JsonOptions)!.AsObject();
+        payload["issuedUtc"] = DateTimeOffset.UtcNow.AddHours(25)
+            .ToString("o", System.Globalization.CultureInfo.InvariantCulture);
+        string signed = SignPayload(JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions), rsa);
+        var result = SignedAppUpdateVerifier.Verify(signed, rsa.ExportSubjectPublicKeyInfoPem());
+
+        Assert.False(result.Valid);
+        Assert.Null(result.Manifest);
+    }
+
+    [Fact]
+    public void Explicit_utc_does_not_remove_the_existing_future_issue_time_bound()
+    {
+        using RSA rsa = RSA.Create(2048);
+        SignedAppUpdateManifest manifest = ValidManifest();
+        manifest.IssuedUtc = DateTime.UtcNow.AddHours(25);
+        var result = SignedAppUpdateVerifier.Verify(Sign(manifest, rsa), rsa.ExportSubjectPublicKeyInfoPem());
+        Assert.False(result.Valid);
+        Assert.Contains("issue time is invalid", result.Message);
+
+        manifest.IssuedUtc = DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Unspecified);
+        Assert.NotNull(SignedAppUpdateVerifier.ValidateManifest(manifest));
+    }
+
     [Fact]
     public void Tampered_payload_is_rejected_before_manifest_is_trusted()
     {
@@ -276,9 +334,11 @@ public sealed class SignedAppUpdateChannelTests : IDisposable
         ReleaseNotesUrl = "https://github.com/Ruba94-cyber/PaRuX-AI-Gaming-OS/releases/tag/v1.5.0"
     };
 
-    private static string Sign(SignedAppUpdateManifest manifest, RSA rsa)
+    private static string Sign(SignedAppUpdateManifest manifest, RSA rsa) =>
+        SignPayload(JsonSerializer.SerializeToUtf8Bytes(manifest, JsonOptions), rsa);
+
+    private static string SignPayload(byte[] payload, RSA rsa)
     {
-        byte[] payload = JsonSerializer.SerializeToUtf8Bytes(manifest, JsonOptions);
         byte[] signature = rsa.SignData(payload, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         return JsonSerializer.Serialize(new SignedAppUpdateEnvelope
         {

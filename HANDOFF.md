@@ -1,3 +1,8 @@
+## 2026-12-17 — Compare signed update issue times in explicit UTC
+
+- BIC-07: The shared update verifier now accepts the explicit UTC issue timestamp emitted by the release tool and refuses missing or localized timezone declarations before evaluating the existing future-time bound. The signature, release package identity, consent and install policies are unchanged.
+- Validation against the patch on source matching 3d2bba1: 63/63 focused managed cases in each of UTC, Honolulu and Auckland process-local timezones with ephemeral synthetic RSA, versus 56/63 prior in Honolulu. A signed future offset reproduced inconsistent earlier acceptance. Seven plan contracts passed. Actual certificates, real installer/UAC, Windows and publication: NOT RUN.
+
 ## 2026-12-17 — Keep exact provider token counts off contradictory response frames
 
 - BIC-11: An OpenAI-compatible stream can no longer certify exact usage when a canonical non-null error or ambiguous error alias appears before or in the final report. The parsed usage report requires the explicit empty choices envelope. Earlier visible output, model/ID binding and existing transport behavior are unchanged; missing or contradictory accounting is not a measured zero.
