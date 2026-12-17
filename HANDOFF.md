@@ -1,3 +1,9 @@
+## 2026-12-17 — Reject terminal interruptions in local TRX evidence
+
+The shared TRX counter reader refuses malformed or aliased terminal counters and never marks explicit nonzero aborted-after-pass, not runnable, disconnected, pending or in-progress counts as a green result. Already-accounted skips and legacy omission retain their meaning. The full actual PowerShell fixture suite passed with 11 added assertions; exact base wrongly passed a contradictory completed summary. Both scripts parsed and release-plan contracts passed 7/7. No native Windows VSTest, DPI or package validation ran.
+
+Base `5b8ff90cd`.
+
 ## 2026-12-17 — Bind the observed GGUF weight total to the exact reviewed plan
 
 Manual GGUF review checks that a positive listed weight aggregate matches the exact reviewed weights, excluding the projector. A coherent known-part subtotal is allowed for sparse listings, and legacy absent totals remain compatible. This is a review guard, not a transfer or runtime action. Source-linked selected checks passed 30/30 vs 25/30, two complete C# files parsed cleanly and release-plan contracts passed 7/7. No live provider, files, download, WinUI, hardware or AUTO ran.

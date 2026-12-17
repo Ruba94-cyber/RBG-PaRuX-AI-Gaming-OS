@@ -74,13 +74,25 @@ function Read-PaRuXTrxEvidenceDocument {
 
     $result = [ordered]@{}
     $counterFields = @('total', 'executed', 'passed', 'failed', 'error', 'timeout', 'aborted', 'inconclusive', 'notExecuted')
-    Assert-PaRuXTrxCanonicalAttributes $counters $counterFields
+    # Older evidence may omit these standard counters, but when supplied they
+    # cannot describe interrupted, unavailable or unfinished tests in a green run.
+    $terminalFailureFields = @('passedButRunAborted', 'notRunnable', 'disconnected', 'inProgress', 'pending')
+    Assert-PaRuXTrxCanonicalAttributes $counters ($counterFields + $terminalFailureFields)
     foreach ($field in $counterFields) {
         $value = 0
         if (-not [int]::TryParse($counters.GetAttribute($field), [ref]$value) -or $value -lt 0) {
             throw "TRX counter is absent or invalid: $field."
         }
         $result[$field] = $value
+    }
+    $hasTerminalFailures = $false
+    foreach ($field in $terminalFailureFields) {
+        if (-not $counters.HasAttribute($field)) { continue }
+        $value = 0
+        if (-not [int]::TryParse($counters.GetAttribute($field), [ref]$value) -or $value -lt 0) {
+            throw "TRX optional counter is invalid: $field."
+        }
+        if ($value -ne 0) { $hasTerminalFailures = $true }
     }
     if ($result.passed -gt $result.executed -or $result.executed -gt $result.total) {
         throw 'TRX result counters are inconsistent.'
@@ -114,7 +126,7 @@ function Read-PaRuXTrxEvidenceDocument {
 
     $result['outcome'] = $summary.GetAttribute('outcome')
     $result['status'] = 'FAIL'
-    if ($result.passed -gt 0 -and $result.passed -eq $result.executed -and
+    if (-not $hasTerminalFailures -and $result.passed -gt 0 -and $result.passed -eq $result.executed -and
         $result.failed -eq 0 -and $result.error -eq 0 -and $result.timeout -eq 0 -and
         $result.aborted -eq 0 -and $result.inconclusive -eq 0 -and $result.outcome -ceq 'Completed') {
         # Never grant a green lane from summary counts alone. This runner uses

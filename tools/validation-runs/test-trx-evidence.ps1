@@ -47,6 +47,22 @@ try {
     Assert-Equal $proof.notExecuted 1 'skip count'
     Assert-Equal $proof.executionIdentity 'NOT REPORTED' 'legacy row identity is not inferred'
 
+    $terminalFields = @('passedButRunAborted', 'notRunnable', 'disconnected', 'inProgress', 'pending')
+    $terminalZero = ($terminalFields | ForEach-Object { ' {0}="0"' -f $_ }) -join ''
+    Write-Sample 'Completed' ($greenCounters + $terminalZero) $greenRows
+    Assert-Equal (Read-PaRuXTrxEvidence -Path $fixture).status 'PASS' 'explicit zero terminal counters'
+    foreach ($field in $terminalFields) {
+        Write-Sample 'Completed' ($greenCounters + (' {0}="1"' -f $field)) $greenRows
+        Assert-Equal (Read-PaRuXTrxEvidence -Path $fixture).status 'FAIL' "nonzero terminal counter: $field"
+    }
+    foreach ($optional in @('disconnected="-1"', 'pending=""', 'notRunnable="unknown"',
+                            'InProgress="0"', 'xmlns:alt="urn:fixture" alt:pending="0"')) {
+        Write-Sample 'Completed' ($greenCounters + ' ' + $optional) $greenRows
+        $refused = $false
+        try { Read-PaRuXTrxEvidence -Path $fixture | Out-Null } catch { $refused = $true }
+        Assert-Equal $refused $true "malformed or aliased terminal counter: $optional"
+    }
+
     $firstId = '10443071-fec4-4cc7-9358-1a2fc79fd1a1'
     $secondId = '21cd6256-323a-4f4e-b3db-7d91d2381dd2'
     $skippedId = '8108915d-76fb-4b2a-b800-79d5273b260f'
