@@ -79,6 +79,30 @@ class RetainedChatDocumentTest {
     }
 
     @Test
+    fun ambiguous_consumed_fields_in_a_saved_turn_cannot_relabel_history() {
+        for (fields in listOf(
+            """"Role":"user","Role":"assistant"""",
+            """"Role":"user","role":"assistant"""",
+            """"Role":"user","Content":"first","Conten\u0074":"replacement"""",
+            """"Role":"user","content":"legacy alias"""",
+            """"Role":"user","ActionPayload":"first","ActionPayload":"replacement"""",
+            """"Role":"user","Attachments":[],"attachments": []""",
+        )) assertNull(fields, read("""{"Id":"conversation",$dates,"Messages":[
+            {$fields,"TimestampUtc":"2026-01-01T10:00:00Z"}]}"""))
+    }
+
+    @Test
+    fun canonical_saved_turns_keep_order_and_ignore_unconsumed_extensions() {
+        val retained = read("""{"Id":"conversation",$dates,"Messages":[
+            {"Role":"user","Content":"first","TimestampUtc":"2026-01-01T10:00:00Z",
+             "Extension":{"role":"fixture"},"Extra":0,"Extra":1},
+            {"Role":"assistant","TimestampUtc":"2026-01-01T10:00:01Z"}
+        ]}""")
+        assertEquals(listOf("user", "assistant"), retained?.messages?.map { it.role })
+        assertEquals(listOf("first", ""), retained?.messages?.map { it.content })
+    }
+
+    @Test
     fun malformedAndNonObjectDocumentsFailWithoutReturningPayloadDetails() {
         for (body in listOf("", "[]", "false", """{"Id":"conversation","Messages":[}""",
             """{"Id":"conversation",$dates,"Messages":[{"Role":"user"}]}""",

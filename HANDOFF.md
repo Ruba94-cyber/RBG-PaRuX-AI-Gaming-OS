@@ -1,3 +1,9 @@
+## 2026-12-17 — Reject ambiguous consumed fields in each retained Android message
+
+The existing predecode snapshot check now extends descriptor-derived canonical member evidence to saved turns. A duplicate or aliased Role, Content, action or attachment field cannot overwrite typed history; unknown nested extensions stay inert. Exact Kotlin serialization/JUnit fixtures: 10/10 versus 9/10 on earlier source, with the six ambiguity fixtures in the new rejection test. Release-plan contracts: 7/7. Live Android, APK and phone-PC pairing: NOT RUN.
+
+Base `492eb8e2c`.
+
 ## 2026-12-17 — Reject temporally impossible dedicated-memory observations
 
 The existing nullable budget bridge only admits UTC device rows that belong to their containing snapshot. Missing, non-UTC or future-to-assembly evidence cannot return used/free or timestamp evidence. Exact DXGI/NVIDIA/Vulkan synthetic checks: 74/74 versus 68/74. Genuine measured zero and fresh Vulkan capture floors are unchanged. Release-plan contracts: 7/7. Live hardware/Windows: NOT RUN.

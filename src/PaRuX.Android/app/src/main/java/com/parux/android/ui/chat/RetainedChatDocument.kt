@@ -1,17 +1,21 @@
 package com.parux.android.ui.chat
 
+import com.parux.android.core.network.ChatMessageDoc
 import com.parux.android.core.network.ConversationDoc
 import com.parux.android.core.network.ConversationDocument
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.CompositeDecoder
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.encoding.decodeStructure
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -34,7 +38,7 @@ internal object RetainedChatDocument {
     fun read(json: Json, requestedId: String, document: ConversationDocument): ConversationDoc? {
         if (requestedId.isBlank() || document.id != requestedId) return null
         return try {
-            val root = json.decodeFromString(TopLevelGate, document.documentJson)
+            val root = json.decodeFromString(topLevelGate, document.documentJson)
             val id = root["Id"] as? JsonPrimitive
             if (id?.isString != true || id.content != requestedId) return null
             json.decodeFromJsonElement(ConversationDoc.serializer(), root)
@@ -44,11 +48,16 @@ internal object RetainedChatDocument {
         }
     }
 
-    private object TopLevelGate : KSerializer<JsonObject> {
-        @OptIn(ExperimentalSerializationApi::class)
-        private val consumedFields = ConversationDoc.serializer().descriptor.let { document ->
-            (0 until document.elementsCount).map(document::getElementName) + "IsIncognito"
-        }
+    @OptIn(ExperimentalSerializationApi::class)
+    private fun fields(descriptor: SerialDescriptor): List<String> =
+        (0 until descriptor.elementsCount).map(descriptor::getElementName)
+
+    private val messageList = ListSerializer(ObjectGate(fields(ChatMessageDoc.serializer().descriptor)))
+    private val topLevelGate = ObjectGate(fields(ConversationDoc.serializer().descriptor) + "IsIncognito",
+        topLevel = true)
+
+    private class ObjectGate(private val consumedFields: List<String>, private val topLevel: Boolean = false) :
+        KSerializer<JsonObject> {
         private val keySerializer = String.serializer()
         override val descriptor = MapSerializer(keySerializer, JsonElement.serializer()).descriptor
 
@@ -66,8 +75,10 @@ internal object RetainedChatDocument {
                 }
                 val valueIndex = decodeElementIndex(descriptor)
                 if (valueIndex != keyIndex + 1) throw SerializationException("Invalid retained history document.")
-                val value = decodeSerializableElement(descriptor, valueIndex, JsonElement.serializer())
-                if (key == "IsIncognito" &&
+                val value = if (topLevel && key == "Messages")
+                    JsonArray(decodeSerializableElement(descriptor, valueIndex, messageList))
+                else decodeSerializableElement(descriptor, valueIndex, JsonElement.serializer())
+                if (topLevel && key == "IsIncognito" &&
                     (value !is JsonPrimitive || value.isString || value.booleanOrNull != false)) {
                     throw SerializationException("Retained history document was not confirmed.")
                 }
