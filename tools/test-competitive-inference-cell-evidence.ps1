@@ -138,6 +138,25 @@ $head = @($one,'',$two,'')
 $terminal = @($finish,'',$usage,'')
 Check-Proof 'valid same response with normal finish and usage' ($head + $terminal + @('data: [DONE]','')) $true
 Check-Proof 'clean EOF after dispatched finish and usage' ($head + $terminal) $true
+$errorPayload = 'data: {"message":"synthetic provider failure"}'
+Check-Proof 'a dispatched provider error cannot be repaired by valid subsequent evidence' (
+    @('event: error',$errorPayload,'') + $head + $terminal) $false
+Check-Proof 'a provider error after otherwise valid usage disqualifies the cell' (
+    $head + $terminal + @('event: error',$errorPayload,'')) $false
+Check-Proof 'an explicit error remains disqualifying after DONE' (
+    $head + $terminal + @('data: [DONE]','','event: error',$errorPayload,'')) $false
+Check-Proof 'a data-bearing error at EOF cannot be ignored as diagnostics' (
+    $head + $terminal + @('event: error',$errorPayload)) $false
+Check-Proof 'a case-aliased named error cannot certify a win' (
+    $head + $terminal + @('event: Error',$errorPayload,'')) $false
+Check-Proof 'a dispatched empty named error still disqualifies the cell' (
+    $head + $terminal + @('event: error','data:','')) $false
+Check-Proof 'a label without a data field is not a dispatched error' (
+    $head + $terminal + @('event: error','')) $true
+Check-Proof 'an unrelated custom diagnostic still cannot change valid evidence' (
+    $head + $terminal + @('event: diagnostic',$errorPayload,'')) $true
+Check-Clock 'an error payload never advances the visible clock' @(
+    $one,'','event: error',$two,'') 2 2 $false
 Check-Proof 'canonical counts joined across usage fields' ($head + @($finish,'','data: {"choices":[],"usage":{',
     'data: "prompt_tokens":40,"completion_tokens":3,"total_tokens":43}}','')) $true
 Check-Proof 'usage appearing only in a custom event' ($head + @($finish,'','event: diagnostic',$usage,'')) $false

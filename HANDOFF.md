@@ -1,3 +1,9 @@
+## 2026-12-17 — Reject explicit provider stream errors in benchmark evidence
+
+The existing comparison scanner now withholds valid-cell evidence for dispatched data-bearing SSE error events, including case aliases, after DONE or when the stream ends before dispatch. Ordinary diagnostics and timing still exclude these payloads. Exact embedded PowerShell scanner and cell fixtures: 263/263; prior suite 254/254 and the expanded suite reproduces the earlier false-positive. Release-plan contracts: 7/7. Live providers, model benchmarks and native Windows: NOT RUN.
+
+Base `c623752da`.
+
 ## 2026-12-17 — Review shared input changes between saved workflow versions
 
 Default comparison shows where the exact literal shared-input marker was added, removed or repeated by saved step position. It uses the same ordinal nonrecursive match logic as expansion without supplying an input, reading values by default, dispatching, or changing authorizations. Exact focused saved/draft, comparison and wiring tests: 74/74 versus 68/71 comparable prior, three new helper-specific cases not applicable before. Release-plan contracts: 7/7. Live WinUI and workflow execution: NOT RUN.

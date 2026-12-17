@@ -179,14 +179,19 @@ internal sealed class PaRuXVisibleFrameClock
         ((replyId == null && usageId == null) || (!replyWithoutId && replyId != null && replyId == usageId));
     public long FirstTicks { get; private set; } = -1;
     public long LastTicks { get; private set; } = -1;
-    public bool Complete => !ambiguous && (!hasData || !IsStandardEvent);
+    public bool Complete => !ambiguous && (!hasData || !(IsStandardEvent || IsErrorEvent));
     private bool IsStandardEvent => eventName.Length == 0 || eventName == "message";
+    private bool IsErrorEvent => string.Equals(eventName, "error", StringComparison.OrdinalIgnoreCase);
 
     public void ObserveLine(string line, long elapsedTicks)
     {
         if (line.Length == 0)
         {
-            if (hasData && IsStandardEvent)
+            // A provider can report failure as a named event rather than as
+            // a JSON error in a message. Never certify it, even after DONE,
+            // and never use its payload for answer timing or usage.
+            if (hasData && IsErrorEvent) ambiguous = true;
+            else if (hasData && IsStandardEvent)
             {
                 if (overflow) ambiguous = true;
                 else if (IsVisible(pending.ToString()))
