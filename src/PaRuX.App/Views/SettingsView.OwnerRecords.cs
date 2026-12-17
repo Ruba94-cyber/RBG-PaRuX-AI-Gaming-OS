@@ -37,6 +37,13 @@ namespace PaRuX.Views
         private Expander? _auditCategoryExpander;
         private TextBlock? _auditCategoryText;
         private AuditVerifiedCategorySummary? _auditCategorySummary;
+        private Expander? _auditExactEarlierPanel;
+        private TextBox? _auditExactEarlierInput;
+        private Button? _auditExactEarlierButton;
+        private TextBlock? _auditExactEarlierResult;
+        private (AuditReviewVisit.Read Visit, WorkflowQueueIdentity Peer, AuditHistoryCursor First)? _auditExactEarlierScope;
+        private long _auditExactEarlierEdit;
+        private bool _auditExactEarlierPending;
         private StackPanel? _webhookList;
         private TextBlock? _webhookStatus;
         private TextBox? _webhookUrl;
@@ -710,11 +717,144 @@ namespace PaRuX.Views
             section.Children.Add(_auditEarlierStatus);
             section.Children.Add(_auditEarlierPanel);
             button.Click += async (_, _) => await ReviewEarlierAuditAsync(section);
+            AddExactEarlierAuditControls(section);
+        }
 
+        private void AddExactEarlierAuditControls(StackPanel section)
+        {
+            var input = _auditExactEarlierInput = new TextBox
+            {
+                Header = T("Older entry number", "Numero della voce precedente"), MaxLength = 11
+            };
+            var button = _auditExactEarlierButton = new Button
+            {
+                Content = T("Verify this entry", "Verifica questa voce"), IsEnabled = false
+            };
+            var result = _auditExactEarlierResult = Line(string.Empty, 0.9);
+            var panel = _auditExactEarlierPanel = new Expander
+            {
+                Header = T("Find an older verified entry", "Trova una voce verificata precedente"),
+                Visibility = Visibility.Collapsed,
+                Content = new StackPanel { Spacing = 6, Children = { input, button, result } }
+            };
+            AutomationProperties.SetAutomationId(panel, "Settings_AuditLog_ExactEarlier");
+            AutomationProperties.SetAutomationId(input, "Settings_AuditLog_ExactEarlier_Number");
+            AutomationProperties.SetAutomationId(button, "Settings_AuditLog_ExactEarlier_Button");
+            AutomationProperties.SetAutomationId(result, "Settings_AuditLog_ExactEarlier_Result");
+            AutomationProperties.SetLiveSetting(result, AutomationLiveSetting.Polite);
+            section.Children.Add(panel);
+            input.TextChanged += (_, _) =>
+            {
+                _auditExactEarlierEdit++;
+                result.Text = string.Empty;
+                UpdateExactEarlierAuditButton();
+            };
+            panel.Collapsed += (_, _) =>
+            {
+                _auditExactEarlierEdit++;
+                result.Text = string.Empty;
+            };
+            button.Click += async (_, _) => await ReviewExactEarlierAuditAsync(section);
+        }
+
+        private void UpdateExactEarlierAuditButton()
+        {
+            if (_auditExactEarlierButton is { } button)
+                button.IsEnabled = !_auditExactEarlierPending && _auditExactEarlierScope is { } scope
+                    && OwnsAuditVisit(scope.Visit)
+                    && AuditExactEarlierEntry.Create(scope.First, _auditExactEarlierInput?.Text) != null;
+        }
+
+        private void SetExactEarlierAuditScope(AuditReviewVisit.Read visit, WorkflowQueueIdentity? peer, AuditHistoryCursor? first)
+        {
+            if (peer is null || first is null || PaRuXServerController.TryReadReviewedCoreIdentity() != peer
+                || !OwnsAuditVisit(visit) || _auditExactEarlierPanel is not { IsLoaded: true } panel) return;
+            _auditExactEarlierScope = (visit, peer, first);
+            if (_auditExactEarlierInput is { } input)
+                AutomationProperties.SetHelpText(input, T($"Enter a number from 1 to {first.BeforeSequence - 1}.",
+                    $"Inserisci un numero da 1 a {first.BeforeSequence - 1}."));
+            panel.Visibility = Visibility.Visible;
+            UpdateExactEarlierAuditButton();
+        }
+
+        private async Task ReviewExactEarlierAuditAsync(StackPanel section)
+        {
+            if (_auditExactEarlierScope is not { } scope || _auditExactEarlierPending || !OwnsAuditVisit(scope.Visit)
+                || !ReferenceEquals(section, _auditEarlierSection) || _auditExactEarlierButton is not { IsEnabled: true }
+                || _auditExactEarlierPanel is not { IsLoaded: true, IsExpanded: true }
+                || _auditExactEarlierResult is not { } result
+                || AuditExactEarlierEntry.Create(scope.First, _auditExactEarlierInput?.Text) is not { } selection) return;
+            long edit = _auditExactEarlierEdit;
+            bool OwnsSelection() => OwnsAuditVisit(scope.Visit) && _auditExactEarlierScope == scope
+                && ReferenceEquals(section, _auditEarlierSection) && edit == _auditExactEarlierEdit
+                && _auditExactEarlierPanel is { IsLoaded: true, IsExpanded: true };
+            bool SameCore() => PaRuXServerController.TryReadReviewedCoreIdentity() == scope.Peer;
+            string Unavailable() => T("This entry was not verified. Check the local log again if Core or its checkpoint changed.",
+                "La voce non è stata verificata. Verifica di nuovo il registro locale se Core o il checkpoint sono cambiati.");
+            if (!SameCore())
+            {
+                result.Text = Unavailable();
+                _auditExactEarlierScope = null;
+                UpdateExactEarlierAuditButton();
+                return;
+            }
+
+            _auditExactEarlierPending = true;
+            UpdateExactEarlierAuditButton();
+            result.Text = T("Checking this entry against the reviewed checkpoint…", "Verifica della voce sul checkpoint esaminato…");
+            try
+            {
+                AuditVerifiedHistoryPage? page = await _auditVisit.ReadIfCurrentAsync(scope.Visit, VisibleAuditRoot,
+                    ct => OwnerRecordsClient.Current.ReviewExactAuditEntryAtPeerAsync(scope.Peer, selection.Cursor, ct));
+                if (!OwnsSelection()) return;
+                if (!SameCore() || selection.Select(page) is not { } row)
+                {
+                    result.Text = Unavailable();
+                    _auditExactEarlierScope = null;
+                    return;
+                }
+                string timestamp = AuditVerifiedPageFilter.FormatObservedUtc(row.TimestampUtc)
+                    ?? T("UTC time unavailable", "Ora UTC non disponibile");
+                result.Text = $"#{row.Sequence} · {timestamp} · {AuditCategoryLabel(row.Category)}";
+            }
+            catch (AuditReadDeniedException)
+            {
+                if (OwnsAuditVisit(scope.Visit) && _auditExactEarlierScope == scope) ClearDeniedAuditReview();
+            }
+            catch (AuditReadInterruptedException)
+            {
+                if (!OwnsSelection()) return;
+                result.Text = SameCore()
+                    ? T("The local read was interrupted. Verify this entry again to retry.",
+                        "La lettura locale si è interrotta. Verifica di nuovo questa voce per riprovare.")
+                    : Unavailable();
+                if (!SameCore()) _auditExactEarlierScope = null;
+            }
+            catch (Exception)
+            {
+                if (!OwnsSelection()) return;
+                result.Text = Unavailable();
+                _auditExactEarlierScope = null;
+            }
+            finally
+            {
+                if (OwnsAuditVisit(scope.Visit) && ReferenceEquals(section, _auditEarlierSection))
+                {
+                    _auditExactEarlierPending = false;
+                    UpdateExactEarlierAuditButton();
+                }
+            }
         }
 
         private void ResetEarlierAudit()
         {
+            _auditExactEarlierScope = null;
+            _auditExactEarlierPending = false;
+            _auditExactEarlierEdit++;
+            if (_auditExactEarlierPanel is { } exactPanel) exactPanel.Visibility = Visibility.Collapsed;
+            if (_auditExactEarlierInput is { } exactInput) exactInput.Text = string.Empty;
+            if (_auditExactEarlierResult is { } exactResult) exactResult.Text = string.Empty;
+            UpdateExactEarlierAuditButton();
             _auditEarlierGeneration++;
             _auditEarlierCursor = null;
             _auditEarlierCategory = null;
@@ -993,8 +1133,13 @@ namespace PaRuX.Views
             _auditStatus.Text = T("Checking the displayed log snapshot…", "Verifica dell’istantanea del registro…");
             try
             {
-                AuditReviewedSnapshot? snapshot = await _auditVisit.ReadIfCurrentAsync(visit, VisibleAuditRoot,
-                    ct => OwnerRecordsClient.Current.ReviewRecentAuditAsync(ActivityLogReviewWindow.Limit, ct));
+                WorkflowQueueIdentity? peer = _auditExactEarlierPanel is not null && CorporateMode.IsActive
+                    ? PaRuXServerController.TryReadReviewedCoreIdentity() : null;
+                AuditReviewedSnapshot? snapshot = peer is null
+                    ? await _auditVisit.ReadIfCurrentAsync(visit, VisibleAuditRoot,
+                        ct => OwnerRecordsClient.Current.ReviewRecentAuditAsync(ActivityLogReviewWindow.Limit, ct))
+                    : await _auditVisit.ReadIfCurrentAsync(visit, VisibleAuditRoot,
+                        ct => OwnerRecordsClient.Current.ReviewRecentAuditAtPeerAsync(peer, ActivityLogReviewWindow.Limit, ct));
                 if (!OwnsAuditVisit(visit) || snapshot is null) return;
                 if (!ActivityLogReviewWindow.MatchesRecentSnapshot(snapshot))
                 {
@@ -1010,6 +1155,7 @@ namespace PaRuX.Views
                     _auditEarlierSection is { IsLoaded: true, Visibility: Visibility.Visible })
                 {
                     ShowEarlierAuditCursor(AuditHistoryCursor.FromLatest(snapshot));
+                    SetExactEarlierAuditScope(visit, peer, _auditEarlierCursor);
                     SetAuditCategorySummary(AuditVerifiedCategorySummary.FromLatest(snapshot));
                 }
                 _auditStatus.Text = !v.Intact

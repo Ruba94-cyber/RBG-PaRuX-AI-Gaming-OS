@@ -31,10 +31,53 @@ namespace PaRuX.Services
             ReadAuditAsync<AuditVerifiedHistoryPage>(HttpMethod.Post, "/api/v2/audit/snapshot/earlier", cursor, ct, 64 * 1024,
                 allowExplicitRetry: true);
 
-        private static async Task<T> ReadAuditAsync<T>(HttpMethod method, string path, object? body,
-            CancellationToken ct, int? maxBytes = null, bool allowExplicitRetry = false)
+        internal Task<AuditReviewedSnapshot> ReviewRecentAuditAtPeerAsync(WorkflowQueueIdentity peer, int limit,
+            CancellationToken ct) => ReadAuditAsync<AuditReviewedSnapshot>(HttpMethod.Get,
+                "/api/v2/audit/snapshot?limit=" + limit, null, ct, 512 * 1024, peer: peer);
+
+        internal Task<AuditVerifiedHistoryPage> ReviewExactAuditEntryAtPeerAsync(WorkflowQueueIdentity peer,
+            AuditHistoryCursor cursor, CancellationToken ct) => ReadAuditAsync<AuditVerifiedHistoryPage>(HttpMethod.Post,
+                "/api/v2/audit/snapshot/earlier", cursor, ct, 64 * 1024, allowExplicitRetry: true, peer: peer);
+
+        private static readonly System.Text.Json.JsonSerializerOptions ReviewedAuditWire = new(System.Text.Json.JsonSerializerDefaults.Web)
         {
-            using HttpRequestMessage request = await Build(method, path, body, ct).ConfigureAwait(false);
+            AllowDuplicateProperties = false,
+            PropertyNameCaseInsensitive = false,
+            RespectRequiredConstructorParameters = true
+        };
+
+        private static void RequireAuditPeer(WorkflowQueueIdentity? peer, CancellationToken ct)
+        {
+            if (peer is null) return; // Legacy owner records and sequential review retain existing behavior.
+            ct.ThrowIfCancellationRequested();
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
+                throw new LocalAiException("The reviewed local Core is no longer available.");
+        }
+
+        private static HttpClient CreateAuditPeerClient(WorkflowQueueIdentity peer) =>
+            new(PaRuX.Server.AttestedLoopbackHttp.CreateHandler(
+                endpoint => endpoint.Port == peer.Endpoint.Port
+                    ? new[] { new PaRuX.Server.ExpectedPeerIdentity(peer.ProcessId, peer.ProcessStartUtcTicks, peer.ImagePath) }
+                    : Array.Empty<PaRuX.Server.ExpectedPeerIdentity>(),
+                allowUnattestedWhenPlatformUnsupported: false)) { Timeout = Http.Timeout };
+
+        private static HttpRequestMessage BuildAuditPeerRequest(WorkflowQueueIdentity peer, HttpMethod method, string path, object? body)
+        {
+            var request = new HttpRequestMessage(method, new Uri(peer.Endpoint, path));
+            request.Headers.Add("X-PaRuX-Token", peer.OwnerToken);
+            if (body != null) request.Content = JsonContent.Create(body);
+            return request;
+        }
+
+        private static async Task<T> ReadAuditAsync<T>(HttpMethod method, string path, object? body,
+            CancellationToken ct, int? maxBytes = null, bool allowExplicitRetry = false, WorkflowQueueIdentity? peer = null)
+        {
+            RequireAuditPeer(peer, ct);
+            using HttpClient? owned = peer is null ? null : CreateAuditPeerClient(peer);
+            var client = owned ?? Http;
+            using HttpRequestMessage request = peer is null
+                ? await Build(method, path, body, ct).ConfigureAwait(false)
+                : BuildAuditPeerRequest(peer, method, path, body);
             // ResponseHeadersRead avoids ever reading a denial body. Keep
             // the existing transport timeout in force through body parsing as well.
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -42,15 +85,19 @@ namespace PaRuX.Services
             CancellationToken readToken = deadline.Token;
             try
             {
-                using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, readToken).ConfigureAwait(false);
+                RequireAuditPeer(peer, readToken);
+                using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, readToken).ConfigureAwait(false);
+                RequireAuditPeer(peer, readToken);
                 if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                     throw new AuditReadDeniedException();
                 if (response.StatusCode != HttpStatusCode.OK)
                     throw new LocalAiException("Local audit response unavailable.");
                 if (maxBytes is { } limit)
                     await response.Content.LoadIntoBufferAsync(limit, readToken).ConfigureAwait(false);
-                return await response.Content.ReadFromJsonAsync<T>(cancellationToken: readToken).ConfigureAwait(false)
-                    ?? throw new LocalAiException("Local audit response unavailable.");
+                T? result = await response.Content.ReadFromJsonAsync<T>(peer is null ? null : ReviewedAuditWire, readToken)
+                    .ConfigureAwait(false);
+                RequireAuditPeer(peer, readToken);
+                return result ?? throw new LocalAiException("Local audit response unavailable.");
             }
             catch (OperationCanceledException ex) when (allowExplicitRetry && !ct.IsCancellationRequested
                 && (readToken.IsCancellationRequested || ex.InnerException is TimeoutException))

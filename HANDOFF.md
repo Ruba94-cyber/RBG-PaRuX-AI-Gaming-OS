@@ -1,3 +1,8 @@
+## 2026-12-17 — Find one exact earlier Corporate audit entry
+
+- Corporate Settings can explicitly verify a known older sequence while retaining the current verified head, exact already-running Core peer and current review visit. The existing bounded read-only endpoint response is validated as a complete redacted page; only the selected entry's exact sequence, UTC and fixed category are displayed separately. No unrelated rows kept, new auth or backend route, auto-start, fallback, sequential-cursor change, or named-account decision.
+- Validation: 147/147 focused source-linked policy/UI wiring and actual AuditLogService synthetic-checkpoint cases. The exact parent passed 131 existing cases and lacked the new feature/wiring oracle; 15 additional focused cases exercise the new type. Three production source syntax checks and all 7 active plan contract checks passed. Live Core, UI and real Corporate audit records: NOT RUN.
+
 ## 2026-12-17 — Keep the reviewed switch on its selected Playnite mode
 
 - Exact reviewed Fullscreen change rechecks the required target before closing the source and after the successor inventory. A TV disconnection cannot quietly start Desktop or its minimized fallback. If discovered before close, preserve the current instance; afterward report that no successor was started. Existing standalone fallback preferences and legacy behavior are preserved.

@@ -29,7 +29,10 @@ public sealed class CorporateAuditReadDenialWiringTests
     {
         string client = Source("Services", "OwnerRecordsClient.cs");
         string view = Source("Views", "SettingsView.OwnerRecords.cs");
-        Assert.Equal(2, client.Split("allowExplicitRetry: true", StringSplitOptions.None).Length);
+        Assert.Contains("cursor, ct, 64 * 1024,", client);
+        Assert.Contains("allowExplicitRetry: true);", client);
+        Assert.Contains("allowExplicitRetry: true, peer: peer);", client);
+        Assert.Equal(3, client.Split("allowExplicitRetry: true", StringSplitOptions.None).Length);
         Assert.Contains("readToken.IsCancellationRequested", client);
         Assert.Contains("ex.StatusCode is null && ex.HttpRequestError == HttpRequestError.ConnectionError", client);
         Assert.Equal(2, client.Split("when (allowExplicitRetry && !ct.IsCancellationRequested",

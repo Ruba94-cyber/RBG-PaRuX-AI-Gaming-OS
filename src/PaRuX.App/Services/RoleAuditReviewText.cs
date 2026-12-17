@@ -307,6 +307,27 @@ internal readonly record struct AuditReviewRowSelection(long? Number, DateOnly? 
         && (Day is null || ActivityLogReviewWindow.HasObservedUtcTimestamp(timestamp) && DateOnly.FromDateTime(timestamp) == Day);
 }
 
+/// <summary>One explicit lookup before the verified recent window. It does not move the paging cursor.</summary>
+internal sealed class AuditExactEarlierEntry
+{
+    internal AuditHistoryCursor Cursor { get; }
+    internal int Sequence => Cursor.BeforeSequence - 1;
+
+    private AuditExactEarlierEntry(AuditHistoryCursor cursor) => Cursor = cursor;
+
+    internal static AuditExactEarlierEntry? Create(AuditHistoryCursor firstEarlier, string? text)
+    {
+        if (!firstEarlier.IsValid() || !AuditReviewRowSelection.TryParse(text, null, out var selection)
+            || selection.Number is not long number || number < 1 || number >= firstEarlier.BeforeSequence)
+            return null;
+        return new(firstEarlier with { BeforeSequence = (int)number + 1 });
+    }
+
+    internal AuditVerifiedHistoryRow? Select(AuditVerifiedHistoryPage? page) =>
+        page is not null && page.Matches(Cursor) && page.Rows[0] is { } row && row.Sequence == Sequence
+            ? new(row.Sequence, row.TimestampUtc, row.Category) : null;
+}
+
 /// <summary>Read-only projection of one already verified redacted page.</summary>
 internal sealed class AuditVerifiedPageFilter
 {
