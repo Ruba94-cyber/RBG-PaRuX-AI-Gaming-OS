@@ -3137,7 +3137,7 @@ internal static class ChatCharacterReferencePolicy
 
     private static (SceneClipReceipt Receipt, ChatAttachment Attachment) ReadRecordedSceneClip(
         Conversation chat, Storyboard board, long imageLimit, Scene scene, int order, bool requireScope = false,
-        bool exactLiveHandoff = false)
+        bool exactLiveHandoff = false, bool requireCurrentClipEvent = false)
     {
         var (still, stillDigest, _) = exactLiveHandoff
             ? ResolveLiveStoryboardStill(chat, board, scene, imageLimit) : ResolveStoryboardStill(chat, board, scene, imageLimit);
@@ -3145,6 +3145,12 @@ internal static class ChatCharacterReferencePolicy
             ? (still is null ? null : ResolveLiveStoryboardClip(chat, board, scene, still, stillDigest, out _))
             : FindSceneClip(chat, scene.RevisionId, still, stillDigest,
                 requireScope || scene.StillLineage is not null ? board.ScopeId : null);
+        // Current preview may not backtrack over a later unmatched request or reply for
+        // this active scope/revision. Historical preview has its own exact cutoff policy.
+        if (requireCurrentClipEvent && !ReferenceEquals(render, chat.Messages.LastOrDefault(row => IsOwnedBy(chat, row)
+                && row.CharacterStoryScopeId == board.ScopeId && row.CharacterStorySceneId == scene.RevisionId
+                && row.CharacterReferenceAction is Video or VideoRender)))
+            throw new StoryClipCheckException("missing", order);
         if (render == null || render.IsError || render.IsStreaming || render.MediaJobKind != "video"
             || render.MediaChainVideoPending || render.MediaJobState != ChatMediaJobReconciler.Completed
             || !Guid.TryParseExact(render.MediaJobId, "N", out _) || !IsDigest(render.CharacterReferenceDigest))
@@ -3316,7 +3322,7 @@ internal static class ChatCharacterReferencePolicy
         try
         {
             var (receipt, clip) = ReadRecordedSceneClip(chat, board, imageLimit, scene, number, requireScope: true,
-                exactLiveHandoff: previousEdit is not null);
+                exactLiveHandoff: previousEdit is not null, requireCurrentClipEvent: previousEdit is null);
             if (receipt.MediaType != "video/mp4" || receipt.SizeBytes is < 24 or > MaximumStoryClipBytes
                 || !string.Equals(Path.GetExtension(clip.LocalPath), ".mp4", StringComparison.OrdinalIgnoreCase)
                 || !LocalStoryboardRenderArchive.IsCanonicalId(Path.GetFileNameWithoutExtension(clip.LocalPath)))

@@ -270,6 +270,73 @@ public sealed class ChatStorySingleClipCheckTests
         Assert.Null(ChatCharacterReferencePolicy.CapturePreviousStoryClipPreview(story.Chat, 2, Limit));
     }
 
+    [Theory]
+    [InlineData("pending-request", true)]
+    [InlineData("orphan-reply", true)]
+    [InlineData("malformed-pair", true)]
+    [InlineData("wrong-scope", false)]
+    [InlineData("wrong-revision", false)]
+    [InlineData("unrelated-action", false)]
+    public void Current_preview_never_backtracks_over_newer_exact_scoped_clip_events(string kind, bool refuses)
+    {
+        var story = Build("recorded-fixture", writeClip: false);
+        var chat = story.Chat;
+        var scene = story.Board.Scenes[1];
+        story.Clip.SizeBytes = 24;
+        Assert.NotNull(ChatCharacterReferencePolicy.CaptureStoryClipPreview(chat, 2, Limit));
+        Add(chat, kind == "orphan-reply" ? ChatCharacterReferencePolicy.VideoRender
+            : kind == "unrelated-action" ? ChatCharacterReferencePolicy.Render : ChatCharacterReferencePolicy.Video,
+            "Sit", kind == "wrong-scope" ? Guid.NewGuid().ToString("N") : story.Board.ScopeId,
+            kind == "wrong-revision" ? story.Board.Scenes[0].RevisionId : scene.RevisionId,
+            role: kind == "orphan-reply" ? "assistant" : "user");
+        if (kind == "malformed-pair")
+            Add(chat, ChatCharacterReferencePolicy.VideoRender, "Malformed", story.Board.ScopeId, scene.RevisionId, role: "user");
+        Check(chat);
+        var reopened = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(chat))!;
+        Check(reopened);
+
+        void Check(Conversation owner)
+        {
+            Assert.Equal(refuses, ChatCharacterReferencePolicy.CaptureStoryClipPreview(owner, 2, Limit) is null);
+            Assert.Equal(refuses, ChatCharacterReferencePolicy.CaptureNamedStoryClipPreview(owner, "Second", Limit, out var found) is null);
+            Assert.Equal([2], found);
+        }
+    }
+
+    [Fact]
+    public void Current_preview_refusal_does_not_remove_the_explicit_previous_revision()
+    {
+        var story = Build("recorded-fixture", writeClip: false);
+        var chat = story.Chat;
+        story.Clip.SizeBytes = 24;
+        var scene = story.Board.Scenes[1];
+        var edit = Add(chat, ChatCharacterReferencePolicy.StoryEdit, "Second | Dusk | Stand",
+            story.Board.ScopeId, scene.Id, ImageDigest);
+        Add(chat, ChatCharacterReferencePolicy.Video, "Stand", story.Board.ScopeId, edit.MessageId);
+        Assert.Null(ChatCharacterReferencePolicy.CaptureStoryClipPreview(chat, 2, Limit));
+        Assert.Same(story.Clip, ChatCharacterReferencePolicy.CapturePreviousStoryClipPreview(chat, 2, Limit)?.Attachment);
+    }
+
+    [Fact]
+    public void Current_preview_reflects_a_new_exact_completed_pair()
+    {
+        var story = Build("recorded-fixture", writeClip: false);
+        var chat = story.Chat;
+        var scene = story.Board.Scenes[1];
+        story.Clip.SizeBytes = 24;
+        var still = Assert.Single(chat.Messages[^2].Attachments);
+        Add(chat, ChatCharacterReferencePolicy.Video, "Sit", story.Board.ScopeId, scene.RevisionId, ImageDigest, still);
+        var replacement = new ChatAttachment { MediaType = "video/mp4", SizeBytes = 24,
+            MediaJobId = Guid.NewGuid().ToString("N"), LocalPath = Guid.NewGuid().ToString("N") + ".mp4" };
+        var completed = Add(chat, ChatCharacterReferencePolicy.VideoRender, "Clip", story.Board.ScopeId, scene.RevisionId,
+            new string('B', 64), replacement, "assistant");
+        completed.MediaJobId = replacement.MediaJobId;
+        completed.MediaJobKind = "video";
+        completed.MediaJobState = ChatMediaJobReconciler.Completed;
+        Assert.Same(replacement, ChatCharacterReferencePolicy.CaptureStoryClipPreview(chat, 2, Limit)?.Attachment);
+    }
+
     private static void PreparePreviewMp4(ChatAttachment clip, ChatMessage render)
     {
         byte[] source = [0, 0, 0, 16, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 0, 0,
@@ -279,22 +346,26 @@ public sealed class ChatStorySingleClipCheckTests
         render.CharacterReferenceDigest = Convert.ToHexString(SHA256.HashData(source));
     }
 
-    private static (Conversation Chat, ChatCharacterReferencePolicy.Storyboard Board, ChatAttachment Clip) Build(Fixture root)
+    private static (Conversation Chat, ChatCharacterReferencePolicy.Storyboard Board, ChatAttachment Clip) Build(Fixture root) =>
+        Build(root.Root, writeClip: true);
+
+    private static (Conversation Chat, ChatCharacterReferencePolicy.Storyboard Board, ChatAttachment Clip) Build(
+        string root, bool writeClip)
     {
         var chat = new Conversation();
-        var pin = new ChatAttachment { LocalPath = Path.Combine(root.Root, "pin.png"), SizeBytes = 10 };
+        var pin = new ChatAttachment { LocalPath = Path.Combine(root, "pin.png"), SizeBytes = 10 };
         Add(chat, ChatCharacterReferencePolicy.Pin, "Pin", digest: ImageDigest, asset: pin);
         string scope = Add(chat, ChatCharacterReferencePolicy.StoryStart, "Story").MessageId!;
         Add(chat, ChatCharacterReferencePolicy.StoryScene, "First | Dawn | Walk", scope);
         string scene = Add(chat, ChatCharacterReferencePolicy.StoryScene, "Second | Dusk | Sit", scope).MessageId!;
-        var still = new ChatAttachment { LocalPath = Path.Combine(root.Root, "still.png"), SizeBytes = 10, MediaJobId = "image-job" };
+        var still = new ChatAttachment { LocalPath = Path.Combine(root, "still.png"), SizeBytes = 10, MediaJobId = "image-job" };
         Add(chat, ChatCharacterReferencePolicy.Edit, "Dusk", scope, scene, ImageDigest, pin);
         ChatMessage image = Add(chat, ChatCharacterReferencePolicy.Render, "Still", scope, scene, ImageDigest, still, "assistant");
         image.MediaJobId = still.MediaJobId;
         image.MediaJobKind = "edit";
         image.MediaJobState = ChatMediaJobReconciler.Completed;
-        string path = Path.Combine(root.Root, Guid.NewGuid().ToString("N") + ".mp4");
-        File.WriteAllBytes(path, ClipBytes);
+        string path = Path.Combine(root, Guid.NewGuid().ToString("N") + ".mp4");
+        if (writeClip) File.WriteAllBytes(path, ClipBytes);
         var clip = new ChatAttachment { LocalPath = path, SizeBytes = ClipBytes.Length,
             MediaType = "video/mp4", MediaJobId = Guid.NewGuid().ToString("N") };
         Add(chat, ChatCharacterReferencePolicy.Video, "Sit", scope, scene, ImageDigest, still);
