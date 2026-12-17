@@ -109,6 +109,92 @@ public sealed class MediaDiscoveryPublicationTests
         Assert.True(rig.Provider.Calls > firstReads);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Fresh_feed_evidence_is_saved_even_when_tied_popular_history_fills_the_store(bool reverseHistory)
+    {
+        using var rig = new Rig();
+        var catalog = rig.Store.Load();
+        var history = Enumerable.Range(0, MediaDiscoveryStore.MaximumCandidates)
+            .Select(index => History(index, Now.AddDays(-1), downloads: 1000)).ToArray();
+        catalog.Candidates = (reverseHistory ? history.Reverse() : history).ToList();
+        rig.Store.Save(catalog);
+        rig.Provider.OfferFeedImage = true;
+
+        var result = await rig.Service.RefreshAsync(force: true, default);
+
+        Assert.Equal("ok", result.Outcome);
+        var saved = rig.Store.Load();
+        Assert.Equal(Now, saved.LastSuccessUtc);
+        Assert.Equal(MediaDiscoveryStore.MaximumCandidates, saved.Candidates.Count);
+        var current = Assert.Single(saved.Candidates, row => row.RepoId == "fixture/z-image");
+        Assert.Equal(Now, current.LastSeenUtc);
+        Assert.NotNull(current.Sha256);
+        Assert.All(saved.Candidates.Where(row => row != current), row => Assert.Equal(Now.AddDays(-1), row.LastSeenUtc));
+        string lastKey = history.OrderBy(row => row.Key, StringComparer.Ordinal).Last().Key;
+        Assert.DoesNotContain(saved.Candidates, row => row.Key == lastKey);
+    }
+
+    [Theory]
+    [InlineData("fresh", true)]
+    [InlineData("exact-expiry", true)]
+    [InlineData("expired", false)]
+    [InlineData("failed", false)]
+    [InlineData("older-proof", false)]
+    [InlineData("hashless", false)]
+    [InlineData("future", false)]
+    [InlineData("unconfirmed-utc", false)]
+    public async Task Keyword_storage_reserves_only_the_current_exact_pinned_feed_observation(string caseName, bool keepBatch)
+    {
+        using var rig = new Rig();
+        var catalog = rig.Store.Load();
+        DateTime batch = caseName switch
+        {
+            "exact-expiry" => Now.AddDays(-1),
+            "expired" => Now.AddDays(-1).AddTicks(-1),
+            "future" => Now.AddMinutes(1),
+            _ => Now.AddHours(-1)
+        };
+        catalog.LastSuccessUtc = batch;
+        if (caseName == "failed") catalog.LastErrorCode = "timeout";
+        if (caseName == "older-proof") catalog.AccessProofVersion--;
+        var reviewed = History(0, caseName == "unconfirmed-utc" ? DateTime.SpecifyKind(batch, DateTimeKind.Unspecified) : batch, downloads: 1);
+        if (caseName == "hashless") reviewed.Sha256 = null;
+        catalog.Candidates = [reviewed, ..Enumerable.Range(1, MediaDiscoveryStore.MaximumCandidates - 1)
+            .Select(index => History(index, Now.AddDays(-2), downloads: 1000))];
+        rig.Store.Save(catalog);
+        rig.Provider.OfferImage = true;
+        rig.Provider.ImageDownloads = 100;
+
+        var result = await rig.Service.SearchLiveDetailedAsync("fixture", default);
+
+        Assert.Equal("ok", result.Status);
+        var transient = Assert.Single(result.Candidates);
+        Assert.Equal(Now, transient.LastSeenUtc);
+        var saved = rig.Store.Load();
+        Assert.Equal(batch, saved.LastSuccessUtc);
+        Assert.Equal(catalog.LastErrorCode, saved.LastErrorCode);
+        Assert.Equal(catalog.AccessProofVersion, saved.AccessProofVersion);
+        Assert.Equal(MediaDiscoveryStore.MaximumCandidates, saved.Candidates.Count);
+        Assert.Equal(keepBatch, saved.Candidates.Any(row => row.Key == reviewed.Key));
+        Assert.Equal(!keepBatch, saved.Candidates.Any(row => row.Key == transient.Key));
+    }
+
+    private static MediaDiscoveredCandidate History(int index, DateTime seen, long downloads)
+    {
+        string repo = "fixture/history-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string revision = new('c', 40);
+        const string path = "fixture.safetensors";
+        return new()
+        {
+            Key = MediaDiscoveredCandidate.MakeKey(repo, revision, path), RepoId = repo, Revision = revision,
+            Path = path, FileName = path, Sha256 = new string('d', 64), License = "mit",
+            RegistryFamilyId = "z-image", Capability = "image.generate", Precision = "bf16",
+            SizeBytes = 600L * 1024 * 1024, FirstSeenUtc = seen, LastSeenUtc = seen, Downloads = downloads
+        };
+    }
+
     private static DateTime ChangeClock(string change) => change switch
     {
         "rollback" => Now.AddTicks(-1),
@@ -156,6 +242,8 @@ public sealed class MediaDiscoveryPublicationTests
         internal Action? OnHeader { get; set; }
         internal int Calls { get; private set; }
         internal bool OfferImage { get; set; }
+        internal bool OfferFeedImage { get; set; }
+        internal long ImageDownloads { get; set; }
         private const long Size = 600L * 1024 * 1024;
         private static readonly string[] Names =
             ["noise_refiner.0.w", "context_refiner.0.w", "cap_embedder.0.w", "x_embedder.w", "layers.0.w"];
@@ -164,8 +252,10 @@ public sealed class MediaDiscoveryPublicationTests
         {
             Calls++;
             OnSearch?.Invoke();
-            return Task.FromResult(new MediaSearchPage(false, null, OfferImage && query.Search is not null
-                ? [new MediaRepoSummary { Id = "fixture/z-image", Sha = new string('a', 40), License = "mit", PipelineTag = "text-to-image" }]
+            return Task.FromResult(new MediaSearchPage(false, null,
+                ((OfferImage && query.Search is not null) || (OfferFeedImage && query.PipelineTag == "text-to-image"))
+                ? [new MediaRepoSummary { Id = "fixture/z-image", Sha = new string('a', 40), License = "mit",
+                    PipelineTag = "text-to-image", Downloads = ImageDownloads }]
                 : []));
         }
 

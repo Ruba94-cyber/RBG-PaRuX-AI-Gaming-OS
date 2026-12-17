@@ -918,7 +918,17 @@ internal sealed class MediaDiscoveryService
         catalog.Candidates.RemoveAll(c => now - c.LastSeenUtc > CandidateRetention);
         if (catalog.Candidates.Count > MediaDiscoveryStore.MaximumCandidates)
         {
-            var keep = catalog.Candidates.OrderByDescending(c => c.Downloads).Take(MediaDiscoveryStore.MaximumCandidates).ToHashSet();
+            // Popular historical rows and unrelated live queries cannot spend
+            // the storage slots needed by the exact still-current reviewed batch.
+            DateTime? current = catalog.HasCurrentAccessProof
+                && MediaDiscoveryLive.IsCurrentDiscovery(catalog.LastSuccessUtc, catalog.LastErrorCode, now)
+                ? catalog.LastSuccessUtc : null;
+            var keep = catalog.Candidates
+                .OrderByDescending(c => current is { } batch && c.LastSeenUtc.Kind == DateTimeKind.Utc
+                    && c.LastSeenUtc == batch && c.Sha256 is not null)
+                .ThenByDescending(c => c.Downloads)
+                .ThenBy(c => c.Key, StringComparer.Ordinal)
+                .Take(MediaDiscoveryStore.MaximumCandidates).ToHashSet();
             catalog.Candidates.RemoveAll(c => !keep.Contains(c));
         }
         if (catalog.Inspected.Count > MediaDiscoveryStore.MaximumInspected)

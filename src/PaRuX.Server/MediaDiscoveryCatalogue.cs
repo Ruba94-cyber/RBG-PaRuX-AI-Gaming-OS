@@ -164,7 +164,10 @@ internal static class MediaDiscoveryLive
 
     internal static bool IsCurrentDiscovery(
         (DateTime? LastSuccess, DateTime? LastAttempt, string? Error, string Status) status, DateTime nowUtc) =>
-        status.Error is null && ObservedAtOrBefore(status.LastSuccess, nowUtc) is { } last
+        IsCurrentDiscovery(status.LastSuccess, status.Error, nowUtc);
+
+    internal static bool IsCurrentDiscovery(DateTime? lastSuccess, string? error, DateTime nowUtc) =>
+        error is null && ObservedAtOrBefore(lastSuccess, nowUtc) is { } last
         && nowUtc - last <= TimeSpan.FromHours(24);
 
     private static DateTime? ObservedAtOrBefore(DateTime? observed, DateTime nowUtc) =>
