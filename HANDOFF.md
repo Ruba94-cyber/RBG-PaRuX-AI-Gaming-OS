@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep the reviewed image-to-video motion prompt active in the submitted graph
+
+- BIC-13: New and resumed Wan/LTX image-to-video clips now refuse zero, invalid or wired prompt guidance before dispatching the graph. The exact starting image, positive-prompt edge and clock alone are insufficient when a zero literal suppresses the conditional branch of the [standard sampler](https://github.com/Comfy-Org/ComfyUI/blob/master/comfy/samplers.py). Shipped positive literal tunings remain unchanged. No claim about rendered motion, identity, scene quality or resident Diffusers.
+- Validation against the patch on 31e399e: 65/65 exact managed graph, clock and continuation cases versus 63/65 on the exact parent implementation. Shipped embedded templates were tested through constructed initial and resumed submissions. Seven plan contracts passed. Native rendering, Windows and actual character consistency: NOT RUN.
+
 ## 2026-12-17 — View surrounding records for an exact match in a saved diff
 
 - BIC-09: A selected search result can show two nearby records on either side within the admitted saved hunk, with its original nullable old/new coordinates and visible whitespace, oversize and no-final-newline markers. Lookalike matches in another file or snapshot cannot borrow the context. Navigation or search changes clear it. No current source, Git process, rerun or Apply.

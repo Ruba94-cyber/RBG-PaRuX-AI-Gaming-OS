@@ -75,6 +75,34 @@ public sealed class VideoImageClipIntentTests
         Assert.Throws<InvalidDataException>(() => Require(contract, graph, clip));
     }
 
+    [Theory]
+    [InlineData("ltx-video", "ltxv-i2v-api.json", 0)]
+    [InlineData("wan2.2-ti2v-5b", "wan-video-fast-api.json", 1)]
+    public void Exact_motion_edges_do_not_authorize_an_ineffective_or_unreviewable_prompt_guidance(
+        string family, string template, int index)
+    {
+        var (contract, graph, clip) = Fixture(family, template, index);
+        var sampler = graph["prompt"]!["8"]!["inputs"]!.AsObject();
+        foreach (var invalid in new JsonNode?[] { null, JsonValue.Create(0), JsonValue.Create(-0.25),
+            JsonValue.Create(100.01), JsonValue.Create("3"), new JsonArray("12", 0) })
+        {
+            sampler["cfg"] = invalid;
+            contract.RequireSubmittedClipClock(graph, clip);
+            VideoSubmissionModels.RequireStartImage(graph, contract, clip.StartImageName!);
+            var failure = Assert.Throws<InvalidDataException>(() => Require(contract, graph, clip));
+            Assert.Contains("prompt guidance", failure.Message);
+        }
+        sampler.Remove("cfg");
+        Assert.Throws<InvalidDataException>(() => Require(contract, graph, clip));
+        foreach (double valid in new[] { 0.5, 1, 3.25, 100 })
+        {
+            sampler["cfg"] = valid;
+            Require(contract, graph, clip);
+        }
+        sampler["cfg"] = JsonNode.Parse("1e400");
+        Assert.Throws<InvalidDataException>(() => Require(contract, graph, clip));
+    }
+
     [Fact]
     public void Shared_fresh_and_recovered_clip_route_checks_the_final_graph_before_queuing()
     {

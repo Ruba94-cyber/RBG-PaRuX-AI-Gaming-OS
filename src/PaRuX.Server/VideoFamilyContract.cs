@@ -178,6 +178,11 @@ internal sealed record VideoFamilyContract(
     /// This only checks submitted literals; it cannot attest reference use or decoded output.</summary>
     internal void RequireSubmittedImageClipIntent(JsonObject request, VideoClipSettings clip)
     {
+        if (request["prompt"] is JsonObject submitted
+            && !LiteralInPositiveRange(submitted, "8", "cfg", maximum: 100))
+            throw new InvalidDataException(
+                "The image-to-video sampler must use a positive, finite prompt guidance value no greater than 100. No clip was submitted. Restore the reviewed workflow template.");
+
         if (clip.StartImageName is null || request["prompt"] is not JsonObject graph
             || !MatchesText(graph, Prompt, clip.Prompt)
             || !Matches<long>(graph, Seed, clip.Seed) || !Matches<int>(graph, Steps, clip.Steps)
@@ -194,15 +199,17 @@ internal sealed record VideoFamilyContract(
 
     private bool CanConditionOnReviewedImage(JsonObject graph) =>
         FamilyId == VideoFamilyContracts.Ltx.FamilyId
-            ? LiteralInUnitInterval(graph, StartImageLatent.Node, "strength")
+            ? LiteralInPositiveRange(graph, StartImageLatent.Node, "strength", maximum: 1)
                 && graph["8"] is JsonObject sampler && sampler["inputs"] is JsonObject inputs
                 && inputs["add_noise"] is JsonValue noise && noise.TryGetValue<bool>(out bool enabled) && enabled
-            : FamilyId == VideoFamilyContracts.Wan.FamilyId && LiteralInUnitInterval(graph, "8", "denoise");
+            : FamilyId == VideoFamilyContracts.Wan.FamilyId && LiteralInPositiveRange(graph, "8", "denoise", maximum: 1);
 
-    private static bool LiteralInUnitInterval(JsonObject graph, string node, string input) =>
+    // Zero CFG leaves only the negative branch in the standard Comfy sampler,
+    // even if the exact motion prompt is linked to the positive input.
+    private static bool LiteralInPositiveRange(JsonObject graph, string node, string input, double maximum) =>
         graph[node] is JsonObject entry && entry["inputs"] is JsonObject inputs
         && inputs[input] is JsonValue literal && literal.TryGetValue<double>(out double value)
-        && double.IsFinite(value) && value > 0 && value <= 1;
+        && double.IsFinite(value) && value > 0 && value <= maximum;
 
     private static bool MatchesText(JsonObject graph, IReadOnlyList<VideoNodeInput> targets, string expected) =>
         targets.Count > 0 && targets.All(target =>
