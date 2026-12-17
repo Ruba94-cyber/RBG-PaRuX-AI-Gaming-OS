@@ -30,8 +30,11 @@ internal sealed class GoogleDriveOwnerSession : IDisposable
     private bool _reading;
     private bool _disposed;
 
+    /// <summary>In-process identity for one local approval; contains no account, folder or credential.</summary>
+    internal sealed class BindingReceipt { }
+
     private sealed record Binding(GoogleDriveOwnerContext Owner, GoogleDriveFolderApproval Reviewed,
-        CancellationToken InternetEpoch, CancellationTokenSource Disconnected)
+        BindingReceipt Receipt, CancellationToken InternetEpoch, CancellationTokenSource Disconnected)
     {
         internal bool IsCurrent => Owner.IsCurrent && !InternetEpoch.IsCancellationRequested
             && !Disconnected.IsCancellationRequested;
@@ -53,7 +56,7 @@ internal sealed class GoogleDriveOwnerSession : IDisposable
         _reader = new(_source, internet, _dispatch, timeout: testBudget);
     }
 
-    internal bool TryConnect(GoogleDriveOwnerContext owner, GoogleDriveFolderApproval reviewed, bool approved)
+    internal BindingReceipt? TryConnect(GoogleDriveOwnerContext owner, GoogleDriveFolderApproval reviewed, bool approved)
     {
         lock (_gate)
         {
@@ -61,15 +64,16 @@ internal sealed class GoogleDriveOwnerSession : IDisposable
             if (_disposed || _binding != null || _reading || _source.Busy || _dispatch.Busy || !approved || !owner.IsCurrent
                 || owner.ProfileId != _profileId || !reviewed.IsValid || reviewed.OwnerSessionId != owner.OwnerSessionId
                 || !string.Equals(reviewed.OAuthClientId, _publisherClientId, StringComparison.Ordinal))
-                return false;
+                return null;
             CancellationToken internetEpoch = _internet.SwitchOffToken;
-            if (internetEpoch.IsCancellationRequested || !_internet.GetEnabled()) return false;
-            _binding = new(owner, reviewed, internetEpoch, new());
-            return true;
+            if (internetEpoch.IsCancellationRequested || !_internet.GetEnabled()) return null;
+            var receipt = new BindingReceipt();
+            _binding = new(owner, reviewed, receipt, internetEpoch, new());
+            return receipt;
         }
     }
 
-    internal async Task<GoogleDriveFolderReadResult> ReadAsync(GoogleDriveOwnerContext owner,
+    internal async Task<GoogleDriveFolderReadResult> ReadAsync(GoogleDriveOwnerContext owner, BindingReceipt? receipt,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -77,7 +81,7 @@ internal sealed class GoogleDriveOwnerSession : IDisposable
         CancellationTokenSource linked;
         lock (_gate)
         {
-            if (_disposed || _binding is not { } found || found.Owner != owner)
+            if (_disposed || _binding is not { } found || !Matches(found, owner, receipt))
                 return new(GoogleDriveFolderReadStatus.GrantRequired);
             if (!found.IsCurrent)
             {
@@ -112,16 +116,19 @@ internal sealed class GoogleDriveOwnerSession : IDisposable
         }
     }
 
-    // Disconnect is local and allowed offline. Future UI must not describe it as revoking the Google authorization.
-    internal bool Disconnect(GoogleDriveOwnerContext owner)
+    // Disconnect is local and allowed offline. It only clears the exact reviewed local binding.
+    internal bool Disconnect(GoogleDriveOwnerContext owner, BindingReceipt? receipt)
     {
         lock (_gate)
         {
-            if (_binding is not { } binding || binding.Owner != owner) return false;
+            if (_binding is not { } binding || !Matches(binding, owner, receipt)) return false;
             ClearLocked();
             return true;
         }
     }
+
+    private static bool Matches(Binding binding, GoogleDriveOwnerContext owner, BindingReceipt? receipt) =>
+        binding.Owner == owner && ReferenceEquals(binding.Receipt, receipt);
 
     private static GoogleDriveFolderReadResult Ended(Binding binding) =>
         new(binding.InternetEpoch.IsCancellationRequested ? GoogleDriveFolderReadStatus.Offline

@@ -186,7 +186,7 @@ their stated acceptance, and do not reuse an unrelated device result.
    separate explicit authorization. The internal Microsoft Inbox grant now attaches only to the exact fixed read-only
    Inbox request and rejects malformed bearer values before the second local confirmation. Graph access tokens
    remain opaque at the native SDK boundary. No provider registration or browser sign-in is enabled.
-   Live provider and multi-profile native validation remain NOT RUN.
+   The internal Google Drive owner session now requires an exact local binding receipt for read and disconnect. A stale selection cannot act on a replacement even after reconnecting to the same folder. Exact local disconnect remains available offline and is not provider revocation. No public sign-in or route is enabled. Live provider and multi-profile native validation remain NOT RUN.
 3. Gaming: per-game controller routing outside the proven Playnite/manual cases in section 3 (including unowned or store-mediated Playnite launches), native glyph coverage outside the diagnostic view, runtime remap, transactional HDR/VRR.
    Native library, store, emulator and torrent items are SUPERSEDED by the 2026-11-22 direction (Playnite optional).
 4. Platforms: Linux/macOS; a physical 2+ GPU training host.
