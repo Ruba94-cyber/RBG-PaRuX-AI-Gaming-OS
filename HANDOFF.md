@@ -1,3 +1,9 @@
+## 2026-12-17 — Check reasoning as a bound subset of MCP output accounting
+
+Within the selected accounting phase of each streamed MCP round, a positive reasoning subtotal must agree with the completion count in its own report. Contradictions no longer certify output or combined totals, while valid prompt/cache counts, visible text and existing tool dispatch remain unchanged. Actual managed loop with inert in-memory SSE: 13/13 new cases versus 5/13 before the fix, plus 39/39 selected regressions on both sides using equivalent in-memory transport. Release-plan contracts: 7/7. Live providers and Windows: NOT RUN.
+
+Base `e09530569`.
+
 ## 2026-12-17 — Navigate exact Go array fields with arithmetic lengths
 
 Recognize bounded decimal/qualified-name arithmetic in syntactic Go array lengths without executing code, resolving constants or turning generic embeddings into named fields. Reobserve affected unchanged Go files using the Go epoch without rebuilding unrelated language projections. Focused source and real temporary SQLite tests: 26/26 versus 24/26 before the change, with stable IDs and withdrawal of invalid edits. Release-plan contracts: 7/7. Live WinUI, LSP and 50,000-file benchmark: NOT RUN.

@@ -103,21 +103,22 @@ public sealed class StreamingMcpToolLoopTests : IAsyncLifetime
     }
 
     private Harness NewHarness(
-        Func<string, string, Task<string>>? tool = null, int maxPerRound = 4, int maxPerTurn = 8)
+        Func<string, string, Task<string>>? tool = null, int maxPerRound = 4, int maxPerTurn = 8,
+        StreamingMcpToolLoop.OpenRound? open = null)
     {
         var h = new Harness();
         var payload = new JsonObject { ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = "hi" }) };
         h.Loop = new StreamingMcpToolLoop(
             payload,
             new JsonArray(new JsonObject { ["type"] = "function", ["function"] = new JsonObject { ["name"] = "lookup" } }),
-            open: (body, ct) =>
+            open: open ?? ((body, ct) =>
             {
                 var req = new HttpRequestMessage(HttpMethod.Post, _endpoint + "/v1/chat/completions")
                 {
                     Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
                 };
                 return Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
-            },
+            }),
             invokeTool: async (name, args, ct) =>
             {
                 lock (h.ToolInvocations) h.ToolInvocations.Add((name, args));
@@ -532,6 +533,60 @@ public sealed class StreamingMcpToolLoopTests : IAsyncLifetime
         Assert.Equal(expected, frame["timings"]?["cache_n"]?.GetValue<int>());
         Assert.Null(frame["timings"]?["predicted_per_second"]);
         Assert.Single(h.ToolInvocations); // In-memory fake, not a real tool.
+    }
+
+    [Theory]
+    [InlineData("""{"completion_tokens":3,"completion_tokens_details":{"reasoning_tokens":2}}""", true, null)]
+    [InlineData("""{"completion_tokens":3,"completion_tokens_details":{"reasoning_tokens":0}}""", true, null)]
+    [InlineData("""{"completion_tokens":3,"completion_tokens_details":{"reasoning_tokens":null}}""", true, null)]
+    [InlineData("""{"completion_tokens":3,"completion_tokens_details":{"reasoning_tokens":4}}""", false, null)]
+    [InlineData("""{"completion_tokens":3,"completion_tokens_details":{"reasoning_tokens":-1}}""", false, null)]
+    [InlineData("""{"completion_tokens":3,"completion_tokens_details":{"reasoning_tokens":"2"}}""", false, null)]
+    [InlineData("""{"completion_tokens":3,"completion_tokens_details":{"Reasoning_Tokens":2}}""", false, null)]
+    [InlineData("""{"completion_tokens":3,"Completion_Tokens_Details":{"reasoning_tokens":2}}""", false, null)]
+    [InlineData("""{"completion_tokens":3,"completion_tokens_details":[]}""", false, null)]
+    [InlineData("""{"completion_tokens_details":{"reasoning_tokens":2}}""", false, null)]
+    [InlineData("""{"completion_tokens_details":{"reasoning_tokens":0}}""", true, null)]
+    [InlineData("""{"completion_tokens":3,"completion_tokens_details":{"reasoning_tokens":2}}""", true, 2)]
+    [InlineData("""{"completion_tokens":3,"completion_tokens_details":{"reasoning_tokens":2}}""", false, 1)]
+    public async Task Mcp_output_total_requires_coherent_provider_reasoning_in_each_round(
+        string earlyUsage, bool completeOutput, int? laterReasoning)
+    {
+        string laterUsage = UsageWithCache(10, 4);
+        if (laterReasoning is int count)
+        {
+            JsonNode later = JsonNode.Parse(laterUsage[6..])!;
+            later["usage"]!["completion_tokens_details"] = new JsonObject { ["reasoning_tokens"] = count };
+            laterUsage = "data: " + later.ToJsonString();
+        }
+        _turns.Add(() => new[]
+        {
+            new Step(0, ToolDelta(0, "observed", "lookup", "{}")),
+            new Step(0, Finish("tool_calls")),
+            new Step(0, "data: {\"choices\":[],\"usage\":" + earlyUsage + "}"),
+            new Step(0, laterUsage), // A later total cannot bind an earlier positive subset.
+            new Step(0, "data: [DONE]")
+        });
+        _turns.Add(() => new[]
+        {
+            new Step(0, Delta("Result.")), new Step(0, Finish("stop")),
+            new Step(0, UsageWithCache(100, 1)), new Step(0, "data: [DONE]")
+        });
+        int nextRound = 0;
+        Harness h = NewHarness(open: (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(string.Concat(_turns[nextRound++]().Select(step => step.Line + "\n\n")))
+        }));
+        await RunAsync(h);
+
+        JsonNode frame = Assert.Single(Payloads(h), p => p["usage"] is not null);
+        Assert.Equal(110, frame["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Equal(completeOutput ? 6 : (int?)null, frame["usage"]!["completion_tokens"]?.GetValue<int>());
+        Assert.Equal(completeOutput ? 116 : (int?)null, frame["usage"]!["total_tokens"]?.GetValue<int>());
+        Assert.Equal(5, frame["timings"]!["cache_n"]!.GetValue<int>());
+        Assert.Equal(2, nextRound);
+        Assert.Single(h.ToolInvocations); // In-memory fake, not a real tool.
+        Assert.Equal("Result.", Text(h));
     }
 
     private static string UsageWithCache(int prompt, int cached) =>

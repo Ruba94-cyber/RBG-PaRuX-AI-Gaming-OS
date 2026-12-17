@@ -915,6 +915,8 @@ internal sealed class StreamingMcpToolLoop
         {
             private ChatTokenUsage? _reportedUsage;
             private int? _reportedTotal;
+            private int? _reportedReasoning;
+            private bool _completionDetailsInvalid;
             private bool _invalid;
 
             public bool Observed { get; private set; }
@@ -927,6 +929,8 @@ internal sealed class StreamingMcpToolLoop
                 if (_reportedUsage is not null)
                     _reportedUsage = _reportedUsage with { CompletionTokens = null };
                 _reportedTotal = null; // No longer the same output; never constrain a new snapshot by this total.
+                _reportedReasoning = null;
+                _completionDetailsInvalid = false;
             }
 
             public void Capture(JsonNode node, bool acceptCompletion = true)
@@ -949,6 +953,7 @@ internal sealed class StreamingMcpToolLoop
                     }
 
                     CaptureCache(usage, prompt);
+                    if (acceptCompletion) CaptureCompletionDetails(usage, completion);
 
                     // A role/empty indexed frame before a new finish cannot
                     // re-certify an output direction retired by later content.
@@ -975,6 +980,35 @@ internal sealed class StreamingMcpToolLoop
                 {
                     _invalid = true;
                 }
+            }
+
+            private static readonly string[] CompletionDetailsField = ["completion_tokens_details"];
+            private static readonly string[] ReasoningTokensField = ["reasoning_tokens"];
+
+            private void CaptureCompletionDetails(JsonObject usage, int? sameFrameCompletion)
+            {
+                if (_completionDetailsInvalid) return;
+                if (usage.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, CompletionDetailsField)))
+                {
+                    _completionDetailsInvalid = true;
+                    return;
+                }
+                if (usage["completion_tokens_details"] is not { } node) return;
+                if (node is not JsonObject details
+                    || details.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, ReasoningTokensField)))
+                {
+                    _completionDetailsInvalid = true;
+                    return;
+                }
+                if (details["reasoning_tokens"] is null) return;
+                // Reasoning is a subset of provider output, not an extra
+                // count. A positive subset needs the total from its own report.
+                if (!TryReadCount(details, "reasoning_tokens", out int? reasoning)
+                    || (reasoning > 0 && (sameFrameCompletion is not int completion || reasoning > completion))
+                    || Conflicts(_reportedReasoning, reasoning))
+                    _completionDetailsInvalid = true;
+                else
+                    _reportedReasoning = reasoning;
             }
 
             private static readonly string[] CacheDetailsField = ["prompt_tokens_details"];
@@ -1010,8 +1044,10 @@ internal sealed class StreamingMcpToolLoop
                 if (Observed && timings != null)
                     timings = timings with { PromptTokens = null, CompletionTokens = null,
                         CachedPromptTokens = _invalid ? null : timings.CachedPromptTokens };
-                return _invalid || _reportedUsage is null
-                    ? timings : ChatTokenUsageParser.Merge(timings, _reportedUsage);
+                if (_invalid || _reportedUsage is null) return timings;
+                ChatTokenUsage counts = _completionDetailsInvalid
+                    ? _reportedUsage with { CompletionTokens = null } : _reportedUsage;
+                return ChatTokenUsageParser.Merge(timings, counts);
             }
         }
 
