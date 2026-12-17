@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep the restore test aligned with the stronger existing save guard
+
+- The restore fixture now asserts both the existing restore lineage check and kept-draft resume check before the outbound save call. It still checks the exact predecessor and receipt verification. The older source assertion threw on unchanged production code because it expected the single-check form; no production view or workflow behavior is changed here.
+- Validation against the test correction on production source matching 55be1cb: 1/1 exact targeted test passed; the old assertion failed on the same source. Seven plan contracts passed. Native WinUI, actual save and live workflow: NOT RUN.
+
 ## 2026-12-17 — Retain recovery cancellation across resumed video clips
 
 - BIC-13: Startup recovery of an already finished clip passes the combined job and recovery token through extraction, preparation and remaining clips under the existing execution gate. It rechecks admission before completing. A recovery-only stop remains distinct from explicit job cancellation and does not publish late work. The separate already-running reattach route is unchanged.
