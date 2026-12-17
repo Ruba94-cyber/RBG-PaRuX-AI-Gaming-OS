@@ -1,3 +1,9 @@
+## 2026-12-17 — Require complete awake slot evidence before passive 4B retirement
+
+The existing passive probe now binds full quiet slot coverage to the exact launch's explicit parallel count. With missing or incompatible descriptor metadata the awake path returns unconfirmed; the existing authenticated sleep path, stop scope, lease, time budget and foreground behavior are unchanged. Focused exact managed tests with inert local dependencies: 59/59; 46/51 comparable prior checks, with eight new descriptor API cases not expressible before. Release-plan contracts: 7/7. Live llama.cpp runtime, Windows, timeout and measured VRAM recovery: NOT RUN. No held path was enabled.
+
+Base `a8a88a7f9`.
+
 ## 2026-12-17 — Check reasoning as a bound subset of MCP output accounting
 
 Within the selected accounting phase of each streamed MCP round, a positive reasoning subtotal must agree with the completion count in its own report. Contradictions no longer certify output or combined totals, while valid prompt/cache counts, visible text and existing tool dispatch remain unchanged. Actual managed loop with inert in-memory SSE: 13/13 new cases versus 5/13 before the fix, plus 39/39 selected regressions on both sides using equivalent in-memory transport. Release-plan contracts: 7/7. Live providers and Windows: NOT RUN.

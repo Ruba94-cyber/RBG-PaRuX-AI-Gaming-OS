@@ -99,11 +99,61 @@ public sealed class PassiveMediaAssistantQuiescenceTests
             Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) });
 
         var result = await PassiveMediaAssistantRelease.ObserveAndTryStopAsync(() => current,
-            ct => TextInferenceQuiescence.ConfirmPassiveAssistantIdleAsync(1, ReadAsync, () => current, () => coreReader, ct),
+            ct => TextInferenceQuiescence.ConfirmPassiveAssistantIdleAsync(1, 1, ReadAsync, () => current, () => coreReader, ct),
             canCommit => { Assert.True(canCommit()); stops++; return true; }, default, default);
         Assert.Equal(expected, result.ToString());
         Assert.Equal(expectedObservations, observations);
         Assert.Equal(scenario == "sleep-wakes-busy" ? expectedObservations - 1 : expectedObservations, slotsReads);
+        Assert.Equal(expected == "Exited" ? 1 : 0, stops);
+    }
+
+    [Theory]
+    [InlineData("1", null, null, 1)]
+    [InlineData("2", "LLAMA_ARG_N_PARALLEL", "2", 2)]
+    [InlineData("2", "LLAMA_ARG_N_PARALLEL", "1", null)]
+    [InlineData("2", "LLAMA_ARG_PARALLEL", "1", null)]
+    [InlineData("2", "LLAMA_ARG_N_PARALLEL", "auto", null)]
+    [InlineData("0", null, null, null)]
+    [InlineData("-1", null, null, null)]
+    [InlineData(null, "LLAMA_ARG_N_PARALLEL", "1", null)]
+    public void Expected_passive_slot_count_comes_only_from_a_consistent_exact_launch(
+        string? parallel, string? variable, string? value, int? expected)
+    {
+        var argv = new List<string> { "--model", "fixture.gguf", "--host", "127.0.0.1" };
+        if (parallel is not null) argv.AddRange(["--parallel", parallel]);
+        var env = new Dictionary<string, string>();
+        if (variable is not null) env.Add(variable, value!);
+        var descriptor = Assert.IsType<TextLaunchDescriptor>(TextLaunchDescriptor.Create("text-cuda", argv, env).Descriptor);
+        Assert.Equal(expected, descriptor.ReadExplicitParallelSlots());
+    }
+
+    [Theory]
+    [InlineData(2, """[{"id":0,"is_processing":false}]""", false, "Unconfirmed", 2)]
+    [InlineData(1, """[{"id":1,"is_processing":false}]""", false, "Unconfirmed", 2)]
+    [InlineData(2, """[{"id":0,"is_processing":false},{"id":2,"is_processing":false}]""", false, "Unconfirmed", 2)]
+    [InlineData(2, """[{"id":0,"is_processing":true}]""", false, "Unconfirmed", 2)]
+    [InlineData(2, """[{"id":1,"is_processing":false},{"id":0,"is_processing":false}]""", false, "Exited", 4)]
+    [InlineData(2, """[{"id":1,"is_processing":true},{"id":0,"is_processing":false}]""", false, "DeferredBusy", 2)]
+    [InlineData(null, """[{"id":0,"is_processing":false}]""", false, "Unconfirmed", 1)]
+    [InlineData(null, "not read", true, "Exited", 2)]
+    public async Task Passive_slot_retirement_requires_complete_positive_coverage_of_the_exact_awake_launch(
+        int? expectedSlots, string body, bool sleeping, string expected, int expectedRequests)
+    {
+        int calls = 0, stops = 0;
+        var result = await PassiveMediaAssistantRelease.ObserveAndTryStopAsync(() => true,
+            ct => TextInferenceQuiescence.ConfirmPassiveAssistantIdleAsync(1, expectedSlots, (path, _) =>
+            {
+                calls++;
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent(path == "/props"
+                        ? sleeping ? """{"is_sleeping":true}""" : """{"is_sleeping":false}"""
+                        : body)
+                });
+            }, () => true, () => false, ct),
+            canCommit => { Assert.True(canCommit()); stops++; return true; }, default, default);
+        Assert.Equal(expected, result.ToString());
+        Assert.Equal(expectedRequests, calls);
         Assert.Equal(expected == "Exited" ? 1 : 0, stops);
     }
 
@@ -116,7 +166,7 @@ public sealed class PassiveMediaAssistantQuiescenceTests
         using var budget = new CancellationTokenSource();
         int reads = 0, stops = 0;
         var result = await PassiveMediaAssistantRelease.ObserveAndTryStopAsync(() => true,
-            ct => TextInferenceQuiescence.ConfirmPassiveAssistantIdleAsync(1, (path, token) =>
+            ct => TextInferenceQuiescence.ConfirmPassiveAssistantIdleAsync(1, 1, (path, token) =>
             {
                 reads++;
                 if (cancelDuringSecondRead && reads == 3) budget.Cancel();

@@ -47,13 +47,13 @@ public static class TextInferenceQuiescence
         Task<HttpResponseMessage> ReadAsync(string path, CancellationToken token) =>
             client.GetAsync(endpoint + path, token);
 
-        return await ConfirmPassiveAssistantIdleAsync(port, ReadAsync, isCurrent,
+        return await ConfirmPassiveAssistantIdleAsync(port, launch.Descriptor?.ReadExplicitParallelSlots(), ReadAsync, isCurrent,
             static () => MediaExecutionCoordinator.Current.Snapshot().ActiveTextReaders > 0,
             cancellationToken).ConfigureAwait(false);
     }
 
     internal static async Task<PassiveMediaAssistantRelease.Observation> ConfirmPassiveAssistantIdleAsync(
-        int port, Func<string, CancellationToken, Task<HttpResponseMessage>> exactRead, Func<bool> isCurrent,
+        int port, int? expectedParallelSlots, Func<string, CancellationToken, Task<HttpResponseMessage>> exactRead, Func<bool> isCurrent,
         Func<bool> hasCoreReaders, CancellationToken ct)
     {
         Task<PassiveMediaAssistantRelease.Observation> ObserveAsync() =>
@@ -61,7 +61,12 @@ public static class TextInferenceQuiescence
             {
                 if (await IsSleepingAsync(token, exactRead, requireUnambiguous: true).ConfigureAwait(false))
                     return new SlotProbe(SlotState.Idle, 0, 0, ServerResponded: true);
-                return await ProbeSlotsEndpointAsync("http://127.0.0.1:" + port + "/slots", port, token, exactRead)
+                // Quiet rows cannot prove the whole awake assistant is idle
+                // without the exact launch's explicit slot coverage.
+                if (expectedParallelSlots is not (>= 1 and <= MaximumObservedSlots))
+                    return new SlotProbe(SlotState.Unsupported, 0, 0);
+                return await ProbeSlotsEndpointAsync("http://127.0.0.1:" + port + "/slots", port, token, exactRead,
+                        expectedParallelSlots)
                     .ConfigureAwait(false);
             }, isCurrent, hasCoreReaders, ct);
 
@@ -283,7 +288,8 @@ public static class TextInferenceQuiescence
         string endpoint,
         int port,
         CancellationToken cancellationToken,
-        Func<string, CancellationToken, Task<HttpResponseMessage>>? exactRead = null)
+        Func<string, CancellationToken, Task<HttpResponseMessage>>? exactRead = null,
+        int? expectedParallelSlots = null)
     {
         try
         {
@@ -296,7 +302,8 @@ public static class TextInferenceQuiescence
 
             using JsonDocument document = JsonDocument.Parse(
                 await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false));
-            SlotProbe parsed = ParseSlots(document.RootElement, requireCanonicalMembers: exactRead is not null);
+            SlotProbe parsed = ParseSlots(document.RootElement, requireCanonicalMembers: exactRead is not null,
+                expectedParallelSlots: expectedParallelSlots);
             return parsed.State == SlotState.Unsupported ? parsed with { ServerResponded = true } : parsed;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
@@ -390,11 +397,13 @@ public static class TextInferenceQuiescence
 
     private const int MaximumObservedSlots = 128;
 
-    internal static SlotProbe ParseSlots(JsonElement root, bool requireCanonicalMembers = false)
+    internal static SlotProbe ParseSlots(JsonElement root, bool requireCanonicalMembers = false,
+        int? expectedParallelSlots = null)
     {
         if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() == 0)
             return new SlotProbe(SlotState.Unsupported, 0, 0);
-        if (root.GetArrayLength() > MaximumObservedSlots)
+        if (root.GetArrayLength() > MaximumObservedSlots ||
+            (expectedParallelSlots is int expected && root.GetArrayLength() != expected))
             return Malformed();
 
         Span<int> seen = stackalloc int[MaximumObservedSlots];
@@ -430,7 +439,8 @@ public static class TextInferenceQuiescence
             }
 
             // A valid quiet row cannot mask an invalid or repeated slot.
-            if (id is not int unique || !isProcessing.HasValue || seen[..slots].Contains(unique))
+            if (id is not int unique || !isProcessing.HasValue || seen[..slots].Contains(unique) ||
+                (expectedParallelSlots is int expectedCount && unique >= expectedCount))
                 return Malformed();
             seen[slots++] = unique;
             if (isProcessing.Value) processing++;

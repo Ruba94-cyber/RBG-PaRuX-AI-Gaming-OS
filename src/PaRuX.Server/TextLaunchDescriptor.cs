@@ -28,6 +28,35 @@ internal sealed record TextLaunchDescriptor(
     // change the semantic configuration fingerprint.
     internal string? ModelAlias { get; init; }
 
+    /// <summary>Reads the explicitly published slot count. Do not assume a runtime auto default.</summary>
+    internal int? ReadExplicitParallelSlots()
+    {
+        const string prefix = "--parallel=";
+        int? count = null;
+        foreach (string argument in Arguments)
+        {
+            if (!argument.StartsWith(prefix, StringComparison.Ordinal)) continue;
+            if (count.HasValue || !TryRead(argument.AsSpan(prefix.Length), out int value)) return null;
+            count = value;
+        }
+
+        // Refuse conflicting explicit environment evidence without assuming
+        // precedence rules across supported runtime versions.
+        foreach (string variable in Environment)
+        {
+            int valueOffset = variable.IndexOf('=') + 1;
+            if (valueOffset == 0) continue;
+            string name = variable[..(valueOffset - 1)];
+            if (name is not ("LLAMA_ARG_N_PARALLEL" or "LLAMA_ARG_PARALLEL")) continue;
+            if (!TryRead(variable.AsSpan(valueOffset), out int value) || value != count) return null;
+        }
+        return count;
+
+        static bool TryRead(ReadOnlySpan<char> value, out int slots) =>
+            int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out slots)
+            && slots > 0;
+    }
+
     internal const int CurrentVersion = 1;
     internal const string FingerprintPrefix = "ld1-sha256:";
     private const string DigestDomain = "parux-text-launch-descriptor-v1\n";
