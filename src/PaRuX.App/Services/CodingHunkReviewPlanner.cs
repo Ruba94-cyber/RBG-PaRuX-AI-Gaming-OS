@@ -662,8 +662,32 @@ namespace PaRuX.Services
                 : null;
         }
 
+        /// <summary>Display-only projection of the same saved diff. It cannot
+        /// replace the original diff or certify the live source file's line endings.</summary>
+        internal static string? FormatSavedDiffWhitespace(string exact)
+        {
+            if (exact.Length is 0 or > CodingWorkspaceVerificationFingerprint.MaximumInlineReviewCharacters)
+                return null;
+            var display = new StringBuilder(exact.Length);
+            ReadOnlySpan<char> remaining = exact.AsSpan();
+            while (!remaining.IsEmpty)
+            {
+                int newline = remaining.IndexOf('\n');
+                var record = newline < 0 ? remaining : remaining[..newline];
+                bool crlf = newline >= 0 && !record.IsEmpty && record[^1] == '\r';
+                if (crlf) record = record[..^1];
+                if (!TryAppendVisibleLine(display, record, leadingMarkers: 0, showSavedControls: true))
+                    return null;
+                if (newline < 0) display.Append(@"\EOF");
+                else display.Append(crlf ? @"\r\n" : @"\n").Append('\n');
+                if (display.Length >= MaximumPreviewCharacters) return null;
+                remaining = newline < 0 ? default : remaining[(newline + 1)..];
+            }
+            return display.ToString();
+        }
+
         private static bool TryAppendVisibleLine(StringBuilder body, ReadOnlySpan<char> line,
-            int leadingMarkers, bool escapeNonAscii = false)
+            int leadingMarkers, bool escapeNonAscii = false, bool showSavedControls = false)
         {
             if (line.Length >= MaximumPreviewCharacters - body.Length) return false;
             int trailingStart = line.Length;
@@ -671,6 +695,13 @@ namespace PaRuX.Services
             for (int column = 0; column < line.Length; column++)
             {
                 char character = line[column];
+                if (showSavedControls && character is ('\r' or '\u2028' or '\u2029'))
+                {
+                    if (character == '\r') body.Append(@"\r");
+                    else body.Append(CultureInfo.InvariantCulture, $"\\u{(int)character:X4}");
+                    if (body.Length >= MaximumPreviewCharacters) return false;
+                    continue;
+                }
                 if ((char.IsControl(character) && character != '\t') ||
                     character is '\u061c' or '\u200e' or '\u200f' or >= '\u2028' and <= '\u202e'
                     or >= '\u2066' and <= '\u2069')

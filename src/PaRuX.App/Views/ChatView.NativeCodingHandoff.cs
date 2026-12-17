@@ -955,6 +955,44 @@ namespace PaRuX.Views
                     MaxHeight = 380, FontFamily = new FontFamily("Consolas, Cascadia Code, Courier New")
                 }, "Chat_CodingTask_SavedDiff_Text");
                 AutomationProperties.SetName(readOnly, T("Saved verification diff", "Diff salvato della verifica"));
+                string? whitespace = CodingHunkReviewPlanner.FormatSavedDiffWhitespace(exact);
+                var showWhitespace = new ToggleSwitch
+                {
+                    Header = T("Show whitespace and line endings", "Mostra spazi invisibili e fine riga"),
+                    IsEnabled = whitespace is not null
+                };
+                AutomationProperties.SetAutomationId(showWhitespace, "Chat_CodingTask_SavedDiff_Whitespace");
+                var whitespaceLegend = new TextBlock
+                {
+                    Text = whitespace is null
+                        ? T("This snapshot cannot be shown completely in whitespace view.", "Non si può mostrare per intero questo snapshot con gli spazi visibili.")
+                        : T("Display only, not a patch. Markers describe the saved diff records, not live source files. Turn off to select or copy the original diff.",
+                            "Solo visualizzazione, non è una patch. I marcatori descrivono le righe del diff salvato, non i file attuali. Disattiva per selezionare o copiare il diff originale."),
+                    TextWrapping = TextWrapping.Wrap,
+                    Visibility = whitespace is null ? Visibility.Visible : Visibility.Collapsed
+                };
+                var whitespaceView = new ScrollViewer
+                {
+                    Content = new TextBlock
+                    {
+                        Text = whitespace ?? string.Empty, IsTextSelectionEnabled = false,
+                        TextWrapping = TextWrapping.Wrap, FontFamily = readOnly.FontFamily
+                    },
+                    MaxHeight = 380,
+                    Visibility = Visibility.Collapsed
+                };
+                showWhitespace.Toggled += (_, _) =>
+                {
+                    if (!Current())
+                    {
+                        Retire();
+                        return;
+                    }
+                    bool show = showWhitespace.IsOn && whitespace is not null;
+                    whitespaceView.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                    whitespaceLegend.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                    readOnly.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+                };
                 dialog = new ContentDialog
                 {
                     XamlRoot = anchor, Title = T("Saved verified diff", "Diff verificato salvato"),
@@ -970,7 +1008,10 @@ namespace PaRuX.Views
                                     "Questo è il diff salvato con la verifica del task, non la copia di lavoro attuale. Non verrà applicato nulla."),
                                 TextWrapping = TextWrapping.Wrap
                             },
-                            readOnly
+                            showWhitespace,
+                            whitespaceLegend,
+                            readOnly,
+                            whitespaceView
                         }
                     }
                 };
