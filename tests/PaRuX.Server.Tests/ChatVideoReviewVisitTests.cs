@@ -95,8 +95,26 @@ public sealed class ChatVideoReviewVisitTests
 
         InOrder(view, "InitializeComponent();", "_composerOwner = ChatSession.Current.Conversation;",
             "RefreshLocalMediaTools(_composerOwner);");
-        InOrder(view, "private void OnConversationChanged()", "!ReferenceEquals(visit.Owner, current)) return;",
-            "_boundAttachmentVisit = visit;", "RefreshLocalMediaTools(current);");
+        int changeStart = view.IndexOf("private void OnConversationChanged()", StringComparison.Ordinal);
+        Assert.True(changeStart >= 0);
+        int bindStart = view.IndexOf("private bool TryBindComposerEditor", StringComparison.Ordinal);
+        Assert.True(bindStart > changeStart);
+        string change = view[changeStart..bindStart];
+        InOrder(change, "!ReferenceEquals(visit, Volatile.Read(ref _observedAttachmentVisit))",
+            "!ReferenceEquals(visit.Owner, current)) return;",
+            "bool changedVisit = !ReferenceEquals(_boundAttachmentVisit, visit);",
+            "if (changedVisit && !TryBindComposerEditor(current, visit)) return;",
+            "RefreshLocalMediaTools(current);");
+        int bindEnd = view.IndexOf("private bool OwnsComposerVisit", bindStart, StringComparison.Ordinal);
+        Assert.True(bindEnd > bindStart);
+        string binding = view[bindStart..bindEnd];
+        InOrder(binding, "if (InputBox is null || !StillObserved()) return false;",
+            "if (!StillObserved()) return false;", "InputBox.ClearUndoRedoHistory();",
+            "if (!StillObserved()) return false;", "_composerOwner = current;",
+            "_boundAttachmentVisit = visit;", "return true;",
+            "bool StillObserved() => ReferenceEquals(visit.Owner, current)",
+            "ReferenceEquals(Volatile.Read(ref _observedAttachmentVisit), visit)",
+            "ReferenceEquals(ChatSession.Current.Conversation, current);");
         InOrder(view, "private void RefreshLocalMediaTools", "owner.IsIncognito ? Visibility.Collapsed : Visibility.Visible",
             "InspectLocalGlbButton.Visibility = visibility;", "ReviewLocalMp4Button.Visibility = visibility;");
         foreach (var (id, automation) in new[] { ("InspectLocalGlbButton", "Chat_InspectGlb_Button"),
@@ -112,9 +130,10 @@ public sealed class ChatVideoReviewVisitTests
             "return scope;", "private async void PreviewLocalMp4_Click", "using var visit = CaptureVideoReviewVisit(owner);",
             "if (visit is null || !visit.IsCurrent) return;", "new Windows.Storage.Pickers.FileOpenPicker()");
         InOrder(glb, "Conversation owner = session.Conversation;", "if (owner.IsIncognito) return;",
-            "bool StillHere() => !owner.IsIncognito", "session.ConversationChanged += Invalidate;",
+            "bool StillHere() => IsLoaded", "!owner.IsIncognito", "!ct.IsCancellationRequested",
+            "ReferenceEquals(owner, session.Conversation)", "session.ConversationChanged += Invalidate;",
             "if (!StillHere()) return;", "new Windows.Storage.Pickers.FileOpenPicker()",
-            "if (selected == null || !StillHere()) return;");
+            "await picker.PickSingleFileAsync();", "if (selected == null || !StillHere()) return;");
     }
 
     private static void InOrder(string view, params string[] pieces)

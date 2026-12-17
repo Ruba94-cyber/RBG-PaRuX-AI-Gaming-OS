@@ -551,13 +551,29 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(dialog, "Chat_VideoRange_Dialog");
             dialog.PrimaryButtonClick += (_, args) =>
             {
-                if (release || !canExportSource || GamingManager.Current.IsActive || !StillInChat() || !CanSaveCopy())
+                clipToSave = null;
+                if (!canExportSource || !OwnsSeekControls() || !CanSaveCopy())
                 {
                     args.Cancel = true;
                     return;
                 }
-                clipToSave = ChatVideoRangePolicy.ResolveClipRequest(duration, ReadRange(), removeAudio.IsChecked == true);
-                if (clipToSave is null) args.Cancel = true;
+
+                TimeSpan reviewedDuration = duration;
+                string reviewedStart = startField.Text, reviewedEnd = endField.Text;
+                bool? reviewedAudioChoice = removeAudio.IsChecked;
+                bool OwnsExactSelection() => OwnsSeekControls() && CanSaveCopy()
+                    && duration == reviewedDuration && startField.Text == reviewedStart
+                    && endField.Text == reviewedEnd && removeAudio.IsChecked == reviewedAudioChoice;
+                clipToSave = ChatVideoRangePolicy.CaptureReviewedClipRequest(reviewedDuration,
+                    reviewedStart, reviewedEnd, reviewedAudioChoice == true, OwnsExactSelection,
+                    () => player.PlaybackSession.NaturalDuration);
+                if (clipToSave is null)
+                {
+                    args.Cancel = true;
+                    if (OwnsSeekControls())
+                        status.Text = T("The current marks or video timeline could not be confirmed. Check the selection or reopen the video. No clip was saved.",
+                            "Impossibile confermare i marcatori o la durata del video. Controlla la selezione o riapri il video. Nessuna clip è stata salvata.");
+                }
             };
             dialog.SecondaryButtonClick += (_, args) =>
             {

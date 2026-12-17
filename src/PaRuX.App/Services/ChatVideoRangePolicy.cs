@@ -303,6 +303,26 @@ internal static class ChatVideoRangePolicy
         range is { } selected && CanExport(selected) && Resolve(duration, selected.Start, selected.End) == selected
             ? new(selected, removeAudio, duration) : null;
 
+    // The same preview decoder must still describe the exact timeline from
+    // which the visible marks were reviewed. The separate export decoder may
+    // still use its existing bounded cross-decoder tolerance.
+    internal static ChatVideoClipRequest? CaptureReviewedClipRequest(TimeSpan reviewedDuration,
+        string startMark, string endMark, bool removeAudio, Func<bool> ownsExactSelection,
+        Func<TimeSpan> readPreviewDuration)
+    {
+        if (ResolveClipRequest(reviewedDuration, ResolveEdits(reviewedDuration, startMark, endMark), removeAudio)
+            is not { } selected) return null;
+        try
+        {
+            return ownsExactSelection() && readPreviewDuration() == reviewedDuration && ownsExactSelection()
+                && readPreviewDuration() == reviewedDuration && ownsExactSelection() ? selected : null;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            return null;
+        }
+    }
+
     internal static bool MatchesClipTimeline(ChatVideoClipRequest request, TimeSpan actualDuration) =>
         ReviewedTimelineMatches(request.ReviewedDuration, actualDuration)
         && CanExport(request.Range)
