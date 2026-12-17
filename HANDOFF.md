@@ -1,3 +1,9 @@
+## 2026-12-17 — Protect Corporate Portable paths under inherited cmd settings
+
+All three generated launchers disable delayed expansion locally before deriving the package path. Finished ZIP validation checks the required preamble and path resolution order; existing Offline, permitted model-transfer, and CPU-only settings are unchanged. Static PowerShell AST and wrapper-policy fixtures: 11/11; the old wrapper fails the inherited-mode check. Release-plan contracts: 7/7. Windows cmd invocation, ZIP production build, no-admin launch and clean-Corporate-machine acceptance: NOT RUN.
+
+Base `b65d8dee1`.
+
 ## 2026-12-17 — Require complete awake slot evidence before passive 4B retirement
 
 The existing passive probe now binds full quiet slot coverage to the exact launch's explicit parallel count. With missing or incompatible descriptor metadata the awake path returns unconfirmed; the existing authenticated sleep path, stop scope, lease, time budget and foreground behavior are unchanged. Focused exact managed tests with inert local dependencies: 59/59; 46/51 comparable prior checks, with eight new descriptor API cases not expressible before. Release-plan contracts: 7/7. Live llama.cpp runtime, Windows, timeout and measured VRAM recovery: NOT RUN. No held path was enabled.

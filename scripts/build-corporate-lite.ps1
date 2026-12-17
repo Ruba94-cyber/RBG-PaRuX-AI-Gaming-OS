@@ -472,7 +472,7 @@ Set-Content (Join-Path $data "settings.json") $settings -Encoding UTF8
 @'
 @echo off
 rem Corporate offline default: no external HTTP, data in the PaRuXData folder of the package (one level above "launchers").
-setlocal
+setlocal DisableDelayedExpansion
 for %%I in ("%~dp0..") do set "PARUX_PACKAGE=%%~fI"
 set "PARUX_CORPORATE=1"
 set "PARUX_CORPORATE_MODEL_DOWNLOADS=0"
@@ -483,7 +483,7 @@ start "" "%PARUX_PACKAGE%\PaRuX.exe"
 @'
 @echo off
 rem Use only with IT approval. Allows GGUF model transfers, not cloud inference.
-setlocal
+setlocal DisableDelayedExpansion
 for %%I in ("%~dp0..") do set "PARUX_PACKAGE=%%~fI"
 set "PARUX_CORPORATE=1"
 set "PARUX_CORPORATE_MODEL_DOWNLOADS=1"
@@ -494,7 +494,7 @@ start "" "%PARUX_PACKAGE%\PaRuX.exe"
 @'
 @echo off
 rem IT option: force the CPU engine only. The bundled Vulkan (GPU) engine is never started.
-setlocal
+setlocal DisableDelayedExpansion
 for %%I in ("%~dp0..") do set "PARUX_PACKAGE=%%~fI"
 set "PARUX_CORPORATE=1"
 set "PARUX_CORPORATE_MODEL_DOWNLOADS=0"
@@ -653,6 +653,7 @@ try {
     if ($offlineText -match 'PARUX_CORPORATE_GPU=0') { throw "The default launcher must not disable the GPU path." }
     # The .cmd files sit in launchers\: they must resolve data one level up, never beside themselves.
     foreach ($cmdText in @($cpuOnlyText, $offlineText, $onlineText)) {
+        Assert-PaRuXCorporateLauncherLocalShell -Text $cmdText
         if ($cmdText -notmatch [regex]::Escape('%~dp0..') -or $cmdText -notmatch [regex]::Escape('%PARUX_PACKAGE%\PaRuXData')) {
             throw "A Corporate launcher does not resolve PaRuXData from the package root."
         }

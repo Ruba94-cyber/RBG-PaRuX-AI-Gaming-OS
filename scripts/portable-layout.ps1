@@ -61,6 +61,21 @@ function Assert-PaRuXPackageLayout {
     }
 }
 
+# Validate generated Corporate wrappers from the finished ZIP, never execute
+# them. Inherited cmd /V:ON would otherwise treat ! in an approved path as
+# expansion syntax; the wrapper must establish its local mode before %~dp0.
+function Assert-PaRuXCorporateLauncherLocalShell {
+    param([Parameter(Mandatory = $true)] [string]$Text)
+    $statements = @($Text -split '\r?\n' | ForEach-Object { $_.Trim() } |
+        Where-Object { $_ -notmatch '^(?:rem(?:\s|$)|$)' })
+    if ($statements.Count -lt 3 -or $statements[0] -ine '@echo off' -or
+        $statements[1] -ine 'setlocal DisableDelayedExpansion' -or
+        $statements[2] -ine 'for %%I in ("%~dp0..") do set "PARUX_PACKAGE=%%~fI"' -or
+        @($statements | Select-Object -Skip 2 | Where-Object { $_ -match '^@?\s*(?:setlocal|endlocal)\b' }).Count -gt 0) {
+        throw 'A Corporate launcher must disable delayed expansion locally before resolving the package path.'
+    }
+}
+
 <#
     Publishes src\PaRuX.Launcher (self-contained, single file, trimmed, win-x64) and copies ONLY PaRuX.exe to
     $Destination. Nothing else (no pdb, no json, no dll) may reach the package root.
