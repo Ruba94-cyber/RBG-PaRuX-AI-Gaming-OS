@@ -85,7 +85,8 @@ internal static class LocalGlbPreviewPanel
         Vector2 pan = start.Pan;
         bool movingPointer = false;
         bool showOriginal = false;
-        bool keepModelPositions = false;
+        bool keepModelPositions = start.KeepModelPositions;
+        Microsoft.UI.Xaml.Controls.Primitives.ToggleButton? keepPositions = null;
         if (comparisonOriginal != null)
         {
             var compare = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
@@ -99,8 +100,9 @@ internal static class LocalGlbPreviewPanel
             compare.Unchecked += (_, _) => { showOriginal = false; Invalidate(); };
             result.Children.Add(compare);
 
-            var keepPositions = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
+            keepPositions = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
             {
+                IsChecked = keepModelPositions,
                 Content = translate("Keep model positions", "Mantieni le posizioni dei modelli")
             };
             AutomationProperties.SetAutomationId(keepPositions, automationPrefix + "_KeepModelPositions");
@@ -132,10 +134,11 @@ internal static class LocalGlbPreviewPanel
             yaw.IsEnabled = pitch.IsEnabled = view.SelectedIndex == 0;
             Invalidate();
         };
-        reset.Click += (_, _) => ApplyCamera(Camera.Default);
+        reset.Click += (_, _) => ApplyCamera(Camera.Default with { KeepModelPositions = keepModelPositions });
         fit.Click += (_, _) =>
         {
-            var current = new Camera(yaw.Value, pitch.Value, zoom.Value, view.SelectedIndex, pan);
+            var current = new Camera(yaw.Value, pitch.Value, zoom.Value, view.SelectedIndex, pan)
+                { KeepModelPositions = keepModelPositions };
             if (current.FitFrame(result.IsLoaded && result.Parent != null, pointer.HasValue, ownsPreview) is { } fitted
                 && current != fitted)
                 ApplyCamera(fitted);
@@ -193,7 +196,8 @@ internal static class LocalGlbPreviewPanel
             e.Handled = true;
         };
         Draw();
-        return new(result, () => new(yaw.Value, pitch.Value, zoom.Value, view.SelectedIndex, pan), ApplyCamera);
+        return new(result, () => new(yaw.Value, pitch.Value, zoom.Value, view.SelectedIndex, pan)
+            { KeepModelPositions = keepModelPositions }, ApplyCamera);
 
         void ApplyCamera(Camera camera)
         {
@@ -209,6 +213,8 @@ internal static class LocalGlbPreviewPanel
                 pitch.Value = camera.Pitch;
                 zoom.Value = camera.Zoom;
                 pan = camera.Pan;
+                keepModelPositions = camera.KeepModelPositions;
+                if (keepPositions != null) keepPositions.IsChecked = keepModelPositions;
             }
             finally { applyingCamera = false; }
             // The original panel may still be detached while its camera is

@@ -18,6 +18,35 @@ public sealed class GlbCameraContinuityWiringTests
     }
 
     [Fact]
+    public void Fit_preserves_the_comparison_frame_selection()
+    {
+        var camera = new LocalGlbPreviewCamera(23, 70, 2, 4, new(80, 31))
+            { KeepModelPositions = true };
+        Assert.True(camera.FitFrame(true, false, () => true)!.Value.KeepModelPositions);
+        Assert.False(LocalGlbPreviewCamera.Default.KeepModelPositions);
+    }
+
+    [Fact]
+    public void Replacing_a_comparison_preserves_its_frame_without_showing_the_previous_original()
+    {
+        const string relative = "src/PaRuX.App/Services/LocalGlbPreviewPanel.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        Assert.Contains("bool showOriginal = false;", view);
+        Assert.Contains("bool keepModelPositions = start.KeepModelPositions;", view);
+        Assert.Contains("IsChecked = keepModelPositions,", view);
+        Assert.Contains("KeepModelPositions = keepModelPositions }, ApplyCamera);", view);
+        int start = view.IndexOf("void ApplyCamera(Camera camera)", StringComparison.Ordinal);
+        int fence = view.IndexOf("TryRead(camera.Direction, ownsPreview, out _)", start, StringComparison.Ordinal);
+        int restore = view.IndexOf("keepModelPositions = camera.KeepModelPositions;", start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && fence > start && restore > fence);
+        Assert.Contains("keepPositions.IsChecked = keepModelPositions;", view[restore..]);
+        Assert.Contains("ApplyCamera(Camera.Default with { KeepModelPositions = keepModelPositions })", view);
+    }
+
+    [Fact]
     public void Fitting_refuses_detached_dragging_retired_or_unknown_views()
     {
         var camera = new LocalGlbPreviewCamera(-38, 67, 2.4, 5, new(43, -19));
@@ -45,7 +74,8 @@ public sealed class GlbCameraContinuityWiringTests
         Assert.Contains("FitFrame(result.IsLoaded && result.Parent != null, pointer.HasValue, ownsPreview)", handler);
         Assert.Contains("ApplyCamera(fitted)", handler);
         Assert.DoesNotContain("showOriginal", handler);
-        Assert.DoesNotContain("keepModelPositions", handler);
+        Assert.Contains("KeepModelPositions = keepModelPositions", handler);
+        Assert.DoesNotContain("keepModelPositions =", handler);
         Assert.DoesNotContain("Save", handler);
     }
 

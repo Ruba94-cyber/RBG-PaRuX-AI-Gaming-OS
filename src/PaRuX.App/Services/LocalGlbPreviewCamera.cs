@@ -5,6 +5,8 @@ namespace PaRuX.Services;
 
 internal readonly record struct LocalGlbPreviewCamera(double Yaw, double Pitch, double Zoom, int Direction, Vector2 Pan)
 {
+    internal bool KeepModelPositions { get; init; }
+
     internal static LocalGlbPreviewCamera Default => new(35, 55, 1, 0, default);
     internal LocalGlbPreviewCamera? FitFrame(bool isAttached, bool isDragging, Func<bool>? ownsPreview)
     {

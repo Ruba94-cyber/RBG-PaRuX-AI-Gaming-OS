@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep the GLB comparison frame while rebuilding the review
+
+The GLB preview carries the comparison frame setting through the temporary original panel and restores it in each newly verified geometry or color review. Fit and Reset retain that setting; the verified revised model still opens first and no file writes change. Source-linked camera/direction checks passed 22/22 (20/22 with the prior panel); all three complete edited C# files parsed cleanly and release-plan contracts passed 7/7. Native WinUI, GLB rendering and save remain NOT RUN.
+
+Base `0b40f75ff`.
+
 ## 2026-12-17 — Find exact challengers in the existing measured shortlist
 
 The existing read-only measured shortlist now searches complete revision and SHA-256 pins, or a publisher path fragment. Matching pins remain separate choices. The selected-file detail shows the publisher path, not the local file or URL. Focused source-linked checks passed 10/10 vs 3/10; three edited C# files parsed cleanly and release-plan contracts passed 7/7. Live WinUI, downloads, benchmark and hardware remain NOT RUN. AUTO unchanged.
