@@ -67,9 +67,12 @@ public sealed class ChatVideoReviewReachabilityTests
 
         string capture = view.Split("ChatVideoFrameRequest? CaptureFrameRequest()")[1].Split("void RefreshFrameButton()")[0];
         Assert.Contains("!OwnsSeekControls() || !frameField.IsEnabled", capture);
-        Assert.Contains("playback.NaturalDuration != reviewedDuration", capture);
-        Assert.Contains("playback.NaturalDuration == reviewedDuration ? request : null", capture);
-        Assert.Contains("playback.Position, frameField.Text", capture);
+        Assert.Contains("string reviewedMark = frameField.Text;", capture);
+        Assert.Contains("duration == reviewedDuration && frameField.Text == reviewedMark", capture);
+        Assert.Contains("CaptureReviewedFrameRequest(reviewedDuration, reviewedMark, Current,", capture);
+        Assert.Contains("() => playback.NaturalDuration, () => playback.Position,", capture);
+        Assert.Contains("ReadFrameRequestFromDecoder(MaySaveAtOwnedPlayhead)", fastRefresh);
+        Assert.Contains("frameToSave = null;", view.Split("dialog.SecondaryButtonClick +=")[1].Split("first.Click +=")[0]);
         Assert.Contains("frameToSave = CaptureFrameRequest();", view);
     }
 

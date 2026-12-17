@@ -90,4 +90,53 @@ public sealed class ChatVideoReviewedPlayheadTests
         Assert.Contains("ReadReviewedPlayhead(reviewedDuration, Current)",
             source[align..source.IndexOf("shiftSeconds.TextChanged", align, StringComparison.Ordinal)]);
     }
+    [Fact]
+    public void A_confirmed_typed_frame_never_reads_or_falls_back_to_the_playhead()
+    {
+        ChatVideoFrameRequest? frame = ChatVideoRangePolicy.CaptureReviewedFrameRequest(Duration, "1,234", () => true,
+            () => Duration, () => throw new Exception("Unrelated playhead read."), () => (640, 480));
+        Assert.NotNull(frame);
+        Assert.Equal(TimeSpan.FromMilliseconds(1234), frame!.Value.Position);
+        Assert.Equal(640, frame.Value.Width);
+        Assert.Equal(0, frame.Value.Height);
+
+        Assert.Null(ChatVideoRangePolicy.CaptureReviewedFrameRequest(Duration, "5.000", () => true,
+            () => throw new Exception("Out-of-range mark has no frame."),
+            () => throw new Exception("Invalid mark must not fall back."),
+            () => throw new Exception("Invalid mark must not inspect dimensions.")));
+    }
+
+    [Fact]
+    public void A_confirmed_blank_frame_mark_uses_a_single_current_playhead_observation()
+    {
+        int positionReads = 0;
+        var frame = ChatVideoRangePolicy.CaptureReviewedFrameRequest(Duration, "", () => true,
+            () => Duration, () => { positionReads++; return TimeSpan.FromSeconds(2); }, () => (640u, 480u));
+        Assert.Equal(TimeSpan.FromSeconds(2), frame?.Position);
+        Assert.Equal(1, positionReads);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public void A_changed_mark_owner_or_duration_cannot_publish_frame_evidence(bool changeMark, bool changeDuration)
+    {
+        string mark = changeMark ? "1.25" : "";
+        string clicked = mark;
+        bool owns = true;
+        TimeSpan decoded = Duration;
+        var frame = ChatVideoRangePolicy.CaptureReviewedFrameRequest(Duration, clicked, () => owns && mark == clicked,
+            () => decoded,
+            () => TimeSpan.FromSeconds(2),
+            () =>
+            {
+                if (changeMark) mark = "3";
+                else if (changeDuration) decoded += TimeSpan.FromTicks(1);
+                else owns = false;
+                return (640u, 480u);
+            });
+        Assert.Null(frame);
+    }
+
 }

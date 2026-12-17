@@ -603,6 +603,7 @@ public sealed partial class ChatView
             };
             dialog.SecondaryButtonClick += (_, args) =>
             {
+                frameToSave = null;
                 if (release || !canExportSource || GamingManager.Current.IsActive || !StillInChat() || !CanSaveCopy())
                 {
                     args.Cancel = true;
@@ -1101,20 +1102,22 @@ public sealed partial class ChatView
             ChatVideoFrameRequest? CaptureFrameRequest()
             {
                 if (!OwnsSeekControls() || !frameField.IsEnabled) return null;
-                var request = ReadFrameRequestFromDecoder();
-                return OwnsSeekControls() ? request : null;
+                return ReadFrameRequestFromDecoder(OwnsSeekControls);
             }
 
-            ChatVideoFrameRequest? ReadFrameRequestFromDecoder()
+            ChatVideoFrameRequest? ReadFrameRequestFromDecoder(Func<bool> ownsFrameAction)
             {
                 TimeSpan reviewedDuration = duration;
+                string reviewedMark = frameField.Text;
+                bool Current() => ownsFrameAction() && frameField.IsEnabled
+                    && duration == reviewedDuration && frameField.Text == reviewedMark;
                 try
                 {
+                    if (!Current()) return null;
                     var playback = player.PlaybackSession;
-                    if (playback.NaturalDuration != reviewedDuration) return null;
-                    var request = ChatVideoRangePolicy.ResolveFrameAtMark(reviewedDuration,
-                        playback.Position, frameField.Text, playback.NaturalVideoWidth, playback.NaturalVideoHeight);
-                    return duration == reviewedDuration && playback.NaturalDuration == reviewedDuration ? request : null;
+                    return ChatVideoRangePolicy.CaptureReviewedFrameRequest(reviewedDuration, reviewedMark, Current,
+                        () => playback.NaturalDuration, () => playback.Position,
+                        () => (playback.NaturalVideoWidth, playback.NaturalVideoHeight));
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
                 {
@@ -1131,7 +1134,7 @@ public sealed partial class ChatView
             void RefreshFrameButtonAtOwnedPlayhead()
             {
                 bool enabled = canExportSource && frameField.IsEnabled && MaySaveAtOwnedPlayhead()
-                    && ReadFrameRequestFromDecoder() is not null && MaySaveAtOwnedPlayhead();
+                    && ReadFrameRequestFromDecoder(MaySaveAtOwnedPlayhead) is not null && MaySaveAtOwnedPlayhead();
                 if (dialog.IsSecondaryButtonEnabled != enabled)
                     dialog.IsSecondaryButtonEnabled = enabled;
             }

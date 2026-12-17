@@ -242,6 +242,32 @@ internal static class ChatVideoRangePolicy
             ? ResolveFrame(duration, position, width, height) : null;
     }
 
+    // A frame request is about the mark on the clicked control, or one
+    // observed playhead when that exact mark was blank. Revalidate it around
+    // the same decoder's reads; a newly typed mark cannot replace it.
+    internal static ChatVideoFrameRequest? CaptureReviewedFrameRequest(TimeSpan duration, string? mark,
+        Func<bool> ownsExactMark, Func<TimeSpan> readDuration, Func<TimeSpan> readPosition,
+        Func<(uint Width, uint Height)> readSize)
+    {
+        if (!SupportsDuration(duration)) return null;
+        bool followsPlayhead = string.IsNullOrEmpty(mark);
+        TimeSpan? typed = followsPlayhead ? null : ResolveFramePreviewPosition(duration, mark);
+        if (!followsPlayhead && typed is null) return null;
+        try
+        {
+            if (!ownsExactMark() || readDuration() != duration || !ownsExactMark()) return null;
+            TimeSpan position = typed ?? readPosition();
+            if (position < TimeSpan.Zero || position >= duration || !ownsExactMark()) return null;
+            var (width, height) = readSize();
+            return ownsExactMark() && readDuration() == duration && ownsExactMark()
+                ? ResolveFrame(duration, position, width, height) : null;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            return null;
+        }
+    }
+
     // A blank mark follows the playhead for export, but has no explicit seek target.
     // Unlike the clip's end mark, a frame cannot be requested at the exact end.
     internal static TimeSpan? ResolveFramePreviewPosition(TimeSpan duration, string? mark) =>

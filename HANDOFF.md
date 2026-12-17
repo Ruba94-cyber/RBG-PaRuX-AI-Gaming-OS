@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep a saved video frame request bound to the exact mark
+
+The existing frame review uses the clicked field snapshot, reading the playhead only once and only when that field is blank. It rejects a changed mark, decoder duration or owner instead of reusing an earlier frame. Existing copy, lease and export paths are not enabled or changed. Source-linked selected policy, delegate and wiring cases passed 201/201; the new wiring guard fails on base. Four complete C# files parsed cleanly and release-plan contracts passed 7/7. No native WinRT, player or export ran.
+
+Base `bd4b3ede7`.
+
 ## 2026-12-17 — Retire a pending game-save restore when its exact view changes
 
 The existing restore preview and owner consent now require the same loaded, visible view, XamlRoot, ancestor chain and target. Editing and changing back, hiding or collapsing the panel cannot revive consent. Already dispatched known/unconfirmed receipts remain unchanged; no new restore route exists. Source-linked selected checks passed 38/38 vs 36/38, with 10 inert witness probes, two full C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI or actual save operation ran.
