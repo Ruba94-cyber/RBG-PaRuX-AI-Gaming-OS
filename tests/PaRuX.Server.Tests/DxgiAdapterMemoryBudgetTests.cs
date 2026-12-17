@@ -208,6 +208,47 @@ public sealed class DxgiAdapterMemoryBudgetTests
         Assert.Equal(budgetGiB == 0 && systemGiB >= processGiB ? systemGiB * Gib : (long?)null, used);
     }
 
+    [Theory]
+    [InlineData("amd", 0x1002u, "after-assembly")]
+    [InlineData("intel", 0x8086u, "after-assembly")]
+    [InlineData("nvidia", 0x10deu, "after-assembly")]
+    [InlineData("nvidia", 0x10deu, "row-clock-kind")]
+    [InlineData("nvidia", 0x10deu, "snapshot-clock-kind")]
+    [InlineData("nvidia", 0x10deu, "read-clock-kind")]
+    public void An_unbound_sample_is_unknown_even_if_its_counters_would_report_zero(
+        string vendor, uint vendorId, string defect)
+    {
+        const string name = "Fixture GPU";
+        const long capacity = 16 * Gib;
+        bool nvidia = vendor == "nvidia";
+        var profile = Amd(vendor: vendor, name: name) with { SelectedNvidiaNameUnique = nvidia };
+        DateTime assembled = Now.AddMilliseconds(-200);
+        DateTime sampled = assembled.AddTicks(-1);
+        GpuPerformanceTelemetrySnapshot Snapshot(DateTime row, DateTime bundle) =>
+            nvidia
+                ? new(bundle, [new GpuPerformanceTelemetryDto
+                    { Name = name, MemoryTotalMib = 16384, MemoryUsedMib = 16384, MemoryFreeMib = 0, SampledUtc = row }])
+                : new(bundle, [], [Sample(vendorId, name, budget: capacity, usage: capacity, at: row)]);
+
+        Assert.Equal(0L, RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(
+            profile, Snapshot(sampled, assembled), Now, out long? used, out DateTime? observed));
+        Assert.Equal(capacity, used);
+        Assert.Equal(nvidia ? null : sampled, observed);
+
+        DateTime checkedAt = Now;
+        switch (defect)
+        {
+            case "after-assembly": sampled = assembled.AddTicks(1); break;
+            case "row-clock-kind": sampled = DateTime.SpecifyKind(sampled, DateTimeKind.Unspecified); break;
+            case "snapshot-clock-kind": assembled = DateTime.SpecifyKind(assembled, DateTimeKind.Unspecified); break;
+            case "read-clock-kind": checkedAt = DateTime.SpecifyKind(checkedAt, DateTimeKind.Unspecified); break;
+        }
+        Assert.Null(RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(
+            profile, Snapshot(sampled, assembled), checkedAt, out used, out observed));
+        Assert.Null(used);
+        Assert.Null(observed);
+    }
+
     [Fact]
     public void Unknown_stale_ambiguous_or_mismatched_samples_fail_closed()
     {

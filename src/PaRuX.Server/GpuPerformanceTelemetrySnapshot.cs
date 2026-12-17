@@ -340,13 +340,13 @@ internal static class RuntimeGpuMemoryBudget
             || hardware.UsesSharedSystemMemoryAsPrimary
             || hardware.DedicatedVideoMemoryBytes <= 0)
             return 0;
-        if (snapshot == null) return null;
+        if (snapshot == null || nowUtc.Kind != DateTimeKind.Utc || snapshot.ObservedUtc.Kind != DateTimeKind.Utc)
+            return null;
 
         TimeSpan snapshotAge = nowUtc - snapshot.ObservedUtc;
         if (snapshotAge < TimeSpan.Zero || snapshotAge > CachedGpuPerformanceTelemetrySnapshotProvider.MaximumSampleAge
             || (admittedSampleNotBeforeUtc is { } start &&
-                (start.Kind != DateTimeKind.Utc || nowUtc.Kind != DateTimeKind.Utc
-                    || snapshot.ObservedUtc.Kind != DateTimeKind.Utc || snapshot.ObservedUtc < start)))
+                (start.Kind != DateTimeKind.Utc || snapshot.ObservedUtc < start)))
             return null;
 
         IEnumerable<GpuPerformanceTelemetryDto> candidates;
@@ -367,7 +367,7 @@ internal static class RuntimeGpuMemoryBudget
         {
             // AMD/Intel discrete: the dedicated total is not free capacity. Use the OS video-memory
             // budget (DXGI QueryVideoMemoryInfo), matched to exactly one adapter; anything else is
-            // unknown (0). Shared UMA capacity is handled via RAM, not here.
+            // unknown. Shared UMA capacity is handled via RAM, not here.
             return ResolveDxgiBudgetFreeBytes(hardware, snapshot, nowUtc, out usedBytes, out dxgiObservedUtc,
                 admittedSampleNotBeforeUtc);
         }
@@ -404,9 +404,9 @@ internal static class RuntimeGpuMemoryBudget
     /// Headroom on the selected adapter: min(Budget, dedicated) - max(systemUsage, processUsage),
     /// where systemUsage is the system-wide PDH "GPU Adapter Memory" dedicated usage for the same
     /// LUID (includes llama-server children and every other app). DXGI CurrentUsage alone is
-    /// per-process and is only used as a floor. Zero (fail closed) when the system-wide value is
-    /// unavailable or ambiguous, the vendor is not AMD/Intel, the sample is missing/stale, matches
-    /// are zero or duplicate, or the budget is non-positive. Advisory, not a reservation.
+    /// per-process and is only used as a floor. Unknown when the system-wide value is unavailable
+    /// or ambiguous, the vendor is not AMD/Intel, the sample is missing/stale, matches are zero or
+    /// duplicate, or the budget is non-positive. Advisory, not a reservation.
     /// </summary>
     private static long? ResolveDxgiBudgetFreeBytes(
         RuntimeHardwareProfile hardware, GpuPerformanceTelemetrySnapshot snapshot, DateTime nowUtc,
@@ -431,9 +431,7 @@ internal static class RuntimeGpuMemoryBudget
             return null;
 
         TimeSpan age = nowUtc - selected.SampledUtc;
-        if (nowUtc.Kind != DateTimeKind.Utc || snapshot.ObservedUtc.Kind != DateTimeKind.Utc
-            || selected.SampledUtc.Kind != DateTimeKind.Utc
-            || age < TimeSpan.Zero || age > CachedGpuPerformanceTelemetrySnapshotProvider.MaximumSampleAge
+        if (age < TimeSpan.Zero || age > CachedGpuPerformanceTelemetrySnapshotProvider.MaximumSampleAge
             || !FitsAdmittedSampleWindow(selected.SampledUtc, snapshot.ObservedUtc, admittedSampleNotBeforeUtc)
             || selected.BudgetBytes < 0 || selected.CurrentUsageBytes < 0 || selected.DedicatedBytes <= 0
             || selected.SystemDedicatedUsageBytes is not long systemUsage || systemUsage < 0)
@@ -447,10 +445,9 @@ internal static class RuntimeGpuMemoryBudget
         // Only the system-wide counter can be shown as whole-adapter usage.
         if (systemUsage >= selected.CurrentUsageBytes)
             usedBytes = systemUsage;
-        // Carry the oldest input of the admitted observation. A later status
-        // check cannot renew either the snapshot or this selected adapter row.
+        // A later assembly or status check cannot renew this selected adapter row.
         if (selected.BudgetBytes > 0 || usedBytes is not null)
-            observedUtc = selected.SampledUtc <= snapshot.ObservedUtc ? selected.SampledUtc : snapshot.ObservedUtc;
+            observedUtc = selected.SampledUtc;
         // A zero/unavailable budget is not measured exhaustion. It prevents
         // admission even when the independently scoped PDH usage is credible.
         if (selected.BudgetBytes == 0) return null;
@@ -459,11 +456,11 @@ internal static class RuntimeGpuMemoryBudget
         return Math.Clamp(headroom, 0, hardware.DedicatedVideoMemoryBytes);
     }
 
-    // A caller with a new capture floor can require a selected row sampled
-    // within that capture instead of accepting any still-recent observation.
+    // A row cannot have been captured after the snapshot that contains it,
+    // even on status reads that have no separate capture-start requirement.
     private static bool FitsAdmittedSampleWindow(DateTime sampledUtc, DateTime assembledUtc, DateTime? notBeforeUtc) =>
-        notBeforeUtc is not { } start ||
-        (sampledUtc.Kind == DateTimeKind.Utc && sampledUtc >= start && sampledUtc <= assembledUtc);
+        sampledUtc.Kind == DateTimeKind.Utc && sampledUtc <= assembledUtc
+        && (notBeforeUtc is not { } start || sampledUtc >= start);
 
     private static bool HasCompatibleMemoryTotal(long adapterBytes, int? telemetryTotalMib)
     {

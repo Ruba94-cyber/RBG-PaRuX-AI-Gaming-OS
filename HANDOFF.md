@@ -1,3 +1,9 @@
+## 2026-12-17 — Reject temporally impossible dedicated-memory observations
+
+The existing nullable budget bridge only admits UTC device rows that belong to their containing snapshot. Missing, non-UTC or future-to-assembly evidence cannot return used/free or timestamp evidence. Exact DXGI/NVIDIA/Vulkan synthetic checks: 74/74 versus 68/74. Genuine measured zero and fresh Vulkan capture floors are unchanged. Release-plan contracts: 7/7. Live hardware/Windows: NOT RUN.
+
+Base `87381a645`.
+
 ## 2026-12-17 — Keep continuous WinUI dimensions in their intended layout tier
 
 Use next-tier exclusive thresholds for fractional DIPs without rounding or changing any established whole-DIP tier. The narrow rail stays compact at 640.75 DIPs; other width/height tiers follow the same rule. Existing WinUI handlers remain unchanged. Actual linked policy tests and source/XAML fixtures: 86/86 versus 81/86 on the parent. Release-plan contracts: 7/7. Actual WinUI/DPI/display sizes: NOT RUN.
