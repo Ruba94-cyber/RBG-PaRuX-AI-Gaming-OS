@@ -50,9 +50,9 @@ internal static class TextStoryboardPlanning
 
         var (before, closed) = ReadTextStoryboard(owner);
         RelativeSceneMove? relativeMove = null;
-        if (command.Operation is MoveStoryboardSceneBefore or MoveNamedStoryboardSceneBefore)
+        if (command.Operation is MoveStoryboardSceneBefore or MoveStoryboardSceneAfter or MoveNamedStoryboardSceneRelative)
         {
-            if (before is null || BindStoryboardMoveBefore(before, command) is not { } move) return null;
+            if (before is null || BindStoryboardRelativeMove(before, command) is not { } move) return null;
             relativeMove = move;
             command = new("move", string.Empty, move.From, move.Destination);
         }

@@ -1,3 +1,9 @@
+## 2026-12-17 — Move a saved storyboard scene after an exact anchor from Chat
+
+Before/after scene ordering uses the same exact reviewed source/anchor and saves only the existing resolved ordinal. Both story modes retain their exact checkpoint and undo; no media is changed or rendered. Focused managed parser, projection, JSON roundtrip and wiring: 110/110; seven C# syntax checks passed. Release-plan contracts: 7/7. Live WinUI and rendering: NOT RUN.
+
+Base `11de29eef`.
+
 ## 2026-12-17 — Bind Trending shortlist comparison to exact publisher observations
 
 The read-only server shortlist freezes compatible publisher metadata and feed position alongside the same Standard byte pin. Equivalent tag reorder remains accepted, while changed cohort facts retire the comparison without changing ranking or authority. Exact managed and inert publisher fixture checks: 100/100 versus 96/100 before. Release-plan contracts: 7/7. Live provider, Windows and benchmark: NOT RUN.

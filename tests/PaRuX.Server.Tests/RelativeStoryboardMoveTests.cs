@@ -10,24 +10,29 @@ namespace PaRuX.Server.Tests;
 public sealed class RelativeStoryboardMoveTests
 {
     [Theory]
-    [InlineData("Move storyboard scene 1 before scene 4.", 1, 4, 3)]
-    [InlineData("Sposta la scena 4 dello storyboard prima della scena 2", 4, 2, 2)]
-    [InlineData("Move storyboard scene named “Pier” before scene named “Home”.", 1, 4, 3)]
-    [InlineData("Sposta la scena dello storyboard intitolata «Home» prima della scena intitolata «Caffe\u0300»", 4, 2, 2)]
+    [InlineData("Move storyboard scene 1 before scene 4.", 1, 4, 3, false)]
+    [InlineData("Sposta la scena 4 dello storyboard prima della scena 2", 4, 2, 2, false)]
+    [InlineData("Move storyboard scene named “Pier” before scene named “Home”.", 1, 4, 3, false)]
+    [InlineData("Sposta la scena dello storyboard intitolata «Home» prima della scena intitolata «Caffe\u0300»", 4, 2, 2, false)]
+    [InlineData("Move storyboard scene 1 after scene 4", 1, 4, 4, true)]
+    [InlineData("Sposta la scena 4 dello storyboard dopo la scena 2", 4, 2, 3, true)]
+    [InlineData("Move storyboard scene named “Pier” after scene named “Home”.", 1, 4, 4, true)]
+    [InlineData("Sposta la scena dello storyboard intitolata «Home» dopo la scena intitolata «Caffe\u0300»", 4, 2, 3, true)]
     public void Relative_position_does_not_displace_the_anchor_and_preserves_known_scene_revisions(
-        string request, int from, int anchor, int destination)
+        string request, int from, int anchor, int destination, bool afterAnchor)
     {
         var owner = Board(pinned: true);
         var before = Assert.IsType<Storyboard>(ReadStoryboard(owner));
         var parsed = Parse(request, RouteKind.ChatNormal, hasPin: true);
         Assert.Equal(Story, parsed.Action);
-        var move = Assert.IsType<RelativeSceneMove>(BindStoryboardMoveBefore(before, ParseStoryCommand(parsed.Prompt)));
+        var move = Assert.IsType<RelativeSceneMove>(BindStoryboardRelativeMove(before, ParseStoryCommand(parsed.Prompt)));
         Assert.Equal((from, anchor, destination), (move.From, move.AnchorPosition, move.Destination));
         string moveId = AddPinnedMove(owner, before, move);
         var after = Assert.IsType<Storyboard>(ReadStoryboard(owner));
         Assert.True(MatchesRelativeMoveProjection(before, after, move, moveId));
+        Assert.False(MatchesRelativeMoveProjection(before, after, move with { AfterAnchor = !afterAnchor }, moveId));
         Assert.Equal(move.Source, after.Scenes[destination - 1]);
-        Assert.Equal(move.Anchor, after.Scenes[destination]);
+        Assert.Equal(move.Anchor, after.Scenes[afterAnchor ? destination - 2 : destination]);
         Assert.Equal(before.Scenes.OrderBy(scene => scene.Id), after.Scenes.OrderBy(scene => scene.Id));
         var reloaded = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(owner))!;
         reloaded.Messages.Add(new ChatMessage
@@ -42,6 +47,8 @@ public sealed class RelativeStoryboardMoveTests
     [Theory]
     [InlineData("Move storyboard scene 1 before scene 2", false)]
     [InlineData("Move storyboard scene 1 before scene 1", false)]
+    [InlineData("Move storyboard scene 2 after scene 1", false)]
+    [InlineData("Move storyboard scene named “Home” after scene named “Pier”", true)]
     [InlineData("Move storyboard scene 0 before scene 2", false)]
     [InlineData("Move storyboard scene 3 before scene 8", false)]
     [InlineData("Move storyboard scene named “Pier” before scene named “Unknown”", false)]
@@ -51,15 +58,17 @@ public sealed class RelativeStoryboardMoveTests
         var owner = Board(pinned: true, duplicate);
         var parsed = Parse(request, RouteKind.ChatNormal, hasPin: true);
         Assert.Equal(Story, parsed.Action);
-        Assert.Null(BindStoryboardMoveBefore(ReadStoryboard(owner)!, ParseStoryCommand(parsed.Prompt)));
+        Assert.Null(BindStoryboardRelativeMove(ReadStoryboard(owner)!, ParseStoryCommand(parsed.Prompt)));
     }
 
-    [Fact]
-    public void Text_only_board_uses_its_separate_guarded_projection_and_standard_undo()
+    [Theory]
+    [InlineData("Move storyboard scene 4 before scene 2", 0, 3, 1, 2)]
+    [InlineData("Move storyboard scene 1 after scene 4", 1, 2, 3, 0)]
+    public void Text_only_board_uses_its_separate_guarded_projection_and_standard_undo(string request, int a, int b, int c, int d)
     {
         var owner = Board(pinned: false);
         var before = Assert.IsType<Storyboard>(ReadTextStoryboard(owner).Active);
-        var routed = Parse("Move storyboard scene 4 before scene 2", RouteKind.ChatNormal, hasTextStoryboard: true);
+        var routed = Parse(request, RouteKind.ChatNormal, hasTextStoryboard: true);
         var command = ParseStoryCommand(routed.Prompt);
         var review = Assert.IsType<TextStoryboardPlanning.Mutation>(TextStoryboardPlanning.Prepare(owner, command, Id()));
         Assert.True(TextStoryboardPlanning.MatchesPredecessor(owner, review));
@@ -67,7 +76,7 @@ public sealed class RelativeStoryboardMoveTests
         owner.Messages.Add(new() { Role = "assistant", CharacterReferenceAction = StorySummary, CharacterReferenceOwnerId = owner.Id, Content = "Moved." });
         Assert.True(TextStoryboardPlanning.MatchesSuccessor(owner, review));
         Assert.Null(ReadStoryboard(owner));
-        Assert.Equal(new[] { before.Scenes[0], before.Scenes[3], before.Scenes[1], before.Scenes[2] }, ReadTextStoryboard(owner).Active!.Scenes);
+        Assert.Equal(new[] { before.Scenes[a], before.Scenes[b], before.Scenes[c], before.Scenes[d] }, ReadTextStoryboard(owner).Active!.Scenes);
         var undo = Assert.IsType<TextStoryboardPlanning.Mutation>(TextStoryboardPlanning.Prepare(owner, new("undo-move", ""), Id()));
         owner.Messages.Add(undo.Marker);
         Assert.Equal(before.Scenes, ReadTextStoryboard(owner).Active!.Scenes);
@@ -77,8 +86,8 @@ public sealed class RelativeStoryboardMoveTests
     public void Relative_move_is_a_local_visit_with_exact_saved_append_and_no_render()
     {
         string dispatch = Source("ChatSession.cs");
-        Assert.Contains("IsStoryboardMoveBeforeCommand(character.Prompt)", dispatch);
-        Assert.Contains("MoveCharacterStoryboardSceneBefore(boardOwner, boardVisit, board, command)", dispatch);
+        Assert.Contains("IsStoryboardRelativeMoveCommand(character.Prompt)", dispatch);
+        Assert.Contains("MoveCharacterStoryboardSceneRelative(boardOwner, boardVisit, board, command)", dispatch);
         string handler = Source("ChatSession.StoryboardRelativeMove.cs");
         Assert.Contains("ConversationRevision == visit", handler);
         Assert.Contains("CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true)", handler);
@@ -94,7 +103,7 @@ public sealed class RelativeStoryboardMoveTests
         Assert.Contains("MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 2)", exact);
         Assert.Contains("requireNoStoryRenderResume: true, retainSupersededPath: false, confirmExactWrite: ownsWrite", exact);
         string text = Source("ChatSession.TextStoryboard.cs");
-        Assert.Contains("or MoveStoryboardSceneBefore or MoveNamedStoryboardSceneBefore;", text);
+        Assert.Contains("or MoveStoryboardSceneBefore or MoveStoryboardSceneAfter or MoveNamedStoryboardSceneRelative;", text);
         Assert.Contains("requiresExactCheckpoint && (checkpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint))", text);
         Assert.Contains("requiresExactCheckpoint ? HistoryStore.SaveTextStoryboardPlan(owner, checkpoint, review, Current)", text);
     }

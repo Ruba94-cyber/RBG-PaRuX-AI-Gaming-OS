@@ -701,7 +701,7 @@ public sealed class TextStoryboardPlanningTests
         Assert.Contains("or TextStoryUndoPromptCommand or \"undo-prompt-edit\"", plan);
         Assert.Contains("requiresExactCheckpoint ? HistoryStore.SaveTextStoryboardPlan(owner, checkpoint, review, Current)", plan);
         Assert.Contains("or \"scene\" or \"insert\" or \"duplicate\"", plan);
-        Assert.Contains("or \"insert\" or MoveStoryboardSceneBefore or MoveNamedStoryboardSceneBefore;", plan);
+        Assert.Contains("or \"insert\" or MoveStoryboardSceneBefore or MoveStoryboardSceneAfter or MoveNamedStoryboardSceneRelative;", plan);
         Assert.Contains("or \"swap\" or \"undo-move\"", plan);
         Assert.Contains("command.Operation == ComparePromptEdit", plan);
         Assert.Contains("CompareSavedTextStoryboardPromptEdit(owner, visit, plan);", plan);

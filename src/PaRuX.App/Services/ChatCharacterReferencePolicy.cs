@@ -146,7 +146,7 @@ internal static class ChatCharacterReferencePolicy
         if (TryStoryboardInsertFollowUp(trimmed) is { } insert) return (Story, insert);
         if (TryStoryboardDuplicateFollowUp(trimmed) is { } duplicate) return (Story, duplicate);
         if (TryStoryboardSceneTitleFollowUp(trimmed) is { } sceneTitle) return (Story, sceneTitle);
-        if (TryStoryboardMoveBeforeFollowUp(trimmed) is { } relativeMove) return (Story, relativeMove);
+        if (TryStoryboardRelativeMoveFollowUp(trimmed) is { } relativeMove) return (Story, relativeMove);
         if ((TryNamedStoryboardSwapFollowUp(trimmed) ?? TrySceneSwapFollowUp(trimmed)) is { } swap) return (Story, swap);
         if (TryScenePromptFollowUp(trimmed) is { } scenePrompt) return (Story, scenePrompt);
         if (IsReopenStoryFollowUp(trimmed)) return (Story, "reopen");
@@ -972,24 +972,26 @@ internal static class ChatCharacterReferencePolicy
         && (text.Length == prefix.Length || char.IsWhiteSpace(text[prefix.Length]));
 
     internal const string MoveStoryboardSceneBefore = "move-before";
-    internal const string MoveNamedStoryboardSceneBefore = "move-before-named";
+    internal const string MoveNamedStoryboardSceneRelative = "move-relative-named";
+    internal const string MoveStoryboardSceneAfter = "move-after";
     private const string MoveNamedSceneEnglish = "move storyboard scene named ";
     private const string MoveNamedSceneItalian = "sposta la scena dello storyboard intitolata ";
-    private static readonly Regex NumberedMoveBefore = new(
-        @"\A(?:move storyboard scene (?<from>[0-9]{1,2}) before scene (?<anchor>[0-9]{1,2})|sposta la scena (?<from>[0-9]{1,2}) dello storyboard prima della scena (?<anchor>[0-9]{1,2}))\.?\z",
+    private static readonly Regex NumberedRelativeMove = new(
+        @"\A(?:move storyboard scene (?<from>[0-9]{1,2}) (?:before|(?<after>after)) scene (?<anchor>[0-9]{1,2})|sposta la scena (?<from>[0-9]{1,2}) dello storyboard (?:prima della|(?<after>dopo la)) scena (?<anchor>[0-9]{1,2}))\.?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
-    internal static bool IsStoryboardMoveBeforeCommand(string command) =>
-        HasCommandPrefix(command, MoveStoryboardSceneBefore) || HasCommandPrefix(command, MoveNamedStoryboardSceneBefore);
+    internal static bool IsStoryboardRelativeMoveCommand(string command) =>
+        HasCommandPrefix(command, MoveStoryboardSceneBefore) || HasCommandPrefix(command, MoveStoryboardSceneAfter)
+        || HasCommandPrefix(command, MoveNamedStoryboardSceneRelative);
 
-    private static string? TryStoryboardMoveBeforeFollowUp(string text)
+    private static string? TryStoryboardRelativeMoveFollowUp(string text)
     {
         int prefix = PrefixLength(text, MoveNamedSceneEnglish, MoveNamedSceneItalian);
         if (prefix > 0 && prefix < text.Length && MatchingSceneQuote(text[prefix]) != default && !text.EndsWith('?'))
-            return IsBoundedLine(text, 320) ? MoveNamedStoryboardSceneBefore + " " + text : MoveNamedStoryboardSceneBefore;
+            return IsBoundedLine(text, 320) ? MoveNamedStoryboardSceneRelative + " " + text : MoveNamedStoryboardSceneRelative;
         if (!IsBoundedLine(text, 96)) return null;
-        Match match = NumberedMoveBefore.Match(text);
-        return match.Success ? FormattableString.Invariant($"{MoveStoryboardSceneBefore} {match.Groups["from"].Value} {match.Groups["anchor"].Value}")
+        Match match = NumberedRelativeMove.Match(text);
+        return match.Success ? FormattableString.Invariant($"{(match.Groups["after"].Success ? MoveStoryboardSceneAfter : MoveStoryboardSceneBefore)} {match.Groups["from"].Value} {match.Groups["anchor"].Value}")
             : null;
     }
 
@@ -1019,7 +1021,7 @@ internal static class ChatCharacterReferencePolicy
     {
         var invalid = new StoryCommand("invalid", string.Empty);
         bool swap = operation == SwapNamedStoryboardScenes;
-        bool move = operation == MoveNamedStoryboardSceneBefore;
+        bool move = operation == MoveNamedStoryboardSceneRelative;
         string english = swap ? SwapNamedStoryboardScenesEnglish : move ? MoveNamedSceneEnglish : CompareNamedStoryboardScenesEnglish;
         string italian = swap ? SwapNamedStoryboardScenesItalian : move ? MoveNamedSceneItalian : CompareNamedStoryboardScenesItalian;
         int prefix = PrefixLength(text, english, italian);
@@ -1031,12 +1033,15 @@ internal static class ChatCharacterReferencePolicy
         string separator = swap ? (prefix == english.Length ? " and " : " e ")
             : move ? (prefix == english.Length ? " before scene named " : " prima della scena intitolata ")
             : (prefix == english.Length ? " with scene named " : " con la scena intitolata ");
+        string afterSeparator = prefix == english.Length ? " after scene named " : " dopo la scena intitolata ";
+        bool after = move && close >= 2 && rest[(close + 1)..].StartsWith(afterSeparator, StringComparison.OrdinalIgnoreCase);
+        if (after) separator = afterSeparator;
         if (close < 2 || !TryReadQuotedSceneTitle(rest[..(close + 1)], out string first)
             || !rest[(close + 1)..].StartsWith(separator, StringComparison.OrdinalIgnoreCase)) return invalid;
         var tail = rest[(close + 1 + separator.Length)..];
         if (!tail.IsEmpty && tail[^1] == '.') tail = tail[..^1];
         return TryReadQuotedSceneTitle(tail, out string second)
-            ? new(operation, first, TargetTitle: second) : invalid;
+            ? new(operation, first, TargetTitle: second, AfterAnchor: after) : invalid;
     }
 
     internal static (int First, int Second)? BindNamedStoryboardScenePair(Storyboard board, StoryCommand command) =>
@@ -1763,7 +1768,7 @@ internal static class ChatCharacterReferencePolicy
         internal string? ReopenedById { get; init; }
     }
     internal sealed record ClosedStoryboard(string ScopeId, string CloseId, string PinDigest);
-    internal sealed record StoryCommand(string Operation, string Text, int Number = 0, int Destination = 0, string? Voice = null, int Milliseconds = 0, int StartMilliseconds = 0, int GainPercent = 0, string? TargetTitle = null);
+    internal sealed record StoryCommand(string Operation, string Text, int Number = 0, int Destination = 0, string? Voice = null, int Milliseconds = 0, int StartMilliseconds = 0, int GainPercent = 0, string? TargetTitle = null, bool AfterAnchor = false);
 
     internal static StoryCommand ParseStoryCommand(string input)
     {
@@ -1772,14 +1777,14 @@ internal static class ChatCharacterReferencePolicy
         if (fields.Length == 0) return new("show", string.Empty);
         string command = fields[0].ToLowerInvariant();
         string value = fields.Length == 2 ? fields[1].Trim() : string.Empty;
-        if (command is CompareNamedStoryboardScenes or SwapNamedStoryboardScenes or MoveNamedStoryboardSceneBefore)
+        if (command is CompareNamedStoryboardScenes or SwapNamedStoryboardScenes or MoveNamedStoryboardSceneRelative)
             return !input.Any(char.IsControl) ? ParseNamedStoryboardScenePair(value, command) : new("invalid", string.Empty);
-        if (command is CompareStoryboardScenes or MoveStoryboardSceneBefore)
+        if (command is CompareStoryboardScenes or MoveStoryboardSceneBefore or MoveStoryboardSceneAfter)
         {
             string[] ordinals = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             return !input.Any(char.IsControl) && ordinals.Length == 2
                 && TrySceneNumber(ordinals[0], out int first) && TrySceneNumber(ordinals[1], out int second) && first != second
-                ? new(command, string.Empty, first, second) : new("invalid", string.Empty);
+                ? new(command, string.Empty, first, second, AfterAnchor: command == MoveStoryboardSceneAfter) : new("invalid", string.Empty);
         }
         if (command == RenderNamedScene)
             return !input.Any(char.IsControl) && TryReadQuotedSceneTitle(value.AsSpan(), out string titleForRender)
@@ -2241,7 +2246,7 @@ internal static class ChatCharacterReferencePolicy
 
     // A single history marker binds both reviewed positions, identities and revisions.
     // Replayed or reordered histories cannot silently substitute a different scene.
-    internal sealed record RelativeSceneMove(Scene Source, Scene Anchor, int From, int AnchorPosition, int Destination)
+    internal sealed record RelativeSceneMove(Scene Source, Scene Anchor, int From, int AnchorPosition, int Destination, bool AfterAnchor)
     {
         internal IReadOnlyList<Scene> Project(Storyboard board)
         {
@@ -2252,31 +2257,31 @@ internal static class ChatCharacterReferencePolicy
         }
     }
 
-    internal static RelativeSceneMove? BindStoryboardMoveBefore(Storyboard board, StoryCommand command)
+    internal static RelativeSceneMove? BindStoryboardRelativeMove(Storyboard board, StoryCommand command)
     {
         var pair = command.Operation switch
         {
-            MoveStoryboardSceneBefore => (command.Number, command.Destination),
-            MoveNamedStoryboardSceneBefore => ResolveNamedStoryboardScenePair(board, command),
+            MoveStoryboardSceneBefore or MoveStoryboardSceneAfter => (command.Number, command.Destination),
+            MoveNamedStoryboardSceneRelative => ResolveNamedStoryboardScenePair(board, command),
             _ => null
         };
-        return pair is { } ordinals ? MakeStoryboardMoveBefore(board, ordinals.Item1, ordinals.Item2) : null;
+        return pair is { } ordinals ? MakeStoryboardRelativeMove(board, ordinals.Item1, ordinals.Item2, command.AfterAnchor || command.Operation == MoveStoryboardSceneAfter) : null;
     }
 
-    internal static RelativeSceneMove? MakeStoryboardMoveBefore(Storyboard board, int from, int anchorPosition)
+    internal static RelativeSceneMove? MakeStoryboardRelativeMove(Storyboard board, int from, int anchorPosition, bool afterAnchor)
     {
         if (!LocalStoryboardRenderArchive.IsCanonicalId(board.ScopeId) || from == anchorPosition
             || NumberedScene(board, from) is not { } source || NumberedScene(board, anchorPosition) is not { } anchor
             || !LocalStoryboardRenderArchive.IsCanonicalId(source.Id) || !LocalStoryboardRenderArchive.IsCanonicalId(source.RevisionId)
             || !LocalStoryboardRenderArchive.IsCanonicalId(anchor.Id) || !LocalStoryboardRenderArchive.IsCanonicalId(anchor.RevisionId))
             return null;
-        int destination = from < anchorPosition ? anchorPosition - 1 : anchorPosition;
-        return destination == from ? null : new(source, anchor, from, anchorPosition, destination);
+        int destination = (from < anchorPosition ? anchorPosition - 1 : anchorPosition) + (afterAnchor ? 1 : 0);
+        return destination == from ? null : new(source, anchor, from, anchorPosition, destination, afterAnchor);
     }
 
     internal static bool MatchesRelativeMoveProjection(Storyboard reviewed, Storyboard? projected,
         RelativeSceneMove move, string markerId) =>
-        MakeStoryboardMoveBefore(reviewed, move.From, move.AnchorPosition) == move
+        MakeStoryboardRelativeMove(reviewed, move.From, move.AnchorPosition, move.AfterAnchor) == move
         && projected is not null && projected.Title == reviewed.Title && projected.ScopeId == reviewed.ScopeId
         && projected.ReopenedById == reviewed.ReopenedById && projected.UndoRemoval is null && projected.UndoPromptEdit is null
         && projected.UndoMove == new MovedScene(move.Source, move.From - 1, move.Destination - 1, markerId)

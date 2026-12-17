@@ -7,7 +7,7 @@ namespace PaRuX.Services;
 
 public sealed partial class ChatSession
 {
-    private void MoveCharacterStoryboardSceneBefore(Conversation owner, long visit, Storyboard? board, StoryCommand command)
+    private void MoveCharacterStoryboardSceneRelative(Conversation owner, long visit, Storyboard? board, StoryCommand command)
     {
         string ownerId = owner.Id;
         bool Current() => ReferenceEquals(Conversation, owner) && owner.Id == ownerId && ConversationRevision == visit
@@ -18,10 +18,10 @@ public sealed partial class ChatSession
         {
             if (!Current()) return;
             string? failure = null;
-            if (board is null || BindStoryboardMoveBefore(board, command) is not { } move)
+            if (board is null || BindStoryboardRelativeMove(board, command) is not { } move)
             {
-                failure = T("Choose two different scene numbers or unique exact titles. A scene already directly before the anchor is unchanged.",
-                    "Indica due numeri di scena diversi o titoli esatti e univoci. Una scena già subito prima di quella indicata resta invariata.");
+                failure = T("Choose two different scene numbers or unique exact titles. A scene already in the requested position is unchanged.",
+                    "Indica due numeri di scena diversi o titoli esatti e univoci. Una scena già nella posizione richiesta resta invariata.");
             }
             else
             {
@@ -45,8 +45,8 @@ public sealed partial class ChatSession
                         CharacterReferenceAction = StoryMove, CharacterStoryScopeId = board.ScopeId,
                         CharacterStorySceneId = move.Source.Id, Content = move.Destination.ToString(CultureInfo.InvariantCulture)
                     };
-                    notice = MakeNotice(T("Scene moved before the selected anchor. Existing media is unchanged. Say Undo the last storyboard move before another scene edit to restore the previous order.",
-                        "Scena spostata prima di quella indicata. I media restano invariati. Scrivi Annulla l’ultimo spostamento dello storyboard prima di modificare un’altra scena per ripristinare l’ordine."), false);
+                    notice = MakeNotice(T("Scene moved relative to the selected anchor. Existing media is unchanged. Say Undo the last storyboard move before another scene edit to restore the previous order.",
+                        "Scena spostata rispetto a quella indicata. I media restano invariati. Scrivi Annulla l’ultimo spostamento dello storyboard prima di modificare un’altra scena per ripristinare l’ordine."), false);
                     owner.Messages.Add(marker);
                     owner.Messages.Add(notice);
                     bool saved = false;
