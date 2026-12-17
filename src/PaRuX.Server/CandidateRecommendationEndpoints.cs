@@ -76,6 +76,8 @@ internal static class CandidateRecommendationEndpoints
         CandidateRecommendationRecord? active = snapshot.GetActiveRecord();
         string state = snapshot.Pending is not null ? "Pending" : active is not null ? "Active"
             : snapshot.Active is not null ? "Historical" : "None";
+        CandidateUtilityReviewedPublisherPin? activePin = active?.Proof.Challenger.Identity is { } identity
+            ? new(identity.LocalSha256, identity.SizeBytes) : null;
         CandidateRecommendationRollbackTarget? previous = snapshot.GetReviewedPrevious();
         bool previousAvailable = previous is not null;
         return new CandidateRecommendationStatusResponse(snapshot.Generation, state,
@@ -90,6 +92,8 @@ internal static class CandidateRecommendationEndpoints
             CanWithdraw: snapshot.Active is not null && snapshot.Pending is null && withdrawPolicyBlock is null,
             WithdrawBlockCode: snapshot.Active is not null && snapshot.Pending is null ? withdrawPolicyBlock : null)
         {
+            ExactReadbackProtocol = CandidateRecommendationStatusResponse.ExactReadbackProtocolV1,
+            ActivePublisherPin = activePin?.IsValid() == true ? activePin : null,
             PreviousTarget = previous,
             HistoricalWithdrawalTarget = state == "Historical" && withdrawPolicyBlock is null && snapshot.Active is { } historical
                 ? new(historical.Proof.Challenger.Identity.CandidateKey, historical.Proof.Challenger.Identity.ManagedFileName,

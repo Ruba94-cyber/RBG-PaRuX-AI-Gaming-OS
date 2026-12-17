@@ -40,6 +40,8 @@ internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison comp
         if (SimpleEvaluationComparison.Capture(completed.Receipt, job, ports.Now().UtcDateTime) != completed)
             return new(null, "review_changed");
         var state = await CandidateUtilityReadFence.ReadAsync(token => ports.ReadRecommendation(Peer, token), ct, Current);
+        if (state is not null && state.ExactReadbackProtocol != CandidateRecommendationStatusResponse.ExactReadbackProtocolV1)
+            return new(null, "unsupported");
         if (!Ready(state)) return new(null, "unavailable");
         var request = new CandidateUtilityComparisonRequest(File.CandidateKey, File.LocalFile.FileName)
         {
@@ -107,7 +109,9 @@ internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison comp
                     ct, () => Owns(ports, stillCurrent, ct));
                 if (observed is { State: "Active" } && observed.Generation == receipt.Generation
                     && observed.ActiveCandidateKey == File.CandidateKey && observed.ActiveManagedFileName == File.LocalFile.FileName
-                    && observed.ActiveRevision == File.Revision)
+                    && observed.ActiveRevision == File.Revision
+                    && observed.ExactReadbackProtocol == CandidateRecommendationStatusResponse.ExactReadbackProtocolV1
+                    && observed.ActivePublisherPin == new CandidateUtilityReviewedPublisherPin(File.Sha256, File.LocalFile.SizeBytes))
                     return new("committed");
             }
             catch (Exception) { }
@@ -145,7 +149,8 @@ internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison comp
 
     private static bool Ready(CandidateRecommendationStatusResponse? state) => state is
         { CanPromote: true, GamingActive: false, ManualPinReason: null, State: "None" or "Active" or "Historical" }
-        && state.Generation >= 0 && state.Generation <= long.MaxValue - 2;
+        && state.Generation >= 0 && state.Generation <= long.MaxValue - 2
+        && (state.State == "Active" ? state.ActivePublisherPin?.IsValid() == true : state.ActivePublisherPin is null);
 
     private bool ValidWitness(CandidatePairRecommendationProofWitness witness) =>
         CandidateUtilityReviewedPublisherPin.IsCanonical(witness.ProofSha256, 1)

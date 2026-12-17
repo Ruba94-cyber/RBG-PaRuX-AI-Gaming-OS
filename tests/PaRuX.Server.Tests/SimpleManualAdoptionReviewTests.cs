@@ -38,7 +38,10 @@ public sealed class SimpleManualAdoptionReviewTests
     };
 
     private static CandidateRecommendationStatusResponse Ready() => new(19, "None", null, null, null, null,
-        false, false, null, null, false, true, false);
+        false, false, null, null, false, true, false)
+    {
+        ExactReadbackProtocol = CandidateRecommendationStatusResponse.ExactReadbackProtocolV1
+    };
 
     private static CandidateUtilityComparisonResponse Pair() => new("CandidateMeetsReferenceMargin",
         "candidate_meets_reference_margin", CandidateEvaluationScope.GeneralChatCapability,
@@ -91,8 +94,36 @@ public sealed class SimpleManualAdoptionReviewTests
             }, () => Now);
     }
 
+    [Fact]
+    public void Simple_status_read_uses_the_strict_reviewed_wire_before_the_dialog()
+    {
+        const string relative = "src/PaRuX.App/Services/ModelDownloadClient.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !System.IO.File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string client = System.IO.File.ReadAllText(Path.Combine(root.FullName, relative));
+        string view = System.IO.File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views",
+            "ModelHubView.SimpleManualAdoption.cs"));
+        int begin = client.IndexOf("ReadSimpleManualAdoptionStatusAsync(", StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        int end = client.IndexOf("private static async Task<T> ReadReviewedRecommendationAsync", begin, StringComparison.Ordinal);
+        Assert.True(end > begin);
+        Assert.Contains("TimeSpan.FromSeconds(5), FullPairWireJson", client[begin..end]);
+        Assert.Contains("AllowDuplicateProperties = false, PropertyNameCaseInsensitive = false", client);
+        Assert.Contains("UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow", client);
+        Assert.Contains("NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict", client);
+        Assert.Contains("client.ReadSimpleManualAdoptionStatusAsync,", view);
+        Assert.DoesNotContain("client.ReadReviewedCandidateRecommendationStatusAsync,", view);
+        Assert.True(view.IndexOf("await workflow.PrepareAsync", StringComparison.Ordinal)
+            < view.IndexOf("await dialog.ShowAsync", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("no-capability", "unsupported", 0)]
+    [InlineData("legacy-readback", "unsupported", 0)]
+    [InlineData("future-readback", "unsupported", 0)]
+    [InlineData("active-pin-absent", "unavailable", 0)]
+    [InlineData("inactive-pin-present", "unavailable", 0)]
     [InlineData("no-job", "review_changed", 0)]
     [InlineData("no-performance-stage", "review_changed", 0)]
     [InlineData("other-core", "review_changed", 0)]
@@ -110,6 +141,11 @@ public sealed class SimpleManualAdoptionReviewTests
         switch (mode)
         {
             case "no-capability": f.Protocol = null; break;
+            case "legacy-readback": f.Recommendation = Ready() with { ExactReadbackProtocol = null }; break;
+            case "future-readback": f.Recommendation = Ready() with { ExactReadbackProtocol = "future" }; break;
+            case "active-pin-absent": f.Recommendation = Ready() with { State = "Active", ActiveCandidateKey = Candidate,
+                ActiveManagedFileName = "same.gguf", ActiveRevision = Revision }; break;
+            case "inactive-pin-present": f.Recommendation = Ready() with { ActivePublisherPin = new(Digest, 1024) }; break;
             case "no-job": f.Status.JobId = "replacement"; break;
             case "no-performance-stage": f.Status.PerformanceStatus = null; break;
             case "other-core": f.Observed = Peer with { ProcessId = 77 }; break;
@@ -186,7 +222,8 @@ public sealed class SimpleManualAdoptionReviewTests
             f.Comparison = Pair() with { DecodeSpeed = Pair().DecodeSpeed! with { VerifiedUtc = f.Now.ToUniversalTime() } };
         };
         f.DuringSend = () => f.Recommendation = Ready() with { Generation = 21, State = "Active",
-            ActiveCandidateKey = Candidate, ActiveManagedFileName = "candidate.gguf", ActiveRevision = Revision };
+            ActiveCandidateKey = Candidate, ActiveManagedFileName = "candidate.gguf", ActiveRevision = Revision,
+            ActivePublisherPin = new(Digest, 1024) };
         var outcome = await flow.ConfirmAsync(review, true, f.Ports, () => f.Owns, default);
         Assert.Equal(2, f.PairReads);
         Assert.Equal(sends ? 1 : 0, f.Sends);
@@ -197,6 +234,10 @@ public sealed class SimpleManualAdoptionReviewTests
     [Theory]
     [InlineData("exact", "committed")]
     [InlineData("wrong-observed-incumbent", "unknown")]
+    [InlineData("wrong-digest", "unknown")]
+    [InlineData("wrong-size", "unknown")]
+    [InlineData("missing-pin", "unknown")]
+    [InlineData("unsupported-post-status", "unknown")]
     [InlineData("uncertain-response", "unknown")]
     [InlineData("retired-during-send", "unknown")]
     public async Task OneConfirmedRequestAndNoRetryEvenWhenEvidenceAfterDispatchIsUncertain(string mode, string expected)
@@ -211,7 +252,15 @@ public sealed class SimpleManualAdoptionReviewTests
             if (mode == "retired-during-send") f.Owns = false;
             f.Recommendation = Ready() with { Generation = 21, State = "Active",
                 ActiveCandidateKey = mode == "wrong-observed-incumbent" ? new string('7', 64) : Candidate,
-                ActiveManagedFileName = "candidate.gguf", ActiveRevision = Revision };
+                ActiveManagedFileName = "candidate.gguf", ActiveRevision = Revision,
+                ExactReadbackProtocol = mode == "unsupported-post-status" ? null : CandidateRecommendationStatusResponse.ExactReadbackProtocolV1,
+                ActivePublisherPin = mode switch
+                {
+                    "missing-pin" => null,
+                    "wrong-digest" => new(new string('3', 64), 1024),
+                    "wrong-size" => new(Digest, 2024),
+                    _ => new(Digest, 1024)
+                } };
         };
         // A new pair verification time may attest identical historical evidence.
         f.Now = Clock.AddSeconds(5);
@@ -243,7 +292,8 @@ public sealed class SimpleManualAdoptionReviewTests
             {
                 State = "Active", ActiveCandidateKey = Witness.ReferenceCandidateKey,
                 ActiveManagedFileName = Witness.ReferenceManagedFileName, ActiveRevision = Witness.ReferenceRevision,
-                PromotedUtc = Clock.AddDays(-1).UtcDateTime
+                PromotedUtc = Clock.AddDays(-1).UtcDateTime,
+                ActivePublisherPin = Witness.ReferencePublisherPin
             };
         var prior = f.Recommendation;
         var flow = new SimpleManualAdoptionReview(Completed);

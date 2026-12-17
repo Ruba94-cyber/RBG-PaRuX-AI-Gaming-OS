@@ -64,7 +64,7 @@ public sealed partial class ModelHubView
         var client = ModelDownloadClient.Current;
         var ports = new SimpleManualAdoptionReview.Ports(PaRuXServerController.TryReadReviewedCoreIdentity,
             client.ReadReviewedProofPromotionCapabilityAsync, (_, receipt, ct) => ReadSimpleEvaluationStatusAsync(receipt, ct),
-            client.ReadReviewedCandidateRecommendationStatusAsync,
+            client.ReadSimpleManualAdoptionStatusAsync,
             (peer, request, ct) => client.CompareCandidateUtilityAsync(request, peer, ct),
             async (peer, request, ct) =>
             {

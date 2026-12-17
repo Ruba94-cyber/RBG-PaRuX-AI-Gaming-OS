@@ -1,3 +1,9 @@
+## 2026-12-17 — Confirm Simple recommendations only against exact active publisher bytes
+
+The existing owner-only recommendation status advertises exact readback, including when inactive, and exposes the validated saved Active publisher hash and byte count. Simple checks protocol support before its dialog and matches exact SHA-256 and size twice-fenced after the existing explicit decision. Missing or contradictory readback stays unknown; there is no retry, AUTO, audit, Advanced or runtime change. Source-linked selected checks including strict serializer cases passed 53/53 vs 44/53. The inert exact producer projection passed 1/1 vs 0/1; seven whole C# files parsed cleanly and release-plan contracts passed 7/7. No native UI/Core integration, actual transition or model acceptance ran.
+
+Base `5b9236c3f`.
+
 ## 2026-12-17 — Retire shared image review when cached Chat is hidden
 
 All existing image edits using the shared review scope now lose that exact visit if cached Chat is hidden or unloaded. The scope rechecks visibility, loading, conversation, source and Gaming before work and a hide/show cannot revive stale confirmation. The production scope and source wiring passed 14/14 inert cases vs 9/14 on base; both complete C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI, decoder or file saving ran.

@@ -36,6 +36,26 @@ public sealed class CandidateRecommendationStoreTests : IDisposable
         Assert.Equal(proof.Incumbent.Identity, active.Fallback!.Identity);
     }
 
+    [Fact]
+    public void Owner_status_reports_the_active_proof_pin_but_never_the_pending_challenger()
+    {
+        CandidateUtilityComparisonProof proof = Proof("org/challenger", "challenger.gguf", 'a',
+            "org/baseline", "baseline.gguf", 'b');
+        var absent = new CandidateRecommendationSnapshot(0, null, null, null, null);
+        var active = absent with { Generation = 2, Active = new(proof, Now) };
+        var pending = active with { Generation = 3, Pending = new(Guid.NewGuid(), 2, proof, Now) };
+
+        foreach (var snapshot in new[] { absent, active, pending })
+        {
+            var status = CandidateRecommendationEndpoints.BuildStatus(snapshot, null, false);
+            Assert.Equal(CandidateRecommendationStatusResponse.ExactReadbackProtocolV1, status.ExactReadbackProtocol);
+            var expected = snapshot == active
+                ? new CandidateUtilityReviewedPublisherPin(proof.Challenger.Identity.LocalSha256, proof.Challenger.Identity.SizeBytes)
+                : null;
+            Assert.Equal(expected, status.ActivePublisherPin);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

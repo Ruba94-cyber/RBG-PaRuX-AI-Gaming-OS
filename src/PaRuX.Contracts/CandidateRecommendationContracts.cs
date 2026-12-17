@@ -26,6 +26,17 @@ public sealed record CandidateRecommendationStatusResponse(
     bool CanWithdraw = false,
     string? WithdrawBlockCode = null)
 {
+    public const string ExactReadbackProtocolV1 = "exact-active-publisher-pin-v1";
+
+    // Optional on the additive status wire, including for old Core builds.
+    // The marker is present even when no active recommendation exists.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExactReadbackProtocol { get; init; }
+
+    /// <summary>Publisher identity from the admitted saved proof, not a new verification or a live runtime probe.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CandidateUtilityReviewedPublisherPin? ActivePublisherPin { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public CandidateRecommendationRollbackTarget? PreviousTarget { get; init; }
 
