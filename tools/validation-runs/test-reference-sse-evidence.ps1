@@ -48,6 +48,38 @@ $sameReply = $identifiedVisible + $identifiedStop + $identifiedUsage
 $sample = Build-ReferenceSample (Observe ($sameReply + $done) 'fixture-exact') ([System.Diagnostics.Stopwatch]::StartNew())
 Assert-Case ($sample.comparable -and $sample.promptTokens -eq 31 -and $sample.completionTokens -eq 9) 'matched completion IDs retain exact counters'
 
+# Each message is split at JSON whitespace, not across actual completions.
+$multiVisible = $later.Replace('{"choices"', '{"id":"reply-a","choices"').Replace(
+    ',"choices":', (',' + "`n" + 'data: "choices":'))
+$multiStop = $identifiedStop.Replace(',"choices":', (',' + "`n" + 'data: "choices":'))
+$multiUsage = $identifiedUsage.Replace(',"prompt_tokens":', (',' + "`n" + 'data: "prompt_tokens":'))
+$sample = Build-ReferenceSample (Observe ($identifiedVisible + $multiVisible + $multiStop + $multiUsage + $done) 'fixture-exact') ([System.Diagnostics.Stopwatch]::StartNew())
+Assert-Case ($sample.comparable -and $sample.promptTokens -eq 31 -and $sample.completionTokens -eq 9 -and
+    $sample.responseModelEvidence -ceq 'matched' -and $sample.responseCompletionEvidence -ceq 'matched' -and
+    $sample.output -ceq 'sample more') 'multiline choice finish and usage keep the exact requested model and completion'
+
+$fieldLimit = "data:`n" * 31
+$atFieldLimit = Build-ReferenceSample (Observe ($identifiedVisible + $identifiedStop + $fieldLimit + $identifiedUsage + $done) 'fixture-exact') ([System.Diagnostics.Stopwatch]::StartNew())
+Assert-Case ($atFieldLimit.comparable -and $atFieldLimit.promptTokens -eq 31 -and $atFieldLimit.completionTokens -eq 9) 'exact per-event field budget admits a valid document'
+
+$largeField = 'x' * 70000
+$overCharacterLimit = $identifiedUsage.Replace(',"prompt_tokens":', (',"first":"' + $largeField + '",' + "`n" +
+    'data: "second":"' + $largeField + '","prompt_tokens":'))
+$badMultiline = [ordered]@{
+    'multiple JSON values in a standard dispatch cannot verify' = $identifiedUsage.TrimEnd() + "`n" + $identifiedUsage
+    'newline inside a JSON string cannot verify' = $identifiedUsage.Replace('"reply-a"', ('"rep' + "`n" + 'data: ly-a"'))
+    'duplicates across different data fields cannot verify' = $multiUsage.Replace('"prompt_tokens":31', '"completion_tokens":10,"prompt_tokens":31')
+    'event field count beyond the cap cannot verify' = "data:`n" + $fieldLimit + $identifiedUsage
+    'joined content beyond the per-event character cap cannot verify' = $overCharacterLimit
+}
+foreach ($case in $badMultiline.GetEnumerator()) {
+    $sample = Build-ReferenceSample (Observe ($identifiedVisible + $identifiedStop + $case.Value + $done) 'fixture-exact') ([System.Diagnostics.Stopwatch]::StartNew())
+    Assert-Case (-not $sample.comparable -and $null -eq $sample.promptTokens -and $null -eq $sample.completionTokens -and
+        $null -eq $sample.exactTokensPerSecond -and $sample.output -ceq 'sample') $case.Key
+}
+$r = Observe ($identifiedVisible + $identifiedStop + $multiUsage.TrimEnd()) 'fixture-exact'
+Assert-Case ($r.invalidStream -and $null -eq $r.completionTokens) 'an undispatched multiline EOF usage event cannot verify'
+
 $meta = 'data: {"id":"metadata-reply","usage":null}' + "`n`n"
 $custom = "event: custom`n" + $identifiedUsage.Replace('"reply-a"', '"unrelated-event"')
 $sample = Build-ReferenceSample (Observe ($identifiedVisible + $meta + $identifiedStop + $custom + $identifiedUsage + $done) 'fixture-exact') ([System.Diagnostics.Stopwatch]::StartNew())
@@ -109,7 +141,7 @@ Assert-Case (-not $r.invalidStream -and $null -eq $r.completionTokens -and $r.fi
 $r = Observe ($visible + $stop + $usage.TrimEnd())
 Assert-Case ($r.invalidStream -and $null -eq $r.completionTokens) 'undispatched usage cannot count'
 $r = Observe ($visible + $stop + $usage.TrimEnd() + "`n" + $usage + $done)
-Assert-Case ($r.invalidStream -and $null -eq $r.completionTokens) 'multi-data usage cannot count'
+Assert-Case ($r.invalidStream -and $null -eq $r.completionTokens) 'two JSON documents in one dispatched usage event cannot count'
 $r = Observe ($visible + $stop + $usage + 'data: {"error":{"message":"fixture refused"}}' + "`n`n" + $done)
 Assert-Case ($r.invalidStream -and $r.text.ToString() -ceq 'sample') 'explicit error keeps visible diagnostics but invalidates evidence'
 $r = Observe ($visible + $stop + $usage + $newUsage + $done)

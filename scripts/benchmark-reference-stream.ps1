@@ -91,8 +91,9 @@ function Get-ReferenceChatUri([object]$Case) {
     return [uri]("$($Case.BaseUrl)/v1/chat/completions")
 }
 
-# Decode only dispatched one-data OpenAI SSE message events. The transport is
-# supplied separately so this exact evidence path can be tested without sockets.
+# Decode only a dispatched OpenAI SSE message with one JSON document.
+# Standard data fields may span lines; the transport is supplied separately
+# so this exact evidence path can be tested without sockets.
 function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
     [System.Diagnostics.Stopwatch]$Clock, [int]$TokenLimit, [int]$DeadlineSeconds, [string]$ExpectedModel = '') {
     $outcome = @{
@@ -108,7 +109,10 @@ function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
     $missingCompletionId = $false
     $eventName = ''
     $fields = 0
-    $data = ''
+    $maximumFields = 32
+    $maximumEventCharacters = 128 * 1024
+    $overflow = $false
+    $pendingData = [System.Text.StringBuilder]::new()
     while ($true) {
         $remainingMs = [int][Math]::Ceiling($DeadlineSeconds * 1000 - $Clock.Elapsed.TotalMilliseconds)
         if ($remainingMs -le 0) { throw 'Streaming request exceeded its total deadline.' }
@@ -125,8 +129,18 @@ function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
                 $eventName = $line.Substring(6) -creplace '^ ', ''
             }
             elseif ($line -ceq 'data' -or $line.StartsWith('data:', [StringComparison]::Ordinal)) {
-                if ($fields -eq 0) { $data = if ($line.Length -gt 4) { $line.Substring(5).Trim() } else { '' } }
-                $fields = [Math]::Min(2, 1 + $fields)
+                $offset = if ($line.Length -gt 4) { 5 } else { 4 }
+                if ($offset -lt $line.Length -and $line[$offset] -ceq ' ') { $offset++ }
+                $length = $line.Length - $offset
+                $newline = if ($fields -gt 0) { 1 } else { 0 }
+                if ($fields -ge $maximumFields -or $length -gt ($maximumEventCharacters - $pendingData.Length - $newline)) {
+                    $overflow = $true
+                }
+                if (-not $overflow) {
+                    if ($newline -eq 1) { $null = $pendingData.Append([char]10) }
+                    $null = $pendingData.Append($line, $offset, $length)
+                }
+                $fields = [Math]::Min($maximumFields + 1, 1 + $fields)
             }
             continue
         }
@@ -135,9 +149,13 @@ function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
         if ($eventName -ceq 'error' -and $fields -gt 0) { $outcome.invalidStream = $true }
         $eventName = ''
         $eventFields = $fields
+        $eventOverflow = $overflow
+        $data = if ($message -and $eventFields -gt 0 -and -not $eventOverflow) { $pendingData.ToString().Trim() } else { '' }
         $fields = 0
+        $overflow = $false
+        $null = $pendingData.Clear()
         if (-not $message -or $eventFields -eq 0) { continue }
-        if ($eventFields -ne 1 -or $data.Length -eq 0) { $outcome.invalidStream = $true; continue }
+        if ($eventOverflow -or $data.Length -eq 0) { $outcome.invalidStream = $true; continue }
         if ($data -ceq '[DONE]') { break }
 
         try {
