@@ -397,6 +397,18 @@ public sealed partial class ChatView
             var seekMiddle = VideoReviewButton(T("Preview selection midpoint", "Anteprima a metà selezione"));
             AutomationProperties.SetAutomationId(seekMiddle, "Chat_VideoRange_SeekMiddle");
             marks.Children.Add(seekMiddle);
+            var cutContextButtons = new AdaptiveVideoReviewPanel();
+            var aroundStart = VideoReviewButton(T("Preview around start cut", "Anteprima attorno al taglio iniziale"));
+            var aroundEnd = VideoReviewButton(T("Preview around end cut", "Anteprima attorno al taglio finale"));
+            AutomationProperties.SetAutomationId(aroundStart, "Chat_VideoRange_ContextStartCut");
+            AutomationProperties.SetAutomationId(aroundEnd, "Chat_VideoRange_ContextEndCut");
+            string cutHelp = T("Play up to one second on each side of this cut, within the video. No marks change and no file is saved.",
+                "Riproduce fino a un secondo per lato del taglio, entro i limiti del video. I marcatori non cambiano e nessun file viene salvato.");
+            AutomationProperties.SetHelpText(aroundStart, cutHelp);
+            AutomationProperties.SetHelpText(aroundEnd, cutHelp);
+            cutContextButtons.Children.Add(aroundStart);
+            cutContextButtons.Children.Add(aroundEnd);
+
             var wholeVideo = VideoReviewButton(T("Select whole video", "Seleziona tutto il video"));
             AutomationProperties.SetAutomationId(wholeVideo, "Chat_VideoRange_SelectWhole");
             AutomationProperties.SetHelpText(wholeVideo, T("Set both marks to the video bounds at millisecond precision. Longer selections can be previewed but not saved as clips.",
@@ -491,6 +503,7 @@ public sealed partial class ChatView
             content.Children.Add(video);
             content.Children.Add(toolbar);
             content.Children.Add(marks);
+            content.Children.Add(cutContextButtons);
             content.Children.Add(wholeVideo);
             content.Children.Add(clipLength);
             content.Children.Add(applyLength);
@@ -512,6 +525,7 @@ public sealed partial class ChatView
 
             TimeSpan duration = TimeSpan.Zero;
             ChatVideoRange? playing = null;
+            ChatVideoCutContext? playingCutContext = null;
             ChatVideoClipRequest? clipToSave = null;
             ChatVideoFrameRequest? frameToSave = null;
             bool closed = false, release = false, settingMarks = false;
@@ -583,6 +597,7 @@ public sealed partial class ChatView
                     return;
                 }
                 playing = null;
+                StopCutContext();
                 frameToSave = CaptureFrameRequest();
                 if (frameToSave is null)
                 {
@@ -811,10 +826,97 @@ public sealed partial class ChatView
                 if (!PrepareCalculatedRange(centered)) return;
                 SetRangeMarks(centered);
             };
+            aroundStart.Click += (_, _) => PreviewCutContext(atStart: true);
+            aroundEnd.Click += (_, _) => PreviewCutContext(atStart: false);
+
+            bool OwnsCutPlayer() => !closed && !release && OriginallySelected()
+                && ReferenceEquals(video.MediaPlayer, player) && ReferenceEquals(player.Source, source);
+
+            void PreviewCutContext(bool atStart)
+            {
+                var button = atStart ? aroundStart : aroundEnd;
+                TimeSpan reviewedDuration = duration;
+                string reviewedStart = startField.Text, reviewedEnd = endField.Text;
+                if (!button.IsEnabled || !CanSeekReviewedTimeline()
+                    || ChatVideoCutContext.Capture(reviewedDuration, reviewedStart, reviewedEnd, atStart) is not { } context) return;
+
+                bool Current() => OwnsCutPlayer() && CanSeekReviewedTimeline() && duration == reviewedDuration
+                    && startField.Text == reviewedStart && endField.Text == reviewedEnd;
+                try
+                {
+                    if (!Current()) return;
+                    playing = null;
+                    playingCutContext = null;
+                    bool started = context.TryStart(Current, () => player.PlaybackSession.NaturalDuration,
+                        player.Pause, position => player.PlaybackSession.Position = position, () =>
+                        {
+                            playingCutContext = context;
+                            player.Play();
+                        });
+                    if (!started || playingCutContext != context)
+                    {
+                        StopCutContext(mayBePlaying: true);
+                        if (Current())
+                            status.Text = T("The cut context could not be played. Your marks were kept.",
+                                "Impossibile riprodurre il contesto del taglio. I marcatori sono rimasti invariati.");
+                        return;
+                    }
+                    string first = ChatVideoRangePolicy.FormatMark(context.Window.Start);
+                    string last = ChatVideoRangePolicy.FormatMark(context.Window.End);
+                    string cut = ChatVideoRangePolicy.FormatMark(context.Cut);
+                    status.Text = T($"Preview window: {first}–{last} s, cut at {cut} s. Marks are unchanged.",
+                        $"Intervallo di anteprima: {first}–{last} s, taglio a {cut} s. I marcatori sono invariati.");
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    StopCutContext();
+                }
+            }
+
+            void StopCutContext(bool mayBePlaying = false)
+            {
+                bool hadContext = playingCutContext.HasValue;
+                playingCutContext = null;
+                if (closed || release || (!hadContext && !mayBePlaying)) return;
+                try
+                {
+                    // Never pause a replacement player or source by inference.
+                    if (ReferenceEquals(video.MediaPlayer, player) && ReferenceEquals(player.Source, source))
+                        player.Pause();
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    // If the decoder cannot pause, release only this exact
+                    // preview; a replacement must remain untouched.
+                    try
+                    {
+                        if (ReferenceEquals(video.MediaPlayer, player) && ReferenceEquals(player.Source, source)) Release();
+                    }
+                    catch (Exception releaseError) when (releaseError is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+                }
+            }
+
+            void ObserveCutContext()
+            {
+                if (playingCutContext is not { } context) return;
+                bool Current() => OwnsCutPlayer() && CanSeekReviewedTimeline() && duration == context.Duration
+                    && ReadRange() == context.Marks && playingCutContext == context;
+                try
+                {
+                    if (!Current() || !context.ContainsPlaybackPosition(player.PlaybackSession.Position) || !Current())
+                        StopCutContext();
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    StopCutContext();
+                }
+            }
+
             play.Click += (_, _) =>
             {
                 if (!play.IsEnabled || !CanSeekReviewedTimeline() || ReadRange() is not { } range) return;
-                bool boundedPlaybackMayBeActive = playing.HasValue;
+                bool boundedPlaybackMayBeActive = playing.HasValue || playingCutContext.HasValue;
+                playingCutContext = null;
                 try
                 {
                     player.PlaybackSession.Position = range.Start;
@@ -847,6 +949,7 @@ public sealed partial class ChatView
             player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() =>
             {
                 if (closed || release || !StillInChat()) return;
+                StopCutContext();
                 keptMarks.Clear();
                 ClearCalculatedUndo();
                 duration = player.PlaybackSession.NaturalDuration;
@@ -874,10 +977,12 @@ public sealed partial class ChatView
             {
                 if (closed || release || !StillInChat()) return;
                 duration = TimeSpan.Zero;
+                StopCutContext();
                 keptMarks.Clear();
                 ClearCalculatedUndo();
                 playing = null;
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
+                aroundStart.IsEnabled = aroundEnd.IsEnabled = false;
                 seekStart.IsEnabled = seekEnd.IsEnabled = seekMiddle.IsEnabled = previewFrame.IsEnabled = centerSelection.IsEnabled = false;
                 setStartFromFrame.IsEnabled = setEndFromFrame.IsEnabled = false;
                 removeAudio.IsEnabled = frameField.IsEnabled = markFrame.IsEnabled = wholeVideo.IsEnabled = false;
@@ -895,6 +1000,7 @@ public sealed partial class ChatView
                     Interlocked.Exchange(ref updatePending, 0);
                     if (closed || release) return;
                     if (GamingManager.Current.IsActive || !StillInChat()) { Release(); return; }
+                    ObserveCutContext();
                     ObserveBoundedPlayback();
                     // With no typed frame time, Save follows the current playhead.
                     // Refresh only in this already coalesced, visit-owned callback.
@@ -1103,6 +1209,9 @@ public sealed partial class ChatView
                 setStartFromFrame.IsEnabled = ReadFrameBoundaryProposal(start: true).HasValue;
                 setEndFromFrame.IsEnabled = ReadFrameBoundaryProposal(start: false).HasValue;
                 play.IsEnabled = CanSeekReviewedTimeline() && ReadRange().HasValue;
+                aroundStart.IsEnabled = canSeek && ChatVideoCutContext.Capture(duration, startField.Text, endField.Text, atStart: true).HasValue;
+                aroundEnd.IsEnabled = canSeek && ChatVideoCutContext.Capture(duration, startField.Text, endField.Text, atStart: false).HasValue;
+
                 seekStart.IsEnabled = canSeek && ChatVideoRangePolicy.ResolvePreviewPosition(duration, startField.Text).HasValue;
                 seekEnd.IsEnabled = canSeek && ChatVideoRangePolicy.ResolvePreviewPosition(duration, endField.Text).HasValue;
                 seekMiddle.IsEnabled = canSeek && ChatVideoRangePolicy.ResolveSelectionMidpoint(duration, ReadRange()).HasValue;
@@ -1122,6 +1231,7 @@ public sealed partial class ChatView
                 try
                 {
                     playing = null;
+                    playingCutContext = null;
                     player.Pause();
                     if (!CanSeekReviewedTimeline() || duration != reviewedDuration) return;
                     player.PlaybackSession.Position = position;
@@ -1136,6 +1246,7 @@ public sealed partial class ChatView
             void ReviewMarks()
             {
                 if (settingMarks || closed || release || GamingManager.Current.IsActive || !StillInChat()) return;
+                StopCutContext();
                 RefreshSeekButtons();
                 RefreshLengthButton();
                 RefreshShiftButton();
@@ -1161,6 +1272,7 @@ public sealed partial class ChatView
             {
                 if (release) return;
                 release = true;
+                playingCutContext = null;
                 keptMarks.Clear();
                 ClearCalculatedUndo();
                 playing = null;
@@ -1169,6 +1281,7 @@ public sealed partial class ChatView
                 try { player.Source = null; }
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
+                aroundStart.IsEnabled = aroundEnd.IsEnabled = false;
                 seekStart.IsEnabled = seekEnd.IsEnabled = seekMiddle.IsEnabled = previewFrame.IsEnabled = centerSelection.IsEnabled = false;
                 setStartFromFrame.IsEnabled = setEndFromFrame.IsEnabled = false;
                 removeAudio.IsEnabled = frameField.IsEnabled = markFrame.IsEnabled = wholeVideo.IsEnabled = false;

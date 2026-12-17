@@ -1,3 +1,8 @@
+## 2026-12-17 — Preview surrounding context at an exact video cut
+
+- The existing local viewer can preview up to a second on either side of the selected start or end cut, limited by the actual reviewed video bounds. Show the requested bounded interval and preserve the original trim marks, audio and existing export behavior. Recheck exact current source/player/window/marks and duration before pause, seek and play; retirement or same-duration replacement cannot authorize further playback and no automatic replay is introduced.
+- Validation: 171/171 linked managed policy/wiring checks (151 existing plus 20 new, with the new route invariant absent on the exact parent), three source syntax passes and active execution-plan contract 7/7. Live WIC/MediaPlayer/WinUI and review timing: NOT RUN.
+
 ## 2026-12-17 — Jump from a reviewed match to its exact saved lines
 
 - BIC-10: An already-attested repository-wide saved match with an exact indexed line can open the indexed line window directly. The same Core and immutable match must remain current, and the window must still contain the same declaration. Back restores the original result list without another query. Ordinary legacy browse stays available without the new jump. No worktree file is opened, and neither indexing nor a replacement Core starts.

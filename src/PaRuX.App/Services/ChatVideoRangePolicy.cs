@@ -15,6 +15,58 @@ internal readonly record struct ChatVideoRange(TimeSpan Start, TimeSpan End)
     internal bool HasEnded(TimeSpan current) => current >= End;
 }
 
+/// <summary>The cut context window is only a playback review, never a new range selection.</summary>
+internal readonly record struct ChatVideoCutContext
+{
+    private ChatVideoCutContext(TimeSpan duration, ChatVideoRange marks, TimeSpan cut, ChatVideoRange window) =>
+        (Duration, Marks, Cut, Window) = (duration, marks, cut, window);
+
+    internal TimeSpan Duration { get; }
+    internal ChatVideoRange Marks { get; }
+    internal TimeSpan Cut { get; }
+    internal ChatVideoRange Window { get; }
+
+    internal static ChatVideoCutContext? Capture(TimeSpan duration, string start, string end, bool atStart)
+    {
+        if (ChatVideoRangePolicy.ResolveEdits(duration, start, end) is not { } marks) return null;
+        TimeSpan cut = atStart ? marks.Start : marks.End;
+        var context = TimeSpan.FromSeconds(1);
+        // Report only at the precision shown in the review, without crossing a
+        // decoder end that may include a fractional millisecond.
+        var visibleEnd = TimeSpan.FromTicks(duration.Ticks - duration.Ticks % TimeSpan.TicksPerMillisecond);
+        TimeSpan first = cut > context ? cut - context : TimeSpan.Zero;
+        TimeSpan last = cut + context < visibleEnd ? cut + context : visibleEnd;
+        return ChatVideoRangePolicy.Resolve(duration, first, last) is { } window
+            ? new(duration, marks, cut, window) : null;
+    }
+
+    // Each decoder action can retire the current clip even if the replacement
+    // reports the same duration. Authorize every action against actual ownership.
+    internal bool TryStart(Func<bool> ownsReview, Func<TimeSpan> readDuration,
+        Action pause, Action<TimeSpan> seek, Action play)
+    {
+        if (!ChatVideoRangePolicy.SupportsDuration(Duration)) return false;
+        TimeSpan reviewed = Duration;
+        bool Current() => ownsReview() && readDuration() == reviewed && ownsReview();
+        try
+        {
+            if (!Current()) return false;
+            pause();
+            if (!Current()) return false;
+            seek(Window.Start);
+            if (!Current()) return false;
+            play();
+            return Current();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            return false;
+        }
+    }
+
+    internal bool ContainsPlaybackPosition(TimeSpan position) => position >= Window.Start && position < Window.End;
+}
+
 internal readonly record struct ChatVideoClipRequest(ChatVideoRange Range, bool RemoveAudio, TimeSpan ReviewedDuration);
 
 internal readonly record struct ChatVideoFrameRequest(TimeSpan Position, TimeSpan Duration, int Width, int Height);
