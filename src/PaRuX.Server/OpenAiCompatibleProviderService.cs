@@ -654,8 +654,8 @@ public sealed class OpenAiCompatibleProviderService
                 yield break;
             }
 
-            using var reader = new StreamReader(body, Encoding.UTF8);
-            var bounded = new BoundedSseLineReader(reader);
+            using var responseBody = body;
+            var bounded = new ExternalChatSseUtf8Reader(responseBody);
             var dispatch = new ExternalChatSseDispatch();
             int total = 0;
             bool finished = false;
@@ -675,6 +675,11 @@ public sealed class OpenAiCompatibleProviderService
                     readError = gaming.Triggered
                         ? GamingStopped
                         : target.DisplayName + " stopped answering (no data for " + (int)IdleTimeout.TotalSeconds + " seconds).";
+                }
+                catch (DecoderFallbackException)
+                {
+                    frame = null;
+                    readError = target.DisplayName + " returned invalid UTF-8 while answering.";
                 }
                 catch (SseLineTooLongException)
                 {

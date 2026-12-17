@@ -1,3 +1,8 @@
+## 2026-12-17 — Decode external chat stream lines without corrupting accounting
+
+- BIC-11: The external compatible stream frames bounded byte lines before strict UTF-8 decoding. Corruption interrupts the stream without certifying usage or replacing invalid bytes with display text, while complete earlier events remain available even in the same transport read. One leading UTF-8 BOM, exact line endings, multilingual content and existing idle/deadline limits remain supported.
+- Validation: 188/188 focused offline reader, usage and dispatch cases vs 184/188 exact prior behavior, including two isolated cases for the exact production iterator loop. Active execution-plan contract 7/7. Live provider/network, real inference and Windows acceptance: NOT RUN.
+
 ## 2026-12-17 — Find one exact earlier Corporate audit entry
 
 - Corporate Settings can explicitly verify a known older sequence while retaining the current verified head, exact already-running Core peer and current review visit. The existing bounded read-only endpoint response is validated as a complete redacted page; only the selected entry's exact sequence, UTC and fixed category are displayed separately. No unrelated rows kept, new auth or backend route, auto-start, fallback, sequential-cursor change, or named-account decision.
