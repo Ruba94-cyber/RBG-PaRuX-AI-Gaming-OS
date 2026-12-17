@@ -165,6 +165,31 @@ public sealed class ModelDiscoverPolicyTests
             case "unrelated": live.Remove("unrelated"); break;
         }
         Assert.Equal(remains, review.MatchesCurrent(Read));
+        live["first"] = first;
+        live["second"] = second;
+        Assert.Equal(remains, review.MatchesCurrent(Read));
+        Assert.NotNull(DiscoverMeasuredShortlistScope.Capture([first.Target, second.Target], Read));
+    }
+
+    [Fact]
+    public void An_observed_shortlist_withdrawal_cannot_reopen_manual_review_when_the_same_receipt_returns()
+    {
+        var now = new DateTimeOffset(2026, 12, 12, 12, 0, 0, TimeSpan.Zero);
+        var selected = ShortlistReceipt("first", 'a', "job-first");
+        var pinned = new GeneralChatCandidateReview(selected.Target, now.UtcDateTime,
+            "mit", "declared", "mit", now.UtcDateTime, false, false, null);
+        selected = selected with { PinnedObservation = pinned };
+        DiscoverMeasuredReviewReceipt? current = selected;
+        DiscoverMeasuredReviewReceipt? Read(string _) => current;
+        var scope = Assert.IsType<DiscoverMeasuredShortlistScope>(
+            DiscoverMeasuredShortlistScope.Capture([selected.Target], Read, allowWithoutJob: true));
+
+        Assert.Same(pinned, scope.SelectManualReview(selected.Target.CandidateKey, now, now, Read));
+        current = null;
+        Assert.Null(scope.SelectManualReview(selected.Target.CandidateKey, now, now, Read));
+        current = selected;
+        Assert.Null(scope.SelectManualReview(selected.Target.CandidateKey, now, now, Read));
+        Assert.False(scope.MatchesCurrent(_ => throw new InvalidOperationException("Retired reviews do not reread evidence.")));
     }
 
     [Fact]

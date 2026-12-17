@@ -178,6 +178,7 @@ internal sealed class DiscoverMeasuredShortlistScope
     }
 
     private readonly DiscoverMeasuredReviewReceipt[] _reviewed;
+    private bool _retired;
 
     private DiscoverMeasuredShortlistScope(DiscoverMeasuredReviewReceipt[] reviewed) => _reviewed = reviewed;
 
@@ -199,8 +200,14 @@ internal sealed class DiscoverMeasuredShortlistScope
         return new(receipts);
     }
 
-    internal bool MatchesCurrent(Func<string, DiscoverMeasuredReviewReceipt?> read) =>
-        _reviewed.All(item => read(item.Target.CandidateKey) == item);
+    internal bool MatchesCurrent(Func<string, DiscoverMeasuredReviewReceipt?> read)
+    {
+        if (_retired) return false;
+        // An observed withdrawal or replacement ends this review. A later
+        // equal snapshot cannot restore the custody of an earlier comparison.
+        _retired = !_reviewed.All(item => read(item.Target.CandidateKey) == item);
+        return !_retired;
+    }
 
     internal static bool IsManualReviewFresh(DateTimeOffset? verifiedUtc, DateTimeOffset now) =>
         verifiedUtc is { } verified && verified.Offset == TimeSpan.Zero && now.Offset == TimeSpan.Zero

@@ -1,3 +1,9 @@
+## 2026-12-17 — Retire a measured shortlist once its evidence changes
+
+Observed replacement or withdrawal of a reviewed receipt invalidates the existing comparison and its manual handoff, even if an equal snapshot later returns. Unrelated inventory changes remain inert. Exact scoped policy/xUnit fixtures: 14/14 versus 8/14 before the fix. Release-plan contracts: 7/7. Live WinUI, provider, benchmark and AUTO: NOT RUN and unchanged.
+
+Base `fbc2c3a3c`.
+
 ## 2026-12-17 — Navigate exact direct local functions in C# static constructors
 
 The bounded syntax projection adds physical locations for direct local functions in unique static initializers after existing declarations, without evaluating code or publishing nested/lambda locals or case aliases. The C#-only epoch backfills compatible unchanged files and preserves IDs. Exact Roslyn and temporary SQLite: 13/13 versus 11/13; existing conversion controls unchanged. Release-plan contracts: 7/7. Live WinUI, LSP and native 50,000-file benchmark: NOT RUN.
