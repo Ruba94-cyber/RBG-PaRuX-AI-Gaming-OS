@@ -484,6 +484,21 @@ public sealed partial class ChatView
         image.PointerCanceled += EndDrag;
         image.PointerCaptureLost += EndDrag;
 
+        PrintableStlViewport.RevisionReviewSelection? reviewed = null;
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            reviewed = CaptureRevisionReview(hole: true);
+            if (reviewed is null) args.Cancel = true;
+        };
+        dialog.SecondaryButtonClick += (_, args) =>
+        {
+            reviewed = CaptureRevisionReview(hole: false);
+            if (reviewed is null) args.Cancel = true;
+        };
+        PrintableStlViewport.RevisionReviewSelection? CaptureRevisionReview(bool hole) =>
+            PrintableStlViewport.RevisionReviewSelection.Capture(hole, !closed && scope.IsCurrent(), canEdit,
+                ruler.IsChecked == true, pick.IsChecked == true, IsTopView(), picked);
+
         Draw();
         ContentDialogResult choice;
         try { choice = await scope.ShowAsync(dialog); }
@@ -496,22 +511,19 @@ public sealed partial class ChatView
         }
         finally { closed = true; }
 
+        // Confirm only the option and projected center captured by the
+        // actual button event, never later changes to the preview controls.
         if (!scope.IsCurrent() || ruler.IsChecked == true) return;
-        if (!canEdit) return;
-        if (choice == ContentDialogResult.Primary)
+        if (reviewed is not { } exact) return;
+        if (choice == ContentDialogResult.Primary && exact.Hole)
         {
-            if (pick.IsChecked == true && !picked.HasValue) return;
-            string? instruction = null;
-            if (picked is { } point)
-            {
-                if (!canEdit || !IsTopView() || pick.IsChecked != true) return;
-                instruction = T(
-                    FormattableString.Invariant($"Add a 5 mm through hole at X={point.X:0.#} Y={point.Y:0.#} mm"),
-                    FormattableString.Invariant($"Aggiungi un foro passante da 5 mm a X={point.X:0.#} Y={point.Y:0.#} mm"));
-            }
+            string? instruction = exact.PickedCenter is { } point
+                ? T(FormattableString.Invariant($"Add a 5 mm through hole at X={point.X:0.#} Y={point.Y:0.#} mm"),
+                    FormattableString.Invariant($"Aggiungi un foro passante da 5 mm a X={point.X:0.#} Y={point.Y:0.#} mm"))
+                : null;
             await ShowPrintableRevisionAsync(scope, hole: true, initialInstruction: instruction);
         }
-        else if (choice == ContentDialogResult.Secondary) await ShowPrintableRevisionAsync(scope, hole: false);
+        else if (choice == ContentDialogResult.Secondary && !exact.Hole) await ShowPrintableRevisionAsync(scope, hole: false);
 
         void Draw()
         {

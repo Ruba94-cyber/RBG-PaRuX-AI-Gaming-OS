@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep the STL revision handoff tied to the clicked control and center
+
+The existing STL preview captures the exact hole/height choice and projected hole center in the clicked button event, then uses that immutable view within the same review scope. Missing or invalid picks do not fall through to a default position. Existing explicit revision consent and saved copy checks stay separate. Source-linked selected cases passed 46/46, four complete C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI, slicer, real STL modification or save ran.
+
+Base `952dfc435`.
+
 ## 2026-12-17 — Validate the complete exact plan before claiming a backup matches
 
 The existing folder-match and restore-confirmation paths use the same immutable and bounded preview, matched on backup ID and canonical fingerprint. Unknown, duplicated, unsafe, missing and over-budget rows are refused. Zero-byte files remain valid and the existing explicit restore confirmation and Core request are unchanged. Source-linked selected cases passed 36/36 vs 22/36, three complete C# files parsed cleanly and release-plan contracts passed 7/7. No native Windows, live save data or restore operation ran.

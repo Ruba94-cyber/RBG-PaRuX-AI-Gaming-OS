@@ -350,7 +350,7 @@ public sealed class PrintableStlElevationRulerTests
         Assert.Contains("Chat_Printable_BottomView", view);
         Assert.Contains("axis: PrintableStlViewport.AxisView.Bottom", view);
         Assert.Contains("if (!IsTopView() && pick.IsChecked == true) pick.IsChecked = false;", view);
-        Assert.Contains("if (!canEdit || !IsTopView() || pick.IsChecked != true) return;", view);
+        Assert.Contains("ruler.IsChecked == true, pick.IsChecked == true, IsTopView(), picked);", view);
     }
 
     [Theory]
@@ -424,7 +424,7 @@ public sealed class PrintableStlElevationRulerTests
         Assert.Contains("picked = scene.PickTop", selection);
         Assert.Contains("dialog.IsPrimaryButtonEnabled = picked.HasValue;", selection);
         Assert.DoesNotContain("ShowPrintableRevisionAsync", selection);
-        Assert.Contains("if (!canEdit || !IsTopView() || pick.IsChecked != true) return;", view);
+        Assert.Contains("ruler.IsChecked == true, pick.IsChecked == true, IsTopView(), picked);", view);
     }
 
     [Theory]
@@ -481,7 +481,7 @@ public sealed class PrintableStlElevationRulerTests
         Assert.Contains("Chat_Printable_RearView", view);
         Assert.Contains("axis: PrintableStlViewport.AxisView.Rear", view);
         Assert.Contains("if (!IsTopView() && pick.IsChecked == true) pick.IsChecked = false;", view);
-        Assert.Contains("if (!canEdit || !IsTopView() || pick.IsChecked != true) return;", view);
+        Assert.Contains("ruler.IsChecked == true, pick.IsChecked == true, IsTopView(), picked);", view);
     }
 
     [Theory]
@@ -538,7 +538,7 @@ public sealed class PrintableStlElevationRulerTests
         Assert.Contains("Chat_Printable_OppositeSideView", view);
         Assert.Contains("axis: PrintableStlViewport.AxisView.OppositeSide", view);
         Assert.Contains("if (!IsTopView() && pick.IsChecked == true) pick.IsChecked = false;", view);
-        Assert.Contains("if (!canEdit || !IsTopView() || pick.IsChecked != true) return;", view);
+        Assert.Contains("ruler.IsChecked == true, pick.IsChecked == true, IsTopView(), picked);", view);
     }
 
     private static byte[] Cuboid()

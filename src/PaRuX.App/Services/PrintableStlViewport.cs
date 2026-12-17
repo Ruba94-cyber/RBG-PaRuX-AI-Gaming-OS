@@ -487,6 +487,19 @@ internal sealed class PrintableStlViewport
         return (x, y);
     }
 
+    internal readonly record struct RevisionReviewSelection(bool Hole, Vector2? PickedCenter)
+    {
+        internal static RevisionReviewSelection? Capture(
+            bool hole, bool ownsReview, bool canEdit, bool rulerActive, bool pickActive, bool isTopView, Vector2? picked)
+        {
+            if (!ownsReview || !canEdit || rulerActive) return null;
+            if (!hole) return new(false, null);
+            if (!pickActive) return picked is null ? new(true, null) : null;
+            return isTopView && picked is { } point && float.IsFinite(point.X) && float.IsFinite(point.Y)
+                ? new(true, point) : null;
+        }
+    }
+
     internal readonly record struct TopRuler((double X, double Y)? First = null, (double X, double Y)? Second = null)
     {
         internal TopRuler Add((double X, double Y) point) =>
