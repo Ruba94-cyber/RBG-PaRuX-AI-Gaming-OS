@@ -1,9 +1,54 @@
+using PaRuX.Services;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
 
 public sealed class GlbCameraContinuityWiringTests
 {
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    [InlineData(6)]
+    public void Fitting_resets_zoom_and_pan_without_rotating_the_current_view(int direction)
+    {
+        var camera = new LocalGlbPreviewCamera(-38, 67, 2.4, direction, new(43, -19));
+        var fitted = camera.FitFrame(true, false, () => true)!.Value;
+        Assert.Equal(camera with { Zoom = 1, Pan = System.Numerics.Vector2.Zero }, fitted);
+        Assert.Equal(fitted, fitted.FitFrame(true, false, () => true));
+    }
+
+    [Fact]
+    public void Fitting_refuses_detached_dragging_retired_or_unknown_views()
+    {
+        var camera = new LocalGlbPreviewCamera(-38, 67, 2.4, 5, new(43, -19));
+        Assert.Null(camera.FitFrame(false, false, () => true));
+        Assert.Null(camera.FitFrame(true, true, () => true));
+        Assert.Null(camera.FitFrame(true, false, () => false));
+        Assert.Null((camera with { Direction = -1 }).FitFrame(true, false, () => true));
+        Assert.NotNull(camera.FitFrame(true, false, null));
+    }
+
+    [Fact]
+    public void Fit_control_uses_current_camera_without_changing_review_or_comparison_selection()
+    {
+        const string relative = "src/PaRuX.App/Services/LocalGlbPreviewPanel.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        Assert.Contains("automationPrefix + \"_FitView\"", view);
+        int start = view.IndexOf("fit.Click +=", StringComparison.Ordinal);
+        int end = view.IndexOf("center.Click +=", start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string handler = view[start..end];
+        Assert.Contains("yaw.Value, pitch.Value, zoom.Value, view.SelectedIndex, pan", handler);
+        Assert.Contains("FitFrame(result.IsLoaded && result.Parent != null, pointer.HasValue, ownsPreview)", handler);
+        Assert.Contains("ApplyCamera(fitted)", handler);
+        Assert.DoesNotContain("showOriginal", handler);
+        Assert.DoesNotContain("keepModelPositions", handler);
+        Assert.DoesNotContain("Save", handler);
+    }
+
     [Fact]
     public void Hiding_the_cached_chat_retires_glb_picker_preview_and_save_for_that_visit()
     {

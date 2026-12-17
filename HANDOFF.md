@@ -1,3 +1,9 @@
+## 2026-12-17 — Fit the GLB frame without changing the existing review
+
+The GLB preview can fit and center the model without rotating it or switching the comparison. The camera policy is isolated from WinUI. The real server test project now explicitly compiles the pure camera, direction and goal-preview ownership types; MSBuild item evaluation verified source inclusion without the panel. Focused exact production-source managed/wiring: 22/22. Release-plan contracts: 7/7. Live WinUI/renderer and complete solution build: NOT RUN.
+
+Base `58c9f6447`.
+
 ## 2026-12-17 — Reject ambiguous outcome and counter identities in shared TRX evidence
 
 The common bounded TRX reader rejects alternate case/namespace representations of consumed result-summary, counter and result-row evidence. Unrelated extensions and legacy missing identity are unchanged. Existing suite plus eight new synthetic cases passed; six false passes reproduce on the prior parser. Adjacent DPI evidence: 97/97. Release-plan contracts: 7/7. Live VSTest execution, Windows and native acceptance: NOT RUN.

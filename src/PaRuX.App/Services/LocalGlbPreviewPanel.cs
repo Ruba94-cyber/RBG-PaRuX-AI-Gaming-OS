@@ -9,17 +9,13 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Foundation;
+using Camera = PaRuX.Services.LocalGlbPreviewCamera;
 
 namespace PaRuX.Services;
 
 /// <summary>One native geometry-only control for local GLB inspection in Chat and Settings.</summary>
 internal static class LocalGlbPreviewPanel
 {
-    internal readonly record struct Camera(double Yaw, double Pitch, double Zoom, int Direction, Vector2 Pan)
-    {
-        internal static Camera Default => new(35, 55, 1, 0, default);
-    }
-
     internal sealed record PreviewControl(StackPanel Panel, Func<Camera> ReadCamera, Action<Camera> ApplyCamera);
 
     internal static StackPanel Create(PrintableStlViewport scene, Func<string, string, string> translate,
@@ -71,7 +67,17 @@ internal static class LocalGlbPreviewPanel
         AutomationProperties.SetHelpText(center, translate(
             "Reset only the camera’s pan. Keep the zoom, angle, and model unchanged.",
             "Azzera solo lo spostamento della vista. Mantieni zoom, angolo e modello invariati."));
+        var fit = new Button
+        {
+            Content = new TextBlock { Text = translate("Fit view", "Adatta vista"), TextWrapping = TextWrapping.Wrap }
+        };
+        AutomationProperties.SetAutomationId(fit, automationPrefix + "_FitView");
+        AutomationProperties.SetName(fit, translate("Fit view", "Adatta vista"));
+        AutomationProperties.SetHelpText(fit, translate(
+            "Fit and center the model without changing the viewing direction or the version shown.",
+            "Adatta e centra il modello senza cambiare la direzione di vista o la versione mostrata."));
         result.Children.Add(center);
+        result.Children.Add(fit);
         result.Children.Add(view);
         bool pending = false, applyingCamera = false;
         uint? pointer = null;
@@ -127,6 +133,13 @@ internal static class LocalGlbPreviewPanel
             Invalidate();
         };
         reset.Click += (_, _) => ApplyCamera(Camera.Default);
+        fit.Click += (_, _) =>
+        {
+            var current = new Camera(yaw.Value, pitch.Value, zoom.Value, view.SelectedIndex, pan);
+            if (current.FitFrame(result.IsLoaded && result.Parent != null, pointer.HasValue, ownsPreview) is { } fitted
+                && current != fitted)
+                ApplyCamera(fitted);
+        };
         center.Click += (_, _) =>
         {
             if (!result.IsLoaded || result.Parent == null || ownsPreview?.Invoke() == false

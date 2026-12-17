@@ -405,6 +405,9 @@
     <Compile Include="..\..\src\PaRuX.App\Services\FirstModelRecommendationPresenter.cs" Link="Onboarding\FirstModelRecommendationPresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\PrintableStlViewport.cs" Link="Media\PrintableStlViewport.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\LocalGlbPreview.cs" Link="Media\LocalGlbPreview.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\LocalGlbPreviewDirection.cs" Link="Media\LocalGlbPreviewDirection.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\LocalGlbPreviewCamera.cs" Link="Media\LocalGlbPreviewCamera.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\GoalAutomationPreviewVisit.cs" Link="Automation\GoalAutomationPreviewVisit.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\LocalGlbOrientation.cs" Link="Media\LocalGlbOrientation.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatImageCropGeometry.cs" Link="Media\ChatImageCropGeometry.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatImageViewerPolicy.cs" Link="Media\ChatImageViewerPolicy.cs" />
