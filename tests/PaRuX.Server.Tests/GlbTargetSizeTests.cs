@@ -446,6 +446,102 @@ public sealed class GlbTargetSizeTests
         Assert.Equal(snapshot, source);
     }
 
+    [Theory]
+    [InlineData("82.5; 37; 24", true)]
+    [InlineData(" 82,5 ; 37 ; 24 ", true)]
+    [InlineData("1000000; 1; 1.5", true)]
+    [InlineData("82.50;37;24", false)]
+    [InlineData("82.5;37", false)]
+    [InlineData("82.5;37;24;5", false)]
+    [InlineData("82.5;37;0", false)]
+    [InlineData("1000000.1;37;24", false)]
+    [InlineData("82.5;\n37;24", false)]
+    [InlineData("82.5;3e1;24", false)]
+    public void Exact_xyz_accepts_only_bounded_fixed_point_axes(string text, bool expected)
+    {
+        Assert.Equal(expected, LocalGlbAxisSizes.TryParse(text, out var result));
+        if (expected)
+        {
+            Assert.True(result.IsSupported);
+            Assert.Equal(LocalGlbTargetAxis.X, result.X.Axis);
+            Assert.Equal(LocalGlbTargetAxis.Y, result.Y.Axis);
+            Assert.Equal(LocalGlbTargetAxis.Z, result.Z.Axis);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Exact_xyz_uses_only_the_indexed_geometry_and_keeps_the_original_immutable(bool unusedPoint, bool ground)
+    {
+        byte[] source = CableLabelBlank(unusedPoint), original = source.ToArray();
+        Assert.True(LocalGlbAxisSizes.TryParse("82.5;37;24", out var fitted));
+        byte[] copy = ExactAxes(source, fitted, out var placement, ground: ground, offset: new(3, 1, -2));
+        var redecoded = LocalGlbPreview.ModelBoundsMetres(LocalGlbPreview.Read(copy));
+        AssertClose(82.5, (double)redecoded.X * 1000);
+        AssertClose(37, (double)redecoded.Y * 1000);
+        AssertClose(24, (double)redecoded.Z * 1000);
+        AssertClose(40, ((double)placement.BeforeMax.X - placement.BeforeMin.X) * 1000);
+        AssertClose(82.5, ((double)placement.AfterMax.X - placement.AfterMin.X) * 1000);
+        Assert.Equal(Binary(original), Binary(copy));
+        Assert.Equal(original, source);
+        if (ground) AssertClose(1, (double)placement.AfterMin.Y * 1000);
+    }
+
+    [Fact]
+    public void Exact_xyz_refuses_degenerate_out_of_range_and_lost_float_precision_without_clamping()
+    {
+        Assert.True(LocalGlbAxisSizes.TryParse("82.5;37;24", out var fitted));
+        byte[] flat = CableLabelBlank(false);
+        int start = 28 + (int)BinaryPrimitives.ReadUInt32LittleEndian(flat.AsSpan(12));
+        for (int i = 0; i < 8; i++)
+            BinaryPrimitives.WriteSingleLittleEndian(flat.AsSpan(start + i * 12 + 8), 0.2f);
+        Assert.Throws<InvalidDataException>(() => ExactAxes(flat, fitted, out _));
+        Assert.Throws<InvalidDataException>(() => ExactAxes(CableLabelBlank(false, farFromOrigin: true), fitted, out _));
+        Assert.True(LocalGlbAxisSizes.TryParse("82.5;37;41", out var outside));
+        Assert.Throws<InvalidDataException>(() => ExactAxes(CableLabelBlank(false), outside, out _));
+    }
+
+    [Fact]
+    public void Exact_xyz_rejects_rotation_conflicting_sizing_identity_and_retired_review()
+    {
+        byte[] source = CableLabelBlank(false);
+        Assert.True(LocalGlbAxisSizes.TryParse("82.5;37;24", out var fitted));
+        Assert.Throws<InvalidDataException>(() => ExactAxes(source, fitted, out _, roll: 1));
+        Assert.Throws<InvalidDataException>(() => ExactAxes(source, fitted, out _, scale: new(110, 100, 100)));
+        Assert.Throws<InvalidDataException>(() => ExactAxes(source, fitted, out _, proportional: new(37)));
+        Assert.True(LocalGlbAxisSizes.TryParse("40;20;10", out var unchanged));
+        Assert.Throws<InvalidDataException>(() => ExactAxes(source, unchanged, out _));
+        Assert.Throws<OperationCanceledException>(() => ExactAxes(source, fitted, out _, token: new(true)));
+    }
+
+    [Fact]
+    public void Exact_xyz_controls_revoke_review_and_refuse_contradictions_until_rechecked()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.Glb.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        Assert.Contains("Chat_GLB_ExactAxisSizes_Millimetres", view);
+        Assert.Contains("exactAxisMm.TextChanged += (_, _) => Invalidate();", view);
+        Assert.Contains("currentExactSizes == exactSizes", view);
+        Assert.Contains("exactAxisSizes: exactSizes", view);
+        Assert.Contains("exactAxisMm.Text = settings.ExactAxisSizes;", view);
+        Assert.Contains("exactAxisMm.Text = string.Empty;", view);
+        Assert.Contains("Requested X × Y × Z:", view);
+        Assert.Contains("Verified from the preview copy’s geometry:", view);
+        Assert.Contains("yaw.Value != 0 || pitch.Value != 0 || roll.Value != 0", view);
+        Assert.Contains("!session.CanSaveGlbCopy(owner) || matchesReview?.Invoke() != true", view);
+    }
+
+    private static byte[] ExactAxes(byte[] bytes, LocalGlbAxisSizes target, out LocalGlbPlacement placement,
+        bool ground = false, LocalGlbOffset offset = default, int roll = 0, LocalGlbScalePercent? scale = null,
+        LocalGlbTargetSize? proportional = null, CancellationToken token = default) =>
+        LocalGlbOrientation.TransformCopy(bytes, 0, 0, scale ?? LocalGlbScalePercent.Uniform(100), roll, token,
+            ground, offset, out placement, targetSize: proportional, exactAxisSizes: target);
+
     private static byte[] Transform(byte[] input, LocalGlbTargetSize target, out LocalGlbPlacement placement,
         int roll = 0, bool useBoundsPivot = false, LocalGlbOffset offset = default, bool ground = false,
         LocalGlbScalePercent? percent = null, CancellationToken ct = default) =>

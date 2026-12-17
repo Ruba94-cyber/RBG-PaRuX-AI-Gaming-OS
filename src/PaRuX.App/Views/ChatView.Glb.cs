@@ -19,7 +19,8 @@ public sealed partial class ChatView
 {
     private sealed record GlbEditDraft(double Yaw, double Pitch, double Roll, double Scale,
         double XScale, double YScale, double ZScale, bool AxesInitialized, bool Separate,
-        bool TargetMode, string Target, int TargetAxisIndex, bool Ground, bool KeepGroundXZ, bool BoundsPivot, bool CenterXZ,
+        bool TargetMode, string Target, int TargetAxisIndex, bool ExactAxisMode, string ExactAxisSizes,
+        bool Ground, bool KeepGroundXZ, bool BoundsPivot, bool CenterXZ,
         string XOffset, string YOffset, string ZOffset);
 
     private async void PreviewLocalGlb_Click(object sender, RoutedEventArgs args) =>
@@ -315,6 +316,17 @@ public sealed partial class ChatView
             AutomationProperties.SetHelpText(targetMm, T(
                 "Enter 1 to 1000000 mm with at most one decimal using a dot or comma. Proportional resize is limited to 25%–400% and cannot be combined with separate axes. Ground placement can be applied after resizing.",
                 "Inserisci da 1 a 1000000 mm con al massimo un decimale separato da punto o virgola. La scala proporzionale è limitata al 25%–400% e non si può combinare con assi separati. Puoi appoggiare il modello a terra dopo il ridimensionamento."));
+            var exactAxisMode = new CheckBox { Content = T("Fit exact X, Y and Z dimensions (mm)", "Imposta le dimensioni esatte X, Y e Z (mm)") };
+            AutomationProperties.SetAutomationId(exactAxisMode, "Chat_GLB_ExactAxisSizes_Enable");
+            var exactAxisMm = new TextBox
+            {
+                Header = T("Exact dimensions: X; Y; Z (mm)", "Dimensioni esatte: X; Y; Z (mm)"),
+                PlaceholderText = T("82.5; 37; 64", "82,5; 37; 64"), MaxLength = 32, Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(exactAxisMm, "Chat_GLB_ExactAxisSizes_Millimetres");
+            AutomationProperties.SetHelpText(exactAxisMm, T(
+                "Use three dimensions from 1 to 1000000 mm, with at most one decimal each. Requires zero model rotation and a scale from 25% to 400% on every axis. The requested dimensions are never adjusted to fit.",
+                "Inserisci tre dimensioni da 1 a 1000000 mm, con al massimo un decimale ciascuna. La rotazione deve essere zero e la scala tra il 25% e il 400% su ogni asse. Le dimensioni richieste non vengono adattate per rientrare nei limiti."));
             var separateAxes = new CheckBox { Content = T("Scale X, Y and Z separately before rotation",
                 "Ridimensiona X, Y e Z separatamente prima della rotazione") };
             AutomationProperties.SetAutomationId(separateAxes, "Chat_GLB_IndependentScale");
@@ -390,6 +402,7 @@ public sealed partial class ChatView
             applyAngles.Click += (_, _) => ApplyExactAngles();
             content.Children.Add(targetMode); content.Children.Add(targetAxis); content.Children.Add(targetMm); content.Children.Add(separateAxes);
             content.Children.Add(scale); content.Children.Add(axes);
+            content.Children.Add(exactAxisMode); content.Children.Add(exactAxisMm);
             content.Children.Add(boundsPivot); content.Children.Add(ground); content.Children.Add(keepGroundXZ); content.Children.Add(centerXZ); content.Children.Add(displacement); content.Children.Add(review);
             content.Children.Add(restoreDraft);
             content.Children.Add(resetModel);
@@ -400,6 +413,9 @@ public sealed partial class ChatView
             targetMode.Checked += (_, _) => ScaleModeChanged();
             targetMode.Unchecked += (_, _) => ScaleModeChanged();
             targetMm.TextChanged += (_, _) => Invalidate();
+            exactAxisMode.Checked += (_, _) => ScaleModeChanged();
+            exactAxisMode.Unchecked += (_, _) => ScaleModeChanged();
+            exactAxisMm.TextChanged += (_, _) => Invalidate();
             targetAxis.SelectionChanged += (_, _) => Invalidate();
             separateAxes.Checked += (_, _) => ScaleModeChanged();
             separateAxes.Unchecked += (_, _) => ScaleModeChanged();
@@ -436,12 +452,14 @@ public sealed partial class ChatView
                 bool keepXZRequested = KeepGroundXZ();
                 bool useBoundsPivot = UsesBoundsPivot();
                 bool centerXZRequested = CentersXZ();
-                if (!TryOffset(out LocalGlbOffset offset) || !TryTarget(out LocalGlbTargetSize? target) || !HasChanges()) return;
+                if (!TryOffset(out LocalGlbOffset offset) || !TryTarget(out LocalGlbTargetSize? target)
+                    || !TryExactAxisSizes(out LocalGlbAxisSizes? exactSizes) || !HasChanges()) return;
                 Invalidate();
                 long requestedReview = reviewVersion;
                 GlbEditDraft requestedDraft = CaptureDraft();
                 bool InputsStillMatch() =>
                     reviewVersion == requestedReview && TryTarget(out LocalGlbTargetSize? currentTarget) && currentTarget == target
+                    && TryExactAxisSizes(out LocalGlbAxisSizes? currentExactSizes) && currentExactSizes == exactSizes
                     && !((int)yaw.Value != y || (int)pitch.Value != p || (int)roll.Value != r
                         || ReadScale() != percent || (ground.IsChecked == true) != groundRequested
                         || KeepGroundXZ() != keepXZRequested || UsesBoundsPivot() != useBoundsPivot || CentersXZ() != centerXZRequested
@@ -459,7 +477,7 @@ public sealed partial class ChatView
                     {
                         byte[] result = LocalGlbOrientation.TransformCopy(source, y, p, percent, r, editToken, groundRequested,
                             offset, out LocalGlbPlacement bounds, keepGroundXZ: keepXZRequested, useBoundsPivot: useBoundsPivot,
-                            targetSize: target, centerXZ: centerXZRequested);
+                            targetSize: target, centerXZ: centerXZRequested, exactAxisSizes: exactSizes);
                         editToken.ThrowIfCancellationRequested();
                         return (result, LocalGlbPreview.Read(result), bounds);
                     }, editToken);
@@ -494,6 +512,15 @@ public sealed partial class ChatView
                             System.Globalization.CultureInfo.InvariantCulture);
                         status.Text += T($"{dimension} verified within {tolerance} mm of {requested} mm.",
                             $"{dimension} verificata entro {tolerance.Replace('.', ',')} mm da {requested.Replace('.', ',')} mm.") + "\n";
+                    }
+                    if (exactSizes is { } exact)
+                    {
+                        string intended = $"{exact.X.TargetMillimetres:0.#} × {exact.Y.TargetMillimetres:0.#} × {exact.Z.TargetMillimetres:0.#}";
+                        string decoded = $"{((double)placement.AfterMax.X - placement.AfterMin.X) * 1000:0.###} × "
+                            + $"{((double)placement.AfterMax.Y - placement.AfterMin.Y) * 1000:0.###} × "
+                            + $"{((double)placement.AfterMax.Z - placement.AfterMin.Z) * 1000:0.###}";
+                        status.Text += T($"Requested X × Y × Z: {intended} mm. Verified from the preview copy’s geometry: {decoded} mm.",
+                            $"X × Y × Z richiesti: {intended} mm. Verificati sulla geometria della copia in anteprima: {decoded} mm.") + "\n";
                     }
                     if (groundRequested)
                         status.Text += T("Ground placement was verified on the visible geometry before the requested offsets.",
@@ -635,7 +662,18 @@ public sealed partial class ChatView
                 return true;
             }
 
-            LocalGlbScalePercent ReadScale() => targetMode.IsChecked == true ? LocalGlbScalePercent.Uniform(100)
+            bool TryExactAxisSizes(out LocalGlbAxisSizes? sizes)
+            {
+                sizes = null;
+                if (exactAxisMode.IsChecked != true) return true;
+                if (targetMode.IsChecked == true || separateAxes.IsChecked == true || yaw.Value != 0 || pitch.Value != 0 || roll.Value != 0
+                    || !LocalGlbAxisSizes.TryParse(exactAxisMm.Text, out LocalGlbAxisSizes parsed))
+                    return false;
+                sizes = parsed;
+                return true;
+            }
+
+            LocalGlbScalePercent ReadScale() => targetMode.IsChecked == true || exactAxisMode.IsChecked == true ? LocalGlbScalePercent.Uniform(100)
                 : separateAxes.IsChecked == true ? new((int)xScale.Value, (int)yScale.Value, (int)zScale.Value)
                 : LocalGlbScalePercent.Uniform((int)scale.Value);
 
@@ -649,9 +687,20 @@ public sealed partial class ChatView
                 }
                 bool sized = targetMode.IsChecked == true;
                 targetAxis.Visibility = targetMm.Visibility = sized ? Visibility.Visible : Visibility.Collapsed;
-                axes.Visibility = !sized && separate ? Visibility.Visible : Visibility.Collapsed;
-                scale.Visibility = !sized && !separate ? Visibility.Visible : Visibility.Collapsed;
+                bool exact = exactAxisMode.IsChecked == true;
+                exactAxisMm.Visibility = exact ? Visibility.Visible : Visibility.Collapsed;
+                axes.Visibility = !sized && !exact && separate ? Visibility.Visible : Visibility.Collapsed;
+                scale.Visibility = !sized && !exact && !separate ? Visibility.Visible : Visibility.Collapsed;
+                UpdateExactAxisControlAvailability(!busy);
                 Invalidate();
+            }
+
+            void UpdateExactAxisControlAvailability(bool enabled)
+            {
+                bool exact = exactAxisMode.IsChecked == true;
+                exactAxisMode.IsEnabled = enabled && targetMode.IsChecked != true && separateAxes.IsChecked != true;
+                targetMode.IsEnabled = separateAxes.IsEnabled = enabled && !exact;
+                exactAxisMm.IsEnabled = enabled && exact;
             }
 
             bool KeepGroundXZ() => ground.IsChecked == true && keepGroundXZ.IsChecked == true;
@@ -688,12 +737,15 @@ public sealed partial class ChatView
                     separateAxes.IsEnabled = xScale.IsEnabled = yScale.IsEnabled = zScale.IsEnabled =
                     targetMode.IsEnabled = targetMm.IsEnabled = targetAxis.IsEnabled = xOffset.IsEnabled = yOffset.IsEnabled = zOffset.IsEnabled = enabled;
                 exactAngles.IsEnabled = applyAngles.IsEnabled = enabled;
+                UpdateExactAxisControlAvailability(enabled);
             }
 
             bool HasChanges() => TryOffset(out LocalGlbOffset offset) && TryTarget(out LocalGlbTargetSize? target)
-                && (target.HasValue || (int)yaw.Value != 0 || (int)pitch.Value != 0 || (int)roll.Value != 0
+                && TryExactAxisSizes(out LocalGlbAxisSizes? exactSizes)
+                && (target.HasValue || exactSizes.HasValue || (int)yaw.Value != 0 || (int)pitch.Value != 0 || (int)roll.Value != 0
                     || !ReadScale().IsIdentity || ground.IsChecked == true || CentersXZ() || !offset.IsIdentity);
             bool HasPendingModelEdits() => revised != null || lastReviewedDraft is not null || exactAngles.Text.Length != 0 || targetMode.IsChecked == true || targetMm.Text.Length != 0 || targetAxis.SelectedIndex != 0
+                || exactAxisMode.IsChecked == true || exactAxisMm.Text.Length != 0
                 || separateAxes.IsChecked == true || yaw.Value != 0 || pitch.Value != 0 || roll.Value != 0
                 || scale.Value != 100 || xScale.Value != 100 || yScale.Value != 100 || zScale.Value != 100
                 || ground.IsChecked == true || keepGroundXZ.IsChecked == true || boundsPivot.IsChecked == true || centerXZ.IsChecked == true
@@ -701,7 +753,8 @@ public sealed partial class ChatView
 
             GlbEditDraft CaptureDraft() => new(yaw.Value, pitch.Value, roll.Value, scale.Value,
                 xScale.Value, yScale.Value, zScale.Value, axesInitialized, separateAxes.IsChecked == true,
-                targetMode.IsChecked == true, targetMm.Text, targetAxis.SelectedIndex, ground.IsChecked == true, keepGroundXZ.IsChecked == true,
+                targetMode.IsChecked == true, targetMm.Text, targetAxis.SelectedIndex, exactAxisMode.IsChecked == true, exactAxisMm.Text,
+                ground.IsChecked == true, keepGroundXZ.IsChecked == true,
                 boundsPivot.IsChecked == true, centerXZ.IsChecked == true, xOffset.Text, yOffset.Text, zOffset.Text);
 
             bool CanRestoreDraft() => lastReviewedDraft is { } reviewed && reviewed != CaptureDraft();
@@ -742,6 +795,8 @@ public sealed partial class ChatView
                     separateAxes.IsChecked = settings.Separate;
                     targetMm.Text = settings.Target;
                     targetAxis.SelectedIndex = settings.TargetAxisIndex;
+                    exactAxisMode.IsChecked = settings.ExactAxisMode;
+                    exactAxisMm.Text = settings.ExactAxisSizes;
                     yaw.Value = settings.Yaw; pitch.Value = settings.Pitch; roll.Value = settings.Roll;
                     exactAngles.Text = angleFeedback.Text = "";
                     scale.Value = settings.Scale;
@@ -768,6 +823,8 @@ public sealed partial class ChatView
                 try
                 {
                     targetMode.IsChecked = separateAxes.IsChecked = false;
+                    exactAxisMode.IsChecked = false;
+                    exactAxisMm.Text = string.Empty;
                     ground.IsChecked = keepGroundXZ.IsChecked = boundsPivot.IsChecked = centerXZ.IsChecked = false;
                     targetMm.Text = string.Empty;
                     targetAxis.SelectedIndex = 0;
@@ -810,6 +867,9 @@ public sealed partial class ChatView
                     : !TryTarget(out _)
                         ? T("Use a size from 1 to 1000000 mm, with at most one decimal and without separate axes.",
                             "Usa una dimensione da 1 a 1000000 mm, con al massimo un decimale e senza assi separati.")
+                    : !TryExactAxisSizes(out _)
+                        ? T("Enter X; Y; Z in millimetres and set all model angles to zero. Use only one sizing mode.",
+                            "Inserisci X; Y; Z in millimetri e imposta a zero tutti gli angoli. Usa una sola modalità di ridimensionamento.")
                     : HasChanges()
                         ? T("Preview the model change before saving.", "Visualizza la modifica del modello prima di salvare.")
                         : T("The original is unchanged.", "L’originale non è stato modificato.");

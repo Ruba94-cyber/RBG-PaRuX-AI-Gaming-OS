@@ -1,3 +1,8 @@
+## 2026-12-17 — Fit exact independent GLB dimensions in the viewer
+
+- The existing GLB edit/review surface can accept exact X; Y; Z in millimetres. Compute separate world-axis scales from indexed visible geometry at zero model rotation and verify all extents on the serialized copy within the existing whole/fractional tolerance. Report actual decoded values alongside requested dimensions. Invalid, flat or conflicting edits do not grant reviewed save. Original bytes and mesh payload are preserved and prior proportional/percentage operations stay separate.
+- Validation: 108/108 exact linked reader/writer and viewer wiring cases (92 existing and 16 new, exact old new wiring invariant absent), including benign synthetic geometry and offset/ground/unused vertices. Three production sources parse; active execution-plan contract 7/7. Live WinUI, filesystem save, slicer and printing: NOT RUN.
+
 ## 2026-12-17 — Find exact changed lines in the saved verified diff
 
 - BIC-09: Search literal case-sensitive text across already admitted saved insertion/deletion records, preserving exact old/new coordinates, bounded result count and explicit EOF markers. An unrenderable row offers the coordinate without clipped text. No additional Git, source, Core, Apply or clipboard action; whole/file snapshot mode stays unchanged.

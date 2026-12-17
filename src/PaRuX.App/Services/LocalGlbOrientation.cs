@@ -150,6 +150,27 @@ internal readonly record struct LocalGlbTargetSize(int Millimetres, LocalGlbTarg
     }
 }
 
+/// <summary>Three visible, independently fitted world-axis bounds without model rotation.</summary>
+internal readonly record struct LocalGlbAxisSizes(LocalGlbTargetSize X, LocalGlbTargetSize Y, LocalGlbTargetSize Z)
+{
+    internal bool IsSupported => X.Axis == LocalGlbTargetAxis.X && Y.Axis == LocalGlbTargetAxis.Y
+        && Z.Axis == LocalGlbTargetAxis.Z && X.IsSupported && Y.IsSupported && Z.IsSupported;
+
+    internal static bool TryParse(string text, out LocalGlbAxisSizes sizes)
+    {
+        sizes = default;
+        if (text.Length is < 5 or > 32 || text.Any(char.IsControl)) return false;
+        string[] fields = text.Split(';');
+        if (fields.Length != 3 || !LocalGlbTargetSize.TryParse(fields[0].Trim(' '), out var x)
+            || !LocalGlbTargetSize.TryParse(fields[1].Trim(' '), out var y)
+            || !LocalGlbTargetSize.TryParse(fields[2].Trim(' '), out var z))
+            return false;
+        sizes = new(x with { Axis = LocalGlbTargetAxis.X }, y with { Axis = LocalGlbTargetAxis.Y },
+            z with { Axis = LocalGlbTargetAxis.Z });
+        return sizes.IsSupported;
+    }
+}
+
 internal readonly record struct LocalGlbPlacement(Vector3 BeforeMin, Vector3 BeforeMax, Vector3 AfterMin, Vector3 AfterMax);
 
 /// <summary>Builds a separate, transformed copy of a simple self-contained GLB scene.</summary>
@@ -178,7 +199,7 @@ internal static class LocalGlbOrientation
     internal static byte[] TransformCopy(byte[] source, int yawDegrees, int pitchDegrees,
         LocalGlbScalePercent scalePercent, int rollDegrees, CancellationToken cancellationToken, bool groundModel,
         LocalGlbOffset offset, out LocalGlbPlacement placement, bool keepGroundXZ = false, bool useBoundsPivot = false,
-        LocalGlbTargetSize? targetSize = null, bool centerXZ = false)
+        LocalGlbTargetSize? targetSize = null, bool centerXZ = false, LocalGlbAxisSizes? exactAxisSizes = null)
     {
         placement = default;
         cancellationToken.ThrowIfCancellationRequested();
@@ -187,7 +208,9 @@ internal static class LocalGlbOrientation
             || pitchDegrees is < -MaximumAngleDegrees or > MaximumAngleDegrees || !scalePercent.IsSupported || !offset.IsSupported
             || (!groundModel && keepGroundXZ) || (groundModel && useBoundsPivot) || (centerXZ && (groundModel || useBoundsPivot))
             || (targetSize is { } target && (!target.IsSupported || !scalePercent.IsIdentity))
-            || (targetSize is null && yawDegrees == 0 && pitchDegrees == 0 && rollDegrees == 0
+            || (exactAxisSizes is { } exact && (!exact.IsSupported || targetSize.HasValue || !scalePercent.IsIdentity
+                || yawDegrees != 0 || pitchDegrees != 0 || rollDegrees != 0))
+            || (targetSize is null && exactAxisSizes is null && yawDegrees == 0 && pitchDegrees == 0 && rollDegrees == 0
                 && scalePercent.IsIdentity && !groundModel && !centerXZ && offset.IsIdentity))
             throw Invalid();
 
@@ -213,6 +236,22 @@ internal static class LocalGlbOrientation
         Quaternion rotation = Quaternion.CreateFromYawPitchRoll(yawDegrees * radians, pitchDegrees * radians, rollDegrees * radians);
         Vector3 scale = scalePercent.Factors;
         (Vector3 Min, Vector3 Max) rotatedBounds = default;
+        (Vector3 Min, Vector3 Max) exactBefore = default;
+        if (exactAxisSizes is { } axes)
+        {
+            exactBefore = IndexedBounds(original, cancellationToken);
+            scale = new(AxisScale(axes.X), AxisScale(axes.Y), AxisScale(axes.Z));
+
+            float AxisScale(LocalGlbTargetSize requestedAxis)
+            {
+                double extent = MeasureExtent(exactBefore, requestedAxis.Axis);
+                double ratio = requestedAxis.Metres / extent;
+                if (!double.IsFinite(ratio) || ratio < MinimumScalePercent / 100d || ratio > MaximumScalePercent / 100d)
+                    throw Invalid();
+                return (float)ratio;
+            }
+        }
+
         if (targetSize is { } requested)
         {
             rotatedBounds = IndexedBounds(original, cancellationToken, rotation);
@@ -229,7 +268,7 @@ internal static class LocalGlbOrientation
         Vector3 placementMidpoint = (groundModel && !keepGroundXZ) || centerXZ
             ? Midpoint(placementBounds.Min, placementBounds.Max) : Vector3.Zero;
         Vector3 placementShift = new(-placementMidpoint.X, groundModel ? -placementBounds.Min.Y : 0, -placementMidpoint.Z);
-        var indexedBefore = useBoundsPivot || targetSize.HasValue || centerXZ || groundModel
+        var indexedBefore = exactAxisSizes.HasValue ? exactBefore : useBoundsPivot || targetSize.HasValue || centerXZ || groundModel
             ? IndexedBounds(original, cancellationToken) : default;
         Vector3 pivot = useBoundsPivot ? Midpoint(indexedBefore.Min, indexedBefore.Max) : Vector3.Zero;
         // A parent similarity/affine transform still rotates/scales about the
@@ -310,7 +349,7 @@ internal static class LocalGlbOrientation
         }
         cancellationToken.ThrowIfCancellationRequested();
         if (!changed) throw Invalid();
-        if (useBoundsPivot || targetSize.HasValue || centerXZ || groundModel)
+        if (useBoundsPivot || targetSize.HasValue || centerXZ || groundModel || exactAxisSizes.HasValue)
         {
             (beforeMin, beforeMax) = indexedBefore;
             (afterMin, afterMax) = IndexedBounds(revised, cancellationToken);
@@ -345,9 +384,14 @@ internal static class LocalGlbOrientation
                 || !ExtentMatches(rotatedBounds.Min.Z, rotatedBounds.Max.Z, afterMin.Z, afterMax.Z, tolerance))
                 throw Invalid();
         }
+        if (exactAxisSizes is { } verifiedAxes
+            && !(AxisMeetsTarget(verifiedAxes.X) && AxisMeetsTarget(verifiedAxes.Y) && AxisMeetsTarget(verifiedAxes.Z)))
+            throw Invalid();
         placement = new(beforeMin, beforeMax, afterMin, afterMax);
         return output;
 
+        bool AxisMeetsTarget(LocalGlbTargetSize axis) =>
+            Math.Abs(MeasureExtent((afterMin, afterMax), axis.Axis) - axis.Metres) <= axis.VerificationToleranceMetres;
         Vector3 AroundPivot(Vector3 from) => Vector3.Transform((from - pivot) * scale, rotation) + pivot;
         bool ExtentMatches(float min, float max, float savedMin, float savedMax, double tolerance) =>
             Math.Abs(((double)max - min) * scale.X - ((double)savedMax - savedMin)) <= tolerance;
