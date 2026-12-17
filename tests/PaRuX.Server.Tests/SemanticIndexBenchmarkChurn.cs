@@ -1,4 +1,5 @@
 using PaRuX.Contracts;
+using PaRuX.Server.ContextGraph;
 
 namespace PaRuX.Server.Tests;
 
@@ -38,6 +39,77 @@ internal static class SemanticIndexBenchmarkChurn
         if (probes.Count != languageCount)
             throw new InvalidDataException("The prepared churn does not cover every benchmark language.");
         return probes;
+    }
+
+    internal sealed record ImportProbe(SymbolProbe Source, FileMembershipProbe Before, FileMembershipProbe After)
+    {
+        internal string Line(bool edited)
+        {
+            var target = edited ? After : Before;
+            string stem = Path.GetFileNameWithoutExtension(target.RelativePath);
+            return Path.GetExtension(Source.RelativePath) switch
+            {
+                ".py" => $"from .{stem} import {target.Name}",
+                ".ts" or ".js" => $"import {{ {target.Name} }} from './{stem}';",
+                _ => throw new InvalidDataException("This benchmark language has no relative-import probe.")
+            };
+        }
+    }
+
+    // Repoint within existing timed edit slots; targets are already in the corpus
+    // and stay untouched. Keep the 50k inventory and measured churn size stable.
+    internal static IReadOnlyDictionary<int, ImportProbe> ImportProbes(
+        IReadOnlyList<SymbolProbe> symbols, int inventoryCount, int edits, int sameDirectoryStride,
+        Func<int, string> relativePath)
+    {
+        var probes = new Dictionary<int, ImportProbe>();
+        if (sameDirectoryStride <= 0) throw new InvalidDataException("Invalid benchmark directory stride.");
+        foreach (var source in symbols)
+        {
+            string extension = Path.GetExtension(source.RelativePath);
+            if (extension is not (".py" or ".ts" or ".js")) continue;
+            int first = checked(source.Index + sameDirectoryStride * 5);
+            int second = checked(first + sameDirectoryStride);
+            if (first >= inventoryCount || second >= inventoryCount || Includes(first, edits) || Includes(second, edits))
+                throw new InvalidDataException("The import probe targets must be stable existing benchmark files.");
+            var before = MembershipProbe(first, relativePath(first));
+            var after = MembershipProbe(second, relativePath(second));
+            string? directory = Path.GetDirectoryName(source.RelativePath);
+            if (Path.GetDirectoryName(before.RelativePath) != directory || Path.GetDirectoryName(after.RelativePath) != directory
+                || Path.GetExtension(before.RelativePath) != extension || Path.GetExtension(after.RelativePath) != extension
+                || before.RelativePath == after.RelativePath || before.RelativePath == source.RelativePath
+                || after.RelativePath == source.RelativePath)
+                throw new InvalidDataException("The import probe requires distinct exact local files of the same language.");
+            probes.Add(source.Index, new(source, before, after));
+        }
+        return probes;
+    }
+
+    internal static bool MatchesImportProbe(ImportProbe probe, ContextGraphStore graph, string root, string database,
+        bool edited)
+    {
+        string scope = RepoIndexService.RepoScope(root);
+        var source = graph.ListEntitiesBySource("file", scope + probe.Source.RelativePath);
+        var before = graph.ListEntitiesBySource("file", scope + probe.Before.RelativePath);
+        var after = graph.ListEntitiesBySource("file", scope + probe.After.RelativePath);
+        if (source is not [var importer] || before is not [var original] || after is not [var replacement]
+            || importer.Name != probe.Source.RelativePath || original.Name != probe.Before.RelativePath
+            || replacement.Name != probe.After.RelativePath || original.Id == replacement.Id)
+            return false;
+
+        // Both candidate files must remain present. A missing old target cannot
+        // masquerade as an incremental rebind, and no stale/extra edge may survive.
+        var edges = graph.GetNeighborhood(importer.Id)?.OutgoingRelations
+            .Where(item => item.RelationType == "DEPENDS_ON" && item.Source == scope).ToArray();
+        if (edges is not [var edge] || edge.FromEntityId != importer.Id
+            || edge.ToEntityId != (edited ? replacement.Id : original.Id)) return false;
+
+        string? key = SavedRepoSymbolSearchPolicy.RepositoryKey(root);
+        if (key is null) return false;
+        string scopeTag = SavedRepoSymbolSearchPolicy.ScopeTag(key);
+        return new[] { probe.Before, probe.After }.All(target =>
+            MatchesFileMembership(target, scopeTag, indexed: true, SavedRepoSymbolReader.Read(database, key,
+                target.Name, CancellationToken.None, target.RelativePath, filterFile: true)));
     }
 
     internal static bool MatchesSymbolProbe(SymbolProbe probe, string scopeTag, bool edited,

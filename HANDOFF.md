@@ -1,3 +1,8 @@
+## 2026-12-17 — Verify cross-file import rebinding in the 50,000-file benchmark
+
+- BIC-10: The versioned v2 benchmark plants same-length Python and TypeScript import changes in existing edit slots, plus JavaScript in the cohorts that include it. Exact outgoing targets, disappearance of the prior edge and both retained declarations are checked outside the timed sections. File counts and the 500-edit, 50-add/50-remove and no-op shapes are unchanged. The TRX verifier requires the matching cohort and import count, not a relabeled legacy receipt.
+- Validation against the patch on `90ad5d1`: 24/24 scoped C# cases, including real small SQLite repointing and stale-edge refusal; 63/63 synthetic TRX proof checks and seven plan contracts. Full 50,000 files, real AST worker execution, native LSP and Windows: NOT RUN. No performance claim.
+
 ## 2026-12-17 — Rename a text-only story in the existing Chat
 
 - The generalist Chat accepts `Rename the text-only storyboard: …` or `Rinomina lo storyboard testuale: …` for the exact saved active text-only storyboard. The title change leaves scene identity, detail, order and undo intact; it cannot enter the pinned media projection. A stale, closed, missing or malformed request does not edit anything or start a model. No permanent Chat control is introduced.

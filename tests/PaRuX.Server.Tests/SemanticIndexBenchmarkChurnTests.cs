@@ -98,6 +98,98 @@ public sealed class SemanticIndexBenchmarkChurnTests
         finally { temp.Delete(recursive: true); }
     }
 
+    [Theory]
+    [InlineData(5, 2)]
+    [InlineData(6, 3)]
+    public void Cross_file_import_fixtures_use_existing_slots_and_repoint_equal_length_import_text(int languages, int count)
+    {
+        string[] extensions = [".cs", ".py", ".ts", ".go", ".java", ".js"];
+        string Relative(int index) => $"pkg{index / languages % 200:D3}/mod{index:D6}{extensions[index % languages]}";
+        var declarations = SemanticIndexBenchmarkChurn.SymbolProbes(500, languages, Relative);
+        var probes = SemanticIndexBenchmarkChurn.ImportProbes(declarations, 50_000, 500, languages * 200, Relative);
+        Assert.Equal(count, probes.Count);
+        foreach (var probe in probes.Values)
+        {
+            Assert.True(SemanticIndexBenchmarkChurn.Includes(probe.Source.Index, 500));
+            Assert.False(SemanticIndexBenchmarkChurn.Includes(probe.Before.Index, 500));
+            Assert.False(SemanticIndexBenchmarkChurn.Includes(probe.After.Index, 500));
+            Assert.Equal(probe.Line(false).Length, probe.Line(true).Length); // Both strings are ASCII.
+            Assert.Contains(probe.Before.Name, probe.Line(false));
+            Assert.Contains(probe.After.Name, probe.Line(true));
+            Assert.DoesNotContain(probe.Before.Name, probe.Line(true), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Real_small_corpus_import_churn_retires_stale_links_and_keeps_each_target_declaration()
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-semantic-import-churn-");
+        try
+        {
+            string root = temp.CreateSubdirectory(".parux-agents").CreateSubdirectory("fixture").FullName;
+            string state = temp.CreateSubdirectory("state").FullName;
+            Assert.False(AgentWorktreeGitTrust.IsTrustedGitWorkingDirectory(root, out _));
+            const int edits = 500;
+            const int languageCount = 5;
+            string Relative(int index) => SemanticIndexV2MultiLanguage50kBenchmark.RelativePath(index);
+            var symbols = SemanticIndexBenchmarkChurn.SymbolProbes(edits, languageCount, Relative);
+            var probes = SemanticIndexBenchmarkChurn.ImportProbes(symbols, 50_000, edits, languageCount * 200, Relative).Values;
+            Assert.Equal(2, probes.Count());
+
+            foreach (var probe in probes)
+            {
+                SemanticIndexV2MultiLanguage50kBenchmark.WriteFile(root, probe.Source.RelativePath, probe.Source.Index,
+                    1, null, importLine: probe.Line(edited: false));
+                SemanticIndexBenchmarkChurn.RecordInitialEpoch(Path.Combine(root, probe.Source.RelativePath));
+                foreach (var target in new[] { probe.Before, probe.After })
+                    SemanticIndexV2MultiLanguage50kBenchmark.WriteFile(root, target.RelativePath, target.Index, 1, null);
+            }
+
+            var graph = new ContextGraphStore(state);
+            var index = new SemanticIndexV2Service(state, new RepoIndexService(graph))
+            { TypeScriptSourceForTests = _ => null, PythonSourceForTests = _ => null };
+            index.Register(new RegisterSemanticRepositoryRequest { Alias = "fixture", RepositoryRoot = root });
+            var request = new SemanticIndexSyncRequest { Aliases = ["fixture"] };
+            Assert.Equal(6, Assert.Single(index.Sync(request).Repositories).IndexedFiles);
+            string database = Path.Combine(state, "context-graph.db");
+            bool Verified(SemanticIndexBenchmarkChurn.ImportProbe probe, bool edited) =>
+                SemanticIndexBenchmarkChurn.MatchesImportProbe(probe, graph, root, database, edited);
+            foreach (var probe in probes)
+            {
+                Assert.True(Verified(probe, edited: false));
+                Assert.False(Verified(probe, edited: true));
+                SemanticIndexBenchmarkChurn.RewritePreservingLength(Path.Combine(root, probe.Source.RelativePath),
+                    () => SemanticIndexV2MultiLanguage50kBenchmark.WriteFile(root, probe.Source.RelativePath, probe.Source.Index,
+                        2, null, renameChurnType: true, importLine: probe.Line(edited: true)));
+            }
+
+            var changed = Assert.Single(index.Sync(request).Repositories);
+            Assert.False(changed.FullRebuild);
+            Assert.Equal(2, changed.ChangedFiles);
+            Assert.Equal(0, Assert.Single(index.Sync(request).Repositories).ChangedFiles);
+            foreach (var probe in probes)
+            {
+                Assert.True(Verified(probe, edited: true));
+                Assert.False(Verified(probe, edited: false));
+            }
+
+            var first = probes.First();
+            string scope = RepoIndexService.RepoScope(root);
+            string from = Assert.Single(graph.ListEntitiesBySource("file", scope + first.Source.RelativePath)).Id;
+            string retired = Assert.Single(graph.ListEntitiesBySource("file", scope + first.Before.RelativePath)).Id;
+            graph.CreateRelation(new CreateContextRelationRequest
+                { FromEntityId = from, ToEntityId = retired, RelationType = "DEPENDS_ON", Source = scope });
+            Assert.False(Verified(first, edited: true));
+        }
+        finally
+        {
+            string state = Path.Combine(temp.FullName, "state");
+            PaRuX.Server.SqlitePoolIsolation.ClearDatabasePools(Path.Combine(state, "context-graph.db"));
+            PaRuX.Server.SqlitePoolIsolation.ClearDatabasePools(Path.Combine(state, "semantic-index-v2.db"));
+            temp.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public void Real_saved_symbol_reader_requires_the_current_exact_location_and_no_stale_symbol()
     {
@@ -206,7 +298,7 @@ public sealed class SemanticIndexBenchmarkChurnTests
     }
 
     [Fact]
-    public void The_opt_in_run_requires_persisted_membership_outside_all_three_measurement_windows()
+    public void The_opt_in_run_requires_persisted_membership_and_cross_file_churn_outside_all_three_measurement_windows()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
@@ -220,13 +312,17 @@ public sealed class SemanticIndexBenchmarkChurnTests
         foreach (var (begin, next, edited) in new[] { (first, incremental, false), (incremental, noop, true), (noop, end, true) })
         {
             string lane = source[begin..next];
-            int proof = lane.IndexOf($"AssertFileMembership(edited: {(edited ? "true" : "false")})", StringComparison.Ordinal);
             int stopped = lane.IndexOf("clock.Stop();", StringComparison.Ordinal);
-            Assert.True(stopped >= 0 && proof > stopped);
             int restarted = lane.IndexOf("clock.Restart();", StringComparison.Ordinal);
-            Assert.True(restarted < 0 || proof < restarted);
+            foreach (string check in new[] { "AssertFileMembership", "AssertImportRefresh" })
+            {
+                int proof = lane.IndexOf($"{check}(edited: {(edited ? "true" : "false")})", StringComparison.Ordinal);
+                Assert.True(stopped >= 0 && proof > stopped);
+                Assert.True(restarted < 0 || proof < restarted);
+            }
         }
         Assert.Contains("BENCH50K verifiedAddedFiles=", source);
+        Assert.Contains("BENCH50K verifiedCrossFileImports=", source);
     }
 
     [Fact]

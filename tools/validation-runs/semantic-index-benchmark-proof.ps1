@@ -4,16 +4,16 @@ function Get-PaRuXSemanticBenchmarkSpec {
     $prefix = 'PaRuX.Server.Tests.SemanticIndexV2MultiLanguage50kBenchmark.'
     $legacy = 'cs,py,ts,go,java'
     switch ($Cohort) {
-        Legacy { [pscustomobject]@{ Name = 'legacy-mixed-v1'; Environment = 'PARUX_BENCH_50K'; Languages = $legacy
+        Legacy { [pscustomobject]@{ Name = 'legacy-mixed-v2'; Environment = 'PARUX_BENCH_50K'; Languages = $legacy
             Method = $prefix + 'Fifty_thousand_file_multi_language_repository_index_sync_and_retrieval_numbers'
             JavaScriptPlants = 0; TypeScriptPlants = 0; PythonPlants = 0 }; break }
-        JavaScript { [pscustomobject]@{ Name = 'js-ast-mixed-v1'; Environment = 'PARUX_BENCH_50K_JS'; Languages = "$legacy,js"
+        JavaScript { [pscustomobject]@{ Name = 'js-ast-mixed-v2'; Environment = 'PARUX_BENCH_50K_JS'; Languages = "$legacy,js"
             Method = $prefix + 'Fifty_thousand_file_mixed_JavaScript_AST_index_sync_and_retrieval_numbers'
             JavaScriptPlants = 4; TypeScriptPlants = 0; PythonPlants = 0 }; break }
-        TypeScript { [pscustomobject]@{ Name = 'ts-js-ast-mixed-v1'; Environment = 'PARUX_BENCH_50K_TS'; Languages = "$legacy,js"
+        TypeScript { [pscustomobject]@{ Name = 'ts-js-ast-mixed-v2'; Environment = 'PARUX_BENCH_50K_TS'; Languages = "$legacy,js"
             Method = $prefix + 'Fifty_thousand_file_mixed_TypeScript_AST_index_sync_and_retrieval_numbers'
             JavaScriptPlants = 4; TypeScriptPlants = 4; PythonPlants = 0 }; break }
-        MixedAst { [pscustomobject]@{ Name = 'py-ts-js-ast-mixed-v1'; Environment = 'PARUX_BENCH_50K_MIXED_AST'; Languages = "$legacy,js"
+        MixedAst { [pscustomobject]@{ Name = 'py-ts-js-ast-mixed-v2'; Environment = 'PARUX_BENCH_50K_MIXED_AST'; Languages = "$legacy,js"
             Method = $prefix + 'Fifty_thousand_file_mixed_Python_and_TypeScript_AST_index_sync_and_retrieval_numbers'
             JavaScriptPlants = 4; TypeScriptPlants = 4; PythonPlants = 5 }; break }
     }
@@ -38,6 +38,7 @@ function Read-PaRuXSemanticBenchmarkMetrics {
         'files' = '\A(?<files>[0-9]+) cohort=(?<cohort>[a-z0-9-]+) languages=(?<languages>[a-z,]+) generationMs=(?<generationMs>[0-9]+)\z'
         'initialIndexMs' = '\A(?<initialIndexMs>[0-9]+) indexed=(?<indexed>[0-9]+)\z'
         'verifiedChurnSymbols' = '\A(?<verifiedChurnSymbols>[0-9]+)\z'
+        'verifiedCrossFileImports' = '\A(?<verifiedCrossFileImports>[0-9]+)\z'
         'verifiedAddedFiles' = '\A(?<verifiedAddedFiles>[0-9]+) verifiedRemovedFiles=(?<verifiedRemovedFiles>[0-9]+)\z'
         'incrementalSyncMs' = '\A(?<incrementalSyncMs>[0-9]+) added=(?<added>[0-9]+) removed=(?<removed>[0-9]+) changed=(?<changed>[0-9]+)\z'
         'noopSyncMs' = '\A(?<noopSyncMs>[0-9]+) changed=(?<noopChanged>[0-9]+)\z'
@@ -76,6 +77,7 @@ function Read-PaRuXSemanticBenchmarkMetrics {
     }
     if ($metrics.cohort -cne $Spec.Name -or $metrics.languages -cne $Spec.Languages -or
         $metrics.verifiedChurnSymbols -ne $Spec.Languages.Split(',').Count -or
+        $metrics.verifiedCrossFileImports -ne $(if ($Spec.JavaScriptPlants -gt 0) { 3 } else { 2 }) -or
         $metrics.verifiedAddedFiles -ne 50 -or $metrics.verifiedRemovedFiles -ne 50 -or
         $metrics.files -ne 50000 -or $metrics.indexed -ne 50000 -or $metrics.added -ne 50 -or
         $metrics.removed -ne 50 -or $metrics.changed -ne 500 -or $metrics.noopChanged -ne 0 -or

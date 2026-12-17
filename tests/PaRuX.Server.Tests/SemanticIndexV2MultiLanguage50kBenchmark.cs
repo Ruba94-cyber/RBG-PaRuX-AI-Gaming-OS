@@ -25,6 +25,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
     private const int FileCount = 50_000;
     private const int PlantedCount = 25;
     private const int TopK = 5;
+    private const int FoldersPerLanguage = 200;
     private static readonly string[] Extensions = { ".cs", ".py", ".ts", ".go", ".java" };
     private static readonly string[] ExtensionsWithJavaScript = [.. Extensions, ".js"];
 
@@ -34,19 +35,19 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
 
     [BenchmarkOptInFact("PARUX_BENCH_50K")]
     public void Fifty_thousand_file_multi_language_repository_index_sync_and_retrieval_numbers()
-        => RunCohort(Extensions, "legacy-mixed-v1");
+        => RunCohort(Extensions, "legacy-mixed-v2");
 
     [BenchmarkOptInFact("PARUX_BENCH_50K_JS")]
     public void Fifty_thousand_file_mixed_JavaScript_AST_index_sync_and_retrieval_numbers()
-        => RunCohort(ExtensionsWithJavaScript, "js-ast-mixed-v1");
+        => RunCohort(ExtensionsWithJavaScript, "js-ast-mixed-v2");
 
     [BenchmarkOptInFact("PARUX_BENCH_50K_TS")]
     public void Fifty_thousand_file_mixed_TypeScript_AST_index_sync_and_retrieval_numbers()
-        => RunCohort(ExtensionsWithJavaScript, "ts-js-ast-mixed-v1", useTypeScript: true);
+        => RunCohort(ExtensionsWithJavaScript, "ts-js-ast-mixed-v2", useTypeScript: true);
 
     [BenchmarkOptInFact("PARUX_BENCH_50K_MIXED_AST")]
     public void Fifty_thousand_file_mixed_Python_and_TypeScript_AST_index_sync_and_retrieval_numbers()
-        => RunCohort(ExtensionsWithJavaScript, "py-ts-js-ast-mixed-v1", useTypeScript: true, usePython: true);
+        => RunCohort(ExtensionsWithJavaScript, "py-ts-js-ast-mixed-v2", useTypeScript: true, usePython: true);
 
     private void RunCohort(string[] extensions, string cohort, bool useTypeScript = false, bool usePython = false)
     {
@@ -62,6 +63,9 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             var symbolProbes = SemanticIndexBenchmarkChurn.SymbolProbes(edits, extensions.Length,
                 index => RelativePath(index, extensions));
             var changedProbeIndexes = symbolProbes.Select(probe => probe.Index).ToHashSet();
+            var importProbes = SemanticIndexBenchmarkChurn.ImportProbes(symbolProbes, FileCount, edits,
+                extensions.Length * FoldersPerLanguage, index => RelativePath(index, extensions));
+            Assert.Equal(extensions.Contains(".js", StringComparer.Ordinal) ? 3 : 2, importProbes.Count);
             string symbolDatabase = Path.Combine(stateDir, "context-graph.db");
             string repoKey = Assert.IsType<string>(SavedRepoSymbolSearchPolicy.RepositoryKey(repoDir));
             string scopeTag = SavedRepoSymbolSearchPolicy.ScopeTag(repoKey);
@@ -93,7 +97,8 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             {
                 string? symbol = PlantedSymbolFor(index);
                 string relative = RelativePath(index, extensions);
-                WriteFile(repoDir, relative, index, version: 1, symbol, normalizedPythonPlant: usePython);
+                WriteFile(repoDir, relative, index, version: 1, symbol, normalizedPythonPlant: usePython,
+                    importLine: importProbes.GetValueOrDefault(index)?.Line(edited: false));
                 if (SemanticIndexBenchmarkChurn.Includes(index, edits))
                     SemanticIndexBenchmarkChurn.RecordInitialEpoch(Path.Combine(repoDir, relative));
                 if (symbol != null) planted[symbol] = relative.Replace('\\', '/');
@@ -103,6 +108,12 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
 
             var graph = new ContextGraphStore(stateDir);
             var service = new SemanticIndexV2Service(stateDir, new RepoIndexService(graph));
+            void AssertImportRefresh(bool edited)
+            {
+                foreach (var probe in importProbes.Values)
+                    Assert.True(SemanticIndexBenchmarkChurn.MatchesImportProbe(probe, graph, repoDir, symbolDatabase, edited),
+                        $"Exact saved import churn did not converge for {probe.Source.RelativePath}.");
+            }
             int workerStarts = 0, pythonWorkerStarts = 0;
             if (useTypeScript)
                 service.TypeScriptSourceForTests = _ =>
@@ -133,6 +144,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             Assert.Equal(FileCount, initial.IndexedFiles);
             AssertSymbolRefresh(edited: false);
             AssertFileMembership(edited: false);
+            AssertImportRefresh(edited: false);
 
             for (int edit = 1; edit <= edits; edit++)
             {
@@ -141,7 +153,8 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
                 SemanticIndexBenchmarkChurn.RewritePreservingLength(Path.Combine(repoDir, relative),
                     () => WriteFile(repoDir, relative, index, version: 2,
                         PlantedSymbolFor(index), normalizedPythonPlant: usePython,
-                        renameChurnType: changedProbeIndexes.Contains(index)));
+                        renameChurnType: changedProbeIndexes.Contains(index),
+                        importLine: importProbes.GetValueOrDefault(index)?.Line(edited: true)));
             }
             foreach (var probe in removedFiles)
                 File.Delete(Path.Combine(repoDir, probe.RelativePath));
@@ -162,6 +175,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             Assert.Equal(50, incremental.RemovedFiles);
             AssertSymbolRefresh(edited: true);
             AssertFileMembership(edited: true);
+            AssertImportRefresh(edited: true);
 
             clock.Restart();
             SemanticRepositorySyncResult noop = service.Sync(new SemanticIndexSyncRequest
@@ -176,6 +190,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             Assert.Equal(0, noop.ChangedFiles);
             AssertSymbolRefresh(edited: true);
             AssertFileMembership(edited: true);
+            AssertImportRefresh(edited: true);
 
             int hitsAtK = 0, hitsAt1 = 0;
             Stopwatch search = Stopwatch.StartNew();
@@ -236,6 +251,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             _output.WriteLine($"BENCH50K files={FileCount} cohort={cohort} languages={string.Join(",", extensions.Select(e => e[1..]))} generationMs={generation.ElapsedMilliseconds}");
             _output.WriteLine($"BENCH50K initialIndexMs={initialMs} indexed={initial.IndexedFiles}");
             _output.WriteLine($"BENCH50K verifiedChurnSymbols={symbolProbes.Count}");
+            _output.WriteLine($"BENCH50K verifiedCrossFileImports={importProbes.Count}");
             _output.WriteLine($"BENCH50K verifiedAddedFiles={addedFiles.Length} verifiedRemovedFiles={removedFiles.Length}");
             _output.WriteLine($"BENCH50K incrementalSyncMs={incrementalMs} added={incremental.AddedFiles} removed={incremental.RemovedFiles} changed={incremental.ChangedFiles}");
             _output.WriteLine($"BENCH50K noopSyncMs={noopMs} changed={noop.ChangedFiles}");
@@ -345,7 +361,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
     private static string RelativePath(int index, IReadOnlyList<string> extensions)
     {
         string extension = extensions[index % extensions.Count];
-        return $"{extension[1..]}/pkg{index / extensions.Count % 200:D3}/mod{index:D6}{extension}";
+        return $"{extension[1..]}/pkg{index / extensions.Count % FoldersPerLanguage:D3}/mod{index:D6}{extension}";
     }
 
     internal static string? PlantedSymbolFor(int index)
@@ -356,7 +372,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
     }
 
     internal static void WriteFile(string root, string relative, int index, int version, string? planted,
-        bool normalizedPythonPlant = false, bool renameChurnType = false)
+        bool normalizedPythonPlant = false, bool renameChurnType = false, string? importLine = null)
     {
         string path = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -379,7 +395,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             _ => $"package bench;\npublic class {name} {{\n  public int version() {{ return {version}; }}\n"
                      + (needle.Length > 0 ? $"  public String {needle}() {{ return \"x\"; }}\n" : string.Empty) + "}\n"
         };
-        File.WriteAllText(path, text);
+        File.WriteAllText(path, importLine is null ? text : text + importLine + "\n");
     }
 
     private static void ForceCollect()
