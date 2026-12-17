@@ -189,6 +189,11 @@ $provenance = $provenanceText | ConvertFrom-Json
 Assert-WindowsReleaseProvenanceFacts $provenance $Version $SourceCommit
 
 $winArtifacts = @($provenance.artifacts)
+# The signed Windows producer emits exactly the MSI and its envelope. Separate
+# Android, split assets and SBOM evidence do not belong to this receipt.
+if ($winArtifacts.Count -ne 2) {
+    throw "Windows provenance must list only the MSI and its signed envelope."
+}
 foreach ($artifactRow in $winArtifacts) {
     if ($artifactRow -isnot [pscustomobject] -or $artifactRow.PSObject.Properties.Name -cnotcontains 'fileName' -or
         $artifactRow.fileName -isnot [string] -or [string]::IsNullOrWhiteSpace($artifactRow.fileName)) {

@@ -1,3 +1,9 @@
+## 2026-12-17 — Require the two exact signed Windows provenance assets
+
+The signed Windows provenance reader admits only the two exact producer entries for the MSI and envelope. Reverse order still verifies; unrelated rows and case-aliased extras are rejected. The exact production preflight passed 52/52 inert PowerShell checks vs 50/52 on the base. Acceptance-prerequisite fixture checks and the 7/7 release-plan contracts passed. No signing, package extraction, installation or publishing was executed; native acceptance remains NOT RUN.
+
+Base `1045171f1`.
+
 ## 2026-12-17 — Keep Corporate validation inside the exact extracted package directory
 
 Replace the old package path-prefix test across existing sampling, inventory and cleanup with an exact lexical descendant check that excludes sibling lookalikes and rejects drive/share roots. No host action was performed or broadened. Ten new inert checks passed, including generated child-script parsing and actual helper wiring; the prior predicate admitted a sibling. Eighty-four neighboring Corporate assertions passed. Release-plan contracts: 7/7. Live Windows, cleanup, package and no-admin acceptance: NOT RUN.

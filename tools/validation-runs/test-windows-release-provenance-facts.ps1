@@ -107,6 +107,19 @@ try {
     Check 'root wrapper array' $false {}
     Check 'missing artifacts' $false { param($d) $d.Remove('artifacts') }
     Check 'duplicate exact artifact' $false { param($d) $d.artifacts += $d.artifacts[0] }
+    Check 'same exact artifacts in reverse order' $true {
+        param($d) $d.artifacts = @($d.artifacts[1], $d.artifacts[0])
+    }
+    Check 'additional unrelated artifact' $false {
+        param($d) $d.artifacts += [ordered]@{ fileName = 'extra.fixture'; sizeBytes = 4; sha256 = 'a' * 64 }
+    } -ExpectedError 'only the MSI and its signed envelope'
+    Check 'additional case alias of the MSI' $false {
+        param($d) $d.artifacts += [ordered]@{
+            fileName = $d.artifacts[0].fileName.ToUpperInvariant()
+            sizeBytes = $d.artifacts[0].sizeBytes
+            sha256 = $d.artifacts[0].sha256
+        }
+    } -ExpectedError 'only the MSI and its signed envelope'
     Check 'artifact numeric text' $false { param($d) $d.artifacts[0].sizeBytes = '6' }
     Check 'artifact rounded fraction' $false { param($d) $d.artifacts[0].sizeBytes = 6.1 }
     Check 'artifact floating integer' $false { param($d) $d.artifacts[0].sizeBytes = 6.0 }
