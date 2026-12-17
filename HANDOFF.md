@@ -1,3 +1,8 @@
+## 2026-12-17 — Retain read-only access to the exact earlier Simple comparison
+
+- BIC-16: An interrupted status read can keep the previously observed exact completed-job pointer only for the same attested Core, view, catalog and exact file. The view labels it historical; comparison must verify it independently and no recommendation is offered until an explicit fresh status succeeds. Changed, malformed, retired or definitive refusal retires the pointer. No automatic retry or authority change.
+- Validation: 65/65 focused linked service/adjacent checks; 61/65 exact prior affordance comparator using a test-only old-flow bridge. Active execution-plan contract 7/7. Live WinUI, transport and model comparison: NOT RUN.
+
 ## 2026-12-17 — Distinguish a known restored Simple recommendation
 
 - BIC-16: An exact failure/restored receipt and read-only same-Core status must both confirm the expected generation and exact previous recommendation/state. The view can explain that the previous model was kept or restored and permits only a new explicit review, never a replay or automatic retry. Stopped, pending, contradictory, replaced and late outcomes still remain unknown.

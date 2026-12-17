@@ -18,6 +18,7 @@ public sealed partial class ModelHubView
     private Button? _simpleEvaluationCheck;
     private bool _simpleEvaluationUnconfirmed;
     private SimpleEvaluationComparison? _simpleEvaluationComparison;
+    private bool _simpleEvaluationReadOnly;
     private Button? _simpleEvaluationCompare;
 
     private StackPanel BuildSimpleEvaluationButton()
@@ -52,9 +53,10 @@ public sealed partial class ModelHubView
         return panel;
     }
 
-    private void PublishSimpleEvaluationComparison(SimpleEvaluationComparison? comparison)
+    private void PublishSimpleEvaluationComparison(SimpleEvaluationComparison? comparison, bool readOnly = false)
     {
         _simpleEvaluationComparison = comparison;
+        _simpleEvaluationReadOnly = comparison is not null && readOnly;
         if (_simpleEvaluationCompare is not null)
             _simpleEvaluationCompare.Visibility = comparison is null ? Visibility.Collapsed : Visibility.Visible;
         RenderSimpleManualAdoption();
@@ -238,28 +240,33 @@ public sealed partial class ModelHubView
         bool CanShow() => ReferenceEquals(operation, _simpleEvaluationOperation) && OwnsSimpleEvaluation(source, root);
         bool SameCore() => CanShow() && receipt == _simpleEvaluationReceipt
             && PaRuXServerController.TryReadReviewedCoreIdentity() == receipt.Peer;
+        int observedGeneration = _refreshGeneration;
+        bool ExactFile(SimpleEvaluationComparison completed) => SameCore() && !_refreshBusy && !_catalogStale
+            && _refreshGeneration == observedGeneration && TryGetShortlistInventoryPeer() == receipt.Peer
+            && SimpleTrendingReview.CaptureEvaluatedFile(_discoveryCatalog, DateTime.UtcNow, receipt.Peer,
+                completed.File, GetCandidateManualChatReview) is not null;
         try
         {
-            PublishSimpleEvaluationComparison(null);
-            if (!SameCore()) { result.Text = unavailable; return; }
-            var status = await CandidateUtilityReadFence.ReadAsync(ct => ReadSimpleEvaluationStatusAsync(receipt, ct),
-                operation.Token, SameCore);
+            if (!SameCore()) { PublishSimpleEvaluationComparison(null); result.Text = unavailable; return; }
+            var observed = await SimpleEvaluationComparison.ReadStatusAsync(receipt, _simpleEvaluationComparison,
+                ct => ReadSimpleEvaluationStatusAsync(receipt, ct), SameCore, ExactFile, () => DateTime.UtcNow, operation.Token);
             if (!CanShow()) return;
-            result.Text = receipt.Matches(status) ? FormatCandidateJobStatus(status) : unavailable;
-            if (SimpleEvaluationComparison.Capture(receipt, status, DateTime.UtcNow) is { } completed
-                && !_refreshBusy && !_catalogStale
-                && TryGetShortlistInventoryPeer() == receipt.Peer
-                && SimpleTrendingReview.CaptureEvaluatedFile(_discoveryCatalog, DateTime.UtcNow, receipt.Peer,
-                    completed.File, GetCandidateManualChatReview) is not null)
-            {
-                PublishSimpleEvaluationComparison(completed);
+            PublishSimpleEvaluationComparison(observed.Comparison, observed.ReadOnly);
+            result.Text = receipt.Matches(observed.Status) ? FormatCandidateJobStatus(observed.Status) : unavailable;
+            if (observed.ReadOnly)
+                result.Text += "\n" + T("An earlier check confirmed this exact run. You can request a read-only comparison, which must verify the run again. No recommendation is available from the earlier check.",
+                    "Un controllo precedente ha confermato questa prova esatta. Puoi chiedere un confronto in sola lettura, che dovrà verificare di nuovo la prova. Il controllo precedente non abilita una raccomandazione.");
+            else if (observed.Comparison is not null)
                 result.Text += "\n" + T("This run is complete, not a winner. You can now review saved measurements for this exact model.",
                     "Questa prova è completata, non dichiara un vincitore. Ora puoi esaminare le misure salvate per questo modello esatto.");
-            }
         }
         catch (Exception)
         {
-            if (CanShow()) result.Text = unavailable;
+            if (CanShow())
+            {
+                PublishSimpleEvaluationComparison(null);
+                result.Text = unavailable;
+            }
         }
         finally
         {

@@ -28,7 +28,7 @@ public sealed partial class ModelHubView
 
     private SimpleEvaluationComparison? CurrentSimpleManualAdoption() =>
         _simpleCohort is { } batch ? batch.RecommendationReview
-        : _simpleEvaluationComparison is { } single && single.Receipt == _simpleEvaluationReceipt ? single : null;
+        : !_simpleEvaluationReadOnly && _simpleEvaluationComparison is { } single && single.Receipt == _simpleEvaluationReceipt ? single : null;
 
     private void RenderSimpleManualAdoption()
     {

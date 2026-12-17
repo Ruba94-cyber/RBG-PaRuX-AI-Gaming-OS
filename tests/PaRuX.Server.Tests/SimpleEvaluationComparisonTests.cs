@@ -152,4 +152,73 @@ public sealed class SimpleEvaluationComparisonTests
         if (condition == "exact") Assert.Contains("No winner", result);
         else Assert.Null(result);
     }
+
+    [Theory]
+    [InlineData("connection", "read-only")]
+    [InlineData("response-ended", "read-only")]
+    [InlineData("timeout", "read-only")]
+    [InlineData("success", "live")]
+    [InlineData("changed-times", "none")]
+    [InlineData("different-status", "none")]
+    [InlineData("lost-owner", "none")]
+    [InlineData("changed-file", "none")]
+    [InlineData("retired-file-before", "none")]
+    [InlineData("different-receipt", "none")]
+    [InlineData("none-saved", "none")]
+    [InlineData("closed", "none")]
+    [InlineData("http-404", "throws")]
+    [InlineData("malformed", "throws")]
+    public async Task InconclusiveRecheckCanKeepOnlyAnExactPreviouslyObservedReadOnlyPointer(string mode, string expected)
+    {
+        var (_, _, receipt) = Fixture();
+        var previous = SimpleEvaluationComparison.Capture(receipt, Status(receipt), DateTime.UtcNow);
+        Assert.NotNull(previous);
+        if (mode == "different-receipt") receipt = receipt with { JobId = new string('7', 32) };
+        using var visit = new CancellationTokenSource();
+        bool owner = true;
+        bool exactFile = mode != "retired-file-before";
+        Task<CandidateEvaluationJobStatus> Read(CancellationToken ct)
+        {
+            Assert.Equal(visit.Token, ct);
+            var status = Status(receipt);
+            if (mode == "success") return Task.FromResult(status);
+            if (mode == "changed-times")
+            {
+                status.CompletedUtc = Now.AddSeconds(3);
+                return Task.FromResult(status);
+            }
+            if (mode == "different-status")
+            {
+                status.Status = "Failed";
+                return Task.FromResult(status);
+            }
+            if (mode == "lost-owner") owner = false;
+            if (mode == "changed-file") exactFile = false;
+            if (mode == "retired-file-before") exactFile = true;
+            if (mode == "closed") { visit.Cancel(); return Task.FromCanceled<CandidateEvaluationJobStatus>(ct); }
+            if (mode == "timeout") throw new OperationCanceledException("inert timeout");
+            if (mode == "http-404") throw new System.Net.Http.HttpRequestException("definitive",
+                null, System.Net.HttpStatusCode.NotFound);
+            if (mode == "malformed") throw new System.Text.Json.JsonException();
+            throw new System.Net.Http.HttpRequestException(mode == "response-ended"
+                ? System.Net.Http.HttpRequestError.ResponseEnded : System.Net.Http.HttpRequestError.ConnectionError, null);
+        }
+        Task<SimpleEvaluationComparison.StatusRead> Check() => SimpleEvaluationComparison.ReadStatusAsync(
+            receipt, mode == "none-saved" ? null : previous, Read, () => owner, _ => exactFile, () => DateTime.UtcNow, visit.Token);
+        if (expected == "throws")
+        {
+            await Assert.ThrowsAnyAsync<Exception>(Check);
+            return;
+        }
+        if (mode == "closed")
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(Check);
+            return; // The UI's existing close/cancellation fence discards any publication.
+        }
+        var result = await Check();
+        Assert.Equal(expected == "none" ? null : previous, result.Comparison);
+        Assert.Equal(expected == "read-only", result.ReadOnly);
+        if (result.ReadOnly) { Assert.Same(previous, result.Comparison); Assert.Null(result.Status); }
+    }
+
 }
