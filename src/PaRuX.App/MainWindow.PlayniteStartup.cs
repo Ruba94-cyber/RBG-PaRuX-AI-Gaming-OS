@@ -268,14 +268,14 @@ public sealed partial class MainWindow
                 "Lo schermo scelto è cambiato. Controlla lo stato di Playnite prima di riprovare."));
             return;
         }
-        if (!before.Succeeded || !PlayniteLauncherAvailability.FromStatus(before.Value).CanSwitch)
+        if (!before.Succeeded || PlayniteLauncherAvailability.ReviewSwitch(before.Value) is not { } reviewedSource)
         {
             PadToast(before.Error ?? PadT("Switching requires a known PaRuX-started mode and the other Playnite mode.",
                 "Per cambiare modalità, PaRuX deve aver avviato quella attuale e l’altra deve essere disponibile."));
             return;
         }
 
-        var result = await PlayniteClient.Current.SwitchAsync(displayId);
+        var result = await PlayniteClient.Current.SwitchReviewedAsync(displayId, reviewedSource);
         if (!IsCurrent()) return;
         // The receipt belongs to the original display, even if it is valid.
         if (!string.Equals(displayId, PlayniteDisplayId(), StringComparison.Ordinal)) return;

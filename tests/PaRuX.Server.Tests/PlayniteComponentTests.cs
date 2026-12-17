@@ -231,6 +231,82 @@ public sealed class PlayniteLauncherTests
     }
 
     [Theory]
+    [InlineData("exact")]
+    [InlineData("other-core")]
+    [InlineData("wrong-mode")]
+    [InlineData("older-replaced")]
+    [InlineData("replaced-during-preflight")]
+    [InlineData("late-game")]
+    [InlineData("cancel-after-close")]
+    public void Reviewed_switch_cannot_close_or_replace_a_generation_it_did_not_review(string scenario)
+    {
+        var (launcher, host, _, component, directory) = Make();
+        try
+        {
+            var settings = new PlayniteSettingsDto();
+            var opening = launcher.Launch(component, settings, PlayniteModes.Desktop, null, explicitRequest: true);
+            Assert.True(opening.Ok);
+            var owned = host.Last!;
+            var exact = Assert.IsType<PlayniteOwnedLaunchReturnAnchor>(opening.OwnedLaunchReturnAnchor);
+            var review = new PlayniteSwitchReturnAnchor(exact.LauncherEpoch, exact.BeforeCloseCounter, PlayniteModes.Desktop);
+            if (scenario == "other-core") review = review with { LauncherEpoch = Guid.NewGuid() };
+            if (scenario == "wrong-mode") review = review with { PreviousMode = PlayniteModes.Console };
+            if (scenario == "older-replaced")
+            {
+                owned.ExitNow();
+                Assert.True(launcher.Launch(component, settings, PlayniteModes.Desktop, null, explicitRequest: true).Ok);
+                owned = host.Last!;
+            }
+            int starts = host.Starts.Count;
+            bool dispatch = scenario != "late-game";
+            if (scenario == "cancel-after-close") owned.OnWait = () => dispatch = false;
+            var result = launcher.Switch(component, settings, gameRunning: false, displayId: null,
+                stillKnownIdle: () =>
+                {
+                    if (scenario == "replaced-during-preflight")
+                    {
+                        owned.ExitNow();
+                        Assert.True(launcher.Launch(component, settings, PlayniteModes.Desktop, null, explicitRequest: true).Ok);
+                    }
+                    return true;
+                }, reviewedSource: review, reviewedDispatchAllowed: () => dispatch);
+            Assert.Equal(scenario == "exact", result.Ok);
+            if (scenario == "replaced-during-preflight") Assert.Equal(0, host.Last!.CloseCalls);
+            Assert.Equal(scenario is "exact" or "cancel-after-close" ? 1 : 0, owned.CloseCalls);
+            Assert.Equal(starts + (scenario is "exact" or "replaced-during-preflight" ? 1 : 0), host.Starts.Count);
+            Assert.Equal(scenario == "exact" ? review : null, result.SwitchReturnAnchor);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void A_second_review_cannot_close_the_same_generation_while_graceful_switch_is_pending()
+    {
+        var (launcher, host, _, component, directory) = Make();
+        try
+        {
+            var settings = new PlayniteSettingsDto();
+            var opening = launcher.Launch(component, settings, PlayniteModes.Desktop, null, explicitRequest: true);
+            var identity = Assert.IsType<PlayniteOwnedLaunchReturnAnchor>(opening.OwnedLaunchReturnAnchor);
+            var review = new PlayniteSwitchReturnAnchor(identity.LauncherEpoch, identity.BeforeCloseCounter, PlayniteModes.Desktop);
+            var source = host.Last!;
+            source.ExitsOnClose = false;
+            PlayniteLaunchResultDto? nested = null;
+            source.OnWait = () =>
+            {
+                nested = launcher.Switch(component, settings, false, null, reviewedSource: review, reviewedDispatchAllowed: () => true);
+                source.ExitNow();
+            };
+            var result = launcher.Switch(component, settings, false, null, reviewedSource: review, reviewedDispatchAllowed: () => true);
+            Assert.True(result.Ok);
+            Assert.False(Assert.IsType<PlayniteLaunchResultDto>(nested).Ok);
+            Assert.Equal(1, source.CloseCalls);
+            Assert.Equal(2, host.Starts.Count);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
     [InlineData("pid")]
     [InlineData("generation")]
     [InlineData("exits-during-observation")]

@@ -111,8 +111,8 @@ public sealed class PlayniteLauncherAvailabilityTests
         Assert.Contains("bool IsCurrent() => !_disposed && !App.IsShuttingDown && _page == Page.Home && _focusEpoch == pageEpoch", switchMode);
         Assert.Contains("bool SameDisplay() => string.Equals(displayId, MainWindow.PlayniteDisplayId(), StringComparison.Ordinal)", switchMode);
         AssertOrdered(switchMode, "SetBusy(true)", "await ReadActionStatusAsync()", "if (!IsCurrent()) return;",
-            "if (!SameDisplay())", "return;", "if (!PlayniteLauncherAvailability.FromStatus(current).CanSwitch)",
-            "return;", "await PlayniteClient.Current.SwitchAsync(displayId, _lifetime.Token)", "if (!IsCurrent()) return;",
+            "if (!SameDisplay())", "return;", "if (PlayniteLauncherAvailability.ReviewSwitch(current) is not { } reviewedSource)",
+            "return;", "await PlayniteClient.Current.SwitchReviewedAsync(displayId, reviewedSource, _lifetime.Token)", "if (!IsCurrent()) return;",
             "var anchor = result.Succeeded && SameDisplay()", "? PlayniteLauncherAvailability.ConfirmSwitchReturn(current, result.Value) : null;",
             "if (anchor is not null)", "BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, expectedLauncherEpoch: anchor.LauncherEpoch)",
             "SetMessage(anchor is not null", "T(\"Switched.\", \"Cambiato.\")");
@@ -126,7 +126,7 @@ public sealed class PlayniteLauncherAvailabilityTests
         string startup = File.ReadAllText(Path.Combine(app, "MainWindow.PlayniteStartup.cs"));
         int padSwitch = startup.IndexOf("private async Task PadSwitchPlayniteAsync()", StringComparison.Ordinal);
         Assert.True(padSwitch >= 0);
-        AssertOrdered(startup[padSwitch..], "GetLiveStatusAsync()", ".CanSwitch", "PlayniteClient.Current.SwitchAsync(");
+        AssertOrdered(startup[padSwitch..], "GetLiveStatusAsync()", "PlayniteLauncherAvailability.ReviewSwitch(before.Value)", "PlayniteClient.Current.SwitchReviewedAsync(");
     }
 
     private static void AssertOrdered(string source, params string[] probes)

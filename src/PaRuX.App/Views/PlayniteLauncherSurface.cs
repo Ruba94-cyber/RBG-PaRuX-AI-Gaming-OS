@@ -793,13 +793,13 @@ namespace PaRuX.Views
                         "Lo schermo scelto è cambiato. Controlla lo stato di Playnite prima di riprovare."));
                     return;
                 }
-                if (!PlayniteLauncherAvailability.FromStatus(current).CanSwitch)
+                if (PlayniteLauncherAvailability.ReviewSwitch(current) is not { } reviewedSource)
                 {
                     SetMessage(T("Switching requires a known PaRuX-started mode and the other Playnite mode.",
                         "Per cambiare modalità, PaRuX deve aver avviato quella attuale e l’altra deve essere disponibile."));
                     return;
                 }
-                var result = await PlayniteClient.Current.SwitchAsync(displayId, _lifetime.Token);
+                var result = await PlayniteClient.Current.SwitchReviewedAsync(displayId, reviewedSource, _lifetime.Token);
                 if (!IsCurrent()) return;
                 var anchor = result.Succeeded && SameDisplay()
                     ? PlayniteLauncherAvailability.ConfirmSwitchReturn(current, result.Value) : null;

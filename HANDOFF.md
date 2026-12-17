@@ -1,3 +1,8 @@
+## 2026-12-17 — Guard Playnite switching against replacing the reviewed session
+
+- Current controller, Launcher and Settings read an exact owned source with a positive capability and send it only to the desktop-owner reviewed switch route. Core compares launcher epoch, before-close counter and current mode under the lock immediately before the graceful close, refuses a duplicate, and rechecks activity/cancellation before launching the successor. Legacy client compatibility is preserved, without fallback from new Desktop. Automatic TV behaviour is unchanged.
+- Validation: 166/166 source-linked contract, fake-launcher and wiring checks (156 existing checks on the baseline and a new wiring oracle failed on the parent); active execution-plan contract 7/7. Live HTTP owner transport, Win32 Playnite switching, controller, TV and game activity: NOT RUN.
+
 ## 2026-12-17 — Navigate file sections in the saved verified diff
 
 - BIC-09: An optional file chooser shows the original exact section of a fully admitted ordinary multi-file snapshot, with full relative path, whitespace view and an unchanged whole-snapshot option. Quoted/ambiguous, renamed, binary or unsupported diff forms stay in the original whole view. No new Git or Core reads, file edits or apply permission.

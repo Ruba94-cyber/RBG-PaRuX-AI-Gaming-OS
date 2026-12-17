@@ -257,6 +257,8 @@ internal sealed class PlayniteLauncher
                 // Account for that exact retired process before anchoring a new
                 // launch, so a delayed predecessor signal cannot prove this close.
                 if (_owned is { HasExited: true }) _recordOwnedExit?.Invoke();
+                if (switchSource is not null && canDispatch?.Invoke() == false)
+                    return Refused("The reviewed switch was interrupted after the previous session closed; nothing was started.");
                 long beforeStart = ClosedCounter;
                 if (!TryDispatchStartup(() => _host.Start(exe, component.Folder, minimized), out IOwnedPlayniteProcess? started))
                     return Refused("Playnite startup is no longer available; nothing was changed.");
@@ -329,13 +331,22 @@ internal sealed class PlayniteLauncher
     internal static bool MatchesConnectedTv(GamingDisplaySnapshotDto? snapshot, string displayId, string stableDisplayId) =>
         PlayniteTvConnectionGate.Matches(snapshot, new(displayId, stableDisplayId));
 
+    private IOwnedPlayniteProcess? _reviewedSwitchInProgress;
+
     /// <summary>Console &lt;-&gt; Desktop. Only possible for a Playnite that PaRuX started and only while no game is running.</summary>
     public PlayniteLaunchResultDto Switch(PlayniteComponentDto component, PlayniteSettingsDto settings, bool gameRunning,
-        string? displayId, Func<bool>? stillKnownIdle = null)
+        string? displayId, Func<bool>? stillKnownIdle = null, PlayniteSwitchReturnAnchor? reviewedSource = null,
+        Func<bool>? reviewedDispatchAllowed = null)
     {
         string? current;
         IOwnedPlayniteProcess? owned;
-        lock (_gate) { owned = _owned is { HasExited: false } ? _owned : null; current = owned is null ? null : _ownedMode; }
+        lock (_gate)
+        {
+            if (_reviewedSwitchInProgress is not null || !MatchesReviewedSource())
+                return Refused("The reviewed Playnite session has changed or is already switching; nothing was closed.");
+            owned = _owned is { HasExited: false } ? _owned : null;
+            current = owned is null ? null : _ownedMode;
+        }
         if (owned is null)
             return Refused("Playnite was not started by PaRuX, so PaRuX will not close it. Close it yourself, then start the other mode here.");
         if (gameRunning) return Refused("A game is running. Close the game first.");
@@ -358,21 +369,45 @@ internal sealed class PlayniteLauncher
         if (stillKnownIdle?.Invoke() == false)
             return Refused("Game activity is not confirmed idle. Playnite was left running in its current mode.");
         long beforeCloseCounter;
-        lock (_gate)
+        bool claimed = false;
+        try
         {
-            if (!ReferenceEquals(_owned, owned) || owned.HasExited)
-                return Refused("The original Playnite session is no longer available for this switch; nothing was changed.");
-            beforeCloseCounter = ClosedCounter;
-            owned.CloseMainWindow();
+            lock (_gate)
+            {
+                if (!ReferenceEquals(_owned, owned) || owned.HasExited)
+                    return Refused("The original Playnite session is no longer available for this switch; nothing was changed.");
+                if (_reviewedSwitchInProgress is not null || !MatchesReviewedSource() ||
+                    (reviewedSource is not null && reviewedDispatchAllowed?.Invoke() != true))
+                    return Refused("The reviewed Playnite session is no longer available; nothing was closed.");
+                beforeCloseCounter = ClosedCounter;
+                if (reviewedSource is not null)
+                {
+                    _reviewedSwitchInProgress = owned;
+                    claimed = true;
+                }
+                owned.CloseMainWindow();
+            }
+            if (!owned.WaitForExit(10_000))
+                return Refused("Playnite did not close in time (it may be asking to save). PaRuX never force-closes it; close it yourself.");
+            PlayniteLaunchResultDto result = LaunchCore(component, settings, target, displayId, explicitRequest: false,
+                requireConnectedDisplay: false, stableDisplayId: null, canDispatch: reviewedDispatchAllowed, switchSource: owned);
+            if (current is PlayniteModes.Console or PlayniteModes.Desktop &&
+                result is { Ok: true, Outcome: "started" } && result.Mode == target)
+                result.SwitchReturnAnchor = new(ObservationEpoch, beforeCloseCounter, current);
+            return result;
         }
-        if (!owned.WaitForExit(10_000))
-            return Refused("Playnite did not close in time (it may be asking to save). PaRuX never force-closes it; close it yourself.");
-        PlayniteLaunchResultDto result = LaunchCore(component, settings, target, displayId, explicitRequest: false,
-            requireConnectedDisplay: false, stableDisplayId: null, canDispatch: null, switchSource: owned);
-        if (current is PlayniteModes.Console or PlayniteModes.Desktop &&
-            result is { Ok: true, Outcome: "started" } && result.Mode == target)
-            result.SwitchReturnAnchor = new(ObservationEpoch, beforeCloseCounter, current);
-        return result;
+        finally
+        {
+            if (claimed)
+                lock (_gate)
+                    if (ReferenceEquals(_reviewedSwitchInProgress, owned)) _reviewedSwitchInProgress = null;
+        }
+
+        // Called only under the launcher gate. Every accepted successor retires
+        // its predecessor's close count, including an exit callback still in flight.
+        bool MatchesReviewedSource() => reviewedSource is null ||
+            reviewedSource.LauncherEpoch == ObservationEpoch && reviewedSource.BeforeCloseCounter == ClosedCounter &&
+            reviewedSource.PreviousMode == _ownedMode;
     }
 
     private static PlayniteLaunchResultDto Refused(string message) => new() { Ok = false, Outcome = "refused", Message = message };

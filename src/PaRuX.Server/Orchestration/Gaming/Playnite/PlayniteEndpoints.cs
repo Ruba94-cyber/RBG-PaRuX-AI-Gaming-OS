@@ -66,6 +66,7 @@ public static class PlayniteEndpoints
             if (live) session.Boost();   // the UI is watching the return: keep the watcher on its fast tick
             return Results.Ok(new PlayniteStatusDto
             {
+                ReviewedSwitchSupported = true,
                 Component = session.Component(refresh),
                 Settings = settings.Get(),
                 Session = session.GetSession()
@@ -173,6 +174,22 @@ public static class PlayniteEndpoints
             session.Boost();
             PlayniteLaunchResultDto result = launcher.Switch(session.Component(true), settings.Get(), session.GameRunning, request?.DisplayId,
                 stillKnownIdle: () => PlayniteLauncherForegroundPolicy.HasKnownNoGame(session.GetSession()));
+            return result.Outcome == "refused" ? Results.Conflict(result) : Results.Ok(result);
+        }).RequireDesktopOwner();
+
+        // A separate owner-only route prevents an older Core from ignoring the
+        // source witness and applying the legacy switch to a replacement process.
+        app.MapPost(root + "/switch-reviewed", (PlayniteReviewedSwitchRequest? request, PlayniteSessionService session,
+            PlayniteLauncher launcher, PlayniteSettingsStore settings, PaRuX.Server.LocalRuntimeService runtime, CancellationToken ct) =>
+        {
+            if (request?.Source is not { LauncherEpoch: var epoch, BeforeCloseCounter: >= 0 } source ||
+                epoch == Guid.Empty || !PlayniteModes.IsValid(source.PreviousMode))
+                return Results.BadRequest(new { error = "A reviewed owned Playnite session is required." });
+            session.Boost();
+            PlayniteLaunchResultDto result = launcher.Switch(session.Component(true), settings.Get(), session.GameRunning, request.DisplayId,
+                stillKnownIdle: () => PlayniteLauncherForegroundPolicy.HasKnownNoGame(session.GetSession()),
+                reviewedSource: source,
+                reviewedDispatchAllowed: () => !ct.IsCancellationRequested && !session.GameRunningAtDispatch && !runtime.GamingMode);
             return result.Outcome == "refused" ? Results.Conflict(result) : Results.Ok(result);
         }).RequireDesktopOwner();
 

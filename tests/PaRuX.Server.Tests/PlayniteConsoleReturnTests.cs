@@ -186,7 +186,7 @@ public sealed class PlayniteConsoleReturnTests
         Assert.Contains("if (_selectedSettingsCategory == \"Gaming & AI Sharing\" && category != _selectedSettingsCategory)\n                _consoleCurrentMonitorRevision++;", settings);
         Assert.Contains("_selectedSettingsCategory == \"Gaming & AI Sharing\"", action);
         Assert.Contains("GetLiveStatusAsync();\n                if (!IsCurrent()) return;", action);
-        int send = action.IndexOf("await PlayniteClient.Current.SwitchAsync(displayId);", StringComparison.Ordinal);
+        int send = action.IndexOf("await PlayniteClient.Current.SwitchReviewedAsync(displayId, reviewedSource);", StringComparison.Ordinal);
         int post = action.IndexOf("if (!IsCurrent() || !string.Equals(displayId, MainWindow.PlayniteDisplayId(), StringComparison.Ordinal)) return;", StringComparison.Ordinal);
         int receipt = action.IndexOf("ConfirmSwitchReturn", StringComparison.Ordinal);
         int watch = action.IndexOf("BeginPlayniteReturnWatch", StringComparison.Ordinal);
@@ -195,7 +195,7 @@ public sealed class PlayniteConsoleReturnTests
         Assert.Contains("var before = await PlayniteClient.Current.GetLiveStatusAsync();", action);
         Assert.Contains("ConfirmSwitchReturn(before.Value, result.Value)", action);
         Assert.Contains("BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, expectedLauncherEpoch: anchor.LauncherEpoch)", action);
-        Assert.Equal(1, action.Split("SwitchAsync(displayId)", StringSplitOptions.None).Length - 1);
+        Assert.Equal(1, action.Split("SwitchReviewedAsync(displayId, reviewedSource)", StringSplitOptions.None).Length - 1);
         Assert.DoesNotContain("BeginPlayniteReturnWatch()", action);
     }
 
@@ -213,7 +213,7 @@ public sealed class PlayniteConsoleReturnTests
         const string displayGuard = "!string.Equals(displayId, PlayniteDisplayId(), StringComparison.Ordinal)";
         int read = action.IndexOf("GetLiveStatusAsync()", StringComparison.Ordinal);
         int beforeDisplay = action.IndexOf(displayGuard, StringComparison.Ordinal);
-        int dispatch = action.IndexOf("SwitchAsync(displayId);\n        if (!IsCurrent()) return;", StringComparison.Ordinal);
+        int dispatch = action.IndexOf("SwitchReviewedAsync(displayId, reviewedSource);\n        if (!IsCurrent()) return;", StringComparison.Ordinal);
         int afterDisplay = action.IndexOf("if (" + displayGuard + ") return;", StringComparison.Ordinal);
         int receipt = action.IndexOf("ConfirmSwitchReturn(before.Value, result.Value)", StringComparison.Ordinal);
         Assert.True(read >= 0 && read < beforeDisplay && beforeDisplay < dispatch
@@ -222,7 +222,7 @@ public sealed class PlayniteConsoleReturnTests
         Assert.Equal(2, action.Split(displayGuard, StringSplitOptions.None).Length - 1);
         Assert.Contains("if (anchor is null)", action);
         Assert.Contains("BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, expectedLauncherEpoch: anchor.LauncherEpoch)", action);
-        Assert.Equal(1, action.Split("SwitchAsync(displayId)", StringSplitOptions.None).Length - 1);
+        Assert.Equal(1, action.Split("SwitchReviewedAsync(displayId, reviewedSource)", StringSplitOptions.None).Length - 1);
     }
 
     private static PlayniteStatusDto OwnedSwitchStatus(Guid epoch, string mode, long counter)
@@ -690,5 +690,31 @@ public sealed class PlayniteConsoleReturnTests
         string ep = Src("src", "PaRuX.Server", "Orchestration", "Gaming", "Playnite", "PlayniteEndpoints.cs");
         Assert.Contains("bool live = false", ep);
         Assert.Contains("status?live=true", Src("src", "PaRuX.App", "Services", "PlayniteClient.cs"));
+    }
+    [Fact]
+    public void Reviewed_desktop_switch_has_no_unreviewed_or_older_core_fallback()
+    {
+        string client = Src("src", "PaRuX.App", "Services", "PlayniteClient.cs");
+        string endpoint = Src("src", "PaRuX.Server", "Orchestration", "Gaming", "Playnite", "PlayniteEndpoints.cs");
+        int start = endpoint.IndexOf("app.MapPost(root + \"/switch-reviewed\"", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string route = endpoint[start..endpoint.IndexOf("app.MapGet(root + \"/install/plan\"", start, StringComparison.Ordinal)];
+        Assert.Contains("reviewedSource: source", route);
+        Assert.Contains("!ct.IsCancellationRequested && !session.GameRunningAtDispatch && !runtime.GamingMode", route);
+        Assert.Contains(".RequireDesktopOwner()", route);
+        Assert.Contains("Root + \"/switch-reviewed\", new PlayniteReviewedSwitchRequest(displayId, source)", client);
+        Assert.DoesNotContain("Root + \"/switch\"", client);
+    }
+    [Fact]
+    public void Older_Core_can_report_an_owned_process_but_cannot_admit_a_reviewed_switch_request()
+    {
+        var status = OwnedSwitchStatus(Guid.NewGuid(), PlayniteModes.Desktop, 12);
+        Assert.True(PlayniteLauncherAvailability.FromStatus(status).CanSwitch);
+        Assert.Null(PlayniteLauncherAvailability.ReviewSwitch(status));
+        status.ReviewedSwitchSupported = true;
+        Assert.Equal(new PlayniteSwitchReturnAnchor(status.Session.LauncherEpoch, 12, PlayniteModes.Desktop),
+            PlayniteLauncherAvailability.ReviewSwitch(status));
+        status.Session.ProcessSnapshotUnavailable = true;
+        Assert.Null(PlayniteLauncherAvailability.ReviewSwitch(status));
     }
 }

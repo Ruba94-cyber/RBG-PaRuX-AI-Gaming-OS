@@ -39,6 +39,11 @@ public readonly record struct PlayniteLauncherAvailability(
             (result.Outcome == "already-running" && result.ExistingProcessOwnedByPaRuX == true))
             ? anchor : null;
 
+    public static PlayniteSwitchReturnAnchor? ReviewSwitch(PlayniteStatusDto? status) =>
+        FromStatus(status).CanSwitch && status is { ReviewedSwitchSupported: true, Session: { } session } && session.LauncherEpoch != Guid.Empty
+        && session.PaRuXLaunchedClosedCounter >= 0 && PlayniteModes.IsValid(session.LaunchedMode)
+            ? new(session.LauncherEpoch, session.PaRuXLaunchedClosedCounter, session.LaunchedMode!) : null;
+
     public static PlayniteSwitchReturnAnchor? ConfirmSwitchReturn(PlayniteStatusDto? before, PlayniteLaunchResultDto? result)
     {
         if (!FromStatus(before).CanSwitch || before?.Session is not { } session ||

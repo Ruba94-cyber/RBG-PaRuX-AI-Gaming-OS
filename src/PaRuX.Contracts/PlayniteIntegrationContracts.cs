@@ -160,6 +160,8 @@ public static class PlayniteReturnWatchPolicy
 
 public sealed class PlayniteStatusDto
 {
+    /// <summary>Positive support for an owner-reviewed switch; omitted/false on older Core builds.</summary>
+    public bool ReviewedSwitchSupported { get; set; }
     public PlayniteComponentDto Component { get; set; } = new();
     public PlayniteSettingsDto Settings { get; set; } = new();
     public PlayniteSessionDto Session { get; set; } = new();
@@ -230,6 +232,9 @@ public sealed record PlayniteConnectedTvLaunchRequest(string? DisplayId, string?
 
 /// <summary>Baseline observed when beginning an exact owned mode switch. Not a session key or process identifier.</summary>
 public sealed record PlayniteSwitchReturnAnchor(Guid LauncherEpoch, long BeforeCloseCounter, string PreviousMode);
+
+/// <summary>The exact owned generation observed before the owner requests a graceful mode switch.</summary>
+public sealed record PlayniteReviewedSwitchRequest(string? DisplayId, PlayniteSwitchReturnAnchor? Source);
 
 /// <summary>Close counter from the exact Core launcher admitting this owned launch, not from an earlier client status.</summary>
 public sealed record PlayniteOwnedLaunchReturnAnchor(Guid LauncherEpoch, long BeforeCloseCounter);
