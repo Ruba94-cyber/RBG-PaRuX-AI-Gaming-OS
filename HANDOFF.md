@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep the reviewed switch on its selected Playnite mode
+
+- Exact reviewed Fullscreen change rechecks the required target before closing the source and after the successor inventory. A TV disconnection cannot quietly start Desktop or its minimized fallback. If discovered before close, preserve the current instance; afterward report that no successor was started. Existing standalone fallback preferences and legacy behavior are preserved.
+- Validation: 179/179 focused inert launcher tests (172 existing on the parent; 174/179 on the prior launcher with expanded scenarios); active execution-plan contract 7/7. Live Playnite switching, TV and controller checks: NOT RUN.
+
 ## 2026-12-17 — Refuse ambiguous fields in buffered quality evidence
 
 - BIC-16: The existing ordinary buffered quality parser does not count case-aliased consumed evidence fields as omitted legacy metadata. A contradictory model, error, role, tool or terminal claim cannot score as the exact requested response. Genuinely absent optional claims and unrelated metadata retain existing behavior. No scoring threshold, transport, tool diagnostic or AUTO change.

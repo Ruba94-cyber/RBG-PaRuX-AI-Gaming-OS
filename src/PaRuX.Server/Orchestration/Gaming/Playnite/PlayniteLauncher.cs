@@ -181,8 +181,11 @@ internal sealed class PlayniteLauncher
         if (requireConnectedDisplay && !settings.ConsoleStartsPlaynite)
             return Refused("Automatic Console startup is disabled; nothing was changed.");
         if (!component.Detected || component.Folder is null) return Refused("Playnite was not found. Locate it or install it first.");
-        (string mode, bool minimized, string? note) = requireConnectedDisplay
-            ? (PlayniteModes.Console, false, null)
+        if (reviewedSuccessor && !CanUseReviewedSwitchTarget(settings, requestedMode!, requestedDisplay))
+            return ReviewedSwitchTargetUnavailable(afterClose: true);
+        (string mode, bool minimized, string? note) = reviewedSuccessor
+            ? (requestedMode!, false, null)
+            : requireConnectedDisplay ? (PlayniteModes.Console, false, null)
             : ResolveMode(settings, requestedMode, requestedDisplay, explicitRequest);
         string? exe = mode == PlayniteModes.Console ? component.FullscreenExe : component.DesktopExe;
         if (exe is null) return Refused(mode == PlayniteModes.Console
@@ -263,8 +266,13 @@ internal sealed class PlayniteLauncher
                 // Account for that exact retired process before anchoring a new
                 // launch, so a delayed predecessor signal cannot prove this close.
                 if (_owned is { HasExited: true }) _recordOwnedExit?.Invoke();
-                if (reviewedSuccessor && (!CanProveNoCompetingPlaynite() || canDispatch?.Invoke() != true))
-                    return ReviewedSwitchInterrupted();
+                if (reviewedSuccessor)
+                {
+                    if (!CanProveNoCompetingPlaynite()) return ReviewedSwitchInterrupted();
+                    if (!CanUseReviewedSwitchTarget(settings, requestedMode!, requestedDisplay))
+                        return ReviewedSwitchTargetUnavailable(afterClose: true);
+                    if (canDispatch?.Invoke() != true) return ReviewedSwitchInterrupted();
+                }
                 long beforeStart = ClosedCounter;
                 if (!TryDispatchStartup(() => _host.Start(exe, component.Folder, minimized), out IOwnedPlayniteProcess? started))
                     return Refused("Playnite startup is no longer available; nothing was changed.");
@@ -380,6 +388,8 @@ internal sealed class PlayniteLauncher
         {
             lock (_gate)
             {
+                if (reviewedSource is not null && !CanUseReviewedSwitchTarget(settings, target, displayId))
+                    return ReviewedSwitchTargetUnavailable(afterClose: false);
                 if (!ReferenceEquals(_owned, owned) || owned.HasExited)
                     return Refused("The original Playnite session is no longer available for this switch; nothing was changed.");
                 if (_reviewedSwitchInProgress is not null || !MatchesReviewedSource() ||
@@ -425,6 +435,19 @@ internal sealed class PlayniteLauncher
             or IOException or UnauthorizedAccessException or NotSupportedException)
         { return false; }
     }
+
+    private bool CanUseReviewedSwitchTarget(PlayniteSettingsDto settings, string requested, string? displayId)
+    {
+        try { return ResolveMode(settings, requested, displayId).Mode == requested; }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException
+            or IOException or UnauthorizedAccessException or NotSupportedException)
+        { return false; }
+    }
+
+    private static PlayniteLaunchResultDto ReviewedSwitchTargetUnavailable(bool afterClose) =>
+        Refused(afterClose
+            ? "The chosen display is no longer available after the previous session closed; no successor was started."
+            : "The chosen display is no longer available; Playnite was left running in its current mode.");
 
     private static PlayniteLaunchResultDto ReviewedSwitchInterrupted() =>
         Refused("The reviewed switch was interrupted after the previous session closed; no successor was started or focused.");

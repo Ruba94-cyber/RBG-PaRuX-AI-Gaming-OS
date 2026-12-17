@@ -230,6 +230,57 @@ public sealed class PlayniteLauncherTests
             (id, stable) => displayConnected && id == "display:fixture" && stable == "ABC1234-001122334455"), host, env, comp, dir);
     }
 
+
+    [Theory]
+    [InlineData("initially-absent", false, false)]
+    [InlineData("before-close", false, false)]
+    [InlineData("after-close", false, true)]
+    [InlineData("during-inventory", false, true)]
+    [InlineData("after-close", true, true)]
+    [InlineData("during-inventory", true, true)]
+    [InlineData("stays-connected", false, true)]
+    public void Reviewed_console_switch_does_not_start_desktop_if_the_required_tv_disappears(
+        string scenario, bool minimizeFallback, bool closesSource)
+    {
+        var (_, host, env, component, directory) = Make();
+        try
+        {
+            bool connected = scenario != "initially-absent";
+            var launcher = new PlayniteLauncher(host, env, _ => connected);
+            var settings = new PlayniteSettingsDto
+            {
+                ConsoleOnlyWhenTargetConnected = true, TargetDisplayId = "TV1",
+                FallbackWithoutDisplay = minimizeFallback ? ConsoleStartupPolicy.FallbackMinimized : ConsoleStartupPolicy.FallbackNormal
+            };
+            var opened = launcher.Launch(component, settings, PlayniteModes.Desktop, null, explicitRequest: true);
+            var anchor = Assert.IsType<PlayniteOwnedLaunchReturnAnchor>(opened.OwnedLaunchReturnAnchor);
+            var source = host.Last!;
+            var reviewed = new PlayniteSwitchReturnAnchor(anchor.LauncherEpoch, anchor.BeforeCloseCounter, PlayniteModes.Desktop);
+            source.OnWait = () =>
+            {
+                if (scenario == "after-close") connected = false;
+                if (scenario == "during-inventory") env.OnProcessSnapshot = () => connected = false;
+            };
+            var result = launcher.Switch(component, settings, false, null, stillKnownIdle: () =>
+                {
+                    if (scenario == "before-close") connected = false;
+                    return true;
+                }, reviewedSource: reviewed, reviewedDispatchAllowed: () => true);
+            bool success = scenario == "stays-connected";
+            Assert.Equal(success, result.Ok);
+            Assert.Equal(closesSource ? 1 : 0, source.CloseCalls);
+            Assert.Equal(success ? 2 : 1, host.Starts.Count);
+            if (success) Assert.Equal(PlayniteModes.Console, result.Mode);
+            else
+            {
+                Assert.Contains("display", result.Message!, StringComparison.OrdinalIgnoreCase);
+                Assert.Null(result.SwitchReturnAnchor);
+            }
+            Assert.Empty(host.Focused);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Theory]
     [InlineData("same-install")]
     [InlineData("other-install")]
