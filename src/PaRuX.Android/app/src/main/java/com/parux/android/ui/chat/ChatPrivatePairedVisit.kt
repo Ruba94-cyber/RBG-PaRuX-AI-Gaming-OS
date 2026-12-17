@@ -14,3 +14,15 @@ internal class ChatPrivatePairedVisit<Client : Any>(initial: Client?) {
 
     fun admits(client: Client?): Boolean = client != null && client === observed
 }
+
+/** Immutable UI custody captured with the private conversation, not with a render or request.
+ * A truly neutral unpaired draft is distinct from a paired visit whose weak owner was retired. */
+class ChatPrivateDisplayVisit internal constructor(client: Any?) {
+    private val clientReference = client?.let { java.lang.ref.WeakReference(it) }
+
+    internal fun allows(currentClient: Any?): Boolean = if (clientReference == null) {
+        currentClient == null
+    } else {
+        currentClient != null && clientReference.get() === currentClient
+    }
+}

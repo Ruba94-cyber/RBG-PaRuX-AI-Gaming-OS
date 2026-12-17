@@ -84,14 +84,26 @@ fun ChatScreen(viewModel: ChatViewModel) {
     DisposableEffect(regenerateVisit) { onDispose(regenerateVisit::retire) }
     val currentCoreStatus = localCore != null && state.coreStatusClient?.get() === localCore
     val ordinaryChatVisible = localCore != null && state.ordinaryDisplayClient?.get() === localCore
-    val visibleMessages = if (state.incognito || ordinaryChatVisible) state.current.messages else emptyList()
+    val privateDisplayVisit = state.privateDisplayVisit
+    val privateChatVisible = state.incognito && privateDisplayVisit?.allows(localCore) == true
+    val visibleMessages = when {
+        state.incognito && privateChatVisible -> state.current.messages
+        !state.incognito && ordinaryChatVisible -> state.current.messages
+        else -> emptyList()
+    }
     var showHistory by remember(localCore, state.sharedRoutingVisit) { mutableStateOf(false) }
     // A private draft is kept in memory only, separately from saved composer state.
     val composerChatId = state.current.id
     val composerIncognito = state.incognito
     val savedComposer = rememberSaveable { mutableStateOf("") }
-    val privateComposer = remember(composerChatId, composerIncognito) { mutableStateOf("") }
+    val privateComposer = remember(composerChatId, privateDisplayVisit, privateChatVisible) { mutableStateOf("") }
     var composerText by (if (composerIncognito) privateComposer else savedComposer)
+    fun isPrivateComposerCurrent(): Boolean {
+        val latest = viewModel.state.value
+        return latest.incognito && latest.current.id == composerChatId &&
+            latest.privateDisplayVisit === privateDisplayVisit &&
+            privateDisplayVisit?.allows(viewModel.localCoreConnection.value) == true
+    }
     val attachmentPicker = remember(viewModel) { ChatAttachmentPickerVisit() }
     DisposableEffect(attachmentPicker) { onDispose(attachmentPicker::retire) }
     var pendingImage by remember(state.sharedRoutingVisit, state.attachmentComposerVisit, localCore) {
@@ -280,7 +292,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 }
             }
 
-            state.errorMessage?.let { message ->
+            state.errorMessage?.takeIf { !state.incognito || privateChatVisible }?.let { message ->
                 Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(message, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.weight(1f))
@@ -344,10 +356,10 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 }
             }
 
-            Composer(
+            if (!composerIncognito || privateChatVisible) Composer(
                 text = composerText,
-                incognito = state.incognito,
-                onTextChange = { composerText = it },
+                incognito = composerIncognito,
+                onTextChange = { if (!composerIncognito || isPrivateComposerCurrent()) composerText = it },
                 isStreaming = state.isStreaming,
                 isMutatingHistory = state.isMutatingHistory,
                 hasAttachment = pendingImage != null,
@@ -370,7 +382,8 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         }
                     }
                 },
-                onSend = {
+                onSend = send@{
+                    if (composerIncognito && !isPrivateComposerCurrent()) return@send
                     val toSend = composerText
                     val image = pendingImage
                     val (skillId, stripped) = if (composerIncognito) null to toSend else viewModel.parseSlashCommand(toSend.trimStart())

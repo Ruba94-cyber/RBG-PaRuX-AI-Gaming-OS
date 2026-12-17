@@ -51,6 +51,9 @@ data class ChatUiState(
     // Exact current publication only, so the screen can withhold an old
     // ordinary transcript while a changed pairing reaches this observer.
     internal val ordinaryDisplayClient: java.lang.ref.WeakReference<Any>? = null,
+    // Set with the fresh private conversation. The screen never derives custody
+    // from an independently published client change while it still holds old text.
+    internal val privateDisplayVisit: ChatPrivateDisplayVisit? = null,
     // Ordinary history navigation does not rotate sharedRoutingVisit. The attachment picker
     // also needs one exact composer visit, independent of title and streamed message updates.
     internal val attachmentComposerVisit: Any = Any(),
@@ -183,6 +186,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     _state.value = current.copy(
                         current = UiConversation(), sharedRoutingVisit = if (current.incognito) null else Any(),
                         ordinaryDisplayClient = displayClient,
+                        privateDisplayVisit = if (current.incognito && (client == null || route?.client === client))
+                            ChatPrivateDisplayVisit(client) else null,
                         attachmentComposerVisit = Any(), isStreaming = false,
                         errorMessage = null, conversations = emptyList(),
                         projects = emptyList(), selectedProjectId = null, skills = emptyList(),
@@ -488,7 +493,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         if (_state.value.voiceModeEnabled) stopVoiceMode()
         historyOpenJob?.cancel()
         mediaHistoryJob?.cancel()
-        _state.value = _state.value.copy(incognito = enabled, sharedRoutingVisit = if (enabled) null else Any(),
+        val client = if (enabled) container.client.value else null
+        val privateDisplayVisit = if (enabled && (client == null || container.ownsCurrentClient(client)))
+            ChatPrivateDisplayVisit(client) else null
+        _state.value = _state.value.copy(incognito = enabled,
+            privateDisplayVisit = privateDisplayVisit, sharedRoutingVisit = if (enabled) null else Any(),
             modelRoutingClient = null,
             current = UiConversation(), attachmentComposerVisit = Any(), errorMessage = null,
             voiceLastTranscript = null, mediaHistoryRetry = null, mediaHistoryRetryPending = false)
