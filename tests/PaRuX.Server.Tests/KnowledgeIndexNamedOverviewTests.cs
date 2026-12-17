@@ -142,7 +142,7 @@ public sealed class KnowledgeIndexNamedOverviewTests : IDisposable
             index.ReadNamedFileOverview(Admit(index, "laterworksheet"), [Selected]));
         Assert.Contains("overviewvalue", overview.Text);
         Assert.DoesNotContain("laterworksheet", overview.Text);
-        Assert.Equal("workbook.xlsx, Summary!A3:C3", overview.Citation);
+        Assert.Equal("workbook.xlsx, Summary!C3:C3", overview.Citation);
     }
 
     [Fact]

@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep the workbook regression fixture exact to its populated cell
+
+- The synthetic Summary sheet in this test explicitly contains only C3; A3 and B3 do not exist. Current indexed metadata names Summary!C3:C3 on both sides of the Document Chat protection change. This test now asserts the exact populated cell instead of a historical wider row span. Extraction, storage and user-visible code are unchanged.
+- Validation against the test correction on 31e399e: the expanded source-linked real SQLite and generated XLSX set passed 49/49 (previously 48/49 in current code with only the stale coordinate expectation). Seven plan contracts passed. Actual Office and native Windows: NOT RUN.
+
 ## 2026-12-17 — Retire Document Chat retrieval when its source or turn changes
 
 - BIC-08: Both named and ordinary Document Chat, including an optional exact indexed overview, now retain the enabled-source snapshot through retrieval. A disable/re-enable cycle or same-ID root rebind invalidates the recovered passages. Explicit folder intersection remains unchanged and both existing turn entry points propagate cancellation without silently treating it as no match. A separate second-pass prompt issue is still open; slash skills were not changed.
