@@ -21,12 +21,13 @@ public sealed class LocalComputerUsePresentationScopeTests
     public void The_same_visible_scope_alone_keeps_a_previous_receipt_presentation(string change)
     {
         var owner = new Conversation { Id = Guid.NewGuid().ToString("N") };
-        var outcome = new LocalChatComputerUseOutcome(Guid.NewGuid(), "{}");
         var reply = new ChatMessage
         {
-            Role = "assistant", MessageId = Guid.NewGuid().ToString("N"),
-            Content = "synthetic reply", LocalComputerUseReceipt = outcome
+            Role = "assistant", MessageId = Guid.NewGuid().ToString("N"), Content = "synthetic reply"
         };
+        var outcome = new LocalChatComputerUseOutcome(Guid.NewGuid(), "{}")
+        { CompletedReplyScope = ChatComputerUseReceipt.BoundCompletedReplyId(owner.Id, reply.MessageId, reply.Content) };
+        reply.LocalComputerUseReceipt = outcome;
         owner.Messages.Add(reply);
         var scope = new ChatComputerUseReceipt.PresentationScope(owner, reply, outcome);
         Assert.True(scope.Matches(owner, reply));

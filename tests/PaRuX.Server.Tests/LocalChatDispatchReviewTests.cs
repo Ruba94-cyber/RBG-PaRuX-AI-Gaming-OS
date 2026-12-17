@@ -17,7 +17,7 @@ public sealed class LocalChatDispatchReviewTests
         var now = DateTimeOffset.UtcNow;
         reply.LocalComputerUseReceipt = Signed(owner, reply, signer, now);
         int summaryChecks = 0, actionChecks = 0;
-        string? summary = ChatComputerUseReceipt.BuildLine(owner.Id, reply, reply.LocalComputerUseReceipt,
+        string? summary = ChatComputerUseReceipt.BuildLine(owner, reply, reply.LocalComputerUseReceipt,
             (scope, attempt, json) =>
             {
                 summaryChecks++;
@@ -168,6 +168,78 @@ public sealed class LocalChatDispatchReviewTests
         Assert.Contains("if (!IsCurrent()) return;", details);
     }
 
+    [Theory]
+    [InlineData("missing-scope")]
+    [InlineData("malformed-scope")]
+    [InlineData("mismatched-scope")]
+    [InlineData("duplicate")]
+    [InlineData("case-alias")]
+    [InlineData("branch-duplicate")]
+    public void Unbound_or_ambiguous_saved_reply_never_requests_a_positive_verification(string variant)
+    {
+        var (owner, reply) = Fixture();
+        // Ensure that the alias fixture has at least one case-sensitive letter.
+        if (variant == "case-alias") reply.MessageId = new string('a', 32);
+        using ECDsa syntheticSigner = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var exact = Signed(owner, reply, syntheticSigner, DateTimeOffset.UtcNow);
+        reply.LocalComputerUseReceipt = exact;
+        var cached = new ChatComputerUseReceipt.PresentationScope(owner, reply, exact);
+        var actionReview = ChatComputerUseReceipt.CaptureDispatchReview(owner, reply);
+        Assert.True(cached.Matches(owner, reply));
+        Assert.NotNull(actionReview);
+        switch (variant)
+        {
+            case "missing-scope": reply.LocalComputerUseReceipt = exact with { CompletedReplyScope = null }; break;
+            case "malformed-scope": reply.LocalComputerUseReceipt = exact with { CompletedReplyScope = "bad" }; break;
+            case "mismatched-scope": reply.LocalComputerUseReceipt = exact with { CompletedReplyScope = Guid.NewGuid().ToString("N") }; break;
+            case "duplicate": owner.Messages.Add(new() { MessageId = reply.MessageId, Role = "user" }); break;
+            case "case-alias": owner.Messages.Add(new() { MessageId = new string('A', 32), Role = "assistant" }); break;
+            case "branch-duplicate":
+                owner.Branches.Add(new ConversationBranch { Messages = [new() { MessageId = reply.MessageId }] });
+                break;
+        }
+
+        Assert.False(cached.Matches(owner, reply));
+        Assert.Null(ChatComputerUseReceipt.BuildLine(owner, reply, reply.LocalComputerUseReceipt,
+            (_, _, _) => throw new InvalidOperationException("Summary verifier must not run.")));
+        Assert.Null(ChatComputerUseReceipt.CaptureDispatchReview(owner, reply));
+        Assert.Null(actionReview.Verify((_, _, _) => throw new InvalidOperationException("Action verifier must not run.")));
+    }
+
+    [Fact]
+    public void Positive_summary_is_discarded_if_the_exact_reply_becomes_ambiguous_during_the_check()
+    {
+        var (owner, reply) = Fixture();
+        using ECDsa syntheticSigner = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        reply.LocalComputerUseReceipt = Signed(owner, reply, syntheticSigner, DateTimeOffset.UtcNow);
+        int checks = 0;
+        Assert.Null(ChatComputerUseReceipt.BuildLine(owner, reply, reply.LocalComputerUseReceipt, (_, _, _) =>
+        {
+            checks++;
+            owner.Messages.Add(new ChatMessage { MessageId = reply.MessageId });
+            return true;
+        }));
+        Assert.Equal(1, checks);
+    }
+
+    [Fact]
+    public void Verified_action_set_is_discarded_if_scope_retires_during_the_check()
+    {
+        var (owner, reply) = Fixture();
+        using ECDsa syntheticSigner = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        reply.LocalComputerUseReceipt = Signed(owner, reply, syntheticSigner, DateTimeOffset.UtcNow);
+        var review = Assert.IsType<ChatComputerUseReceipt.DispatchReview>(
+            ChatComputerUseReceipt.CaptureDispatchReview(owner, reply));
+        int checks = 0;
+        Assert.Null(review.Verify((_, _, _) =>
+        {
+            checks++;
+            reply.LocalComputerUseReceipt = reply.LocalComputerUseReceipt! with { CompletedReplyScope = null };
+            return new(1, 1u);
+        }));
+        Assert.Equal(1, checks);
+    }
+
     private static (Conversation, ChatMessage) Fixture()
     {
         var owner = new Conversation { Id = Guid.NewGuid().ToString("N") };
@@ -183,6 +255,7 @@ public sealed class LocalChatDispatchReviewTests
         var receipt = ComputerUseGuiRunTrace.LocalLaunchDispatch(true);
         var signed = ComputerUseRunAttestation.Sign(signer, scope, attempt, now, receipt)!;
         return new(attempt, ChatComputerUseReceipt.Serialize(receipt,
-            new(signed, ComputerUseRunAttestation.SignActions(signer, scope, signed, receipt))));
+            new(signed, ComputerUseRunAttestation.SignActions(signer, scope, signed, receipt))))
+        { CompletedReplyScope = scope };
     }
 }

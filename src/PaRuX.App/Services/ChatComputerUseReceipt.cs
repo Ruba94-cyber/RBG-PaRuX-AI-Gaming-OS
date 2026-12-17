@@ -98,16 +98,43 @@ internal static class ChatComputerUseReceipt
         internal bool Matches(Conversation current, ChatMessage displayed) =>
             ReferenceEquals(owner, current) && OwnsDisplayedReceipt(current, displayed)
             && ReferenceEquals(reply, displayed) && current.Id == _ownerId && displayed.MessageId == _messageId
-            && displayed.Content == _content && ReferenceEquals(displayed.LocalComputerUseReceipt, outcome);
+            && displayed.Content == _content && ReferenceEquals(displayed.LocalComputerUseReceipt, outcome)
+            && DisplayedScope(current, displayed, outcome) is not null;
     }
 
     internal static bool IsEligibleForPresentation(Conversation owner, ChatMessage reply) =>
         !owner.IsIncognito && reply.Role == "assistant" && !reply.IsStreaming
         && reply.LocalComputerUseReceipt != null;
 
-    internal static bool OwnsDisplayedReceipt(Conversation owner, ChatMessage reply) =>
-        IsEligibleForPresentation(owner, reply)
-        && owner.Messages?.Exists(message => ReferenceEquals(message, reply)) == true;
+    internal static bool OwnsDisplayedReceipt(Conversation owner, ChatMessage reply)
+    {
+        if (!IsEligibleForPresentation(owner, reply) || !TryCanonicalGuid(owner.Id, out _)
+            || !TryCanonicalGuid(reply.MessageId, out _) || owner.Messages is null) return false;
+        try
+        {
+            bool found = false;
+            foreach (ChatMessage message in owner.Messages)
+            {
+                // Reject aliases too; hydration and the renderer must never
+                // choose between two spellings of the same reply identity.
+                if (!string.Equals(message?.MessageId, reply.MessageId, StringComparison.OrdinalIgnoreCase)) continue;
+                if (found || !ReferenceEquals(message, reply)) return false;
+                found = true;
+            }
+            if (!found) return false;
+            if (owner.Branches is not null)
+                foreach (ConversationBranch branch in owner.Branches)
+                    if (branch?.Messages?.Exists(message => string.Equals(message?.MessageId, reply.MessageId,
+                        StringComparison.OrdinalIgnoreCase)) == true) return false;
+            return true;
+        }
+        catch (InvalidOperationException) { return false; }
+    }
+
+    private static string? DisplayedScope(Conversation owner, ChatMessage reply, LocalChatComputerUseOutcome outcome) =>
+        ReferenceEquals(reply.LocalComputerUseReceipt, outcome)
+        && BoundCompletedReplyId(owner.Id, reply.MessageId, reply.Content) is { } scope
+        && string.Equals(outcome.CompletedReplyScope, scope, StringComparison.Ordinal) ? scope : null;
 
     /// <summary>Read-only review of the exact displayed assistant reply. A
     /// review carries the original bytes; the signature check never reloads history.</summary>
@@ -122,7 +149,7 @@ internal static class ChatComputerUseReceipt
             ReferenceEquals(owner, current) && OwnsDisplayedReceipt(current, displayed) && current.Id == _ownerId
             && ReferenceEquals(reply, displayed) && displayed.MessageId == _messageId
             && displayed.Content == _content
-            && ReferenceEquals(displayed.LocalComputerUseReceipt, outcome);
+            && DisplayedScope(current, displayed, outcome) == scope;
 
         internal ComputerUseRunAttestation.VerifiedActionDispatches? Verify() =>
             Verify(WindowsComputerUseReceiptKey.TryVerifyActionDispatches);
@@ -130,8 +157,10 @@ internal static class ChatComputerUseReceipt
         internal ComputerUseRunAttestation.VerifiedActionDispatches? Verify(
             Func<string, Guid, string, ComputerUseRunAttestation.VerifiedActionDispatches?> verify)
         {
+            if (!Matches(owner, reply)) return null;
             string bytes = outcome.ResultJson;
             var checkedSet = verify(scope, outcome.AttemptId, bytes);
+            if (!Matches(owner, reply)) return null;
             // The cryptographic verifier's result must still reconcile with the
             // exact bounded display projection, just as in Command Center.
             return checkedSet is { } set && ComputerUseGuiReceiptPresenter.MatchesDispatchSummary(bytes, set)
@@ -143,7 +172,7 @@ internal static class ChatComputerUseReceipt
     {
         if (!OwnsDisplayedReceipt(owner, reply)
             || reply.LocalComputerUseReceipt is not { AttemptId: var attempt, ResultJson: { Length: > 0 and <= LocalChatComputerUseArchive.MaximumResultChars } json } outcome
-            || attempt == Guid.Empty || BoundCompletedReplyId(owner.Id, reply.MessageId, reply.Content) is not { } scope
+            || attempt == Guid.Empty || DisplayedScope(owner, reply, outcome) is not { } scope
             || ComputerUseGuiReceiptPresenter.BuildLine("computer-use", json) is null)
             return null;
 
@@ -170,23 +199,23 @@ internal static class ChatComputerUseReceipt
             ? DispatchShape.Reviewable : DispatchShape.Unreviewable;
     }
 
-    internal static string? BuildLine(string conversationId, ChatMessage reply, LocalChatComputerUseOutcome? outcome) =>
-        BuildLine(conversationId, reply, outcome,
+    internal static string? BuildLine(Conversation owner, ChatMessage reply, LocalChatComputerUseOutcome? outcome) =>
+        BuildLine(owner, reply, outcome,
             (scope, attempt, json) => WindowsComputerUseReceiptKey.TryVerify(scope, attempt, json, out _));
 
-    internal static string? BuildLine(string conversationId, ChatMessage reply, LocalChatComputerUseOutcome? outcome,
+    internal static string? BuildLine(Conversation owner, ChatMessage reply, LocalChatComputerUseOutcome? outcome,
         Func<string, Guid, string, bool> verifySummary)
     {
-        if (reply.IsStreaming || reply.Role != "assistant" || outcome is not { } local ||
-            local.AttemptId == Guid.Empty ||
-            BoundCompletedReplyId(conversationId, reply.MessageId, reply.Content) is not { } scope)
-            return null;
+        if (!OwnsDisplayedReceipt(owner, reply) || outcome is not { } local || local.AttemptId == Guid.Empty
+            || DisplayedScope(owner, reply, local) is not { } scope) return null;
+        var review = new PresentationScope(owner, reply, local);
         Guid attempt = local.AttemptId;
         string json = local.ResultJson;
         string? baseline = ComputerUseGuiReceiptPresenter.BuildLine("computer-use", json);
         if (baseline == null) return null;
-        if (!verifySummary(scope, attempt, json))
-            return "Local Computer Use receipt could not be verified";
+        bool verified = verifySummary(scope, attempt, json);
+        if (!review.Matches(owner, reply)) return null;
+        if (!verified) return "Local Computer Use receipt could not be verified";
         // The exact receipt is already verified. Only the signed discriminator
         // selects this fixed line; never trust a launcher message as evidence.
         using JsonDocument parsed = JsonDocument.Parse(json);

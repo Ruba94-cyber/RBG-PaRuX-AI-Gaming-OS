@@ -278,14 +278,16 @@ public sealed class LocalChatComputerUseArchiveTests
                 break;
             case "wrong signature": result["guiActionAttestations"]![0]!["signature"] = new string('A', 88); break;
         }
-        var outcome = new LocalChatComputerUseOutcome(attempt, result.ToJsonString());
-
-        string? line = ChatComputerUseReceipt.BuildLine(owner, reply, outcome,
+        var outcome = new LocalChatComputerUseOutcome(attempt, result.ToJsonString()) { CompletedReplyScope = scope };
+        var conversation = new Conversation { Id = owner, Messages = [reply] };
+        reply.LocalComputerUseReceipt = outcome;
+        string? line = ChatComputerUseReceipt.BuildLine(conversation, reply, outcome,
             (task, id, json) => ComputerUseRunAttestation.Verify(signer, task, json, now, out _, id));
         Assert.Equal("Local launch returned a process handle; app effect was not verified · local run summary signature verified · " + expected, line);
 
+        reply.LocalComputerUseReceipt = outcome with { AttemptId = Guid.NewGuid() };
         Assert.Equal("Local Computer Use receipt could not be verified",
-            ChatComputerUseReceipt.BuildLine(owner, reply, outcome with { AttemptId = Guid.NewGuid() },
+            ChatComputerUseReceipt.BuildLine(conversation, reply, reply.LocalComputerUseReceipt,
                 (task, id, json) => ComputerUseRunAttestation.Verify(signer, task, json, now, out _, id)));
     }
 

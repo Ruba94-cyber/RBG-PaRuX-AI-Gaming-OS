@@ -1288,7 +1288,7 @@ namespace PaRuX.Views
                     visuals.DisplayedComputerUseScope = new(owner, message, outcome);
                     // Retire an existing detail result before checking the new scope.
                     RetireLocalComputerUseReview(visuals, null);
-                    receiptLine.Text = ChatComputerUseReceipt.BuildLine(owner.Id,
+                    receiptLine.Text = ChatComputerUseReceipt.BuildLine(owner,
                         message, outcome) ?? string.Empty;
                     receiptLine.Visibility = receiptLine.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
                     var review = ChatComputerUseReceipt.CaptureDispatchReview(owner, message);
