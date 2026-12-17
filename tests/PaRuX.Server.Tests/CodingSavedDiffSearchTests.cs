@@ -210,11 +210,56 @@ public sealed class CodingSavedDiffSearchTests
         Assert.Contains(saved.ReadMatchContext(changed)!, row => row.IsMatch && row.NewLine == 8);
     }
 
+    [Fact]
+    public void Mixed_spaced_and_ordinary_saved_files_are_searchable_in_exact_snapshot_order()
+    {
+        const string firstPath = "A Project/notes.cs", lastPath = "folder b/sub dir/notes.cs";
+        string first = SpacedFile(firstPath);
+        string middle = File("other.cs", "@@ -20 +20 @@\n-old\n+needle ordinary\n");
+        string last = SpacedFile(lastPath);
+        string exact = first + middle + last;
+        var snapshot = Assert.IsType<CodingHunkReviewPlanner.SavedDiffSnapshot>(
+            CodingHunkReviewPlanner.ReadSavedDiffSnapshot(exact));
+        Assert.Throws<FormatException>(() => CodingHunkReviewPlanner.Parse(exact));
+        Assert.Equal(exact, string.Concat(snapshot.NavigationFiles!.Select(file => exact.Substring(file.Offset, file.Length))));
+        Assert.Equal(new[] { first, middle, last },
+            snapshot.NavigationFiles!.Select(file => exact.Substring(file.Offset, file.Length)));
+        var matches = snapshot.SearchAllLines("needle")!;
+        Assert.Equal(5, matches.Total);
+        Assert.Equal(new[] { firstPath, "other.cs", lastPath },
+            matches.MatchingFiles.Select(file => file.FileLabel));
+        Assert.Equal(new[] { 7, 8, 20, 7, 8 }, matches.Results.Select(item => item.Line));
+        Assert.Equal(8, Assert.Single(snapshot.SearchChangedLines("needle",
+            CodingHunkReviewPlanner.SavedDiffSearchSide.Added, fileScopeIndex: 3)!.Results).Line);
+        Assert.Contains(snapshot.ReadMatchContext(matches.Results[^1])!, row => row.IsMatch && row.NewLine == 8);
+    }
+
+    [Theory]
+    [InlineData("duplicate")]
+    [InlineData("case-alias")]
+    [InlineData("malformed-ordinary-tail")]
+    [InlineData("malformed-spaced-tail")]
+    [InlineData("binary-tail")]
+    [InlineData("too-many-files")]
+    public void Mixed_sections_refuse_partial_review_when_any_section_or_global_budget_is_invalid(string defect)
+    {
+        string first = SpacedFile("A Project/notes.cs");
+        string tail = defect switch
+        {
+            "duplicate" => SpacedFile("A Project/notes.cs"),
+            "case-alias" => SpacedFile("a project/notes.CS"),
+            "malformed-ordinary-tail" => File("ordinary.cs", "@@ -1 +1,2 @@\n-old\n+new\n"),
+            "malformed-spaced-tail" => SpacedFile("B Project/notes.CS").Replace("\t\n", "\n", StringComparison.Ordinal),
+            "binary-tail" => "diff --git a/b.cs b/b.cs\nBinary files a/b.cs and b/b.cs differ\n",
+            _ => string.Concat(Enumerable.Range(1, 64).Select(i => File(i + ".cs", "@@ -1 +1 @@\n-old\n+new\n")))
+        };
+        Assert.Null(CodingHunkReviewPlanner.ReadSavedDiffSnapshot(first + tail));
+    }
+
     [Theory]
     [InlineData("untabbed")]
     [InlineData("wrong-header")]
     [InlineData("wrong-marker")]
-    [InlineData("second-file")]
     [InlineData("reserved-segment")]
     [InlineData("terminator")]
     public void Spaced_saved_file_search_does_not_weaken_exact_diff_admission(string defect)
@@ -226,7 +271,6 @@ public sealed class CodingSavedDiffSearchTests
             "untabbed" => exact.Replace("\t\n", "\n", StringComparison.Ordinal),
             "wrong-header" => exact.Replace($" b/{path}\n", " b/Xy Project/notes.cs\n", StringComparison.Ordinal),
             "wrong-marker" => exact.Replace("+++ b/My Project/", "+++ b/Xy Project/", StringComparison.Ordinal),
-            "second-file" => exact + File("other.cs", "@@ -1 +1 @@\n-old\n+new\n"),
             "reserved-segment" => SpacedFile("CON.txt/My Project/notes.cs"),
             _ => exact[..^1]
         };

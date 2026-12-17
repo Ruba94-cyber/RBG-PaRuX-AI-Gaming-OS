@@ -927,7 +927,7 @@ namespace PaRuX.Services
             // marker and hunk; a header-like line inside a hunk is not a file.
             IReadOnlyList<CodingReviewHunk> hunks;
             try { hunks = Parse(exact); }
-            catch (FormatException) { return ReadSingleSpacedSavedDiff(exact, Prefix); }
+            catch (FormatException) { return ReadSavedDiffWithSpacedSections(exact, Prefix, MaximumFiles); }
             catch (ArgumentException) { return null; }
             var paths = hunks.Select(hunk => hunk.RelativePath).Distinct(StringComparer.Ordinal).ToArray();
             var starts = new List<(string Path, string Label, int Offset)>();
@@ -959,31 +959,66 @@ namespace PaRuX.Services
             return new(sections, hunks);
         }
 
-        private static SavedDiffSnapshot? ReadSingleSpacedSavedDiff(string exact, string prefix)
+        private static SavedDiffSnapshot? ReadSavedDiffWithSpacedSections(string exact, string prefix, int maximumFiles)
         {
-            int headerEnd = exact.IndexOf('\n');
-            if (headerEnd <= prefix.Length) return null;
-            ReadOnlySpan<char> header = exact.AsSpan(prefix.Length, headerEnd - prefix.Length);
-            if (header[^1] == '\r') header = header[..^1];
-
-            // Match the entire symmetric header. An internal " b/" in an
-            // allowed path is not a separator unless both halves match.
-            const string separator = " b/";
-            int pathLength = (header.Length - separator.Length) / 2;
-            if (pathLength <= 0 || header.Length != 2 * pathLength + separator.Length
-                || !header.Slice(pathLength, separator.Length).SequenceEqual(separator)
-                || !header[..pathLength].SequenceEqual(header[(pathLength + separator.Length)..]))
-                return null;
-            string path = header[..pathLength].ToString();
-            if (!CodingHunkReviewDiffReader.IsOrdinarySpacedPath(path)) return null;
-            try
+            // A valid hunk record always has a leading marker. Only complete
+            // raw file-header lines can delimit the unchanged saved bytes.
+            var offsets = new List<int>();
+            for (int offset = 0; offset < exact.Length;)
             {
-                // Use the existing exact read-only parser (including tabbed
-                // Git markers, position checks and refusal of a second file).
-                var hunks = ParseExactSpacedFileForReadOnlyReview(exact, path);
-                return new([new(path, path, 0, exact.Length)], hunks);
+                int end = exact.IndexOf('\n', offset);
+                if (end < 0) return null;
+                if (exact.AsSpan(offset, end - offset).StartsWith("diff --git ", StringComparison.Ordinal))
+                {
+                    if (offsets.Count == maximumFiles) return null;
+                    offsets.Add(offset);
+                }
+                offset = end + 1;
             }
-            catch (Exception error) when (error is FormatException or ArgumentException) { return null; }
+
+            var files = new List<SavedDiffFile>(offsets.Count);
+            var hunks = new List<CodingReviewHunk>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool sawSpacedFile = false;
+            for (int i = 0; i < offsets.Count; i++)
+            {
+                int offset = offsets[i];
+                int end = i + 1 < offsets.Count ? offsets[i + 1] : exact.Length;
+                string section = exact.Substring(offset, end - offset);
+                int headerEnd = section.IndexOf('\n');
+                if (headerEnd <= prefix.Length || !section.StartsWith(prefix, StringComparison.Ordinal)) return null;
+                ReadOnlySpan<char> header = section.AsSpan(prefix.Length, headerEnd - prefix.Length);
+                if (header[^1] == '\r') header = header[..^1];
+
+                // Match the entire symmetric header. An internal " b/" in an
+                // allowed path is not a separator unless both halves match.
+                const string separator = " b/";
+                int pathLength = (header.Length - separator.Length) / 2;
+                if (pathLength <= 0 || header.Length != 2 * pathLength + separator.Length
+                    || !header.Slice(pathLength, separator.Length).SequenceEqual(separator)
+                    || !header[..pathLength].SequenceEqual(header[(pathLength + separator.Length)..]))
+                    return null;
+                string path = header[..pathLength].ToString();
+                if (!seen.Add(path)) return null;
+                bool spaced = CodingHunkReviewDiffReader.IsOrdinarySpacedPath(path);
+                string? label = spaced ? path : FormatPickerPath(path);
+                if (label is null) return null;
+                sawSpacedFile |= spaced;
+                try
+                {
+                    // Each section is separately proved by its existing parser.
+                    // Keep the original aggregate budget and never reuse bytes
+                    // from an unsupported section, even if all others passed.
+                    var parsed = spaced ? ParseExactSpacedFileForReadOnlyReview(section, path) : Parse(section);
+                    if (parsed.Count == 0 || parsed.Count > MaximumReviewHunks - hunks.Count
+                        || parsed.Any(hunk => !string.Equals(hunk.RelativePath, path, StringComparison.Ordinal)))
+                        return null;
+                    hunks.AddRange(parsed);
+                    files.Add(new(path, label, offset, end - offset));
+                }
+                catch (Exception error) when (error is FormatException or ArgumentException) { return null; }
+            }
+            return sawSpacedFile ? new(files.ToArray(), hunks) : null;
         }
 
         /// <summary>Display-only projection of the same saved diff. It cannot

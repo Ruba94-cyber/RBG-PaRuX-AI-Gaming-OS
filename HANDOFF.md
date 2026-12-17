@@ -1,3 +1,9 @@
+## 2026-12-17 — Review mixed saved diffs containing canonical spaced paths
+
+The existing saved diff picker and literal search now handle mixed ordinary and canonical tab-marked paths with internal spaces. Each complete section must pass its existing exact read-only parser; caps and case uniqueness are retained and unsupported sections refuse the whole structured projection. Raw diff and Apply behavior are unchanged. Source-linked selected cases passed 77/77 vs 76/77, and four inert real Git fixture assertions passed. Both C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI or actual user workspace/apply ran.
+
+Base `d0fcef775`.
+
 ## 2026-12-17 — Confirm Simple recommendations only against exact active publisher bytes
 
 The existing owner-only recommendation status advertises exact readback, including when inactive, and exposes the validated saved Active publisher hash and byte count. Simple checks protocol support before its dialog and matches exact SHA-256 and size twice-fenced after the existing explicit decision. Missing or contradictory readback stays unknown; there is no retry, AUTO, audit, Advanced or runtime change. Source-linked selected checks including strict serializer cases passed 53/53 vs 44/53. The inert exact producer projection passed 1/1 vs 0/1; seven whole C# files parsed cleanly and release-plan contracts passed 7/7. No native UI/Core integration, actual transition or model acceptance ran.
