@@ -88,6 +88,30 @@ namespace PaRuX.Services
             catch (Exception ex) { return "Could not open the file: " + ex.Message; }
         }
 
+        // Verified citations have no shell port. Neither an unsupported viewer nor an
+        // ambiguous failure after dispatch can authorize opening the file a second time.
+        internal static async Task<string> OpenVerifiedPositionAsync(OpenPlan plan, string where,
+            Func<bool> current, Func<OpenPlan, Task<int>> startPositioned, bool italian)
+        {
+            string NoPositionedRequest() => italian
+                ? "Non è stata inviata alcuna richiesta di apertura al riferimento. Per aprire il file attuale serve una conferma separata."
+                : "No positioned open was requested. Opening the current file requires separate confirmation.";
+            if (!current() || !plan.Positioned || plan.Strategy == OpenStrategy.Shell) return NoPositionedRequest();
+            try
+            {
+                int exitCode = await startPositioned(plan).ConfigureAwait(false);
+                if (exitCode == 0) return plan.Message;
+                if (exitCode == OpenedWithoutPositionExitCode
+                    && plan.Strategy is OpenStrategy.ExcelCom or OpenStrategy.PowerPointCom)
+                    return italian ? "Aperto in sola lettura, senza saltare al riferimento. Cerca: " + where + "."
+                        : "Opened read-only, but could not jump to the citation. Look for: " + where + ".";
+            }
+            catch (Exception) { /* The external app may already have opened the document. */ }
+            return italian
+                ? "L’apertura o il salto al riferimento non sono confermati. L’app esterna potrebbe avere già aperto il file. Non è stata inviata una seconda richiesta. Cerca: " + where + "."
+                : "Opening or jumping to the citation could not be confirmed. The external app may already have opened the file. No second open was requested. Look for: " + where + ".";
+        }
+
         // The script emits this only after a read-only document open succeeds and navigation fails.
         internal const int OpenedWithoutPositionExitCode = 10;
         private const string NavigationDidNotComplete = "catch { exit 10 }\nexit 0\n";

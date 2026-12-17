@@ -121,7 +121,8 @@ public sealed class DocumentPositionHandoffTests : IDisposable
         Assert.Contains("string? review = await ReviewOriginalAsync", action);
         Assert.Contains("previousIndexedVersion: false, positionUnconfirmed: true", action);
         Assert.Contains("DocumentOpener.OpenAsync(captured.FilePath, null, null, null, null, null)", action);
-        Assert.Equal(2, action.Split("DocumentOpener.OpenAsync(", StringSplitOptions.None).Length - 1);
+        Assert.Contains("DocumentOpener.OpenVerifiedPositionAsync(captured.FilePath, captured.Page", action);
+        Assert.Equal(1, action.Split("DocumentOpener.OpenAsync(", StringSplitOptions.None).Length - 1);
         Assert.DoesNotContain("EnsureRunningAsync", action);
     }
 

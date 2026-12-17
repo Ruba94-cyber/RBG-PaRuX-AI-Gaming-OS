@@ -26,6 +26,19 @@ namespace PaRuX.Services
                 .ConfigureAwait(false);
         }
 
+        internal static Task<string> OpenVerifiedPositionAsync(string path, int? page, string? sheet, string? cellRange,
+            int? slide, string? heading, Func<bool> current, bool italian)
+        {
+            bool CanDispatch() => current() && !CorporateMode.IsActive;
+            string where = DocumentOpenPlanner.Describe(page, sheet, cellRange, slide, heading);
+            string extension = Path.GetExtension(path).ToLowerInvariant();
+            OpenPlan plan = CanDispatch() && (extension is ".pdf" or ".xlsx" or ".pptx")
+                ? DocumentOpenPlanner.Plan(path, page, sheet, cellRange, slide, heading, FindExecutable,
+                    ComClassRegistered("Excel.Application"), ComClassRegistered("PowerPoint.Application"))
+                : new(OpenStrategy.Shell, path, null, Array.Empty<string>(), false, string.Empty);
+            return DocumentOpenPlanner.OpenVerifiedPositionAsync(plan, where, CanDispatch, RunPositionedAsync, italian);
+        }
+
         private static async Task<int> RunPositionedAsync(OpenPlan plan)
         {
             switch (plan.Strategy)

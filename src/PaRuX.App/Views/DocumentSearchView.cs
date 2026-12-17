@@ -1506,9 +1506,16 @@ namespace PaRuX.Views
                             {
                                 if (!Current()) return NoLongerVerified();
                                 if (verified is not null && await verified.OpenCurrentAsync(Current,
-                                    () => DocumentOpener.OpenAsync(captured.FilePath, captured.Page, captured.Sheet,
-                                        captured.CellRange, captured.Slide, captured.Heading)) is { } opened)
-                                    return opened;
+                                    () => DocumentOpener.OpenVerifiedPositionAsync(captured.FilePath, captured.Page, captured.Sheet,
+                                        captured.CellRange, captured.Slide, captured.Heading, Current, UiText.IsItalian)) is { } opened)
+                                {
+                                    // Do not open or fall back after a native attempt. It may already have
+                                    // opened a window even if Core ownership retired before it returned.
+                                    if (!OwnsClick()) return null;
+                                    return Current() ? opened : T(
+                                        "The reviewed result is no longer current. The external app may already have received the open request. No second open was requested.",
+                                        "Il risultato verificato non è più attuale. L’app esterna potrebbe avere già ricevuto la richiesta di apertura. Non è stata inviata una seconda richiesta.");
+                                }
                             }
 
                             if (!Current()) return NoLongerVerified();

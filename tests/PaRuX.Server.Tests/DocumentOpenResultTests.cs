@@ -59,4 +59,71 @@ public sealed class DocumentOpenResultTests
         Assert.Contains("page 9", text);
         Assert.DoesNotContain("Opened read-only", text);
     }
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Verified_position_never_retries_after_ambiguous_failure_even_if_click_or_core_retires(
+        bool exception, bool retireCore)
+    {
+        const string where = "Results!B7";
+        OpenPlan plan = DocumentOpenPlanner.Plan("synthetic.xlsx", null, "Results", "B7", null, null, _ => null, true, false);
+        var completion = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool currentClick = true, currentCore = true;
+        int attempts = 0;
+        Task<string> open = DocumentOpenPlanner.OpenVerifiedPositionAsync(plan, where, () => currentClick && currentCore, _ =>
+        {
+            attempts++;
+            return completion.Task;
+        }, italian: false);
+        Assert.Equal(1, attempts);
+        if (retireCore) currentCore = false; else currentClick = false;
+        if (exception) completion.SetException(new InvalidOperationException("Synthetic uncertain result."));
+        else completion.SetResult(1);
+        string status = await open;
+        Assert.Equal(1, attempts);
+        Assert.Contains("may already have opened the file", status);
+        Assert.Contains("No second open was requested", status);
+        Assert.Contains(where, status);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Verified_position_does_not_dispatch_shell_or_retired_click(bool unsupported)
+    {
+        OpenPlan plan = DocumentOpenPlanner.Plan("synthetic.xlsx", null, "Results", "B7", null, null, _ => null, !unsupported, false);
+        string status = await DocumentOpenPlanner.OpenVerifiedPositionAsync(plan, "Results!B7",
+            () => unsupported, _ => throw new Xunit.Sdk.XunitException("Unexpected dispatch."), italian: false);
+        Assert.Contains("No positioned open was requested", status);
+        Assert.Contains("requires separate confirmation", status);
+    }
+
+    [Fact]
+    public async Task Verified_office_partial_receipt_says_read_only_without_claiming_a_jump()
+    {
+        OpenPlan plan = DocumentOpenPlanner.Plan("synthetic.pptx", null, null, null, 8, null, _ => null, false, true);
+        string status = await DocumentOpenPlanner.OpenVerifiedPositionAsync(plan, "slide 8",
+            () => true, _ => Task.FromResult(10), italian: false);
+        Assert.Equal("Opened read-only, but could not jump to the citation. Look for: slide 8.", status);
+    }
+
+    [Fact]
+    public void Verified_app_dispatch_is_separate_from_the_legacy_shell_and_excludes_macro_formats()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string opener = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "DocumentOpener.cs"));
+        int entry = opener.IndexOf("internal static Task<string> OpenVerifiedPositionAsync", StringComparison.Ordinal);
+        int port = opener.IndexOf("private static async Task<int> RunPositionedAsync", StringComparison.Ordinal);
+        Assert.True(entry >= 0 && port > entry);
+        string verified = opener[entry..port];
+        Assert.Contains("extension is \".pdf\" or \".xlsx\" or \".pptx\"", verified);
+        Assert.Contains("where, CanDispatch, RunPositionedAsync, italian", verified);
+        Assert.DoesNotContain("UseShellExecute", verified);
+        Assert.DoesNotContain("OpenPlannedAsync(", verified);
+    }
+
 }
