@@ -1,3 +1,8 @@
+## 2026-12-17 — Bind the exact manual route's speed history to its current file
+
+- BIC-16: An exact manual route still loads the owner's choice, but no longer shows a path-only pooled legacy rate. It looks up only the chosen file, requires the current metadata observation again after reading its comparable decode history, and suppresses unavailable, malformed, or unbound evidence. The reported rate remains historical; it does not affect routing, fit, or authority.
+- Validation: 49/49 source-linked checks, including actual disposable SQLite/model fixtures, corrupt-store and replacement cases, existing inventory and seven plan contracts. Native Windows inference and an actual benchmark: NOT RUN.
+
 ## 2026-12-17 — Explain equal saved Fast-role rates without claiming a unique winner
 
 - BIC-16: The explicit Fast-role assignment keeps the smallest fitting Standard file among candidates tied at the maximum comparable saved rate, and reports the tie rather than a unique winner. A later higher rate displaces a lower tie. Existing eligibility, hardware/custody gates and the size-only fallback remain unchanged. This is not a new inference benchmark or a change to AUTO authority or Performance routing.

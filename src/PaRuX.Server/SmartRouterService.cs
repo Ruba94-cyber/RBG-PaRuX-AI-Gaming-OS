@@ -542,10 +542,9 @@ public sealed class SmartRouterService : IRoleRouter
         long sizeBytes = 0;
         try { sizeBytes = new FileInfo(path).Length; } catch { }
 
-        // Manual detail may display legacy history, but labels it as such.
-        // Do not list alternatives or estimate hardware fit here.
-        double? history = _benchmarks.GetAverageTokensPerSecond(path);
-        if (!IsPositiveFiniteSpeed(history)) history = null;
+        // The exact choice stays the same even when its historical rate is unavailable.
+        // Do not list alternatives, rank this history or estimate hardware fit here.
+        double? history = _benchmarks.GetCurrentSavedDecodeRate(path);
         return new CandidateEvidenceDto
         {
             FilePath = path,

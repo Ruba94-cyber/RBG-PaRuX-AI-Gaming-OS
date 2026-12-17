@@ -267,7 +267,7 @@ public sealed class ModelBenchmarkService : IModelDownloadCompletionHandler
             .ThenBy(r => r.Label, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    // Display evidence only. Keep the existing routing history accessor separate.
+    // Display evidence only. These observations are not current routing speed.
     internal static ModelBenchmarkSummary DescribeSavedSpeed(string path, string label, long size,
         DateTime writeUtc, DateTime observedUtc, string? currentFileObservation, IReadOnlyList<ModelBenchmarkRun> runs)
     {
@@ -368,7 +368,37 @@ public sealed class ModelBenchmarkService : IModelDownloadCompletionHandler
         return evidence.CanPresent(utcNow, model.LastWriteTimeUtc, summary.LastMeasuredUtc) ? evidence : null;
     }
 
-    internal double? GetAverageTokensPerSecond(string modelPath) => _store.GetSummary(modelPath).Average;
+    internal double? GetCurrentSavedDecodeRate(string modelPath) =>
+        ReadCurrentSavedDecodeRate(modelPath, path => _store.List(path));
+
+    // The exact manual receipt is display-only, but should not attach an old
+    // path-only average to a replacement. Read only the chosen file's history.
+    internal static double? ReadCurrentSavedDecodeRate(string modelPath,
+        Func<string, IReadOnlyList<ModelBenchmarkRun>> list)
+    {
+        try
+        {
+            var file = new FileInfo(modelPath);
+            string? observation = ModelBenchmarkInput.ReadSingleFileObservation(file);
+            if (observation is null) return null;
+            var model = new ManagedModelInfo
+            {
+                FilePath = file.FullName, SizeBytes = file.Length, LastWriteTimeUtc = file.LastWriteTimeUtc
+            };
+            var runs = list(model.FilePath);
+            DateTime observedUtc = DateTime.UtcNow;
+            ModelBenchmarkSummary summary = DescribeSavedSpeed(model.FilePath, file.Name, model.SizeBytes,
+                model.LastWriteTimeUtc, observedUtc, observation, runs);
+            return MatchesCurrentInstalledSpeedObservation(model, summary, observedUtc)
+                ? summary.AverageTokensPerSecond : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            // Diagnostics must not prevent the owner's exact choice from loading.
+            return null;
+        }
+    }
 
     internal static string DescribeUsage(string path)
     {

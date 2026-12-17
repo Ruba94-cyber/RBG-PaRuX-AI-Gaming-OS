@@ -38,6 +38,21 @@ public sealed class InstalledSpeedPublicationWiringTests
         Assert.Contains("ReadHistoricalBenchmarksForInspection(includeHistoricalInspection, _benchmarks.ListModels)", source);
     }
 
+    [Fact]
+    public void Exact_manual_choice_reports_only_its_own_still_bound_history()
+    {
+        string source = ReadServerSource("SmartRouterService.cs");
+        int start = source.IndexOf("private CandidateEvidenceDto GetExactManagedModelEvidence", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        int end = source.IndexOf("private static bool PathsEqual", start, StringComparison.Ordinal);
+        Assert.True(end > start);
+        string receipt = source[start..end];
+        Assert.Contains("GetCurrentSavedDecodeRate(path)", receipt);
+        Assert.Contains("BenchmarkIsHistorical = history.HasValue", receipt);
+        Assert.DoesNotContain("GetAverageTokensPerSecond", receipt);
+        Assert.DoesNotContain("ListModels(", receipt);
+    }
+
     private static string ReadServerSource(string file)
     {
         foreach (string start in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() })
