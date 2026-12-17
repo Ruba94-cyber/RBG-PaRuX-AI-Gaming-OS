@@ -983,7 +983,7 @@ internal sealed class StreamingMcpToolLoop
             }
 
             private static readonly string[] CompletionDetailsField = ["completion_tokens_details"];
-            private static readonly string[] ReasoningTokensField = ["reasoning_tokens"];
+            private static readonly string[] OutputSubsetFields = ["reasoning_tokens", "audio_tokens", "rejected_prediction_tokens"];
 
             private void CaptureCompletionDetails(JsonObject usage, int? sameFrameCompletion)
             {
@@ -995,7 +995,10 @@ internal sealed class StreamingMcpToolLoop
                 }
                 if (usage["completion_tokens_details"] is not { } node) return;
                 if (node is not JsonObject details
-                    || details.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, ReasoningTokensField)))
+                    || details.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, OutputSubsetFields))
+                    // Audio and rejected predictions are never relayed by this bridge.
+                    || HasUnrelayedSubset(details, "audio_tokens")
+                    || HasUnrelayedSubset(details, "rejected_prediction_tokens"))
                 {
                     _completionDetailsInvalid = true;
                     return;
@@ -1010,6 +1013,9 @@ internal sealed class StreamingMcpToolLoop
                 else
                     _reportedReasoning = reasoning;
             }
+
+            private static bool HasUnrelayedSubset(JsonObject details, string field) =>
+                details[field] is not null && (!TryReadCount(details, field, out int? count) || count != 0);
 
             private static readonly string[] CacheDetailsField = ["prompt_tokens_details"];
             private static readonly string[] CachedTokensField = ["cached_tokens"];

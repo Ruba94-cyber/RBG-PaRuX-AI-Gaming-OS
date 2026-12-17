@@ -35,6 +35,35 @@ public sealed class McpDedicatedUsageFreshnessTests
         Assert.Empty(result.Calls);
     }
 
+    [Theory]
+    [InlineData("""{"audio_tokens":2}""", true, false)]
+    [InlineData("""{"rejected_prediction_tokens":2}""", false, false)]
+    [InlineData("""{"audio_tokens":"2"}""", false, false)]
+    [InlineData("""{"rejected_prediction_tokens":-1}""", true, false)]
+    [InlineData("""{"Audio_Tokens":0}""", true, false)]
+    [InlineData("""{"Rejected_Prediction_Tokens":0}""", false, false)]
+    [InlineData("""{"audio_tokens":0,"rejected_prediction_tokens":null}""", true, true)]
+    [InlineData("""{"rejected_prediction_tokens":0,"audio_tokens":null}""", false, true)]
+    [InlineData("{}", true, true)]
+    public async Task The_selected_phase_cannot_certify_output_that_this_bridge_did_not_relay(
+        string subsets, bool dedicated, bool exact)
+    {
+        JsonObject reported = JsonNode.Parse(dedicated ? Usage : Stop)!.AsObject();
+        reported["usage"] = JsonNode.Parse(
+            """{"prompt_tokens":8,"completion_tokens":3,"total_tokens":11,"prompt_tokens_details":{"cached_tokens":2}}""");
+        reported["usage"]!["completion_tokens_details"] = JsonNode.Parse(subsets);
+        var result = await RunAsync([dedicated ? Sse(First, Stop, reported.ToJsonString(), Rates)
+            : Sse(First, reported.ToJsonString(), Rates)]);
+        Assert.Empty(result.Calls);
+        Assert.Contains(result.Frames, frame => DeltaField(frame, "content") == "first");
+        var summary = Assert.Single(result.Frames, frame => frame["usage"] is not null);
+        Assert.Equal(8, summary["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Equal(exact ? 3 : (int?)null, summary["usage"]!["completion_tokens"]?.GetValue<int>());
+        Assert.Equal(exact ? 11 : (int?)null, summary["usage"]!["total_tokens"]?.GetValue<int>());
+        Assert.Equal(2, summary["timings"]!["cache_n"]!.GetValue<int>());
+        Assert.Equal(12.5, summary["timings"]!["predicted_per_second"]!.GetValue<double>());
+    }
+
     [Fact]
     public async Task A_zero_native_tool_round_does_not_make_later_completion_totals_exact()
     {

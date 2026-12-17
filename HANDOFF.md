@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep MCP token claims tied to relayed output
+
+The chosen MCP accounting phase no longer certifies exact completion and combined counts when selected audio or rejected prediction subtotals are nonzero, malformed or ambiguous. Missing, null and canonical zero remain compatible. Displayed text, rates and independent valid prompt/cache counts are unchanged. Inert exact source-linked checks passed 116/116 vs 110/116, both edited files parsed cleanly and release-plan contracts passed 7/7. Live providers and Windows remain NOT RUN.
+
+Base `ea1d3ed0b`.
+
 ## 2026-12-17 — Read exact saved section levels from Word paragraph styles
 
 The structured standalone DOCX/DOCM extractor uses exact style-defined or inherited outline levels, preserving direct paragraph overrides and rejecting ambiguous or cyclic evidence. Optional style XML is independently bounded and cannot suppress readable body text or cause a guessed heading when unavailable. The existing read model withholds superseded v4 citations until a successful explicit v5 rescan. Focused OpenXML and disposable SQLite cases passed 18/18; extractor comparison 8/8 vs 2/8 pristine. Four changed C# files parsed cleanly and release-plan contracts passed 7/7. No native Office or WinUI ran.
