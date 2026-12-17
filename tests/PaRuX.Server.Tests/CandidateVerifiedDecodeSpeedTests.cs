@@ -102,6 +102,50 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
             _candidate.PinnedUrl, FileName, _provenance.SizeBytes, _provenance.ExpectedSha256!),
         CandidateUtilityProofDigest.Provenance(_candidate, _provenance), [], "", "");
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Explicit_speed_uses_the_same_adapter_through_dependency_fingerprinting(bool replaced)
+    {
+        var facts = new HostEvaluationFacts("fixture", 8, "fixture");
+        static GpuInventoryStatus Adapter(long luid) => new()
+        {
+            Available = true, Source = "dxgi", Adapters =
+            [
+                new GpuAdapterStatus
+                {
+                    Index = 0, VendorId = 0x10de, DeviceId = 1, DedicatedVideoMemoryBytes = 16L << 30,
+                    DriverVersion = "fixture-driver", DxgiLuid = luid
+                }
+            ]
+        };
+        GpuInventoryStatus before = Adapter(42), after = Adapter(replaced ? 43 : 42);
+        string durable = EvaluationHardwareFingerprint.Build(before, facts, Backend).Fingerprint;
+        Assert.Equal(durable, EvaluationHardwareFingerprint.Build(after, facts, Backend).Fingerprint);
+        string directory = Path.Combine(_root, "llama.cpp-b7000-cuda12.4");
+        string executable = Path.Combine(directory, LocalAiPaths.LlamaServerExecutable);
+        string manifest = "rtv2-sha256:" + new string('2', 64);
+        var environment = _runtime.Spec!.Environment;
+        environment.HardwareFingerprint = durable;
+        environment.RuntimeFingerprint = Backend + ":b7000";
+        environment.BinaryFingerprint = manifest;
+        AddEvidence(Now, environment: environment);
+        int hardwareReads = 0, manifestReads = 0;
+        _runtime.VerifyScope = async (_, ct) => await CandidateLaunchHostAttestation.CaptureForSelectionAsync(
+            Backend, executable, () => directory,
+            () => EvaluationHardwareFingerprint.BuildForShortlist(++hardwareReads == 1 ? before : after,
+                facts, Backend, requireDxgi: true),
+            (_, _, _) => { manifestReads++; return Task.FromResult(manifest); }, ct) is { } attested
+            && attested.HardwareFingerprint == environment.HardwareFingerprint
+            && attested.RuntimeFingerprint == environment.RuntimeFingerprint
+            && attested.BinaryFingerprint == environment.BinaryFingerprint;
+        CandidateDecodeSpeedObservation? result = await Read();
+        if (replaced) Assert.Null(result);
+        else Assert.Equal(100d, Assert.IsType<CandidateDecodeSpeedObservation>(result).DecodeTokensPerSecond);
+        Assert.Equal(2, hardwareReads);
+        Assert.Equal(1, manifestReads);
+    }
+
     [Fact]
     public async Task Returns_only_the_latest_verified_scope_matched_decode_observation()
     {
@@ -362,12 +406,12 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
     private void SaveCandidate() => _catalog.Save(new ModelDiscoveryCatalog { Candidates = new() { _candidate } });
     private void SaveProvenance() => ModelDownloadProvenanceManifestStore.Upsert(Models, FileName, _provenance);
 
-    private void AddEvidence(DateTime at, bool failed = false, bool capped = false)
+    private void AddEvidence(DateTime at, bool failed = false, bool capped = false, CandidateEvaluationEnvironment? environment = null)
     {
         CandidateEvidenceIdentity identity = Assert.IsType<CandidateEvidenceIdentity>(
             _service.TryCaptureProvenanceSnapshot(_candidate.Key, FileName));
         var evidence = CandidateEvidenceServiceTests.Performance(identity);
-        evidence.Environment = Plan(ModelPath).Environment;
+        evidence.Environment = environment ?? Plan(ModelPath).Environment;
         evidence.RecordedUtc = at;
         if (failed)
         {
@@ -414,7 +458,15 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
     {
         internal TextQualityRuntimeSpec? Spec = initial;
         internal Action? DuringPlan;
+        internal Func<string, CancellationToken, Task<bool>>? VerifyScope;
         internal string? ResolvedPath;
+
+        public async Task<TextQualityRuntimeResolution> ResolveForVerifiedSpeedReadAsync(string modelPath, CancellationToken ct)
+        {
+            if (VerifyScope is { } observe && !await observe(modelPath, ct))
+                return new(null, "host_attestation_unavailable");
+            return await ResolveForModelAsync(modelPath, ct);
+        }
 
         public Task<TextQualityRuntimeResolution> ResolveForModelAsync(string modelPath, CancellationToken ct)
         {

@@ -386,6 +386,10 @@ internal sealed class LlamaCandidateTextQualityRuntime : ITextQualityRuntime
         CancellationToken cancellationToken) => ResolveExactAsync(modelPath, CandidateGeneralChatQualitySuite.RouteRole,
             CandidateGeneralChatQualitySuite.WorkloadFingerprint, cancellationToken);
 
+    internal Task<TextQualityRuntimeResolution> ResolveForVerifiedSpeedReadAsync(string modelPath,
+        CancellationToken cancellationToken) => ResolveExactAsync(modelPath, CandidateGeneralChatQualitySuite.RouteRole,
+            CandidateGeneralChatQualitySuite.WorkloadFingerprint, cancellationToken, requireAdapterContinuity: true);
+
     public Task<TextQualityRuntimeResolution> ResolveForDiagnosticAsync(string modelPath, string profileId,
         CancellationToken cancellationToken) => profileId switch
     {
@@ -399,7 +403,7 @@ internal sealed class LlamaCandidateTextQualityRuntime : ITextQualityRuntime
     };
 
     private async Task<TextQualityRuntimeResolution> ResolveExactAsync(string modelPath, string role,
-        string workloadFingerprint, CancellationToken cancellationToken)
+        string workloadFingerprint, CancellationToken cancellationToken, bool requireAdapterContinuity = false)
     {
         if (_planner is null) return new(null, "actual_launch_unavailable");
         LocalAiProcessManager.FreshExactTextLaunchPlan plan = await _planner.PlanFreshExactTextLaunchDetailsAsync(
@@ -410,7 +414,7 @@ internal sealed class LlamaCandidateTextQualityRuntime : ITextQualityRuntime
         if (TextLaunchDescriptor.BackendForRuntimeDirectory(Path.GetDirectoryName(plan.Executable)) != descriptor.Backend)
             return new(null, "backend_executable_mismatch");
         CandidateLaunchHost? host = await CandidateLaunchHostAttestation.CaptureAsync(descriptor.Backend,
-            plan.Executable, cancellationToken).ConfigureAwait(false);
+            plan.Executable, cancellationToken, shortlistContinuity: requireAdapterContinuity).ConfigureAwait(false);
         if (host is null) return new(null, "host_attestation_unavailable");
         return new(new TextQualityRuntimeSpec(plan.Executable, descriptor.Backend, new CandidateEvaluationEnvironment
         {

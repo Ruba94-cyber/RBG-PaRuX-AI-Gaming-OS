@@ -29,6 +29,10 @@ internal interface ITextPerformanceRuntime
     Task<ITextPerformanceSession> StartColdAsync(TextQualityRuntimeSpec spec, string modelPath,
         CancellationToken cancellationToken) => throw new CandidateColdChildTransport.Refusal();
 
+    /// <summary>Explicit point-in-time evidence read, with the exact adapter stable through dependency hashing.</summary>
+    Task<TextQualityRuntimeResolution> ResolveForVerifiedSpeedReadAsync(string modelPath, CancellationToken cancellationToken) =>
+        Task.FromResult(new TextQualityRuntimeResolution(null, "verified_speed_scope_unavailable"));
+
     /// <summary>The actual AUTO launch for this exact model (see ITextQualityRuntime.ResolveForModelAsync).</summary>
     Task<TextQualityRuntimeResolution> ResolveForModelAsync(string modelPath, CancellationToken cancellationToken) =>
         Task.FromResult(new TextQualityRuntimeResolution(null, "actual_launch_unavailable"));
@@ -69,6 +73,17 @@ internal sealed class LlamaCandidateTextPerformanceRuntime : ITextPerformanceRun
         CancellationToken cancellationToken)
     {
         TextQualityRuntimeResolution resolution = await _shared.ResolveForModelAsync(modelPath, cancellationToken)
+            .ConfigureAwait(false);
+        return resolution with { Spec = ForPerformance(resolution.Spec) };
+    }
+
+    public async Task<TextQualityRuntimeResolution> ResolveForVerifiedSpeedReadAsync(string modelPath,
+        CancellationToken cancellationToken)
+    {
+        // The read cannot fall back to the ordinary durable-hardware planner.
+        if (_shared is not LlamaCandidateTextQualityRuntime exact)
+            return new(null, "verified_speed_scope_unavailable");
+        TextQualityRuntimeResolution resolution = await exact.ResolveForVerifiedSpeedReadAsync(modelPath, cancellationToken)
             .ConfigureAwait(false);
         return resolution with { Spec = ForPerformance(resolution.Spec) };
     }

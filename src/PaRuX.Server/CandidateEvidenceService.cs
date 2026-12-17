@@ -162,7 +162,7 @@ internal sealed partial class CandidateEvidenceService
 
             string modelPath = Path.GetFullPath(Path.Combine(_modelsDirectory, managedFileName));
             long routingRevision = _readRoutingRevision();
-            TextQualityRuntimeResolution planned = await runtime.ResolveForModelAsync(modelPath, ct).ConfigureAwait(false);
+            TextQualityRuntimeResolution planned = await runtime.ResolveForVerifiedSpeedReadAsync(modelPath, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             TextQualityRuntimeSpec? spec = planned.Spec;
             if (routingRevision != _readRoutingRevision() || planned.Refusal is not null || spec is null || spec.Launch is not { } launch
