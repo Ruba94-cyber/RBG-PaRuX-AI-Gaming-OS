@@ -284,6 +284,74 @@ UPDATE kn_chunks SET text='Competing retained text.';";
         Assert.Equal("truncated", row.Problem);
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    public void Producer_limit_survives_when_the_entire_admitted_pin_fits_the_read_bound(int? declared, bool clipped)
+    {
+        using var index = Open();
+        const string name = "notes.md";
+        const string excerpt = "current text from a bounded document extraction";
+        Seed("source-a", "private-fixture/notes.md", name, excerpt);
+        SetProducerLimit("source-a", declared);
+        Seed("source-b", "other-fixture/notes.md", name, "Unrelated text");
+        SetProducerLimit("source-b", 1);
+
+        var context = Compose(index, name, "source-a");
+        Assert.Contains(excerpt, context.PinnedText);
+        Assert.DoesNotContain("Unrelated text", context.PinnedText);
+        var status = Assert.Single(context.Preview.Pins);
+        Assert.True(status.Included);
+        Assert.Equal(clipped, status.Truncated);
+        Assert.Equal(clipped ? "indexed_excerpt_limit" : null, status.Problem);
+        Assert.False(context.Preview.PinExceedsBudget);
+        if (clipped)
+        {
+            Assert.Contains("later text was not checked", context.Preview.PinWarning);
+            Assert.DoesNotContain("private-fixture/", context.Preview.PinWarning);
+            Assert.DoesNotContain("other-fixture/", context.Preview.PinWarning);
+        }
+        else Assert.Null(context.Preview.PinWarning);
+    }
+
+    [Fact]
+    public void Producer_and_token_limits_are_both_reported_without_changing_the_token_budget()
+    {
+        using var index = Open();
+        const string name = "notes.md";
+        Seed("source-a", "private-fixture/notes.md", name, new string('A', 400));
+        SetProducerLimit("source-a", 1);
+        var pin = new PinnedDocumentRef { Name = name, SourceId = "source-a" };
+
+        var context = ProjectChatContext.Compose(new ProjectDto(),
+            new ProjectChatSettingsDto { PinnedDocuments = [pin], PinBudgetTokens = 256 },
+            new Docs(index), DateTimeOffset.UnixEpoch, "en", s => s.Length);
+        var status = Assert.Single(context.Preview.Pins);
+        Assert.True(status.Included);
+        Assert.True(status.Truncated);
+        Assert.Equal(256, status.Tokens);
+        Assert.Equal(256, context.Preview.PinUsedTokens);
+        Assert.True(context.Preview.PinExceedsBudget);
+        Assert.Equal("indexed_excerpt_and_token_limit", status.Problem);
+        Assert.Contains("text outside the excerpt not checked", context.PinnedText);
+        Assert.Contains("text outside the excerpt was not checked", context.Preview.PinWarning);
+        Assert.DoesNotContain("private-fixture/", context.Preview.PinWarning);
+        var plan = DocumentPinPolicy.Plan([new Docs(index).Resolve(pin)], 256, s => s.Length);
+        Assert.Contains("fuori dall’estratto non è stato verificato", DocumentPinPolicy.FormatWarning(plan, true));
+    }
+
+    private void SetProducerLimit(string source, int? declared)
+    {
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString());
+        db.Open();
+        using var sql = db.CreateCommand();
+        sql.CommandText = "UPDATE kn_files SET projection_truncated=$declared WHERE source_id=$source;";
+        sql.Parameters.AddWithValue("$source", source);
+        sql.Parameters.AddWithValue("$declared", (object?)declared ?? DBNull.Value);
+        Assert.Equal(1, sql.ExecuteNonQuery());
+    }
+
     private void Append(int ordinal, long offset, string text)
     {
         using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString());

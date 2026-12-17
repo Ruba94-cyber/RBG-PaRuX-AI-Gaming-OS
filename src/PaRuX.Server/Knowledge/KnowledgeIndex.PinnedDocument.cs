@@ -29,11 +29,11 @@ public sealed partial class KnowledgeIndex
             // comparison as the workspace pin identity, including Unicode.
             db.CreateCollation("PARUX_PIN_NAME", StringComparer.OrdinalIgnoreCase.Compare);
             long fileId;
-            bool retained;
+            bool retained, producerTruncated;
             using (SqliteCommand cmd = db.CreateCommand())
             {
                 cmd.Transaction = read;
-                cmd.CommandText = @"SELECT id,previous_indexed_version FROM kn_files
+                cmd.CommandText = @"SELECT id,previous_indexed_version,projection_truncated IS 1 FROM kn_files
 WHERE source_id=$source AND name=$name COLLATE PARUX_PIN_NAME LIMIT 2;";
                 cmd.Parameters.AddWithValue("$source", sourceId);
                 cmd.Parameters.AddWithValue("$name", name);
@@ -41,13 +41,18 @@ WHERE source_id=$source AND name=$name COLLATE PARUX_PIN_NAME LIMIT 2;";
                 if (!reader.Read()) return null;
                 fileId = reader.GetInt64(0);
                 retained = reader.GetInt64(1) != 0;
+                producerTruncated = reader.GetInt64(2) == 1;
                 if (reader.Read()) { ambiguous = true; return null; }
             }
 
             // A workspace pin means a current reference. Search can still
             // show the retained copy with its explicit previous-version label.
             if (retained) { previous = true; return null; }
-            return ReadPinPrefix(db, read, fileId, out clipped, out conflicting);
+            var passages = ReadPinPrefix(db, read, fileId, out bool readClipped, out conflicting);
+            // An extraction-limited source is still a partial indexed excerpt
+            // when every stored passage fit this read. Legacy NULL is unknown.
+            clipped = passages is { Count: > 0 } && (readClipped || producerTruncated);
+            return passages;
         }
     }
     private static IReadOnlyList<IndexedPassage>? ReadPinPrefix(SqliteConnection db, SqliteTransaction snapshot,

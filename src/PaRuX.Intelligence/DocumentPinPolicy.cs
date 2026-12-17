@@ -65,7 +65,8 @@ public static class DocumentPinPolicy
             }
             string cut = CutToTokens(pin.Text, remaining, count);
             int cutTokens = count(cut);
-            docs.Add(new PinnedDocumentPlan(pin.Name, cut.Length > 0, true, cutTokens, cut, "truncated"));
+            docs.Add(new PinnedDocumentPlan(pin.Name, cut.Length > 0, true, cutTokens, cut,
+                cut.Length > 0 && pin.IndexedPrefixClipped ? "indexed_excerpt_and_token_limit" : "truncated"));
             used += cutTokens;
         }
         return new DocumentPinPlan(docs, budget, used, exceeds, countTokens == null);
@@ -103,6 +104,9 @@ public static class DocumentPinPolicy
                 case "indexed_excerpt_limit": notes.Add(italian
                     ? d.Name + ": è incluso solo un estratto dell’indice; il testo successivo non è stato verificato"
                     : d.Name + ": only a bounded indexed excerpt is included; later text was not checked"); break;
+                case "indexed_excerpt_and_token_limit": notes.Add(italian
+                    ? d.Name + ": estratto dell’indice ridotto per il budget di token; il testo fuori dall’estratto non è stato verificato"
+                    : d.Name + ": bounded indexed excerpt shortened to fit the token budget; text outside the excerpt was not checked"); break;
                 case "conflicting_index": notes.Add(italian
                     ? d.Name + " escluso: i passaggi indicizzati non concordano; ripeti la scansione della fonte"
                     : d.Name + " left out: indexed passages disagree; rescan the source"); break;
