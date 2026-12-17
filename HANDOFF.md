@@ -1,3 +1,9 @@
+## 2026-12-17 — Do not certify empty partial Corporate footprint scans
+
+The existing defined-scope before/after observations carry a strict Boolean coverage result. Inaccessible or missing scans cannot certify absence of changes; counts remain diagnostic and private enumeration errors are not serialized. Scope and host action policy are unchanged. Exact PowerShell AST-linked inert fixtures: 53/53; prior original 38/38 and expanded incomplete-empty case fails before the fix. Release-plan contracts: 7/7. Live files/registry, Windows and no-admin Corporate: NOT RUN.
+
+Base `87e7ea8af`.
+
 ## 2026-12-17 — Keep Android history responses on the latest exact open
 
 A new local open ticket retires the previous open before cancellation and gates its eventual response, errors and existing media lookup. A same-route rapid A/B/A selection cannot recover an earlier reply. New sidebar Chat, Incognito entry and paired Core replacement retire the local ticket. No new transport or saved visibility. Exact offline Kotlin/JUnit: 29/29 and three PSI checks. Release-plan contracts: 7/7. Live paired devices and APK: NOT RUN.

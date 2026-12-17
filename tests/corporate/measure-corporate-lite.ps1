@@ -852,16 +852,22 @@ function Invoke-AppExitRequest([string]$appDirectory) {
 # unchanged-footprint claim and do not identify their author.
 function Get-OutsideFootprint {
     $files = @{}; $bytes = [long]0
-    foreach ($root in @($env:LOCALAPPDATA, $env:APPDATA, $env:TEMP) | Where-Object { $_ } | Select-Object -Unique) {
-        foreach ($f in @(Get-ChildItem -LiteralPath $root -Recurse -Depth 4 -File -Force -Filter "parux*" -ErrorAction SilentlyContinue)) {
-            $files[$f.FullName] = "$($f.Length)|$($f.LastWriteTimeUtc.Ticks)"; $bytes += $f.Length
-        }
+    $roots = @(@($env:LOCALAPPDATA, $env:APPDATA, $env:TEMP) | Where-Object { $_ } | Select-Object -Unique)
+    $complete = [bool]($env:LOCALAPPDATA -and $env:APPDATA -and $env:TEMP)
+    foreach ($root in $roots) {
+        try {
+            foreach ($f in @(Get-ChildItem -LiteralPath $root -Recurse -Depth 4 -File -Force -Filter "parux*" -ErrorAction Stop)) {
+                $files[$f.FullName] = "$($f.Length)|$($f.LastWriteTimeUtc.Ticks)"; $bytes += $f.Length
+            }
+        } catch { $complete = $false } # Keep counts diagnostic; never serialize private enumeration errors.
     }
     $regs = @{}
-    foreach ($k in @(Get-ChildItem -Path "HKCU:\Software" -Recurse -Depth 3 -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "PaRuX" })) {
-        $regs[$k.Name] = "$($k.SubKeyCount)|$($k.GetValueNames().Count)"
-    }
-    [pscustomobject]@{ Files = $files; Regs = $regs; FileCount = $files.Count; Bytes = $bytes; RegCount = $regs.Count }
+    try {
+        foreach ($k in @(Get-ChildItem -Path "HKCU:\Software" -Recurse -Depth 3 -ErrorAction Stop | Where-Object { $_.Name -match "PaRuX" })) {
+            $regs[$k.Name] = "$($k.SubKeyCount)|$($k.GetValueNames().Count)"
+        }
+    } catch { $complete = $false }
+    [pscustomobject]@{ Files = $files; Regs = $regs; FileCount = $files.Count; Bytes = $bytes; RegCount = $regs.Count; Complete = $complete }
 }
 function Compare-OutsideFootprint($before, $after) {
     $changed = New-Object System.Collections.Generic.List[string]
@@ -877,6 +883,9 @@ function Compare-OutsideFootprint($before, $after) {
 function Get-OutsideFootprintEvidenceFailure($Footprint) {
     if ($Footprint -isnot [System.Collections.IDictionary]) {
         return 'The outside portable footprint was not measured.'
+    }
+    if ($Footprint['coverage_complete'] -isnot [bool] -or -not $Footprint['coverage_complete']) {
+        return 'The outside portable footprint could not be fully enumerated before and after the run.'
     }
     foreach ($key in @('new_or_changed', 'removed')) {
         $count = $Footprint[$key]
@@ -1629,11 +1638,12 @@ finally {
                 files_before = $outsideBefore.FileCount; files_after = $outsideAfter.FileCount
                 bytes_before = $outsideBefore.Bytes; bytes_after = $outsideAfter.Bytes
                 registry_keys_before = $outsideBefore.RegCount; registry_keys_after = $outsideAfter.RegCount
+                coverage_complete = $outsideBefore.Complete -and $outsideAfter.Complete
                 new_or_changed = $outsideDelta.NewOrChanged.Count; removed = $outsideDelta.Removed
                 sample = @($outsideDelta.NewOrChanged | Select-Object -First 20)
             }
         }
-    } catch { $R.outside_footprint_error = $_.Exception.Message }
+    } catch { $R.outside_footprint_error = 'Outside portable footprint measurement was unavailable.' }
     "stop" | Set-Content $stopFile
     $R.sampler_completed = $false
     try {
