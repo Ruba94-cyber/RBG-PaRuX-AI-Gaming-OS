@@ -297,11 +297,9 @@ namespace PaRuX.Views
                 ? _discoverOnline.VisibleResults(_discoverSearch.Text ?? string.Empty) : Array.Empty<ModelSearchResult>())
             {
                 if (string.IsNullOrWhiteSpace(result.RepoId)) continue;
-                ModelQuantChoice? choice = result.QuantChoices.Where(c => c.Complete && c.SizeBytes > 0)
-                    .OrderBy(c => string.Equals(c.Quantization, "Q4_K_M", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-                    .ThenBy(c => c.SizeBytes).FirstOrDefault();
+                (ModelQuantChoice? choice, DiscoverFit fit) = ModelDiscoverPolicy.ChooseSearchFootprint(
+                    result.QuantChoices, DiscoverFitFor);
                 long size = choice?.SizeBytes ?? 0;
-                DiscoverFit fit = DiscoverFitFor(size);
                 string repoName = result.RepoId.Split('/').Last();
                 string description = (string.IsNullOrWhiteSpace(result.Author) ? string.Empty : result.Author + " · ")
                     + result.Downloads.ToString("N0", System.Globalization.CultureInfo.CurrentCulture) + T(" downloads", " download");

@@ -1626,6 +1626,79 @@ public sealed class ModelDiscoverPolicyTests
     }
 
     [Theory]
+    [InlineData(DiscoverFit.TooBig, DiscoverFit.RunsFast, false)]
+    [InlineData(DiscoverFit.Unknown, DiscoverFit.NeedsOffload, false)]
+    [InlineData(DiscoverFit.FitsGpu, DiscoverFit.RunsFast, true)]
+    [InlineData(DiscoverFit.Unknown, DiscoverFit.TooBig, true)]
+    public void Online_browse_uses_a_runnable_complete_variant_before_a_preferred_nonfitting_one(
+        DiscoverFit preferredFit, DiscoverFit alternateFit, bool prefersQ4)
+    {
+        var q4 = new ModelQuantChoice { Complete = true, Quantization = "Q4_K_M", SizeBytes = 10 * GiB };
+        var q3 = new ModelQuantChoice { Complete = true, Quantization = "Q3_K_M", SizeBytes = 6 * GiB };
+        var incomplete = new ModelQuantChoice { IsSplit = true, PartCount = 2, SizeBytes = GiB };
+        var unsized = new ModelQuantChoice { Complete = true };
+        var (choice, fit) = ModelDiscoverPolicy.ChooseSearchFootprint([q3, incomplete, unsized, q4],
+            size => size == q4.SizeBytes ? preferredFit : size == q3.SizeBytes ? alternateFit
+                : throw new InvalidOperationException("Only complete choices with a listed size can be estimated."));
+        Assert.Same(prefersQ4 ? q4 : q3, choice);
+        Assert.Equal(prefersQ4 ? preferredFit : alternateFit, fit);
+    }
+
+    [Fact]
+    public void Online_browse_applies_the_shared_estimator_to_each_listed_footprint()
+    {
+        var hardware = new RuntimeManagerHardwareStatus
+        {
+            GpuDetected = true, VramTotalMib = 16384, RamTotalBytes = 32 * GiB, GpuInventoryAvailable = true,
+            GpuAdapters = [new() { Index = 0, Name = "Synthetic GPU", DedicatedVideoMemoryBytes = 16 * GiB }]
+        };
+        var q4 = new ModelQuantChoice { Complete = true, Quantization = "Q4_K_M", SizeBytes = 200 * GiB };
+        var alternate = new ModelQuantChoice { Complete = true, Quantization = "Q3_K_M", SizeBytes = 2 * GiB };
+        var (choice, fit) = ModelDiscoverPolicy.ChooseSearchFootprint([q4, alternate], size =>
+            ModelDiscoverPolicy.FitFromEstimate(ModelHardwareFitEstimator.Estimate(size, hardware)));
+        Assert.Same(alternate, choice);
+        Assert.Equal(DiscoverFit.RunsFast, fit);
+    }
+
+    [Fact]
+    public void Online_browse_does_not_invent_a_variant_without_complete_size_evidence()
+    {
+        var (choice, fit) = ModelDiscoverPolicy.ChooseSearchFootprint(
+            [new() { Complete = true }, new() { SizeBytes = GiB }],
+            _ => throw new InvalidOperationException("No fit estimate should be requested."));
+        Assert.Null(choice);
+        Assert.Equal(DiscoverFit.Unknown, fit);
+    }
+
+    [Fact]
+    public void Online_browse_card_uses_the_same_footprint_for_its_size_fit_and_review_hint()
+    {
+        const string relative = "src/PaRuX.App/Views/ModelHubView.Discover.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int begin = view.IndexOf("foreach (ModelSearchResult result in", StringComparison.Ordinal);
+        int end = view.IndexOf("return entries;", begin, StringComparison.Ordinal);
+        Assert.True(begin >= 0 && end > begin);
+        string search = view[begin..end];
+        Assert.Contains("ModelDiscoverPolicy.ChooseSearchFootprint(\n                    result.QuantChoices, DiscoverFitFor)", search);
+        Assert.Contains("long size = choice?.SizeBytes ?? 0;", search);
+        Assert.Contains("QuantHint = choice?.Quantization", search);
+        Assert.Contains("0, fit, null, false, false, true,", search);
+        Assert.DoesNotContain("Download", search.Replace("result.Downloads", string.Empty, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Online_browse_breaks_equal_footprint_ties_by_exact_publisher_set()
+    {
+        var a = new ModelQuantChoice { Complete = true, SizeBytes = GiB, Directory = "a", SetName = "weight.gguf" };
+        var b = new ModelQuantChoice { Complete = true, SizeBytes = GiB, Directory = "b", SetName = "weight.gguf" };
+        Assert.Same(a, ModelDiscoverPolicy.ChooseSearchFootprint([b, a], _ => DiscoverFit.CpuOnly).Choice);
+        Assert.Same(a, ModelDiscoverPolicy.ChooseSearchFootprint([a, b], _ => DiscoverFit.CpuOnly).Choice);
+    }
+
+    [Theory]
     [InlineData(false, "startup is not verified", "speed is not verified", "headroom is not measured", "not a quality assessment", "Hardware estimate")]
     [InlineData(true, "avvio non è verificato", "velocità non verificata", "margine di memoria non è misurato", "non è una valutazione di qualità", "Stima hardware")]
     public void Tier_browse_distinguishes_size_estimates_from_measurement_and_readiness(bool italian,

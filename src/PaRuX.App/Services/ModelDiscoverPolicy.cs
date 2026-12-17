@@ -1030,6 +1030,31 @@ public static class ModelDiscoverPolicy
     }
 
     /// <summary>
+    /// Pick one listed weight set for an online repository card. Keep the usual
+    /// quantization preference when it fits, but don't advertise it as the only
+    /// option when another complete set has a runnable size estimate.
+    /// </summary>
+    internal static (ModelQuantChoice? Choice, DiscoverFit Fit) ChooseSearchFootprint(
+        IEnumerable<ModelQuantChoice> choices, Func<long, DiscoverFit> estimateFit)
+    {
+        (ModelQuantChoice? Choice, DiscoverFit Fit) fallback = (null, DiscoverFit.Unknown);
+        foreach (ModelQuantChoice choice in choices.Where(c => c.Complete && c.SizeBytes > 0)
+            .OrderBy(c => string.Equals(c.Quantization, "Q4_K_M", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(c => c.SizeBytes)
+            .ThenBy(c => c.Directory, StringComparer.Ordinal)
+            .ThenBy(c => c.SetName, StringComparer.Ordinal))
+        {
+            DiscoverFit fit = estimateFit(choice.SizeBytes);
+            if (IsRunnable(fit)) return (choice, fit);
+            if (fallback.Choice is null) fallback = (choice, fit);
+        }
+
+        // If no listed set is known runnable, keep the ordinary footprint and
+        // its true Unknown/TooBig verdict. This is not a download-plan check.
+        return fallback;
+    }
+
+    /// <summary>
     /// Builds browse suggestions from local size and hardware estimates. The tier names are
     /// stable identifiers, not performance or quality findings.
     /// </summary>

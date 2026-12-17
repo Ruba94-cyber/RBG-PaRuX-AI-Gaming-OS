@@ -1,3 +1,9 @@
+## 2026-12-17 — Use a fitting listed variant for the online Model Hub advisory
+
+The pre-selection manual online gallery prefers its complete estimated-runnable preferred quantization, or another complete sized variant when the preferred set is estimated too large or unknown. Without a known runnable listed set, it retains the genuine nonfit/unknown fallback. This is advisory, not a byte pin or measured runtime proof; owner selection, transfers, curated/default cards and AUTO unchanged. Exact linked managed policy and wiring: 271/271 versus 266/271 scoped prior. Three full C# files parsed cleanly and actual test link verified. Release-plan contracts: 7/7. Live publisher/hardware/WinUI: NOT RUN.
+
+Base `01a23761c`.
+
 ## 2026-12-17 — Require real Corporate network-log evidence before crediting zero
 
 The existing sampler's valid header-only log can establish zero recorded non-loopback events, but empty, malformed, truncated or untyped evidence cannot. Positive recorded non-loopback observations still fail; no scan/host/authorization behavior changed. Exact production AST evaluator: 8/8 versus 1/8 before, plus seven reader fixtures and 84 neighboring Corporate checks. Release-plan contracts: 7/7. Live Windows, actual package and network observations: NOT RUN.
