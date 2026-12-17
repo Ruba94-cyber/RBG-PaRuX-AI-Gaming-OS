@@ -172,6 +172,38 @@ function Check-ModelProof($case, [string[]]$lines, [bool]$qualified, [string]$ex
         $script:clockChecks++
     }
 }
+# Alternate answer surfaces cannot make an exact streamed delta comparable.
+# The diagnostic clock still sees the same two ordinary visible frames.
+function Check-AlternateAnswer([string]$label, [string]$fragment, [bool]$qualified, [bool]$atFinish = $false) {
+    $clock = New-ModelClock
+    $firstFrame = $one.Replace('{"choices"', '{"model":"fixture","choices"')
+    $finishFrame = $finish
+    if ($atFinish) { $finishFrame = $finishFrame.Replace('"delta":{}', $fragment + ',"delta":{}') }
+    else { $firstFrame = $firstFrame.Replace('"index":0', '"index":0,' + $fragment) }
+    $tick = 0
+    foreach ($line in @($firstFrame,'',$two,'',$finishFrame,'',$usage,'')) {
+        $clock.ObserveLine($line, ++$tick)
+    }
+    if ($clock.CanCertifyWinner -ne $qualified -or $clock.FirstTicks -ne 2 -or $clock.LastTicks -ne 4 -or
+        $clock.ModelEvidence -cne 'matched' -or $clock.FinishReason -cne 'stop' -or $clock.CompletionTokens -ne 3) {
+        Write-Host "FAIL ${label}: diagnostic timing or comparison eligibility changed"
+        $script:clockFailures++
+    } else {
+        $script:clockChecks++
+    }
+}
+Check-AlternateAnswer 'choice null alternate-answer placeholders' '"message":null,"text":null' $true
+Check-AlternateAnswer 'terminal null alternate-answer placeholders' '"message":null,"text":null' $true $true
+Check-AlternateAnswer 'unrelated nested extension is not an alternate answer' '"provider_note":{"message":"diagnostic","text":"metadata"}' $true
+Check-AlternateAnswer 'choice alternate nonstream assistant message' '"message":{"role":"assistant","content":"another answer"}' $false
+Check-AlternateAnswer 'choice alternate legacy completion text' '"text":"another answer"' $false
+Check-AlternateAnswer 'choice alternate legacy completion repeats selected delta' '"text":"one"' $false
+Check-AlternateAnswer 'choice alternate legacy completion is nonnull empty string' '"text":""' $false
+Check-AlternateAnswer 'choice case-aliased null alternate answer' '"Message":null' $false
+Check-AlternateAnswer 'choice duplicated null alternate answer' '"text":null,"text":null' $false
+Check-AlternateAnswer 'terminal alternate nonstream message' '"message":{"role":"assistant","content":"another answer"}' $false $true
+Check-AlternateAnswer 'terminal duplicated case-alias alternate answer' '"message":null,"Message":null' $false $true
+
 $matchFirst = $one.Replace('{"choices"', '{"model":"fixture","choices"')
 $foreignFirst = $one.Replace('{"choices"', '{"model":"different","choices"')
 $aliasedModel = $one.Replace('{"choices"', '{"Model":"fixture","choices"')

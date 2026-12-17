@@ -200,6 +200,12 @@ internal sealed class PaRuXVisibleFrameClock
                         && (index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out int ordinal) || ordinal != 0))
                     || !TryMember(choice, "delta", out var delta) || !TryMember(choice, "finish_reason", out var finish))
                     return Unconfirm();
+                // Known nonstream Chat and legacy Completion answers cannot
+                // corroborate a single streamed delta. Still observe the delta
+                // for diagnostics, but never certify this response for scoring.
+                if (!TryMember(choice, "message", out var alternateMessage) || !Absent(alternateMessage)
+                    || !TryMember(choice, "text", out var alternateText) || !Absent(alternateText))
+                    ambiguous = true;
                 if (!Absent(finish))
                 {
                     if (finish.ValueKind != JsonValueKind.String || finish.GetString() != "stop") return Unconfirm();
