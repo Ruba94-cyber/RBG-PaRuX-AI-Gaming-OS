@@ -366,6 +366,9 @@ public sealed class ModelDiscoverPolicyTests
     [InlineData("job-changed", false)]
     [InlineData("other-challenger-changed", false)]
     [InlineData("local-licence-changed", false)]
+    [InlineData("expires-during-consent", false)]
+    [InlineData("future-when-confirmed", false)]
+    [InlineData("inclusive-expiration", true)]
     public void Only_the_exact_current_policy_qualified_leader_can_enter_manual_review(string scenario, bool offered)
     {
         var now = new DateTimeOffset(2026, 12, 12, 12, 0, 0, TimeSpan.Zero);
@@ -423,7 +426,48 @@ public sealed class ModelDiscoverPolicyTests
                 break;
         }
 
-        Assert.Equal(offered ? records[leader].PinnedObservation : null, scope.SelectManualReview(admitted, Read));
+        if (scenario == "expires-during-consent")
+            Assert.NotNull(scope.SelectManualReview(admitted, review.VerifiedUtc, now, Read));
+
+        DateTimeOffset consent = scenario switch
+        {
+            "expires-during-consent" => now.AddMinutes(2).AddTicks(1),
+            "future-when-confirmed" => now.AddTicks(-1),
+            "inclusive-expiration" => now.AddMinutes(2),
+            _ => now
+        };
+        Assert.Equal(offered ? records[leader].PinnedObservation : null,
+            scope.SelectManualReview(admitted, review.VerifiedUtc, consent, Read));
+    }
+
+    [Fact]
+    public void Advanced_manual_review_rejects_missing_non_utc_or_uninitialized_proof_time()
+    {
+        var now = new DateTimeOffset(2026, 12, 12, 12, 0, 0, TimeSpan.Zero);
+        Assert.False(DiscoverMeasuredShortlistScope.IsManualReviewFresh(null, now));
+        Assert.False(DiscoverMeasuredShortlistScope.IsManualReviewFresh(DateTimeOffset.UnixEpoch, now));
+        Assert.False(DiscoverMeasuredShortlistScope.IsManualReviewFresh(now.ToOffset(TimeSpan.FromHours(1)), now));
+        Assert.False(DiscoverMeasuredShortlistScope.IsManualReviewFresh(now, now.ToOffset(TimeSpan.FromHours(1))));
+    }
+
+    [Fact]
+    public void Advanced_measured_manual_review_checks_expiration_at_consent_not_after_dispatch()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        root ??= new DirectoryInfo(Directory.GetCurrentDirectory());
+        Assert.True(File.Exists(Path.Combine(root.FullName, "PaRuX.sln")));
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ModelHubView.cs"));
+        int entry = view.IndexOf("private async Task UseCandidateInChatAsync", StringComparison.Ordinal);
+        int next = view.IndexOf("private static bool TryCopyCandidatePublisherChecksum", entry, StringComparison.Ordinal);
+        string body = view[entry..next];
+        Assert.Contains("ownsMeasuredComparison is null", body);
+        Assert.Contains("IsManualReviewFresh(measuredVerifiedUtc, DateTimeOffset.UtcNow)", body);
+        int confirmation = body.IndexOf("decision != ContentDialogResult.Primary", StringComparison.Ordinal);
+        int dispatch = body.IndexOf("UseReviewedLocalModelAsync", confirmation, StringComparison.Ordinal);
+        Assert.Contains("!IsCurrent() || !CanUseReviewedComparison()", body[confirmation..dispatch]);
+        Assert.DoesNotContain("CanUseReviewedComparison()", body[dispatch..]);
+        Assert.Contains("admittedLeader is null ? null : review.VerifiedUtc", view);
     }
 
     [Fact]

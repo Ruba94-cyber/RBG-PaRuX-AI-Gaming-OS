@@ -197,12 +197,16 @@ internal sealed class DiscoverMeasuredShortlistScope
     internal bool MatchesCurrent(Func<string, DiscoverMeasuredReviewReceipt?> read) =>
         _reviewed.All(item => read(item.Target.CandidateKey) == item);
 
-    // The caller must pass the leader admitted by MeasuredShortlistText. This
-    // returns only that exact locally pinned file after the whole cohort is re-observed.
-    internal GeneralChatCandidateReview? SelectManualReview(string? admittedLeader,
-        Func<string, DiscoverMeasuredReviewReceipt?> read)
+    internal static bool IsManualReviewFresh(DateTimeOffset? verifiedUtc, DateTimeOffset now) =>
+        verifiedUtc is { } verified && verified.Offset == TimeSpan.Zero && now.Offset == TimeSpan.Zero
+        && verified > DateTimeOffset.UnixEpoch && verified <= now && now - verified <= TimeSpan.FromMinutes(2);
+
+    // The caller must pass the leader and timestamp admitted by MeasuredShortlistText.
+    // The fresh proof bounds consent to open manual review, not future Chat throughput.
+    internal GeneralChatCandidateReview? SelectManualReview(string? admittedLeader, DateTimeOffset? verifiedUtc,
+        DateTimeOffset now, Func<string, DiscoverMeasuredReviewReceipt?> read)
     {
-        if (admittedLeader is null || !MatchesCurrent(read)) return null;
+        if (admittedLeader is null || !IsManualReviewFresh(verifiedUtc, now) || !MatchesCurrent(read)) return null;
         return _reviewed.SingleOrDefault(item => item.Target.CandidateKey == admittedLeader) is { } receipt
             && receipt.PinnedObservation is { } pinned && pinned.File == receipt.Target ? pinned : null;
     }

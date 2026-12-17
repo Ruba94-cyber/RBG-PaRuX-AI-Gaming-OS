@@ -141,7 +141,8 @@ namespace PaRuX.Views
         private readonly Dictionary<string, CandidateUtilityPairReview> _candidateUtilityPairTargets = new(StringComparer.Ordinal);
         private readonly CandidateMeasuredShortlistVisit _measuredShortlistVisit = new();
         private readonly Dictionary<string, string> _candidateMeasuredShortlistMessages = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, (DiscoverMeasuredShortlistScope Scope, WorkflowQueueIdentity Peer, string? Leader)> _candidateMeasuredShortlistScopes = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, (DiscoverMeasuredShortlistScope Scope, WorkflowQueueIdentity Peer, string? Leader,
+            DateTimeOffset? VerifiedUtc)> _candidateMeasuredShortlistScopes = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _candidateUtilityResultMessages = new Dictionary<string, string>(StringComparer.Ordinal);
         private bool _candidateJobHistoryRefreshFailed;
         private readonly ModelHubRefreshRequest _refreshRequest = new();
@@ -2631,7 +2632,8 @@ namespace PaRuX.Views
                     string? measuredLeaderKey = null;
                     if (IsUtilityComparisonDisplayCurrent(candidate.Key)
                         && _candidateMeasuredShortlistScopes.TryGetValue(candidate.Key, out var measured)
-                        && measured.Scope.SelectManualReview(measured.Leader, ReadMeasuredShortlistReceipt) is { } measuredReview
+                        && measured.Scope.SelectManualReview(measured.Leader, measured.VerifiedUtc, DateTimeOffset.UtcNow,
+                            ReadMeasuredShortlistReceipt) is { } measuredReview
                         && GetCandidateManualChatReview(measuredReview.File.CandidateKey) == measuredReview)
                     {
                         measuredLeaderKey = measuredReview.File.CandidateKey;
@@ -2646,11 +2648,17 @@ namespace PaRuX.Views
                         bool OwnsComparison() => IsUtilityComparisonDisplayCurrent(candidate.Key)
                             && _candidateMeasuredShortlistScopes.TryGetValue(candidate.Key, out var current)
                             && current == measured
-                            && current.Scope.SelectManualReview(current.Leader, ReadMeasuredShortlistReceipt) == measuredReview;
+                            && current.Scope.MatchesCurrent(ReadMeasuredShortlistReceipt);
                         reviewLeader.Click += async (_, _) =>
                         {
-                            if (comparisonScope == _candidateUtilityStateVersion && reviewLeader.IsLoaded && OwnsComparison())
-                                await UseCandidateInChatAsync(measuredReview, measured.Peer, reviewLeader, OwnsComparison);
+                            if (comparisonScope != _candidateUtilityStateVersion || !reviewLeader.IsLoaded) return;
+                            if (!OwnsComparison()
+                                || !DiscoverMeasuredShortlistScope.IsManualReviewFresh(measured.VerifiedUtc, DateTimeOffset.UtcNow))
+                            {
+                                _status.Text = MeasuredManualReviewUnavailable();
+                                return;
+                            }
+                            await UseCandidateInChatAsync(measuredReview, measured.Peer, reviewLeader, OwnsComparison, measured.VerifiedUtc);
                         };
                         card.Children.Add(reviewLeader);
                     }
@@ -3079,8 +3087,12 @@ namespace PaRuX.Views
             return candidate is null ? null : CandidateManualChatReview.Eligible(candidate, stored, DateTime.UtcNow);
         }
 
+        private string MeasuredManualReviewUnavailable() =>
+            T("The measured comparison expired or changed. Reopen it before choosing its result. You can still review the file manually.",
+                "Il confronto misurato è scaduto o è cambiato. Riaprilo prima di sceglierne il risultato. Puoi comunque esaminare il file manualmente.");
+
         private async Task UseCandidateInChatAsync(GeneralChatCandidateReview reviewed, WorkflowQueueIdentity peer, Button trigger,
-            Func<bool>? ownsMeasuredComparison = null)
+            Func<bool>? ownsMeasuredComparison = null, DateTimeOffset? measuredVerifiedUtc = null)
         {
             long scope = _candidateUtilityStateVersion;
             object visit = _measuredShortlistVisit.Capture();
@@ -3097,6 +3109,8 @@ namespace PaRuX.Views
                 && TryGetShortlistInventoryPeer() == peer && PaRuXServerController.TryReadReviewedCoreIdentity() == peer
                 && GetCandidateManualChatReview(key) == reviewed
                 && (ownsMeasuredComparison?.Invoke() ?? true);
+            bool CanUseReviewedComparison() => ownsMeasuredComparison is null
+                || DiscoverMeasuredShortlistScope.IsManualReviewFresh(measuredVerifiedUtc, DateTimeOffset.UtcNow);
 
             void Report(bool uncertain)
             {
@@ -3104,11 +3118,13 @@ namespace PaRuX.Views
                 _status.Text = uncertain
                     ? T("Could not confirm the Chat selection. Check Chat before trying again.",
                         "Impossibile confermare la selezione. Controlla la Chat prima di riprovare.")
+                    : ownsMeasuredComparison is not null ? MeasuredManualReviewUnavailable()
                     : T("The exact candidate or current Core changed. Review the file again in Model Hub.",
                         "Il candidato esatto o il Core attuale è cambiato. Esamina di nuovo il file nel Centro modelli.");
             }
 
             if (_discoverUseInFlight || !IsCurrent()) return;
+            if (!CanUseReviewedComparison()) { Report(uncertain: false); return; }
             _discoverUseInFlight = true;
             trigger.IsEnabled = false;
             bool dispatched = false;
@@ -3133,8 +3149,8 @@ namespace PaRuX.Views
                                 : "\n" + T("Recorded publisher SHA-256 (not a new file check): ", "SHA-256 del publisher registrato (non è una nuova verifica del file): ")
                                     + displayedChecksum)
                             + (ownsMeasuredComparison is null ? string.Empty
-                                : "\n" + T("Fastest eligible model in the reviewed historical comparison, not a live speed check.",
-                                    "Modello idoneo più veloce nel confronto storico esaminato, non una verifica di velocità in tempo reale."))
+                                : "\n" + T("Fastest eligible model in the reviewed comparison. This does not predict speed on later Chat requests.",
+                                    "Modello idoneo più veloce nel confronto esaminato. Questo non predice la velocità delle prossime richieste in Chat."))
                             + "\n\n" + T("This saves a manual Chat choice. It does not run a model now, verify quality, or change any recommendation. You can return to Auto from Chat.",
                                 "Questa operazione salva una scelta manuale per la Chat. Non avvia il modello, non ne verifica la qualità e non cambia raccomandazioni. Puoi tornare ad Auto dalla Chat."),
                         TextWrapping = TextWrapping.Wrap
@@ -3158,7 +3174,9 @@ namespace PaRuX.Views
                     return;
                 }
                 if (decision != ContentDialogResult.Primary) return;
-                if (!IsCurrent()) { Report(uncertain: false); return; }
+                // Freshness gates dispatch. A valid in-flight choice is not
+                // reclassified as expired just because its receipt arrives later.
+                if (!IsCurrent() || !CanUseReviewedComparison()) { Report(uncertain: false); return; }
 
                 dispatched = true;
                 ChatRoutingPreferenceDto result = await ModelRoutingClient.Current.UseReviewedLocalModelAsync(
@@ -3487,7 +3505,8 @@ namespace PaRuX.Views
                             _candidateMeasuredShortlistMessages[candidateKey] =
                                 ModelDiscoverPolicy.MeasuredShortlistText(review, requests, DateTimeOffset.UtcNow, StartItalian,
                                     out string? admittedLeader);
-                            _candidateMeasuredShortlistScopes[candidateKey] = (scope, reviewedCore, admittedLeader);
+                            _candidateMeasuredShortlistScopes[candidateKey] =
+                                (scope, reviewedCore, admittedLeader, admittedLeader is null ? null : review.VerifiedUtc);
                         }
                     }
                     catch (Exception)

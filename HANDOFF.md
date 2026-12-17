@@ -1,3 +1,8 @@
+## 2026-12-17 — Expire the measured shortlist before saving its manual Chat choice
+
+- BIC-16: The Advanced Model Hub retains the timestamp of the admitted exact comparison. Opening and confirming its existing manual Chat choice require a non-future verified UTC time no more than two minutes old and the same reviewed cohort and peer. Expiry before sending asks for a fresh review; a choice sent while valid can still receive its exact receipt. The ordinary manual file review remains available and comparison proof does not predict later inference speed. No model is downloaded, started or promoted.
+- Validation against the patch on `360ca01`: 30/30 exact-source selected managed cases including seven plan contracts; three changed source files passed Roslyn syntax checks. Actual Windows dialog, Core delivery, native inference and automatic routing by measured throughput: NOT RUN.
+
 ## 2026-12-17 — Find direct C# top-level local declarations in Saved Symbols
 
 - BIC-10: Direct top-level local functions in a regular C# compilation unit now have exact physical identifier lines in Saved Symbols, including escaped or line-mapped declarations. File scope remains distinct from type/member scopes; nested and ambiguous names do not certify a location. The C#-only epoch refresh preserves file/symbol IDs and manual links without inventing a generated Program type or calling code.
