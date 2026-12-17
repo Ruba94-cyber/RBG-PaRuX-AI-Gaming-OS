@@ -624,8 +624,13 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 val doc = historyPersistence.afterPendingWrites {
                     if (canApply()) client.api.getConversation(id) else null
                 } ?: return@launch
-                val parsed = PaRuXHttpClient.json.decodeFromString(
-                    com.parux.android.core.network.ConversationDoc.serializer(), doc.documentJson)
+                if (!canApply()) return@launch
+                val parsed = RetainedChatDocument.read(PaRuXHttpClient.json, id, doc)
+                if (parsed == null) {
+                    if (canApply()) _state.value = _state.value.copy(errorMessage =
+                        container.appContext.getString(R.string.chatvm_history_unconfirmed))
+                    return@launch
+                }
                 if (canApply()) {
                     val opened = parsed.toUi()
                     val priorReceipt = _state.value.mediaReceipt
@@ -640,7 +645,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (canApply()) _state.value = _state.value.copy(errorMessage = friendlyError(e))
+                if (canApply()) _state.value = _state.value.copy(errorMessage =
+                    if (e is HttpException && e.code() == 401) ChatErrors.PAIR_AGAIN
+                    else container.appContext.getString(R.string.chatvm_history_unconfirmed))
             }
         }
     }

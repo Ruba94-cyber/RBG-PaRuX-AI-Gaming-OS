@@ -1,3 +1,9 @@
+## 2026-12-17 — Admit only the exact retained conversation when reopening Android history
+
+Before an ordinary saved chat is displayed, the existing paired response must have the selected ID both outside and inside the document. Explicit private markers, malformed values, duplicates and case aliases are refused before restoring chat or media; legacy omission and canonical false remain valid. User-visible refusal does not include decoder fragments. Exact focused Kotlin/JUnit: 26/26, including five new test methods plus three Kotlin and two Android XML syntax checks. Release-plan contracts: 7/7. Gradle/APK, actual paired devices and restart isolation: NOT RUN.
+
+Base `b1e161271`.
+
 ## 2026-12-17 — Check serial case timing in dated native DPI evidence
 
 Within each native 100/125/150 scale run, checked case intervals must be positive, remain inside the run, and not overlap after clock normalization. Back-to-back cases and unordered TRX rows are valid; legacy undated reports stay incomplete. Exact PowerShell synthetic evidence checks: 93/93; 89/89 old fixture set and three expanded cases reproduce false acceptance with the old checker. Release-plan contracts: 7/7. Actual WinUI, monitor/scaling and full native DPI matrix: NOT RUN.
