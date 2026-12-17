@@ -79,6 +79,7 @@ public static class ExplicitApiResponseReader
                 // A delivered completion cannot be represented by zero output tokens.
                 // Keep the text, but do not use contradictory usage to calculate actual cost.
                 if (TryReadUsage(root, expectedModel, out long promptTokens, out long completionTokens)
+                    && (expectedModel is null || IsSinglePrimaryChoice(root, choices))
                     && (completionTokens > 0 || text.Length == 0))
                     usage = new Usage(promptTokens, completionTokens);
             }
@@ -91,6 +92,32 @@ public static class ExplicitApiResponseReader
         }
     }
 
+    // The paid path returns only one choice. An aggregate for alternate
+    // choices, or an ambiguous choice identity, cannot certify its usage.
+    private static bool IsSinglePrimaryChoice(JsonElement root, JsonElement choices)
+    {
+        if (choices.GetArrayLength() != 1) return false;
+        bool seenChoices = false;
+        foreach (JsonProperty property in root.EnumerateObject())
+        {
+            if (!string.Equals(property.Name, "choices", StringComparison.OrdinalIgnoreCase)) continue;
+            if (seenChoices || !property.NameEquals("choices")) return false;
+            seenChoices = true;
+        }
+
+        bool seenIndex = false;
+        foreach (JsonProperty property in choices[0].EnumerateObject())
+        {
+            if (!string.Equals(property.Name, "index", StringComparison.OrdinalIgnoreCase)) continue;
+            if (seenIndex || !property.NameEquals("index")
+                || property.Value.ValueKind != JsonValueKind.Number
+                || !property.Value.TryGetInt32(out int index) || index != 0)
+                return false;
+            seenIndex = true;
+        }
+        return seenChoices;
+    }
+
     private static bool TryReadUsage(JsonElement root, string? expectedModel, out long promptTokens, out long completionTokens)
     {
         promptTokens = 0;
@@ -100,8 +127,8 @@ public static class ExplicitApiResponseReader
         foreach (JsonProperty property in root.EnumerateObject())
         {
             // The granted price is for the dispatched model, not an explicitly
-            // different or ambiguous returned model. An omitted label remains
-            // compatible with legacy replies on this request's own transport.
+            // different or ambiguous returned model. An omitted label cannot
+            // certify actual cost for the exact approved model.
             if (string.Equals(property.Name, "model", StringComparison.OrdinalIgnoreCase))
             {
                 if (!property.NameEquals("model") || sawModel || property.Value.ValueKind != JsonValueKind.String
@@ -122,7 +149,8 @@ public static class ExplicitApiResponseReader
             usage = property.Value;
         }
 
-        if (!sawUsage || usage.ValueKind != JsonValueKind.Object) return false;
+        if ((expectedModel is not null && !sawModel)
+            || !sawUsage || usage.ValueKind != JsonValueKind.Object) return false;
 
         bool sawPrompt = false, sawCompletion = false, sawTotal = false;
         long total = 0;

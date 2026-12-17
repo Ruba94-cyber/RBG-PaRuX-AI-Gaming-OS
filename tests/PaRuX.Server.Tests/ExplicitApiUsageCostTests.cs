@@ -70,14 +70,12 @@ public sealed class ExplicitApiUsageCostTests
     private static string CompletionJson(string rootFields, string usageJson) =>
         "{" + rootFields + "\"choices\":[{\"message\":{\"content\":\"done\"}}],\"usage\":" + usageJson + "}";
 
-    [Theory]
-    [InlineData("")]
-    [InlineData(""" "model":"fixture-model", """)]
-    public async Task ReportedPromptAndCompletionTokensProduceDecimalActualCost(string modelField)
+    [Fact]
+    public async Task ReportedPromptAndCompletionTokensForExactModelProduceDecimalActualCost()
     {
         const decimal pricePerToken = 0.00000017m;
         var fixture = CreateTask(
-            CompletionJson(modelField, """{"prompt_tokens":1234,"completion_tokens":5678}"""),
+            CompletionJson(""" "model":"fixture-model", """, """{"prompt_tokens":1234,"completion_tokens":5678}"""),
             pricePerToken, maxOutputTokens: 20_000);
         using var client = fixture.Client;
 
@@ -112,8 +110,9 @@ public sealed class ExplicitApiUsageCostTests
     }
 
     [Theory]
-    [InlineData("", """{"prompt_tokens":12,"completion_tokens":8,"total_tokens":19}""")]
-    [InlineData("", """{"prompt_tokens":12,"prompt_tokens":12,"completion_tokens":8}""")]
+    [InlineData("", """{"prompt_tokens":12,"completion_tokens":8}""")]
+    [InlineData(""" "model":"fixture-model", """, """{"prompt_tokens":12,"completion_tokens":8,"total_tokens":19}""")]
+    [InlineData(""" "model":"fixture-model", """, """{"prompt_tokens":12,"prompt_tokens":12,"completion_tokens":8}""")]
     [InlineData(""" "model":"other-model", """, """{"prompt_tokens":12,"completion_tokens":8}""")]
     [InlineData(""" "model":"Fixture-model", """, """{"prompt_tokens":12,"completion_tokens":8}""")]
     [InlineData(""" "model":"fixture-model","model":"fixture-model", """, """{"prompt_tokens":12,"completion_tokens":8}""")]
@@ -121,14 +120,14 @@ public sealed class ExplicitApiUsageCostTests
     [InlineData(""" "model":null, """, """{"prompt_tokens":12,"completion_tokens":8}""")]
     [InlineData(""" "model":"", """, """{"prompt_tokens":12,"completion_tokens":8}""")]
     [InlineData(""" "model":"\ud800", """, """{"prompt_tokens":12,"completion_tokens":8}""")]
-    [InlineData("", """{"prompt_tokens":12,"completion_tokens":8,"\ud800":1}""")]
+    [InlineData(""" "model":"fixture-model", """, """{"prompt_tokens":12,"completion_tokens":8,"\ud800":1}""")]
     [InlineData(""" "Usage":{"prompt_tokens":100,"completion_tokens":80}, """, """{"prompt_tokens":12,"completion_tokens":8}""")]
-    [InlineData("", """{"prompt_tokens":12,"Prompt_Tokens":20,"completion_tokens":8}""")]
-    [InlineData("", """{"prompt_tokens":12,"completion_tokens":8,"Completion_Tokens":1}""")]
-    [InlineData("", """{"prompt_tokens":12,"completion_tokens":8,"Total_Tokens":1}""")]
-    [InlineData("", """{"prompt_tokens":12,"completion_tokens":0,"total_tokens":12}""")]
-    [InlineData("", """{"prompt_tokens":12,"completion_tokens":0}""")]
-    [InlineData("", """{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}""")]
+    [InlineData(""" "model":"fixture-model", """, """{"prompt_tokens":12,"Prompt_Tokens":20,"completion_tokens":8}""")]
+    [InlineData(""" "model":"fixture-model", """, """{"prompt_tokens":12,"completion_tokens":8,"Completion_Tokens":1}""")]
+    [InlineData(""" "model":"fixture-model", """, """{"prompt_tokens":12,"completion_tokens":8,"Total_Tokens":1}""")]
+    [InlineData(""" "model":"fixture-model", """, """{"prompt_tokens":12,"completion_tokens":0,"total_tokens":12}""")]
+    [InlineData(""" "model":"fixture-model", """, """{"prompt_tokens":12,"completion_tokens":0}""")]
+    [InlineData(""" "model":"fixture-model", """, """{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}""")]
     public async Task AmbiguousProviderCountsDoNotBecomeActualCost(string rootFields, string usageJson)
     {
         const decimal pricePerToken = 0.01m;
@@ -150,11 +149,38 @@ public sealed class ExplicitApiUsageCostTests
         Assert.Equal(1, fixture.Handler.Calls);
     }
 
+    [Theory]
+    [InlineData("", "", true, "")]
+    [InlineData("", """ "index":0, """, true, "")]
+    [InlineData("", """ "index":1, """, false, "")]
+    [InlineData("", """ "index":"0", """, false, "")]
+    [InlineData("", """ "index":0,"index":0, """, false, "")]
+    [InlineData("", """ "Index":0, """, false, "")]
+    [InlineData(""" "Choices":[], """, "", false, "")]
+    [InlineData(""" "choices":[], """, "", false, "")]
+    [InlineData("", "", false, """,{"index":1,"message":{"content":"alternate"}}""")]
+    public async Task Only_one_primary_choice_can_report_actual_cost_without_discarding_text(
+        string parallelChoices, string index, bool expectedUsage, string alternate)
+    {
+        string response = """{"model":"fixture-model",""" + parallelChoices + "\"choices\":[{"
+            + index + "\"message\":{\"content\":\"done\"}}" + alternate
+            + """],"usage":{"prompt_tokens":12,"completion_tokens":8}}""";
+        var fixture = CreateTask(response, pricePerToken: 0.01m, maxOutputTokens: 128);
+        using var client = fixture.Client;
+
+        ExplicitApiTaskResult result = await CompleteAsync(fixture);
+        Assert.Equal("done", result.Text);
+        Assert.Equal(expectedUsage ? 0.20m : null, result.AuditRecord.ActualCost);
+        Assert.Equal(expectedUsage ? "usage_reported" : "usage_unreported", result.AuditRecord.UsageStatus);
+        Assert.True(result.AuditRecord.WorstCaseEstimate > 0m);
+        Assert.Equal(1, fixture.Handler.Calls);
+    }
+
     [Fact]
     public async Task ActualCostAboveEstimateIsFlaggedWithoutAutomaticRetry()
     {
         var fixture = CreateTask(
-            """{"choices":[{"message":{"content":"done"}}],"usage":{"prompt_tokens":500,"completion_tokens":1000}}""",
+            """{"model":"fixture-model","choices":[{"message":{"content":"done"}}],"usage":{"prompt_tokens":500,"completion_tokens":1000}}""",
             pricePerToken: 0.01m, maxOutputTokens: 1);
         using var client = fixture.Client;
 
@@ -169,7 +195,7 @@ public sealed class ExplicitApiUsageCostTests
     [Fact]
     public async Task LongCountersAtMaximumAdmittedPriceDoNotOverflowTheCostAudit()
     {
-        var fixture = CreateTask(CompletionJson("",
+        var fixture = CreateTask(CompletionJson(""" "model":"fixture-model", """,
             """{"prompt_tokens":9223372036854775807,"completion_tokens":9223372036854775807}"""),
             pricePerToken: ExplicitApiInferenceTransport.MaxPricePerToken,
             maxOutputTokens: 1, approvedBudget: 1_000_000m);
