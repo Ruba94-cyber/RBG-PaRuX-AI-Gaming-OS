@@ -297,6 +297,7 @@ public sealed class ModelBenchmarkService : IModelDownloadCompletionHandler
             mean += (run.TokensPerSecond!.Value - mean) / ++summary.CompletedRunCount;
         }
         summary.AverageTokensPerSecond = mean;
+        summary.ObservedInputFileStamp = currentFileObservation;
         summary.Backend = latest.Backend;
         summary.HardwareKey = latest.HardwareKey;
         summary.LastMeasuredUtc = latest.CompletedUtc;

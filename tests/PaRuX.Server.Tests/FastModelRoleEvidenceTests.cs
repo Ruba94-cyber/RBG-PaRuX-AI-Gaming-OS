@@ -8,7 +8,8 @@ public sealed class FastModelRoleEvidenceTests : IDisposable
 {
     private readonly DirectoryInfo _temp = Directory.CreateTempSubdirectory("parux-fast-model-fixture-");
     private readonly RuntimeHardwareProfile _profile = new(true, true, "text-cuda", "nvidia", "Fixture GPU",
-        16L << 30, 0, 32L << 30, false, "dxgi");
+        16L << 30, 0, 32L << 30, false, "dxgi")
+    { SelectedDxgiLuid = 5432, SelectedDxgiDeviceId = 0x1234 };
 
     private ManagedModelInfo Make(string name, int bytes)
     {
@@ -20,14 +21,16 @@ public sealed class FastModelRoleEvidenceTests : IDisposable
             LastWriteTimeUtc = file.LastWriteTimeUtc };
     }
 
-    private static GpuInventoryStatus Inventory() => new()
+    private static GpuInventoryStatus Inventory(long? luid = 5432) => new()
     {
-        Available = true, Source = "dxgi", Adapters = [new GpuAdapterStatus { Name = "Fixture GPU", VendorId = 0x10DE, DedicatedVideoMemoryBytes = 16L << 30 }]
+        Available = true, Source = "dxgi", Adapters = [new GpuAdapterStatus { Name = "Fixture GPU", VendorId = 0x10DE,
+            DeviceId = 0x1234, DxgiLuid = luid, DedicatedVideoMemoryBytes = 16L << 30 }]
     };
 
     private static ModelBenchmarkSummary Saved(ManagedModelInfo model, double rate) => new()
     {
         ModelPath = model.FilePath, SizeBytes = model.SizeBytes, ObservedModelWriteUtc = model.LastWriteTimeUtc,
+        ObservedInputFileStamp = ModelBenchmarkInput.ReadSingleFileObservation(new FileInfo(model.FilePath)),
         LastMeasuredUtc = model.LastWriteTimeUtc.AddDays(1), Backend = "CUDA", HardwareKey = "CUDA | Fixture GPU",
         CompletedRunCount = 1, AverageTokensPerSecond = rate, MeasuredGeneratedTokens = 128, MeasuredRepetitions = 3
     };
@@ -53,6 +56,12 @@ public sealed class FastModelRoleEvidenceTests : IDisposable
     [InlineData("changed-file")]
     [InlineData("other-path")]
     [InlineData("changed-snapshot")]
+    [InlineData("no-bound-file")]
+    [InlineData("other-creation-stamp")]
+    [InlineData("retargeted-luid")]
+    [InlineData("retargeted-device-id")]
+    [InlineData("unconfirmed-luid")]
+    [InlineData("unconfirmed-device-id")]
     [InlineData("duplicate")]
     [InlineData("same-label")]
     [InlineData("hybrid")]
@@ -84,6 +93,15 @@ public sealed class FastModelRoleEvidenceTests : IDisposable
             case "changed-file": File.SetLastWriteTimeUtc(fast.FilePath, fast.LastWriteTimeUtc.AddHours(1)); break;
             case "other-path": fastSaved.ModelPath += ".copy"; break;
             case "changed-snapshot": fastSaved.ObservedModelWriteUtc = fast.LastWriteTimeUtc.AddHours(1); break;
+            case "no-bound-file": fastSaved.ObservedInputFileStamp = null; break;
+            case "other-creation-stamp":
+                fastSaved.ObservedInputFileStamp = ModelBenchmarkInput.SingleFileObservation(fast.SizeBytes,
+                    fast.LastWriteTimeUtc, File.GetCreationTimeUtc(fast.FilePath).AddTicks(1));
+                break;
+            case "retargeted-luid": inventory = Inventory(5433); break;
+            case "retargeted-device-id": inventory.Adapters[0].DeviceId++; break;
+            case "unconfirmed-luid": inventory = Inventory(null); break;
+            case "unconfirmed-device-id": inventory.Adapters[0].DeviceId = 0; break;
             case "duplicate": observations.Add(fastSaved); break;
             case "same-label": inventory.Adapters.Add(new GpuAdapterStatus { Name = "fixture gpu" }); break;
             case "hybrid": inventory.Adapters.Add(new GpuAdapterStatus { Name = "Integrated AMD", VendorId = 0x1002, SharedSystemMemoryBytes = 8L << 30 }); break;
@@ -127,6 +145,16 @@ public sealed class FastModelRoleEvidenceTests : IDisposable
     }
 
     [Fact]
+    public void Passing_no_benchmarks_retains_the_existing_smallest_fitting_default()
+    {
+        var small = Make("small.gguf", 3);
+        var fast = Make("fast.gguf", 8);
+        var picked = ModelRoleAutoAssigner.SelectFastRole([(fast, true), (small, true)], _profile, Inventory(), null);
+        Assert.Same(small, picked.Model);
+        Assert.Null(picked.SavedRate);
+    }
+
+    [Fact]
     public void Owner_route_supplies_benchmark_summaries_only_to_default_standard_fast_selection()
     {
         string root = FindRoot();
@@ -135,7 +163,9 @@ public sealed class FastModelRoleEvidenceTests : IDisposable
         int last = program.IndexOf("}).RequireDesktopOwner();", first, StringComparison.Ordinal);
         Assert.True(last > first);
         string ownerEndpoint = program[first..last];
+        Assert.Contains("IReadOnlyList<ModelBenchmarkSummary>? saved = null;", ownerEndpoint);
         Assert.Contains("saved = benchmarks.ListModels()", ownerEndpoint);
+        Assert.Contains("catch (Exception ex) when (ex is not OperationCanceledException) { }", ownerEndpoint);
         Assert.Contains("AutoAssignRoles(localModels, status, gpu, saved)", ownerEndpoint);
         string assigner = File.ReadAllText(Path.Combine(root, "src/PaRuX.Server/ModelRoleAutoAssigner.cs"));
         Assert.Contains("SelectFastRole(scoredModels.Where(m => m.ContentProfile == ModelContentProfileIds.Standard)", assigner);

@@ -29,6 +29,8 @@ public sealed class ModelBenchmarkDisplayCohortTests
              Observation(3, 300, key: "CUDA | other"), Observation(2, 28), Observation(1, 500, path: Path + ".copy")]);
         Assert.Same(failed, summary.LastRun);
         Assert.Equal(expectedLatest.CompletedUtc, summary.LastMeasuredUtc);
+        Assert.Equal(FileStamp, summary.ObservedInputFileStamp);
+        Assert.DoesNotContain("file-meta-v1", System.Text.Json.JsonSerializer.Serialize(summary));
         Assert.Equal(30, summary.AverageTokensPerSecond);
         Assert.Equal(2, summary.CompletedRunCount);
         Assert.Equal(128, summary.MeasuredGeneratedTokens);

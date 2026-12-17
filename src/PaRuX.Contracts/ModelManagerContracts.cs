@@ -542,6 +542,8 @@ public sealed class ModelBenchmarkSummary
     public DateTime? LastMeasuredUtc { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public DateTime ObservedModelWriteUtc { get; set; }
+    // Preserve the admitted local evidence through the explicit Fast role comparison.
+    internal string? ObservedInputFileStamp { get; set; }
     public int? MeasuredGeneratedTokens { get; set; }
     public int? MeasuredRepetitions { get; set; }
     public ModelBenchmarkRun? LastRun { get; set; }

@@ -168,7 +168,10 @@ public static class ModelRoleAutoAssigner
         // than attributing historical measurements by name inside a hybrid topology.
         GpuAdapterStatus[] observedAdapters = inventory.Adapters.Where(adapter => !adapter.IsSoftware).Take(2).ToArray();
         if (observedAdapters.Length != 1
-            || observedAdapters[0] is not { DedicatedVideoMemoryBytes: > 0 } observedAdapter
+            || observedAdapters[0] is not { DedicatedVideoMemoryBytes: > 0,
+                DxgiLuid: not (null or 0), DeviceId: > 0 } observedAdapter
+            || profile.Value.SelectedDxgiLuid != observedAdapter.DxgiLuid
+            || profile.Value.SelectedDxgiDeviceId != observedAdapter.DeviceId
             || !string.Equals(observedAdapter.Name, adapterName, StringComparison.OrdinalIgnoreCase)
             || (backend == "CUDA" && observedAdapter.VendorId != 0x10DE)
             || (backend == "Vulkan" && observedAdapter.VendorId is not (0x10DE or 0x1002 or 0x8086)))
@@ -193,18 +196,21 @@ public static class ModelRoleAutoAssigner
                 || !ModelBenchmarkService.MatchesInstalledSpeedObservation(model, row)
                 || !string.Equals(row.Backend, backend, StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(row.HardwareKey, hardware, StringComparison.OrdinalIgnoreCase)
-                || !IsSameOrdinaryFileObservation(model))
+                || !IsSameOrdinaryFileObservation(model, row.ObservedInputFileStamp))
                 return fallback;
             if (winner.SavedRate is not double previous || observed > previous) winner = (model, observed);
         }
         return winner;
 
-        static bool IsSameOrdinaryFileObservation(ManagedModelInfo model)
+        static bool IsSameOrdinaryFileObservation(ManagedModelInfo model, string? admittedStamp)
         {
+            // The shared catalogue projection checked this custody before reporting
+            // a historical rate. It has to survive one more local admission.
+            if (admittedStamp is null) return false;
             try
             {
                 var file = new FileInfo(model.FilePath);
-                return (file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0
+                return ModelBenchmarkInput.ReadSingleFileObservation(file) == admittedStamp
                     && file.Length == model.SizeBytes && file.LastWriteTimeUtc == model.LastWriteTimeUtc;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
