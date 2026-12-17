@@ -297,7 +297,7 @@ public sealed class SmartRouterService : IRoleRouter
     private static double? CurrentHistoricalSpeed(string path, ModelBenchmarkSummary? summary) =>
         summary?.AverageTokensPerSecond is double speed && double.IsFinite(speed) && speed > 0
         && ObserveHistoricalModelFile(path) is { } current
-        && ModelBenchmarkService.MatchesInstalledSpeedObservation(current, summary) ? speed : null;
+        && ModelBenchmarkService.MatchesCurrentInstalledSpeedObservation(current, summary, DateTime.UtcNow) ? speed : null;
 
     private static bool IsPositiveFiniteSpeed(double? value) =>
         value is { } speed && double.IsFinite(speed) && speed > 0;

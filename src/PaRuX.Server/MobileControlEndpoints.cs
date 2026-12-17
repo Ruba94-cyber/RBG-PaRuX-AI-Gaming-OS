@@ -213,10 +213,8 @@ public static class MobileControlEndpoints
         app.MapGet("/api/v1/chat/model-routing/models", (
             ModelDownloadService models, ModelBenchmarkService benchmarks) =>
         {
-            Dictionary<string, ModelBenchmarkSummary> byPath = benchmarks.ListModels()
-                .GroupBy(item => item.ModelPath, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
-
+            var byPath = ModelBenchmarkService.UniqueInstalledSummariesByPath(benchmarks.ListModels());
+            DateTime observedUtc = DateTime.UtcNow;
             var safe = models.ListManagedModels().Select(model =>
             {
                 byPath.TryGetValue(model.FilePath, out ModelBenchmarkSummary? benchmark);
@@ -226,7 +224,7 @@ public static class MobileControlEndpoints
                     model.SizeBytes,
                     model.Quantization,
                     model.Alias,
-                    LastBenchmarkTokensPerSecond = ModelBenchmarkService.MatchesInstalledSpeedObservation(model, benchmark)
+                    LastBenchmarkTokensPerSecond = ModelBenchmarkService.MatchesCurrentInstalledSpeedObservation(model, benchmark, observedUtc)
                         ? benchmark?.AverageTokensPerSecond : null
                 };
             }).ToList();

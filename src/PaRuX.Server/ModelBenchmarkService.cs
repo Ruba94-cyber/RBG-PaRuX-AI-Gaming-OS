@@ -319,6 +319,39 @@ public sealed class ModelBenchmarkService : IModelDownloadCompletionHandler
         && model.SizeBytes == summary.SizeBytes && model.LastWriteTimeUtc.Kind == DateTimeKind.Utc
         && model.LastWriteTimeUtc == summary.ObservedModelWriteUtc;
 
+    internal static Dictionary<string, ModelBenchmarkSummary> UniqueInstalledSummariesByPath(
+        IEnumerable<ModelBenchmarkSummary> summaries) =>
+        summaries.Where(summary => !string.IsNullOrWhiteSpace(summary.ModelPath))
+            .GroupBy(summary => summary.ModelPath, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.Take(2).ToArray())
+            .Where(group => group.Length == 1)
+            .ToDictionary(group => group[0].ModelPath, group => group[0], StringComparer.OrdinalIgnoreCase);
+
+    // Reobserve file metadata before publishing a historical speed for the current model row.
+    // This is not a content digest, immutable filesystem snapshot, or current runtime measurement.
+    internal static bool MatchesCurrentInstalledSpeedObservation(
+        ManagedModelInfo model, ModelBenchmarkSummary? summary, DateTime observedUtc)
+    {
+        if (model.SplitSet is not null || !MatchesInstalledSpeedObservation(model, summary)
+            || observedUtc.Kind != DateTimeKind.Utc || summary is not
+            {
+                LastMeasuredUtc: { Kind: DateTimeKind.Utc } recorded, AverageTokensPerSecond: double rate,
+                CompletedRunCount: > 0, ObservedInputFileStamp: { Length: > 0 } stamp
+            } || !double.IsFinite(rate) || recorded <= model.LastWriteTimeUtc || recorded > observedUtc)
+            return false;
+
+        try
+        {
+            var file = new FileInfo(model.FilePath);
+            return ModelBenchmarkInput.ReadSingleFileObservation(file) == stamp
+                && file.Length == model.SizeBytes && file.LastWriteTimeUtc == model.LastWriteTimeUtc;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
     internal static InstalledModelDecodeEvidence? DescribeInstalledDecodeEvidence(
         ManagedModelInfo model, ModelBenchmarkSummary summary, DateTime utcNow)
     {

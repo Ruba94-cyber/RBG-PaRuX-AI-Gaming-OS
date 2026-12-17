@@ -80,6 +80,73 @@ public sealed class ModelBenchmarkDisplayCohortTests
 
     [Theory]
     [InlineData("exact", true)]
+    [InlineData("at-observation-time", true)]
+    [InlineData("old-file-stamp", false)]
+    [InlineData("missing-stamp", false)]
+    [InlineData("malformed-stamp", false)]
+    [InlineData("missing-file", false)]
+    [InlineData("split-part", false)]
+    [InlineData("unspecified-observation", false)]
+    [InlineData("unspecified-record", false)]
+    [InlineData("future-record", false)]
+    [InlineData("record-before-write", false)]
+    [InlineData("infinite-rate", false)]
+    [InlineData("no-samples", false)]
+    public void Publishing_saved_speed_requires_fresh_ordinary_file_metadata_and_Utc(string variation, bool expected)
+    {
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("parux-speed-owner-");
+        try
+        {
+            string path = System.IO.Path.Combine(directory.FullName,
+                variation == "split-part" ? "candidate-00001-of-00002.gguf" : "candidate.gguf");
+            File.WriteAllBytes(path, new byte[16]);
+            var file = new FileInfo(path);
+            DateTime wrote = file.LastWriteTimeUtc;
+            DateTime recorded = wrote.AddMinutes(1), observed = recorded.AddMinutes(1);
+            var installed = new ManagedModelInfo { FilePath = path, SizeBytes = 16, LastWriteTimeUtc = wrote };
+            var benchmark = new ModelBenchmarkSummary
+            {
+                ModelPath = path, SizeBytes = 16, ObservedModelWriteUtc = wrote,
+                ObservedInputFileStamp = ModelBenchmarkInput.SingleFileObservation(file.Length, wrote, file.CreationTimeUtc),
+                LastMeasuredUtc = recorded, AverageTokensPerSecond = 42, CompletedRunCount = 1
+            };
+            switch (variation)
+            {
+                case "at-observation-time": observed = recorded; break;
+                case "old-file-stamp":
+                    benchmark.ObservedInputFileStamp = ModelBenchmarkInput.SingleFileObservation(file.Length,
+                        wrote, file.CreationTimeUtc.AddTicks(-1));
+                    Assert.True(ModelBenchmarkService.MatchesInstalledSpeedObservation(installed, benchmark));
+                    break;
+                case "missing-stamp": benchmark.ObservedInputFileStamp = null; break;
+                case "malformed-stamp": benchmark.ObservedInputFileStamp = "not-file-metadata"; break;
+                case "missing-file": File.Delete(path); break;
+                case "unspecified-observation": observed = DateTime.SpecifyKind(observed, DateTimeKind.Unspecified); break;
+                case "unspecified-record": benchmark.LastMeasuredUtc = DateTime.SpecifyKind(recorded, DateTimeKind.Unspecified); break;
+                case "future-record": benchmark.LastMeasuredUtc = observed.AddTicks(1); break;
+                case "record-before-write": benchmark.LastMeasuredUtc = wrote; break;
+                case "infinite-rate": benchmark.AverageTokensPerSecond = double.PositiveInfinity; break;
+                case "no-samples": benchmark.CompletedRunCount = 0; break;
+            }
+            Assert.Equal(expected, ModelBenchmarkService.MatchesCurrentInstalledSpeedObservation(installed, benchmark, observed));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void Duplicate_case_aliases_never_select_a_saved_speed_row()
+    {
+        var unique = new ModelBenchmarkSummary { ModelPath = "unique.gguf" };
+        var rows = ModelBenchmarkService.UniqueInstalledSummariesByPath(new[]
+        {
+            unique, new ModelBenchmarkSummary { ModelPath = "duplicate.gguf" },
+            new ModelBenchmarkSummary { ModelPath = "DUPLICATE.GGUF" }, new ModelBenchmarkSummary { ModelPath = "" }
+        });
+        Assert.Same(unique, Assert.Single(rows).Value);
+    }
+
+    [Theory]
+    [InlineData("exact", true)]
     [InlineData("different-size", false)]
     [InlineData("different-write", false)]
     [InlineData("wrong-file", false)]

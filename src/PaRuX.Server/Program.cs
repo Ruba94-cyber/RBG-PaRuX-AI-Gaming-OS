@@ -3803,15 +3803,13 @@ app.MapGet("/api/v1/models/downloads", (ModelDownloadService models, HttpContext
 app.MapGet("/api/v1/models/library", (ModelDownloadService models, ModelBenchmarkService benchmarks, HttpContext context) =>
 {
     IReadOnlyList<ManagedModelInfo> library = models.ListManagedModels();
-    Dictionary<string, ModelBenchmarkSummary> byPath = benchmarks.ListModels()
-        .GroupBy(b => b.ModelPath, StringComparer.OrdinalIgnoreCase)
-        .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+    var byPath = ModelBenchmarkService.UniqueInstalledSummariesByPath(benchmarks.ListModels());
     bool owner = DesktopOwnerRouteExtensions.IsDesktopOwner(context);
     DateTime observedUtc = DateTime.UtcNow;
     foreach (ManagedModelInfo model in library)
     {
         if (!byPath.TryGetValue(model.FilePath, out ModelBenchmarkSummary? summary)
-            || !ModelBenchmarkService.MatchesInstalledSpeedObservation(model, summary)) continue;
+            || !ModelBenchmarkService.MatchesCurrentInstalledSpeedObservation(model, summary, observedUtc)) continue;
         model.LastBenchmarkTokensPerSecond = summary.AverageTokensPerSecond;
         model.LastBenchmarkUtc = summary.LastMeasuredUtc;
         if (owner)

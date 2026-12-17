@@ -1,3 +1,8 @@
+## 2026-12-17 — Recheck the file before showing installed-model speed history
+
+- BIC-16: Desktop and paired model lists and explicit candidate inspection require the saved rate to still describe the current ordinary file observation. Inconsistent metadata, missing/comparison-ineligible evidence, invalid dates or ambiguous summaries suppress the rate, not the model or the owner's ability to select it. This is file metadata, not content identity. The explicitly labeled manual path-only history and actual routing and authority remain unchanged.
+- Validation: 41/41 source-linked cases (including 13 fresh disposable-file scenarios, duplicate row rejection, all three publication boundaries and seven plan contracts). Actual benchmark, Windows inventory and phone pairing: NOT RUN.
+
 ## 2026-12-17 — Keep GGUF media card wording consistent with the loader gate
 
 - Model Hub card reasons now use the same loader gate used for availability and support. A verified loader no longer produces the missing-loader warning. Discovery and manual-selection caveats remain, and a resolver-only family still reports its workflow restriction. No ranking, download, install or permission changes.
