@@ -1,3 +1,9 @@
+## 2026-12-17 — Find draft workflow steps by requested role
+
+The existing editor's EN/IT finder can opt into bounded local role search, keeping ordinary title and ordinal behavior. It displays the current requested role rather than model or goal, refuses retired/changed results, and does not resolve or dispatch anything. Actual source-linked managed and wiring: 97/97; all three edited C# sources parse and existing actual test link verified. Release-plan contracts: 7/7. Live WinUI/workflow runs: NOT RUN.
+
+Base `6368f6a32`.
+
 ## 2026-12-17 — Use a fitting listed variant for the online Model Hub advisory
 
 The pre-selection manual online gallery prefers its complete estimated-runnable preferred quantization, or another complete sized variant when the preferred set is estimated too large or unknown. Without a known runnable listed set, it retains the genuine nonfit/unknown fallback. This is advisory, not a byte pin or measured runtime proof; owner selection, transfers, curated/default cards and AUTO unchanged. Exact linked managed policy and wiring: 271/271 versus 266/271 scoped prior. Three full C# files parsed cleanly and actual test link verified. Release-plan contracts: 7/7. Live publisher/hardware/WinUI: NOT RUN.

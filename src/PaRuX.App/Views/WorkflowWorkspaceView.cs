@@ -2222,13 +2222,15 @@ namespace PaRuX.Views
                 Header = T("Step title or #number", "Titolo o #numero del passaggio"),
                 MaxLength = WorkflowStepEditor.MaximumStepFinderQuery
             };
+            var finderByRole = new CheckBox { Content = T("Search requested roles", "Cerca nei ruoli richiesti") };
+            AutomationProperties.SetAutomationId(finderByRole, "Workflows_DraftFinder_ByRole");
             var finderResults = new ComboBox { Header = T("Matching draft steps", "Passaggi corrispondenti") };
             var finderGo = new Button { Content = T("Go to selected step", "Vai al passaggio selezionato"), IsEnabled = false };
             var finderStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
             var stepFinder = new Expander
             {
                 Header = T("Find a draft step", "Trova un passaggio della bozza"),
-                Content = new StackPanel { Spacing = 6, Children = { finderQuery, finderResults, finderGo, finderStatus } }
+                Content = new StackPanel { Spacing = 6, Children = { finderByRole, finderQuery, finderResults, finderGo, finderStatus } }
             };
             AutomationProperties.SetAutomationId(finderQuery, "Workflows_DraftFinder_Query");
             AutomationProperties.SetAutomationId(finderResults, "Workflows_DraftFinder_Results");
@@ -2359,6 +2361,7 @@ namespace PaRuX.Views
                 ClearDraftInputReview();
                 stepFinder.IsExpanded = false;
                 stepFinder.IsEnabled = false;
+                finderByRole.IsChecked = false;
                 finderQuery.Text = string.Empty;
                 finderResults.Items.Clear();
                 finderStatus.Text = string.Empty;
@@ -2414,11 +2417,13 @@ namespace PaRuX.Views
             {
                 if (!RangeVisitCurrent() || (!expanding && !stepFinder.IsExpanded)) return;
                 finderResults.Items.Clear();
-                var matches = WorkflowStepEditor.FindDraftSteps(steps, finderQuery.Text);
+                var matches = WorkflowStepEditor.FindDraftSteps(steps, finderQuery.Text, searchRoles: finderByRole.IsChecked == true);
                 foreach (var match in matches)
                 {
                     string label = T("Step ", "Passaggio ") + (match.Index + 1);
                     label += " · " + (match.DisplayTitle is { Length: > 0 } title ? title : T("Untitled", "Senza titolo"));
+                    if (match.RequestedRole is { } requestedRole)
+                        label += " · " + (requestedRole.Length > 0 ? requestedRole : T("Default role", "Ruolo predefinito"));
                     finderResults.Items.Add(new ComboBoxItem { Content = label, Tag = match });
                 }
                 finderStatus.Text = matches.Count == 0 ? T("No matching draft steps.", "Nessun passaggio corrispondente.")
@@ -2427,9 +2432,18 @@ namespace PaRuX.Views
 
             finderResults.SelectionChanged += (_, _) => finderGo.IsEnabled = finderResults.SelectedItem is ComboBoxItem;
             finderQuery.TextChanged += (_, _) => RefreshDraftFinder();
+            void FinderModeChanged(bool searchRoles)
+            {
+                finderQuery.Header = searchRoles ? T("Requested role", "Ruolo richiesto")
+                    : T("Step title or #number", "Titolo o #numero del passaggio");
+                RefreshDraftFinder();
+            }
+            finderByRole.Checked += (_, _) => FinderModeChanged(true);
+            finderByRole.Unchecked += (_, _) => FinderModeChanged(false);
             stepFinder.Expanding += (_, _) => RefreshDraftFinder(expanding: true);
             stepFinder.Collapsed += (_, _) =>
             {
+                finderByRole.IsChecked = false;
                 finderQuery.Text = string.Empty;
                 finderResults.Items.Clear();
                 finderStatus.Text = string.Empty;
@@ -2906,6 +2920,7 @@ namespace PaRuX.Views
                         if (step.Role == selectedRoleName) return;
                         step.Role = selectedRoleName;
                         ClearDraftRoleReview();
+                        RefreshDraftFinder();
                         CheckInsertedDraft();
                     };
                     fields.Children.Add(stepName);

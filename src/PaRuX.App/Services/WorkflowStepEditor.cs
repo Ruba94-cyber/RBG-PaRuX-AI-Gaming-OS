@@ -115,16 +115,12 @@ internal static class WorkflowStepEditor
     internal static string? ReviewDraftRoles(IReadOnlyList<WorkflowStepTemplate> steps, bool italian)
     {
         if (steps.Count is < 1 or > MaximumSteps) return null;
-        static bool ValidLabel(string text) => text.Length <= 256 && CanEncodeLiteralText(text)
-            && !text.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) is
-                System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.LineSeparator
-                or System.Globalization.UnicodeCategory.ParagraphSeparator);
 
         var rows = new List<string>(steps.Count);
         for (int i = 0; i < steps.Count; i++)
         {
-            if (steps[i] is not { Name: { } name } step || !ValidLabel(name)
-                || (step.Role is { } role && !ValidLabel(role)))
+            if (steps[i] is not { Name: { } name } step || !ValidDraftRoleReviewLabel(name)
+                || (step.Role is { } role && !ValidDraftRoleReviewLabel(role)))
                 return null;
 
             string requested = string.IsNullOrEmpty(step.Role)
@@ -134,6 +130,11 @@ internal static class WorkflowStepEditor
         }
         return string.Join("\n", rows);
     }
+
+    private static bool ValidDraftRoleReviewLabel(string text) => text.Length <= 256 && CanEncodeLiteralText(text)
+        && !text.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) is
+            System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.LineSeparator
+            or System.Globalization.UnicodeCategory.ParagraphSeparator);
 
     // A snapshot preview is literal text, never an editable draft or a rendered prompt.
     internal static string? InspectSavedSteps(IReadOnlyList<WorkflowStepTemplate>? steps, bool italian)
@@ -434,7 +435,7 @@ internal static class WorkflowStepEditor
     internal const int MaximumStepFinderQuery = 80;
     private const int MaximumFinderTitle = 4096;
 
-    internal sealed record DraftStepMatch(int Index, WorkflowStepTemplate Step, string Title)
+    internal sealed record DraftStepMatch(int Index, WorkflowStepTemplate Step, string Title, string? RequestedRole = null)
     {
         internal string DisplayTitle
         {
@@ -450,18 +451,21 @@ internal static class WorkflowStepEditor
 
         internal bool IsCurrent(IReadOnlyList<WorkflowStepTemplate> steps) => Index >= 0 && Index < steps.Count
             && ReferenceEquals(steps[Index], Step) && string.Equals(steps[Index].Name ?? string.Empty, Title, StringComparison.Ordinal)
+            && (RequestedRole is null || string.Equals(steps[Index].Role ?? string.Empty, RequestedRole, StringComparison.Ordinal))
             && steps.Count(card => ReferenceEquals(card, Step)) == 1;
     }
 
-    // Only the editable title and current ordinal participate. Never inspect a goal,
-    // a saved/queued run or another workflow. Duplicate titles are separate matches.
-    internal static IReadOnlyList<DraftStepMatch> FindDraftSteps(IReadOnlyList<WorkflowStepTemplate> steps, string query)
+    // Search this draft's title/ordinal, or its requested role when explicitly selected.
+    // Never inspect goals, model assignments, saved/queued runs or another workflow.
+    internal static IReadOnlyList<DraftStepMatch> FindDraftSteps(IReadOnlyList<WorkflowStepTemplate> steps, string query,
+        bool searchRoles = false)
     {
         if (steps.Count is < 1 or > MaximumSteps || query.Length > MaximumStepFinderQuery || !CanEncodeLiteralText(query))
             return [];
         string term = query.Trim();
         int? ordinal = null;
-        if (term.StartsWith('#'))
+        if (searchRoles && !ValidDraftRoleReviewLabel(query)) return [];
+        if (!searchRoles && term.StartsWith('#'))
         {
             var digits = term.AsSpan(1);
             if (digits.Length is < 1 or > 2 || digits.IndexOfAnyExceptInRange('0', '9') >= 0
@@ -483,10 +487,13 @@ internal static class WorkflowStepEditor
                 continue;
             string title = step.Name ?? string.Empty;
             if (title.Length > MaximumFinderTitle || !CanEncodeLiteralText(title)) continue;
+            string? role = searchRoles ? step.Role ?? string.Empty : null;
+            if (role is not null && !ValidDraftRoleReviewLabel(role)) continue;
+            string candidate = role ?? title;
             if (ordinal is null && term.Length != 0
-                && !title.Normalize(NormalizationForm.FormC).Contains(term, StringComparison.OrdinalIgnoreCase))
+                && !candidate.Normalize(NormalizationForm.FormC).Contains(term, StringComparison.OrdinalIgnoreCase))
                 continue;
-            matches.Add(new(i, step, title));
+            matches.Add(new(i, step, title, role));
         }
         return matches;
     }

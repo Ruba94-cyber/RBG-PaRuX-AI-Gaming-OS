@@ -19,6 +19,41 @@ public sealed class WorkflowDraftStepFinderTests
     };
 
     [Fact]
+    public void Explicit_role_search_is_local_and_tracks_the_requested_role_at_the_exact_ordinal()
+    {
+        var draft = WorkflowStepEditor.Copy(Saved().Steps);
+        var match = Assert.Single(WorkflowStepEditor.FindDraftSteps(draft, "  TEST  ", searchRoles: true));
+        Assert.Equal(1, match.Index);
+        Assert.Equal("testing", match.RequestedRole);
+        Assert.True(match.IsCurrent(draft));
+        Assert.Empty(WorkflowStepEditor.FindDraftSteps(draft, "TEST"));
+        Assert.Empty(WorkflowStepEditor.FindDraftSteps(draft, "Report", searchRoles: true));
+        Assert.Empty(WorkflowStepEditor.FindDraftSteps(draft, "Hidden matching phrase", searchRoles: true));
+        Assert.Equal(string.Empty, WorkflowStepEditor.FindDraftSteps(draft, "", searchRoles: true)[3].RequestedRole);
+        var title = Assert.Single(WorkflowStepEditor.FindDraftSteps(draft, "#2"));
+        draft[1].Role = "testing-extra";
+        Assert.False(match.IsCurrent(draft));
+        Assert.True(title.IsCurrent(draft));
+        Assert.Equal("testing-extra", Assert.Single(
+            WorkflowStepEditor.FindDraftSteps(draft, "TEST", searchRoles: true)).RequestedRole);
+    }
+
+    [Theory]
+    [InlineData("review\ntesting")]
+    [InlineData("review\u202etesting")]
+    [InlineData("review\u2028testing")]
+    public void Role_search_does_not_display_or_match_malformed_role_labels(string label)
+    {
+        var draft = Saved().Steps;
+        draft[0].Role = label;
+        Assert.Empty(WorkflowStepEditor.FindDraftSteps(draft, "review", searchRoles: true));
+        Assert.Empty(WorkflowStepEditor.FindDraftSteps(draft, label, searchRoles: true));
+        Assert.Equal(new[] { 1, 2, 3 },
+            WorkflowStepEditor.FindDraftSteps(draft, "", searchRoles: true).Select(match => match.Index));
+        Assert.Equal(0, Assert.Single(WorkflowStepEditor.FindDraftSteps(draft, "#1")).Index);
+    }
+
+    [Fact]
     public void Searches_only_current_titles_and_retains_original_ordinals_for_duplicate_titles()
     {
         var saved = Saved();
@@ -119,5 +154,10 @@ public sealed class WorkflowDraftStepFinderTests
         Assert.DoesNotContain("await ", jump);
         Assert.Contains("stepFinder.IsEnabled = false;", view);
         Assert.Contains("draftTargets.Clear();", view);
+        Assert.Contains("searchRoles: finderByRole.IsChecked == true", view);
+        Assert.Contains("finderByRole.IsChecked = false;", view);
+        string roleChange = view.Split("step.Role = selectedRoleName;", StringSplitOptions.None)[1]
+            .Split("CheckInsertedDraft();", StringSplitOptions.None)[0];
+        Assert.Contains("RefreshDraftFinder();", roleChange);
     }
 }
