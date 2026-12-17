@@ -235,6 +235,11 @@ internal sealed class ModelDiscoveryService
                         retainedCandidate.NoticePending = false;
                         retainedCandidate.NoticeDeferredUntilUtc = null;
                     }
+                    // An unrelated exact lookup can recover after a backward clock correction.
+                    // Keep the stale row as stored, but never carry a future observation into historical display.
+                    else if (retainedCandidate.UnavailableCohortHistory is not null && retainedCandidate.LastSeenUtc > now)
+                        retainedCandidate.UnavailableCohortHistory = null;
+
                     nextCandidates.Add(retainedCandidate.Key, retainedCandidate);
                 }
                 bool capacityLimited = bounded?.CapacityLimited == true;

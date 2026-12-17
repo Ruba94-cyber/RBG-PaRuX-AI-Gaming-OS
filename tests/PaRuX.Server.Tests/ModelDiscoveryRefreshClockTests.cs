@@ -87,6 +87,67 @@ public sealed class ModelDiscoveryRefreshClockTests
     }
 
     [Theory]
+    [InlineData(1)]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task An_unrelated_history_marker_cannot_block_explicit_refresh_after_clock_correction(int offsetMinutes)
+    {
+        using var rig = new Rig();
+        DateTime oldSuccess = Now.AddMinutes(10);
+        DateTime observed = Now.AddMinutes(offsetMinutes);
+        var history = Candidate("fixture/unrelated");
+        history.FirstSeenUtc = observed.AddHours(-1);
+        history.LastSeenUtc = observed;
+        history.DeclaredSizeBytes = 4096;
+        history.DeclaredSha256 = new string('b', 64);
+        history.DeclaredLicense = "apache-2.0";
+        history.PublicUngatedVerified = true;
+        history.Disposition = "stale";
+        history.DiscoveryCohorts = ["trending"];
+        history.UnavailableCohortHistory = ["trending"];
+        rig.Store.Save(new ModelDiscoveryCatalog
+        {
+            LastSuccessUtc = oldSuccess,
+            LastBroadSuccessUtc = oldSuccess,
+            Candidates = [history]
+        });
+        rig.Provider.Offer = true;
+
+        ModelDiscoveryRefreshResult refreshed = await rig.RefreshAsync(exact: true);
+
+        Assert.Equal("refreshed", refreshed.Outcome);
+        Assert.Equal(Now, refreshed.ObservedUtc);
+        Assert.Equal(1, rig.Provider.Calls);
+        ModelDiscoveryCatalog catalog = rig.Store.Load();
+        Assert.Equal(Now, catalog.LastSuccessUtc);
+        Assert.Null(catalog.LastBroadSuccessUtc);
+        Assert.Null(catalog.LastErrorCode);
+        ModelDiscoveryCandidate current = Assert.Single(catalog.Candidates, row => row.RepoId == "fixture/gguf");
+        Assert.Equal(Now, current.LastSeenUtc);
+        Assert.Equal("active", current.Disposition);
+        Assert.Empty(current.DiscoveryCohorts);
+
+        ModelDiscoveryCandidate retained = Assert.Single(catalog.Candidates, row => row.Key == history.Key);
+        Assert.Equal("stale", retained.Disposition);
+        Assert.Equal(history.Revision, retained.Revision);
+        Assert.Equal(history.DeclaredSha256, retained.DeclaredSha256);
+        Assert.Equal(history.FirstSeenUtc, retained.FirstSeenUtc);
+        Assert.Equal(observed, retained.LastSeenUtc);
+        Assert.False(retained.NoticePending);
+        Assert.Equal("trending", Assert.Single(retained.DiscoveryCohorts));
+        if (offsetMinutes > 0)
+        {
+            Assert.Null(retained.UnavailableCohortHistory);
+            Assert.Null(ModelDiscoveryObservation.CandidateMetadataUtc(catalog, retained, Now));
+        }
+        else
+        {
+            Assert.Equal("trending", Assert.Single(retained.UnavailableCohortHistory!));
+            Assert.Equal(observed, ModelDiscoveryObservation.CandidateMetadataUtc(catalog, retained, Now));
+        }
+    }
+
+    [Theory]
     [InlineData(false, "rollback")]
     [InlineData(true, "rollback")]
     [InlineData(false, "unspecified")]
@@ -241,9 +302,8 @@ public sealed class ModelDiscoveryRefreshClockTests
         Assert.Equal(before, rig.CacheBytes());
     }
 
-    private static ModelDiscoveryCandidate Candidate()
+    private static ModelDiscoveryCandidate Candidate(string repo = "fixture/gguf")
     {
-        const string repo = "fixture/gguf";
         const string path = "model.gguf";
         string revision = new('a', 40);
         return new ModelDiscoveryCandidate
