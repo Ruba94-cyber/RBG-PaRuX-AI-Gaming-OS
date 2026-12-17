@@ -1,3 +1,9 @@
+## 2026-12-17 — Reject provably different cache conditions with a missing denominator
+
+The existing cache comparability check now uses the disjoint timed and cache counts to bound reuse when exactly one whole prompt count is missing. It rejects strictly disjoint conditions without inferring cold state or a difference from overlapping evidence. Nine exact source-linked cases passed vs six on base, each checking both orientations; both complete C# files parsed cleanly and release-plan contracts passed 7/7. No persisted end-to-end evaluation, provider, hardware, runtime, promotion or native benchmark ran.
+
+Base `54c3a2daa`.
+
 ## 2026-12-17 — Reject terminal interruptions in local TRX evidence
 
 The shared TRX counter reader refuses malformed or aliased terminal counters and never marks explicit nonzero aborted-after-pass, not runnable, disconnected, pending or in-progress counts as a green result. Already-accounted skips and legacy omission retain their meaning. The full actual PowerShell fixture suite passed with 11 added assertions; exact base wrongly passed a contradictory completed summary. Both scripts parsed and release-plan contracts passed 7/7. No native Windows VSTest, DPI or package validation ran.

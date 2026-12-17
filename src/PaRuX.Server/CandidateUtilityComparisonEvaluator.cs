@@ -135,11 +135,26 @@ internal static class CandidateUtilityComparisonEvaluator
             return false;
         if ((challengerReuse == 0) != (referenceReuse == 0))
             return true;
-        // PerformanceReady already checked the receipt counters for shape
-        // and coherence. Int32 by Int32 products are exactly bounded by Int64.
-        return challenger.WholePromptTokens is > 0 and int challengerWhole
-            && reference.WholePromptTokens is > 0 and int referenceWhole
-            && (long)challengerReuse * referenceWhole != (long)referenceReuse * challengerWhole;
+        // The Candidate llama runner stores timed prompt_n separately from
+        // cached tokens, including when terminal whole-prompt usage is absent.
+        // The disjoint portions bound total prompt tokens from below and
+        // therefore the reuse share from above.
+        if (challenger.WholePromptTokens is > 0 and int challengerWhole)
+        {
+            if (reference.WholePromptTokens is > 0 and int referenceWhole)
+                return (long)challengerReuse * referenceWhole != (long)referenceReuse * challengerWhole;
+            return ExceedsMaximumReuseShare(challengerReuse, challengerWhole, referenceReuse, reference.PromptTokens);
+        }
+        return reference.WholePromptTokens is > 0 and int knownReferenceWhole
+            && ExceedsMaximumReuseShare(referenceReuse, knownReferenceWhole, challengerReuse, challenger.PromptTokens);
+    }
+
+    private static bool ExceedsMaximumReuseShare(int knownReuse, int knownWhole, int otherReuse, int otherTimed)
+    {
+        // Both admitted counts are nonnegative Int32s. Even a single
+        // Int32 multiplied by the sum of two Int32s fits exactly in Int64.
+        long otherMinimumWhole = (long)otherReuse + otherTimed;
+        return otherTimed > 0 && (long)knownReuse * otherMinimumWhole > (long)otherReuse * knownWhole;
     }
 
     private static CandidateDecodeSpeedComparison? CompareDecodeSpeed(CandidatePerformanceEvidence candidate,

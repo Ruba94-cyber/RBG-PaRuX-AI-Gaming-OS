@@ -33,6 +33,40 @@ public sealed class CandidateUtilityComparisonEvaluatorTests
     }
 
     [Theory]
+    [InlineData(80, 128, 1, 20, true)]
+    [InlineData(80, 128, 20, 20, true)]
+    [InlineData(64, 128, 20, 20, false)]
+    [InlineData(63, 128, 20, 20, false)]
+    [InlineData(0, 128, 0, 128, false)]
+    [InlineData(1, 128, 0, 128, true)]
+    [InlineData(80, -1, 1, 20, false)]
+    [InlineData(80, 128, -1, 20, false)]
+    [InlineData(2_000_000_000, int.MaxValue, 2_000_000_000, 1_000_000_000, true)]
+    public void Missing_whole_prompt_still_reveals_disjoint_reuse_ranges(
+        int knownReuse, int whole, int unknownReuse, int unknownTimed, bool differs)
+    {
+        var known = new CandidatePerformanceEvidence
+        {
+            Samples = [new()
+            {
+                CachedPromptTokens = knownReuse,
+                WholePromptTokens = whole < 0 ? null : whole,
+                PromptTokens = 1
+            }]
+        };
+        var unknown = new CandidatePerformanceEvidence
+        {
+            Samples = [new()
+            {
+                CachedPromptTokens = unknownReuse < 0 ? null : unknownReuse,
+                PromptTokens = unknownTimed
+            }]
+        };
+        Assert.Equal(differs, CandidateUtilityComparisonEvaluator.CacheConditionsDiffer(known, unknown));
+        Assert.Equal(differs, CandidateUtilityComparisonEvaluator.CacheConditionsDiffer(unknown, known));
+    }
+
+    [Theory]
     [InlineData(0, 5, false, false, 0, 0)]
     [InlineData(5, 0, false, false, 0, 0)]
     [InlineData(5, 5, true, false, 0, 0)] // Same total reused tokens, but in different repetitions.
