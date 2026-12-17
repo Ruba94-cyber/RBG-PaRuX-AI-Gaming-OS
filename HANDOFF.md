@@ -1,3 +1,9 @@
+## 2026-12-17 — Rescue Playnite launcher focus when a command becomes busy
+
+The Playnite launcher captures a currently focused Home command before disabling its busy action controls. The existing deferred rescue keeps a replacement focus and never activates another action. Exact-method inert tests passed 7/7 vs 6/7 on base; both source-wiring tests and the 7/7 release-plan contracts passed. Whole edited C# syntax verified. Native WinUI, controller and Playnite operation remain NOT RUN.
+
+Base `e58a3e47c`.
+
 ## 2026-12-17 — Require the two exact signed Windows provenance assets
 
 The signed Windows provenance reader admits only the two exact producer entries for the MSI and envelope. Reverse order still verifies; unrelated rows and case-aliased extras are rejected. The exact production preflight passed 52/52 inert PowerShell checks vs 50/52 on the base. Acceptance-prerequisite fixture checks and the 7/7 release-plan contracts passed. No signing, package extraction, installation or publishing was executed; native acceptance remains NOT RUN.

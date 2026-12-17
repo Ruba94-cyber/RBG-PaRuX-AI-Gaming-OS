@@ -431,8 +431,15 @@ namespace PaRuX.Views
 
         private void SetBusy(bool busy)
         {
+            Button[] actions = [_console, _desktop, _streaming, _switch, _stopStreaming];
+            // WinUI can drop keyboard/controller focus synchronously when the
+            // current action becomes disabled. Do not steal a replacement focus.
+            var focused = busy && !_busy && !_disposed && _page == Page.Home ? CurrentFocus() : null;
+            bool lostFocus = IsUsableFocus(focused) && actions.Any(action => IsInside(focused, action));
             _busy = busy;
-            foreach (Button b in new[] { _console, _desktop, _streaming, _switch, _stopStreaming }) b.IsEnabled = !busy && ActionEnabled(b);
+            foreach (Button action in actions) action.IsEnabled = !busy && ActionEnabled(action);
+            if (lostFocus)
+                QueueFocus(PlayniteLauncherFocusAnchor.FirstFocusable, rescueOnly: true);
         }
 
         private bool ActionEnabled(Button b)

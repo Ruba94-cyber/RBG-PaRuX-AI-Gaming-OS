@@ -5,6 +5,27 @@ namespace PaRuX.Server.Tests;
 public sealed class PlayniteLauncherFocusRescueTests
 {
     [Fact]
+    public void Starting_a_busy_action_captures_home_focus_before_disabling_and_never_activates_a_fallback()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "PlayniteLauncherSurface.cs"));
+        int begin = view.IndexOf("private void SetBusy(bool busy)", StringComparison.Ordinal);
+        int end = view.IndexOf("private bool ActionEnabled(", begin, StringComparison.Ordinal);
+        string busy = view[begin..end];
+        Assert.Contains("busy && !_busy && !_disposed && _page == Page.Home ? CurrentFocus() : null", busy);
+        Assert.Contains("IsUsableFocus(focused) && actions.Any(action => IsInside(focused, action))", busy);
+        int capture = busy.IndexOf("bool lostFocus = ", StringComparison.Ordinal);
+        int disable = busy.IndexOf("action.IsEnabled = !busy && ActionEnabled(action)", StringComparison.Ordinal);
+        int rescue = busy.IndexOf("QueueFocus(PlayniteLauncherFocusAnchor.FirstFocusable, rescueOnly: true)", StringComparison.Ordinal);
+        Assert.True(capture >= 0 && disable > capture && rescue > disable);
+        Assert.Contains("if (lostFocus)", busy[disable..rescue]);
+        Assert.DoesNotContain("Click", busy);
+        Assert.DoesNotContain("Invoke", busy);
+    }
+
+    [Fact]
     public void Status_refresh_detects_a_focused_stop_streaming_control_before_hiding_it_and_only_rescues_lost_focus()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);
