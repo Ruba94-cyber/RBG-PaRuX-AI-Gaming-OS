@@ -258,13 +258,14 @@ public sealed class WorkflowRunInputPreflightTests
         Assert.True(begin >= 0);
         string handler = view[begin..view.IndexOf("dialog.SecondaryButtonClick", begin, StringComparison.Ordinal)];
         int guard = handler.IndexOf("WorkflowStepEditor.ReviewRunInputIssue(workflow, reviewedInput, UiText.IsItalian)", StringComparison.Ordinal);
-        int legacy = handler.IndexOf("legacyInput = reviewedInput;", StringComparison.Ordinal);
+        int legacy = handler.IndexOf("legacyReview = WorkflowLegacyQueueReview.Capture(legacyHistory.Core, workflowId, reviewedInput, stepCount);", StringComparison.Ordinal);
         int recoverable = handler.IndexOf("TryCaptureWorkflowQueueSession()", StringComparison.Ordinal);
         Assert.True(guard >= 0 && legacy > guard && recoverable > guard);
         Assert.Contains("message.Text = issue;", handler[guard..legacy]);
         Assert.Contains("return;", handler[guard..legacy]);
         Assert.Contains("string reviewedInput = input.Text;", handler[..guard]);
         Assert.Contains("new WorkflowQueueAttempt(workflowId, reviewedInput, stepCount)", handler);
-        Assert.Contains("RunAsync(workflowId, legacyInput, CancellationToken.None)", view[run..]);
+        Assert.Contains("await legacyReview.ConfirmOnceAsync(PaRuXServerController.TryReadReviewedCoreIdentity", view[run..]);
+        Assert.Contains("WorkflowQueueSession.SendAttestedLegacyAsync, legacyWait.Token", view[run..]);
     }
 }

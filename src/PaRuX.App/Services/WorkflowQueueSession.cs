@@ -25,6 +25,56 @@ internal sealed class WorkflowQueueAttempt(string workflowId, string input, int 
     public string Nonce { get; } = Guid.NewGuid().ToString("N");
 }
 
+/// <summary>One explicitly reviewed legacy /run body. No nonce, recovery request,
+/// fallback or second submission is available from this approval.</summary>
+internal sealed class WorkflowLegacyQueueReview
+{
+    private readonly WorkflowQueueIdentity _reviewedCore;
+    private int _consumed;
+
+    private WorkflowLegacyQueueReview(WorkflowQueueIdentity reviewedCore, string workflowId, string input, int stepCount)
+    {
+        _reviewedCore = reviewedCore;
+        WorkflowId = workflowId;
+        Input = input;
+        StepCount = stepCount;
+    }
+
+    internal string WorkflowId { get; }
+    internal string Input { get; }
+    private int StepCount { get; }
+
+    internal static WorkflowLegacyQueueReview? Capture(
+        WorkflowQueueIdentity reviewedCore, string workflowId, string input, int stepCount)
+    {
+        if (!Guid.TryParseExact(workflowId, "N", out Guid id) || id == Guid.Empty || workflowId != id.ToString("N")
+            || stepCount is < 1 or > WorkflowStepEditor.MaximumSteps || input.Length > 64000)
+            return null;
+        try { _ = new System.Text.UTF8Encoding(false, true).GetByteCount(input); }
+        catch (System.Text.EncoderFallbackException) { return null; }
+        return new(reviewedCore, workflowId, input, stepCount);
+    }
+
+    internal async Task<bool> ConfirmOnceAsync(Func<WorkflowQueueIdentity?> readIdentity,
+        Func<WorkflowQueueIdentity, WorkflowLegacyQueueReview, CancellationToken, Task<WorkflowRunResult?>> send,
+        CancellationToken ct)
+    {
+        if (Interlocked.Exchange(ref _consumed, 1) != 0) return false;
+        try
+        {
+            if (ct.IsCancellationRequested || readIdentity() != _reviewedCore) return false;
+            WorkflowRunResult? receipt = await send(_reviewedCore, this, ct).ConfigureAwait(false);
+            return !ct.IsCancellationRequested && readIdentity() == _reviewedCore
+                && WorkflowStepEditor.ConfirmsLegacyQueue(WorkflowId, StepCount, receipt);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException
+            or System.IO.IOException or JsonException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+}
+
 internal sealed class WorkflowQueueSession(
     WorkflowQueueIdentity original,
     Func<WorkflowQueueIdentity?> readIdentity,
@@ -208,6 +258,22 @@ internal sealed class WorkflowQueueSession(
         if (!response.IsSuccessStatusCode) return null;
         // Project away goals, logs, progress narratives and results.
         return await response.Content.ReadFromJsonAsync<StepStatus>(WireJson, ct).ConfigureAwait(false);
+    }
+
+    internal static async Task<WorkflowRunResult?> SendAttestedLegacyAsync(
+        WorkflowQueueIdentity identity, WorkflowLegacyQueueReview review, CancellationToken ct)
+    {
+        using HttpClient http = Attest(identity, 8192);
+        using var request = new HttpRequestMessage(HttpMethod.Post,
+            new Uri(identity.Endpoint, "/api/v1/workflows/" + review.WorkflowId + "/run"))
+        {
+            Content = JsonContent.Create(new RunWorkflowRequest { Input = review.Input })
+        };
+        request.Headers.Add("X-PaRuX-Token", identity.OwnerToken);
+        using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
+        return response.IsSuccessStatusCode
+            ? await response.Content.ReadFromJsonAsync<WorkflowRunResult>(WireJson, ct).ConfigureAwait(false)
+            : null;
     }
 
     internal static async Task<Receipt?> SendAttestedAsync(WorkflowQueueIdentity identity,

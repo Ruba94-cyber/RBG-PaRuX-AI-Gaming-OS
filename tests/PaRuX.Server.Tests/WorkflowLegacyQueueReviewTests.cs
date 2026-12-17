@@ -1,3 +1,4 @@
+using System.IO;
 using PaRuX.Contracts;
 using PaRuX.Services;
 using Xunit;
@@ -56,6 +57,137 @@ public sealed class WorkflowLegacyQueueReviewTests
         }
         Assert.False(WorkflowStepEditor.ConfirmsLegacyQueue(revision, expected, receipt));
     }
+
+    [Fact]
+    public async Task Legacy_review_dispatches_the_same_core_and_frozen_body_only_once()
+    {
+        WorkflowQueueIdentity original = Identity();
+        var pending = new TaskCompletionSource<WorkflowRunResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        const string input = "exact \r\n testo  ";
+        var review = Assert.IsType<WorkflowLegacyQueueReview>(WorkflowLegacyQueueReview.Capture(original, Revision, input, 2));
+        int dispatches = 0;
+        Task<WorkflowRunResult?> Dispatch(WorkflowQueueIdentity core, WorkflowLegacyQueueReview attempt, CancellationToken ct)
+        {
+            Assert.Equal(original, core);
+            Assert.Same(review, attempt);
+            Assert.Equal(Revision, attempt.WorkflowId);
+            Assert.Equal(input, attempt.Input);
+            dispatches++;
+            return pending.Task;
+        }
+
+        Task<bool> first = review.ConfirmOnceAsync(() => original, Dispatch, default);
+        Assert.False(await review.ConfirmOnceAsync(() => original, Dispatch, default));
+        pending.SetResult(Receipt());
+        Assert.True(await first);
+        Assert.False(await review.ConfirmOnceAsync(() => original, Dispatch, default));
+        Assert.Equal(1, dispatches);
+    }
+
+    [Theory]
+    [InlineData("no-core")]
+    [InlineData("replacement-same-port")]
+    [InlineData("restarted-process")]
+    [InlineData("rotated-token")]
+    [InlineData("retired")]
+    public async Task Unavailable_replaced_or_retired_core_cannot_receive_a_legacy_request(string reason)
+    {
+        WorkflowQueueIdentity original = Identity();
+        WorkflowQueueIdentity? now = reason switch
+        {
+            "no-core" => null,
+            "replacement-same-port" => original with { ProcessId = original.ProcessId + 1 },
+            "restarted-process" => original with { ProcessStartUtcTicks = original.ProcessStartUtcTicks + 1 },
+            "rotated-token" => original with { OwnerToken = "changed-fixture" },
+            _ => original
+        };
+        using var retired = new CancellationTokenSource();
+        if (reason is "retired") retired.Cancel();
+        var review = Assert.IsType<WorkflowLegacyQueueReview>(WorkflowLegacyQueueReview.Capture(original, Revision, "start", 2));
+        int dispatches = 0;
+        Task<WorkflowRunResult?> Dispatch(WorkflowQueueIdentity _, WorkflowLegacyQueueReview __, CancellationToken ___)
+        {
+            dispatches++;
+            return Task.FromResult<WorkflowRunResult?>(Receipt());
+        }
+        Assert.False(await review.ConfirmOnceAsync(() => now, Dispatch, retired.Token));
+        Assert.False(await review.ConfirmOnceAsync(() => original, Dispatch, default));
+        Assert.Equal(0, dispatches);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_matching_receipt_arriving_after_the_original_core_or_visit_retires_is_not_certified(bool retire)
+    {
+        WorkflowQueueIdentity original = Identity(), now = original;
+        var review = Assert.IsType<WorkflowLegacyQueueReview>(WorkflowLegacyQueueReview.Capture(original, Revision, "start", 2));
+        using var retired = new CancellationTokenSource();
+        int dispatches = 0;
+        Task<WorkflowRunResult?> Dispatch(WorkflowQueueIdentity core, WorkflowLegacyQueueReview _, CancellationToken __)
+        {
+            Assert.Equal(original, core);
+            dispatches++;
+            if (retire) retired.Cancel();
+            else now = original with { ProcessStartUtcTicks = original.ProcessStartUtcTicks + 1 };
+            return Task.FromResult<WorkflowRunResult?>(Receipt());
+        }
+        Assert.False(await review.ConfirmOnceAsync(() => now, Dispatch, retired.Token));
+        Assert.False(await review.ConfirmOnceAsync(() => original, Dispatch, default));
+        Assert.Equal(1, dispatches);
+    }
+
+    [Fact]
+    public async Task Ambiguous_or_failed_legacy_send_cannot_be_reissued()
+    {
+        WorkflowQueueIdentity original = Identity();
+        int dispatches = 0;
+        var review = Assert.IsType<WorkflowLegacyQueueReview>(WorkflowLegacyQueueReview.Capture(original, Revision, "", 2));
+        Assert.False(await review.ConfirmOnceAsync(() => original, (_, _, _) =>
+        {
+            dispatches++;
+            return Task.FromException<WorkflowRunResult?>(new IOException("inert fixture"));
+        }, default));
+        Assert.False(await review.ConfirmOnceAsync(() => original, (_, _, _) =>
+        {
+            dispatches++;
+            return Task.FromResult<WorkflowRunResult?>(Receipt());
+        }, default));
+        Assert.Equal(1, dispatches);
+        Assert.Null(WorkflowLegacyQueueReview.Capture(original, Revision.ToUpperInvariant(), "", 2));
+        Assert.Null(WorkflowLegacyQueueReview.Capture(original, Revision, new string('x', 64001), 2));
+        Assert.Null(WorkflowLegacyQueueReview.Capture(original, Revision, new string((char)0xD800, 1), 2));
+    }
+
+    [Fact]
+    public void Workspace_legacy_only_uses_reviewed_owner_and_existing_attested_run_endpoint()
+    {
+        string? root = AppContext.BaseDirectory;
+        while (root is not null && !File.Exists(Path.Combine(root, "PaRuX.sln"))) root = Path.GetDirectoryName(root);
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root, "src", "PaRuX.App", "Views", "WorkflowWorkspaceView.cs"));
+        string session = File.ReadAllText(Path.Combine(root, "src", "PaRuX.App", "Services", "WorkflowQueueSession.cs"));
+        Assert.Contains("ReferenceEquals(_workflowHistory, legacyHistory)", view);
+        Assert.Contains("legacyHistory.Owns(workflow)", view);
+        Assert.Contains("legacyReview = WorkflowLegacyQueueReview.Capture(legacyHistory.Core, workflowId, reviewedInput, stepCount)", view);
+        Assert.Contains("!OwnsLegacyStatus() || !ReferenceEquals(_workflowHistory, legacyHistory)", view);
+        Assert.Contains("confirmedLegacy && OwnsLegacyCore()", view);
+        Assert.DoesNotContain("WorkflowClient.Current.RunAsync(", view);
+        // Recoverable queue admission and nonce route are not part of this change.
+        Assert.Contains("session = PaRuXServerController.Current.TryCaptureWorkflowQueueSession()", view);
+        int start = session.IndexOf("internal static async Task<WorkflowRunResult?> SendAttestedLegacyAsync", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string transport = session[start..session.IndexOf("internal static async Task<Receipt?> SendAttestedAsync", start,
+            StringComparison.Ordinal)];
+        Assert.Contains("Attest(identity, 8192)", transport);
+        Assert.Contains("review.WorkflowId + \"/run\"", transport);
+        Assert.Contains("new RunWorkflowRequest { Input = review.Input }", transport);
+        Assert.DoesNotContain("EnsureRunning", transport);
+        Assert.DoesNotContain("renew", transport);
+    }
+
+    private static WorkflowQueueIdentity Identity() =>
+        new(new Uri("http://127.0.0.1:12345"), "inert-fixture", 123, 10, 11, "fixture-image", "fixture-bootstrap");
 
     private static WorkflowRunResult Receipt() => new()
     {

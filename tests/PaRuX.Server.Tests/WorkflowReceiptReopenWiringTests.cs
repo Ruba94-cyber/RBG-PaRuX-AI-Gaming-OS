@@ -15,7 +15,7 @@ public sealed class WorkflowReceiptReopenWiringTests
         int owns = view.IndexOf("private bool OwnsRunReviewVisit", StringComparison.Ordinal);
         int review = view.IndexOf("object runReviewVisit = _runReviewVisit = new object();", StringComparison.Ordinal);
         int receipt = view.IndexOf("bool OwnsLegacyStatus() => OwnsRunReviewVisit(runReviewVisit, reviewRoot);", StringComparison.Ordinal);
-        int request = view.IndexOf("await WorkflowClient.Current.RunAsync(workflowId, legacyInput", StringComparison.Ordinal);
+        int request = view.IndexOf("await legacyReview.ConfirmOnceAsync(PaRuXServerController.TryReadReviewedCoreIdentity", StringComparison.Ordinal);
         Assert.True(retire >= 0 && owns > retire && review > owns && receipt > review && request > receipt);
         Assert.Contains("_runReviewVisit = null;", view[retire..owns]);
         Assert.Contains("ReferenceEquals(_runReviewVisit, visit) && IsLoaded && Visibility == Visibility.Visible", view[owns..review]);
@@ -23,8 +23,11 @@ public sealed class WorkflowReceiptReopenWiringTests
         Assert.Contains("if (!OwnsLegacyStatus()) return;", view[receipt..request]);
         int end = view.IndexOf("private async Task DeleteLeafAsync(", request, StringComparison.Ordinal);
         string result = view[request..end];
-        Assert.Contains("if (!OwnsLegacyStatus()) return;", result);
-        Assert.Contains("if (OwnsLegacyStatus()) _status.Text = unconfirmed;", result);
+        Assert.Contains("if (!OwnsLegacyCore())", view[receipt..request]);
+        Assert.Contains("legacyWait.Cancel()", view[receipt..request]);
+        Assert.Contains("if (!OwnsLegacyStatus() || !ReferenceEquals(_workflowHistory, legacyHistory)) return;", result);
+        Assert.Contains("confirmedLegacy && OwnsLegacyCore()", result);
+        Assert.Contains(": unconfirmed;", result);
     }
 
     [Fact]
