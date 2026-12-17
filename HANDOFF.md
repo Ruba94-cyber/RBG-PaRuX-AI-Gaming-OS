@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep Corporate validation inside the exact extracted package directory
+
+Replace the old package path-prefix test across existing sampling, inventory and cleanup with an exact lexical descendant check that excludes sibling lookalikes and rejects drive/share roots. No host action was performed or broadened. Ten new inert checks passed, including generated child-script parsing and actual helper wiring; the prior predicate admitted a sibling. Eighty-four neighboring Corporate assertions passed. Release-plan contracts: 7/7. Live Windows, cleanup, package and no-admin acceptance: NOT RUN.
+
+Base `81fdd6539`.
+
 ## 2026-12-17 — Keep an advanced manual variant bound to its exact reviewed listing
 
 Advanced search uses a session-only witness for repository, revision, full variant location and listed roster/size/digest metadata. A same basename in another directory or changed listing cannot preselect itself for the owner. Missing/ambiguous matches require a fresh manual choice; existing transfer verification and first-run defaults are unchanged. Exact linked managed and wiring: 43/43 versus 31/43 name-only/old wiring, six whole-file syntax checks and actual project links verified. Release-plan contracts: 7/7. Live WinUI/provider/transfer: NOT RUN.

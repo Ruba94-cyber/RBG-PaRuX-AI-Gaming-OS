@@ -74,6 +74,20 @@ function Test-NetworkLoopback([string]$Address) {
     return [System.Net.IPAddress]::IsLoopback($addressValue)
 }
 
+# Package enumeration and cleanup share a directory-component boundary.
+# This is a lexical path check, not a physical file or process identity proof.
+function Test-CorporatePackageDescendant([string]$Path, [string]$Root) {
+    if ([string]::IsNullOrWhiteSpace($Path) -or [string]::IsNullOrWhiteSpace($Root)) { return $false }
+    try {
+        if (-not [IO.Path]::IsPathFullyQualified($Path) -or -not [IO.Path]::IsPathFullyQualified($Root)) { return $false }
+        $fullRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Root))
+        if ($fullRoot.Length -le [IO.Path]::GetPathRoot($fullRoot).Length) { return $false }
+        $fullPath = [IO.Path]::GetFullPath($Path)
+        $prefix = $fullRoot + [IO.Path]::DirectorySeparatorChar
+        return $fullPath.Length -gt $prefix.Length -and $fullPath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
+    } catch { return $false }
+}
+
 # Observe the same app process after closing its window; this does not verify a tray icon.
 function Test-CorporateAppAliveAfterWindowClose($AppProcess) {
     if ($null -eq $AppProcess) { return $false }
@@ -644,7 +658,7 @@ $prev = @{}; $lastT = Get-Date
 "ts,status" | Set-Content $NetChecks -Encoding ASCII
 while (-not (Test-Path $Stop)) {
     $now = Get-Date; $dt = ($now - $lastT).TotalSeconds; $lastT = $now
-    $ours = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) }
+    $ours = Get-Process -ErrorAction SilentlyContinue | Where-Object { (Test-CorporatePackageDescendant $_.Path $Root) }
     $rows = @(); $pids = @()
     foreach ($p in $ours) {
         $pids += $p.Id
@@ -685,7 +699,11 @@ while (-not (Test-Path $Stop)) {
 '@
 # Keep param() as the first statement of the child script.
 $parameterLine, $remainingSamplerBody = $samplerBody -split "`r?`n", 2
-($parameterLine + "`r`nfunction Test-NetworkLoopback {`r`n" + ${function:Test-NetworkLoopback}.ToString() + "`r`n}`r`n" + $remainingSamplerBody) | Set-Content $samplerPath -Encoding UTF8
+$samplerHelpers = foreach ($helperName in @('Test-NetworkLoopback', 'Test-CorporatePackageDescendant')) {
+    $helperBody = (Get-Item -LiteralPath "Function:\$helperName").ScriptBlock.ToString()
+    "function $helperName {`r`n$helperBody`r`n}"
+}
+(@($parameterLine) + @($samplerHelpers) + @($remainingSamplerBody) -join "`r`n") | Set-Content $samplerPath -Encoding UTF8
 
 function Get-SampleStats([datetime]$from, [datetime]$to) {
     $f = $from.ToUniversalTime(); $t = $to.ToUniversalTime(); $inv = [Globalization.CultureInfo]::InvariantCulture
@@ -992,9 +1010,9 @@ function Invoke-PortableStage([string]$label, [string]$stageRoot, [bool]$readOnl
             if ($stageProc -and -not $stageProc.HasExited) {
                 $stage.exit_request = Invoke-AppExitRequest $stageApp
                 $dl = (Get-Date).AddSeconds(40)
-                while ((Get-Date) -lt $dl -and @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($stageRoot, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) { Start-Sleep 1 }
+                while ((Get-Date) -lt $dl -and @(Get-Process -ErrorAction SilentlyContinue | Where-Object { (Test-CorporatePackageDescendant $_.Path $stageRoot) }).Count -gt 0) { Start-Sleep 1 }
             }
-            $left = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($stageRoot, [StringComparison]::OrdinalIgnoreCase) })
+            $left = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { (Test-CorporatePackageDescendant $_.Path $stageRoot) })
             $stage.processes_before_harness_kill = if ($left.Count) { ($left | ForEach-Object { "$($_.ProcessName)#$($_.Id)" }) -join ", " } else { "none" }
             if ($left.Count) { $left | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2 }
         } catch { $stage.exit_error = $_.Exception.Message }
@@ -1017,7 +1035,7 @@ function Invoke-PortableStage([string]$label, [string]$stageRoot, [bool]$readOnl
                 if ($stage.startup_message_logged) { $stage.startup_message_excerpt = ($text -split "`r?`n" | Select-Object -First 3) -join " "; Remove-Item $log -Force -ErrorAction SilentlyContinue }
             }
         }
-        $stage.processes_after_harness_kill = if (@(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($stageRoot, [StringComparison]::OrdinalIgnoreCase) }).Count) { "still running" } else { "none" }
+        $stage.processes_after_harness_kill = if (@(Get-Process -ErrorAction SilentlyContinue | Where-Object { (Test-CorporatePackageDescendant $_.Path $stageRoot) }).Count) { "still running" } else { "none" }
         [bool]($stage.data_root_writable -eq $false -and -not $stage.core_bootstrap -and $stage.startup_message_logged -and $stage.processes_after_harness_kill -eq "none" -and -not $stage.error)
     } else {
         [bool]($stage.core_bootstrap -and $stage.search_http_status -eq 200 -and $stage.processes_before_harness_kill -eq "none" -and -not $stage.error)
@@ -1058,7 +1076,7 @@ function Invoke-KillRecoveryStage([string]$stageRoot) {
     $stageData = Join-Path $stageApp "PaRuXData"
     $savedEnv = @{ PARUX_CORPORATE = $env:PARUX_CORPORATE; PARUX_DATA_ROOT = $env:PARUX_DATA_ROOT; PARUX_LOCALAI_STATE_DIR = $env:PARUX_LOCALAI_STATE_DIR }
     $savedEndpoint = $script:endpoint; $savedToken = $script:token
-    $ours = { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($stageRoot, [StringComparison]::OrdinalIgnoreCase) }) }
+    $ours = { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { (Test-CorporatePackageDescendant $_.Path $stageRoot) }) }
     try {
         New-Item -ItemType Directory -Force $stageRoot | Out-Null
         Expand-CorporateHeldPackage $packageStream $stageRoot
@@ -1159,7 +1177,7 @@ function Invoke-LowMemoryFallbackStage([string]$stageRoot) {
     $savedEnv = @{ PARUX_CORPORATE = $env:PARUX_CORPORATE; PARUX_DATA_ROOT = $env:PARUX_DATA_ROOT; PARUX_LOCALAI_STATE_DIR = $env:PARUX_LOCALAI_STATE_DIR }
     $savedEndpoint = $script:endpoint; $savedToken = $script:token
     $hog = $null; $hogStop = Join-Path $stageRoot "hog.stop"; $hogReady = Join-Path $stageRoot "hog.ready"
-    $ours = { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($stageRoot, [StringComparison]::OrdinalIgnoreCase) }) }
+    $ours = { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { (Test-CorporatePackageDescendant $_.Path $stageRoot) }) }
     try {
         New-Item -ItemType Directory -Force $stageRoot | Out-Null
         Expand-CorporateHeldPackage $packageStream $stageRoot
@@ -1600,14 +1618,14 @@ try {
     # Which VC++ runtime DLLs the packaged processes loaded, from the extracted folder or not (evidence only, not a gate).
     $modRows = New-Object System.Collections.Generic.List[string]
     $crt = [ordered]@{ vcruntime140 = "not determinable"; msvcp140 = "not determinable" }
-    foreach ($mp in @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($extract, [StringComparison]::OrdinalIgnoreCase) -and $_.ProcessName -in @("llama-server", "PaRuX.Server", "PaRuX") })) {
+    foreach ($mp in @(Get-Process -ErrorAction SilentlyContinue | Where-Object { (Test-CorporatePackageDescendant $_.Path $extract) -and $_.ProcessName -in @("llama-server", "PaRuX.Server", "PaRuX") })) {
         try { $mods = @($mp.Modules) } catch { $modRows.Add("$($mp.ProcessName)#$($mp.Id): modules not readable ($($_.Exception.Message))"); continue }
         $modRows.Add("$($mp.ProcessName)#$($mp.Id): $($mods.Count) modules")
         foreach ($m in $mods) {
             $fn = [IO.Path]::GetFileName($m.FileName)
             foreach ($key in @("vcruntime140", "msvcp140")) {
                 if ($fn -like "$key*.dll") {
-                    $crt[$key] = if ($m.FileName.StartsWith($extract, [StringComparison]::OrdinalIgnoreCase)) { "package: $($m.FileName)" } else { "outside package: $($m.FileName)" }
+                    $crt[$key] = if ((Test-CorporatePackageDescendant $m.FileName $extract)) { "package: $($m.FileName)" } else { "outside package: $($m.FileName)" }
                 }
             }
         }
@@ -1650,9 +1668,9 @@ finally {
     try {
         if ($packageLaunchAttempted) {
         if (Test-Path $script:sampOut) { $R.whole_run_stats = Fmt-Stats (Get-SampleStats ([datetime]"2000-01-01") (Get-Date).AddMinutes(1)) }
-        $names = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($extract, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { "$($_.ProcessName)#$($_.Id)" })
+        $names = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { (Test-CorporatePackageDescendant $_.Path $extract) } | ForEach-Object { "$($_.ProcessName)#$($_.Id)" })
         $R.processes_before_shutdown = $names -join ", "
-        function Get-Ours { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($extract, [StringComparison]::OrdinalIgnoreCase) }) }
+        function Get-Ours { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { (Test-CorporatePackageDescendant $_.Path $extract) }) }
         $R.window_close_app_alive = $false
         # (a) window close: by design PaRuX hides to the tray, so the processes are expected to stay.
         $realApp = if ($app) { Get-PackageAppProcess $app } else { $null }

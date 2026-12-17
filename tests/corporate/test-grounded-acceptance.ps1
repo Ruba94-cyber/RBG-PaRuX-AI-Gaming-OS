@@ -60,6 +60,69 @@ try {
     }
 } finally { [IO.File]::Delete($fixturePath) }
 
+$packageHelper = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Test-CorporatePackageDescendant'
+}, $true)
+if (-not $packageHelper) { throw 'Package process scope helper missing' }
+. ([scriptblock]::Create($packageHelper.Extent.Text))
+$syntheticRoot = Join-Path ([IO.Path]::GetTempPath()) 'synthetic-package-test'
+$separator = [IO.Path]::DirectorySeparatorChar
+$packageScopeChecks = 0
+foreach ($case in @(
+    @{ path = (Join-Path $syntheticRoot 'app/PaRuX.exe'); root = $syntheticRoot; expected = $true },
+    @{ path = (Join-Path $syntheticRoot 'PaRuX.exe'); root = ($syntheticRoot + $separator); expected = $true },
+    @{ path = ($syntheticRoot + '-unrelated' + $separator + 'PaRuX.exe'); root = $syntheticRoot; expected = $false },
+    @{ path = (Join-Path $syntheticRoot '../outside.exe'); root = $syntheticRoot; expected = $false },
+    @{ path = $syntheticRoot; root = $syntheticRoot; expected = $false },
+    @{ path = ($syntheticRoot + $separator); root = $syntheticRoot; expected = $false },
+    @{ path = 'app/PaRuX.exe'; root = $syntheticRoot; expected = $false },
+    @{ path = (Join-Path $syntheticRoot 'PaRuX.exe'); root = [IO.Path]::GetPathRoot($syntheticRoot); expected = $false },
+    @{ path = $null; root = $syntheticRoot; expected = $false }
+)) {
+    if ((Test-CorporatePackageDescendant $case.path $case.root) -ne $case.expected) {
+        throw "Unexpected package process scope: fixture $packageScopeChecks."
+    }
+    $packageScopeChecks++
+}
+$source = $ast.Extent.Text
+if ($source -match '\.Path\.StartsWith\(\$(?:Root|stageRoot|extract),' -or
+    -not $source.Contains("@('Test-NetworkLoopback', 'Test-CorporatePackageDescendant')")) {
+    throw 'Package cleanup and the generated sampler must both share the directory scope.'
+}
+# Compose the actual child script without writing or starting it, then load
+# only the generated helpers. The process/registry/network body is never run.
+$generatedSampler = & {
+    foreach ($left in @('$samplerBody', '$parameterLine, $remainingSamplerBody', '$samplerHelpers')) {
+        $statement = $ast.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -ceq $left
+        }, $true)
+        if (-not $statement) { throw "Sampler fixture is missing $left." }
+        . ([scriptblock]::Create($statement.Extent.Text))
+    }
+    (@($parameterLine) + @($samplerHelpers) + @($remainingSamplerBody) -join "`r`n")
+}
+$samplerAst = [System.Management.Automation.Language.Parser]::ParseInput($generatedSampler, [ref]$tokens, [ref]$errors)
+if ($errors.Count -or $null -eq $samplerAst.ParamBlock -or $samplerAst.ParamBlock.Parameters.Count -ne 6) {
+    throw 'Generated child sampler source is invalid.'
+}
+& {
+    foreach ($name in @('Test-NetworkLoopback', 'Test-CorporatePackageDescendant')) {
+        $childHelper = $samplerAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
+        }, $true)
+        if (-not $childHelper) { throw "Generated sampler is missing $name." }
+        . ([scriptblock]::Create($childHelper.Extent.Text))
+    }
+    if ((Test-CorporatePackageDescendant ($syntheticRoot + '-unrelated' + $separator + 'PaRuX.exe') $syntheticRoot) -or
+        -not (Test-CorporatePackageDescendant (Join-Path $syntheticRoot 'PaRuX.exe') $syntheticRoot) -or
+        -not (Test-NetworkLoopback '127.0.0.1')) { throw 'Generated sampler lost helper argument binding.' }
+}
+$packageScopeChecks++
+Write-Host "Canonical package process scope checks passed: $packageScopeChecks."
+
 $closeHelper = $ast.Find({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Test-CorporateAppAliveAfterWindowClose'
