@@ -1,3 +1,8 @@
+## 2026-12-17 — Reject ambiguous first images in the local video adapter
+
+- BIC-13: The local Videos compatibility request admits one canonical `input_reference` or none. Duplicate, aliased, mixed file/text and invalid empty references are refused instead of choosing one, silently dropping it, or throwing on duplicate JSON. A single valid reference reaches the existing aspect/image and media-job checks unchanged, with the original bytes. No change to routes, auth, job ownership, model choice, or rendering.
+- Validation against the patch on source matching `67f8713`: 34/34 exact-source parser and start-image validation cases, with real ASP.NET JSON and multipart fixtures; parent parser 25/34. Seven plan contract cases passed. Live HTTP middleware, actual rendering, and Windows acceptance: NOT RUN.
+
 ## 2026-12-17 — Keep exact WinML usage off ambiguous completions
 
 - BIC-11: WinML Chat only uses the terminal's optional exact counts when its error and content fields are absent or canonical JSON null. An ambiguous field name, non-null error or unrelayed content cannot certify usage. The completion, Chat output, budget checks and strict benchmark path are unchanged.

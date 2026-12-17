@@ -9,15 +9,17 @@ namespace PaRuX.Server;
 /// <summary>
 /// Compatibility adapter for the OpenAI Videos surface over PaRuX's existing durable local media
 /// jobs. This is a protocol adapter only: it never calls OpenAI/Sora and never labels PaRuX output
-/// as a proprietary remote model. The currently supported production path is text-to-video; the
-/// optional OpenAI input_reference is rejected rather than silently ignored until PaRuX has a
-/// verified image-to-video workflow behind the same media boundary.
+/// as a proprietary remote model. One unambiguous optional input_reference can become the first
+/// clip's start image. The native job boundary still decides whether the selected workflow can use it.
 /// </summary>
 public static class OpenAiVideoCompatibilityEndpoints
 {
     internal const string LocalModelId = "parux-video";
     private const int MaxCompatibilityStates = 128;
     private const int MaxPromptCharacters = 32_000;
+    private const string InputReferenceName = "input_reference";
+    private const string AmbiguousReference = "Provide at most one canonical input_reference, as one file or one image string.";
+    private static readonly string[] CreateFields = ["prompt", "model", "seconds", "size", InputReferenceName];
     private static readonly ConcurrentDictionary<string, VideoCompatibilityState> States =
         new(StringComparer.Ordinal);
     private static readonly ConcurrentQueue<string> StateOrder = new();
@@ -228,7 +230,7 @@ public static class OpenAiVideoCompatibilityEndpoints
         }
     }
 
-    private static async Task<(NormalizedVideoCreate? Request, string? Error, int StatusCode)> ParseCreateRequestAsync(
+    internal static async Task<(NormalizedVideoCreate? Request, string? Error, int StatusCode)> ParseCreateRequestAsync(
         HttpRequest request,
         CancellationToken ct)
     {
@@ -250,8 +252,17 @@ public static class OpenAiVideoCompatibilityEndpoints
             model = form["model"].ToString();
             seconds = form["seconds"].ToString();
             size = form["size"].ToString();
-            IFormFile? reference = form.Files.GetFile("input_reference");
-            if (reference != null)
+            IFormFile[] referenceFiles = form.Files.Where(file =>
+                string.Equals(file.Name, InputReferenceName, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            var referenceFields = form.Where(field =>
+                string.Equals(field.Key, InputReferenceName, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            if (referenceFiles.Length > 1 || referenceFields.Length > 1
+                || referenceFiles.Any(file => file.Name != InputReferenceName)
+                || referenceFields.Any(field => field.Key != InputReferenceName || field.Value.Count != 1)
+                || (referenceFiles.Length != 0 && referenceFields.Length != 0))
+                return (null, AmbiguousReference, StatusCodes.Status400BadRequest);
+
+            if (referenceFiles is [IFormFile reference])
             {
                 if (reference.Length > MediaStartImageValidator.MaximumBytes)
                     return (null, "input_reference is larger than the 25 MB limit.", StatusCodes.Status400BadRequest);
@@ -259,36 +270,48 @@ public static class OpenAiVideoCompatibilityEndpoints
                 await reference.CopyToAsync(buffer, ct).ConfigureAwait(false);
                 inputReference = buffer.ToArray();
             }
-            else if (!StringValues.IsNullOrEmpty(form["input_reference"]))
+            else if (referenceFields.Length == 1)
             {
-                (inputReference, string? referenceError) = TryDecodeReference(form["input_reference"].ToString());
+                (inputReference, string? referenceError) = TryDecodeReference(referenceFields[0].Value.ToString());
                 if (referenceError != null) return (null, referenceError, StatusCodes.Status400BadRequest);
             }
         }
         else if (request.ContentType?.StartsWith("application/json", StringComparison.OrdinalIgnoreCase) == true)
         {
-            JsonObject? body;
             try
             {
-                body = await JsonNode.ParseAsync(request.Body, cancellationToken: ct).ConfigureAwait(false) as JsonObject;
+                using var document = await JsonDocument.ParseAsync(request.Body, cancellationToken: ct).ConfigureAwait(false);
+                JsonElement body = document.RootElement;
+                if (body.ValueKind != JsonValueKind.Object)
+                    return (null, "Request body must be an object.", StatusCodes.Status400BadRequest);
+
+                HashSet<string> consumed = new(StringComparer.Ordinal);
+                foreach (JsonProperty property in body.EnumerateObject())
+                {
+                    string? canonical = CreateFields.FirstOrDefault(name =>
+                        string.Equals(name, property.Name, StringComparison.OrdinalIgnoreCase));
+                    if (canonical is null) continue;
+                    if (!property.NameEquals(canonical) || !consumed.Add(canonical))
+                        return (null, canonical == InputReferenceName ? AmbiguousReference
+                            : "The request repeats or aliases " + canonical + ".", StatusCodes.Status400BadRequest);
+                }
+
+                prompt = ReadString(body, "prompt");
+                model = ReadString(body, "model");
+                seconds = ReadString(body, "seconds");
+                size = ReadString(body, "size");
+                if (body.TryGetProperty(InputReferenceName, out JsonElement reference) && reference.ValueKind != JsonValueKind.Null)
+                {
+                    if (reference.ValueKind != JsonValueKind.String)
+                        return (null, "input_reference must be an image file (multipart) or a base64 or data: URL string (JSON).",
+                            StatusCodes.Status400BadRequest);
+                    (inputReference, string? referenceError) = TryDecodeReference(reference.GetString()!);
+                    if (referenceError != null) return (null, referenceError, StatusCodes.Status400BadRequest);
+                }
             }
             catch (JsonException)
             {
                 return (null, "Invalid JSON body.", StatusCodes.Status400BadRequest);
-            }
-            if (body == null) return (null, "Request body must be an object.", StatusCodes.Status400BadRequest);
-            prompt = ReadString(body["prompt"]);
-            model = ReadString(body["model"]);
-            seconds = ReadString(body["seconds"]);
-            size = ReadString(body["size"]);
-            if (body["input_reference"] != null)
-            {
-                string? referenceText = ReadString(body["input_reference"]);
-                if (referenceText == null)
-                    return (null, "input_reference must be an image file (multipart) or a base64 or data: URL string (JSON).",
-                        StatusCodes.Status400BadRequest);
-                (inputReference, string? referenceError) = TryDecodeReference(referenceText);
-                if (referenceError != null) return (null, referenceError, StatusCodes.Status400BadRequest);
             }
         }
         else
@@ -397,9 +420,7 @@ public static class OpenAiVideoCompatibilityEndpoints
         }
     };
 
-    private static string? ReadString(JsonNode? node)
-    {
-        if (node is not JsonValue value) return null;
-        try { return value.GetValue<string>(); } catch { return null; }
-    }
+    private static string? ReadString(JsonElement body, string name) =>
+        body.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() : null;
 }

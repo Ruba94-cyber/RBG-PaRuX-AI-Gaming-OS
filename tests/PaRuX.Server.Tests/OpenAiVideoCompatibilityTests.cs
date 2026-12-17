@@ -1,4 +1,7 @@
+using System.Net.Http;
+using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Http;
 using PaRuX.Contracts;
 using PaRuX.Server;
 using Xunit;
@@ -57,6 +60,108 @@ public sealed class OpenAiVideoCompatibilityTests
 
         Assert.Null(result.Request);
         Assert.Contains("aspect ratio", result.Error!, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("duplicate")]
+    [InlineData("escaped-duplicate")]
+    [InlineData("sole-alias")]
+    [InlineData("alias-before-canonical")]
+    [InlineData("explicit-empty")]
+    [InlineData("wrong-type")]
+    public async Task Json_does_not_dispatch_ambiguous_or_malformed_image_references(string scenario)
+    {
+        string encoded = Convert.ToBase64String(StartImageFixtures.Png(1280, 720));
+        string image = "\"" + encoded + "\"";
+        string additions = scenario switch
+        {
+            "duplicate" => "\"input_reference\":" + image + ",\"input_reference\":null",
+            "escaped-duplicate" => "\"input_reference\":null,\"input\\u005freference\":" + image,
+            "sole-alias" => "\"INPUT_REFERENCE\":" + image,
+            "alias-before-canonical" => "\"Input_Reference\":" + image + ",\"input_reference\":null",
+            "explicit-empty" => "\"input_reference\":\"\"",
+            _ => "\"input_reference\":{}"
+        };
+        var result = await ParseJsonAsync("{\"prompt\":\"fixture\",\"size\":\"1280x720\"," + additions + "}");
+        Assert.Null(result.Request);
+        Assert.Equal(400, result.StatusCode);
+        Assert.NotNull(result.Error);
+    }
+
+    [Fact]
+    public async Task Json_accepts_exact_image_and_preserves_explicit_absence()
+    {
+        byte[] image = StartImageFixtures.Png(1280, 720);
+        string encoded = Convert.ToBase64String(image);
+        const string fields = "{\"prompt\":\"fixture\",\"size\":\"1280x720\"";
+        var exact = await ParseJsonAsync(fields + ",\"input_reference\":\"data:image/png;base64," + encoded + "\"}");
+        Assert.Equal(200, exact.StatusCode);
+        Assert.Equal(image, exact.Request!.StartImage);
+        foreach (string absent in new[] { fields + "}", fields + ",\"input_reference\":null}" })
+        {
+            var text = await ParseJsonAsync(absent);
+            Assert.Equal(200, text.StatusCode);
+            Assert.Null(text.Request!.StartImage);
+        }
+    }
+
+    [Theory]
+    [InlineData("multiple-files", 400)]
+    [InlineData("file-and-text", 400)]
+    [InlineData("multiple-text", 400)]
+    [InlineData("alias-file", 400)]
+    [InlineData("alias-text", 400)]
+    [InlineData("empty-text", 400)]
+    [InlineData("single-file", 200)]
+    [InlineData("single-text", 200)]
+    [InlineData("no-reference", 200)]
+    public async Task Multipart_admits_exactly_the_one_reviewed_image_or_no_reference(string scenario, int statusCode)
+    {
+        byte[] image = StartImageFixtures.Png(1280, 720);
+        string encoded = Convert.ToBase64String(image);
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent("fixture"), "prompt");
+        form.Add(new StringContent("1280x720"), "size");
+        if (scenario is "multiple-files" or "file-and-text" or "single-file")
+            form.Add(new ByteArrayContent(image), "input_reference", "one.png");
+        if (scenario == "multiple-files")
+            form.Add(new ByteArrayContent(image), "input_reference", "two.png");
+        if (scenario is "file-and-text" or "multiple-text" or "single-text")
+            form.Add(new StringContent(encoded), "input_reference");
+        if (scenario == "multiple-text")
+            form.Add(new StringContent(encoded), "input_reference");
+        if (scenario == "alias-file")
+            form.Add(new ByteArrayContent(image), "INPUT_REFERENCE", "one.png");
+        if (scenario == "alias-text")
+            form.Add(new StringContent(encoded), "INPUT_REFERENCE");
+        if (scenario == "empty-text")
+            form.Add(new StringContent(""), "input_reference");
+
+        using Stream body = await form.ReadAsStreamAsync();
+        var context = new DefaultHttpContext();
+        context.Request.ContentType = form.Headers.ContentType!.ToString();
+        context.Request.Body = body;
+        var result = await OpenAiVideoCompatibilityEndpoints.ParseCreateRequestAsync(context.Request, default);
+        Assert.Equal(statusCode, result.StatusCode);
+        if (statusCode == 400)
+        {
+            Assert.Null(result.Request);
+            Assert.NotNull(result.Error);
+        }
+        else if (scenario == "no-reference")
+            Assert.Null(result.Request!.StartImage);
+        else
+            Assert.Equal(image, result.Request!.StartImage);
+    }
+
+    private static async Task<(OpenAiVideoCompatibilityEndpoints.NormalizedVideoCreate? Request, string? Error, int StatusCode)>
+        ParseJsonAsync(string json)
+    {
+        using var body = new MemoryStream(Encoding.UTF8.GetBytes(json));
+        var context = new DefaultHttpContext();
+        context.Request.ContentType = "application/json";
+        context.Request.Body = body;
+        return await OpenAiVideoCompatibilityEndpoints.ParseCreateRequestAsync(context.Request, default);
     }
 
     [Theory]
