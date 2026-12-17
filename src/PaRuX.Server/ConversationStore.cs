@@ -225,13 +225,7 @@ WHERE {IsRetainedSql("conversations.document_json")};";
         {
             SqliteSchemaGuard.ThrowIfInitializedDatabaseIsMissing(DatabasePath, _initialized);
             using SqliteConnection source = Open();
-            if (File.Exists(destinationPath)) File.Delete(destinationPath);
-            using var destination = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(destinationPath, SqliteOpenMode.ReadWriteCreate));
-            destination.Open();
-            source.BackupDatabase(destination);
-            // Release only this backup destination's pool. A backup must never tear down pooled
-            // connections belonging to unrelated PaRuX stores that are concurrently serving work.
-            SqlitePoolIsolation.ReleaseBackupDestination(destination);
+            SqlitePoolIsolation.CopyToBackupStaging(source, destinationPath);
         }
     }
 

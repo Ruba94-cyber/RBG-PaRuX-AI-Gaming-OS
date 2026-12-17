@@ -10,15 +10,18 @@ namespace PaRuX.Server;
 internal static class SqlitePoolIsolation
 {
     /// <summary>
-    /// Removes the pool associated with the exact destination connection used for an online
-    /// backup. Call while the connection is still open; Microsoft.Data.Sqlite will then dispose
-    /// that physical connection on Close instead of returning it to the pool.
+    /// Copies an open store into a one-shot staging file. The destination
+    /// handle is never pooled, including when SQLite fails during the copy.
+    /// This does not clear or close the source or any other connection.
     /// </summary>
-    internal static void ReleaseBackupDestination(SqliteConnection destination)
+    internal static void CopyToBackupStaging(SqliteConnection source, string destinationPath)
     {
-        ArgumentNullException.ThrowIfNull(destination);
-        SqliteConnection.ClearPool(destination);
-        destination.Close();
+        ArgumentNullException.ThrowIfNull(source);
+        string connectionString = BuildConnectionString(destinationPath, SqliteOpenMode.ReadWriteCreate, pooling: false);
+        if (File.Exists(destinationPath)) File.Delete(destinationPath);
+        using var destination = new SqliteConnection(connectionString);
+        destination.Open();
+        source.BackupDatabase(destination);
     }
 
     /// <summary>

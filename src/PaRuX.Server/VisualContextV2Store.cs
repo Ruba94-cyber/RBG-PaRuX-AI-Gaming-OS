@@ -307,12 +307,7 @@ VALUES($id,$before,$after,$scope,$scopeId,$label,$notes,$created);";
         {
             SqliteSchemaGuard.ThrowIfInitializedDatabaseIsMissing(DatabasePath, _initialized);
             using SqliteConnection source = Open();
-            if (File.Exists(destinationPath)) File.Delete(destinationPath);
-            using var destination = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
-                destinationPath, SqliteOpenMode.ReadWriteCreate));
-            destination.Open();
-            source.BackupDatabase(destination);
-            SqlitePoolIsolation.ReleaseBackupDestination(destination);
+            SqlitePoolIsolation.CopyToBackupStaging(source, destinationPath);
         }
     }
 

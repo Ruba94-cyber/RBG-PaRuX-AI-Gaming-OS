@@ -28,7 +28,7 @@ walk(server);
 
 if (violations.length) {
   console.error('Process-wide SQLite pool eviction is forbidden in PaRuX.Server.');
-  console.error('Use SqlitePoolIsolation.ReleaseBackupDestination or ClearDatabasePools instead.');
+  console.error('Use an unpooled SqlitePoolIsolation.CopyToBackupStaging destination or ClearDatabasePools instead.');
   for (const violation of violations) console.error(` - ${violation}`);
   process.exitCode = 1;
 } else {

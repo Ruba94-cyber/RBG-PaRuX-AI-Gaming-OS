@@ -464,12 +464,7 @@ FROM eval_case_results WHERE run_id = $run ORDER BY created_utc ASC;";
         {
             SqliteSchemaGuard.ThrowIfInitializedDatabaseIsMissing(DatabasePath, _initialized);
             using SqliteConnection source = Open();
-            if (File.Exists(destinationPath)) File.Delete(destinationPath);
-            using var destination = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
-                destinationPath, SqliteOpenMode.ReadWriteCreate));
-            destination.Open();
-            source.BackupDatabase(destination);
-            PaRuX.Server.SqlitePoolIsolation.ReleaseBackupDestination(destination);
+            SqlitePoolIsolation.CopyToBackupStaging(source, destinationPath);
         }
     }
 

@@ -259,12 +259,7 @@ FROM profile_runs WHERE model_path = $model AND status = 'completed' ORDER BY st
         {
             SqliteSchemaGuard.ThrowIfInitializedDatabaseIsMissing(DatabasePath, _initialized);
             using SqliteConnection source = Open();
-            if (File.Exists(destinationPath)) File.Delete(destinationPath);
-            using var destination = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
-                destinationPath, SqliteOpenMode.ReadWriteCreate));
-            destination.Open();
-            source.BackupDatabase(destination);
-            PaRuX.Server.SqlitePoolIsolation.ReleaseBackupDestination(destination);
+            SqlitePoolIsolation.CopyToBackupStaging(source, destinationPath);
             SqliteConnection.ClearPool(source);
         }
     }

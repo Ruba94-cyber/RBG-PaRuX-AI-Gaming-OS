@@ -7,7 +7,7 @@ namespace PaRuX.Server.Tests;
 public sealed class SqlitePoolIsolationTests
 {
     [Fact]
-    public void Releasing_one_backup_and_clearing_one_database_preserves_unrelated_pooled_store()
+    public void Copying_one_backup_and_clearing_one_database_preserves_unrelated_pooled_store()
     {
         string root = Path.Combine(Path.GetTempPath(), "parux-sqlite-pool-isolation-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -46,17 +46,21 @@ public sealed class SqlitePoolIsolationTests
                 create.ExecuteNonQuery();
             }
 
-            using (var backupDestination = new SqliteConnection(
-                new SqliteConnectionStringBuilder { DataSource = backupPath, Mode = SqliteOpenMode.ReadWriteCreate }.ToString()))
+            using (var target = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
+                targetPath, SqliteOpenMode.ReadWriteCreate, SqliteCacheMode.Shared)))
             {
-                backupDestination.Open();
-                using var create = backupDestination.CreateCommand();
-                create.CommandText = "CREATE TABLE backup_probe(value INTEGER);";
-                create.ExecuteNonQuery();
+                target.Open();
+                SqlitePoolIsolation.CopyToBackupStaging(target, backupPath);
+                Assert.Equal(System.Data.ConnectionState.Open, target.State);
+            }
 
-                SqlitePoolIsolation.ReleaseBackupDestination(backupDestination);
-
-                Assert.Equal(System.Data.ConnectionState.Closed, backupDestination.State);
+            using (var copy = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
+                backupPath, SqliteOpenMode.ReadOnly, pooling: false)))
+            {
+                copy.Open();
+                using var verify = copy.CreateCommand();
+                verify.CommandText = "SELECT COUNT(*) FROM target_probe;";
+                Assert.Equal(0L, verify.ExecuteScalar());
             }
 
             AssertUnrelatedPoolRetained(unrelatedConnectionString);
@@ -77,6 +81,85 @@ public sealed class SqlitePoolIsolationTests
             SqliteConnection.ClearPool(unrelatedPoolKey);
             try { Directory.Delete(root, recursive: true); } catch { }
         }
+    }
+
+    [Fact]
+    public void Failed_Staging_Copy_Releases_Only_Its_Own_Handle()
+    {
+        using var directory = new TemporaryBackupDirectory();
+        var root = directory.Path;
+        string original = System.IO.Path.Combine(root, "store.db");
+        string staged = System.IO.Path.Combine(root, "snapshot.db");
+        string unrelatedKey = SqlitePoolIsolation.BuildConnectionString(
+            System.IO.Path.Combine(root, "unrelated.db"), pooling: true);
+        File.WriteAllText(original, new string('x', 512));
+        using var unrelated = new SqliteConnection(unrelatedKey);
+        try
+        {
+            unrelated.Open();
+            using (var cmd = unrelated.CreateCommand())
+            {
+                cmd.CommandText = "CREATE TEMP TABLE preserved(value TEXT); INSERT INTO preserved VALUES ('still-here');";
+                cmd.ExecuteNonQuery();
+            }
+            unrelated.Close();
+
+            using var invalid = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
+                original, SqliteOpenMode.ReadOnly, pooling: false));
+            invalid.Open();
+            var failure = Assert.Throws<SqliteException>(() => SqlitePoolIsolation.CopyToBackupStaging(invalid, staged));
+            Assert.Equal(26 /* SQLITE_NOTADB */, failure.SqliteErrorCode);
+            Assert.Equal(System.Data.ConnectionState.Open, invalid.State);
+            Assert.True(File.Exists(staged)); // The error occurred after opening the destination.
+            if (OperatingSystem.IsLinux() && Directory.Exists("/proc/self/fd"))
+                Assert.DoesNotContain(Directory.EnumerateFiles("/proc/self/fd"),
+                    fd => string.Equals(new FileInfo(fd).LinkTarget, staged, StringComparison.Ordinal));
+            File.Delete(staged);
+            Assert.False(File.Exists(staged));
+            AssertUnrelatedPoolRetained(unrelatedKey);
+        }
+        finally
+        {
+            SqliteConnection.ClearPool(unrelated);
+            using var stagingKey = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(staged, SqliteOpenMode.ReadWriteCreate));
+            SqliteConnection.ClearPool(stagingKey);
+        }
+    }
+
+    [Theory]
+    [InlineData("ArtifactWorkspace/ArtifactStore.cs")]
+    [InlineData("AutoLab/AutoLabStore.cs")]
+    [InlineData("Automation/AutomationStore.cs")]
+    [InlineData("Autopilot/AutopilotStore.cs")]
+    [InlineData("CapabilityProfiler/CapabilityProfilerStore.cs")]
+    [InlineData("ContextGraph/ContextGraphStore.cs")]
+    [InlineData("ConversationStore.cs")]
+    [InlineData("EngineRaceEvidenceStore.cs")]
+    [InlineData("EvalLab/EvalStore.cs")]
+    [InlineData("MemoryStore.cs")]
+    [InlineData("ModelBenchmarkStore.cs")]
+    [InlineData("SkillRegistryService.cs")]
+    [InlineData("VisualContextV2Store.cs")]
+    [InlineData("Workflow/WorkflowStore.cs")]
+    public void Core_Store_Delegates_The_Copy_To_The_Unpooled_Staging_Path(string file)
+    {
+        const string relative = "src/PaRuX.Server/";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative, file))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative, file));
+        int copy = source.IndexOf("public void BackupDatabaseTo(string destinationPath)", StringComparison.Ordinal);
+        int next = source.IndexOf("public void ReplaceDatabaseFile(", copy, StringComparison.Ordinal);
+        string method = source[copy..next];
+        Assert.Contains("SqlitePoolIsolation.CopyToBackupStaging(source, destinationPath);", method);
+        Assert.DoesNotContain("source.BackupDatabase(destination);", method);
+    }
+
+    private sealed class TemporaryBackupDirectory : IDisposable
+    {
+        internal string Path { get; } = Directory.CreateTempSubdirectory("parux-store-stage-").FullName;
+
+        public void Dispose() => Directory.Delete(Path, recursive: true);
     }
 
     [Fact]

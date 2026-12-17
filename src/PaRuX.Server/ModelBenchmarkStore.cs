@@ -200,12 +200,7 @@ public sealed class ModelBenchmarkStore
             SqliteSchemaGuard.ThrowIfInitializedDatabaseIsMissing(_databasePath, _initialized);
             EnsureSchema();
             using SqliteConnection source = Open();
-            if (File.Exists(destinationPath)) File.Delete(destinationPath);
-            using var destination = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
-                destinationPath, SqliteOpenMode.ReadWriteCreate));
-            destination.Open();
-            source.BackupDatabase(destination);
-            SqlitePoolIsolation.ReleaseBackupDestination(destination);
+            SqlitePoolIsolation.CopyToBackupStaging(source, destinationPath);
         }
     }
 

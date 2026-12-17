@@ -1,3 +1,8 @@
+## 2026-12-17 — Release Core's one-shot backup staging handles on failure
+
+- BIC-15: Fourteen existing Core backup stores use one unpooled destination helper, so the destination handle cannot return to a pool when SQLite fails during the copy. Source settings and locks, unrelated pools, restore and Incognito filtering remain unchanged. The static guard now names the replacement helper.
+- Validation against the patch on 858cb35: 20/20 focused native SQLite and managed wiring cases, including a real staging-copy failure; the exact prior copy behavior passed 19/20 and held its one-shot destination handle on the failing path. Seven plan contracts and the SQLite pool-isolation script passed. Native Windows sharing/deletion, complete live backup/restore and packet capture: NOT RUN.
+
 ## 2026-12-17 — Keep Document Chat local when its final prompt has no passages
 
 - BIC-08: The ordinary or low-latency document turn requires a current indexed passage in the actual budgeted prompt before model dispatch. A previously authorized planning answer cannot justify sending an empty second retrieval. Metadata-only or empty text and history cannot qualify. Explicit saved web documents already indexed under the selected local folders keep their existing untrusted-data classification; no live web or tool discovery is added.
