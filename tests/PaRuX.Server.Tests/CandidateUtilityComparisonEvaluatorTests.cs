@@ -32,6 +32,77 @@ public sealed class CandidateUtilityComparisonEvaluatorTests
             stage == "quality" ? "fresh_quality_runs" : "completed_performance"), result.EvidenceRecovery);
     }
 
+    [Theory]
+    [InlineData(0, 5, false, false)]
+    [InlineData(5, 0, false, false)]
+    [InlineData(5, 5, true, false)] // Same total reused tokens, but in different repetitions.
+    [InlineData(0, 0, false, true)]
+    [InlineData(5, 5, false, true)]
+    [InlineData(5, null, false, true)]
+    [InlineData(null, 5, false, true)]
+    [InlineData(0, null, false, true)]
+    [InlineData(null, null, false, true)]
+    public void Persisted_cache_receipts_refuse_only_known_zero_versus_positive_reuse_in_a_matched_repetition(
+        int? challengerReuse, int? referenceReuse, bool differentRepetition, bool comparable)
+    {
+        CandidateUtilityComparisonSubject challenger = Subject(Identity("candidate"), 10000, 300);
+        CandidateUtilityComparisonSubject incumbent = Subject(Identity("reference"), 10000, 500);
+        Ttft(challenger.Performance!, 50);
+        Ttft(incumbent.Performance!, 100);
+        Decode(challenger.Performance!, 30);
+        Decode(incumbent.Performance!, 60);
+        static void SetCache(CandidatePerformanceSample sample, int? cached)
+        {
+            sample.CachedPromptTokens = cached;
+            sample.WholePromptTokens = cached.HasValue ? sample.PromptTokens + cached.Value : null;
+        }
+
+        int incumbentIndex = differentRepetition ? 2 : 1;
+        SetCache(challenger.Performance!.Samples[1], challengerReuse);
+        SetCache(incumbent.Performance!.Samples[incumbentIndex], referenceReuse);
+        if (differentRepetition)
+        {
+            SetCache(challenger.Performance.Samples[2], 0);
+            SetCache(incumbent.Performance.Samples[1], 0);
+        }
+
+        string folder = Directory.CreateTempSubdirectory("parux-cache-parity-").FullName;
+        try
+        {
+            var store = new CandidateEvidenceStore(folder);
+            store.AddPerformance(challenger.Performance);
+            store.AddPerformance(incumbent.Performance);
+            CandidateEvidenceLedger ledger = store.Load();
+            challenger = challenger with { Performance = ledger.Performance.Single(row => row.Identity.CandidateKey == challenger.Identity.CandidateKey) };
+            incumbent = incumbent with { Performance = ledger.Performance.Single(row => row.Identity.CandidateKey == incumbent.Identity.CandidateKey) };
+            Assert.Equal(challengerReuse, challenger.Performance!.Samples[1].CachedPromptTokens);
+            Assert.Equal(referenceReuse, incumbent.Performance!.Samples[incumbentIndex].CachedPromptTokens);
+            var observed = new DateTimeOffset(2026, 12, 8, 0, 0, 0, TimeSpan.Zero);
+            foreach (DateTimeOffset? observation in new DateTimeOffset?[] { observed, null })
+            {
+                CandidateUtilityComparisonResult comparison = CandidateUtilityComparisonEvaluator.Compare(
+                    Policy(), challenger, incumbent, observation);
+                Assert.Equal(comparable ? CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin
+                    : CandidateUtilityComparisonDisposition.NoWinner, comparison.Disposition);
+                Assert.Equal(comparable ? "candidate_meets_reference_margin" : "performance_cache_conditions_differ",
+                    comparison.ReasonCode);
+                Assert.Equal(comparable && observation.HasValue, comparison.DecodeSpeed is not null);
+                Assert.Null(comparison.EvidenceRecovery);
+                if (!comparable)
+                {
+                    var shortlist = CandidateMeasuredShortlistResult.RefuseWithoutDecode(comparison, challenger.Identity.CandidateKey);
+                    Assert.Equal("performance_cache_conditions_differ", shortlist.ReasonCode);
+                    Assert.Empty(shortlist.Items);
+                    Assert.Null(shortlist.ReviewCandidateKey);
+                }
+            }
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     [Fact]
     public void BothCompletionAndTtftMarginsMustPass()
     {

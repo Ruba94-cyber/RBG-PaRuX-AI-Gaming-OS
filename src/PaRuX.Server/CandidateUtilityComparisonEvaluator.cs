@@ -85,6 +85,20 @@ internal static class CandidateUtilityComparisonEvaluator
             || referenceCandidate.Performance!.Samples.Any(sample => sample.FinishReason != "stop"))
             return NoWinner("completion_latency_censored");
 
+        // The validated samples have the same repetition count and exact
+        // one-based order. An explicit zero versus positive reused-token count
+        // in the same repetition is a known difference in test conditions.
+        // Missing counts prove nothing, and equal counts do not attest a cold
+        // runtime or independent cache state.
+        for (int index = 0; index < candidate.Performance.Samples.Count; index++)
+        {
+            int? challengerReuse = candidate.Performance.Samples[index].CachedPromptTokens;
+            int? referenceReuse = referenceCandidate.Performance.Samples[index].CachedPromptTokens;
+            if ((challengerReuse == 0 && referenceReuse is > 0)
+                || (referenceReuse == 0 && challengerReuse is > 0))
+                return NoWinner("performance_cache_conditions_differ");
+        }
+
         // PerformanceReady pins both sides to the same workload and repetition count.
         // Compare equal-sized totals directly; averaging doubles before applying the
         // basis-point margin can invent or erase a difference at the exact boundary.

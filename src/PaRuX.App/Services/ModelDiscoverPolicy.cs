@@ -593,6 +593,8 @@ public static class ModelDiscoverPolicy
                 " Un candidato si è dimostrato meno affidabile del modello di riferimento."),
             "performance_evidence_incomplete_or_incomparable" => Text(" The comparison lacks a complete comparable performance result.",
                 " Il confronto non dispone di un risultato prestazionale completo e comparabile."),
+            "performance_cache_conditions_differ" => Text(" A matched test repetition reported prompt reuse for only one model. Its timings cannot be compared.",
+                " In una ripetizione abbinata, solo un modello ha riportato il riuso del prompt. I tempi non sono confrontabili."),
             "shortlist_decode_measurement_unavailable" => Text(" The latency margins were met, but a comparable generation speed could not be verified.",
                 " I margini di latenza sono stati raggiunti, ma non è stato possibile verificare una velocità di generazione comparabile."),
             "completion_latency_censored" => Text(" At least one response reached the test's answer limit. Completion times cannot be compared.",
