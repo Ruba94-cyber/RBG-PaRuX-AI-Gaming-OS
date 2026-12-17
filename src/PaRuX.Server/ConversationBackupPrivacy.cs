@@ -41,38 +41,19 @@ internal static class ConversationBackupPrivacy
         ("local_story_render_resume", "conversation_id,attempt_id,board_sha256,selected_revisions_json,next_only"),
     ];
 
-    /// <summary>A portable import must not supply device-only comic, storyboard or scoped receipt
-    /// state. The file is already isolated in restore staging. Private rollback does not use this path.</summary>
-    internal static void PreparePortableImport(string stagedPath, CancellationToken ct)
+    /// <summary>Always reproject a portable import before it can enter retained history.
+    /// Absence of device-only tables does not prove that the database lacks private rows
+    /// or deleted values in free pages. Private local rollback does not use this path.</summary>
+    internal static int PreparePortableImport(string stagedPath, CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
-        RefuseSidecars(stagedPath);
-        bool hasLocalPrivacyTable;
-        string immutableSource = new Uri(Path.GetFullPath(stagedPath)).AbsoluteUri + "?immutable=1";
-        try
-        {
-            using var source = Open(immutableSource, SqliteOpenMode.ReadOnly);
-            using var probe = source.CreateCommand();
-            probe.CommandText = "PRAGMA trusted_schema=OFF;";
-            probe.ExecuteNonQuery();
-            probe.CommandText = """
-                SELECT 1 FROM pragma_table_list WHERE schema='main'
-                AND name COLLATE NOCASE IN ('local_comic_panel_journal', 'local_comic_panel_deletions',
-                    'local_story_render_resume', 'local_chat_computer_use') LIMIT 1;
-                """;
-            hasLocalPrivacyTable = probe.ExecuteScalar() is not null;
-        }
+        try { return FilterStagedExport(stagedPath, ct); }
         catch (SqliteException ex)
         {
-            throw new InvalidDataException("The portable conversation backup is not a readable database.", ex);
+            throw new InvalidDataException("conversations.db in this portable backup is not a readable retained-history database.", ex);
         }
-        // Rebuild exact known journal layouts with existing privacy projection,
-        // never importing its schema or bytes. Alias, view, an unrecognized local
-        // deletion table or unfamiliar extra layouts are refused by ReviewTables.
-        if (hasLocalPrivacyTable) FilterStagedExport(stagedPath, ct);
     }
 
-    internal static void FilterStagedExport(string stagedPath, CancellationToken ct)
+    internal static int FilterStagedExport(string stagedPath, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         RefuseSidecars(stagedPath);
@@ -82,6 +63,7 @@ internal static class ConversationBackupPrivacy
         using (FileStream reserved = new(cleanPath, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
         try
         {
+            int retainedConversations = 0;
             // The owned staging clone has no sidecars and cannot have a live
             // writer. Immutable URI mode does not create WAL/SHM files even
             // when the copied database header records WAL mode.
@@ -116,7 +98,8 @@ internal static class ConversationBackupPrivacy
                 {
                     if (!present.Contains(table.Name)) continue;
                     ct.ThrowIfCancellationRequested();
-                    CopyRows(source, read, target, write, table, hasScopedReceipts, ct);
+                    int copied = CopyRows(source, read, target, write, table, hasScopedReceipts, ct);
+                    if (table.Name == "conversations") retainedConversations = copied;
                 }
                 ct.ThrowIfCancellationRequested();
                 write.Commit();
@@ -126,6 +109,7 @@ internal static class ConversationBackupPrivacy
             RefuseSidecars(stagedPath);
             RefuseSidecars(cleanPath);
             File.Move(cleanPath, stagedPath, overwrite: true);
+            return retainedConversations;
         }
         finally
         {
@@ -152,7 +136,7 @@ internal static class ConversationBackupPrivacy
         }
     }
 
-    private static void CopyRows(SqliteConnection source, SqliteTransaction read, SqliteConnection target,
+    private static int CopyRows(SqliteConnection source, SqliteTransaction read, SqliteConnection target,
         SqliteTransaction write, Table table, bool hasScopedReceipts, CancellationToken ct)
     {
         using var select = source.CreateCommand();
@@ -179,6 +163,7 @@ internal static class ConversationBackupPrivacy
         foreach (string name in names) insert.Parameters.AddWithValue(name, DBNull.Value);
 
         using SqliteDataReader rows = select.ExecuteReader();
+        int copied = 0;
         while (rows.Read())
         {
             ct.ThrowIfCancellationRequested();
@@ -189,8 +174,9 @@ internal static class ConversationBackupPrivacy
                     throw new InvalidDataException("The conversation export has an unsupported row layout.");
                 insert.Parameters[i].Value = value;
             }
-            insert.ExecuteNonQuery();
+            copied += insert.ExecuteNonQuery();
         }
+        return copied;
     }
 
     private static (HashSet<string> Present, bool HasScopedReceipts) ReviewTables(SqliteConnection db, SqliteTransaction tx)

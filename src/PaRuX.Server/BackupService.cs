@@ -827,7 +827,7 @@ public sealed class BackupService
                 conversationsPath = Path.Combine(workDir, "conversations.db");
                 ExtractEntryOrThrow(archive, "conversations.db", conversationsPath);
                 if (takeSnapshot) // Untrusted portable import, not our automatic local rollback.
-                    ConversationBackupPrivacy.PreparePortableImport(conversationsPath, ct);
+                    manifest.Contents.ConversationCount = ConversationBackupPrivacy.PreparePortableImport(conversationsPath, ct);
                 ValidateSqliteFileOrThrow(conversationsPath, "conversations.db");
             }
             if (manifest.Contents.MemoryIncluded)
@@ -1267,8 +1267,8 @@ public sealed class BackupService
     {
         // Only user-facing exports can travel to another device. Keep
         // private pre-restore safety snapshots exact for local rollback.
-        if (!privateRollbackSnapshot) ConversationBackupPrivacy.FilterStagedExport(stagedPath, ct);
-        return CountRows(stagedPath, "conversations");
+        return privateRollbackSnapshot ? CountRows(stagedPath, "conversations")
+            : ConversationBackupPrivacy.FilterStagedExport(stagedPath, ct);
     }
 
     private static int CountRows(string sqliteFilePath, string table)

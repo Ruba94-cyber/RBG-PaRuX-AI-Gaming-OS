@@ -851,6 +851,57 @@ public sealed class BackupServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Plain_portable_history_is_filtered_before_either_restore_target_and_receipt_counts_retained_rows()
+    {
+        string imported = Path.Combine(_clientDir, "legacy-source.db");
+        CreateMinimalConversationsDb(imported, "ordinary-fixture", "Portable retained conversation");
+        using (var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = imported, Pooling = false }.ToString()))
+        {
+            db.Open();
+            using SqliteCommand command = db.CreateCommand();
+            command.CommandText = """
+                PRAGMA secure_delete=OFF;
+                INSERT INTO conversations VALUES
+                  ('current-private', 'CURRENT_PRIVATE_MARKER', 'fixture', 'fixture', '{"IsIncognito":true}'),
+                  ('deleted-private', 'DELETED_PRIVATE_MARKER', 'fixture', 'fixture', '{"IsIncognito":true}');
+                DELETE FROM conversations WHERE id='deleted-private';
+                """;
+            command.ExecuteNonQuery();
+        }
+        byte[] sourceBytes = File.ReadAllBytes(imported);
+        Assert.Contains("DELETED_PRIVATE_MARKER", Encoding.UTF8.GetString(sourceBytes));
+
+        using var stream = new MemoryStream();
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using (Stream manifest = archive.CreateEntry("manifest.json").Open())
+                JsonSerializer.Serialize(manifest, new BackupManifest
+                {
+                    FormatVersion = BackupService.CurrentFormatVersion, CreatedUtc = DateTime.UtcNow,
+                    Contents = new BackupContents { ConversationsIncluded = true, ConversationCount = 99 }
+                }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            archive.CreateEntryFromFile(imported, "conversations.db");
+        }
+        stream.Position = 0;
+        BackupImportResult result = await _backups.ImportAsync(stream, CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal(1, result.Restored!.ConversationCount);
+        Assert.Equal("Portable retained conversation", _conversations.Get("ordinary-fixture")!.Title);
+        Assert.Null(_conversations.Get("current-private"));
+        string restored = Path.Combine(_clientDir, "parux.db");
+        Assert.DoesNotContain("PRIVATE_MARKER", Encoding.UTF8.GetString(File.ReadAllBytes(restored)));
+        using var client = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = restored, Pooling = false, Mode = SqliteOpenMode.ReadOnly }.ToString());
+        client.Open();
+        using var verify = client.CreateCommand();
+        verify.CommandText = "SELECT group_concat(id) FROM conversations;";
+        Assert.Equal("ordinary-fixture", verify.ExecuteScalar());
+        Assert.Equal(sourceBytes, File.ReadAllBytes(imported));
+    }
+
+    [Fact]
     public async Task Import_rejects_a_conversations_db_entry_that_is_not_actually_a_sqlite_file()
     {
         var manifest = new BackupManifest

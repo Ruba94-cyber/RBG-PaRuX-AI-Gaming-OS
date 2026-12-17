@@ -1,3 +1,8 @@
+## 2026-12-17 — Rebuild ordinary history for every portable Chat import
+
+- BIC-15: Every portable Chat restore first reconstructs the known retained-history schema instead of trusting a plain legacy database whose private tables happen to be absent. Private or ambiguous rows, unrelated references and historical deleted fragments do not enter the new DB. The result count reflects admitted rows, not the manifest's raw declaration. Local-only rollback remains byte-preserving.
+- Validation against the patch on source matching e884566: 43/43 focused exact managed cases including actual restore into both synthetic SQLite history targets, corrupt/unknown layout refusal and seven plan contracts. Prior restore behavior passed 38/43 through a return-type adapter and kept the older unprojected history. No private data used. Physical paired devices, Windows restore and full installation: NOT RUN.
+
 ## 2026-12-17 — Keep Vulkan planning on the selected discrete adapter
 
 - BIC-04: Standard adaptive Vulkan planning obtains a current budget only after the existing complete device listing identifies the selected ordinal and the same exact discrete DXGI topology still holds before and after the sample. Unknown or ambiguous evidence retains baseline launch parameters; an observed zero remains a real value. No reclaimed memory is credited without an exact adapter. Existing Corporate and adaptive CUDA behavior are unchanged. This is planning evidence, not native runtime selection proof.

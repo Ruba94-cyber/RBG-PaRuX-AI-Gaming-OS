@@ -357,13 +357,68 @@ public sealed class BackupConversationPrivacyTests : IDisposable
         Assert.Equal(before, File.ReadAllBytes(Stage));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Plain_portable_history_is_projected_even_without_device_only_tables(bool keepMediaReferences)
+    {
+        Seed(paired: true);
+        if (!keepMediaReferences)
+        {
+            using var source = Connect(Source);
+            using var drop = source.CreateCommand();
+            drop.CommandText = "DROP TABLE conversation_media_refs;";
+            drop.ExecuteNonQuery();
+        }
+        byte[] sourceBytes = File.ReadAllBytes(Source);
+        BackupService.BackupSqliteFileTo(Source, Stage);
+        Assert.Contains("CURRENT_PRIVATE_SENTINEL", Encoding.UTF8.GetString(File.ReadAllBytes(Stage)));
+        Assert.Contains("DELETED_PRIVATE_SENTINEL", Encoding.UTF8.GetString(sourceBytes));
+
+        Assert.Equal(2, ConversationBackupPrivacy.PreparePortableImport(Stage, default));
+        Assert.Equal(sourceBytes, File.ReadAllBytes(Source));
+        string importedBytes = Encoding.UTF8.GetString(File.ReadAllBytes(Stage));
+        Assert.Contains("RETAINED_SENTINEL", importedBytes);
+        Assert.DoesNotContain("PRIVATE_SENTINEL", importedBytes);
+        Assert.DoesNotContain("WITHHELD_REFERENCE", importedBytes);
+        Assert.DoesNotContain("ORPHAN_REFERENCE", importedBytes);
+        using var import = Connect(Stage);
+        using var command = import.CreateCommand();
+        command.CommandText = "SELECT group_concat(id) FROM (SELECT id FROM conversations ORDER BY id);";
+        Assert.Equal("explicit,legacy", command.ExecuteScalar());
+        if (keepMediaReferences)
+        {
+            command.CommandText = "SELECT group_concat(job_id) FROM conversation_media_refs;";
+            Assert.Equal("retained-ref", command.ExecuteScalar());
+        }
+    }
+
     [Fact]
-    public void Standard_portable_history_thats_already_clean_does_not_get_rewritten_on_import()
+    public void Already_projected_portable_history_keeps_ordinary_rows_and_exact_counts_after_reopen()
     {
         Seed(paired: true);
         BackupService.BackupSqliteFileTo(Source, Stage);
+        Assert.Equal(2, BackupService.PrepareConversationArchive(Stage, privateRollbackSnapshot: false, default));
+        Assert.Equal(2, ConversationBackupPrivacy.PreparePortableImport(Stage, default));
+        using var import = Connect(Stage);
+        using var command = import.CreateCommand();
+        command.CommandText = "SELECT group_concat(id) FROM (SELECT id FROM conversations ORDER BY id);";
+        Assert.Equal("explicit,legacy", command.ExecuteScalar());
+    }
+
+    [Fact]
+    public void Unknown_plain_history_layout_cannot_enter_portable_restore()
+    {
+        Seed(paired: true);
+        using (var source = Connect(Source))
+        using (var command = source.CreateCommand())
+        {
+            command.CommandText = "CREATE TABLE unexpected(content TEXT);";
+            command.ExecuteNonQuery();
+        }
+        BackupService.BackupSqliteFileTo(Source, Stage);
         byte[] before = File.ReadAllBytes(Stage);
-        ConversationBackupPrivacy.PreparePortableImport(Stage, default);
+        Assert.Throws<InvalidDataException>(() => ConversationBackupPrivacy.PreparePortableImport(Stage, default));
         Assert.Equal(before, File.ReadAllBytes(Stage));
     }
 
