@@ -1,3 +1,9 @@
+## 2026-12-17 — Require unambiguous method joins and output in DPI evidence
+
+The existing synthetic DPI checker now uses the shared canonical TRX evidence guards for the independent reported run, definition, execution and result-output vocabulary. Unrelated extensions and legacy diagnostics remain separate. Exact PowerShell synthetic receipts: 109/109 versus 97/109 on the parent, original 97 retained; full scripts parse. Release-plan contracts: 7/7. Actual WinUI/FlaUI/native DPI runs: NOT RUN.
+
+Base `24085086f`.
+
 ## 2026-12-17 — Find draft workflow steps by requested role
 
 The existing editor's EN/IT finder can opt into bounded local role search, keeping ordinary title and ordinal behavior. It displays the current requested role rather than model or goal, refuses retired/changed results, and does not resolve or dispatch anything. Actual source-linked managed and wiring: 97/97; all three edited C# sources parse and existing actual test link verified. Release-plan contracts: 7/7. Live WinUI/workflow runs: NOT RUN.

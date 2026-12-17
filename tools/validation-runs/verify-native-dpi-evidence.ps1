@@ -105,6 +105,7 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
     # scale output in a copied report cannot make its execution ID independent.
     # This evidence is self-reported: do not expose the ID or attest the host.
     $run = $doc.SelectSingleNode('/trx:TestRun', $ns)
+    if ($null -ne $run) { Assert-PaRuXTrxCanonicalAttributes $run @('id') }
     $id = [Guid]::Empty
     if ($null -eq $run -or ![Guid]::TryParseExact($run.GetAttribute('id'), 'D', [ref]$id) -or
         $id -eq [Guid]::Empty -or !$SeenRuns.Add($id)) {
@@ -184,6 +185,10 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
     # VSTest writes a declared method and an execution entry independently
     # of the result's display name. Require a consistent join in this snapshot.
     $matrixClass = 'PaRuX.UITests.Tests.NavigationLayoutReachabilityTests'
+    $trxNamespace = $ns.LookupNamespace('trx')
+    # The independent method/execution join and stdout only use the exact
+    # TRX vocabulary. A second alias cannot silently contradict those rows.
+    Assert-PaRuXTrxCanonicalChildren $run @('TestDefinitions', 'TestEntries') $trxNamespace
     $definitionSets = $run.SelectNodes('trx:TestDefinitions', $ns)
     $entrySets = $run.SelectNodes('trx:TestEntries', $ns)
     if ($definitionSets.Count -ne 1 -or $entrySets.Count -ne 1) {
@@ -195,12 +200,16 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
         throw 'Unexpected native DPI method definition inventory.'
     }
     foreach ($definition in $definitionRows) {
+        Assert-PaRuXTrxCanonicalAttributes $definition @('id')
+        Assert-PaRuXTrxCanonicalChildren $definition @('TestMethod', 'Execution') $trxNamespace
         $methods = $definition.SelectNodes('trx:TestMethod', $ns)
         $executions = $definition.SelectNodes('trx:Execution', $ns)
         if ($definition.LocalName -cne 'UnitTest' -or $definition.NamespaceURI -cne $ns.LookupNamespace('trx') -or
             $methods.Count -ne 1 -or $executions.Count -ne 1 -or $methods[0].GetAttribute('className') -cne $matrixClass) {
             throw 'Invalid native DPI method definition.'
         }
+        Assert-PaRuXTrxCanonicalAttributes $methods[0] @('className', 'name')
+        Assert-PaRuXTrxCanonicalAttributes $executions[0] @('id')
         $testId = Read-DpiEvidenceGuid ($definition.GetAttribute('id'))
         $definitionExecution = Read-DpiEvidenceGuid ($executions[0].GetAttribute('id'))
         if (!$definitions.TryAdd($testId, @{
@@ -216,6 +225,7 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
         if ($entry.LocalName -cne 'TestEntry' -or $entry.NamespaceURI -cne $ns.LookupNamespace('trx')) {
             throw 'Unexpected native DPI test entry.'
         }
+        Assert-PaRuXTrxCanonicalAttributes $entry @('testId', 'executionId')
         $entryTestId = Read-DpiEvidenceGuid ($entry.GetAttribute('testId'))
         $entryExecutionId = Read-DpiEvidenceGuid ($entry.GetAttribute('executionId'))
         if (!$definitions.ContainsKey($entryTestId) -or !$entries.TryAdd($entryExecutionId, $entryTestId)) {
@@ -254,11 +264,13 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
         }
         # These xUnit theories are flat executions. Valid outer counters and
         # stdout must not hide a different nested result or a row error.
+        Assert-PaRuXTrxCanonicalChildren $row @('Output', 'InnerResults') $trxNamespace
         $output = $row.SelectNodes('trx:Output', $ns)
         if ($output.Count -ne 1 -or $null -ne $row.SelectSingleNode('trx:InnerResults', $ns) -or
             $null -ne $output[0].SelectSingleNode('trx:ErrorInfo', $ns)) {
             throw 'Unexpected nested result or inconsistent native DPI result output.'
         }
+        Assert-PaRuXTrxCanonicalChildren $output[0] @('StdOut', 'ErrorInfo') $trxNamespace
         $outputs = $output[0].SelectNodes('trx:StdOut', $ns)
         if ($outputs.Count -ne 1) { throw 'Native DPI window observations are absent.' }
         # Classify phase-like lines before validating their payload. Matching

@@ -366,6 +366,29 @@ try {
         if (-not $refused) { $failures.Add($fault.Name) }
         $checked++
     }
+    $identitySource = [IO.File]::ReadAllText($b)
+    foreach ($fault in @(
+        @{ Name = 'aliased-run-id'; Anchor = '<TestRun '; Replace = '<TestRun ID="contradiction" ' },
+        @{ Name = 'foreign-definition-section'; Anchor = '<TestDefinitions>'; Replace = '<TestDefinitions xmlns="urn:synthetic"/><TestDefinitions>' },
+        @{ Name = 'aliased-entry-section'; Anchor = '<TestEntries>'; Replace = '<testentries/><TestEntries>' },
+        @{ Name = 'aliased-definition-id'; Anchor = '<UnitTest '; Replace = '<UnitTest ID="contradiction" ' },
+        @{ Name = 'foreign-definition-execution'; Anchor = '<Execution '; Replace = '<Execution xmlns="urn:synthetic"/><Execution ' },
+        @{ Name = 'aliased-execution-id'; Anchor = '<Execution '; Replace = '<Execution ID="contradiction" ' },
+        @{ Name = 'aliased-method-name'; Anchor = '<TestMethod '; Replace = '<TestMethod NAME="contradiction" ' },
+        @{ Name = 'aliased-entry-test-id'; Anchor = '<TestEntry '; Replace = '<TestEntry TESTID="contradiction" ' },
+        @{ Name = 'foreign-output'; Anchor = '<Output>'; Replace = '<Output xmlns="urn:synthetic"/><Output>' },
+        @{ Name = 'aliased-nested-result'; Anchor = '<Output>'; Replace = '<innerresults/><Output>' },
+        @{ Name = 'foreign-stdout'; Anchor = '<StdOut>'; Replace = '<StdOut xmlns="urn:synthetic">Different observation</StdOut><StdOut>' },
+        @{ Name = 'aliased-error-info'; Anchor = '<StdOut>'; Replace = '<errorinfo/><StdOut>' }
+    )) {
+        if (!$identitySource.Contains($fault.Anchor)) { throw "Missing TRX identity fixture anchor: $($fault.Anchor)" }
+        $identityPath = Join-Path $temp ($fault.Name + '.trx')
+        [IO.File]::WriteAllText($identityPath, $identitySource.Replace($fault.Anchor, $fault.Replace))
+        $refused = $false
+        try { $null = & $checker $a $identityPath $c } catch { $refused = $true }
+        if (!$refused) { $failures.Add($fault.Name) }
+        $checked++
+    }
     $summary = $proof | ConvertTo-Json -Depth 4
     if ($summary -match [regex]::Escape($runId) -or $summary -match [regex]::Escape($firstExecutionId) -or
         $summary -match [regex]::Escape($declaredFixtureHost) -or
