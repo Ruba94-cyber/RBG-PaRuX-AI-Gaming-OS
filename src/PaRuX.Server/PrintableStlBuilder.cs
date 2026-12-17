@@ -21,6 +21,9 @@ internal static class PrintableStlBuilder
     internal const int MaximumParts = 40;
     internal const double MaximumSizeMm = 200;
     internal const double MaximumHeightScale = 4;
+    private const float MaximumBedContactZMm = 0.025f;
+    private const float MinimumBedContactFlatness = 0.9999f;
+    private const double MinimumBedContactAreaMm2 = 20;
     internal static readonly string[] Shapes = ["box", "rounded_box", "cylinder_z", "cylinder_x", "cylinder_y", "sphere"];
 
     // Six tetrahedra around the cube diagonal 0-7 (corner bits are x, y, z). Neighbouring cubes split shared faces alike.
@@ -277,7 +280,7 @@ internal static class PrintableStlBuilder
 
         beforePhase?.Invoke(BuildPhase.Serialization);
         ct.ThrowIfCancellationRequested();
-        double overhang = 0, bed = 0;
+        double overhang = 0, bedContact = 0;
         using var output = new MemoryStream(84 + kept.Count * 50);
         using (var writer = new BinaryWriter(output))
         {
@@ -292,10 +295,13 @@ internal static class PrintableStlBuilder
                 Vector3 cross = Vector3.Cross(vb - va, vc - va);
                 float area = cross.Length() / 2;
                 Vector3 normal = area > 0 ? Vector3.Normalize(cross) : Vector3.UnitZ;
-                if (normal.Z < -0.72f)
-                {
-                    if ((va.Z + vb.Z + vc.Z) / 3 < 1.2f) bed += area; else overhang += area;
-                }
+                // Keep the existing supports heuristic separate. An underside
+                // near the bed can still be sloped and touch only at an edge.
+                if (normal.Z < -0.72f && (va.Z + vb.Z + vc.Z) / 3 >= 1.2f)
+                    overhang += area;
+                if (normal.Z <= -MinimumBedContactFlatness
+                    && MathF.Max(va.Z, MathF.Max(vb.Z, vc.Z)) <= MaximumBedContactZMm)
+                    bedContact += -0.5d * cross.Z; // Actual footprint in the ground plane.
                 foreach (Vector3 v in new[] { normal, va, vb, vc })
                 {
                     writer.Write(v.X);
@@ -306,7 +312,7 @@ internal static class PrintableStlBuilder
             }
         }
         ct.ThrowIfCancellationRequested();
-        if (bed < 20) return (null, "no flat face to stand on the bed");
+        if (bedContact < MinimumBedContactAreaMm2) return (null, "no flat face to stand on the bed");
         double volumeMm3 = bodies[0].Value * heightScale;
         byte[] stl = output.ToArray();
         ct.ThrowIfCancellationRequested();
