@@ -162,7 +162,7 @@ public sealed class ChatVideoMoveSelectionTests
         string view = ReadViewSource();
         Assert.Contains("centerSelection.Click += (_, _) =>", view);
         string handler = view.Split("centerSelection.Click += (_, _) =>", StringSplitOptions.None)[1]
-            .Split("play.Click +=", StringSplitOptions.None)[0];
+            .Split("aroundStart.Click +=", StringSplitOptions.None)[0];
         Assert.Contains("GamingManager.Current.IsActive || !StillInChat()", handler);
         Assert.Contains("!centerSelection.IsEnabled", handler);
         Assert.Contains("CenterSelectionOnFrameMark(duration, ReadRange(), frameField.Text)", handler);

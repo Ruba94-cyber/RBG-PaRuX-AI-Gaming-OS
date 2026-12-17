@@ -449,6 +449,16 @@ internal static class ChatVideoRangePolicy
         return target == duration ? target - TimeSpan.FromTicks(1) : target;
     }
 
+    internal static TimeSpan? ResolvePlayheadNudge(TimeSpan duration, TimeSpan playhead, bool forward)
+    {
+        if (!SupportsDuration(duration) || playhead < TimeSpan.Zero || playhead > duration || (forward && playhead == duration))
+            return null;
+
+        long target = Math.Clamp(playhead.Ticks + (forward ? TimeSpan.TicksPerSecond : -TimeSpan.TicksPerSecond),
+            0, duration.Ticks - 1);
+        return target == playhead.Ticks ? null : TimeSpan.FromTicks(target);
+    }
+
     internal static TimeSpan? ResolveSelectionMidpoint(TimeSpan duration, ChatVideoRange? selected)
     {
         if (selected is not { } range || Resolve(duration, range.Start, range.End) is null)

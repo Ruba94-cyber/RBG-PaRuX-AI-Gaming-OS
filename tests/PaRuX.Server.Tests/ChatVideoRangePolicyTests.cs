@@ -6,6 +6,24 @@ namespace PaRuX.Server.Tests;
 public sealed class ChatVideoRangePolicyTests
 {
     [Theory]
+    [InlineData(0, true, 10_000_000L)]
+    [InlineData(0, false, null)]
+    [InlineData(2_500_000, false, 0L)]
+    [InlineData(15_000_001, false, 5_000_001L)]
+    [InlineData(45_000_000, true, 49_999_999L)]
+    [InlineData(49_999_999, true, null)]
+    [InlineData(50_000_000, false, 40_000_000L)]
+    [InlineData(50_000_000, true, null)]
+    [InlineData(50_000_001, false, null)]
+    [InlineData(-1, true, null)]
+    public void Playhead_nudge_is_bounded_and_stays_strictly_inside_the_timeline(int playhead, bool forward, long? expected)
+    {
+        Assert.Equal(expected, ChatVideoRangePolicy.ResolvePlayheadNudge(TimeSpan.FromSeconds(5),
+            TimeSpan.FromTicks(playhead), forward)?.Ticks);
+        Assert.Null(ChatVideoRangePolicy.ResolvePlayheadNudge(TimeSpan.Zero, TimeSpan.Zero, forward));
+    }
+
+    [Theory]
     [InlineData(@"D:\fixtures\scene.mp4", true)]
     [InlineData("D:/fixtures/scene.MP4", true)]
     [InlineData("scene.mp4", false)]

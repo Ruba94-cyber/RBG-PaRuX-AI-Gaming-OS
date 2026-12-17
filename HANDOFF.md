@@ -1,3 +1,9 @@
+## 2026-12-17 — Nudge the reviewed video playhead without editing output
+
+Add accessible EN/IT Back/Forward 1 second buttons to the existing current decoder's preview. Both use the existing bounded pause/recheck/seek and leave marks, audio and exports unchanged. Forward refuses EOF and backward can return inside the timeline. Exact managed and neighboring source contracts: 221/221, including ten new policy cases; a stale centering assertion was bounded to its actual preexisting handler. Release-plan contracts: 7/7. Live WinUI/decoder/playback: NOT RUN.
+
+Base `f4f552b50`.
+
 ## 2026-12-17 — Align the dry-run network observation plan with the assessor
 
 The existing defensive owner-only dry-run plan normalizes its observation labels and describes the already-required matching control and disjoint intervals. No capture is started and no owner command dictionaries or triggers changed. Generator fixtures: 7/7 versus five original; new canonical-label test fails before the fix. Adjacent inert assessor: 15/15. Release-plan contracts: 7/7. Live traffic, capture and Windows: NOT RUN.

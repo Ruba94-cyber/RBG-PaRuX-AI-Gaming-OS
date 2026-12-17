@@ -5,6 +5,30 @@ namespace PaRuX.Server.Tests;
 public sealed class ChatVideoPlayRangeWiringTests
 {
     [Fact]
+    public void Nudging_playhead_seeks_the_current_decoder_without_touching_selection_or_outputs()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.VideoRange.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        Assert.Contains("seekEarlier.Click += (_, _) => NudgePlayhead(seekEarlier, forward: false);", view);
+        Assert.Contains("seekLater.Click += (_, _) => NudgePlayhead(seekLater, forward: true);", view);
+        Assert.Contains("seekEarlier.IsEnabled = seekLater.IsEnabled = canSeek;", view);
+        Assert.Equal(2, view.Split("seekEarlier.IsEnabled = seekLater.IsEnabled = false;", StringSplitOptions.None).Length - 1);
+        string nudge = view.Split("void NudgePlayhead(", StringSplitOptions.None)[1]
+            .Split("markFrame.Click", StringSplitOptions.None)[0];
+        Assert.Contains("duration == reviewedDuration && OwnsSeekControls()", nudge);
+        Assert.Contains("ReadReviewedPlayhead(reviewedDuration, Current)", nudge);
+        Assert.Contains("if (Current())", nudge);
+        Assert.Contains("SeekToPosition(ChatVideoRangePolicy.ResolvePlayheadNudge(reviewedDuration, playhead, forward))", nudge);
+        Assert.DoesNotContain("SetRangeMarks", nudge);
+        Assert.DoesNotContain("frameField", nudge);
+        Assert.DoesNotContain("removeAudio", nudge);
+        Assert.DoesNotContain("Save", nudge);
+    }
+
+    [Fact]
     public void Play_selection_rechecks_the_reviewed_decoder_and_marks_before_playback()
     {
         const string relative = "src/PaRuX.App/Views/ChatView.VideoRange.cs";
