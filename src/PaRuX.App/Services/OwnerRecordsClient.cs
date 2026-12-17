@@ -28,10 +28,11 @@ namespace PaRuX.Services
             ReadAuditAsync<AuditReviewedSnapshot>(HttpMethod.Get, "/api/v2/audit/snapshot?limit=" + limit, null, ct);
 
         public Task<AuditVerifiedHistoryPage> ReviewEarlierAuditAsync(AuditHistoryCursor cursor, CancellationToken ct) =>
-            ReadAuditAsync<AuditVerifiedHistoryPage>(HttpMethod.Post, "/api/v2/audit/snapshot/earlier", cursor, ct, 64 * 1024);
+            ReadAuditAsync<AuditVerifiedHistoryPage>(HttpMethod.Post, "/api/v2/audit/snapshot/earlier", cursor, ct, 64 * 1024,
+                allowExplicitRetry: true);
 
         private static async Task<T> ReadAuditAsync<T>(HttpMethod method, string path, object? body,
-            CancellationToken ct, int? maxBytes = null)
+            CancellationToken ct, int? maxBytes = null, bool allowExplicitRetry = false)
         {
             using HttpRequestMessage request = await Build(method, path, body, ct).ConfigureAwait(false);
             // ResponseHeadersRead avoids ever reading a denial body. Keep
@@ -39,15 +40,28 @@ namespace PaRuX.Services
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(Http.Timeout);
             CancellationToken readToken = deadline.Token;
-            using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, readToken).ConfigureAwait(false);
-            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                throw new AuditReadDeniedException();
-            if (response.StatusCode != HttpStatusCode.OK)
-                throw new LocalAiException("Local audit response unavailable.");
-            if (maxBytes is { } limit)
-                await response.Content.LoadIntoBufferAsync(limit, readToken).ConfigureAwait(false);
-            return await response.Content.ReadFromJsonAsync<T>(cancellationToken: readToken).ConfigureAwait(false)
-                ?? throw new LocalAiException("Local audit response unavailable.");
+            try
+            {
+                using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, readToken).ConfigureAwait(false);
+                if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                    throw new AuditReadDeniedException();
+                if (response.StatusCode != HttpStatusCode.OK)
+                    throw new LocalAiException("Local audit response unavailable.");
+                if (maxBytes is { } limit)
+                    await response.Content.LoadIntoBufferAsync(limit, readToken).ConfigureAwait(false);
+                return await response.Content.ReadFromJsonAsync<T>(cancellationToken: readToken).ConfigureAwait(false)
+                    ?? throw new LocalAiException("Local audit response unavailable.");
+            }
+            catch (OperationCanceledException ex) when (allowExplicitRetry && !ct.IsCancellationRequested
+                && (readToken.IsCancellationRequested || ex.InnerException is TimeoutException))
+            {
+                throw new AuditReadInterruptedException();
+            }
+            catch (HttpRequestException ex) when (allowExplicitRetry && !ct.IsCancellationRequested
+                && ex.StatusCode is null && ex.HttpRequestError == HttpRequestError.ConnectionError)
+            {
+                throw new AuditReadInterruptedException();
+            }
         }
 
         public Task<List<WebhookDto>> ListWebhooksAsync(CancellationToken ct) => Get<List<WebhookDto>>("/api/v2/webhooks", ct);

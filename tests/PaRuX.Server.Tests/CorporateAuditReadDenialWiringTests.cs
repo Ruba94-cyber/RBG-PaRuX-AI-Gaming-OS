@@ -24,6 +24,32 @@ public sealed class CorporateAuditReadDenialWiringTests
         Assert.Contains("ResetEarlierAudit();\n            _auditList?.Children.Clear();", view.Replace("\r\n", "\n"));
     }
 
+    [Fact]
+    public void Only_an_interrupted_earlier_read_can_offer_manual_retry_for_the_same_visible_checkpoint()
+    {
+        string client = Source("Services", "OwnerRecordsClient.cs");
+        string view = Source("Views", "SettingsView.OwnerRecords.cs");
+        Assert.Equal(2, client.Split("allowExplicitRetry: true", StringSplitOptions.None).Length);
+        Assert.Contains("readToken.IsCancellationRequested", client);
+        Assert.Contains("ex.StatusCode is null && ex.HttpRequestError == HttpRequestError.ConnectionError", client);
+        Assert.Equal(2, client.Split("when (allowExplicitRetry && !ct.IsCancellationRequested",
+            StringSplitOptions.None).Length - 1);
+        int handler = view.IndexOf("private async Task ReviewEarlierAuditAsync", StringComparison.Ordinal);
+        Assert.True(handler >= 0);
+        string earlier = view[handler..view.IndexOf("private async Task RefreshAuditAsync", handler, StringComparison.Ordinal)];
+        Assert.Contains("ReferenceEquals(cursor, _auditEarlierCursor)", earlier);
+        int interrupted = earlier.IndexOf("catch (AuditReadInterruptedException)", StringComparison.Ordinal);
+        Assert.True(interrupted >= 0);
+        string retry = earlier[interrupted..earlier.IndexOf("catch (Exception)", interrupted, StringComparison.Ordinal)];
+        Assert.Contains("if (!IsCurrent()) return;", retry);
+        Assert.Contains("button.IsEnabled = true;", retry);
+        Assert.DoesNotContain("ShowEarlierAuditCursor(", retry);
+        Assert.DoesNotContain("SetAuditCategorySummary(", retry);
+        Assert.DoesNotContain("ReviewEarlierAuditAsync(", retry);
+        Assert.Contains("AuditVerifiedPageFilter.Capture(cursor, page)", earlier);
+        Assert.Contains("ShowEarlierAuditCursor(null);", earlier);
+    }
+
     internal static string Source(string folder, string file)
     {
         string? dir = AppContext.BaseDirectory;

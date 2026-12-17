@@ -939,6 +939,13 @@ namespace PaRuX.Views
             {
                 if (IsCurrent()) ClearDeniedAuditReview();
             }
+            catch (AuditReadInterruptedException)
+            {
+                if (!IsCurrent()) return;
+                button.IsEnabled = true;
+                status.Text = T("The local read was interrupted. Retry this page to verify the same checkpoint again.",
+                    "La lettura locale si è interrotta. Riprova questa pagina per verificare di nuovo lo stesso checkpoint.");
+            }
             catch (Exception)
             {
                 if (!IsCurrent()) return;
