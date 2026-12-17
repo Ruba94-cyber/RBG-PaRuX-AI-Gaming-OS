@@ -284,3 +284,55 @@ internal static class ComicCaptionInsertion
         return draft.InsertAfterWithCopiedCaption(source, after, panels[source - 1].ImagePrompt + "; " + imagePrompt);
     }
 }
+
+internal static class ComicVisualReuse
+{
+    internal static bool ValidDirection(string? value) =>
+        ComicStoryDraft.ValidLine(value, ComicStoryDraft.PanelFieldLimit(ComicPanelField.ImagePrompt))
+        && value!.IndexOfAny(['\u2028', '\u2029']) < 0 && value.Any(char.IsLetterOrDigit);
+
+    internal static ComicStoryDraft? Prepare(ComicStoryDraft? draft, int source, int destination, string? direction)
+    {
+        if (draft?.Panels is not { } panels || !draft.IsValid(panels.Length)
+            || source < 1 || source > panels.Length || destination < 1 || destination > panels.Length
+            || source == destination || !ValidDirection(direction)) return null;
+        string sourcePrompt = panels[source - 1].ImagePrompt;
+        if (string.Equals(sourcePrompt, direction, StringComparison.OrdinalIgnoreCase)) return null;
+        // Keep the source text verbatim. The user must supply the new direction,
+        // and the normal panel length/uniqueness rules still govern the result.
+        return draft.EditPanel(destination, ComicPanelField.ImagePrompt, sourcePrompt + "; " + direction);
+    }
+
+    private static bool Unique(Conversation owner, string id) =>
+        owner.Messages.Count(message => string.Equals(message.MessageId, id, StringComparison.OrdinalIgnoreCase)) == 1;
+
+    private static ChatMessage? ExactPredecessor(Conversation saved, string id) =>
+        !saved.IsIncognito && LocalStoryboardRenderArchive.IsCanonicalId(id) && Unique(saved, id)
+        && saved.Messages.LastOrDefault(message => message.Role == "assistant"
+            && message.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft
+            && ChatCharacterReferencePolicy.IsOwnedBy(saved, message)) is { IsStreaming: false, IsError: false } marker
+        && marker.MessageId == id ? marker : null;
+
+    internal static ComicStoryDraft? FromSaved(Conversation saved, string id, int source, int destination, string direction) =>
+        Prepare(ExactPredecessor(saved, id)?.ComicStory, source, destination, direction);
+
+    internal static bool MatchesSuffix(Conversation candidate, Conversation durable, string draftId,
+        int source, int destination, string direction, string requestId, string revisionId)
+    {
+        if (candidate.IsIncognito || candidate.Id != durable.Id || ExactPredecessor(durable, draftId) is not { } prior
+            || !LocalStoryboardRenderArchive.IsCanonicalId(requestId) || !LocalStoryboardRenderArchive.IsCanonicalId(revisionId)
+            || requestId == revisionId || requestId == draftId || revisionId == draftId
+            || !Unique(candidate, requestId) || !Unique(candidate, revisionId) || candidate.Messages is not { Count: >= 2 } rows
+            || rows[^2] is not { Role: "user", IsStreaming: false, IsError: false, Attachments.Count: 0 } request
+            || request.MessageId != requestId || request.CharacterReferenceAction != ChatCharacterReferencePolicy.StoryComicDiscussion
+            || !ChatCharacterReferencePolicy.IsOwnedBy(candidate, request)
+            || rows[^1] is not { Role: "assistant", IsStreaming: false, IsError: false, Attachments.Count: 0 } revision
+            || revision.MessageId != revisionId || revision.CharacterReferenceAction != ChatCharacterReferencePolicy.StoryComicDraft
+            || revision.CharacterStoryPromptEditId != draftId || !ChatCharacterReferencePolicy.IsOwnedBy(candidate, revision)
+            || revision.CharacterStoryLifecycleParentId != prior.CharacterStoryLifecycleParentId
+            || revision.CharacterReferenceDigest != prior.CharacterReferenceDigest || revision.ComicStoryBatchFields is not null
+            || revision.ComicStory is not { Panels: { } panels } draft || !draft.IsValid(panels.Length))
+            return false;
+        return ComicStoryChat.MatchesRequestDraft(draft, Prepare(prior.ComicStory, source, destination, direction));
+    }
+}

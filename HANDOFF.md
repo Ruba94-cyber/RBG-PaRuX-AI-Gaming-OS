@@ -1,3 +1,8 @@
+## 2026-12-17 — Reuse one comic visual description with explicit new direction
+
+- BIC-13: An exact saved-chat command reuses one existing panel's visual description verbatim as the prefix plus the user-supplied new visual direction. Only the destination description changes. Captions, order, original rendered images and prior drafts/undo remain intact. Decline missing or duplicate direction/over-limit, unsaved, ambiguous and retired selections. Save against the exact durable predecessor; this is the same local checkpoint used by other literal comic revisions, eligible for the next ordinary complete-conversation sync.
+- Validation: 150/150 source-linked checks, including 25 new route/field/undo cases and six real disposable SQLite cases, vs 119 existing plus one expected route invariant failure on the exact parent. Six changed C# inputs parse and active plan contract 7/7. Live WinUI, Android sync and actual images/continuity: NOT RUN.
+
 ## 2026-12-17 — Retain read-only access to the exact earlier Simple comparison
 
 - BIC-16: An interrupted status read can keep the previously observed exact completed-job pointer only for the same attested Core, view, catalog and exact file. The view labels it historical; comparison must verify it independently and no recommendation is offered until an explicit fresh status succeeds. Changed, malformed, retired or definitive refusal retires the pointer. No automatic retry or authority change.

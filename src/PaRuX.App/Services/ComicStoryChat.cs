@@ -6,10 +6,10 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null, bool RestorePreviousDraft = false, bool RenameTitle = false, bool EditContinuity = false, int? InsertAfter = null, bool ReplaceNarrative = false, int? SwapPanelWith = null, int? InsertBefore = null, int? CopyCaptionTo = null, bool SwapOnlyImagePrompts = false, bool RestorePanelFieldFromPrevious = false, string? PairedImagePrompt = null, bool SwapOnlyCaptions = false, int? InsertCopiedCaptionAfter = null, bool RequireSavedCharacter = false, bool DuplicatePanelWithVisualChange = false)
+internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null, bool RestorePreviousDraft = false, bool RenameTitle = false, bool EditContinuity = false, int? InsertAfter = null, bool ReplaceNarrative = false, int? SwapPanelWith = null, int? InsertBefore = null, int? CopyCaptionTo = null, bool SwapOnlyImagePrompts = false, bool RestorePanelFieldFromPrevious = false, string? PairedImagePrompt = null, bool SwapOnlyCaptions = false, int? InsertCopiedCaptionAfter = null, bool RequireSavedCharacter = false, bool DuplicatePanelWithVisualChange = false, int? ReuseVisualPromptIn = null)
 {
     internal bool RevisesText => ReviseEnding || ReviseNarrative || PanelRevision is not null;
-    internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue || SwapPanelWith.HasValue || CopyCaptionTo.HasValue || InsertCopiedCaptionAfter.HasValue || PairedImagePrompt is not null || RemovePanel || AppendPanel;
+    internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue || SwapPanelWith.HasValue || CopyCaptionTo.HasValue || ReuseVisualPromptIn.HasValue || InsertCopiedCaptionAfter.HasValue || PairedImagePrompt is not null || RemovePanel || AppendPanel;
     internal bool RevisesSavedDraft => RevisesText || EditsPanels || RestorePreviousDraft || RenameTitle || EditContinuity || ReplaceNarrative;
 }
 
@@ -312,9 +312,34 @@ internal static class ComicStoryChat
         return null;
     }
 
+    private static readonly Regex ReuseVisualTarget = new(
+        @"\A(?:reuse the image description from comic panel (?<from>[0-9]{1,2}) in panel (?<to>[0-9]{1,2}) with this visual change|riusa la descrizione dell['’]immagine della vignetta (?<from>[0-9]{1,2})(?: del fumetto)? nella vignetta (?<to>[0-9]{1,2}) con questa modifica visiva)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    internal static ComicStoryCommand? ParseVisualPromptReuse(string text)
+    {
+        text = text.Trim();
+        if (!text.StartsWith("Reuse the image description from comic panel ", StringComparison.OrdinalIgnoreCase)
+            && !text.StartsWith("Riusa la descrizione dell’immagine della vignetta ", StringComparison.OrdinalIgnoreCase)
+            && !text.StartsWith("Riusa la descrizione dell'immagine della vignetta ", StringComparison.OrdinalIgnoreCase))
+            return null;
+        ComicStoryCommand Invalid() => new(string.Empty, 0, Discuss: false, Valid: false, ReuseVisualPromptIn: 0);
+        int colon = text.IndexOf(':');
+        if (text.Length > 550 || colon < 0) return Invalid();
+        Match match = ReuseVisualTarget.Match(text[..colon]);
+        if (!match.Success || match.Groups["from"].Value[0] == '0' || match.Groups["to"].Value[0] == '0')
+            return Invalid();
+        int from = int.Parse(match.Groups["from"].Value, CultureInfo.InvariantCulture);
+        int to = int.Parse(match.Groups["to"].Value, CultureInfo.InvariantCulture);
+        string change = text[(colon + 1)..].Trim();
+        return new(change, from, Discuss: false, Valid: from != to && from <= ComicStoryDraft.MaximumPanels
+            && to <= ComicStoryDraft.MaximumPanels && ComicVisualReuse.ValidDirection(change), ReuseVisualPromptIn: to);
+    }
+
     internal static ComicStoryCommand? Parse(string text)
     {
         text = text.Trim();
+        if (ParseVisualPromptReuse(text) is { } reuseVisual) return reuseVisual;
         if (ParsePreviousPanelField(text) is { } restoreField) return restoreField;
         string exact = text.EndsWith('.') ? text[..^1] : text;
         if (exact.Equals("Restore the previous comic draft", StringComparison.OrdinalIgnoreCase)

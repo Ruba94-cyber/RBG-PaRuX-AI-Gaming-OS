@@ -676,6 +676,16 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 && ComicCaptionInsertion.MatchesSuffix(candidate, durable, draftId, source, after, imagePrompt,
                     requestId, revisionId, keepSourcePrompt));
 
+        // Match other literal comic revisions: only checkpoint locally here; a later
+        // ordinary sync save serializes the entire conversation, including this revision.
+        // The exact prior path and branches already match, so do not prune unrelated media.
+        internal static bool SaveComicVisualReuse(Conversation conversation, NamedStoryboardCheckpoint checkpoint,
+            string draftId, int source, int destination, string direction, string requestId, string revisionId, Func<bool> ownsWrite) =>
+            SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
+                ownsWrite() && MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 2)
+                && ComicVisualReuse.MatchesSuffix(candidate, durable, draftId, source, destination, direction, requestId, revisionId),
+                retainSupersededPath: false, confirmExactWrite: ownsWrite);
+
         internal static bool SaveComicStoryboardAppend(Conversation conversation, NamedStoryboardCheckpoint checkpoint,
             ChatCharacterReferencePolicy.Storyboard reviewed, ComicStoryboardBridge.AppendReview append, string sceneId) =>
             SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>

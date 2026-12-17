@@ -167,6 +167,7 @@ public sealed partial class ChatSession
         int? moveTo = command.MovePanelTo;
         int? swapWith = command.SwapPanelWith;
         int? copyCaptionTo = command.CopyCaptionTo;
+        int? reuseVisualIn = command.ReuseVisualPromptIn;
         int? insertCopiedCaption = command.InsertCopiedCaptionAfter;
         bool duplicatePanel = command.DuplicatePanelWithVisualChange;
         bool OwnsDuplicateVisit() => ReferenceEquals(owner, Conversation) && ConversationRevision == ownerRevision
@@ -174,7 +175,7 @@ public sealed partial class ChatSession
         bool restorePanelField = command.RestorePanelFieldFromPrevious;
         bool fromChatPair = command.PairedImagePrompt is not null;
         pairedImagePrompt ??= command.PairedImagePrompt;
-        void Refuse(string text) => RecordStoryNotice(text, error: true, persist: !command.RequireSavedCharacter && !duplicatePanel);
+        void Refuse(string text) => RecordStoryNotice(text, error: true, persist: !command.RequireSavedCharacter && !duplicatePanel && !reuseVisualIn.HasValue);
         if (IsBusy || _characterIntake || GamingManager.Current.IsActive || !PreparedReviewCurrent()) return false;
         bool DiscussionMatches() => discussionMode is null ? _comicDiscussion is null : MatchesComicDiscussion(discussionMode);
         if (owner.IsIncognito || incompatibleInput || !command.Valid || !DiscussionMatches())
@@ -215,6 +216,9 @@ public sealed partial class ChatSession
                 : command.RemovePanel
                 ? T("In a saved chat, use “Remove comic panel 2” without attachments or a skill.",
                     "In una chat salvata, usa «Rimuovi la vignetta 2 dal fumetto» senza allegati o skill.")
+                : reuseVisualIn.HasValue
+                ? T("Use “Reuse the image description from comic panel 1 in panel 2 with this visual change: side angle” in the saved chat, without attachments or a skill.",
+                    "Usa «Riusa la descrizione dell’immagine della vignetta 1 nella vignetta 2 con questa modifica visiva: inquadratura laterale» nella chat salvata, senza allegati o skill.")
                 : copyCaptionTo.HasValue
                 ? T("In a saved chat, use “Copy the caption from comic panel 2 to panel 3” without attachments or a skill.",
                     "In una chat salvata, usa «Copia la didascalia della vignetta 2 del fumetto nella vignetta 3» senza allegati o skill.")
@@ -249,6 +253,22 @@ public sealed partial class ChatSession
         ComicStoryDraft? restorePrevious = restorePanelField && parent is not null
             ? ComicPreviousDraft.Resolve(owner, parent, requireUnchangedPinEvent: true) : null;
         ComicStoryDraft? duplicateSnapshot = duplicatePanel ? ComicStoryChat.CaptureRequestDraft(draft) : null;
+        ComicStoryDraft? visualSnapshot = reuseVisualIn.HasValue && draft is { Panels: { } visualPanels } && draft.IsValid(visualPanels.Length)
+            ? ComicStoryChat.CaptureRequestDraft(draft) : null;
+        string VisualReuseRefusal() => T("The exact saved edit could not be confirmed. Use two current panels and a new visual direction that fits. No text or image changed.",
+            "Non è stato possibile confermare la modifica salvata. Usa due vignette correnti e una nuova direzione visiva entro il limite. Nessun testo o immagine è cambiato.");
+        bool OwnsVisualReuse()
+        {
+            if (!OwnsDuplicateVisit() || parent is null || parent.MessageId != parentId || !owner.Messages.Contains(parent)
+                || !ReferenceEquals(parent.ComicStory, draft) || !ReferenceEquals(_comicDiscussion, discussionMode)
+                || !ComicStoryChat.MatchesRequestDraft(parent.ComicStory, visualSnapshot)
+                || !ReferenceEquals(pin, ChatCharacterReferencePolicy.CurrentComicPin(owner)))
+                return false;
+            var (liveImage, liveDigest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
+            return liveImage?.Id == pinId && liveDigest == digest
+                && parent.CharacterStoryLifecycleParentId == pinId && parent.CharacterReferenceDigest == digest;
+        }
+
         bool matchesSavedCharacter = false;
         ComicStoryDraft? updated = preparedStoryChanges is not null ? preparedStoryChanges.ApplyTo(draft)
             : command.RequireSavedCharacter
@@ -267,6 +287,7 @@ public sealed partial class ChatSession
             : command.InsertAfter is { } anchor ? draft?.InsertPanelAfter(anchor, command.Text, command.AppendImagePrompt)
             : command.AppendPanel ? draft?.AppendPanel(command.Text, command.AppendImagePrompt)
             : command.RemovePanel ? draft?.RemovePanel(command.Count)
+            : reuseVisualIn is { } visualTarget ? ComicVisualReuse.Prepare(visualSnapshot, command.Count, visualTarget, command.Text)
             : copyCaptionTo is { } copyTarget ? draft?.CopyPanelCaption(command.Count, copyTarget)
             : swapWith is { } other
             ? (command.SwapOnlyCaptions ? draft?.SwapPanelCaptions(command.Count, other)
@@ -319,6 +340,7 @@ public sealed partial class ChatSession
                 : command.RemovePanel
                 ? T("Use a panel from the current draft with at least two panels and an unchanged reference. Nothing was removed.",
                     "Serve una vignetta della bozza corrente, con almeno due vignette e un riferimento invariato. Non è stato rimosso nulla.")
+                : reuseVisualIn.HasValue ? VisualReuseRefusal()
                 : copyCaptionTo.HasValue
                 ? T("Both panels must be in the current draft with different captions and an unchanged reference. Nothing was copied.",
                     "Le due vignette devono essere nella bozza corrente, con didascalie diverse e un riferimento invariato. Non è stato copiato nulla.")
@@ -376,6 +398,9 @@ public sealed partial class ChatSession
             : command.RemovePanel
             ? T($"Removed panel {command.Count} from a new text draft. The narrative still may mention that panel. The previous draft and images were kept.",
                 $"Vignetta {command.Count} rimossa da una nuova bozza testuale. Il racconto potrebbe ancora citarla. La bozza precedente e le immagini sono rimaste invariate.")
+            : reuseVisualIn is { } reusedIn
+            ? T($"Updated only the image description for panel {reusedIn} using panel {command.Count} and your visual change. Captions and the previous draft were kept. Existing images are unchanged; a new image would require an explicit render.",
+                $"È cambiata solo la descrizione dell’immagine della vignetta {reusedIn}, usando la vignetta {command.Count} e la tua modifica visiva. Didascalie e bozza precedente sono rimaste invariate. Le immagini esistenti non sono cambiate: per una nuova immagine serve una richiesta esplicita.")
             : copyCaptionTo is { } copiedTo
             ? T($"Copied only the caption from panel {command.Count} to panel {copiedTo}. The image descriptions and previous draft were kept. No image was reused or generated.",
                 $"È stata copiata solo la didascalia dalla vignetta {command.Count} alla vignetta {copiedTo}. Le descrizioni e la bozza precedente sono rimaste invariate. Nessuna immagine è stata riutilizzata o generata.")
@@ -429,6 +454,9 @@ public sealed partial class ChatSession
                 ? T("Add a comic panel: ", "Aggiungi una vignetta al fumetto: ") + command.Text + " | " + command.AppendImagePrompt
                 : command.RemovePanel
                 ? T($"Remove comic panel {command.Count}.", $"Rimuovi la vignetta {command.Count} dal fumetto.")
+                : reuseVisualIn is { } visualDestination
+                ? T($"Reuse the image description from comic panel {command.Count} in panel {visualDestination} with this visual change: ",
+                    $"Riusa la descrizione dell’immagine della vignetta {command.Count} nella vignetta {visualDestination} con questa modifica visiva: ") + command.Text
                 : copyCaptionTo is { } captionTarget
                 ? T($"Copy the caption from comic panel {command.Count} to panel {captionTarget}.",
                     $"Copia la didascalia della vignetta {command.Count} del fumetto nella vignetta {captionTarget}.")
@@ -476,6 +504,7 @@ public sealed partial class ChatSession
                 || parent.MessageId != parentId || !ReferenceEquals(parent.ComicStory, draft)
                 || (fromChatPair && !ComicStoryChat.MatchesRequestDraft(parent.ComicStory, pairSnapshot))
                 || (duplicatePanel && !ComicStoryChat.MatchesRequestDraft(parent.ComicStory, duplicateSnapshot))
+                || (reuseVisualIn.HasValue && !OwnsVisualReuse())
                 || (restorePanelField && (parent.CharacterStoryPromptEditId != precedingId
                     || !ComicStoryChat.MatchesRequestDraft(parent.ComicStory, restoreCurrent)
                     || !ComicStoryChat.MatchesRequestDraft(
@@ -499,13 +528,30 @@ public sealed partial class ChatSession
                     return false;
             }
 
+            HistoryStore.NamedStoryboardCheckpoint? visualCheckpoint = null;
+            if (reuseVisualIn is { } visualAnchor)
+            {
+                visualCheckpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true);
+                if (visualCheckpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, visualCheckpoint)
+                    || !ComicStoryChat.MatchesRequestDraft(updated, ComicVisualReuse.FromSaved(
+                        visualCheckpoint.Conversation, parentId!, command.Count, visualAnchor, command.Text))
+                    || !OwnsVisualReuse())
+                {
+                    if (OwnsVisualReuse()) Refuse(VisualReuseRefusal());
+                    return false;
+                }
+            }
+
             owner.Messages.Add(request);
             owner.Messages.Add(revision);
             bool saved = false;
             try
             {
                 if (PreparedReviewCurrent() && (!duplicatePanel || OwnsDuplicateVisit()))
-                    saved = insertionCheckpoint is not null && insertCopiedCaption is { } committedAnchor
+                    saved = reuseVisualIn is { } committedVisual
+                        ? visualCheckpoint is not null && HistoryStore.SaveComicVisualReuse(owner, visualCheckpoint, parentId!,
+                            command.Count, committedVisual, command.Text, request.MessageId!, revision.MessageId!, OwnsVisualReuse)
+                        : insertionCheckpoint is not null && insertCopiedCaption is { } committedAnchor
                         ? HistoryStore.SaveComicCaptionInsertion(owner, insertionCheckpoint, parentId!, command.Count,
                             committedAnchor, command.AppendImagePrompt, request.MessageId!, revision.MessageId!, duplicatePanel)
                         : HistoryStore.Save(owner, localCheckpoint: true);
@@ -518,7 +564,11 @@ public sealed partial class ChatSession
                     owner.Messages.Remove(request);
                 }
             }
-            if (!saved) return false;
+            if (!saved)
+            {
+                if (reuseVisualIn.HasValue && OwnsVisualReuse()) Refuse(VisualReuseRefusal());
+                return false;
+            }
             if (discussionMode is not null && ReferenceEquals(_comicDiscussion, discussionMode))
                 _comicDiscussion = discussionMode.RebindAfterSavedRevision(owner, revision, pin, pinId, digest);
         }
@@ -537,9 +587,9 @@ public sealed partial class ChatSession
 
         try
         {
-            if (duplicatePanel && !OwnsDuplicateVisit()) return true;
+            if ((duplicatePanel || reuseVisualIn.HasValue) && !OwnsDuplicateVisit()) return true;
             MessageAdded?.Invoke(request);
-            if (duplicatePanel ? OwnsDuplicateVisit() : ReferenceEquals(owner, Conversation))
+            if (duplicatePanel || reuseVisualIn.HasValue ? OwnsDuplicateVisit() : ReferenceEquals(owner, Conversation))
             {
                 MessageAdded?.Invoke(revision);
                 if (discussionMode is not null) RaiseState();
