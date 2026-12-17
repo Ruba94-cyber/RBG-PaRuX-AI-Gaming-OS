@@ -392,28 +392,10 @@ public sealed class RuntimeTokenCounter
 
         try
         {
-            string modelPath = string.Empty;
-            if (!string.IsNullOrWhiteSpace(explicitModelPath) && File.Exists(explicitModelPath))
-            {
-                modelPath = explicitModelPath;
-            }
-            else if (HotModelPoolCatalog.TryGetPathForAlias(alias, out string poolModelPath) && File.Exists(poolModelPath))
-            {
-                modelPath = poolModelPath;
-            }
-            else if ((alias.Length == 0 || string.Equals(alias, "local-default", StringComparison.OrdinalIgnoreCase))
-                && HotModelPoolCatalog.TryGetDefaultAlias(out string defaultAlias)
-                && HotModelPoolCatalog.TryGetPathForAlias(defaultAlias, out string defaultPath)
-                && File.Exists(defaultPath))
-            {
-                modelPath = defaultPath;
-            }
-            else
-            {
-                modelPath = ReadTrimmed(LocalAiPaths.ActiveModelPathFile);
-            }
+            string? modelPath = SelectTokenizerModelPath(alias, explicitModelPath, HotModelPoolCatalog.ReadTokenizerRoutes,
+                () => ReadTrimmed(LocalAiPaths.ActiveModelPathFile), File.Exists);
             string backendIdentity = ResolveManagedBackendIdentity();
-            if (modelPath.Length == 0 || !File.Exists(modelPath))
+            if (modelPath is null)
                 return "managed-alias:" + alias + "|model=unresolved|" + backendIdentity;
 
             var file = new FileInfo(modelPath);
@@ -427,6 +409,46 @@ public sealed class RuntimeTokenCounter
         {
             return "managed-alias:" + alias + "|identity=unresolved";
         }
+    }
+
+    // A missing explicitly selected file or a mismatching pool alias is not
+    // permission to bind a different tokenizer to the same process identity.
+    // Unknown paths still permit non-shared per-call measurements.
+    internal static string? SelectTokenizerModelPath(string alias, string? explicitModelPath,
+        Func<IReadOnlyList<HotModelPoolCatalog.Entry>?> readPool, Func<string> readActive, Func<string, bool> exists)
+    {
+        bool explicitReview = !string.IsNullOrWhiteSpace(explicitModelPath);
+        if (explicitReview && !exists(explicitModelPath!)) return null;
+
+        IReadOnlyList<HotModelPoolCatalog.Entry>? pool = readPool();
+        if (pool is null) return null;
+        if (pool.Count == 0)
+        {
+            string path = explicitReview ? explicitModelPath! : readActive();
+            return !string.IsNullOrWhiteSpace(path) && exists(path) ? path : null;
+        }
+        // Use one pool snapshot for alias, default and conflict checks. A row
+        // does not attest live residency, but it does rule out fallback to the
+        // unrelated single-model marker while the router is known.
+        if (pool.Any(row => row is null || string.IsNullOrWhiteSpace(row.Alias)
+                || string.IsNullOrWhiteSpace(row.ModelPath))) return null;
+        HotModelPoolCatalog.Entry[] matches = pool.Where(row =>
+            string.Equals(row.Alias, alias, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        if (matches.Length > 1) return null;
+        HotModelPoolCatalog.Entry? selected = matches.SingleOrDefault();
+        if (selected is null && (alias.Length == 0 || string.Equals(alias, "local-default", StringComparison.OrdinalIgnoreCase)))
+        {
+            HotModelPoolCatalog.Entry[] pinned = pool.Where(row => row.ManualPinned).Take(2).ToArray();
+            if (pinned.Length > 1) return null;
+            selected = pinned.SingleOrDefault() ?? pool[0];
+            if (pool.Count(row => string.Equals(row.Alias, selected.Alias, StringComparison.OrdinalIgnoreCase)) != 1)
+                return null;
+        }
+        if (selected is null || !exists(selected.ModelPath)) return null;
+        if (explicitReview && !string.Equals(Path.GetFullPath(explicitModelPath!), Path.GetFullPath(selected.ModelPath),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            return null;
+        return selected.ModelPath;
     }
 
     /// <summary>

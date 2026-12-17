@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep shared tokenizer accounting in the exact model route
+
+The tokenizer cache no longer uses an unrelated active marker when a selected path is missing or a bounded router snapshot cannot prove the alias, default or file. Known router absence keeps the existing single-model fallback; an unknown identity only allows per-call measurement. Exact inert selection and metadata cases passed 20/20 vs 4/20 on the prior fallback through the differential harness. Three complete C# files parsed cleanly and release-plan contracts passed 7/7. No live model, files, process, network or native inference ran.
+
+Base `2685c9855`.
+
 ## 2026-12-17 — Distinguish a partially observed Gallery from a complete refresh
 
 The existing Gallery reports a bounded localized partial outcome when the local directory, artifact list or version-detail observations fail. It retains the current request fence and collected cards without exposing raw exception details. Five inert exact method scenarios passed vs 1/5, and six source wiring cases passed vs 5/6; two complete C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI, actual Core, file scan or decoder ran.

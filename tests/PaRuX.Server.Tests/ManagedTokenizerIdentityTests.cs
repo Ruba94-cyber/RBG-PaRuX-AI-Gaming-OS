@@ -201,6 +201,77 @@ public sealed class ManagedTokenizerIdentityTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("absent", 0)]
+    [InlineData("two-rows", 2)]
+    [InlineData("unable", null)]
+    [InlineData("malformed", null)]
+    [InlineData("duplicate-entries", null)]
+    [InlineData("oversized", null)]
+    [InlineData("empty-existing", null)]
+    public void Router_state_admits_only_known_absence_or_a_bounded_route_snapshot(string mode, int? count)
+    {
+        var observed = HotModelPoolCatalog.ReadTokenizerRoutesCore(() => mode switch
+        {
+            "absent" => throw new FileNotFoundException(),
+            "unable" => throw new UnauthorizedAccessException(),
+            "malformed" => StreamFor("{"),
+            "duplicate-entries" => StreamFor("""{"entries":[],"entries":[]}"""),
+            "empty-existing" => StreamFor("""{"entries":[]}"""),
+            "oversized" => StreamFor(new string(' ', 33 * 1024)),
+            _ => StreamFor("""{"entries":[{"modelPath":"one.gguf","alias":"one"},{"modelPath":"two.gguf","alias":"two"}]}"""),
+        });
+        Assert.Equal(count, observed?.Count);
+
+        static Stream StreamFor(string contents) => new MemoryStream(System.Text.Encoding.UTF8.GetBytes(contents));
+    }
+
+    [Theory]
+    [InlineData("missing-explicit", null)]
+    [InlineData("explicit-matches", "pool-b.gguf")]
+    [InlineData("explicit-conflicts", null)]
+    [InlineData("unknown-alias", null)]
+    [InlineData("unreadable-pool", null)]
+    [InlineData("missing-pool-file", null)]
+    [InlineData("duplicate-alias", null)]
+    [InlineData("duplicate-default", null)]
+    [InlineData("competing-pins", null)]
+    [InlineData("exact-alias", "pool-b.gguf")]
+    [InlineData("pinned-default", "pool-b.gguf")]
+    [InlineData("ordinary-active", "active.gguf")]
+    [InlineData("ordinary-explicit", "pool-b.gguf")]
+    public void Shared_tokenizer_identity_cannot_borrow_a_different_model_file(string scenario, string? expected)
+    {
+        var pool = new[] { new HotModelPoolCatalog.Entry("pool-a.gguf", "alias-a", 1, true),
+            new HotModelPoolCatalog.Entry("pool-b.gguf", "alias-b", 1, true) { ManualPinned = true } };
+        string alias = "alias-b";
+        string? explicitPath = null;
+        int poolReads = 0, activeReads = 0;
+        var available = new HashSet<string>(StringComparer.Ordinal)
+            { "active.gguf", "pool-a.gguf", "pool-b.gguf" };
+        switch (scenario)
+        {
+            case "missing-explicit": explicitPath = "missing.gguf"; break;
+            case "explicit-matches": explicitPath = "pool-b.gguf"; break;
+            case "explicit-conflicts": explicitPath = "pool-a.gguf"; break;
+            case "unknown-alias": alias = "unlisted"; break;
+            case "missing-pool-file": available.Remove("pool-b.gguf"); break;
+            case "duplicate-alias": pool[0] = pool[0] with { Alias = "ALIAS-B" }; break;
+            case "duplicate-default": alias = "local-default"; pool[0] = pool[0] with { Alias = "ALIAS-B" }; break;
+            case "competing-pins": alias = "local-default"; pool[0] = pool[0] with { ManualPinned = true }; break;
+            case "pinned-default": alias = "local-default"; break;
+            case "ordinary-active": pool = []; break;
+            case "ordinary-explicit": pool = []; explicitPath = "pool-b.gguf"; break;
+        }
+        string? resolved = RuntimeTokenCounter.SelectTokenizerModelPath(alias, explicitPath,
+            () => { poolReads++; return scenario == "unreadable-pool" ? null : pool; },
+            () => { activeReads++; return "active.gguf"; },
+            available.Contains);
+        Assert.Equal(expected, resolved);
+        Assert.Equal(scenario == "missing-explicit" ? 0 : 1, poolReads);
+        Assert.Equal(scenario == "ordinary-active" ? 1 : 0, activeReads);
+    }
+
     [Fact]
     public void ClearCache_resets_token_counter_cache()
     {

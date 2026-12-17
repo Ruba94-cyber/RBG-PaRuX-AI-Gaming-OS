@@ -313,18 +313,26 @@ public static class HotModelPoolCatalog
     }
 
     /// <summary>Read bounded route metadata only. Membership is not a loaded-model claim.</summary>
-    internal static IReadOnlyList<Entry> ReadResidencyRoutes()
+    internal static IReadOnlyList<Entry> ReadResidencyRoutes() => ReadTokenizerRoutes() ?? Array.Empty<Entry>();
+
+    /// <summary>Null is unreadable/corrupt; empty is the known absence of a router state file.</summary>
+    // State publication replaces the named file; do not obstruct that writer.
+    internal static IReadOnlyList<Entry>? ReadTokenizerRoutes() =>
+        ReadTokenizerRoutesCore(() => new FileStream(StatePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete));
+
+    internal static IReadOnlyList<Entry>? ReadTokenizerRoutesCore(Func<Stream> open)
     {
         try
         {
-            // State publication replaces the named file; do not obstruct that writer.
-            using var file = new FileStream(StatePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using var file = open();
             using var bounded = new BoundedReadStream(file, 32 * 1024);
             return JsonSerializer.Deserialize<ActiveState>(bounded, ResidencyReadOptions)?.Entries is { Count: >= 2 and <= MaxModels } routes
-                ? routes : Array.Empty<Entry>();
+                ? routes : null;
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         { return Array.Empty<Entry>(); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        { return null; }
     }
 
     private static readonly JsonSerializerOptions ResidencyReadOptions = new(JsonSerializerDefaults.Web)
