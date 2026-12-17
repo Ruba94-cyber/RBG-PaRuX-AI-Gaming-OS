@@ -277,6 +277,64 @@ public sealed class CorporateAuditCategorySummaryTests
         Assert.Equal(new[] { 2 }, reviewed.RowsFor(null, "", "1970-01-02").Select(row => row.Sequence));
     }
 
+    [Theory]
+    [InlineData("1970-01-02..1970-01-03", true)]
+    [InlineData("1970-01-03..1970-01-02", false)]
+    [InlineData("1970-01-02...1970-01-03", false)]
+    [InlineData("1970-01-02 ..1970-01-03", false)]
+    [InlineData("1970-01-02..1970-02-30", false)]
+    public void Date_range_intersects_both_verified_windows_and_only_observed_utc(string range, bool valid)
+    {
+        var cursor = AuditHistoryCursor.FromLatest(Snapshot(104))!;
+        var page = Page(cursor, AuditHistoryCategory.Backup);
+        var rows = new AuditVerifiedHistoryRow[]
+        {
+            new(4, DateTime.UnixEpoch.AddDays(2).AddHours(23), AuditHistoryCategory.Backup),
+            new(3, DateTime.SpecifyKind(DateTime.UnixEpoch.AddDays(1), DateTimeKind.Local), AuditHistoryCategory.Backup),
+            new(2, DateTime.UnixEpoch.AddDays(1), AuditHistoryCategory.Access),
+            new(1, DateTime.UnixEpoch.AddDays(3), AuditHistoryCategory.Backup)
+        };
+        var earlier = AuditVerifiedPageFilter.Capture(cursor, page with { Rows = rows })!;
+        var recent = AuditVerifiedRecentFilter.Capture(rows.Select(row => new AuditEntry
+        {
+            Sequence = row.Sequence,
+            TimestampUtc = row.TimestampUtc,
+            Action = row.Category == AuditHistoryCategory.Backup ? "backup.export" : "access.denied"
+        }).ToArray())!;
+        Assert.Equal(valid, AuditReviewRowSelection.TryParse(null, range, out _));
+        var expected = valid ? new[] { 4, 2 } : Array.Empty<int>();
+        Assert.Equal(expected, earlier.RowsFor(null, utcDay: range).Select(row => row.Sequence));
+        Assert.Equal(expected.Select(sequence => (long)sequence), recent.RowsFor(null, utcDay: range).Select(row => row.Sequence));
+        Assert.Equal(valid ? new[] { 4 } : Array.Empty<int>(),
+            earlier.RowsFor(AuditHistoryCategory.Backup, "#4", range).Select(row => row.Sequence));
+        Assert.Equal(valid ? "#4 · 1970-01-03T23:00:00.0000000Z · Backup" : null,
+            earlier.BuildRedactedCopy(AuditHistoryCategory.Backup, "#4", range));
+        Assert.Empty(earlier.RowsFor(null, "#3", range));
+        Assert.Empty(recent.RowsFor(null, "#1", range));
+    }
+
+    [Fact]
+    public void Current_verified_panels_explain_invalid_filters_without_expanding_the_window()
+    {
+        const string viewPath = "src/PaRuX.App/Views/SettingsView.OwnerRecords.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, viewPath))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, viewPath));
+        string recent = view[view.IndexOf("private void ShowAuditRows(", StringComparison.Ordinal)
+            ..view.IndexOf("private void AddEarlierAuditControls(", StringComparison.Ordinal)];
+        string earlier = view[view.IndexOf("private void ShowEarlierAuditPage(", StringComparison.Ordinal)
+            ..view.IndexOf("private void ShowEarlierAuditCursor(", StringComparison.Ordinal)];
+        foreach (string panel in new[] { recent, earlier })
+        {
+            Assert.Contains("!OwnsAuditVisit(visit)", panel);
+            Assert.Contains("YYYY-MM-DD..YYYY-MM-DD (inclusive)", panel);
+            Assert.Contains("AuditReviewRowSelection.TryParse(entryNumber.Text, utcDay.Text, out _)", panel);
+            Assert.Contains(": InvalidAuditFilters();", panel);
+            Assert.DoesNotContain("OwnerRecordsClient", panel);
+        }
+    }
+
     [Fact]
     public void Earlier_page_timestamp_matches_the_copy_and_does_not_infer_a_timezone()
     {

@@ -273,17 +273,21 @@ internal sealed class AuditVerifiedRecentFilter
 }
 
 /// <summary>Exact local selectors for rows already returned by a verified audit read.</summary>
-internal readonly record struct AuditReviewRowSelection(long? Number, DateOnly? Day)
+internal readonly record struct AuditReviewRowSelection(long? Number, DateOnly? FirstDay, DateOnly? LastDay)
 {
     internal static bool TryParse(string? entryNumber, string? utcDay, out AuditReviewRowSelection filters)
     {
         filters = default;
-        DateOnly? day = null;
+        DateOnly? firstDay = null, lastDay = null;
         if (!string.IsNullOrEmpty(utcDay))
         {
-            if (utcDay.Length != 10 || !DateOnly.TryParseExact(utcDay, "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out DateOnly parsed)) return false;
-            day = parsed;
+            ReadOnlySpan<char> dateText = utcDay.AsSpan();
+            if (dateText.Length is not (10 or 22) || !TryReadDate(dateText[..10], out DateOnly first)) return false;
+            DateOnly last = first;
+            if (dateText.Length == 22 && (!dateText.Slice(10, 2).SequenceEqual("..")
+                || !TryReadDate(dateText[12..], out last) || last < first)) return false;
+            firstDay = first;
+            lastDay = last;
         }
 
         long? number = null;
@@ -298,13 +302,21 @@ internal readonly record struct AuditReviewRowSelection(long? Number, DateOnly? 
             number = parsed;
         }
 
-        filters = new(number, day);
+        filters = new(number, firstDay, lastDay);
         return true;
     }
 
-    internal bool Matches(long sequence, DateTime timestamp) =>
-        (Number is null || sequence == Number)
-        && (Day is null || ActivityLogReviewWindow.HasObservedUtcTimestamp(timestamp) && DateOnly.FromDateTime(timestamp) == Day);
+    private static bool TryReadDate(ReadOnlySpan<char> text, out DateOnly value) =>
+        DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out value);
+
+    internal bool Matches(long sequence, DateTime timestamp)
+    {
+        if (Number is long exact && sequence != exact) return false;
+        if (FirstDay is not DateOnly first) return true;
+        if (LastDay is not DateOnly last || !ActivityLogReviewWindow.HasObservedUtcTimestamp(timestamp)) return false;
+        DateOnly day = DateOnly.FromDateTime(timestamp);
+        return day >= first && day <= last;
+    }
 }
 
 /// <summary>One explicit lookup before the verified recent window. It does not move the paging cursor.</summary>

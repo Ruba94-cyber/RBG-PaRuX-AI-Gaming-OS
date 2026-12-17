@@ -642,13 +642,13 @@ namespace PaRuX.Views
             AutomationProperties.SetHelpText(entryNumber, T(
                 "Enter the exact number shown after #, or clear this field to show all matching recent entries.",
                 "Inserisci il numero esatto mostrato dopo # o cancella il campo per mostrare tutte le voci recenti corrispondenti."));
-            string utcLabel = T("UTC day in recent entries (YYYY-MM-DD)", "Giorno UTC nelle voci recenti (AAAA-MM-GG)");
+            string utcLabel = T("UTC date or range in recent entries", "Data o intervallo UTC nelle voci recenti");
             var utcDay = new TextBox { Header = utcLabel, MaxLength = 32 };
             AutomationProperties.SetName(utcDay, utcLabel);
             AutomationProperties.SetAutomationId(utcDay, "Settings_AuditLog_Recent_UtcDay");
             AutomationProperties.SetHelpText(utcDay, T(
-                "Matches observed UTC times only. The date filter shows matching timestamps in UTC. Clear to show all dates.",
-                "Corrisponde solo alle ore UTC osservate. Il filtro data mostra gli orari corrispondenti in UTC. Cancella per mostrare tutte le date."));
+                "Enter YYYY-MM-DD or YYYY-MM-DD..YYYY-MM-DD (inclusive). Only observed UTC times match; clear for all dates.",
+                "Inserisci AAAA-MM-GG o AAAA-MM-GG..AAAA-MM-GG (estremi inclusi). Corrispondono solo le ore UTC osservate; cancella per vedere tutte le date."));
             var count = Line(string.Empty, 0.8);
             AutomationProperties.SetLiveSetting(count, AutomationLiveSetting.Polite);
             var rows = new StackPanel { Spacing = 6 };
@@ -666,8 +666,10 @@ namespace PaRuX.Views
                 var visible = projection.RowsFor(selected, entryNumber.Text, utcDay.Text);
                 rows.Children.Clear();
                 AddRows(rows, visible, numbered: true, showUtc: utcDay.Text.Length > 0);
-                count.Text = T($"Showing {visible.Count} of {projection.Count} recent verified entries.",
-                    $"Mostrate {visible.Count} di {projection.Count} voci recenti verificate.");
+                count.Text = AuditReviewRowSelection.TryParse(entryNumber.Text, utcDay.Text, out _)
+                    ? T($"Showing {visible.Count} of {projection.Count} recent verified entries.",
+                        $"Mostrate {visible.Count} di {projection.Count} voci recenti verificate.")
+                    : InvalidAuditFilters();
             }
             filter.SelectionChanged += (_, _) => ShowSelection();
             entryNumber.TextChanged += (_, _) => ShowSelection();
@@ -931,13 +933,13 @@ namespace PaRuX.Views
                 "Enter the exact number shown after #. Clear to show all entries in the selected category.",
                 "Inserisci il numero esatto mostrato dopo #. Cancella il campo per vedere tutte le voci della categoria selezionata."));
             panel.Children.Add(entryNumber);
-            string utcDayLabel = T("UTC day on this page (YYYY-MM-DD)", "Giorno UTC in questa pagina (AAAA-MM-GG)");
+            string utcDayLabel = T("UTC date or range on this page", "Data o intervallo UTC in questa pagina");
             var utcDay = new TextBox { Header = utcDayLabel, MaxLength = 32 };
             AutomationProperties.SetName(utcDay, utcDayLabel);
             AutomationProperties.SetAutomationId(utcDay, "Settings_AuditLog_Earlier_UtcDay");
             AutomationProperties.SetHelpText(utcDay, T(
-                "Shows only entries with an observed UTC time on this date. Clear to show all dates in the selected category.",
-                "Mostra solo le voci con un’ora UTC osservata in questa data. Cancella il campo per vedere tutte le date nella categoria selezionata."));
+                "Enter YYYY-MM-DD or YYYY-MM-DD..YYYY-MM-DD (inclusive). Only observed UTC times match; clear for all dates.",
+                "Inserisci AAAA-MM-GG o AAAA-MM-GG..AAAA-MM-GG (estremi inclusi). Corrispondono solo le ore UTC osservate; cancella per vedere tutte le date."));
             panel.Children.Add(utcDay);
 
             var count = Line(string.Empty, 0.8);
@@ -952,8 +954,10 @@ namespace PaRuX.Views
                 if (!OwnsAuditVisit(visit) || !panel.Children.Contains(filter) || index < 0 || index > categories.Count) return;
                 _auditEarlierCategory = index == 0 ? null : categories[index - 1];
                 var visible = page.RowsFor(_auditEarlierCategory, entryNumber.Text, utcDay.Text);
-                count.Text = T($"Showing {visible.Count} of {page.Count} verified entries on this page.",
-                    $"Mostrate {visible.Count} di {page.Count} voci verificate in questa pagina.");
+                count.Text = AuditReviewRowSelection.TryParse(entryNumber.Text, utcDay.Text, out _)
+                    ? T($"Showing {visible.Count} of {page.Count} verified entries on this page.",
+                        $"Mostrate {visible.Count} di {page.Count} voci verificate in questa pagina.")
+                    : InvalidAuditFilters();
                 rows.Children.Clear();
                 foreach (AuditVerifiedHistoryRow row in visible)
                 {
@@ -1013,6 +1017,9 @@ namespace PaRuX.Views
 
             RefreshRowsAndCopy();
         }
+
+        private string InvalidAuditFilters() => T("Enter a valid entry number or UTC date range.",
+            "Inserisci un numero di voce o un intervallo di date UTC valido.");
 
         private void ShowEarlierAuditCursor(AuditHistoryCursor? cursor)
         {

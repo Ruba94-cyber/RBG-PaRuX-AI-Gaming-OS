@@ -1,3 +1,9 @@
+## 2026-12-17 — Review an exact UTC date range in existing Corporate audit windows
+
+The existing verified audit review filters its current recent window or earlier page by exact inclusive UTC dates. This intersects category and exact entry number and never treats unobserved timestamps or invalid ranges as findings. Earlier redacted copy remains bound to its existing selected paged rows; no additional audit is fetched and clipboard/authority rules are unchanged. Source-linked selected tests passed 74/74 vs 72/74, three edited files parsed cleanly and release-plan contracts passed 7/7. No native WinUI, clipboard or actual audit data was run.
+
+Base `0b382ba4d`.
+
 ## 2026-12-17 — Keep Vulkan tuning advice tied to the selected inventoried adapter
 
 Runtime Advisor and the resource mapper share the existing physical vendor/name, memory topology and capacity match before positive AMD/Intel Vulkan advice. Contradictory or ambiguous observations keep dedicated budget unconfirmed. Proven shared memory advice, observed zero, CUDA and older policies retain their separate meaning. Source-linked cases passed 148/148 vs 142/148, three C# files parsed cleanly and release-plan contracts passed 7/7. No live DXGI, Windows device or tuning action ran.
