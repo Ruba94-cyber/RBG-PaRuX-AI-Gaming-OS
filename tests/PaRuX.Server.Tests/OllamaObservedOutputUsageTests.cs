@@ -89,6 +89,66 @@ public sealed class OllamaObservedOutputUsageTests
         AssertTerminal(terminal.RootElement, finish, expectedCompletion);
     }
 
+    [Theory]
+    [InlineData("\"reasoning_tokens\":2", 3)]
+    [InlineData("\"reasoning_tokens\":3", 3)]
+    [InlineData("\"reasoning_tokens\":4", null)]
+    [InlineData("\"reasoning_tokens\":-1", null)]
+    [InlineData("\"reasoning_tokens\":\"2\"", null)]
+    [InlineData("\"reasoning_tokens\":2,\"reasoning_tokens\":2", null)]
+    [InlineData("\"Reasoning_Tokens\":2", null)]
+    [InlineData("\"reasoning_tokens\":null", 3)]
+    [InlineData("\"reasoning_tokens\":0", 3)]
+    public async Task Native_buffered_and_streamed_eval_counts_require_consistent_reasoning_subsets(
+        string detail, int? expectedCount)
+    {
+        string usage = "{\"prompt_tokens\":7,\"prompt_tokens_details\":{\"cached_tokens\":2},"
+            + "\"completion_tokens\":3,\"total_tokens\":10,\"completion_tokens_details\":{" + detail + "}}";
+        string body = "{\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":" + Visible
+            + "}],\"usage\":" + usage + "}";
+        string buffered = OllamaCompatibilityEndpoints.FrameWithStructuredFormat(
+            Model, "fixture", body, false, false, false, null, null, OllamaStructuredFormat.None);
+        using var bufferedDoc = JsonDocument.Parse(buffered);
+        Assert.Equal("hello", bufferedDoc.RootElement.GetProperty("message").GetProperty("content").GetString());
+        AssertTerminal(bufferedDoc.RootElement, "stop", expectedCount);
+        Assert.Equal(2, bufferedDoc.RootElement.GetProperty("prompt_eval_cached_count").GetInt32());
+
+        using var output = new MemoryStream();
+        using var stream = new OllamaStreamTranslator(output, Model, true, false, false, null);
+        string data = "data: {\"choices\":[{\"index\":0,\"delta\":" + Visible + "}]}\n\n"
+            + "data: {\"choices\":[{\"index\":0,\"finish_reason\":\"stop\"}]}\n\n"
+            + "data: {\"choices\":[],\"usage\":" + usage + "}\n\n"
+            + "data: [DONE]\n\n";
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(data));
+        await stream.WriteDoneAsync(CancellationToken.None);
+        string[] frames = Encoding.UTF8.GetString(output.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, frames.Length);
+        using var first = JsonDocument.Parse(frames[0]);
+        Assert.Equal("hello", first.RootElement.GetProperty("response").GetString());
+        using var terminal = JsonDocument.Parse(frames[^1]);
+        AssertTerminal(terminal.RootElement, "stop", expectedCount);
+        Assert.Equal(2, terminal.RootElement.GetProperty("prompt_eval_cached_count").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(0, 3)]
+    [InlineData(1, null)]
+    public async Task A_later_total_does_not_repair_a_positive_unbound_reasoning_subset(int reasoning, int? expectedCount)
+    {
+        using var output = new MemoryStream();
+        using var stream = new OllamaStreamTranslator(output, Model, true, false, false, null);
+        string data = "data: {\"choices\":[{\"index\":0,\"delta\":" + Visible + "}]}\n\n"
+            + "data: {\"choices\":[{\"index\":0,\"finish_reason\":\"stop\"}]}\n\n"
+            + "data: {\"choices\":[],\"usage\":{\"completion_tokens_details\":{\"reasoning_tokens\":" + reasoning + "}}}\n\n"
+            + "data: {\"choices\":[],\"usage\":" + Usage(3) + "}\n\n"
+            + "data: [DONE]\n\n";
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(data));
+        await stream.WriteDoneAsync(CancellationToken.None);
+        string[] frames = Encoding.UTF8.GetString(output.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        using var terminal = JsonDocument.Parse(frames[^1]);
+        AssertTerminal(terminal.RootElement, "stop", expectedCount);
+    }
+
     private static string Usage(int? completion) => completion is int n
         ? "{\"prompt_tokens\":7,\"completion_tokens\":" + n + ",\"total_tokens\":" + (n + 7) + "}"
         : "{\"prompt_tokens\":7,\"completion_tokens\":null}";

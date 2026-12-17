@@ -1,5 +1,10 @@
 ## 2026-12-17 — Preserve recorded publisher identity during managed update discovery
 
+## 2026-12-17 — BIC-11 native Ollama usage evidence
+
+Native Ollama exact output counts now require a coherent reasoning subset and completion total in the same report. Exact managed buffered and streaming fixture checks: 176/176 versus 170/176 before the fix. Seven outer handler/pump integration cases were excluded from the focused harness. Release-plan contracts: 7/7. Live SDK/provider, native Windows and benchmarks: NOT RUN.
+
+
 ## 2026-12-17 — PRX-AUTO goal preview ownership
 
 Opening a new preview or hiding/unloading the workspace retires the previous local dialog chain. Both existing scope choices still require live ownership of the exact review. Managed visit and source-wiring checks: 2/2; three C# syntax checks passed. Release-plan contracts: 7/7. Live WinUI, external actions, game-triggered pause and stop/recovery: NOT RUN.

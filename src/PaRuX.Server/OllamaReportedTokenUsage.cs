@@ -62,6 +62,7 @@ internal readonly record struct OllamaReportedTokenUsage(int? ReportedPrompt, in
 
             int? prompt = null, completion = null, total = null;
             bool invalidPrompt = false, invalidCompletion = false, seenCompletionDetails = false;
+            JsonElement completionDetails = default;
             JsonElement promptDetails = default;
             bool invalidCache = false;
             var properties = new HashSet<string>(StringComparer.Ordinal);
@@ -70,8 +71,8 @@ internal readonly record struct OllamaReportedTokenUsage(int? ReportedPrompt, in
                 string name = property.Name;
                 if (string.Equals(name, "completion_tokens_details", StringComparison.OrdinalIgnoreCase))
                 {
-                    invalidCompletion |= seenCompletionDetails || name != "completion_tokens_details"
-                        || HasUnrelayedCompletion(property.Value);
+                    invalidCompletion |= seenCompletionDetails || name != "completion_tokens_details";
+                    completionDetails = property.Value;
                     seenCompletionDetails = true;
                     continue;
                 }
@@ -101,6 +102,8 @@ internal readonly record struct OllamaReportedTokenUsage(int? ReportedPrompt, in
                 }
             }
 
+            if (seenCompletionDetails)
+                invalidCompletion |= HasUnrelayedOrInconsistentCompletion(completionDetails, completion);
             int? cache = ReadCachedPrompt(promptDetails, !invalidPrompt ? prompt : null, ref invalidCache);
             return Consistent(prompt, completion, total)
                 ? new(prompt, completion, total, InvalidPrompt: invalidPrompt, InvalidCompletion: invalidCompletion,
@@ -153,14 +156,26 @@ internal readonly record struct OllamaReportedTokenUsage(int? ReportedPrompt, in
     // A provider can bill audio or rejected predictions in its aggregate
     // completion field even though this bridge did not return those tokens.
     // Unknown or contradictory subset evidence cannot make eval_count exact.
-    private static bool HasUnrelayedCompletion(JsonElement details)
+    private static bool HasUnrelayedOrInconsistentCompletion(JsonElement details, int? completion)
     {
         if (details.ValueKind == JsonValueKind.Null) return false;
         if (details.ValueKind != JsonValueKind.Object) return true;
-        bool audioSeen = false, rejectedSeen = false;
+        bool audioSeen = false, rejectedSeen = false, reasoningSeen = false;
         foreach (JsonProperty property in details.EnumerateObject())
         {
             string name = property.Name;
+            if (IsUsageCaseAlias(name, "reasoning_tokens")) return true;
+            if (name == "reasoning_tokens")
+            {
+                if (reasoningSeen) return true;
+                reasoningSeen = true;
+                if (property.Value.ValueKind != JsonValueKind.Null &&
+                    (Count(property.Value) is not int reasoning || (reasoning > 0 &&
+                        (completion is not int exactCompletion || reasoning > exactCompletion)))) return true;
+                // The native aggregate may include reasoning the caller opted
+                // not to display. This validates only the same-report subset.
+                continue;
+            }
             if (IsUsageCaseAlias(name, "audio_tokens") || IsUsageCaseAlias(name, "rejected_prediction_tokens"))
                 return true;
             if (name == "audio_tokens")
