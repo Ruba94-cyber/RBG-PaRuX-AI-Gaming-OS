@@ -1,3 +1,8 @@
+## 2026-12-17 — Repair static Ruby relative import navigation
+
+- BIC-10: Use the same exact Ruby resolver for dependency admission and full indexing topology. Statically admitted bare `require_relative` literals resolve to exact local `.rb` source, not a different-language neighbor, inferred index, load-path module or expanded string. The Ruby-only topology witness refreshes unchanged affected files without changing source/symbol identities or manual relations. Ruby code is not executed and unsupported lexical forms are not newly admitted. See the [Ruby Kernel documentation](https://docs.ruby-lang.org/en/4.0/Kernel.html#method-i-require_relative) for the actual requiring-file-relative rule.
+- Validation: 45/45 source-linked resolver and temporary SQLite checks, including neighboring C++/Rust/TypeScript coverage (34/45 exact prior behaviour). Active execution-plan contract 7/7. Ruby runtime, native LSP, WinUI and Windows 50,000-file acceptance: NOT RUN.
+
 ## 2026-12-17 — Reject ambiguous continuous speech frame metadata
 
 - BIC-13: The existing bounded client validates required identity and sequence, unambiguous PCM declarations and audio payload counters before handing a frame to any consumer. Reject duplicate/aliased known fields and quoted numeric values; preserve canonical producer frames, benign additive fields, fragment handling and optional terminal counters.

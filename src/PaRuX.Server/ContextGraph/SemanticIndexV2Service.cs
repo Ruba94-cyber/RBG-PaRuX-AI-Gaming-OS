@@ -67,6 +67,7 @@ public sealed partial class SemanticIndexV2Service
     private const int JvmImportTopologyEpoch = 3;
     private const int RustModuleTopologyEpoch = 2;
     private const int CppIncludeTopologyEpoch = 1;
+    private const int RubyImportTopologyEpoch = 1;
     private const int PythonProjectionEpoch = 2;
     private const string CSharpProjectionTable = "semantic_csharp_projection";
     private const string GoProjectionTable = "semantic_go_projection";
@@ -78,6 +79,7 @@ public sealed partial class SemanticIndexV2Service
     private const string JvmImportTopologyTable = "semantic_jvm_import_topology";
     private const string RustModuleTopologyTable = "semantic_rust_module_topology";
     private const string CppIncludeTopologyTable = "semantic_cpp_include_topology";
+    private const string RubyImportTopologyTable = "semantic_ruby_import_topology";
     private const string PythonProjectionTable = "semantic_python_projection";
     private static readonly HashSet<string> ExcludedDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -124,7 +126,7 @@ public sealed partial class SemanticIndexV2Service
         {
             if (_initialized && SqliteSchemaGuard.HasAllTables(connection, "semantic_repositories", "semantic_files",
                 "semantic_pending", CSharpProjectionTable, GoProjectionTable, JavaScriptProjectionTable, JavaScriptTopologyTable,
-                TypeScriptProjectionTable, TypeScriptTopologyTable, PythonTopologyTable, PythonProjectionTable, JvmImportTopologyTable, RustModuleTopologyTable, CppIncludeTopologyTable)) return;
+                TypeScriptProjectionTable, TypeScriptTopologyTable, PythonTopologyTable, PythonProjectionTable, JvmImportTopologyTable, RustModuleTopologyTable, CppIncludeTopologyTable, RubyImportTopologyTable)) return;
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = @"
 PRAGMA journal_mode=WAL;
@@ -205,6 +207,12 @@ CREATE TABLE IF NOT EXISTS semantic_rust_module_topology (
     epoch INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS semantic_cpp_include_topology (
+    alias TEXT PRIMARY KEY COLLATE NOCASE,
+    repository_root TEXT NOT NULL,
+    synced_utc TEXT NOT NULL,
+    epoch INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS semantic_ruby_import_topology (
     alias TEXT PRIMARY KEY COLLATE NOCASE,
     repository_root TEXT NOT NULL,
     synced_utc TEXT NOT NULL,
@@ -297,7 +305,7 @@ CREATE TABLE IF NOT EXISTS semantic_pending (
             {
                 _index.RemoveRepositoryIndex(existing.RepositoryRoot);
                 using SqliteCommand clear = connection.CreateCommand();
-                clear.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_go_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias; DELETE FROM semantic_javascript_topology WHERE alias=$alias; DELETE FROM semantic_typescript_projection WHERE alias=$alias; DELETE FROM semantic_python_topology WHERE alias=$alias; DELETE FROM semantic_python_projection WHERE alias=$alias;";
+                clear.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_go_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias; DELETE FROM semantic_javascript_topology WHERE alias=$alias; DELETE FROM semantic_typescript_projection WHERE alias=$alias; DELETE FROM semantic_python_topology WHERE alias=$alias; DELETE FROM semantic_python_projection WHERE alias=$alias; DELETE FROM semantic_ruby_import_topology WHERE alias=$alias;";
                 clear.Parameters.AddWithValue("$alias", alias);
                 clear.ExecuteNonQuery();
             }
@@ -336,7 +344,7 @@ ON CONFLICT(alias) DO UPDATE SET
             using (SqliteCommand files = connection.CreateCommand())
             {
                 files.Transaction = transaction;
-                files.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_go_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias; DELETE FROM semantic_javascript_topology WHERE alias=$alias; DELETE FROM semantic_typescript_projection WHERE alias=$alias; DELETE FROM semantic_python_topology WHERE alias=$alias; DELETE FROM semantic_python_projection WHERE alias=$alias;";
+                files.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_go_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias; DELETE FROM semantic_javascript_topology WHERE alias=$alias; DELETE FROM semantic_typescript_projection WHERE alias=$alias; DELETE FROM semantic_python_topology WHERE alias=$alias; DELETE FROM semantic_python_projection WHERE alias=$alias; DELETE FROM semantic_ruby_import_topology WHERE alias=$alias;";
                 files.Parameters.AddWithValue("$alias", normalized);
                 files.ExecuteNonQuery();
             }
@@ -442,7 +450,7 @@ ON CONFLICT(alias) DO UPDATE SET
         Dictionary<string, FileFingerprint> previous;
         HashSet<string> pending;
         bool hasCompletedSync, csharpProjectionCurrent, goProjectionCurrent, javaScriptProjectionCurrent, typeScriptProjectionCurrent;
-        bool pythonTopologyCurrent, pythonProjectionCurrent, javaScriptTopologyCurrent, typeScriptTopologyCurrent, jvmImportTopologyCurrent, rustModuleTopologyCurrent, cppIncludeTopologyCurrent;
+        bool pythonTopologyCurrent, pythonProjectionCurrent, javaScriptTopologyCurrent, typeScriptTopologyCurrent, jvmImportTopologyCurrent, rustModuleTopologyCurrent, cppIncludeTopologyCurrent, rubyImportTopologyCurrent;
         bool mayHavePython = MayHavePython;
         bool mayHaveTypeScript = MayHaveTypeScript;
         lock (snapshot.Lease.Scope)
@@ -480,6 +488,8 @@ ON CONFLICT(alias) DO UPDATE SET
                 RustModuleTopologyTable, RustModuleTopologyEpoch);
             cppIncludeTopologyCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
                 CppIncludeTopologyTable, CppIncludeTopologyEpoch);
+            rubyImportTopologyCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
+                RubyImportTopologyTable, RubyImportTopologyEpoch);
             pythonProjectionCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
                 PythonProjectionTable, PythonProjectionEpoch);
         }
@@ -493,6 +503,8 @@ ON CONFLICT(alias) DO UPDATE SET
             && string.Equals(Path.GetExtension(path), ".rs", StringComparison.OrdinalIgnoreCase);
         bool NeedsCppIncludeTopologyRefresh(string path) => !cppIncludeTopologyCurrent
             && RepoIndexService.IsCppExtension(Path.GetExtension(path).ToLowerInvariant());
+        bool NeedsRubyImportTopologyRefresh(string path) => !rubyImportTopologyCurrent
+            && string.Equals(Path.GetExtension(path), ".rb", StringComparison.OrdinalIgnoreCase);
         bool NeedsPythonTopologyRefresh(string path) => !pythonTopologyCurrent && IsPython(path);
         bool NeedsJavaScriptTopologyRefresh(string path) => !javaScriptTopologyCurrent &&
             JavaScriptDeclarationIndex.SupportsStaticRelativeImports(Path.GetExtension(path).ToLowerInvariant());
@@ -528,7 +540,8 @@ ON CONFLICT(alias) DO UPDATE SET
             if (metadataSame && hasCompletedSync && !forceFull && !verifyAllHashes && !NeedsProjectionRefresh(relative)
                 && !NeedsPythonTopologyRefresh(relative) && !NeedsJavaScriptTopologyRefresh(relative)
                 && !NeedsTypeScriptTopologyRefresh(relative) && !NeedsJvmImportTopologyRefresh(relative)
-                && !NeedsRustModuleTopologyRefresh(relative) && !NeedsCppIncludeTopologyRefresh(relative))
+                && !NeedsRustModuleTopologyRefresh(relative) && !NeedsCppIncludeTopologyRefresh(relative)
+                && !NeedsRubyImportTopologyRefresh(relative))
             {
                 current[relative] = old;
                 unchanged++;
@@ -643,10 +656,11 @@ ON CONFLICT(alias) DO UPDATE SET
             // The import policy is independent of symbol projection. A retry is idempotent:
             // each source's checked inputs and owned edges commit together before the manifest witnesses this epoch.
             if (!full && (!javaScriptTopologyCurrent || !typeScriptTopologyCurrent || !jvmImportTopologyCurrent
-                || !rustModuleTopologyCurrent || !pythonTopologyCurrent || !cppIncludeTopologyCurrent))
+                || !rustModuleTopologyCurrent || !pythonTopologyCurrent || !cppIncludeTopologyCurrent || !rubyImportTopologyCurrent))
                 _index.RefreshVerifiedImports(root, current.Keys.Where(path =>
                     NeedsJavaScriptTopologyRefresh(path) || NeedsTypeScriptTopologyRefresh(path) || NeedsJvmImportTopologyRefresh(path)
-                    || NeedsRustModuleTopologyRefresh(path) || NeedsPythonTopologyRefresh(path) || NeedsCppIncludeTopologyRefresh(path)),
+                    || NeedsRustModuleTopologyRefresh(path) || NeedsPythonTopologyRefresh(path) || NeedsCppIncludeTopologyRefresh(path)
+                    || NeedsRubyImportTopologyRefresh(path)),
                     cancellationToken, ExpectedHash);
             if (!full && declarationRefresh.Length > 0)
                 _index.AppendVerifiedDeclarations(root, declarationRefresh.Where(path => (!IsTypeScript(path)
@@ -849,6 +863,7 @@ ON CONFLICT(alias,relative_path) DO UPDATE SET
             WriteDeclarationWitness(JvmImportTopologyTable, JvmImportTopologyEpoch);
             WriteDeclarationWitness(RustModuleTopologyTable, RustModuleTopologyEpoch);
             WriteDeclarationWitness(CppIncludeTopologyTable, CppIncludeTopologyEpoch);
+            WriteDeclarationWitness(RubyImportTopologyTable, RubyImportTopologyEpoch);
 
             void WriteDeclarationWitness(string table, int epoch)
             {

@@ -1327,6 +1327,12 @@ public sealed class RepoIndexService
                 continue;
             }
 
+            if (extension == ".rb")
+            {
+                if (RubyRelativeCandidate(root, sourceDirectory, spec) is { } ruby) candidates.Add(ruby);
+                continue;
+            }
+
             if (TypeScriptSyntaxProtocol.SupportsExtension(extension) && !IsTypeScriptRelativeModuleSpec(spec)) continue;
 
             string normalizedSpec = CombineRelative(sourceDirectory, spec.Replace('\\', '/'));
@@ -1366,7 +1372,8 @@ public sealed class RepoIndexService
     private static readonly Regex PythonRelativeImport = new(
         @"^\s*from\s+(\.+[A-Za-z0-9_.]*)\s+import\s+", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
     private static readonly Regex RubyRelativeRequire = new(
-        "^\\s*require_relative\\s+['\"]([^'\"]+)['\"]", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+        """^\s*require_relative[ \t]+(?<quote>['"])(?<path>[A-Za-z0-9_./-]+)\k<quote>[ \t]*;?[ \t]*(?:#.*)?$""",
+        RegexOptions.Compiled, TimeSpan.FromSeconds(1));
     private static readonly Regex RustModule = new(
         @"^\s*(?:pub\s+)?mod\s+([A-Za-z_]\w*)\s*;", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
     // A package or type wildcard cannot establish a leaf-file dependency.
@@ -1566,7 +1573,7 @@ public sealed class RepoIndexService
             }
             catch (RegexMatchTimeoutException) { continue; }
             if (!match.Success || match.Groups.Count < 2) continue;
-            string spec = match.Groups[1].Value.Trim();
+            string spec = (extension == ".rb" ? match.Groups["path"] : match.Groups[1]).Value.Trim();
             if (seen.Add(spec)) specs.Add(spec);
             if (specs.Count >= MaximumImportSpecsPerFile) break;
         }
@@ -1694,6 +1701,9 @@ public sealed class RepoIndexService
             return exact.Length == 1 ? exact[0] : null;
         }
 
+        if (sourceExtension == ".rb")
+            return RubyRelativeCandidate(root, sourceDirectory, spec) is { } ruby && allPaths.Contains(ruby) ? ruby : null;
+
         if (TypeScriptSyntaxProtocol.SupportsExtension(sourceExtension) && !IsTypeScriptRelativeModuleSpec(spec))
             return null;
 
@@ -1792,6 +1802,22 @@ public sealed class RepoIndexService
             return Path.GetRelativePath(canonicalRoot, full).Replace('\\', '/');
         }
         catch { return null; }
+    }
+
+    private static string? RubyRelativeCandidate(string root, string sourceDirectory, string spec)
+    {
+        // Only local Ruby source evidence. Never infer another language or an
+        // index file, load-path target, native extension, escaped literal or an
+        // interpolated argument from an ordinary require_relative specifier.
+        if (spec.Length == 0 || spec[0] == '/' || spec[^1] == '/'
+            || spec.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not ('/' or '-' or '_' or '.')))
+            return null;
+        string leaf = Path.GetFileName(spec);
+        if (leaf is "." or "..") return null;
+        string extension = Path.GetExtension(spec);
+        if (extension.Length == 0) spec += ".rb";
+        else if (!string.Equals(extension, ".rb", StringComparison.Ordinal)) return null;
+        return NormalizeWithinRoot(root, CombineRelative(sourceDirectory, spec));
     }
 
     private static IReadOnlyList<string> PythonRelativeCandidates(string root, string sourceDirectory, string spec)
