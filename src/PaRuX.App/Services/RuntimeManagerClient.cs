@@ -50,6 +50,49 @@ namespace PaRuX.Services
             SendAsync<List<RuntimeBuildOption>>(HttpMethod.Get,
                 "/api/v1/runtime/builds/available?backend=" + Uri.EscapeDataString(backend), null, ct);
 
+        internal async Task<IReadOnlyList<ReviewedComfyRuntimeOffer>> GetReviewedComfyBuildsAsync(CancellationToken ct)
+        {
+            var peer = PaRuXServerController.TryReadReviewedCoreIdentity()
+                ?? throw new LocalAiException("The owned PaRuX Core is not available for exact ComfyUI review.");
+            var rows = await ReviewedComfyRuntimeOffer.ObserveCoreAsync(peer, PaRuXServerController.TryReadReviewedCoreIdentity,
+                (core, token) => MediaCheckpointsClient.SendReviewedAsync<List<RuntimeBuildOption>>(core,
+                    "/api/v1/runtime/builds/available?backend=media-comfyui", null, token, method: HttpMethod.Get,
+                    maximumResponseBytes: 512 * 1024, timeout: TimeSpan.FromSeconds(15)), ct).ConfigureAwait(false);
+            return ReviewedComfyRuntimeOffer.Capture(peer, rows);
+        }
+
+        internal Task<RuntimeInstallStatus> StartReviewedComfyInstallAsync(ReviewedComfyRuntimeOffer offer, CancellationToken ct) =>
+            ReviewedComfyRuntimeOffer.ObserveCoreAsync(offer.Core, PaRuXServerController.TryReadReviewedCoreIdentity,
+                (core, token) => MediaCheckpointsClient.SendReviewedAsync<RuntimeInstallStatus>(core,
+                    "/api/v1/runtime/builds/install", offer.ToRequest(), token, timeout: TimeSpan.FromSeconds(15)), ct);
+
+        internal async Task<RuntimeInstallStatus> WaitForReviewedComfyInstallAsync(ReviewedComfyRuntimeOffer offer,
+            string id, Action<RuntimeInstallStatus> progress, CancellationToken ct)
+        {
+            while (true)
+            {
+                RuntimeInstallStatus status = await ReviewedComfyRuntimeOffer.ObserveCoreAsync(offer.Core,
+                    PaRuXServerController.TryReadReviewedCoreIdentity,
+                    (core, token) => MediaCheckpointsClient.SendReviewedAsync<RuntimeInstallStatus>(core,
+                        "/api/v1/runtime/builds/install/" + Uri.EscapeDataString(id), null, token,
+                        method: HttpMethod.Get, timeout: TimeSpan.FromSeconds(15)), ct).ConfigureAwait(false);
+                progress(status);
+                if (RuntimeInstallObservation.IsTerminal(status.Stage)) return status;
+                await Task.Delay(TimeSpan.FromMilliseconds(700), ct).ConfigureAwait(false);
+            }
+        }
+
+        internal async Task CancelReviewedComfyInstallAsync(ReviewedComfyRuntimeOffer offer, string id, CancellationToken ct)
+        {
+            var status = await ReviewedComfyRuntimeOffer.ObserveCoreAsync(offer.Core,
+                PaRuXServerController.TryReadReviewedCoreIdentity,
+                (core, token) => MediaCheckpointsClient.SendReviewedStatusAsync(core,
+                    "/api/v1/runtime/builds/install/" + Uri.EscapeDataString(id) + "/cancel", token, TimeSpan.FromSeconds(12)), ct)
+                .ConfigureAwait(false);
+            if ((int)status is < 200 or >= 300)
+                throw new LocalAiException("The reviewed Core did not confirm install cancellation.");
+        }
+
         public Task<List<RuntimeBuildOption>> GetInstalledBuildsAsync(string backend, CancellationToken ct) =>
             SendAsync<List<RuntimeBuildOption>>(HttpMethod.Get,
                 "/api/v1/runtime/builds/installed?backend=" + Uri.EscapeDataString(backend), null, ct);

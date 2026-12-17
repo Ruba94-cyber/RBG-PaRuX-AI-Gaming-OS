@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal sealed record ReviewedRuntimeInstall(string Backend, string Tag, string? Variant)
+internal sealed record ReviewedRuntimeInstall(string Backend, string Tag, string? Variant, int? ReviewedComfyVariantVersion = null)
 {
     internal static ReviewedRuntimeInstall? Capture(string backend, RuntimeBuildOption build) =>
         string.Equals(backend, build.Backend, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(build.Tag)
@@ -15,7 +17,10 @@ internal sealed record ReviewedRuntimeInstall(string Backend, string Tag, string
         string.Equals(status.Id, expectedId, StringComparison.Ordinal) &&
         Guid.TryParseExact(expectedId, "N", out var jobId) && jobId != Guid.Empty &&
         string.Equals(status.Backend, Backend, StringComparison.Ordinal) &&
-        string.Equals(status.Tag, Tag, StringComparison.Ordinal);
+        string.Equals(status.Tag, Tag, StringComparison.Ordinal) &&
+        (ReviewedComfyVariantVersion is null ||
+            (status.ReviewedComfyVariantVersion == ReviewedComfyVariantVersion &&
+             string.Equals(status.Variant, Variant, StringComparison.Ordinal)));
 
     internal string DescribeCompletion(string displayName, RuntimeInstallStatus completed, bool italian)
     {
@@ -58,6 +63,56 @@ internal sealed record ReviewedRuntimeInstall(string Backend, string Tag, string
         foreach (char ch in value)
             if (!char.IsAsciiLetterOrDigit(ch) && ch is not ('.' or '-' or '_' or '+')) return false;
         return true;
+    }
+}
+
+internal sealed class ReviewedComfyRuntimeOffer
+{
+    private ReviewedComfyRuntimeOffer(WorkflowQueueIdentity core, RuntimeBuildOption row)
+    {
+        Core = core;
+        Build = new(row.Backend, row.Tag, row.Variant, row.ReviewedComfyVariantVersion);
+        Label = row.Tag + " / " + row.Variant;
+        Recommended = row.Recommended;
+        InstalledLocally = row.InstalledLocally;
+    }
+
+    internal WorkflowQueueIdentity Core { get; }
+    internal ReviewedRuntimeInstall Build { get; }
+    internal string Label { get; }
+    internal bool Recommended { get; }
+    internal bool InstalledLocally { get; }
+
+    internal static IReadOnlyList<ReviewedComfyRuntimeOffer> Capture(WorkflowQueueIdentity core,
+        IEnumerable<RuntimeBuildOption> rows) =>
+        rows.Where(row => row is { Backend: ReviewedComfyRuntimeProtocol.Backend, Tag: { Length: > 0 and <= 160 } })
+            .GroupBy(row => (row.Tag, row.Variant))
+            .Where(group => group.Count() == 1)
+            .Select(group => group.Single())
+            .Where(row => row.ReviewedComfyVariantVersion == ReviewedComfyRuntimeProtocol.Version &&
+                row.AssetSizeBytes > 0 && ReviewedComfyRuntimeProtocol.IsCanonicalVariant(row.Variant) &&
+                row.Tag.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '-' or '_' or '+') &&
+                row.Tag is not ("." or ".."))
+            .Select(row => new ReviewedComfyRuntimeOffer(core, row)).ToList();
+
+    internal RuntimeInstallRequest ToRequest() => new()
+    {
+        Backend = Build.Backend, Tag = Build.Tag, Variant = Build.Variant, AutoUnload = true,
+        ReviewedComfyVariantVersion = Build.ReviewedComfyVariantVersion
+    };
+
+    // The real transport additionally attests the connected process; the
+    // two ownership reads guard local consent and admission of the receipt.
+    internal static async Task<T> ObserveCoreAsync<T>(WorkflowQueueIdentity peer, Func<WorkflowQueueIdentity?> current,
+        Func<WorkflowQueueIdentity, CancellationToken, Task<T>> send, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (current() != peer) throw new LocalAiException("The reviewed Core changed. Check runtime status before retrying.");
+        ct.ThrowIfCancellationRequested();
+        T result = await send(peer, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (current() != peer) throw new LocalAiException("The reviewed Core changed. Check runtime status before retrying.");
+        return result;
     }
 }
 

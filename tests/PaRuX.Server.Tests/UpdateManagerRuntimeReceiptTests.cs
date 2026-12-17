@@ -6,6 +6,105 @@ namespace PaRuX.Server.Tests;
 
 public sealed class UpdateManagerRuntimeReceiptTests
 {
+    private static WorkflowQueueIdentity TestCore(int pid = 10) =>
+        new(new Uri("http://127.0.0.1:19830"), "inert", pid, 20, 30, "inert-image", "inert-bootstrap");
+
+    private static RuntimeBuildOption ReviewRow(int? version = ReviewedComfyRuntimeProtocol.Version) =>
+        new() { Backend = "media-comfyui", Tag = "v1.test", Variant = "nvidia", AssetSizeBytes = 100,
+            ReviewedComfyVariantVersion = version };
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(0, false)]
+    [InlineData(2, false)]
+    [InlineData(ReviewedComfyRuntimeProtocol.Version, true)]
+    public void Only_positive_protocol_rows_offer_an_exact_review(int? version, bool offered)
+    {
+        var row = ReviewRow(version);
+        var peer = TestCore();
+        var reviews = ReviewedComfyRuntimeOffer.Capture(peer, [row]);
+        if (!offered) { Assert.Empty(reviews); return; }
+
+        var review = Assert.Single(reviews);
+        row.Variant = "nvidia-cu126";
+        row.Tag = "v-replaced";
+        row.ReviewedComfyVariantVersion = null;
+        Assert.Equal(peer, review.Core);
+        var request = review.ToRequest();
+        Assert.Equal("v1.test", request.Tag);
+        Assert.Equal("nvidia", request.Variant);
+        Assert.Equal(ReviewedComfyRuntimeProtocol.Version, request.ReviewedComfyVariantVersion);
+        Assert.True(request.AutoUnload);
+    }
+
+    [Fact]
+    public void Incomplete_duplicate_or_noncanonical_review_offer_is_not_selectable()
+    {
+        var peer = TestCore();
+        var row = ReviewRow();
+        Assert.Empty(ReviewedComfyRuntimeOffer.Capture(peer, [row, ReviewRow(null)]));
+        row.Variant = "nvidia_cu126";
+        Assert.Empty(ReviewedComfyRuntimeOffer.Capture(peer, [row]));
+        row.Variant = "nvidia";
+        row.AssetSizeBytes = 0;
+        Assert.Empty(ReviewedComfyRuntimeOffer.Capture(peer, [row]));
+    }
+
+    [Fact]
+    public async Task Reviewed_transport_never_dispatches_to_replaced_core_or_accepts_its_result()
+    {
+        var peer = TestCore();
+        WorkflowQueueIdentity? current = TestCore(11);
+        int sends = 0;
+        Task<string> Send(WorkflowQueueIdentity dispatched, CancellationToken ct)
+        {
+            Assert.Equal(peer, dispatched);
+            sends++;
+            return Task.FromResult("inert");
+        }
+
+        await Assert.ThrowsAsync<LocalAiException>(() =>
+            ReviewedComfyRuntimeOffer.ObserveCoreAsync(peer, () => current, Send, default));
+        Assert.Equal(0, sends);
+        current = null;
+        await Assert.ThrowsAsync<LocalAiException>(() =>
+            ReviewedComfyRuntimeOffer.ObserveCoreAsync(peer, () => current, Send, default));
+        Assert.Equal(0, sends);
+
+        current = peer;
+        var held = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var receipt = ReviewedComfyRuntimeOffer.ObserveCoreAsync(peer, () => current, (dispatched, _) =>
+        {
+            Assert.Equal(peer, dispatched);
+            sends++;
+            return held.Task;
+        }, default);
+        current = TestCore(11);
+        held.SetResult("inert");
+        await Assert.ThrowsAsync<LocalAiException>(() => receipt);
+        Assert.Equal(1, sends);
+
+        current = peer;
+        Assert.Equal("inert", await ReviewedComfyRuntimeOffer.ObserveCoreAsync(peer, () => current, Send, default));
+        Assert.Equal(2, sends);
+    }
+
+    [Theory]
+    [InlineData("nvidia", ReviewedComfyRuntimeProtocol.Version, true)]
+    [InlineData("nvidia-cu126", ReviewedComfyRuntimeProtocol.Version, false)]
+    [InlineData(null, ReviewedComfyRuntimeProtocol.Version, false)]
+    [InlineData("nvidia", null, false)]
+    public void Exact_job_receipt_uses_the_same_variant_and_version(string? variant, int? version, bool expected)
+    {
+        var review = Assert.Single(ReviewedComfyRuntimeOffer.Capture(TestCore(), [ReviewRow()]));
+        string id = Guid.NewGuid().ToString("N");
+        Assert.Equal(expected, review.Build.IsSameJob(new RuntimeInstallStatus
+        {
+            Id = id, Backend = "media-comfyui", Tag = "v1.test", Variant = variant,
+            ReviewedComfyVariantVersion = version
+        }, id));
+    }
+
     [Theory]
     [InlineData("accepted", "b2", "updated to b2")]
     [InlineData("first-install", "b2", "updated to b2")]

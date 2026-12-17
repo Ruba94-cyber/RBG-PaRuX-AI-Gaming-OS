@@ -331,6 +331,97 @@ public sealed class ManualRuntimeInstallAdmissionTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(false, false, 1)]
+    [InlineData(true, false, 0)]
+    [InlineData(true, true, 0)]
+    public async Task Reviewed_comfy_variant_never_falls_back_on_start_or_resume(
+        bool reviewed, bool resume, int expectedAssetRequests)
+    {
+        using var policy = ModelNetworkPolicy.OverrideForTests(false);
+        var internet = Internet(true);
+        const string tag = "v-test-reviewed";
+        const string variant = "nvidia";
+        int? version = reviewed ? ReviewedComfyRuntimeProtocol.Version : null;
+        var transport = new ComfyCompatibilityOnly(tag);
+        using var http = new HttpClient(transport);
+        string id = Guid.NewGuid().ToString("N");
+        if (resume)
+        {
+            DateTime now = DateTime.UtcNow;
+            RuntimeInstallJobStore.Save(LocalAiPaths.RuntimeInstallJobsFile, [new RuntimeInstallStatus
+            {
+                Id = id, Backend = ReviewedComfyRuntimeProtocol.Backend, Tag = tag, Variant = variant,
+                ReviewedComfyVariantVersion = version, Stage = "downloading", CreatedUtc = now, UpdatedUtc = now
+            }]);
+        }
+
+        var installer = Service(http);
+        var accepted = resume ? installer.ResumeManualJob(id, internet)! : installer.CreateManualInstall(new RuntimeInstallRequest
+        {
+            Backend = ReviewedComfyRuntimeProtocol.Backend, Tag = tag, Variant = variant, ReviewedComfyVariantVersion = version
+        }, internet);
+        if (resume) Assert.Equal(id, accepted.Id);
+        Assert.Equal(version, accepted.ReviewedComfyVariantVersion);
+        var terminal = await TerminalAsync(installer, accepted.Id);
+        Assert.Equal("failed", terminal.Stage);
+        Assert.Equal(version, terminal.ReviewedComfyVariantVersion);
+        Assert.Equal(reviewed ? "nvidia" : "nvidia-cu126", terminal.Variant);
+        Assert.Equal(1, transport.Metadata);
+        Assert.Equal(expectedAssetRequests, transport.AssetRequests);
+        var reopened = Service(http).GetJob(accepted.Id);
+        Assert.NotNull(reopened);
+        Assert.Equal(version, reopened.ReviewedComfyVariantVersion);
+        Assert.Equal(terminal.Variant, reopened.Variant);
+        Assert.Null(Comfy().GetActiveIdentity());
+    }
+
+    [Theory]
+    [InlineData("media-comfyui", null, 1)]
+    [InlineData("media-comfyui", "NVIDIA", 1)]
+    [InlineData("media-comfyui", "nvidia", 2)]
+    [InlineData("text-vulkan", null, 1)]
+    public void Misbound_review_never_admits_a_job(string backend, string? variant, int version)
+    {
+        using var policy = ModelNetworkPolicy.OverrideForTests(false);
+        using var http = new HttpClient(new InertTransport());
+        var installer = Service(http);
+        Assert.Throws<InvalidDataException>(() => installer.CreateManualInstall(new RuntimeInstallRequest
+        {
+            Backend = backend, Tag = "v-test-reviewed", Variant = variant,
+            ReviewedComfyVariantVersion = version
+        }, Internet(true)));
+        Assert.Empty(installer.ListJobs());
+    }
+
+    private sealed class ComfyCompatibilityOnly(string tag) : HttpMessageHandler
+    {
+        public int Metadata;
+        public int AssetRequests;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            const string name = "ComfyUI_windows_portable_nvidia_cu126.7z";
+            string asset = $"https://github.com/Comfy-Org/ComfyUI/releases/download/{tag}/{name}";
+            if (request.RequestUri?.AbsolutePath.EndsWith("/releases/tags/" + tag, StringComparison.Ordinal) == true)
+            {
+                Interlocked.Increment(ref Metadata);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    RequestMessage = request,
+                    Content = new StringContent(JsonSerializer.Serialize(new
+                    {
+                        tag_name = tag, draft = false, prerelease = false,
+                        assets = new[] { new { name, browser_download_url = asset, size = 5, digest = "sha256:" + new string('a', 64) } }
+                    }))
+                });
+            }
+            Assert.Equal(asset, request.RequestUri?.AbsoluteUri);
+            Interlocked.Increment(ref AssetRequests);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest) { RequestMessage = request });
+        }
+    }
+
     private InternetSettingsService Internet(bool enabled)
     {
         var internet = new InternetSettingsService(_root.FullName);

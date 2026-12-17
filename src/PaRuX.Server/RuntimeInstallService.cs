@@ -265,7 +265,8 @@ public sealed class RuntimeInstallService
                     AssetSizeBytes = selection.Asset.SizeBytes,
                     InstalledLocally = installed.Contains(identity),
                     IsActive = active == identity,
-                    Recommended = selection.Recommended
+                    Recommended = selection.Recommended,
+                    ReviewedComfyVariantVersion = ReviewedComfyRuntimeProtocol.Version
                 });
             }
         }
@@ -533,6 +534,7 @@ public sealed class RuntimeInstallService
             throw new InvalidDataException("backend and tag are required.");
         ValidateBackend(request.Backend);
         ValidateReleaseTag(request.Tag);
+        ValidateReviewedComfyVariant(request.Backend, request.Variant, request.ReviewedComfyVariantVersion);
         string? normalizedVariant = null;
         if (request.Backend == MediaBackend && !string.IsNullOrWhiteSpace(request.Variant))
             normalizedVariant = ComfyBuildCatalog.NormalizeVariant(request.Variant)
@@ -545,7 +547,8 @@ public sealed class RuntimeInstallService
             Backend = request.Backend,
             Tag = request.Tag,
             Variant = normalizedVariant,
-            AutoUnload = request.AutoUnload
+            AutoUnload = request.AutoUnload,
+            ReviewedComfyVariantVersion = request.ReviewedComfyVariantVersion
         };
         RequireManualInternetOrInstalled(normalizedRequest, scope);
         // Admission only: the runtime is unloaded after the job is persisted, never before.
@@ -557,6 +560,7 @@ public sealed class RuntimeInstallService
             Backend = normalizedRequest.Backend,
             Tag = normalizedRequest.Tag,
             Variant = normalizedRequest.Variant,
+            ReviewedComfyVariantVersion = normalizedRequest.ReviewedComfyVariantVersion,
             CreatedUtc = DateTime.UtcNow,
             UpdatedUtc = DateTime.UtcNow
         };
@@ -727,12 +731,18 @@ public sealed class RuntimeInstallService
             string? variant = entry.Status.Variant;
             ValidateBackend(backend);
             ValidateReleaseTag(tag);
+            int? reviewedVersion = entry.Status.ReviewedComfyVariantVersion;
+            ValidateReviewedComfyVariant(backend, variant, reviewedVersion);
             if (backend == MediaBackend && !string.IsNullOrWhiteSpace(variant))
                 variant = ComfyBuildCatalog.NormalizeVariant(variant)
                     ?? throw new InvalidDataException("Unknown ComfyUI portable variant \"" + variant + "\".");
             else if (backend != MediaBackend)
                 RejectTextVariant(variant);
-            request = new RuntimeInstallRequest { Backend = backend, Tag = tag, Variant = variant, AutoUnload = entry.AutoUnload };
+            request = new RuntimeInstallRequest
+            {
+                Backend = backend, Tag = tag, Variant = variant, AutoUnload = entry.AutoUnload,
+                ReviewedComfyVariantVersion = reviewedVersion
+            };
             RequireManualInternetOrInstalled(request, scope);
             // Admission only, with the flag the original job was created with. The unload itself happens in RunInstallAsync,
             // after the queued state is saved, so a failed save cannot leave the model unloaded.
@@ -1140,7 +1150,8 @@ public sealed class RuntimeInstallService
             RuntimeReleaseInfo release = await GetReleaseByTagAsync(
                 ComfyBuildCatalog.Owner, ComfyBuildCatalog.Repo, request.Tag, entry.Cancellation.Token, admission);
             ComfyBuildCatalog.Selection selection = ComfyBuildCatalog.SelectForInstall(
-                release.Assets, gpu, requestedVariant, requireExactVariant: scope?.ExactGuidedComfyVariant == true);
+                release.Assets, gpu, requestedVariant, requireExactVariant:
+                    scope?.ExactGuidedComfyVariant == true || request.ReviewedComfyVariantVersion == ReviewedComfyRuntimeProtocol.Version);
             ComfyBuildCatalog.ValidateSelectedReleaseAsset(release, selection);
             var identity = new ComfyBuildIdentity(request.Tag, selection.Variant);
             lock (entry.Gate) entry.Status.Variant = selection.Variant;
@@ -1357,6 +1368,13 @@ public sealed class RuntimeInstallService
                 "release tag is missing or contains characters that are unsafe for a local runtime folder.");
     }
 
+    private static void ValidateReviewedComfyVariant(string backend, string? variant, int? version)
+    {
+        if (version is not null && (version != ReviewedComfyRuntimeProtocol.Version ||
+            backend != MediaBackend || !ReviewedComfyRuntimeProtocol.IsCanonicalVariant(variant)))
+            throw new InvalidDataException("The reviewed ComfyUI variant is not exact or its protocol is unsupported.");
+    }
+
     private static void RejectTextVariant(string? variant)
     {
         if (!string.IsNullOrWhiteSpace(variant))
@@ -1464,6 +1482,7 @@ public sealed class RuntimeInstallService
                 Backend = entry.Status.Backend,
                 Tag = entry.Status.Tag,
                 Variant = entry.Status.Variant,
+                ReviewedComfyVariantVersion = entry.Status.ReviewedComfyVariantVersion,
                 Stage = entry.Status.Stage,
                 BytesDownloaded = entry.Status.BytesDownloaded,
                 TotalBytes = entry.Status.TotalBytes,
@@ -1483,6 +1502,7 @@ public sealed class RuntimeInstallService
         target.Backend = snapshot.Backend;
         target.Tag = snapshot.Tag;
         target.Variant = snapshot.Variant;
+        target.ReviewedComfyVariantVersion = snapshot.ReviewedComfyVariantVersion;
         target.Stage = snapshot.Stage;
         target.BytesDownloaded = snapshot.BytesDownloaded;
         target.TotalBytes = snapshot.TotalBytes;

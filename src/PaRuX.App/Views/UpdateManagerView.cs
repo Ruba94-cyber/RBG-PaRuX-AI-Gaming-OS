@@ -49,6 +49,7 @@ namespace PaRuX.Views
         private CancellationTokenSource? _msiDownload;
         private CancellationTokenSource? _cancelPending;
         private string? _activeInstallId;
+        private ReviewedComfyRuntimeOffer? _activeComfyOffer;
 
         public UpdateManagerView()
         {
@@ -465,23 +466,38 @@ namespace PaRuX.Views
             try
             {
                 SetBusy(true, "Loading verified builds for " + component.DisplayName + "…");
-                List<RuntimeBuildOption> available = await RuntimeManagerClient.Current.GetAvailableBuildsAsync(backend, CancellationToken.None);
-                if (!_session.IsCurrent(action)) return;
-                if (available.Count == 0) throw new InvalidOperationException("No compatible verified build is currently advertised.");
+                bool comfy = backend == ReviewedComfyRuntimeProtocol.Backend;
+                var options = new List<(string Label, bool Recommended, bool Installed, object Value)>();
+                if (comfy)
+                {
+                    var offers = await RuntimeManagerClient.Current.GetReviewedComfyBuildsAsync(CancellationToken.None);
+                    if (!_session.IsCurrent(action)) return;
+                    options.AddRange(offers.Select(offer => (offer.Label, offer.Recommended, offer.InstalledLocally, (object)offer)));
+                    if (options.Count == 0) throw new InvalidOperationException(T(
+                        "No exact ComfyUI variant is available for review. The current Core did not confirm a supported offer.",
+                        "Nessuna variante ComfyUI esatta è disponibile. Il Core corrente non ha confermato un’offerta supportata."));
+                }
+                else
+                {
+                    List<RuntimeBuildOption> available = await RuntimeManagerClient.Current.GetAvailableBuildsAsync(backend, CancellationToken.None);
+                    if (!_session.IsCurrent(action)) return;
+                    options.AddRange(available.Select(build => (build.Tag
+                        + (string.IsNullOrWhiteSpace(build.Variant) ? string.Empty : " / " + build.Variant),
+                        build.Recommended, build.InstalledLocally, (object)build)));
+                }
+                if (options.Count == 0) throw new InvalidOperationException("No compatible verified build is currently advertised.");
 
                 var combo = new ComboBox { MinWidth = 560 };
-                foreach (RuntimeBuildOption build in available)
+                foreach (var option in options)
                 {
                     combo.Items.Add(new ComboBoxItem
                     {
-                        Content = build.Tag
-                            + (string.IsNullOrWhiteSpace(build.Variant) ? string.Empty : " / " + build.Variant)
-                            + (build.Recommended ? T(" · recommended", " · consigliato") : string.Empty)
-                            + (build.InstalledLocally ? T(" · already installed", " · già installato") : string.Empty),
-                        Tag = build
+                        Content = option.Label + (option.Recommended ? T(" · recommended", " · consigliato") : string.Empty)
+                            + (option.Installed ? T(" · already installed", " · già installato") : string.Empty),
+                        Tag = option.Value
                     });
                 }
-                int recommended = available.FindIndex(x => x.Recommended);
+                int recommended = options.FindIndex(x => x.Recommended);
                 combo.SelectedIndex = recommended >= 0 ? recommended : 0;
                 var dialog = new ContentDialog
                 {
@@ -493,14 +509,17 @@ namespace PaRuX.Views
                     XamlRoot = XamlRoot
                 };
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) { SetBusy(false); return; }
-                if (combo.SelectedItem is not ComboBoxItem item || item.Tag is not RuntimeBuildOption selected) { SetBusy(false); return; }
+                if (combo.SelectedItem is not ComboBoxItem item) { SetBusy(false); return; }
                 if (!_session.IsCurrent(action)) return;
-                if (ReviewedRuntimeInstall.Capture(backend, selected) is not { } reviewed)
+                ReviewedComfyRuntimeOffer? comfyOffer = comfy ? item.Tag as ReviewedComfyRuntimeOffer : null;
+                ReviewedRuntimeInstall? reviewed = comfy ? comfyOffer?.Build :
+                    item.Tag is RuntimeBuildOption selected ? ReviewedRuntimeInstall.Capture(backend, selected) : null;
+                if (reviewed is null)
                 {
                     if (_session.IsCurrent(action)) _status.Text = ReviewedRuntimeInstall.Unconfirmed(UiText.IsItalian);
                     return;
                 }
-                if (_session.AcceptConsent(action)) await InstallRuntimeAsync(component, reviewed, action);
+                if (_session.AcceptConsent(action)) await InstallRuntimeAsync(component, reviewed, action, comfyOffer);
             }
             catch (UnconfirmedRuntimeInstallException)
             {
@@ -511,7 +530,8 @@ namespace PaRuX.Views
 
         private sealed class UnconfirmedRuntimeInstallException : Exception { }
 
-        private async Task InstallRuntimeAsync(ComponentStatus component, ReviewedRuntimeInstall build, UpdateManagerSession.ActionLease action)
+        private async Task InstallRuntimeAsync(ComponentStatus component, ReviewedRuntimeInstall build, UpdateManagerSession.ActionLease action,
+            ReviewedComfyRuntimeOffer? comfyOffer)
         {
             using var operation = new CancellationTokenSource();
             _operation = operation;
@@ -519,7 +539,11 @@ namespace PaRuX.Views
             SetBusy(true, T("Unloading active model before updating runtime…", "Scaricamento del modello attivo prima dell'aggiornamento del runtime…"));
             try
             {
-                RuntimeInstallStatus started = await RuntimeManagerClient.Current.StartInstallAsync(build.Backend, build.Tag, build.Variant ?? string.Empty, ct, autoUnload: true);
+                if (build.Backend == ReviewedComfyRuntimeProtocol.Backend &&
+                    (comfyOffer is null || !_session.IsCurrent(action))) return;
+                RuntimeInstallStatus started = comfyOffer is not null
+                    ? await RuntimeManagerClient.Current.StartReviewedComfyInstallAsync(comfyOffer, ct)
+                    : await RuntimeManagerClient.Current.StartInstallAsync(build.Backend, build.Tag, build.Variant ?? string.Empty, ct, autoUnload: true);
                 if (ct.IsCancellationRequested) return;
                 if (!build.IsSameJob(started, started.Id))
                 {
@@ -528,8 +552,9 @@ namespace PaRuX.Views
                 }
                 string id = started.Id;
                 _activeInstallId = id;
+                _activeComfyOffer = comfyOffer;
                 if (_session.IsCurrent(action)) SetBusy(true);
-                RuntimeInstallStatus final = await RuntimeManagerClient.Current.WaitForInstallAsync(id, progress =>
+                void Progress(RuntimeInstallStatus progress)
                 {
                     if (!build.IsSameJob(progress, id))
                         throw new UnconfirmedRuntimeInstallException();
@@ -546,7 +571,10 @@ namespace PaRuX.Views
                         }
                         _status.Text = presentation.FullText;
                     });
-                }, ct);
+                }
+                RuntimeInstallStatus final = comfyOffer is not null
+                    ? await RuntimeManagerClient.Current.WaitForReviewedComfyInstallAsync(comfyOffer, id, Progress, ct)
+                    : await RuntimeManagerClient.Current.WaitForInstallAsync(id, Progress, ct);
                 if (!_session.IsCurrent(action) || ct.IsCancellationRequested) return;
                 if (!build.IsSameJob(final, id))
                 {
@@ -561,6 +589,7 @@ namespace PaRuX.Views
                 if (_operation == operation)
                 {
                     _activeInstallId = null;
+                    _activeComfyOffer = null;
                     _operation = null;
                 }
                 if (_session.IsCurrent(action))
@@ -846,7 +875,12 @@ namespace PaRuX.Views
             try
             {
                 if (installId != null)
-                    await RuntimeManagerClient.Current.CancelInstallAsync(installId, CancellationToken.None);
+                {
+                    if (_activeComfyOffer is { } comfy)
+                        await RuntimeManagerClient.Current.CancelReviewedComfyInstallAsync(comfy, installId, CancellationToken.None);
+                    else
+                        await RuntimeManagerClient.Current.CancelInstallAsync(installId, CancellationToken.None);
+                }
                 if (_operation != operation) return;
                 operation.Cancel();
                 _status.Text = T("Cancellation requested.", "Annullamento richiesto.");

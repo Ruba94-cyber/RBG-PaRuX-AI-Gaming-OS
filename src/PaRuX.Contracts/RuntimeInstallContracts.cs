@@ -1,4 +1,15 @@
+using System.Text.Json.Serialization;
+
 namespace PaRuX.Contracts;
+
+// A versioned opt-in advertised only by Core builds supporting exact owner-reviewed Comfy variants.
+public static class ReviewedComfyRuntimeProtocol
+{
+    public const int Version = 1;
+    public const string Backend = "media-comfyui";
+
+    public static bool IsCanonicalVariant(string? value) => value is "nvidia" or "nvidia-cu126" or "amd" or "intel";
+}
 
 // ---- Runtime Manager: install/update/rollback lifecycle for local runtime backends. ----
 
@@ -22,6 +33,8 @@ public sealed class RuntimeBuildOption
     public string? CudaToolkit { get; set; }
     /// <summary>True when hardware discovery says this is the preferred variant for this machine.</summary>
     public bool Recommended { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ReviewedComfyVariantVersion { get; set; }
 }
 
 public sealed class RuntimeInstallRequest
@@ -32,6 +45,8 @@ public sealed class RuntimeInstallRequest
     public string? Variant { get; set; }
     /// <summary>When true, automatically stops an idle resident runtime before changing builds.</summary>
     public bool AutoUnload { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ReviewedComfyVariantVersion { get; set; }
 }
 
 public sealed class RuntimeRollbackRequest
@@ -52,6 +67,8 @@ public sealed class RuntimeInstallStatus
     public string Backend { get; set; } = string.Empty;
     public string Tag { get; set; } = string.Empty;
     public string? Variant { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ReviewedComfyVariantVersion { get; set; }
     /// <summary>"queued" | "downloading" | "verifying" | "extracting" | "swapping" |
     /// "performance-check" | "interrupted" | "completed" | "failed" | "cancelled"</summary>
     public string Stage { get; set; } = "queued";
