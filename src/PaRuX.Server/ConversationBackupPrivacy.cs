@@ -28,27 +28,18 @@ internal static class ConversationBackupPrivacy
                 FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
             );
             """),
-        new("local_story_render_resume", "conversation_id,attempt_id,board_sha256,selected_revisions_json,next_only", 1 << 4, """
-            CREATE TABLE local_story_render_resume (
-                conversation_id TEXT NOT NULL PRIMARY KEY CHECK(length(conversation_id)=32),
-                attempt_id TEXT NOT NULL CHECK(length(attempt_id)=32),
-                board_sha256 TEXT NOT NULL CHECK(length(board_sha256)=64),
-                selected_revisions_json TEXT NOT NULL CHECK(length(selected_revisions_json) BETWEEN 1 AND 520),
-                next_only INTEGER NOT NULL CHECK(next_only IN (0,1)),
-                FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
-            );
-            """)
     ];
 
     // These are recognized schema shapes, not export selections. Retaining them
     // in the source must neither block a portable export nor leak device-only
-    // panel attempts or tombstones into the newly created target.
+    // panel attempts, tombstones or storyboard resume into the newly created target.
     private static readonly (string Name, string Columns)[] DeviceOnly =
     [
         ("local_comic_panel_journal", "chat_id,revision_id,document_json"),
+        ("local_story_render_resume", "conversation_id,attempt_id,board_sha256,selected_revisions_json,next_only"),
     ];
 
-    /// <summary>A portable import must not supply device-only comic state. The file is
+    /// <summary>A portable import must not supply device-only comic or storyboard state. The file is
     /// already isolated in restore staging. Private in-process rollback does not use this path.</summary>
     internal static void PreparePortableImport(string stagedPath, CancellationToken ct)
     {
@@ -64,7 +55,8 @@ internal static class ConversationBackupPrivacy
             probe.ExecuteNonQuery();
             probe.CommandText = """
                 SELECT 1 FROM pragma_table_list WHERE schema='main'
-                AND name COLLATE NOCASE IN ('local_comic_panel_journal', 'local_comic_panel_deletions') LIMIT 1;
+                AND name COLLATE NOCASE IN ('local_comic_panel_journal', 'local_comic_panel_deletions',
+                    'local_story_render_resume') LIMIT 1;
                 """;
             hasDeviceOnlyShape = probe.ExecuteScalar() is not null;
         }

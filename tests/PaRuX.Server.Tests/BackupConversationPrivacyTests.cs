@@ -91,6 +91,91 @@ public sealed class BackupConversationPrivacyTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Verified_ordinary_storyboard_resume_stays_local_and_is_never_transferred(bool portableImport)
+    {
+        Seed(paired: false);
+        string chat = new('c', 32), attempt = new('d', 32), digest = new('e', 64), revision = new('f', 32);
+        using (var db = Connect(Source))
+        using (var command = db.CreateCommand())
+        {
+            command.CommandText = """
+                INSERT INTO conversations VALUES
+                  ($chat,'local story chat','fixture','fixture','{"IsIncognito":false,"Text":"Ordinary story"}');
+                INSERT INTO local_story_render_resume VALUES ($chat,$attempt,$digest,$selection,1);
+                """;
+            command.Parameters.AddWithValue("$chat", chat);
+            command.Parameters.AddWithValue("$attempt", attempt);
+            command.Parameters.AddWithValue("$digest", digest);
+            command.Parameters.AddWithValue("$selection", "[\"" + revision + "\"]");
+            Assert.Equal(2, command.ExecuteNonQuery());
+        }
+        byte[] original = File.ReadAllBytes(Source);
+        BackupService.BackupSqliteFileTo(Source, Stage);
+        byte[] legacyMember = File.ReadAllBytes(Stage);
+        string rollback = Path.Combine(_root.FullName, "private-story-rollback.db");
+        File.WriteAllBytes(rollback, legacyMember);
+        Assert.Equal(8, BackupService.PrepareConversationArchive(rollback, privateRollbackSnapshot: true, default));
+        Assert.Equal(legacyMember, File.ReadAllBytes(rollback));
+        Assert.Contains(digest, Encoding.UTF8.GetString(legacyMember));
+
+        if (portableImport)
+        {
+            using var stream = new MemoryStream();
+            using (var writer = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+            using (Stream member = writer.CreateEntry("conversations.db").Open())
+                member.Write(legacyMember);
+            byte[] reviewedArchive = stream.ToArray();
+            stream.Position = 0;
+            using (var reader = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true))
+                Assert.Single(reader.Entries).ExtractToFile(Stage, overwrite: true);
+            ConversationBackupPrivacy.PreparePortableImport(Stage, default);
+            Assert.Equal(reviewedArchive, stream.ToArray());
+        }
+        else
+        {
+            Assert.Equal(3, BackupService.PrepareConversationArchive(Stage, privateRollbackSnapshot: false, default));
+        }
+
+        string raw = Encoding.UTF8.GetString(File.ReadAllBytes(Stage));
+        Assert.DoesNotContain(digest, raw);
+        Assert.DoesNotContain(attempt, raw);
+        Assert.DoesNotContain(revision, raw);
+        Assert.Equal(original, File.ReadAllBytes(Source));
+        using var result = Connect(Stage);
+        using var query = result.CreateCommand();
+        query.CommandText = "SELECT 1 FROM sqlite_schema WHERE name='local_story_render_resume';";
+        Assert.Null(query.ExecuteScalar());
+        query.CommandText = "SELECT group_concat(id) FROM (SELECT id FROM conversations ORDER BY id);";
+        Assert.Equal(chat + ",explicit,legacy", query.ExecuteScalar());
+        query.CommandText = "SELECT conversation_id FROM local_chat_computer_use;";
+        Assert.Equal("explicit", query.ExecuteScalar());
+    }
+
+    [Theory]
+    [InlineData("CREATE TABLE Local_story_render_resume(conversation_id TEXT,attempt_id TEXT,board_sha256 TEXT,selected_revisions_json TEXT,next_only INTEGER);")]
+    [InlineData("CREATE VIEW local_story_render_resume AS SELECT id AS conversation_id FROM conversations;")]
+    [InlineData("CREATE TABLE local_story_render_resume(conversation_id TEXT,unexpected BLOB);")]
+    [InlineData("CREATE TABLE local_story_render_resume(conversation_id TEXT,attempt_id TEXT,board_sha256 TEXT,selected_revisions_json TEXT,next_only INTEGER,schema_version INTEGER);")]
+    public void Ambiguous_incoming_storyboard_resume_shape_refuses_before_replacing_the_owned_stage(string schema)
+    {
+        Seed(paired: true);
+        using (var db = Connect(Source))
+        using (var command = db.CreateCommand())
+        {
+            command.CommandText = schema;
+            command.ExecuteNonQuery();
+        }
+        byte[] original = File.ReadAllBytes(Source);
+        BackupService.BackupSqliteFileTo(Source, Stage);
+        byte[] staged = File.ReadAllBytes(Stage);
+        Assert.Throws<InvalidDataException>(() => ConversationBackupPrivacy.PreparePortableImport(Stage, default));
+        Assert.Equal(staged, File.ReadAllBytes(Stage));
+        Assert.Equal(original, File.ReadAllBytes(Source));
+    }
+
+    [Theory]
     [InlineData("CREATE TABLE unexpected(content TEXT);")]
     [InlineData("ALTER TABLE conversations RENAME COLUMN document_json TO unknown_shape;")]
     [InlineData("CREATE TABLE local_comic_panel_deletions(chat TEXT, pending INTEGER, unexpected TEXT);")]
