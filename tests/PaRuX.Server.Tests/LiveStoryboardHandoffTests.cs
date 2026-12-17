@@ -176,6 +176,30 @@ public sealed class LiveStoryboardHandoffTests
         Assert.Contains("TryMarkUnconfirmedStoryboardVideo(turnConversation, reply", session[commit..visible]);
     }
 
+    [Fact]
+    public void Opted_in_batch_refuses_missing_board_before_dispatch_or_legacy_save()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string services = Path.Combine(root.FullName, "src", "PaRuX.App", "Services");
+        string session = File.ReadAllText(Path.Combine(services, "ChatSession.cs"));
+        const string choice = "bool requiresStoryboardTail = storyCancellation.CanBeCanceled";
+        int opt = session.IndexOf(choice, StringComparison.Ordinal);
+        Assert.True(opt >= 0);
+        string tail = session[opt..];
+        int guard = tail.IndexOf("if (trackedStoryboard is null || storyboardBinding is null", StringComparison.Ordinal);
+        int call = tail.IndexOf("if (requiresStoryboardTail) RequireTrackedStoryboardDispatch();", StringComparison.Ordinal);
+        int start = tail.IndexOf("await RunTrackedMediaJobAsync", StringComparison.Ordinal);
+        int effectCheck = tail.IndexOf("requiresStoryboardTail ? RequireTrackedStoryboardDispatch : null", StringComparison.Ordinal);
+        int finish = tail.IndexOf("else if (requiresStoryboardTail)", StringComparison.Ordinal);
+        int ordinary = tail.IndexOf("byte[] bytes = Convert.FromBase64String(video.Base64Data);", StringComparison.Ordinal);
+        Assert.True(guard >= 0 && guard < call && call < start && start < effectCheck && effectCheck < finish && finish < ordinary);
+        string jobClient = File.ReadAllText(Path.Combine(services, "MediaJobClient.cs"));
+        Assert.True(jobClient.IndexOf("verifyBeforeCreate?.Invoke();", StringComparison.Ordinal)
+            < jobClient.IndexOf("await Http.SendAsync(create, ct)", StringComparison.Ordinal));
+    }
+
     private static (Conversation, ChatAttachment, Storyboard, Scene, ChatAttachment) Fixture()
     {
         Conversation chat = new();

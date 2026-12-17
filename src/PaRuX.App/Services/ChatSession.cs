@@ -3667,6 +3667,8 @@ namespace PaRuX.Services
                     AppSettings settings = SettingsStore.Current.Data;
                     string videoSourceBase64 = chainedVideoSourceBase64 ?? string.Empty;
                     bool characterVideo = reply.CharacterReferenceAction == ChatCharacterReferencePolicy.VideoRender;
+                    ChatAttachment? reviewedStoryboardStill = null;
+                    string? reviewedStoryboardStillDigest = null;
                     bool explicitVideoImage = !characterVideo && chainedVideoSourceBase64 is null
                         && ChatMediaRetryPlanner.HasExplicitVideoImage(request);
                     var videoStartImage = explicitVideoImage ? ChatMediaRetryPlanner.SelectExplicitVideoImage(request) : null;
@@ -3697,10 +3699,11 @@ namespace PaRuX.Services
                         if (!IsCurrentStoryStill())
                             throw new LocalAiException(T("The selected scene image is no longer current. The video was not started.",
                                 "L’immagine scelta non è più quella attuale della scena. Il video non è stato avviato."));
+                        reviewedStoryboardStillDigest = pinnedSnapshot?.Digest ?? request.CharacterReferenceDigest;
                         try
                         {
                             videoSourceBase64 = await ChatCharacterReferencePolicy.ReadSourceAsync(scene,
-                                pinnedSnapshot?.Digest ?? request.CharacterReferenceDigest, CharacterImageLimit, cts.Token).ConfigureAwait(false);
+                                reviewedStoryboardStillDigest, CharacterImageLimit, cts.Token).ConfigureAwait(false);
                         }
                         catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
                         {
@@ -3712,6 +3715,7 @@ namespace PaRuX.Services
                         if (!IsCurrentStoryStill())
                             throw new LocalAiException(T("The selected scene image changed while it was checked. The video was not started.",
                                 "L’immagine scelta per la scena è cambiata durante la verifica. Il video non è stato avviato."));
+                        reviewedStoryboardStill = scene;
                     }
                     else if (explicitVideoImage)
                     {
@@ -3747,13 +3751,30 @@ namespace PaRuX.Services
                     var storyboardBinding = characterVideo ? ChatCharacterReferencePolicy.CoreBinding(request) : null;
                     bool requiresStoryboardTail = storyCancellation.CanBeCanceled && characterVideo && !pinsVideo;
                     var trackedStoryboard = requiresStoryboardTail ? ChatCharacterReferencePolicy.ReadStoryboard(turnConversation) : null;
-                    if (requiresStoryboardTail && (trackedStoryboard is null || storyboardBinding is null
-                        || trackedStoryboard.ScopeId != storyboardBinding.ScopeId
-                        || !trackedStoryboard.Scenes.Any(scene => scene.RevisionId == storyboardBinding.RevisionId)))
-                        throw new LocalAiException(T("The tracked storyboard scene changed. No video was started.",
-                            "La scena dello storyboard è cambiata. Nessun video è stato avviato."));
                     string? storyboardRequestId = trackedStoryboard is null ? null : ConversationBranching.EnsureMessageId(request);
                     string? storyboardReplyId = trackedStoryboard is null ? null : ConversationBranching.EnsureMessageId(reply);
+                    void RequireTrackedStoryboardDispatch()
+                    {
+                        cts.Token.ThrowIfCancellationRequested();
+                        if (trackedStoryboard is null || storyboardBinding is null || reviewedStoryboardStill is null
+                            || !ReferenceEquals(turnConversation, Conversation) || ConversationRevision != computerUseTurnRevision
+                            || GamingManager.Current.IsActive || trackedStoryboard.ScopeId != storyboardBinding.ScopeId
+                            || !ChatCharacterReferencePolicy.MatchesRenderStoryboard(turnConversation, trackedStoryboard)
+                            || turnConversation.Messages.Count < 2 || !ReferenceEquals(turnConversation.Messages[^2], request)
+                            || !ReferenceEquals(turnConversation.Messages[^1], reply) || request.MessageId != storyboardRequestId
+                            || reply.MessageId != storyboardReplyId || ChatCharacterReferencePolicy.CoreBinding(request) != storyboardBinding
+                            || reply.CharacterStoryScopeId != storyboardBinding.ScopeId
+                            || reply.CharacterStorySceneId != storyboardBinding.RevisionId
+                            || !string.Equals(request.CharacterReferenceDigest, reviewedStoryboardStillDigest, StringComparison.OrdinalIgnoreCase)
+                            || trackedStoryboard.Scenes.Where(scene => scene.RevisionId == storyboardBinding.RevisionId)
+                                .Take(2).ToArray() is not [var trackedScene]
+                            || !string.Equals(request.Content, trackedScene.Motion, StringComparison.Ordinal)
+                            || !ChatCharacterReferencePolicy.MatchesCurrentStoryboardStill(turnConversation, CharacterImageLimit,
+                                storyboardBinding.RevisionId, storyboardBinding.ScopeId, reviewedStoryboardStill, reviewedStoryboardStillDigest))
+                            throw new LocalAiException(T("The tracked storyboard scene changed. No video was started.",
+                                "La scena dello storyboard è cambiata. Nessun video è stato avviato."));
+                    }
+                    if (requiresStoryboardTail) RequireTrackedStoryboardDispatch();
                     PaRuX.Contracts.MediaAsset video = await RunTrackedMediaJobAsync(reply, "video", chainedVideoSourceBase64 != null,
                         new PaRuX.Contracts.MediaJobRequest
                         {
@@ -3764,7 +3785,8 @@ namespace PaRuX.Services
                             DurationSeconds = settings.GeneratedVideoDurationSeconds,
                             Fps = settings.GeneratedVideoFps, Steps = settings.GeneratedVideoSteps, Seed = -1
                         }, mediaProgress, cts.Token,
-                        pinsVideo ? RequireCurrentPinnedVideo : explicitVideoImage ? RequireExplicitVideoScope : null,
+                        pinsVideo ? RequireCurrentPinnedVideo : explicitVideoImage ? RequireExplicitVideoScope
+                            : requiresStoryboardTail ? RequireTrackedStoryboardDispatch : null,
                         firstPinnedVideoAttempt: pinsVideo).ConfigureAwait(false);
                     RequireCurrentPinnedVideo();
                     if (characterVideo && !ChatCharacterReferencePolicy.IsVideoOutput(video.MediaType))
@@ -3781,7 +3803,7 @@ namespace PaRuX.Services
                             T("Used the pinned image as the starting frame · ", "Immagine fissata usata come fotogramma iniziale · ")
                             + DescribeAsset(video, video: true, edited: false));
                     }
-                    else if (trackedStoryboard is not null)
+                    else if (requiresStoryboardTail)
                     {
                         scopedStoryboardTailHandled = true;
                         string jobId = reply.MediaJobId ?? string.Empty;
@@ -3790,7 +3812,7 @@ namespace PaRuX.Services
                             && ConversationRevision == computerUseTurnRevision;
                         void RequireTail()
                         {
-                            if (!OwnsVisit() || !ChatCharacterReferencePolicy.IsRunningOwnedStoryboardClipTail(
+                            if (!OwnsVisit() || trackedStoryboard is null || !ChatCharacterReferencePolicy.IsRunningOwnedStoryboardClipTail(
                                 turnConversation, trackedStoryboard, storyboardRequestId!, storyboardReplyId!, jobId, CharacterImageLimit))
                                 throw new IOException("The tracked storyboard reply changed.");
                         }
@@ -3808,7 +3830,7 @@ namespace PaRuX.Services
                                     RequireTail();
                                     var checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(turnConversation.Id, readOnly: true);
                                     if (checkpoint is null || (committed = HistoryStore.SaveTrackedStoryboardClip(
-                                        turnConversation, checkpoint, trackedStoryboard, storyboardRequestId!, storyboardReplyId!,
+                                        turnConversation, checkpoint, trackedStoryboard!, storyboardRequestId!, storyboardReplyId!,
                                         jobId, CharacterImageLimit, clip, digest, note, OwnsVisit)) is null)
                                         throw new IOException("The tracked storyboard clip could not be committed.");
                                 }
@@ -3832,7 +3854,7 @@ namespace PaRuX.Services
                                 // cancellation does not undo or hide it on this exact
                                 // still-current row, but another visit never inherits it.
                                 if (ReferenceEquals(turnConversation, Conversation)
-                                    && ConversationRevision == computerUseTurnRevision
+                                    && ConversationRevision == computerUseTurnRevision && trackedStoryboard is not null
                                     && ChatCharacterReferencePolicy.IsRunningOwnedStoryboardClipTail(turnConversation,
                                         trackedStoryboard, storyboardRequestId!, storyboardReplyId!, jobId, CharacterImageLimit))
                                 {
