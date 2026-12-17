@@ -309,6 +309,8 @@ public sealed partial class ModelHubView
             "Nessun vincitore. La valutazione non ha prodotto evidenze. Nessun’altra prova o confronto richiesti."),
         "start_unconfirmed" => T("Start unconfirmed; a run could be active. No retry or next run. Check Advanced history.",
             "Avvio non confermato; una prova potrebbe essere attiva. Nessun nuovo tentativo o prova successiva. Controlla la cronologia in Avanzata."),
+        "previous_evidence_changed" => T("No winner. A previously completed evaluation no longer has the same evidence. Leave this batch and review the exact files again. No further run was requested.",
+            "Nessun vincitore. Una valutazione già completata non ha più la stessa evidenza. Lascia questo gruppo ed esamina di nuovo i file esatti. Nessun’altra prova richiesta."),
         "status_unavailable" or "previous_unverified" => T("The exact evaluation status is unavailable. No next run was requested.",
             "Lo stato della valutazione esatta non è disponibile. Nessuna prova successiva richiesta."),
         "comparison_can_retry" => T("The exact comparison did not return a result. You can explicitly retry once without repeating the evaluations.",

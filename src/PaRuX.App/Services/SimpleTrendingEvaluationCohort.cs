@@ -19,6 +19,7 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
     private readonly List<SimpleEvaluationComparison> _completed = [];
     private SimpleCandidateEvaluation.Receipt? _pending, _stopDispatched;
     private const int MaximumComparisonReads = 2;
+    private static readonly TimeSpan ContinuationReadBudget = TimeSpan.FromSeconds(12);
     private bool _blocked, _comparisonDelivered;
     private int _comparisonReads;
     private int _busy;
@@ -66,8 +67,9 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
         bool sent = false;
         try
         {
-            if (_completed.Count > 0 && !await RecheckAsync(_completed[^1], ports, owns, ct))
-                return "previous_unverified";
+            if (_completed.Count > 0
+                && await RecheckBeforeContinuationAsync(ports, owns, ct) is { } priorRefusal)
+                return priorRefusal;
             var evaluation = new SimpleCandidateEvaluation(displayed, Review.Peer);
             var response = await evaluation.StartAsync(true, () => Current(ports, owns, ct) && Next == displayed,
                 ports.Observe, ports.CheckCapability, (peer, key, body, token) =>
@@ -256,8 +258,38 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
     private Task<CandidateEvaluationJobStatus?> ReadJobAsync(SimpleCandidateEvaluation.Receipt receipt,
         Ports ports, Func<bool> owns, CancellationToken ct) =>
         CandidateUtilityReadFence.ReadAsync(token => ports.Check(receipt, token), ct, () => Current(ports, owns, ct));
-    private async Task<bool> RecheckAsync(SimpleEvaluationComparison job, Ports ports, Func<bool> owns, CancellationToken ct) =>
-        SimpleEvaluationComparison.Capture(job.Receipt, await ReadJobAsync(job.Receipt, ports, owns, ct), ports.NowUtc()) == job;
+    private async Task<string?> RecheckBeforeContinuationAsync(Ports ports, Func<bool> owns, CancellationToken ct)
+    {
+        // At most nine earlier exact completions (two files, five runs per
+        // file). A common deadline bounds the whole read phase, not each read.
+        // Never start another run from only the most recent receipt.
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(ContinuationReadBudget);
+        foreach (var job in _completed)
+        {
+            CandidateEvaluationJobStatus? status;
+            try { status = await ReadJobAsync(job.Receipt, ports, owns, budget.Token); }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            { return "previous_unverified"; }
+            if (!Current(ports, owns, budget.Token) || !job.Receipt.Matches(status))
+                return "previous_unverified";
+
+            DateTime now = ports.NowUtc();
+            if (SimpleEvaluationComparison.Capture(job.Receipt, status, now) == job) continue;
+            // Do not permanently retire for a foreign response, unavailable
+            // read or uncertain clock. A contradictory terminal receipt for
+            // this exact accepted job cannot be repaired with a replacement run.
+            if (Current(ports, owns, budget.Token)
+                && status is { Status: "Completed" or "Failed" or "Cancelled" or "Interrupted" or "Unavailable" }
+                && HasConfirmedTerminalTime(status, now))
+            {
+                _blocked = true;
+                return "previous_evidence_changed";
+            }
+            return "previous_unverified";
+        }
+        return Current(ports, owns, budget.Token) ? null : "previous_unverified";
+    }
     private string BlockUnknown()
     {
         UnknownStart = true;

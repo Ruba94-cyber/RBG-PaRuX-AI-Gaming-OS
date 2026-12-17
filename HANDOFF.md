@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep all prior exact evidence in Simple's repeat evaluation
+
+- BIC-16: Before accepting another explicitly confirmed repeat job, Simple rechecks all already-earned completions within one 12-second read budget, not only the latest. A contradictory terminal receipt for the exact same job retires the cohort with NoWinner; uncertain, foreign or unavailable status cannot start a job and may be re-reviewed. No substitute, AUTO authority or manual routing change.
+- Validation against the patch on 39de7bf: 144/144 focused managed cases including seven plan contracts versus 138/144 swapping in the exact original cohort implementation. Changed WinUI source syntax passed. Live Core, model evaluation and Windows UI: NOT RUN.
+
 ## 2026-12-17 — Require a recorded success behind positive final readback evidence
 
 - UAI-07: The worker signer, accepted-envelope verifier and redacted receipt presentation reject any positive verified final readback or distinct controls/windows with no successful check, even when the outcome is cancelled, incomplete or unverified. Honest failures and successful retries are unchanged. No execution, action authority, key policy or independent effect claim changed.

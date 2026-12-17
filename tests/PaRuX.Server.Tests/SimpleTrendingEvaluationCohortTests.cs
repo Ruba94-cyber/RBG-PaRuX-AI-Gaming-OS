@@ -448,9 +448,65 @@ public sealed class SimpleTrendingEvaluationCohortTests
         Assert.Equal("next_ready", await f.Check());
         f.Jobs.Values.Single().PerformanceWorkloadVersion--;
 
-        Assert.Equal("previous_unverified", await f.Start());
+        Assert.Equal("previous_evidence_changed", await f.Start());
         Assert.Single(f.Starts);
+        Assert.Null(f.Batch.Next);
         Assert.False(f.Batch.CanCompare);
+    }
+
+    [Theory]
+    [InlineData("changed")]
+    [InlineData("unavailable")]
+    [InlineData("foreign")]
+    [InlineData("peer-changed")]
+    [InlineData("current")]
+    public async Task Every_prior_exact_receipt_must_survive_before_the_next_consented_run(string scenario)
+    {
+        var f = new Fixture([0, 1], true);
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Equal("accepted", await f.Start());
+            f.Terminal("Completed");
+            Assert.Equal("next_ready", await f.Check());
+        }
+        string[] ids = f.Jobs.Keys.ToArray();
+        var reads = new List<string>();
+        var next = Assert.IsType<GeneralChatCandidateReview>(f.Batch.Next);
+        var ports = f.Ports with { Check = (receipt, _) =>
+        {
+            reads.Add(receipt.JobId);
+            var job = f.Jobs[receipt.JobId];
+            if (receipt.JobId == ids[0])
+            {
+                if (scenario == "changed") job.PerformanceWorkloadVersion--;
+                if (scenario == "unavailable") throw new HttpRequestException("Synthetic unavailable history");
+                if (scenario == "foreign") return Task.FromResult(new CandidateEvaluationJobStatus { JobId = ids[1] });
+                if (scenario == "peer-changed") f.Observed = Peer with { ProcessId = Peer.ProcessId + 1 };
+            }
+            return Task.FromResult(job);
+        } };
+        Assert.Equal("not_sent", await f.Batch.StartNextAsync(next, false, ports, () => f.Owned, default));
+        Assert.Empty(reads);
+        string outcome = await f.Batch.StartNextAsync(next, true, ports, () => f.Owned, default);
+        Assert.Equal(scenario switch
+        {
+            "changed" => "previous_evidence_changed",
+            "current" => "accepted",
+            _ => "previous_unverified"
+        }, outcome);
+        Assert.Equal(scenario == "current" ? ids : [ids[0]], reads);
+        Assert.Equal(scenario == "current" ? 3 : 2, f.Starts.Count);
+        Assert.Equal(0, f.CompareCount);
+        Assert.False(f.Batch.UnknownStart);
+        Assert.Equal(2, f.Batch.CompletedRuns);
+        if (scenario == "changed")
+            Assert.Null(f.Batch.Next);
+        else if (scenario != "current")
+        {
+            Assert.Equal(next, f.Batch.Next);
+            f.Observed = Peer;
+            Assert.Equal("accepted", await f.Start());
+        }
     }
 
     [Fact]
