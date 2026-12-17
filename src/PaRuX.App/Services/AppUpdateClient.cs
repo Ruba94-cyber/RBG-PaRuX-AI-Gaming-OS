@@ -562,9 +562,29 @@ namespace PaRuX.Services
             bool Matches(ReleaseAsset asset, string name, long maxSize) =>
                 string.Equals(asset.Name, name, StringComparison.Ordinal)
                 && IsExpectedBrowserAsset(asset.BrowserDownloadUrl, version, name)
-                && TryReadOfficialAssetId(asset.ApiUrl, out _)
+                && TryReadOfficialAssetId(asset.ApiUrl, out ulong id)
+                && MatchesUploadedAssetIdentity(asset.ReleaseFields, id)
                 && asset.Size > 0 && asset.Size <= maxSize
                 && HasCanonicalOptionalAssetDigest(asset.Digest);
+        }
+
+        // GitHub returns both a numeric id and its API URL. A failed upload
+        // can leave a starter asset; neither that state nor inconsistent
+        // metadata is evidence of a published installer. Read these fields
+        // without coercion so bad asset metadata does not erase the release.
+        private static bool MatchesUploadedAssetIdentity(Dictionary<string, JsonElement>? fields, ulong urlId)
+        {
+            if (fields is null) return false;
+            foreach (string field in fields.Keys)
+                if ((!string.Equals(field, "id", StringComparison.Ordinal)
+                        && string.Equals(field, "id", StringComparison.OrdinalIgnoreCase))
+                    || (!string.Equals(field, "state", StringComparison.Ordinal)
+                        && string.Equals(field, "state", StringComparison.OrdinalIgnoreCase)))
+                    return false;
+            return fields.TryGetValue("id", out JsonElement id) && id.ValueKind == JsonValueKind.Number
+                && id.TryGetUInt64(out ulong declaredId) && declaredId == urlId
+                && fields.TryGetValue("state", out JsonElement state) && state.ValueKind == JsonValueKind.String
+                && string.Equals(state.GetString(), "uploaded", StringComparison.Ordinal);
         }
 
         // Call after detached signature verification. A legacy signed URL and a current
@@ -663,6 +683,7 @@ namespace PaRuX.Services
             [JsonPropertyName("browser_download_url")] public string BrowserDownloadUrl { get; set; } = string.Empty;
             [JsonPropertyName("size")] public long Size { get; set; }
             [JsonPropertyName("digest")] public string? Digest { get; set; }
+            [JsonExtensionData] public Dictionary<string, JsonElement>? ReleaseFields { get; set; }
         }
     }
 

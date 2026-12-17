@@ -1,3 +1,8 @@
+## 2026-12-17 — Admit only the exact uploaded update assets
+
+- BIC-07: Both the MSI and signed envelope must declare the numeric ID in the previously validated GitHub asset URL and report the exact uploaded state. An inconsistent ID or leftover starter asset cannot become an install offer; release information remains visible for otherwise valid metadata. The [GitHub assets contract](https://docs.github.com/en/rest/releases/assets) supplements, not replaces, existing signature and install authorization checks.
+- Validation against the patch on source matching ef81394: 187/187 exact managed cases including seven plan contracts. Prior selection with a metadata-deserialization adapter passed 168/187. Live GitHub asset, certificate, installer, UAC, actual Windows and publication: NOT RUN.
+
 ## 2026-12-17 — Keep the reviewed image-to-video motion prompt active in the submitted graph
 
 - BIC-13: New and resumed Wan/LTX image-to-video clips now refuse zero, invalid or wired prompt guidance before dispatching the graph. The exact starting image, positive-prompt edge and clock alone are insufficient when a zero literal suppresses the conditional branch of the [standard sampler](https://github.com/Comfy-Org/ComfyUI/blob/master/comfy/samplers.py). Shipped positive literal tunings remain unchanged. No claim about rendered motion, identity, scene quality or resident Diffusers.

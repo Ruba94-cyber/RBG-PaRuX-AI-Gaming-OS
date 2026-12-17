@@ -1,3 +1,4 @@
+using System.Text.Json;
 using PaRuX.Services;
 using Xunit;
 
@@ -46,8 +47,8 @@ public sealed class AppUpdateAssetIdentityTests
             case "duplicate-msi": rows = [msi, envelope, Msi()]; break;
             case "duplicate-envelope": rows = [msi, envelope, Envelope()]; break;
             case "case-variant": rows = [msi, envelope, new() { Name = msi.Name.ToLowerInvariant() }]; break;
-            case "same-asset-id": envelope.ApiUrl = msi.ApiUrl; break;
-            case "same-asset-id-across-aliases": envelope.ApiUrl = LegacyAssetApi + "1"; break;
+            case "same-asset-id": envelope.ApiUrl = msi.ApiUrl; envelope.ReleaseFields = Uploaded(1); break;
+            case "same-asset-id-across-aliases": envelope.ApiUrl = LegacyAssetApi + "1"; envelope.ReleaseFields = Uploaded(1); break;
             case "wrong-browser-location": envelope.BrowserDownloadUrl = Browser + "wrong.update.json"; break;
             case "wrong-api-repository": envelope.ApiUrl = "https://api.github.com/repos/example/example/releases/assets/2"; break;
             case "size-unavailable": msi.Size = 0; break;
@@ -57,6 +58,29 @@ public sealed class AppUpdateAssetIdentityTests
             default: throw new ArgumentOutOfRangeException(nameof(scenario));
         }
         Assert.Null(AppUpdateClient.SelectInstallerAssets(version, rows));
+    }
+
+    [Theory]
+    [InlineData(true, """{"id":2,"state":"uploaded"}""")]
+    [InlineData(false, """{"id":1,"state":"uploaded"}""")]
+    [InlineData(true, """{"id":1,"state":"starter"}""")]
+    [InlineData(false, """{"id":2,"state":"starter"}""")]
+    [InlineData(false, """{"id":2,"state":"Uploaded"}""")]
+    [InlineData(false, """{"id":2,"state":true}""")]
+    [InlineData(false, """{"id":2,"state":null}""")]
+    [InlineData(false, """{"id":2}""")]
+    [InlineData(false, """{"state":"uploaded"}""")]
+    [InlineData(false, """{"id":"2","state":"uploaded"}""")]
+    [InlineData(false, """{"id":2.0,"state":"uploaded"}""")]
+    [InlineData(false, """{"id":null,"state":"uploaded"}""")]
+    [InlineData(false, """{"ID":2,"state":"uploaded"}""")]
+    [InlineData(false, """{"id":2,"State":"uploaded"}""")]
+    [InlineData(false, """{"id":2,"state":"uploaded","State":"starter"}""")]
+    public void Both_published_rows_need_their_exact_declared_id_and_uploaded_state(bool changeMsi, string fields)
+    {
+        AppUpdateClient.ReleaseAsset msi = Msi(), envelope = Envelope();
+        (changeMsi ? msi : envelope).ReleaseFields = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(fields);
+        Assert.Null(AppUpdateClient.SelectInstallerAssets(Version, [msi, envelope]));
     }
 
     [Theory]
@@ -87,6 +111,40 @@ public sealed class AppUpdateAssetIdentityTests
         Assert.Null(publicRequest.Headers.Authorization);
     }
 
+    [Theory]
+    [InlineData("""{"id":2,"state":"starter"}""")]
+    [InlineData("""{"id":9,"state":"uploaded"}""")]
+    [InlineData("""{"id":2,"state":true}""")]
+    [InlineData("""{"id":2,"State":"uploaded"}""")]
+    public async Task Unavailable_envelope_keeps_the_stable_publication_informational(string fields)
+    {
+        using var handler = new DiscoveryFixture(fields);
+        using var http = new HttpClient(handler);
+        AppReleaseStatus status = await AppUpdateClient.Current.CheckLatestAsync(http,
+            "https://example.invalid/release-fixture", null, "4.10.0", CancellationToken.None);
+        Assert.True(status.CheckSucceeded);
+        Assert.True(status.UpdateAvailable);
+        Assert.False(status.SecureInstallerReady);
+        Assert.Null(status.SignedManifest);
+        Assert.Contains("unambiguous", status.SecureInstallerMessage, StringComparison.Ordinal);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Theory]
+    [InlineData("""{"id":9,"id":2,"state":"uploaded"}""")]
+    [InlineData("""{"id":2,"state":"starter","st\u0061te":"uploaded"}""")]
+    public async Task Repeated_identity_within_an_asset_keeps_existing_invalid_metadata_policy(string fields)
+    {
+        using var handler = new DiscoveryFixture(fields);
+        using var http = new HttpClient(handler);
+        AppReleaseStatus status = await AppUpdateClient.Current.CheckLatestAsync(http,
+            "https://example.invalid/release-fixture", null, "4.10.0", CancellationToken.None);
+        Assert.False(status.CheckSucceeded);
+        Assert.False(status.SecureInstallerReady);
+        Assert.Equal("invalid-release-metadata", status.DiscoveryState);
+        Assert.Equal(1, handler.Calls);
+    }
+
     [Fact]
     public async Task Discovery_keeps_an_ambiguous_release_informational_only()
     {
@@ -102,7 +160,7 @@ public sealed class AppUpdateAssetIdentityTests
         Assert.Equal(1, handler.Calls);
     }
 
-    private sealed class DiscoveryFixture : HttpMessageHandler
+    private sealed class DiscoveryFixture(string? envelopeFields = null) : HttpMessageHandler
     {
         internal int Calls { get; private set; }
 
@@ -113,11 +171,13 @@ public sealed class AppUpdateAssetIdentityTests
             {
                 tag_name = "v" + Version,
                 draft = false, prerelease = false,
-                assets = new[] { Msi(), Envelope(), Msi() }.Select(asset => new
-                {
-                    name = asset.Name, url = asset.ApiUrl, browser_download_url = asset.BrowserDownloadUrl, size = asset.Size
-                })
+                assets = envelopeFields is null ? new[] { Msi(), Envelope(), Msi() } : new[] { Msi(), Envelope() }
             });
+            if (envelopeFields is not null)
+            {
+                const string declarations = ",\"id\":2,\"state\":\"uploaded\"";
+                body = body.Replace(declarations, "," + envelopeFields[1..^1], StringComparison.Ordinal);
+            }
             return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) });
         }
     }
@@ -212,13 +272,19 @@ public sealed class AppUpdateAssetIdentityTests
         IssuedUtc = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc)
     };
 
+    private static Dictionary<string, JsonElement> Uploaded(int id) => new()
+    {
+        ["id"] = JsonSerializer.SerializeToElement(id),
+        ["state"] = JsonSerializer.SerializeToElement("uploaded")
+    };
+
     private static AppUpdateClient.ReleaseAsset Msi() => new()
     {
-        Name = Stem + ".msi", BrowserDownloadUrl = Browser + Stem + ".msi", ApiUrl = AssetApi + "1", Size = 30_000
+        Name = Stem + ".msi", BrowserDownloadUrl = Browser + Stem + ".msi", ApiUrl = AssetApi + "1", Size = 30_000, ReleaseFields = Uploaded(1)
     };
 
     private static AppUpdateClient.ReleaseAsset Envelope() => new()
     {
-        Name = Stem + ".update.json", BrowserDownloadUrl = Browser + Stem + ".update.json", ApiUrl = AssetApi + "2", Size = 900
+        Name = Stem + ".update.json", BrowserDownloadUrl = Browser + Stem + ".update.json", ApiUrl = AssetApi + "2", Size = 900, ReleaseFields = Uploaded(2)
     };
 }
