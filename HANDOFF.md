@@ -1,3 +1,9 @@
+## 2026-12-17 — Reject collapsed STL shells before saving
+
+- Chat STL generation and height revisions now apply the existing preview check to the exact transformed mesh before serialization. Every closed surface must have a vertex outside its face plane; XYZ thickness or a second valid solid cannot mask a coplanar shell. Original winding, vertex and fit rules stay in force. This does not certify geometric clearance, strength, nonlocal intersections, or printability.
+- Validation against the patch on `f1101c7`: 21/21 actual managed STL builder and topology cases (19/21 with the parent), including synthetic cable clip and phone stand binary output; 28/28 selected preview cases and seven plan contracts. Native UI, actual Chat/model integration, slicer and printer: NOT RUN.
+- Cost: an additional near-linear face/vertex traversal and exact per-shell arithmetic. In a shell-heavy optimized Linux microbenchmark (2,500 disjoint tetrahedra, 10,000 faces, 15 repetitions after 10 warmups) the parent and change took median 5.86 ms and 16.33 ms. The 3,874-triangle cable clip produced byte-identical STL across 15 paired whole-builder runs: median 101.66 ms and 103.16 ms, with a paired median change rounding to zero and noise much larger than the difference. These two fixtures do not establish native performance or rule out a regression.
+
 ## 2026-12-17 — Confirm the same idle 4B assistant before retiring it
 
 - The passive release re-observes an initially quiet, attested 4B listener within the same five-second budget. A fresh busy slot defers that exact assistant, while missing, ambiguous or retired evidence causes no stop. The existing final retained-process check, foreground swap and ComfyUI handling stay unchanged. Two observations cannot prevent a non-Core request racing the final process stop.

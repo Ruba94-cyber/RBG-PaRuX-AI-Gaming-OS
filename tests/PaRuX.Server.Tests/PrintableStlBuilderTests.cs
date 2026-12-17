@@ -193,6 +193,25 @@ public sealed class PrintableStlBuilderTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Final_export_rejects_a_coplanar_shell_even_beside_a_solid(bool includeSolid)
+    {
+        Vector3[] vertices = [new(0, 0, 0), new(1, 0, 1), new(0, 1, 1), new(1, 1, 2),
+            new(8, 8, 8), new(9, 8, 8), new(8, 9, 8), new(8, 8, 9)];
+        (int, int, int)[] shell = [(0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)];
+        if (includeSolid) shell = [.. shell, (4, 6, 5), (4, 5, 7), (5, 6, 7), (6, 4, 7)];
+
+        // The shifted, rescaled coordinates retain the exact tilted plane and
+        // have nonzero span on all three axes and valid edge/vertex incidence.
+        Assert.Contains("entirely coplanar", PrintableStlTopology.Validate(
+            vertices, shell, new Vector3(.5f, .5f, .5f), default, 2));
+        vertices[3].Z = 2.125f;
+        Assert.Null(PrintableStlTopology.Validate(
+            vertices, shell, new Vector3(.5f, .5f, .5f), default, 2));
+    }
+
+    [Theory]
     [InlineData("open edge", 0)]
     [InlineData("inconsistent face winding", 1)]
     [InlineData("duplicate faces", 2)]

@@ -5,7 +5,7 @@ using System.Threading;
 
 namespace PaRuX.Server;
 
-/// <summary>Validates the topology of one emitted STL surface, including vertex fans. This
+/// <summary>Validates the topology of one emitted STL surface, including vertex fans and noncoplanar shells. This
 /// does not certify geometric clearance, strength, or nonlocal self-intersections.</summary>
 internal static class PrintableStlTopology
 {
@@ -20,11 +20,11 @@ internal static class PrintableStlTopology
 
     internal static string? Validate(IReadOnlyList<Vector3> vertices,
         IReadOnlyList<(int A, int B, int C)> triangles, Vector3 shift, CancellationToken ct, float heightScale = 1) =>
-        ValidateCore(vertices, triangles, shift, ct, heightScale, false, out _);
+        ValidateCore(vertices, triangles, shift, ct, heightScale, out _);
 
     internal static string? InspectClosedShells(IReadOnlyList<Vector3> vertices,
         IReadOnlyList<(int A, int B, int C)> triangles, CancellationToken ct, out int? shellCount) =>
-        ValidateCore(vertices, triangles, Vector3.Zero, ct, 1, true, out shellCount);
+        ValidateCore(vertices, triangles, Vector3.Zero, ct, 1, out shellCount);
 
     private readonly record struct ExactPlane(BigInteger A, BigInteger B, BigInteger C, BigInteger D)
     {
@@ -68,7 +68,7 @@ internal static class PrintableStlTopology
 
     private static string? ValidateCore(IReadOnlyList<Vector3> vertices,
         IReadOnlyList<(int A, int B, int C)> triangles, Vector3 shift, CancellationToken ct,
-        float heightScale, bool countShells, out int? shellCount)
+        float heightScale, out int? shellCount)
     {
         shellCount = null;
         ct.ThrowIfCancellationRequested();
@@ -176,49 +176,46 @@ internal static class PrintableStlTopology
             if (!SingleFan(a, k) || !SingleFan(b, k + 1) || !SingleFan(c, k + 2))
                 return "the final mesh has a non-manifold vertex";
         }
-        if (countShells)
+        // At this point each welded vertex has exactly one connected fan.
+        // Connect the three corners of every face inside the same structure;
+        // its remaining roots now represent disconnected surface shells.
+        for (int k = 0; k < parent.Length; k += 3)
         {
-            // At this point each welded vertex has exactly one connected fan.
-            // Connect the three corners of every face inside the same structure;
-            // its remaining roots now represent disconnected surface shells.
-            for (int k = 0; k < parent.Length; k += 3)
-            {
-                if (k % 3072 == 0) ct.ThrowIfCancellationRequested();
-                Join(k, k + 1);
-                Join(k, k + 2);
-            }
-            // Closed incidence and axis bounds can still describe a folded
-            // planar sheet tilted across all three axes. For each distinct
-            // shell, choose the plane of a face and require one exact vertex
-            // off that plane before reporting a closed surface shell.
-            var planes = new Dictionary<int, ExactPlane?>();
-            for (int i = 0; i < triangles.Count; i++)
-            {
-                if ((i & 1023) == 0) ct.ThrowIfCancellationRequested();
-                int root = Root(i * 3);
-                if (planes.ContainsKey(root)) continue;
-                var (a, b, c) = triangles[i];
-                var plane = ExactPlane.Through(
-                    OutputPoint(vertices[a], shift, heightScale),
-                    OutputPoint(vertices[b], shift, heightScale),
-                    OutputPoint(vertices[c], shift, heightScale));
-                if (!plane.HasNormal) return "a closed surface shell has a collinear face";
-                planes.Add(root, plane);
-            }
-            int pendingPlanes = planes.Count;
-            int visited = 0;
-            foreach (var (point, id) in coordinates)
-            {
-                if ((visited++ & 1023) == 0) ct.ThrowIfCancellationRequested();
-                int root = Root(fan[id]);
-                if (planes[root] is not { } plane || plane.Contains(point)) continue;
-                planes[root] = null;
-                if (--pendingPlanes == 0) break;
-            }
-            ct.ThrowIfCancellationRequested();
-            if (pendingPlanes != 0) return "a closed surface shell is entirely coplanar";
-            shellCount = planes.Count;
+            if (k % 3072 == 0) ct.ThrowIfCancellationRequested();
+            Join(k, k + 1);
+            Join(k, k + 2);
         }
+        // Closed incidence and axis bounds can still describe a folded
+        // planar sheet tilted across all three axes. For each distinct
+        // shell, choose the plane of a face and require one exact vertex
+        // off that plane before reporting a closed surface shell.
+        var planes = new Dictionary<int, ExactPlane?>();
+        for (int i = 0; i < triangles.Count; i++)
+        {
+            if ((i & 1023) == 0) ct.ThrowIfCancellationRequested();
+            int root = Root(i * 3);
+            if (planes.ContainsKey(root)) continue;
+            var (a, b, c) = triangles[i];
+            var plane = ExactPlane.Through(
+                OutputPoint(vertices[a], shift, heightScale),
+                OutputPoint(vertices[b], shift, heightScale),
+                OutputPoint(vertices[c], shift, heightScale));
+            if (!plane.HasNormal) return "a closed surface shell has a collinear face";
+            planes.Add(root, plane);
+        }
+        int pendingPlanes = planes.Count;
+        int visited = 0;
+        foreach (var (point, id) in coordinates)
+        {
+            if ((visited++ & 1023) == 0) ct.ThrowIfCancellationRequested();
+            int root = Root(fan[id]);
+            if (planes[root] is not { } plane || plane.Contains(point)) continue;
+            planes[root] = null;
+            if (--pendingPlanes == 0) break;
+        }
+        ct.ThrowIfCancellationRequested();
+        if (pendingPlanes != 0) return "a closed surface shell is entirely coplanar";
+        shellCount = planes.Count;
         ct.ThrowIfCancellationRequested();
         return null;
     }
