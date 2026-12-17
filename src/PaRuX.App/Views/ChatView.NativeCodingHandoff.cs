@@ -1015,8 +1015,8 @@ namespace PaRuX.Views
             {
                 if (found is null || found.Results.Count == 0) return;
                 var match = found.Results[selected];
-                ClearMatchContext();
                 contextButton.IsEnabled = true;
+                if (contextView.Visibility == Visibility.Visible) RenderMatchContext(match);
                 string location = match.OldContextLine is int oldContext
                     ? T($"unchanged saved context · old line {oldContext}, new line {match.Line}",
                         $"contesto salvato invariato · vecchia riga {oldContext}, nuova riga {match.Line}")
@@ -1105,7 +1105,11 @@ namespace PaRuX.Views
             {
                 if (!OwnsPanel() || !panel.IsExpanded || found is null || selected >= found.Results.Count) return;
                 if (contextView.Visibility == Visibility.Visible) { ClearMatchContext(); return; }
-                var entries = snapshot.ReadMatchContext(found.Results[selected]);
+                RenderMatchContext(found.Results[selected]);
+            };
+            void RenderMatchContext(CodingHunkReviewPlanner.SavedDiffChangedLine match)
+            {
+                var entries = snapshot.ReadMatchContext(match);
                 contextRows.Text = entries is null
                     ? T("The surrounding saved lines could not be verified.", "Non è stato possibile verificare le righe salvate circostanti.")
                     : T("Old line | New line | Saved record", "Vecchia riga | Nuova riga | Riga salvata") + "\n"
@@ -1118,7 +1122,7 @@ namespace PaRuX.Views
                 contextButton.Content = T("Hide surrounding saved lines", "Nascondi le righe salvate circostanti");
 
                 static string FormatLineNumber(int? value) => value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "–";
-            };
+            }
             return panel;
         }
 

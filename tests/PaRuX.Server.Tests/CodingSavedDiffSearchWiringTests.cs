@@ -40,12 +40,16 @@ public sealed class CodingSavedDiffSearchWiringTests
         Assert.Contains("found.MatchingFiles[matchingFiles.SelectedIndex].ScopeIndex", search[narrow..selectScope]);
         Assert.Contains("if (fileScope.SelectedIndex == exactScope) FindMatches();", search[selectScope..]);
         int context = search.IndexOf("contextButton.Click", StringComparison.Ordinal);
-        int resolve = search.IndexOf("snapshot.ReadMatchContext(found.Results[selected])", context, StringComparison.Ordinal);
-        Assert.True(context >= 0 && resolve > context);
-        Assert.Contains("!OwnsPanel() || !panel.IsExpanded || found is null", search[context..resolve]);
-        Assert.Contains("ClearMatchContext();", search[search.IndexOf("void ClearResults()", StringComparison.Ordinal)..context]);
-        Assert.Contains("var match = found.Results[selected];\n                ClearMatchContext();",
-            search.Replace("\r\n", "\n", StringComparison.Ordinal));
+        int toggleResolve = search.IndexOf("RenderMatchContext(found.Results[selected]);", context, StringComparison.Ordinal);
+        Assert.True(context >= 0 && toggleResolve > context);
+        Assert.Contains("!OwnsPanel() || !panel.IsExpanded || found is null", search[context..toggleResolve]);
+        int render = search.IndexOf("void RenderMatch()", StringComparison.Ordinal);
+        int events = search.IndexOf("query.TextChanged +=", render, StringComparison.Ordinal);
+        Assert.Contains("var match = found.Results[selected];", search[render..events]);
+        Assert.Contains("if (contextView.Visibility == Visibility.Visible) RenderMatchContext(match);", search[render..events]);
+        Assert.Contains("snapshot.ReadMatchContext(match)", search[toggleResolve..]);
+        Assert.Contains("ClearMatchContext();", search[search.IndexOf("void ClearResults()", StringComparison.Ordinal)..render]);
+        Assert.Contains("panel.Collapsed += (_, _) => { if (OwnsPanel()) ClearResults(); };", search);
         Assert.DoesNotContain("readOnly.Text", search);
         Assert.DoesNotContain("Clipboard", search);
         Assert.DoesNotContain("OpenAsync", search);

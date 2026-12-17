@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep surrounding saved context with the selected diff match
+
+Existing literal saved-diff search resolves surrounding lines again from the exact selected match when an already opened context follows Previous or Next. Hidden context stays hidden and a change of search or panel ownership still clears it. No access to files, Git, permissions or Apply. Focused managed and wiring: 60/60 plus two syntax checks, and exact extracted event handler passed with inert controls; the old handler lost context on Next. Release-plan contracts: 7/7. Live WinUI/actual workspace: NOT RUN.
+
+Base `8cd748c14`.
+
 ## 2026-12-17 — Keep reviews bound to exact Standard publisher metadata
 
 Standard candidate comparison carries the same saved publisher access flag, declared task, architecture and value-copied ordinal tag set in addition to the prior file/license evidence. New metadata cannot reuse an old review, while reordering identical tags remains compatible. Exact focused managed and source wiring: 255/255 versus 251/255 before. Release-plan contracts: 7/7. Live WinUI, publisher, benchmark or promotion: NOT RUN. No authority, download, model ordering or runtime change.
