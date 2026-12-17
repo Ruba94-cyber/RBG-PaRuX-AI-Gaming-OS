@@ -60,3 +60,103 @@ public sealed class RagManagedRerankerCancellationTests
 
     private static List<RagChunkMatch> Chunks() => [new() { Content = "first" }, new() { Content = "second" }];
 }
+
+public sealed class DirectRerankerCancellationTests
+{
+    [Fact]
+    public void Already_cancelled_direct_batch_does_not_invoke_a_score_even_for_empty_input()
+    {
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+        foreach (string[] documents in new[] { Array.Empty<string>(), new[] { "first" } })
+            Assert.Throws<OperationCanceledException>(() => RerankerService.RankDocuments(
+                "query", documents, null, (_, _, _) => throw new InvalidOperationException("Unexpected dispatch."), cancel.Token));
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    public void Direct_batch_cancellation_retires_late_scores_without_running_another_document(int cancelAt, bool scored)
+    {
+        using var cancel = new CancellationTokenSource();
+        var visited = new List<string?>();
+        Assert.Throws<OperationCanceledException>(() => RerankerService.RankDocuments(
+            "query", ["first", "second"], 1, (query, document, token) =>
+            {
+                Assert.Equal(cancel.Token, token);
+                Assert.Equal("query", query);
+                if (visited.Count == cancelAt) cancel.Cancel();
+                visited.Add(document);
+                return scored ? 0.9f : null;
+            }, cancel.Token));
+        Assert.Equal(new[] { "first", "second" }.Take(cancelAt + 1), visited);
+    }
+
+    [Fact]
+    public void Current_direct_batches_keep_existing_ranking_top_k_and_missing_score_behavior()
+    {
+        var ranked = RerankerService.RankDocuments("query", ["first", "no score", "winner"], 1, (_, document, _) =>
+            document == "first" ? 0.1f : document == "winner" ? 0.8f : null, default);
+        var winner = Assert.Single(ranked);
+        Assert.Equal(2, winner.Index);
+        Assert.Equal("winner", winner.Document);
+        Assert.Equal(0.8f, winner.Score);
+    }
+
+    [Fact]
+    public void Owner_route_forwards_its_request_token_and_rechecks_it_before_publishing()
+    {
+        const string relative = "src/PaRuX.Server/Program.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string program = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = program.IndexOf("""app.MapPost("/api/v1/reranker/rerank", """, StringComparison.Ordinal);
+        int end = program.IndexOf("}).RequireDesktopOwner();", start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string route = program[start..end];
+        Assert.Contains("RerankerService reranker, CancellationToken ct", route);
+        int run = route.IndexOf("reranker.Rerank(request.Query, request.Documents, request.TopK, ct)", StringComparison.Ordinal);
+        int cancel = route.LastIndexOf("ct.ThrowIfCancellationRequested();", StringComparison.Ordinal);
+        int publish = route.IndexOf("return Results.Ok(ranked);", StringComparison.Ordinal);
+        Assert.True(run >= 0 && cancel > run && publish > cancel);
+        string service = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.Server", "RerankerService.cs"));
+        Assert.Contains("RankDocuments(query, documents, topK, TryScore, ct);", service);
+    }
+    [Fact]
+    public void Direct_score_rechecks_after_gate_and_load_and_keeps_borrow_cleanup_on_cancellation()
+    {
+        const string relative = "src/PaRuX.Server/RerankerService.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        Assert.Contains("TryScore(query, document, CancellationToken.None)", view);
+        int score = view.IndexOf("private float? TryScore(string? query, string? document, CancellationToken ct)", StringComparison.Ordinal);
+        int rank = view.IndexOf("public List<RerankResult> Rerank(", score, StringComparison.Ordinal);
+        string method = view[score..rank];
+        int gate = method.IndexOf("lock (_loadGate)", StringComparison.Ordinal);
+        int borrowed = method.IndexOf("!InferenceIdleAdmission.TryEnter", StringComparison.Ordinal);
+        int load = method.IndexOf("bool loaded = TryEnsureLoaded(ct);", StringComparison.Ordinal);
+        int run = method.IndexOf("_session!.Run(inputs)", StringComparison.Ordinal);
+        int release = method.IndexOf("FinishBorrow();", StringComparison.Ordinal);
+        Assert.True(gate >= 0 && borrowed > gate && load > borrowed && run > load && release > run);
+        Assert.Contains("ct.ThrowIfCancellationRequested();", method[gate..borrowed]);
+        Assert.Contains("ct.ThrowIfCancellationRequested();", method[load..run]);
+        Assert.Contains("ct.ThrowIfCancellationRequested();", method[run..release]);
+        Assert.Contains("catch\n        {\n            ct.ThrowIfCancellationRequested();", method.Replace("\r\n", "\n"));
+        Assert.Contains("finally", method[run..release]);
+
+        int start = view.IndexOf("private bool TryEnsureLoaded(CancellationToken ct)", StringComparison.Ordinal);
+        int native = view.IndexOf("candidate = OpenNative(directory, _shutdown.Token);", start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && native > start);
+        string loader = view[start..native];
+        int waiting = loader.IndexOf("completion.Task.WaitAsync(ct).GetAwaiter().GetResult()", StringComparison.Ordinal);
+        int owned = loader.IndexOf("NativeEngine? candidate = null;", StringComparison.Ordinal);
+        Assert.True(waiting > 0 && owned > waiting);
+        Assert.Contains("string? directory = ResolveInstalledDirectory();", loader[owned..]);
+        Assert.DoesNotContain("ct.ThrowIfCancellationRequested();", loader[owned..]);
+    }
+
+}

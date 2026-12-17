@@ -1646,11 +1646,14 @@ app.MapPost("/api/v1/reranker/engine/install", async (RerankerService reranker, 
     }
 }).RequireDesktopOwner();
 
-app.MapPost("/api/v1/reranker/rerank", (RerankRequest request, RerankerService reranker) =>
+app.MapPost("/api/v1/reranker/rerank", (RerankRequest request, RerankerService reranker, CancellationToken ct) =>
 {
+    ct.ThrowIfCancellationRequested();
     if (string.IsNullOrWhiteSpace(request.Query) || request.Documents.Count == 0)
         return Results.BadRequest(new { error = "query and at least one document are required." });
-    return Results.Ok(reranker.Rerank(request.Query, request.Documents, request.TopK));
+    var ranked = reranker.Rerank(request.Query, request.Documents, request.TopK, ct);
+    ct.ThrowIfCancellationRequested();
+    return Results.Ok(ranked);
 }).RequireDesktopOwner();
 
 app.MapGet("/api/v1/internet", (InternetSettingsService internet) =>

@@ -1,3 +1,9 @@
+## 2026-12-17 — Propagate request cancellation through direct ONNX reranking
+
+The owner rerank endpoint forwards cancellation into its exact request and checks before publishing. Batch and score checks prevent observed cancellation from admitting another score; waiting on another caller's shared load may stop without cancelling that load. An admitted service-owned load or already-started native Run can settle and the borrow is released. Focused cases passed 7/7 vs 1/7 on base, plus six existing telemetry checks and 7/7 plan contracts. Three full C# files parsed cleanly. Native endpoint/runtime and actual hardware were NOT RUN.
+
+Base `b06643181`.
+
 ## 2026-12-17 — Align known container details in Ollama tags and process rows
 
 The existing Ollama process projection now reports the configured GGUF container where known, mirroring tags and retaining the existing show envelope. It does not change aliases, size, residence proof, or file access. Inert source-linked checks passed 134/134 vs 133/134, three edited files parsed cleanly and release-plan contracts passed 7/7. No native Ollama client, model runtime or hardware ran.

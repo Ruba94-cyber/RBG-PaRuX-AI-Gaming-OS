@@ -303,17 +303,27 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
     /// <summary>Relevance score for one (query, document) pair - higher is more relevant. Null if
     /// the engine isn't installed/loadable, either input is empty, or inference otherwise fails.
     /// Callers MUST treat null as "skip reranking, keep the original order", never as an error.</summary>
-    public float? TryScore(string? query, string? document)
+    public float? TryScore(string? query, string? document) => TryScore(query, document, CancellationToken.None);
+
+    private float? TryScore(string? query, string? document, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(query) || string.IsNullOrWhiteSpace(document)) return null;
         lock (_loadGate)
+        {
+            ct.ThrowIfCancellationRequested();
             if (_switchDrain != null || !InferenceIdleAdmission.TryEnter(_loadGate, ref _inFlight, ref _closed))
                 return null;
+        }
         try
         {
-            if (!TryEnsureLoaded()) return null;
+            ct.ThrowIfCancellationRequested();
+            bool loaded = TryEnsureLoaded(ct);
+            ct.ThrowIfCancellationRequested();
+            if (!loaded) return null;
             Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
             _inferenceReady?.Invoke(); // Deterministic test seam after the loaded session is protected.
+            ct.ThrowIfCancellationRequested();
             IReadOnlyList<int> idsA = _tokenizer!.EncodeToIds(query, addSpecialTokens: false);
             IReadOnlyList<int> idsB = _tokenizer!.EncodeToIds(document, addSpecialTokens: false);
             if (idsA.Count > MaxTokensPerSequence) idsA = idsA.Take(MaxTokensPerSequence).ToList();
@@ -340,13 +350,16 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
                 NamedOnnxValue.CreateFromTensor("token_type_ids", typeIds)
             };
 
+            ct.ThrowIfCancellationRequested();
             using IDisposableReadOnlyCollection<DisposableNamedOnnxValue> outputs = _session!.Run(inputs);
+            ct.ThrowIfCancellationRequested();
             DisposableNamedOnnxValue output = outputs.FirstOrDefault(o => o.Name == _outputName) ?? outputs.First();
             Tensor<float> logits = output.AsTensor<float>();
             return logits.Length > 0 ? logits.First() : null;
         }
         catch
         {
+            ct.ThrowIfCancellationRequested();
             return null;
         }
         finally
@@ -364,16 +377,29 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
     /// (null from TryScore) are dropped rather than guessed at with a fabricated score - a caller
     /// that gets fewer results back than it sent in should treat that as a partial-degradation
     /// signal, not silently trust a padded ranking.</summary>
-    public List<RerankResult> Rerank(string query, IReadOnlyList<string> documents, int? topK = null)
+    public List<RerankResult> Rerank(string query, IReadOnlyList<string> documents, int? topK = null,
+        CancellationToken ct = default) => RankDocuments(query, documents, topK, TryScore, ct);
+
+    internal static List<RerankResult> RankDocuments(string query, IReadOnlyList<string> documents, int? topK,
+        Func<string?, string?, CancellationToken, float?> scoreDocument, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var scored = new List<RerankResult>();
         for (int i = 0; i < documents.Count; i++)
         {
-            float? score = TryScore(query, documents[i]);
-            if (score.HasValue) scored.Add(new RerankResult { Index = i, Document = documents[i], Score = score.Value });
+            ct.ThrowIfCancellationRequested();
+            string document = documents[i];
+            ct.ThrowIfCancellationRequested();
+            float? score = scoreDocument(query, document, ct);
+            // A synchronous score already in progress may settle; it does not
+            // authorize the next document or a partial response after cancellation.
+            ct.ThrowIfCancellationRequested();
+            if (score.HasValue) scored.Add(new RerankResult { Index = i, Document = document, Score = score.Value });
         }
         scored.Sort((a, b) => b.Score.CompareTo(a.Score));
-        return topK.HasValue && topK.Value >= 0 ? scored.Take(topK.Value).ToList() : scored;
+        List<RerankResult> result = topK.HasValue && topK.Value >= 0 ? scored.Take(topK.Value).ToList() : scored;
+        ct.ThrowIfCancellationRequested();
+        return result;
     }
 
     private static NativeEngine OpenNative(string directory, CancellationToken cancellationToken)
@@ -395,13 +421,17 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
         }
     }
 
-    private bool TryEnsureLoaded()
+    private bool TryEnsureLoaded() => TryEnsureLoaded(CancellationToken.None);
+
+    private bool TryEnsureLoaded(CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         TaskCompletionSource<bool>? completion = null;
         string? resident = null;
         bool owner = false;
         lock (_loadGate)
         {
+            ct.ThrowIfCancellationRequested();
             if (_closed) return false;
             if (_session != null && _tokenizer != null) resident = _residentDirectory;
             else if (_switchDrain != null) return false;
@@ -425,7 +455,7 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
             catch (Exception ex) when (IsPackReadFailure(ex)) { return false; }
         }
         if (completion == null) return false;
-        if (!owner) return completion.Task.GetAwaiter().GetResult();
+        if (!owner) return completion.Task.WaitAsync(ct).GetAwaiter().GetResult();
 
         NativeEngine? candidate = null;
         bool loaded = false;
@@ -438,6 +468,8 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
                 return false;
             }
             _shutdown.Token.ThrowIfCancellationRequested();
+            // The admitted cold load is shared, so the service owns it.
+            // A cancelled caller still skips its score after it settles.
             candidate = OpenNative(directory, _shutdown.Token);
             lock (_loadGate)
             {
