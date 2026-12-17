@@ -314,6 +314,63 @@ public sealed class ComputerUseGuiReceiptPresenterTests
         Assert.Null(ComputerUseGuiReceiptPresenter.BuildLine("computer-use", invalid, "completed", "pass"));
     }
 
+    [Theory]
+    [InlineData("GuiRunReceipt", false)]
+    [InlineData("GuiRunAttestation", false)]
+    [InlineData("GUIActionAttestations", false)]
+    [InlineData("ActionsDelivered", true)]
+    [InlineData("FinalDistinctControlsVerified", true)]
+    [InlineData("ActionDeliveryOrdinalMask", true)]
+    [InlineData("READYFORINDEPENDENTVERIFIER", true)]
+    public void Known_case_aliases_block_both_the_history_line_and_ordinal_reconciliation(string alias, bool insideSummary)
+    {
+        JsonObject envelope = WithDispatchShape();
+        JsonObject summary = envelope["guiRunReceipt"]!.AsObject();
+        (insideSummary ? summary : envelope)[alias] = "conflicting fixture value";
+        var set = new ComputerUseRunAttestation.VerifiedActionDispatches(5, 21);
+
+        string json = envelope.ToJsonString();
+        Assert.Null(ComputerUseGuiReceiptPresenter.BuildLine("computer-use", json, AgentTaskStatus.Completed,
+            "pass", boundRunSignatureVerified: true, verifiedDispatches: set));
+        Assert.False(ComputerUseGuiReceiptPresenter.MatchesDispatchSummary(json, set));
+    }
+
+    [Fact]
+    public void An_alias_for_the_optional_action_set_is_not_absent_historical_evidence()
+    {
+        JsonObject envelope = WithDispatchShape();
+        envelope["GuiActionAttestations"] = envelope["guiActionAttestations"]!.DeepClone();
+        envelope.Remove("guiActionAttestations");
+        Assert.Null(ComputerUseGuiReceiptPresenter.BuildLine("computer-use", envelope.ToJsonString(),
+            AgentTaskStatus.Completed, "pass", boundRunSignatureVerified: true));
+    }
+
+    [Fact]
+    public void Unrelated_extensions_remain_readable_without_contributing_fields_or_output_text()
+    {
+        JsonObject envelope = WithDispatchShape();
+        envelope["UnknownExtension"] = new JsonObject { ["GuiActionAttestations"] = "private fixture" };
+        envelope["guiRunReceipt"]!.AsObject()["UnknownExtension"] = new JsonObject { ["ActionsDelivered"] = 100 };
+        var set = new ComputerUseRunAttestation.VerifiedActionDispatches(5, 21);
+        string json = envelope.ToJsonString();
+        string line = Assert.IsType<string>(ComputerUseGuiReceiptPresenter.BuildLine("computer-use", json, AgentTaskStatus.Completed,
+            "pass", boundRunSignatureVerified: true, verifiedDispatches: set));
+        Assert.Contains("delivered actions 3/5", line);
+        Assert.DoesNotContain("private fixture", line);
+        Assert.True(ComputerUseGuiReceiptPresenter.MatchesDispatchSummary(json, set));
+    }
+
+    private static JsonObject WithDispatchShape()
+    {
+        var envelope = JsonNode.Parse(Receipt())!.AsObject();
+        JsonObject summary = envelope["guiRunReceipt"]!.AsObject();
+        summary["stepsTaken"] = 5;
+        summary["actionDeliveryOrdinalMask"] = 21;
+        envelope["guiActionAttestations"] = new JsonArray(new JsonObject(), new JsonObject(),
+            new JsonObject(), new JsonObject(), new JsonObject());
+        return envelope;
+    }
+
     [Fact]
     public void Contradictory_ready_flag_is_not_displayed()
     {

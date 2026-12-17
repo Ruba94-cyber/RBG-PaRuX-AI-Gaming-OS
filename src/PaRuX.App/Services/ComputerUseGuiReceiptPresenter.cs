@@ -136,6 +136,15 @@ namespace PaRuX.Services
     internal static class ComputerUseGuiReceiptPresenter
     {
         private const int MaxResultCharacters = 32_768;
+        private static readonly string[] EnvelopeFields =
+            ["guiRunReceipt", "guiRunAttestation", ComputerUseActionDeliveryPolicy.ActionAttestationsField];
+        private static readonly string[] SummaryFields =
+        [
+            "schemaVersion", "outcome", "reasonCode", "assurance", "guiTestRequired", "goalReported",
+            "actionsAttempted", "actionsDelivered", "actionDeliveryOrdinalMask", "uiAssertionsPassed", "uiAssertionsFailed",
+            "finalReadbackChecks", "finalReadbackFailures", "finalDistinctControlsVerified", "finalDistinctWindowsVerified",
+            "stepsTaken", "finalControlReadbackVerified", "readyForIndependentVerifier"
+        ];
 
         // A persisted Chat receipt intentionally has no task status. Command
         // Center is a different boundary: its task must supply a canonical state.
@@ -163,9 +172,7 @@ namespace PaRuX.Services
                 using JsonDocument parsed = JsonDocument.Parse(resultJson,
                     new JsonDocumentOptions { AllowDuplicateProperties = false });
                 JsonElement root = parsed.RootElement;
-                if (root.ValueKind != JsonValueKind.Object
-                    || !root.TryGetProperty("guiRunReceipt", out JsonElement receipt)
-                    || receipt.ValueKind != JsonValueKind.Object
+                if (!TryReadUnambiguousSummary(root, out JsonElement receipt)
                     || !TryInt(receipt, "schemaVersion", 1, 1, out _)
                     || !TryInt(receipt, "actionsAttempted", 0, 100, out int attempts)
                     || !TryInt(receipt, "actionsDelivered", 0, 100, out int delivered)
@@ -303,9 +310,7 @@ namespace PaRuX.Services
                 using var document = JsonDocument.Parse(resultJson,
                     new JsonDocumentOptions { AllowDuplicateProperties = false });
                 JsonElement root = document.RootElement;
-                return root.ValueKind == JsonValueKind.Object
-                    && root.TryGetProperty("guiRunReceipt", out JsonElement receipt)
-                    && receipt.ValueKind == JsonValueKind.Object
+                return TryReadUnambiguousSummary(root, out JsonElement receipt)
                     && TryInt(receipt, "schemaVersion", 1, 1, out _)
                     && TryInt(receipt, "actionsAttempted", 1, ComputerUseActionDeliveryPolicy.MaximumActionOrdinals, out int count)
                     && count == observed.Attempted
@@ -340,6 +345,29 @@ namespace PaRuX.Services
             }
 
             return text.ToString();
+        }
+
+        private static bool TryReadUnambiguousSummary(JsonElement root, out JsonElement receipt)
+        {
+            receipt = default;
+            return root.ValueKind == JsonValueKind.Object && HasCanonicalKnownFields(root, EnvelopeFields)
+                && root.TryGetProperty("guiRunReceipt", out receipt) && receipt.ValueKind == JsonValueKind.Object
+                && HasCanonicalKnownFields(receipt, SummaryFields);
+        }
+
+        // The JSON reader already disallows duplicate decoded keys. A case
+        // alias for a consumed field is neither an unrelated extension nor
+        // equivalent to an absent historical field (especially action data).
+        private static bool HasCanonicalKnownFields(JsonElement value, string[] fields)
+        {
+            foreach (JsonProperty property in value.EnumerateObject())
+            {
+                string name = property.Name;
+                foreach (string field in fields)
+                    if (name != field && string.Equals(name, field, StringComparison.OrdinalIgnoreCase))
+                        return false;
+            }
+            return true;
         }
 
         private static bool TryInt(JsonElement value, string key, int min, int max, out int result)

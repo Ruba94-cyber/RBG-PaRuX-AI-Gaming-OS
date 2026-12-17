@@ -1,3 +1,9 @@
+## 2026-12-17 — Reject ambiguous known fields in read-only Computer Use receipts
+
+The presenter and dispatch summary reconcile only unambiguous canonical consumed fields; an aliased optional evidence set cannot look like absence. Unrelated nested and legacy extension fields do not affect presentation. Exact inert focused checks: 98/98 versus 90/98 on the prior parser; seven separate key-producing tests were not run. Release-plan contracts: 7/7. Live verifier, key/signing, actual actions and Windows UI: NOT RUN.
+
+Base `593ad6f88`.
+
 ## 2026-12-17 — Review the opposite GLB directions in normal Chat
 
 Add bottom, rear and opposite-side choices through the existing orthographic projection and shared exact comparison camera. Existing camera indices and file/edit behavior are unchanged. Invalid directions no longer fall back to orbit and retired/detached previews cannot publish queued frames. Focused managed direction/ownership and wiring checks: 15/15; four C# syntax checks passed. Release-plan contracts: 7/7. Live WinUI, actual GLB preview and renderer performance: NOT RUN.
