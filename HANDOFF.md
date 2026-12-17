@@ -1,3 +1,8 @@
+## 2026-12-17 — Compare saved decode rates within the same reported settings
+
+- BIC-16: The [upstream JSON fields](https://github.com/ggml-org/llama.cpp/blob/master/tools/llama-bench/README.md#json) for threads, batch and microbatch, offload layer count, main GPU, flash attention and KV offload distinguish same-build benchmarks. An unknown setting does not match an observed one, and legacy samples remain readable. The key stays internal, using the existing nullable history field; reported settings do not attest the physical adapter, driver or live Chat speed. Performance routing and AUTO authority are unchanged.
+- Validation against the patch on `f1101c7`: 83/83 focused exact-source checks including populated SQLite history and seven plan contracts. Substituting the parent parser passed 75/83. Native llama-bench, hardware and driver validation, live inference, and Windows acceptance: NOT RUN.
+
 ## 2026-12-17 — Search only the selected file in a saved diff
 
 - BIC-09: Search can now combine the exact file selected in the saved diff picker with the additions/removals filter before counting and applying the result cap. Switching the file clears previous results. All-files remains the default; old/new coordinates stay intact and no working-tree file or Git process is opened.

@@ -149,7 +149,7 @@ public sealed class LlamaBenchRunner : IModelBenchmarkRunner
             return new ModelBenchmarkMeasurement(throughput, DecodeWorkloadTokens,
                 durations.GetArrayLength(), backend, backend + " | " + hardware)
             {
-                ReportedBenchBuild = ReadReportedBuild(row)
+                ReportedBenchBuild = ReadReportedBuild(row, fields)
             };
         }
         catch (Exception ex) when (ex is JsonException or ArgumentException or NotSupportedException or PathTooLongException)
@@ -165,7 +165,7 @@ public sealed class LlamaBenchRunner : IModelBenchmarkRunner
             return string.IsNullOrWhiteSpace(value) ? "unknown" : value;
         }
 
-        static string? ReadReportedBuild(JsonElement row)
+        string? ReadReportedBuild(JsonElement row, HashSet<string> fields)
         {
             // Upstream emits a Git commit label and build number. This describes the
             // emitter; it is not an executable hash or a physical device attestation.
@@ -175,7 +175,32 @@ public sealed class LlamaBenchRunner : IModelBenchmarkRunner
                 || !number.TryGetInt32(out int build) || build <= 0)
                 return null;
 
-            return FormattableString.Invariant($"llama-bench-v1:{commit.ToLowerInvariant()}:{build}");
+            string key = FormattableString.Invariant($"llama-bench-v1:{commit.ToLowerInvariant()}:{build}");
+            // These are reported settings, not physical-adapter/driver identity or live Chat evidence.
+            // Keep a fixed order and explicit missing markers so partial reports cannot match fuller ones.
+            string? threads = ReadSetting("n_threads", 1, int.MaxValue);
+            string? batch = ReadSetting("n_batch", 1, int.MaxValue);
+            string? microBatch = ReadSetting("n_ubatch", 1, int.MaxValue);
+            string? offloadLayers = ReadSetting("n_gpu_layers", -1, int.MaxValue);
+            string? mainGpu = ReadSetting("main_gpu", 0, int.MaxValue);
+            string? flash = ReadSetting("flash_attn", -1, 1, allowBoolean: true);
+            string? noKvOffload = ReadSetting("no_kv_offload", 0, 1, allowBoolean: true);
+            string?[] settings = [threads, batch, microBatch, offloadLayers, mainGpu, flash, noKvOffload];
+            return settings.All(value => value is null) ? key
+                : key + ":settings-v1:" + string.Join(",", settings.Select(value => value ?? "?"));
+
+            string? ReadSetting(string name, int min, int max, bool allowBoolean = false)
+            {
+                if (!fields.Contains(name)) return null;
+                if (!row.TryGetProperty(name, out JsonElement element)) throw new InvalidDataException(failure);
+                if (allowBoolean && element.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    return element.GetBoolean() ? "1" : "0";
+                if (element.ValueKind != JsonValueKind.Number || !element.TryGetInt32(out int value)
+                    || value < min || value > max)
+                    throw new InvalidDataException(failure);
+
+                return value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
         }
 
         static bool TryReadString(JsonElement row, string name, int maximum,

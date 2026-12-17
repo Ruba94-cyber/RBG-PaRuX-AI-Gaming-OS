@@ -85,6 +85,56 @@ public sealed class LlamaBenchDecodeFrameTests
         Assert.Equal(99.555556, result.TokensPerSecond);
     }
 
+    [Theory]
+    [InlineData("n_threads", 16)]
+    [InlineData("n_batch", 1024)]
+    [InlineData("n_ubatch", 256)]
+    [InlineData("n_gpu_layers", 0)]
+    [InlineData("main_gpu", 1)]
+    [InlineData("flash_attn", 0)]
+    [InlineData("no_kv_offload", 1)]
+    public void Same_build_cannot_share_a_cohort_with_different_reported_settings(string setting, int value)
+    {
+        JsonArray frame = ConfiguredFrame();
+        string? baseline = LlamaBenchRunner.ReadDecodeMeasurement(frame.ToJsonString(), Model).ReportedBenchBuild;
+        Assert.Equal("llama-bench-v1:abcdef12:5310:settings-v1:8,2048,512,99,0,1,0", baseline);
+
+        JsonObject row = frame[0]!.AsObject();
+        row[setting] = value;
+        Assert.NotEqual(baseline, LlamaBenchRunner.ReadDecodeMeasurement(frame.ToJsonString(), Model).ReportedBenchBuild);
+        row.Remove(setting);
+        Assert.NotEqual(baseline, LlamaBenchRunner.ReadDecodeMeasurement(frame.ToJsonString(), Model).ReportedBenchBuild);
+    }
+
+    [Fact]
+    public void Equivalent_boolean_and_integer_encodings_share_the_same_reported_settings()
+    {
+        JsonArray frame = ConfiguredFrame();
+        string? baseline = LlamaBenchRunner.ReadDecodeMeasurement(frame.ToJsonString(), Model).ReportedBenchBuild;
+        JsonObject row = frame[0]!.AsObject();
+        row["flash_attn"] = 1;
+        row["no_kv_offload"] = 0;
+        Assert.Equal(baseline, LlamaBenchRunner.ReadDecodeMeasurement(frame.ToJsonString(), Model).ReportedBenchBuild);
+        row["n_threads"] = "8";
+        Assert.Throws<InvalidDataException>(() => LlamaBenchRunner.ReadDecodeMeasurement(frame.ToJsonString(), Model));
+    }
+
+    private static JsonArray ConfiguredFrame()
+    {
+        JsonArray frame = Frame();
+        JsonObject row = frame[0]!.AsObject();
+        row["build_commit"] = "abcdef12";
+        row["build_number"] = 5310;
+        row["n_threads"] = 8;
+        row["n_batch"] = 2048;
+        row["n_ubatch"] = 512;
+        row["n_gpu_layers"] = 99;
+        row["main_gpu"] = 0;
+        row["flash_attn"] = true;
+        row["no_kv_offload"] = false;
+        return frame;
+    }
+
     private static JsonArray Frame() => new(new JsonObject
     {
         ["model_filename"] = Model,

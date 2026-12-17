@@ -42,6 +42,30 @@ public sealed class ModelBenchmarkStoreTests : IDisposable
     }
 
     [Fact]
+    public void Reopened_history_averages_only_the_latest_reported_settings_cohort()
+    {
+        const string model = "configuration-fixture.gguf";
+        const string build = "llama-bench-v1:01234567:1234";
+        const string current = build + ":settings-v1:8,2048,512,99,0,1,0";
+        var store = new ModelBenchmarkStore(_directory);
+        Save(build, 100);
+        Save(build + ":settings-v1:4,2048,512,99,0,1,0", 70);
+        Save(current, 30);
+        Save(current, 50);
+
+        var reopened = new ModelBenchmarkStore(_directory);
+        (int count, double? average, _) = reopened.GetSummary(model);
+        Assert.Equal(2, count);
+        Assert.Equal(40, average);
+
+        void Save(string key, double rate)
+        {
+            ModelBenchmarkRun run = store.Create(model, "Fixture", false);
+            store.Complete(run.Id, rate, 128, 3, "CUDA", "CUDA | fixture", null, key);
+        }
+    }
+
+    [Fact]
     public void Old_sqlite_receipts_migrate_without_backfilling_file_identity()
     {
         const string id = "fixture-id";
