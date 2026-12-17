@@ -1,3 +1,8 @@
+## 2026-12-17 — Find direct C# top-level local declarations in Saved Symbols
+
+- BIC-10: Direct top-level local functions in a regular C# compilation unit now have exact physical identifier lines in Saved Symbols, including escaped or line-mapped declarations. File scope remains distinct from type/member scopes; nested and ambiguous names do not certify a location. The C#-only epoch refresh preserves file/symbol IDs and manual links without inventing a generated Program type or calling code.
+- Validation against the patch on `80ad2c8`: 15/15 exact-source graph/Roslyn/SQLite cases versus 12/15 with parent behavior; separately 33/33 syntax cases versus 31/33 (two overlap), and seven plan contracts. Native Saved Symbols, LSP and real 50,000-file workload: NOT RUN.
+
 ## 2026-12-17 — Reject ambiguous first images in the local video adapter
 
 - BIC-13: The local Videos compatibility request admits one canonical `input_reference` or none. Duplicate, aliased, mixed file/text and invalid empty references are refused instead of choosing one, silently dropping it, or throwing on duplicate JSON. A single valid reference reaches the existing aspect/image and media-job checks unchanged, with the original bytes. No change to routes, auth, job ownership, model choice, or rendering.

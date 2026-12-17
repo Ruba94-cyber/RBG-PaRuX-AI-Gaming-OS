@@ -633,8 +633,41 @@ public static class CSharpDeclarationIndex
             AddConversionLocalLocations(conversionLocalBodies);
         if (result.Count < MaxDeclarations && !staticConstructorsOverflow && staticConstructors is not null)
             AddQualifiedStaticConstructors(staticConstructors);
+        if (result.Count < MaxDeclarations && root is CompilationUnitSyntax compilation)
+            AddTopLevelLocalFunctions(compilation);
         cancellationToken.ThrowIfCancellationRequested();
         return result;
+
+        void AddTopLevelLocalFunctions(CompilationUnitSyntax compilation)
+        {
+            const string prefix = "top-level local ";
+            const int maximumNameLength = 256;
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var locations = new List<(SyntaxToken Identifier, string Name, string Label)>();
+            foreach (MemberDeclarationSyntax member in compilation.Members)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // Do not infer the generated Program type or descend into nested blocks,
+                // other local functions, lambdas, class members or scripts.
+                if (member is not GlobalStatementSyntax
+                    { Statement: LocalFunctionStatementSyntax { Identifier.IsMissing: false } local })
+                    continue;
+                if (locations.Count == MaxDeclarations) return; // Cannot prove uniqueness from truncated evidence.
+                SyntaxToken identifier = local.Identifier;
+                string name = prefix + identifier.ValueText;
+                string label = prefix + identifier.Text;
+                if (name.Length > maximumNameLength) continue;
+                counts[name] = counts.GetValueOrDefault(name) + 1;
+                locations.Add((identifier, name, label));
+            }
+
+            foreach (var (identifier, name, label) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                if (counts[name] == 1 && label.Length <= MaxSignatureCharacters) Add(identifier, label, name);
+            }
+        }
 
         void AddQualifiedStaticConstructors(List<ConstructorDeclarationSyntax> declarations)
         {
