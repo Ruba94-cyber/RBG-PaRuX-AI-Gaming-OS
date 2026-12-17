@@ -155,6 +155,110 @@ public sealed class GoReceiverNavigationTests
     }
 
     [Fact]
+    public void Slice_array_and_receive_fields_resolve_exact_owners_and_physical_name_lines()
+    {
+        var rows = RepoIndexService.ExtractSymbols("packet.go",
+        [
+            "package fixture",
+            "type Packet[T any] struct {",
+            "    Values []byte",
+            "    Chips [32]Record",
+            "    Traits [limits.Count][]*Record",
+            "    Events <-chan Event",
+            "    A,",
+            "        B []<-chan Event",
+            "    Embedded[T]",
+            "    Generic[Foreign.Type]",
+            "    Foreign.External",
+            "    *Another[T]",
+            """    Tagged[T] `json:"embedded"`""",
+            "    Missing [10]",
+            "    WithoutElement <-chan",
+            "    SplitArrow < -chan Event",
+            "    SplitLength [4",
+            "        ]byte",
+            "    _ []byte",
+            "}",
+            "type Batch struct { Values [Size]Record; Events <-chan Event }",
+        ]);
+        Assert.Equal(new[]
+        {
+            ("Packet.Values", "struct field Packet.Values", 3),
+            ("Packet.Chips", "struct field Packet.Chips", 4),
+            ("Packet.Traits", "struct field Packet.Traits", 5),
+            ("Packet.Events", "struct field Packet.Events", 6),
+            ("Packet.A", "struct field Packet.A", 7),
+            ("Packet.B", "struct field Packet.B", 8),
+            ("Batch.Values", "struct field Batch.Values", 21),
+            ("Batch.Events", "struct field Batch.Events", 21)
+        }, rows.Where(item => item.Signature.StartsWith("struct field ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Go_storage_field_epoch_appends_and_later_edit_withdraws_only_exact_declarations()
+    {
+        using var sandbox = new TemporaryStore();
+        string repo = sandbox.Repo, state = sandbox.State;
+        const string relative = "codec.go";
+        string path = Path.Combine(repo, relative);
+        File.WriteAllText(path, "package fixture\ntype Codec struct {\n    Stamp int\n    Stream <-chan Event\n    Pending []Event\n}\n");
+        File.WriteAllText(Path.Combine(repo, "other.cs"), "class Retained {}");
+        var graph = new ContextGraphStore(state);
+        var index = new RepoIndexService(graph) { GitHistoryEvidenceProviderForTest = _ =>
+            new Dictionary<string, (int CommitCount, long LastCommitUnix)>() };
+        var service = new SemanticIndexV2Service(state, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "fixture", RepositoryRoot = repo });
+        var request = new SemanticIndexSyncRequest { Aliases = ["fixture"], VerifyAllHashes = true };
+        service.Sync(request);
+        service.Sync(request);
+        string file = Assert.Single(graph.ListEntities("file"), item => item.Name == relative).Id;
+        string stamp = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Codec.Stamp").Id;
+        string other = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Retained").Id;
+        var note = graph.CreateEntity(new CreateContextEntityRequest
+            { EntityType = "note", Name = "Reviewed fixture", Source = "owner" });
+        var link = graph.CreateRelation(new CreateContextRelationRequest
+            { FromEntityId = note.Id, ToEntityId = stamp, RelationType = "USES", Source = "owner" });
+        foreach (var row in graph.ListEntities("symbol").Where(item => item.Name is "Codec.Stream" or "Codec.Pending"))
+            Assert.True(graph.DeleteEntity(row.Id));
+        using (var sqlite = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Path.Combine(state, "semantic-index-v2.db"), Pooling = false }.ToString()))
+        {
+            sqlite.Open();
+            using var command = sqlite.CreateCommand();
+            command.CommandText = "UPDATE semantic_go_projection SET epoch=3 WHERE alias='fixture';";
+            Assert.Equal(1, command.ExecuteNonQuery());
+        }
+
+        var observed = new List<string>();
+        index.AfterFileProjectedForTest = observed.Add;
+        var reopened = new SemanticIndexV2Service(state, index);
+        var refresh = Assert.Single(reopened.Sync(request).Repositories);
+        Assert.False(refresh.FullRebuild);
+        Assert.Equal(0, refresh.ChangedFiles);
+        Assert.Equal(new[] { relative }, observed);
+        var repoKey = SavedRepoSymbolSearchPolicy.RepositoryKey(repo)!;
+        SavedRepoSymbolSearchResult Read(string name) => SavedRepoSymbolReader.Read(
+            Path.Combine(state, "context-graph.db"), repoKey, name, default, relative, filterFile: true);
+        Assert.Equal(new SavedRepoSymbol("Codec.Stream", relative, 4), Assert.Single(Read("Codec.Stream").Symbols));
+        Assert.Equal(new SavedRepoSymbol("Codec.Pending", relative, 5), Assert.Single(Read("Codec.Pending").Symbols));
+        Assert.Equal(file, Assert.Single(graph.ListEntities("file"), item => item.Name == relative).Id);
+        Assert.Equal(stamp, Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Codec.Stamp").Id);
+        Assert.Equal(other, Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Retained").Id);
+        Assert.Contains(graph.GetNeighborhood(note.Id)!.OutgoingRelations, relation => relation.Id == link.Id);
+        observed.Clear();
+        reopened.Sync(request);
+        Assert.Empty(observed);
+
+        File.WriteAllText(path, "package fixture\ntype Codec struct {\n    Stamp int\n    Embedded[Event]\n    Pending []Event\n}\n");
+        var edit = Assert.Single(reopened.Sync(request).Repositories);
+        Assert.False(edit.FullRebuild);
+        Assert.Equal(1, edit.ChangedFiles);
+        Assert.Empty(Read("Codec.Stream").Symbols);
+        Assert.Empty(Read("Codec.Embedded").Symbols);
+        Assert.Equal(new SavedRepoSymbol("Codec.Pending", relative, 5), Assert.Single(Read("Codec.Pending").Symbols));
+    }
+
+    [Fact]
     public void Conflicting_field_names_and_opaque_text_do_not_claim_saved_locations()
     {
         var declarations = RepoIndexService.ExtractSymbols("packet.go",

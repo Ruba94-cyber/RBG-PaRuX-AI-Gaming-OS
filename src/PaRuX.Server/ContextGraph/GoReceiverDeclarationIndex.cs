@@ -83,7 +83,10 @@ internal static class GoReceiverDeclarationIndex
 
     private static bool EndsStatement(Token token) => token.Text is ")" or "]" or "}" or "<literal>"
         || (token.Identifier && !Keywords.Contains(token.Text))
-        || (token.Text.Length == 1 && char.IsAsciiDigit(token.Text[0]));
+        || IsDecimalToken(token);
+
+    private static bool IsDecimalToken(Token token) => token.Text.Length != 0
+        && token.Text.AsSpan().IndexOfAnyExcept("0123456789") < 0;
 
     // Read only direct members. Embedded interfaces, constraint
     // unions, nested signature members and aliases do not own these locations.
@@ -158,15 +161,79 @@ internal static class GoReceiverDeclarationIndex
             i++;
         }
 
-        // A second identifier or unambiguous type prefix proves this is a named
-        // field, not an embedding like Package.Type, *Type or Type[T]. Leave
-        // bracket-prefixed and channel-receive types unprojected here.
+        // A second identifier or unambiguous type prefix proves this is a
+        // named field, not an embedding like Package.Type, *Type or Type[T].
         if (i >= tokens.Count || tokens[i].Line != names[^1].Line) yield break;
         string type = tokens[i].Text;
-        if (!IsMemberName(tokens[i]) && type is not ("*" or "func" or "struct" or "interface" or "map" or "chan"))
+        if (type is "[" or "<-")
+        {
+            if (!HasStorageTypeSuffix(tokens, i, ct)) yield break;
+        }
+        else if (!IsMemberName(tokens[i]) && type is not ("*" or "func" or "struct" or "interface" or "map" or "chan"))
             yield break;
         foreach (Token field in names.Where(IsMemberName))
             yield return field;
+    }
+
+    // A bracket after a single name can be an embedded generic type or the
+    // start of a named field's type. Admit only a bounded slice/array prefix
+    // followed by an actual type on the same physical line as the closing ']'.
+    // Symbolic lengths are syntax evidence only; no constant is evaluated.
+    private static bool HasStorageTypeSuffix(List<Token> tokens, int i, CancellationToken ct)
+    {
+        for (int prefixes = 0; i < tokens.Count && prefixes < 16; prefixes++)
+        {
+            ct.ThrowIfCancellationRequested();
+            Token open = tokens[i++];
+            if (open.Text == "[")
+            {
+                int beforeLength = i;
+                if (i < tokens.Count && IsDecimalToken(tokens[i]))
+                    i++;
+                else if (i < tokens.Count && IsMemberName(tokens[i]))
+                {
+                    i++;
+                    if (i + 1 < tokens.Count && tokens[i].Text == "." && tokens[i - 1].Line == tokens[i].Line
+                        && IsMemberName(tokens[i + 1]))
+                        i += 2;
+                }
+                if (i + 1 >= tokens.Count || tokens[i].Text != "]" || tokens[i].Line != tokens[i + 1].Line
+                    || (i > beforeLength && tokens[i - 1].Line != tokens[i].Line))
+                    return false;
+            }
+            else if (open.Text == "<-")
+            {
+                if (i + 1 >= tokens.Count || tokens[i].Text != "chan" || open.Line != tokens[i].Line
+                    || tokens[i].Line != tokens[i + 1].Line) return false;
+            }
+            else return false;
+
+            Token element = tokens[++i];
+            if (element.Text is "[" or "<-") continue;
+            if (element.Text == "*")
+                return i + 1 < tokens.Count && element.Line == tokens[i + 1].Line
+                    && IsStorageElementStart(tokens, i + 1);
+            return IsStorageElementStart(tokens, i);
+        }
+        return false;
+    }
+
+    private static bool IsStorageElementStart(List<Token> tokens, int i)
+    {
+        Token type = tokens[i];
+        int next = i + 1;
+        if (IsMemberName(type))
+            return next == tokens.Count || tokens[next].Text != "."
+                || (type.Line == tokens[next].Line && next + 1 < tokens.Count && IsMemberName(tokens[next + 1]));
+        if (next >= tokens.Count || type.Line != tokens[next].Line) return false;
+        return type.Text switch
+        {
+            "func" => tokens[next].Text == "(",
+            "struct" or "interface" => tokens[next].Text == "{",
+            "map" => tokens[next].Text == "[",
+            "chan" => IsMemberName(tokens[next]) || tokens[next].Text is "*" or "[" or "<-",
+            _ => false
+        };
     }
 
     private static (string Name, string Signature, int LineNumber)? ReceiverMethod(List<Token> tokens, int i)
@@ -272,6 +339,23 @@ internal static class GoReceiverDeclarationIndex
                     i++;
                 }
                 tokens.Add(new(source[start..i], line, true));
+                continue;
+            }
+            if (char.IsAsciiDigit(ch))
+            {
+                int start = i - 1;
+                while (i < source.Length && char.IsAsciiDigit(source[i]))
+                {
+                    if ((i & 255) == 0) ct.ThrowIfCancellationRequested();
+                    i++;
+                }
+                tokens.Add(new(source[start..i], line, false));
+                continue;
+            }
+            if (ch == '<' && i < source.Length && source[i] == '-')
+            {
+                i++;
+                tokens.Add(new("<-", line, false));
                 continue;
             }
             tokens.Add(new(ch.ToString(), line, false));
