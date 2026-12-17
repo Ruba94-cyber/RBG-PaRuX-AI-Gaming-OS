@@ -5046,7 +5046,7 @@ namespace PaRuX.Views
                 result += (StartItalian ? " · codice errore " : " · error code ") + LimitDisplay(status.ErrorCode, 40);
             if (_candidateStatusRefreshFailures.Contains(status.CandidateKey))
                 result += StartItalian ? " · ultimo controllo di stato non riuscito; questo stato potrebbe essere obsoleto" : " · last status check failed; this state may be stale";
-            return result;
+            return result + CandidateEvaluationStatusText.FormatTrace(status, StartItalian);
         }
 
         private string FormatCandidateProvisionalFit(ModelDiscoveryCandidate candidate, CandidateEvaluationJobStatus? jobStatus)

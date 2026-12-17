@@ -21,6 +21,7 @@ public sealed class CandidateEvaluationJobStoreDecodingTests
                 Phase = "Done",
                 StartedUtc = started,
                 CompletedUtc = started.AddMinutes(1),
+                QualityInvocationId = "9abcdef0123456789abcdef012345678",
                 QualityPassCount = 29,
                 DecodeTokensPerSecond = 41
             }]);
@@ -38,6 +39,9 @@ public sealed class CandidateEvaluationJobStoreDecodingTests
             var result = Assert.Single(store.Load());
             Assert.Equal("0123456789abcdef0123456789abcdef", result.JobId);
             Assert.Equal("Completed", result.Status);
+            Assert.Equal("9abcdef0123456789abcdef012345678", result.QualityInvocationId);
+            Assert.Equal(new DateTime(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc), result.StartedUtc);
+            Assert.Equal(new DateTime(2026, 1, 1, 10, 1, 0, DateTimeKind.Utc), result.CompletedUtc);
             Assert.Equal(29, result.QualityPassCount);
             Assert.Equal(41d, result.DecodeTokensPerSecond);
             Assert.Equal(canonical, File.ReadAllText(file));

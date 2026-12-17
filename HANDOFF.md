@@ -1,3 +1,9 @@
+## 2026-12-17 — Correlate saved owner evaluation status with its exact run coordinates
+
+The existing status renders canonical evaluation and optional quality invocation IDs and admitted UTC times only. It distinguishes a recorded interruption from an ended run. Focused source-linked checks and a neutral job-store round-trip passed 20/20 vs 13/20; four complete C# files parsed cleanly and release-plan contracts passed 7/7. No path, prompt, new network action, promotion or native model evaluation ran.
+
+Base `d28b20fcb`.
+
 ## 2026-12-17 — Keep a saved video frame request bound to the exact mark
 
 The existing frame review uses the clicked field snapshot, reading the playhead only once and only when that field is blank. It rejects a changed mark, decoder duration or owner instead of reusing an earlier frame. Existing copy, lease and export paths are not enabled or changed. Source-linked selected policy, delegate and wiring cases passed 201/201; the new wiring guard fails on base. Four complete C# files parsed cleanly and release-plan contracts passed 7/7. No native WinRT, player or export ran.

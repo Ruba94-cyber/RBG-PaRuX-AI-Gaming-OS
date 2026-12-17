@@ -32,6 +32,69 @@ public sealed class CandidateEvaluationStatusTextTests
         Assert.Equal(string.Empty, text);
     }
     [Theory]
+    [InlineData("Completed", "valid", "Ended: 2026-12-17 01:04:03 UTC")]
+    [InlineData("Interrupted", "valid", "Interruption recorded: 2026-12-17 01:04:03 UTC")]
+    [InlineData("Running", "valid", null)]
+    [InlineData("Failed", "non-utc", null)]
+    [InlineData("Failed", "backwards", null)]
+    [InlineData("Failed", "missing", null)]
+    public void Owner_trace_names_the_exact_run_and_only_admitted_terminal_dates(string state, string finish, string? terminal)
+    {
+        var started = new DateTime(2026, 12, 17, 1, 2, 3, DateTimeKind.Utc);
+        var status = new CandidateEvaluationJobStatus
+        {
+            JobId = "0123456789abcdef0123456789abcdef",
+            QualityInvocationId = "9abcdef0123456789abcdef012345678",
+            Status = state, StartedUtc = started,
+            CompletedUtc = finish switch
+            {
+                "non-utc" => DateTime.SpecifyKind(started.AddMinutes(2), DateTimeKind.Unspecified),
+                "backwards" => started.AddSeconds(-1),
+                "missing" => null,
+                _ => started.AddMinutes(2)
+            }
+        };
+        string text = CandidateEvaluationStatusText.FormatTrace(status, false);
+        Assert.Contains("Evaluation ID: " + status.JobId, text);
+        Assert.Contains("Quality run ID: " + status.QualityInvocationId, text);
+        Assert.Contains("Started: 2026-12-17 01:02:03 UTC", text);
+        if (terminal is not null) Assert.Contains(terminal, text);
+        else
+        {
+            Assert.DoesNotContain("Ended:", text);
+            Assert.DoesNotContain("Interruption recorded:", text);
+        }
+        Assert.Contains("ID valutazione:", CandidateEvaluationStatusText.FormatTrace(status, true));
+    }
+
+    [Fact]
+    public void A_legacy_or_invalid_identifier_does_not_invent_coordinates()
+    {
+        var status = new CandidateEvaluationJobStatus { JobId = "legacy-name" };
+        Assert.Empty(CandidateEvaluationStatusText.FormatTrace(status, false));
+        status.JobId = "0123456789abcdef0123456789abcdef";
+        status.QualityInvocationId = "00000000000000000000000000000000";
+        Assert.DoesNotContain("Quality run ID:", CandidateEvaluationStatusText.FormatTrace(status, false));
+        Assert.DoesNotContain(" UTC", CandidateEvaluationStatusText.FormatTrace(status, false));
+    }
+
+    [Fact]
+    public void Existing_owner_status_consumes_trace_without_another_request()
+    {
+        const string relative = "src/PaRuX.App/Views/ModelHubView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int begin = view.IndexOf("private string FormatCandidateJobStatus(", StringComparison.Ordinal);
+        int end = view.IndexOf("private string FormatCandidateProvisionalFit(", begin, StringComparison.Ordinal);
+        Assert.True(begin >= 0 && end > begin);
+        var method = view[begin..end];
+        Assert.Contains("CandidateEvaluationStatusText.FormatTrace(status, StartItalian)", method);
+        Assert.DoesNotContain("ModelDownloadClient", method);
+    }
+
+    [Theory]
     [InlineData(CandidateEvaluationScope.ReasoningDiagnosticCapability, CandidateEvaluationScope.ReasoningDiagnosticSuiteId,
         CandidateEvaluationScope.ReasoningDiagnosticProfileId, "Reasoning")]
     [InlineData(CandidateEvaluationScope.CodingDiagnosticCapability, CandidateEvaluationScope.CodingDiagnosticSuiteId,

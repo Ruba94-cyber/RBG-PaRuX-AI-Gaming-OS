@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using PaRuX.Contracts;
@@ -19,6 +20,32 @@ internal static class CandidateEvaluationStatusText
                 ? "completion ≥ " + completion.ToString("F0", CultureInfo.InvariantCulture) + " ms (capped answer, lower bound)"
                 : "completion " + completion.ToString("F0", CultureInfo.InvariantCulture) + " ms");
         return metrics.Count == 0 ? string.Empty : " · " + string.Join(" · ", metrics);
+    }
+
+    /// <summary>Saved run coordinates for owner review. Never an evidence or recommendation decision.</summary>
+    internal static string FormatTrace(CandidateEvaluationJobStatus status, bool italian)
+    {
+        if (!IsCanonicalRunId(status.JobId)) return string.Empty;
+        string T(string en, string it) => italian ? it : en;
+        var trace = new List<string> { T("Evaluation ID: ", "ID valutazione: ") + status.JobId };
+        if (IsCanonicalRunId(status.QualityInvocationId))
+            trace.Add(T("Quality run ID: ", "ID prova di qualità: ") + status.QualityInvocationId);
+        if (status.StartedUtc.Kind == DateTimeKind.Utc && status.StartedUtc > DateTime.UnixEpoch)
+        {
+            trace.Add(T("Started: ", "Inizio: ") + FormatUtc(status.StartedUtc));
+            if (status.CompletedUtc is { Kind: DateTimeKind.Utc } finished && finished >= status.StartedUtc)
+            {
+                if (status.Status == "Interrupted")
+                    trace.Add(T("Interruption recorded: ", "Interruzione registrata: ") + FormatUtc(finished));
+                else if (status.Status is "Completed" or "Failed" or "Cancelled" or "Unavailable")
+                    trace.Add(T("Ended: ", "Fine: ") + FormatUtc(finished));
+            }
+        }
+        return "\n" + string.Join(" · ", trace);
+
+        static bool IsCanonicalRunId(string? value) =>
+            Guid.TryParseExact(value, "N", out Guid id) && id != Guid.Empty && value == id.ToString("N");
+        static string FormatUtc(DateTime stamp) => stamp.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture);
     }
 
     /// <summary>Which quality checks failed in this run (ids only), so run-to-run variance is visible.</summary>
