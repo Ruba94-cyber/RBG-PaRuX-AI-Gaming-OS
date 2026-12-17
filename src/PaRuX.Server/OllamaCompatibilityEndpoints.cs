@@ -1008,7 +1008,9 @@ public static class OllamaCompatibilityEndpoints
             parts.Add(new JsonObject
             {
                 ["type"] = "image_url",
-                ["image_url"] = new JsonObject { ["url"] = "data:" + mediaType + ";base64," + base64 }
+                // Forward the bytes we validated, not the caller's possibly
+                // line-wrapped base64 text inside a data URI.
+                ["image_url"] = new JsonObject { ["url"] = "data:" + mediaType + ";base64," + Convert.ToBase64String(bytes) }
             });
         }
         return parts;
@@ -1016,13 +1018,16 @@ public static class OllamaCompatibilityEndpoints
 
     private static string? DetectImageMediaType(ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47)
+        // This is a media-type check, not an image decoder. Require the full
+        // fixed signatures instead of labelling incomplete near-matches as images.
+        ReadOnlySpan<byte> png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+        if (bytes.StartsWith(png))
             return "image/png";
-        if (bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF)
+        if (bytes.Length >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff)
             return "image/jpeg";
-        if (bytes.Length >= 6 && bytes[0] == (byte)'G' && bytes[1] == (byte)'I' && bytes[2] == (byte)'F')
+        if (bytes.StartsWith("GIF87a"u8) || bytes.StartsWith("GIF89a"u8))
             return "image/gif";
-        if (bytes.Length >= 12 && Encoding.ASCII.GetString(bytes[..4]) == "RIFF" && Encoding.ASCII.GetString(bytes.Slice(8, 4)) == "WEBP")
+        if (bytes.Length >= 12 && bytes[..4].SequenceEqual("RIFF"u8) && bytes[8..12].SequenceEqual("WEBP"u8))
             return "image/webp";
         return null;
     }

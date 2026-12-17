@@ -1,3 +1,9 @@
+## 2026-12-17 — Normalize inline Ollama image wire data without changing decoded bytes
+
+The existing Chat and Generate translation re-encodes validated image bytes without caller-inserted whitespace and confirms complete PNG/GIF media type signatures. Byte order, visibility, model/tool permissions and file bounds are unchanged. Exact managed and inert HTTP entry-point checks: 135/135 versus 125/135 before the fix; two C# syntax checks passed. Release-plan contracts: 7/7. Live Ollama clients, image decoding and provider runtime: NOT RUN.
+
+Base `a43a85df4`.
+
 ## 2026-12-17 — Bind Vulkan budget admission to the fresh capture's timestamps
 
 The planning capture now binds the selected adapter row to its UTC start, the assembled snapshot and the decision time. Recent but pre-capture or contradictory observations cannot drive allocation; zero and existing unknown-capacity fallback remain distinct. Exact synthetic planning and budget checks: 68/68 versus 59/68 on the prior implementation. Release-plan contracts: 7/7. Live DXGI/PDH/AMD/Intel/NVIDIA and Windows acceptance: NOT RUN.
