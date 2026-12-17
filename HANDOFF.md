@@ -1,3 +1,9 @@
+## 2026-12-17 — Compare two exact text storyboard scenes in normal Chat
+
+The saved-board comparison uses exact numbers or unique quoted titles in the same current text-only conversation, checks its durable history again before display and reports only changed text fields. Nothing is saved, opened or rendered; pinned media comparisons retain their existing formatter and behavior. Managed parser, projection, JSON and wiring: 120/120. Release-plan contracts: 7/7. Live WinUI/Windows history: NOT RUN.
+
+Base `44bb44bc9`.
+
 ## 2026-12-17 — Refuse exact external usage when a heartbeat contradicts identity
 
 An otherwise compatible empty SSE envelope does not count as a reply but its declared ID/model must agree. Malformed or contradictory evidence before or after usage cannot certify exact accounting; anonymous and consistent heartbeats are accepted. Visible contents/finish are unchanged. Exact SDK/Roslyn offline provider usage fixtures and wiring: 202/202 versus 195/202. Release-plan contracts: 7/7. Live providers and Windows: NOT RUN.

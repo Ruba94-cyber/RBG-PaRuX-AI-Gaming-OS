@@ -8,6 +8,81 @@ namespace PaRuX.Server.Tests;
 public sealed class TextStoryboardPlanningTests
 {
     [Theory]
+    [InlineData("Compare storyboard scenes 1 and 2.")]
+    [InlineData("Confronta le scene 1 e 2 dello storyboard.")]
+    [InlineData("Compare storyboard scene named \"Pier\" with scene named \"Lamp\".")]
+    [InlineData("Confronta la scena dello storyboard intitolata «Pier» con la scena intitolata «Lamp».")]
+    public void Normal_chat_compares_two_exact_saved_text_scenes_without_mutating_them(string prompt)
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Pier|Still at dawn|Track left"));
+        Apply(owner, new("scene", "Lamp|Dark metal|Track left"));
+        string json = System.Text.Json.JsonSerializer.Serialize(owner);
+        var persisted = System.Text.Json.JsonSerializer.Deserialize<Conversation>(json)!;
+        var board = ReadTextStoryboard(owner).Active!;
+        var route = Parse(prompt, RouteKind.ChatNormal, hasTextStoryboard: true);
+        Assert.Equal(Story, route.Action);
+        Assert.True(IsStoryboardScenePairCommand(route.Prompt));
+
+        var pair = Assert.IsType<StoryScenePairComparison>(
+            TextStoryboardPlanning.CompareSavedTextScenePair(owner, persisted, board, ParseStoryCommand(route.Prompt)));
+        Assert.Equal((1, 2, "Pier", "Lamp"), (pair.First, pair.Second, pair.FirstTitle, pair.SecondTitle));
+        Assert.Equal(new[]
+        {
+            new StoryPromptDifference(StoryPromptField.Title, "Pier", "Lamp"),
+            new StoryPromptDifference(StoryPromptField.Still, "Still at dawn", "Dark metal")
+        }, pair.Changes);
+        Assert.Equal(json, System.Text.Json.JsonSerializer.Serialize(owner));
+        Assert.Equal(json, System.Text.Json.JsonSerializer.Serialize(persisted));
+    }
+
+    [Fact]
+    public void Saved_pair_refuses_ambiguous_stale_foreign_private_or_invalid_targets()
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Pier|A|Track left"));
+        Apply(owner, new("scene", "PIER|B|Track left"));
+        Apply(owner, new("scene", "Lamp|C|Track left"));
+        var persisted = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(owner))!;
+        var board = ReadTextStoryboard(owner).Active!;
+        StoryScenePairComparison? Read(StoryCommand cmd) =>
+            TextStoryboardPlanning.CompareSavedTextScenePair(owner, persisted, board, cmd);
+        Assert.Null(Read(new(CompareNamedStoryboardScenes, "Pier", TargetTitle: "Lamp")));
+        Assert.Null(Read(new(CompareStoryboardScenes, "", 1, 1)));
+        Assert.Null(Read(new(CompareStoryboardScenes, "", 1, 7)));
+        Assert.NotNull(Read(new(CompareStoryboardScenes, "", 1, 2)));
+
+        var originalId = persisted.Id;
+        persisted.Id = Id();
+        Assert.Null(Read(new(CompareStoryboardScenes, "", 1, 2)));
+        persisted.Id = originalId;
+        persisted.IsIncognito = true;
+        Assert.Null(Read(new(CompareStoryboardScenes, "", 1, 2)));
+        persisted.IsIncognito = false;
+        Apply(owner, new("edit-motion", "A different movement", 1));
+        Assert.Null(Read(new(CompareStoryboardScenes, "", 1, 2)));
+    }
+
+    [Fact]
+    public void Text_pair_dispatch_rechecks_saved_identity_before_read_only_display()
+    {
+        string source = Source("ChatSession.TextStoryboard.cs");
+        int begin = source.IndexOf("private void CompareSavedTextStoryboardScenes", StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        string body = source[begin..source.IndexOf("private void InspectSavedTextStoryboardScene", begin, StringComparison.Ordinal)];
+        Assert.Contains("CompareStoryboardScenes or CompareNamedStoryboardScenes", source[..begin]);
+        Assert.Contains("ConversationRevision == visit && !owner.IsIncognito", body);
+        Assert.Contains("CompareSavedTextScenePair(owner, checkpoint.Conversation, board, command)", body);
+        Assert.Contains("?.Identity != checkpoint.Identity", body);
+        Assert.Contains("persist: false", body);
+        Assert.DoesNotContain("SaveTextStoryboard", body);
+        Assert.DoesNotContain("RunTurnAsync", body);
+    }
+
+    [Theory]
     [InlineData("Show storyboard scene named \"Pier\".")]
     [InlineData("Mostra la scena dello storyboard intitolata «Pier».")]
     public void Normal_chat_can_inspect_the_exact_saved_text_scene_by_title_without_mutation(string prompt)

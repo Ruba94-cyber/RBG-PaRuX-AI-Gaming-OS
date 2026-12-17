@@ -208,12 +208,7 @@ internal static class TextStoryboardPlanning
     internal static (int[] Matches, Scene? Scene)? InspectSavedSceneByTitle(Conversation owner,
         Conversation persisted, Storyboard reviewed, string title)
     {
-        if (owner.IsIncognito || persisted.IsIncognito || owner.Id != persisted.Id
-            || !LocalStoryboardRenderArchive.IsCanonicalId(reviewed.ScopeId)
-            || ReadStoryboard(owner) is not null || ReadStoryboard(persisted) is not null
-            || !Same(reviewed, ReadTextStoryboard(owner).Active)
-            || !Same(reviewed, ReadTextStoryboard(persisted).Active))
-            return null;
+        if (!IsExactSavedTextBoard(owner, persisted, reviewed)) return null;
 
         int[] matches = NamedSceneOrdinals(reviewed, title);
         return (matches, matches is [int exact] ? NumberedScene(reviewed, exact) : null);
@@ -222,17 +217,36 @@ internal static class TextStoryboardPlanning
     internal static StoryPromptComparison? CompareSavedPromptEdit(Conversation owner, Conversation persisted,
         Storyboard reviewed)
     {
-        if (owner.IsIncognito || persisted.IsIncognito || owner.Id != persisted.Id
-            || !LocalStoryboardRenderArchive.IsCanonicalId(reviewed.ScopeId)
-            || ReadStoryboard(owner) is not null || ReadStoryboard(persisted) is not null
-            || !Same(reviewed, ReadTextStoryboard(owner).Active)
-            || !Same(reviewed, ReadTextStoryboard(persisted).Active)
+        if (!IsExactSavedTextBoard(owner, persisted, reviewed)
             || reviewed.UndoPromptEdit is not { } edit || edit.Index < 0 || edit.Index >= reviewed.Scenes.Count
             || edit.Edited != reviewed.Scenes[edit.Index] || edit.Previous.Id != edit.Edited.Id
             || edit.Previous.RevisionId == edit.Edited.RevisionId)
             return null;
         return DescribeStoryPromptEdit(edit);
     }
+
+    internal static StoryScenePairComparison? CompareSavedTextScenePair(Conversation owner, Conversation persisted,
+        Storyboard reviewed, StoryCommand command)
+    {
+        if (!IsExactSavedTextBoard(owner, persisted, reviewed)) return null;
+        (int First, int Second)? selected = command.Operation switch
+        {
+            CompareStoryboardScenes => (command.Number, command.Destination),
+            CompareNamedStoryboardScenes => BindNamedStoryboardScenePair(reviewed, command),
+            _ => null
+        };
+        return selected is { } pair && pair.First != pair.Second
+            && NumberedScene(reviewed, pair.First) is { } first
+            && NumberedScene(reviewed, pair.Second) is { } second
+            ? DescribeScenePair(pair.First, pair.Second, first, second) : null;
+    }
+
+    private static bool IsExactSavedTextBoard(Conversation owner, Conversation persisted, Storyboard reviewed)
+        => !owner.IsIncognito && !persisted.IsIncognito && owner.Id == persisted.Id
+            && LocalStoryboardRenderArchive.IsCanonicalId(reviewed.ScopeId)
+            && ReadStoryboard(owner) is null && ReadStoryboard(persisted) is null
+            && Same(reviewed, ReadTextStoryboard(owner).Active)
+            && Same(reviewed, ReadTextStoryboard(persisted).Active);
 
     internal static bool MatchesPredecessor(Conversation durable, Mutation review)
     {

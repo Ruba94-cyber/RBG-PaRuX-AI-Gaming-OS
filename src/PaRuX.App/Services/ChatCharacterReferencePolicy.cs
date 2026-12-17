@@ -2677,6 +2677,11 @@ internal static class ChatCharacterReferencePolicy
             || !ComicStoryboardBridge.MatchesBoard(board, ReadStoryboard(owner))
             || !ComicStoryboardBridge.MatchesBoard(board, ReadStoryboard(persisted))
             || NumberedScene(board, first) is not { } a || NumberedScene(board, second) is not { } b) return null;
+        return DescribeScenePair(first, second, a, b);
+    }
+
+    internal static StoryScenePairComparison DescribeScenePair(int first, int second, Scene a, Scene b)
+    {
         var changes = new List<StoryPromptDifference>(3);
         AddDifference(StoryPromptField.Title, a.Title, b.Title);
         AddDifference(StoryPromptField.Still, a.Still, b.Still);

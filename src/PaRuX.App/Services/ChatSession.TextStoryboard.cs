@@ -30,6 +30,12 @@ public sealed partial class ChatSession
             return true;
         }
 
+        if (plan is not null && command.Operation is (CompareStoryboardScenes or CompareNamedStoryboardScenes))
+        {
+            CompareSavedTextStoryboardScenes(owner, visit, plan, command);
+            return true;
+        }
+
         if (plan is not null && IsNamedStoryboardSceneInspection(command.Operation))
         {
             InspectSavedTextStoryboardScene(owner, visit, plan, command.Text);
@@ -169,6 +175,51 @@ public sealed partial class ChatSession
         }
         return true;
     }
+    private void CompareSavedTextStoryboardScenes(Conversation owner, long visit, Storyboard board, StoryCommand command)
+    {
+        bool Current() => ReferenceEquals(Conversation, owner) && ConversationRevision == visit && !owner.IsIncognito
+            && !IsBusy && !_characterIntake && _comicDiscussion is null && !GamingManager.Current.IsActive;
+
+        lock (_persistGate)
+        {
+            if (!Current()) return;
+            var checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true);
+            if (!Current()) return;
+            if (checkpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                || TextStoryboardPlanning.CompareSavedTextScenePair(owner, checkpoint.Conversation, board, command) is not { } pair)
+            {
+                RecordStoryNotice(T("Choose two distinct scenes by number or exact unique title on the saved text storyboard.",
+                    "Scegli due scene distinte per numero o titolo esatto e univoco nello storyboard testuale salvato."),
+                    error: true, persist: false);
+                return;
+            }
+
+            var lines = new List<string>
+            {
+                T($"Saved scenes {pair.First} and {pair.Second}: {pair.FirstTitle} / {pair.SecondTitle}",
+                    $"Scene salvate {pair.First} e {pair.Second}: {pair.FirstTitle} / {pair.SecondTitle}"),
+                T("Saved text only. No media was opened or changed.", "Solo testo salvato. Nessun media è stato aperto o modificato.")
+            };
+            foreach (var difference in pair.Changes)
+            {
+                string label = difference.Field switch
+                {
+                    StoryPromptField.Title => T("Scene title", "Titolo della scena"),
+                    StoryPromptField.Still => T("Image description", "Descrizione dell’immagine"),
+                    _ => T("Motion description", "Descrizione del movimento")
+                };
+                lines.Add(label + "\n" + T($"Scene {pair.First}: ", $"Scena {pair.First}: ") + difference.Before
+                    + "\n" + T($"Scene {pair.Second}: ", $"Scena {pair.Second}: ") + difference.After);
+            }
+            if (pair.Changes.Count == 0)
+                lines.Add(T("The saved scene text is identical.", "Il testo delle scene salvate è identico."));
+            if (!Current() || HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true)?.Identity != checkpoint.Identity
+                || !Current() || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint))
+                return;
+            RecordStoryNotice(string.Join("\n\n", lines), persist: false);
+        }
+    }
+
     private void InspectSavedTextStoryboardScene(Conversation owner, long visit, Storyboard board, string title)
     {
         bool Current() => ReferenceEquals(Conversation, owner) && ConversationRevision == visit && !owner.IsIncognito
