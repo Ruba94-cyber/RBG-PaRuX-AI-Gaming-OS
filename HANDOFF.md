@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep plugin IDs and versions within ordinary storage leaf rules
+
+- The existing plugin ID and version selectors now share the established portable storage leaf validator. Ordinary identifiers keep their normalized spelling and supported versions keep their case and SemVer spelling. Nonordinary names cannot be used for a storage leaf. There is no new install route, path mutation mechanism, or claim of current ownership, safe rollback or completed approval binding.
+- Validation against the patch on source matching 4a66410: 18/18 pure exact-source plugin name-policy cases with the actual portable validators, plus seven plan contracts. Native filesystem behavior, any install/uninstall and Windows acceptance: NOT RUN.
+
 ## 2026-12-17 — Derive plugin inspection from one bounded archive snapshot
 
 - The existing read-only plugin inspection derives the digest, manifest/permissions and signer from one bounded local ZIP snapshot, refuses duplicate normalized JSON entries and validates actual per-entry size against the declaration. Inspection grants no approval or installation authority. No new route, installation, trust, rollback or extraction-to-disk behavior is included. The separate exact-reviewed installation route remains held pending owned staging, no-replacement and rollback safety.

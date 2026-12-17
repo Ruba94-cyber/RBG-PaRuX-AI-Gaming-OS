@@ -5,6 +5,8 @@ using System.Text.Json;
 using PaRuX.Contracts;
 using PaRuX.Server.Automation;
 
+using static PaRuX.Server.PluginBundlePathLeaves;
+
 namespace PaRuX.Server;
 
 /// <summary>
@@ -571,22 +573,6 @@ public sealed class PluginBundleService
         if (path.Length == 0 || path.Length > 240 || path.Contains("../", StringComparison.Ordinal) || path == ".." || path.Contains(':'))
             throw new InvalidDataException("Unsafe plugin entry path: " + raw);
         return path;
-    }
-
-    private static string NormalizeId(string raw, string label)
-    {
-        string value = (raw ?? string.Empty).Trim().ToLowerInvariant();
-        if (value.Length is < 3 or > 96 || value.Any(ch => !(char.IsLetterOrDigit(ch) || ch is '-' or '_' or '.')))
-            throw new InvalidDataException(label + " must be 3-96 characters using letters, digits, -, _ or .");
-        return value;
-    }
-
-    private static string NormalizeVersion(string raw)
-    {
-        string value = (raw ?? string.Empty).Trim();
-        if (value.Length is < 1 or > 64 || value.Any(ch => !(char.IsLetterOrDigit(ch) || ch is '.' or '-' or '+')))
-            throw new InvalidDataException("Plugin version is invalid.");
-        return value;
     }
 
     private static string NormalizeFingerprint(string raw)

@@ -175,7 +175,7 @@ their stated acceptance, and do not reuse an unrelated device result.
 
 ## 4. Not implemented (MISSING)
 
-1. Security: the existing read-only plugin inspector now derives digest and permissions from one bounded ZIP snapshot. Exact reviewed installation must still be bound through mutation, isolated staging, owner-safe non-replacement and rollback; the proposed route is not exposed. Unconditional server-side signature/provenance enforcement and independent event-level effect receipts (UAI-07; worker, direct Chat agent and returned bare-launch dispatch observations tracked in section 3); OS-level egress confinement of the browser
+1. Security: existing plugin identifiers and versions must now be ordinary portable leaf names. This is a naming guard, not a proof of owned destinations or rollback. The existing read-only plugin inspector now derives digest and permissions from one bounded ZIP snapshot. Exact reviewed installation must still be bound through mutation, isolated staging, owner-safe non-replacement and rollback; the proposed route is not exposed. Unconditional server-side signature/provenance enforcement and independent event-level effect receipts (UAI-07; worker, direct Chat agent and returned bare-launch dispatch observations tracked in section 3); OS-level egress confinement of the browser
    (UAI-06); complete Corporate user administration and remaining audit coverage (role transitions tracked in section 3).
 2. Public account linking for optional Microsoft 365 and Google connectors: an ordinary user connects their own
    accounts from PaRuX through the system browser and provider consent, with exact least-privilege scopes, a
