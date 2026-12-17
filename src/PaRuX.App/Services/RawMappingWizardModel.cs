@@ -26,13 +26,18 @@ namespace PaRuX.Services
         private TimeSpan? _previous;
         private DetectedControl _candidate;
         private int _count;
+        private sealed record HeldAxis(DetectedControl Control, int AxisCount, int ButtonCount);
+        private HeldAxis? _heldAxis;
+        private int _restReads;
 
         internal static bool IsSettling(TimeSpan elapsed) => elapsed < Settling;
 
+        private bool Interrupted(TimeSpan elapsed) =>
+            _previous is { } previous && (elapsed <= previous || elapsed - previous > MaximumSampleGap);
+
         internal bool Observe(DetectedControl hit, TimeSpan elapsed)
         {
-            if (_previous is { } previous && (elapsed <= previous || elapsed - previous > MaximumSampleGap))
-                _count = 0;
+            if (Interrupted(elapsed)) _count = 0;
             _previous = elapsed;
             if (IsSettling(elapsed) || hit.IsNone)
             {
@@ -42,6 +47,55 @@ namespace PaRuX.Services
             if (_count > 0 && RawMappingWizardModel.SameControl(_candidate, hit)) _count++;
             else { _candidate = hit; _count = 1; }
             return _count >= 3;
+        }
+
+        internal bool ObserveGesture(DetectedControl hit, RawGamepadState state, TimeSpan elapsed,
+            out DetectedControl confirmed)
+        {
+            confirmed = default;
+            if (_heldAxis is { } axis)
+            {
+                bool wasInterrupted = Interrupted(elapsed);
+                _previous = elapsed;
+                if (wasInterrupted || IsSettling(elapsed) || axis.AxisCount != state.Axes.Count
+                    || axis.ButtonCount != state.Buttons.Count
+                    || (!hit.IsNone && !RawMappingWizardModel.SameControl(axis.Control, hit)))
+                {
+                    _heldAxis = null;
+                    _restReads = 0;
+                    return false;
+                }
+
+                // Moving away from an accidentally held settling baseline can
+                // look just like intended travel. Do not write polarity/range
+                // until this exact axis also returns to its observed rest.
+                double raw = state.Axes[axis.Control.Index];
+                if (!double.IsFinite(raw))
+                {
+                    _heldAxis = null;
+                    _restReads = 0;
+                    return false;
+                }
+                const double returnTolerance = 0.125;
+                _restReads = hit.IsNone && Math.Abs(raw - axis.Control.Rest) <= returnTolerance
+                    ? _restReads + 1 : 0;
+                if (_restReads < 2) return false;
+                _heldAxis = null;
+                _restReads = 0;
+                confirmed = axis.Control;
+                return true;
+            }
+
+            if (!Observe(hit, elapsed)) return false;
+            if (hit.Kind != DetectedKind.Axis)
+            {
+                confirmed = hit; // digital buttons and hats keep their ordinary confirmation
+                return true;
+            }
+            _count = 0;
+            if (hit.Index >= 0 && hit.Index < state.Axes.Count && double.IsFinite(hit.Rest))
+                _heldAxis = new(hit, state.Axes.Count, state.Buttons.Count);
+            return false;
         }
     }
 

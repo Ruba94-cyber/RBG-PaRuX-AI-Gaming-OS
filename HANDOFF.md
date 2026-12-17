@@ -1,3 +1,9 @@
+## 2026-12-17 — Confirm guided analog mapping only after an observed release
+
+The existing wizard keeps direction/range as a candidate after three matching travel frames and commits the draft step only after the same axis has two stable rest observations. Gapped, stale, invalid, known conflicting or changed-layout observations cannot finish that candidate. Digital buttons/hats, explicit save, TV hot-plug and Playnite are unchanged. Exact linked synthetic and view wiring: 95/95 versus 85/95 with the prior immediate-advance behavior. Release-plan contracts: 7/7. Live Windows, physical controller and Playnite: NOT RUN.
+
+Base `8b8f6467d`.
+
 ## 2026-12-17 — Keep surrounding saved context with the selected diff match
 
 Existing literal saved-diff search resolves surrounding lines again from the exact selected match when an already opened context follows Previous or Next. Hidden context stays hidden and a change of search or panel ownership still clears it. No access to files, Git, permissions or Apply. Focused managed and wiring: 60/60 plus two syntax checks, and exact extracted event handler passed with inert controls; the old handler lost context on Next. Release-plan contracts: 7/7. Live WinUI/actual workspace: NOT RUN.

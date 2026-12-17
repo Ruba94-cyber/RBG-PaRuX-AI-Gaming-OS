@@ -74,6 +74,94 @@ public sealed class RawPadLayoutMappingTests
     }
 
     [Theory]
+    [InlineData(WizardControl.StickUp, 0, -1, -1)]
+    [InlineData(WizardControl.Trigger, -1, 1, 1)]
+    [InlineData(WizardControl.Trigger, 1, -1, -1)]
+    [InlineData(WizardControl.Dpad, 0, 1, 1)]
+    public void Guided_axis_waits_for_release_and_keeps_the_observed_direction_and_range(
+        WizardControl step, double rest, double moved, int direction)
+    {
+        var baseline = State(4, 3, moved: [(1, rest)]);
+        var held = State(4, 3, moved: [(1, moved)]);
+        var window = new RawMappingSampleWindow();
+        bool Observe(RawGamepadState state, int at, out DetectedControl captured) =>
+            window.ObserveGesture(RawMappingWizardModel.Detect(step, baseline, state), state,
+                TimeSpan.FromMilliseconds(at), out captured);
+        foreach (int at in new[] { 600, 640, 680, 720 })
+            Assert.False(Observe(held, at, out _));
+
+        Assert.False(Observe(baseline, 760, out _));
+        Assert.False(Observe(held, 800, out _)); // first neutral sample did not survive a fresh excursion
+        Assert.False(Observe(baseline, 840, out _));
+        Assert.True(Observe(baseline, 880, out DetectedControl captured));
+        Assert.Equal(new DetectedControl(DetectedKind.Axis, 1, direction, rest), captured);
+    }
+
+    [Theory]
+    [InlineData("gap")]
+    [InlineData("regression")]
+    [InlineData("different-axis")]
+    [InlineData("different-layout")]
+    [InlineData("nonfinite-axis")]
+    public void Retired_axis_candidate_cannot_be_confirmed_by_a_later_release(string variant)
+    {
+        var baseline = State(4, 3);
+        var reached = State(4, 3, moved: [(0, 1d)]);
+        var window = new RawMappingSampleWindow();
+        bool Observe(RawGamepadState state, int at) =>
+            window.ObserveGesture(RawMappingWizardModel.Detect(WizardControl.Trigger, baseline, state), state,
+                TimeSpan.FromMilliseconds(at), out _);
+        Assert.False(Observe(reached, 600));
+        Assert.False(Observe(reached, 640));
+        Assert.False(Observe(reached, 680));
+        Assert.False(Observe(baseline, 720));
+        int next = variant switch { "gap" => 841, "regression" => 700, _ => 760 };
+        var changed = variant switch
+        {
+            "different-layout" => State(5, 3),
+            "different-axis" => State(4, 3, moved: [(1, -1d)]),
+            "nonfinite-axis" => State(4, 3, moved: [(0, double.NaN)]),
+            _ => baseline
+        };
+        Assert.False(Observe(changed, next));
+        Assert.False(Observe(baseline, next + 40));
+        Assert.False(Observe(baseline, next + 80));
+        Assert.False(Observe(reached, next + 120));
+        Assert.False(Observe(reached, next + 160));
+        Assert.False(Observe(reached, next + 200));
+        Assert.False(Observe(baseline, next + 240));
+        Assert.True(Observe(baseline, next + 280));
+    }
+
+    [Theory]
+    [InlineData(DetectedKind.Button)]
+    [InlineData(DetectedKind.Hat)]
+    public void Digital_controls_keep_their_existing_confirmation_without_waiting_for_axis_release(DetectedKind kind)
+    {
+        var window = new RawMappingSampleWindow();
+        var state = State(4, 3);
+        var hit = new DetectedControl(kind, 0);
+        Assert.False(window.ObserveGesture(hit, state, TimeSpan.FromMilliseconds(600), out _));
+        Assert.False(window.ObserveGesture(hit, state, TimeSpan.FromMilliseconds(640), out _));
+        Assert.True(window.ObserveGesture(hit, state, TimeSpan.FromMilliseconds(680), out var confirmed));
+        Assert.Equal(hit, confirmed);
+    }
+
+    [Fact]
+    public void Wizard_updates_the_draft_from_confirmed_gesture_not_the_held_frame()
+    {
+        const string relative = "src/PaRuX.App/Views/ControllerMappingWizard.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string poll = view[view.IndexOf("private void Poll()", StringComparison.Ordinal)..];
+        Assert.Contains("if (_sampleWindow.ObserveGesture(hit, state, elapsed, out DetectedControl confirmed)) Advance(confirmed);", poll);
+        Assert.DoesNotContain("Advance(hit)", poll);
+        Assert.DoesNotContain("Save(", poll);
+    }
+
+    [Theory]
     [InlineData(DpadDirection.Up, 0, "↑")]
     [InlineData(DpadDirection.Right, 2, "→")]
     [InlineData(DpadDirection.Down, 4, "↓")]

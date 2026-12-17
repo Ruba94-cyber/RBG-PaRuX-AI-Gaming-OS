@@ -205,7 +205,7 @@ namespace PaRuX.Views
             if (hit.Kind == DetectedKind.Hat &&
                 (step.RequestedDpadDirection is not { } requested || !RawMappingWizardModel.IsExactDpadHat(requested, hit)))
                 hit = default;
-            if (_sampleWindow.Observe(hit, elapsed)) Advance(hit);
+            if (_sampleWindow.ObserveGesture(hit, state, elapsed, out DetectedControl confirmed)) Advance(confirmed);
         }
     }
 }
