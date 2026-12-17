@@ -60,14 +60,19 @@ internal sealed class VulkanDedicatedPlanningObservation
         Func<DateTime> utcNow, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (Match(inventory(), utcNow()) is null) return null;
+        GpuInventoryStatus beforeBudget = inventory();
+        DateTime budgetStartedUtc = utcNow();
+        if (Match(beforeBudget, budgetStartedUtc) is null) return null;
         telemetry.Invalidate();
         GpuPerformanceTelemetrySnapshot? snapshot = await telemetry.GetSnapshotAsync(ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         GpuInventoryStatus current = inventory();
         DateTime observed = utcNow();
         if (Match(current, observed) is not { } hardware) return null;
-        long? free = RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(hardware, snapshot, observed);
+        // Cache invalidation requests a new capture, but does not itself
+        // prove when the selected hardware row was actually observed.
+        long? free = RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(
+            hardware, snapshot, observed, out _, out _, admittedSampleNotBeforeUtc: budgetStartedUtc);
         return free.HasValue ? (hardware, free.Value) : null;
     }
 

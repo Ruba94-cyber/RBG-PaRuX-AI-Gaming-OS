@@ -331,7 +331,8 @@ internal static class RuntimeGpuMemoryBudget
         GpuPerformanceTelemetrySnapshot? snapshot,
         DateTime nowUtc,
         out long? usedBytes,
-        out DateTime? dxgiObservedUtc)
+        out DateTime? dxgiObservedUtc,
+        DateTime? admittedSampleNotBeforeUtc = null)
     {
         usedBytes = null;
         dxgiObservedUtc = null;
@@ -342,7 +343,10 @@ internal static class RuntimeGpuMemoryBudget
         if (snapshot == null) return null;
 
         TimeSpan snapshotAge = nowUtc - snapshot.ObservedUtc;
-        if (snapshotAge < TimeSpan.Zero || snapshotAge > CachedGpuPerformanceTelemetrySnapshotProvider.MaximumSampleAge)
+        if (snapshotAge < TimeSpan.Zero || snapshotAge > CachedGpuPerformanceTelemetrySnapshotProvider.MaximumSampleAge
+            || (admittedSampleNotBeforeUtc is { } start &&
+                (start.Kind != DateTimeKind.Utc || nowUtc.Kind != DateTimeKind.Utc
+                    || snapshot.ObservedUtc.Kind != DateTimeKind.Utc || snapshot.ObservedUtc < start)))
             return null;
 
         IEnumerable<GpuPerformanceTelemetryDto> candidates;
@@ -364,7 +368,8 @@ internal static class RuntimeGpuMemoryBudget
             // AMD/Intel discrete: the dedicated total is not free capacity. Use the OS video-memory
             // budget (DXGI QueryVideoMemoryInfo), matched to exactly one adapter; anything else is
             // unknown (0). Shared UMA capacity is handled via RAM, not here.
-            return ResolveDxgiBudgetFreeBytes(hardware, snapshot, nowUtc, out usedBytes, out dxgiObservedUtc);
+            return ResolveDxgiBudgetFreeBytes(hardware, snapshot, nowUtc, out usedBytes, out dxgiObservedUtc,
+                admittedSampleNotBeforeUtc);
         }
 
         GpuPerformanceTelemetryDto[] matches = candidates.ToArray();
@@ -374,6 +379,7 @@ internal static class RuntimeGpuMemoryBudget
         TimeSpan deviceSampleAge = nowUtc - selected.SampledUtc;
         if (deviceSampleAge < TimeSpan.Zero
             || deviceSampleAge > CachedGpuPerformanceTelemetrySnapshotProvider.MaximumSampleAge
+            || !FitsAdmittedSampleWindow(selected.SampledUtc, snapshot.ObservedUtc, admittedSampleNotBeforeUtc)
             || !HasCompatibleMemoryTotal(hardware.DedicatedVideoMemoryBytes, selected.MemoryTotalMib)
             || selected.MemoryFreeMib is not int freeMib
             || selected.MemoryTotalMib is not int totalMib
@@ -404,7 +410,7 @@ internal static class RuntimeGpuMemoryBudget
     /// </summary>
     private static long? ResolveDxgiBudgetFreeBytes(
         RuntimeHardwareProfile hardware, GpuPerformanceTelemetrySnapshot snapshot, DateTime nowUtc,
-        out long? usedBytes, out DateTime? observedUtc)
+        out long? usedBytes, out DateTime? observedUtc, DateTime? admittedSampleNotBeforeUtc)
     {
         usedBytes = null;
         observedUtc = null;
@@ -428,6 +434,7 @@ internal static class RuntimeGpuMemoryBudget
         if (nowUtc.Kind != DateTimeKind.Utc || snapshot.ObservedUtc.Kind != DateTimeKind.Utc
             || selected.SampledUtc.Kind != DateTimeKind.Utc
             || age < TimeSpan.Zero || age > CachedGpuPerformanceTelemetrySnapshotProvider.MaximumSampleAge
+            || !FitsAdmittedSampleWindow(selected.SampledUtc, snapshot.ObservedUtc, admittedSampleNotBeforeUtc)
             || selected.BudgetBytes < 0 || selected.CurrentUsageBytes < 0 || selected.DedicatedBytes <= 0
             || selected.SystemDedicatedUsageBytes is not long systemUsage || systemUsage < 0)
             return null; // no trusted system-wide usage: never report per-process-only headroom
@@ -451,6 +458,12 @@ internal static class RuntimeGpuMemoryBudget
         long headroom = Math.Min(selected.BudgetBytes, selected.DedicatedBytes) - used;
         return Math.Clamp(headroom, 0, hardware.DedicatedVideoMemoryBytes);
     }
+
+    // A caller with a new capture floor can require a selected row sampled
+    // within that capture instead of accepting any still-recent observation.
+    private static bool FitsAdmittedSampleWindow(DateTime sampledUtc, DateTime assembledUtc, DateTime? notBeforeUtc) =>
+        notBeforeUtc is not { } start ||
+        (sampledUtc.Kind == DateTimeKind.Utc && sampledUtc >= start && sampledUtc <= assembledUtc);
 
     private static bool HasCompatibleMemoryTotal(long adapterBytes, int? telemetryTotalMib)
     {

@@ -1,3 +1,9 @@
+## 2026-12-17 — Bind Vulkan budget admission to the fresh capture's timestamps
+
+The planning capture now binds the selected adapter row to its UTC start, the assembled snapshot and the decision time. Recent but pre-capture or contradictory observations cannot drive allocation; zero and existing unknown-capacity fallback remain distinct. Exact synthetic planning and budget checks: 68/68 versus 59/68 on the prior implementation. Release-plan contracts: 7/7. Live DXGI/PDH/AMD/Intel/NVIDIA and Windows acceptance: NOT RUN.
+
+Base `3a55670f3`.
+
 ## 2026-12-17 — Compare exact saved before-and-after scene prompts in normal Chat
 
 The existing bilingual comparison now also supports text-only stories, using the durable selected story and same-view revision. Missing, stale, private and cross-chat history cannot be compared. Existing pinned-media behavior is unchanged; no media is displayed, rendered or modified, and no new history write occurs. Focused managed and wiring checks: 110/110 including seven plan contracts. Prior comparable 106/107; three helper cases were unavailable before. Live WinUI and native history interaction: NOT RUN.

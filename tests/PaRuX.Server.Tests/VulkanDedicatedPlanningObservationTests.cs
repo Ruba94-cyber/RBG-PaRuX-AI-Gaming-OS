@@ -42,6 +42,65 @@ public sealed class VulkanDedicatedPlanningObservationTests
         Assert.Equal(1, telemetry.Refreshes);
     }
 
+    [Theory]
+    [InlineData("intel", "started-earlier", false)]
+    [InlineData("intel", "snapshot-earlier", false)]
+    [InlineData("intel", "row-after-snapshot", false)]
+    [InlineData("intel", "at-start", true)]
+    [InlineData("amd", "started-earlier", false)]
+    [InlineData("amd", "row-after-snapshot", false)]
+    [InlineData("amd", "fresh", true)]
+    [InlineData("nvidia", "started-earlier", false)]
+    [InlineData("nvidia", "row-timezone-unknown", false)]
+    [InlineData("nvidia", "snapshot-timezone-unknown", false)]
+    [InlineData("nvidia", "row-after-snapshot", false)]
+    [InlineData("nvidia", "fresh", true)]
+    public async Task Fresh_Vulkan_planning_only_credits_the_selected_row_from_this_budget_capture(
+        string vendor, string scenario, bool known)
+    {
+        const string nvidiaName = "NVIDIA GeForce RTX 5080";
+        GpuInventoryStatus inventory = Inventory();
+        VulkanDeviceSelector.VulkanDevice[] devices = Vulkan.ToArray();
+        int slot = vendor == "intel" ? 1 : 0;
+        if (vendor == "nvidia")
+        {
+            inventory.Adapters[slot].VendorId = 0x10DE;
+            inventory.Adapters[slot].Name = nvidiaName;
+            devices[slot] = devices[slot] with { Name = nvidiaName };
+        }
+        GpuAdapterStatus chosen = inventory.Adapters[slot];
+        var proof = Assert.IsType<VulkanDedicatedPlanningObservation>(
+            VulkanDedicatedPlanningObservation.Capture(inventory, devices, devices[slot].Id, ReceiptTime));
+
+        DateTime start = ReceiptTime.AddMilliseconds(120);
+        DateTime assembled = start.AddMilliseconds(100);
+        DateTime sampled = scenario switch
+        {
+            "started-earlier" => start.AddTicks(-1),
+            "row-after-snapshot" => assembled.AddTicks(1),
+            "at-start" => start,
+            "row-timezone-unknown" => DateTime.SpecifyKind(start, DateTimeKind.Unspecified),
+            _ => start.AddMilliseconds(25)
+        };
+        if (scenario == "snapshot-earlier") assembled = start.AddTicks(-1);
+        if (scenario == "snapshot-timezone-unknown") assembled = DateTime.SpecifyKind(assembled, DateTimeKind.Local);
+
+        GpuPerformanceTelemetrySnapshot snapshot = vendor == "nvidia"
+            ? new(assembled,
+                [new() { Name = chosen.Name, MemoryTotalMib = 16384, MemoryFreeMib = 4096, SampledUtc = sampled }])
+            : new(assembled, [], [new(chosen.VendorId, chosen.DeviceId, chosen.Name,
+                chosen.DedicatedVideoMemoryBytes, chosen.DedicatedVideoMemoryBytes, 0, sampled,
+                chosen.DxgiLuid!.Value, chosen.DedicatedVideoMemoryBytes - 4096 * Mib)]);
+        var telemetry = new SyntheticTelemetry(snapshot);
+        int reads = 0;
+        var admitted = await proof.ResolveAsync(() => inventory, telemetry,
+            () => ++reads == 1 ? start : start.AddMilliseconds(150), CancellationToken.None);
+
+        Assert.Equal(known, admitted.HasValue);
+        if (known) Assert.Equal(4096 * Mib, admitted!.Value.FreeBytes);
+        Assert.Equal(1, telemetry.Refreshes);
+    }
+
     [Fact]
     public async Task Matching_a_sibling_does_not_make_an_unmeasured_selected_adapter_available()
     {
