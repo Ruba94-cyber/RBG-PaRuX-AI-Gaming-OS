@@ -45,6 +45,77 @@ internal static class MediaDiscoveryCatalogue
         return families.Count == 0 ? shipped : shipped.WithDiscovered(families);
     }
 
+    /// <summary>A guided review may use an independent current listing of the
+    /// very same curated pin. This does not modify the ordinary merged catalogue.</summary>
+    internal static MediaCatalogue WithExactCuratedSetupOffers(MediaCatalogue catalogue, MediaDiscoveryCatalog published,
+        MediaCompanionRegistry registry)
+    {
+        if (!published.HasCurrentAccessProof || published.LastErrorCode is not null
+            || published.LastSuccessUtc is not { Kind: DateTimeKind.Utc } batch || batch <= DateTime.UnixEpoch)
+            return catalogue;
+        MediaDiscoveredCandidate[] current = published.Candidates.Where(candidate =>
+            candidate.LastSeenUtc.Kind == DateTimeKind.Utc && candidate.LastSeenUtc == batch).ToArray();
+        if (current.Length == 0) return catalogue;
+        var curated = catalogue.Families.SelectMany(family => family.Variants)
+            .Where(variant => !variant.IsDiscovered).ToArray();
+        bool changed = false;
+        var families = new List<MediaCatalogueFamily>(catalogue.Families.Count);
+        foreach (MediaCatalogueFamily family in catalogue.Families)
+        {
+            if (!family.IsSupported || !family.AutoSelect || family.RegistryFamily is not { } registryId
+                || !MediaDiscoveryPolicy.IsSingleFileDiscoverable(registryId)
+                || MediaCatalogue.PipelineOf(family.Capability) is not { } pipeline
+                || registry.FindFamily(registryId) is not { IsSupported: true } workflow
+                || !workflow.Pipelines.Contains(pipeline, StringComparer.Ordinal))
+            {
+                families.Add(family);
+                continue;
+            }
+            var variants = family.Variants.Select(AttachExactObservation).ToArray();
+            families.Add(family with { Variants = variants });
+
+            MediaCatalogueVariant AttachExactObservation(MediaCatalogueVariant variant)
+            {
+                if (variant.IsDiscovered || variant.Lane != "standard" || !variant.ListingVerified || variant.Bundled
+                    || variant.SizeBasis != "exact_listing" || variant.AdditionalFiles.Count != 0
+                    || variant.SizeBytes is not (>= MediaDiscoveryPolicy.MinFileBytes and <= MediaDiscoveryPolicy.MaxFileBytes)
+                    || !ModelLicenseReviewRules.IsConservativePermissiveSpdx(variant.License)
+                    || !ModelDiscoveryIdentity.IsSafeRepoId(variant.Repository)
+                    || !ModelRevisionIdentity.IsValid(variant.Revision)
+                    || variant.Path is not { } path || !ModelDiscoveryIdentity.IsSafeRepoFilePath(path)
+                    || !path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
+                    || variant.FileName != path[(path.LastIndexOf('/') + 1)..]
+                    || !ModelDownloadProvenanceManifestStore.IsSafeFileName(variant.FileName)
+                    || ModelDiscoveryIdentity.NormalizeSha256(variant.Sha256) is not { } digest || digest != variant.Sha256
+                    || MediaDiscoveryPolicy.LiveExecutionBlock(path, variant.Precision) is not null)
+                    return variant;
+
+                bool Conflicts(string file, string? repo, string? sourcePath) =>
+                    string.Equals(file, variant.FileName, StringComparison.OrdinalIgnoreCase)
+                    || (string.Equals(repo, variant.Repository, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(sourcePath, path, StringComparison.OrdinalIgnoreCase));
+
+                if (curated.Count(other => Conflicts(other.FileName, other.Repository, other.Path)) != 1
+                    || current.Where(row => Conflicts(row.FileName, row.RepoId, row.Path)).Take(2).ToArray()
+                        is not [var observed]
+                    || observed.Lane != "standard" || observed.LaneEvidence is not null
+                    || observed.RegistryFamilyId != workflow.Id || observed.Capability != family.Capability
+                    || observed.FileName != variant.FileName || observed.RepoId != variant.Repository
+                    || observed.Path != path || observed.Revision != variant.Revision
+                    || observed.SizeBytes != variant.SizeBytes || observed.Sha256 != digest
+                    || !string.Equals(observed.License, variant.License, StringComparison.OrdinalIgnoreCase)
+                    || observed.Precision != variant.Precision
+                    || observed.Key != MediaDiscoveredCandidate.MakeKey(observed.RepoId, observed.Revision, observed.Path))
+                    return variant;
+
+                changed = true;
+                return variant with { License = observed.License,
+                    Discovery = new(observed.Downloads, observed.Likes, observed.LastModifiedUtc, SourceLabel, observed.LastSeenUtc) };
+            }
+        }
+        return changed ? new MediaCatalogue(catalogue.Version, catalogue.Capabilities, families) : catalogue;
+    }
+
     private static MediaCatalogueVariant ToVariant(MediaDiscoveredCandidate c, RegistryFamily reg)
     {
         string stem = Path.GetFileNameWithoutExtension(c.FileName);
@@ -197,7 +268,12 @@ internal static class MediaDiscoveryLive
         MediaCatalogue Catalogue,
         (DateTime? LastSuccess, DateTime? LastAttempt, string? Error, string Status) Status,
         MediaDiscoveredCandidate? ReviewedMusic = null,
-        MediaDiscoveredCandidate? ReviewedCutout = null);
+        MediaDiscoveredCandidate? ReviewedCutout = null)
+    {
+        internal MediaCatalogue? ExactCuratedSetupOffers { get; init; }
+        internal MediaCatalogue CatalogueForGuidedSetup(DateTime nowUtc) =>
+            ExactCuratedSetupOffers is { } reviewed && IsCurrentDiscovery(Status, nowUtc) ? reviewed : Catalogue;
+    }
 
     private static readonly object Sync = new();
     private static (string Dir, string Stamp, Snapshot Value)? _cache;
@@ -252,10 +328,14 @@ internal static class MediaDiscoveryLive
                     file.Candidates.Clear();
                     file.ReviewedCutout = null;
                 }
-                value = new(MediaDiscoveryCatalogue.Merge(MediaCatalogue.Shipped, file, MediaCompanionRegistry.Shipped),
-                    (file.LastSuccessUtc, file.LastAttemptUtc, error, status),
-                    SelectPublishedMusic(file.Candidates, file.LastSuccessUtc),
-                    file.ReviewedCutout);
+                MediaCompanionRegistry registry = MediaCompanionRegistry.Shipped;
+                MediaCatalogue catalogue = MediaDiscoveryCatalogue.Merge(MediaCatalogue.Shipped, file, registry);
+                MediaCatalogue guided = MediaDiscoveryCatalogue.WithExactCuratedSetupOffers(catalogue, file, registry);
+                value = new(catalogue, (file.LastSuccessUtc, file.LastAttemptUtc, error, status),
+                    SelectPublishedMusic(file.Candidates, file.LastSuccessUtc), file.ReviewedCutout)
+                {
+                    ExactCuratedSetupOffers = ReferenceEquals(guided, catalogue) ? null : guided
+                };
                 // An atomic writer may have replaced the file during the read; never cache the mixed observation.
                 if (stamp != store.Stamp()) return Unavailable("catalogue_changed");
             }

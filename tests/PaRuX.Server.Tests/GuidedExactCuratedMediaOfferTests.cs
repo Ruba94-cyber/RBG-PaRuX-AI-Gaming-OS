@@ -1,0 +1,167 @@
+using PaRuX.Server;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class GuidedExactCuratedMediaOfferTests
+{
+    private static readonly DateTime Published = new(2026, 12, 11, 8, 0, 0, DateTimeKind.Utc);
+    private const long GiB = 1L << 30;
+
+    [Theory]
+    [InlineData("image", "z-image-turbo-nvfp4", 16)]
+    [InlineData("edit", "flux2-klein-4b", 24)]
+    [InlineData("video", "wan2.2-ti2v-5b-fp16", 24)]
+    public void Cold_guided_setup_can_review_the_only_current_canonical_publisher_offer(
+        string type, string variantId, int vram)
+    {
+        var (family, curated) = Canonical(variantId);
+        var snapshot = Snapshot(PublisherRow(family, curated));
+
+        Assert.False(snapshot.Catalogue.FindByFileName(curated.FileName)!.Value.Variant.IsDiscovered);
+        var guided = snapshot.CatalogueForGuidedSetup(Published);
+        var (reviewFamily, reviewedVariant) = guided.FindByFileName(curated.FileName)!.Value;
+        Assert.Equal(family.RegistryFamily, reviewFamily.RegistryFamily);
+        Assert.Equal(family.MinimumHardware, reviewFamily.MinimumHardware);
+        Assert.Equal(family.DefaultJob, reviewFamily.DefaultJob);
+        Assert.Equal(curated, reviewedVariant with { Discovery = null, License = curated.License });
+        var (plan, step) = Planned(snapshot, type, Published, vram);
+        Assert.Equal(MediaSetupStepState.Pending, step.State);
+        Assert.True(step.IsDiscovered);
+        Assert.Equal(curated.FileName, step.FileName);
+        Assert.Equal(curated.Repository, step.RepoId);
+        Assert.Equal(curated.Revision, step.Revision);
+        Assert.Equal(curated.SizeBytes, step.SizeBytes);
+        Assert.Equal(curated.Sha256, step.Sha256);
+        Assert.Equal(reviewedVariant.License, step.License);
+        Assert.Equal(curated.Path, step.DiscoveryPin?.PublisherPath);
+        Assert.NotNull(MediaSetupPlanner.CheckpointOfferToken(plan, type));
+        Assert.True(MediaSetupPlanner.IsCurrentGuidedCheckpointOffer(guided, Published, step, type));
+        Assert.False(MediaSetupPlanner.IsCurrentGuidedCheckpointOffer(snapshot.Catalogue, Published, step, type));
+    }
+
+    [Theory]
+    [InlineData("wrong-sha")]
+    [InlineData("missing-sha")]
+    [InlineData("wrong-size")]
+    [InlineData("wrong-revision")]
+    [InlineData("changed-path")]
+    [InlineData("different-repo")]
+    [InlineData("wrong-licence")]
+    [InlineData("wrong-lane")]
+    [InlineData("wrong-workflow")]
+    [InlineData("wrong-precision")]
+    [InlineData("stale-row")]
+    [InlineData("stale-batch")]
+    [InlineData("failed-batch")]
+    [InlineData("unsupported-access-epoch")]
+    [InlineData("ambiguous")]
+    [InlineData("no-ram-fit")]
+    public void Missing_conflicting_ineligible_or_stale_evidence_cannot_open_setup(string scenario)
+    {
+        var (family, curated) = Canonical("z-image-turbo-nvfp4");
+        var candidate = PublisherRow(family, curated);
+        var additional = new List<MediaDiscoveredCandidate>();
+        DateTime now = Published;
+        switch (scenario)
+        {
+            case "wrong-sha": candidate.Sha256 = new string('f', 64); break;
+            case "missing-sha": candidate.Sha256 = null; break;
+            case "wrong-size": candidate.SizeBytes++; break;
+            case "wrong-revision": candidate.Revision = new string('e', 40); break;
+            case "changed-path": candidate.Path = "other/" + candidate.FileName; break;
+            case "different-repo": candidate.RepoId = "other/fixture"; break;
+            case "wrong-licence": candidate.License = "MIT"; break;
+            case "wrong-lane": candidate.Lane = "uncensored"; candidate.LaneEvidence = "fixture evidence"; break;
+            case "wrong-workflow": candidate.Capability = "image.edit"; break;
+            case "wrong-precision": candidate.Precision = "bf16"; break;
+            case "stale-row": candidate.LastSeenUtc = Published.AddTicks(-1); break;
+            case "stale-batch": now = Published.AddDays(1).AddTicks(1); break;
+            case "ambiguous":
+                var rival = PublisherRow(family, curated);
+                rival.RepoId = "other/fixture";
+                rival.Key = MediaDiscoveredCandidate.MakeKey(rival.RepoId, rival.Revision, rival.Path);
+                additional.Add(rival);
+                break;
+        }
+        candidate.Key = MediaDiscoveredCandidate.MakeKey(candidate.RepoId, candidate.Revision, candidate.Path);
+
+        var snapshot = Snapshot(candidate, additional,
+            error: scenario == "failed-batch" ? "timeout" : null,
+            currentProof: scenario != "unsupported-access-epoch");
+        var (plan, step) = Planned(snapshot, "image", now, scenario == "no-ram-fit" ? 1 : 16);
+        Assert.Equal(MediaSetupStepState.Blocked, step.State);
+        Assert.Null(step.DownloadUrl);
+        Assert.Null(MediaSetupPlanner.CheckpointOfferToken(plan, "image"));
+    }
+
+    [Fact]
+    public void Last_chance_offer_review_fails_on_retired_publisher_evidence_or_scope()
+    {
+        var (family, curated) = Canonical("flux2-klein-4b");
+        var candidate = PublisherRow(family, curated);
+        var owned = Snapshot(candidate);
+        var (_, step) = Planned(owned, "edit", Published, 24);
+        Assert.True(MediaSetupPlanner.IsCurrentGuidedCheckpointOffer(owned.CatalogueForGuidedSetup(Published),
+            Published, step, "edit"));
+
+        candidate.Sha256 = new string('d', 64);
+        var replaced = Snapshot(candidate);
+        Assert.False(MediaSetupPlanner.IsCurrentGuidedCheckpointOffer(replaced.CatalogueForGuidedSetup(Published),
+            Published, step, "edit"));
+        Assert.False(MediaSetupPlanner.IsCurrentGuidedCheckpointOffer(owned.CatalogueForGuidedSetup(Published.AddDays(2)),
+            Published, step, "edit"));
+        Assert.False(MediaSetupPlanner.IsCurrentGuidedCheckpointOffer(owned.CatalogueForGuidedSetup(Published),
+            Published, step, "image"));
+    }
+
+    private static (MediaCatalogueFamily Family, MediaCatalogueVariant Variant) Canonical(string id) =>
+        MediaCatalogue.Shipped.Families.SelectMany(family => family.Variants.Select(variant => (Family: family, Variant: variant)))
+            .Single(row => row.Variant.Id == id);
+
+    private static MediaDiscoveredCandidate PublisherRow(MediaCatalogueFamily family, MediaCatalogueVariant variant) => new()
+    {
+        Key = MediaDiscoveredCandidate.MakeKey(variant.Repository!, variant.Revision!, variant.Path!),
+        RepoId = variant.Repository!, Revision = variant.Revision!, Path = variant.Path!, FileName = variant.FileName,
+        Sha256 = variant.Sha256, SizeBytes = variant.SizeBytes!.Value, License = variant.License.ToLowerInvariant(),
+        Lane = "standard", RegistryFamilyId = family.RegistryFamily!, Capability = family.Capability,
+        Precision = variant.Precision, ParametersBillion = family.ParametersBillion, Downloads = 20,
+        FirstSeenUtc = Published, LastSeenUtc = Published
+    };
+
+    private static MediaDiscoveryLive.Snapshot Snapshot(MediaDiscoveredCandidate candidate,
+        IReadOnlyList<MediaDiscoveredCandidate>? companions = null, string? error = null, bool currentProof = true)
+    {
+        using var temp = new TempDirectory();
+        var saved = new MediaDiscoveryStore(temp.Path);
+        saved.Save(new MediaDiscoveryCatalog
+        {
+            AccessProofVersion = MediaDiscoveryCatalog.CurrentAccessProofVersion - (currentProof ? 0 : 1),
+            LastSuccessUtc = Published, LastAttemptUtc = Published, LastErrorCode = error,
+            Candidates = [candidate, ..companions ?? []]
+        });
+        string? previous = MediaDiscoveryLive.DirectoryOverride;
+        try
+        {
+            MediaDiscoveryLive.DirectoryOverride = temp.Path;
+            return MediaDiscoveryLive.ReadSnapshot();
+        }
+        finally { MediaDiscoveryLive.DirectoryOverride = previous; }
+    }
+
+    private static (MediaSetupPlan, MediaSetupStep) Planned(MediaDiscoveryLive.Snapshot snapshot,
+        string type, DateTime now, int vram)
+    {
+        var plan = MediaSetupPlanner.Plan(snapshot.CatalogueForGuidedSetup(now), new MediaHardware(vram * GiB, 32 * GiB),
+            new MediaSetupFacts(true, true, new HashSet<string>()), _ => null, type,
+            allowDiscovered: MediaDiscoveryLive.IsCurrentDiscovery(snapshot.Status, now),
+            discoveryLastSuccessUtc: Published, requireCurrentDiscovery: true);
+        return (plan, Assert.Single(plan.Steps, row => row.Id == type + "-checkpoint"));
+    }
+
+    private sealed class TempDirectory : IDisposable
+    {
+        internal string Path { get; } = Directory.CreateTempSubdirectory("parux-media-guided-pin-fixture-").FullName;
+        public void Dispose() => Directory.Delete(Path, recursive: true);
+    }
+}

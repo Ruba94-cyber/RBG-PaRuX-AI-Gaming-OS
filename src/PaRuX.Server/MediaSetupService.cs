@@ -195,11 +195,12 @@ public sealed class MediaSetupService
         if (discover)
         {
             MediaDiscoveryLive.Snapshot snapshot = MediaDiscoveryLive.ReadSnapshot();
-            if (snapshot.Status.LastSuccess is { } observed && observed <= DateTime.UtcNow)
+            DateTime now = DateTime.UtcNow;
+            if (snapshot.Status.LastSuccess is { } observed && observed <= now)
             {
                 lastSuccess = observed;
-                catalogue = snapshot.Catalogue;
-                usable = !GamingHardOffWatch.MarkerActive() && MediaDiscoveryLive.IsDiscoveryUsable(snapshot.Status, internetEnabled: internetEnabled);
+                usable = !GamingHardOffWatch.MarkerActive() && MediaDiscoveryLive.IsDiscoveryUsable(snapshot.Status, now, internetEnabled);
+                catalogue = usable ? snapshot.CatalogueForGuidedSetup(now) : snapshot.Catalogue;
             }
         }
         MediaSetupFacts facts = ReadFacts(type, observeOnly);
@@ -989,8 +990,9 @@ public sealed class MediaSetupService
         // Passive local catalogue read only. The existing internet epoch, byte/companion
         // checks, Gaming fence and settings CAS remain separate requirements.
         MediaDiscoveryLive.Snapshot snapshot = MediaDiscoveryLive.ReadSnapshot();
-        if (!MediaDiscoveryLive.IsCurrentDiscovery(snapshot.Status, DateTime.UtcNow)
-            || !MediaSetupPlanner.IsCurrentGuidedCheckpointOffer(snapshot.Catalogue, snapshot.Status.LastSuccess, step, request.Type))
+        DateTime now = DateTime.UtcNow;
+        if (!MediaDiscoveryLive.IsCurrentDiscovery(snapshot.Status, now)
+            || !MediaSetupPlanner.IsCurrentGuidedCheckpointOffer(snapshot.CatalogueForGuidedSetup(now), snapshot.Status.LastSuccess, step, request.Type))
             throw new MediaSetupException(step.Id, "The reviewed publisher offer is no longer current. Review setup again; the previous checkpoint was not changed.");
     }
 
