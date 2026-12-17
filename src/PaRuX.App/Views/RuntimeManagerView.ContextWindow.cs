@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PaRuX.Contracts;
 using PaRuX.Services;
@@ -21,33 +22,33 @@ namespace PaRuX.Views
     /// </summary>
     public sealed partial class RuntimeManagerView
     {
-        private readonly ComboBox _contextLength = new ComboBox { MinWidth = 260 };
+        private readonly ComboBox _contextLength = new ComboBox { MaxWidth = 360 };
         private readonly TextBlock _contextSummary = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.78 };
         private readonly TextBlock _contextCost = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.68 };
         private readonly CheckBox _allowBeyondTrained = new CheckBox
         {
-            Content = T("Allow physical context beyond this model's trained window (experimental / lower far-context quality)", "Consenti una finestra di contesto fisica oltre quella di addestramento del modello (sperimentale / minore qualità sul contesto lontano)"),
+            Content = WrappingRuntimeLabel(T("Allow physical context beyond this model's trained window (experimental / lower far-context quality)", "Consenti una finestra di contesto fisica oltre quella di addestramento del modello (sperimentale / minore qualità sul contesto lontano)")),
             IsChecked = false
         };
 
-        private readonly ComboBox _executionQuality = new ComboBox { MinWidth = 190 };
+        private readonly ComboBox _executionQuality = new ComboBox { MaxWidth = 240 };
         private readonly TextBlock _executionProfileSummary = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.82 };
 
         private readonly TextBox _pluginBundlePath = new TextBox
         {
             PlaceholderText = T("Select a .parux-plugin bundle to inspect", "Seleziona un bundle .parux-plugin da ispezionare"),
-            MinWidth = 430
+            MaxWidth = 430
         };
         private readonly TextBlock _pluginInspectionSummary = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.82 };
         private readonly StackPanel _trustedPublishers = new StackPanel { Spacing = 6 };
         private readonly CheckBox _pluginAllowUnsigned = new CheckBox
         {
-            Content = T("Allow unsigned bundle for this install (explicit unsafe exception)", "Consenti il bundle non firmato per questa installazione (eccezione esplicita non sicura)"),
+            Content = WrappingRuntimeLabel(T("Allow unsigned bundle for this install (explicit unsafe exception)", "Consenti il bundle non firmato per questa installazione (eccezione esplicita non sicura)")),
             IsChecked = false
         };
         private readonly CheckBox _pluginTrustPublisher = new CheckBox
         {
-            Content = T("Trust this verified publisher fingerprint for future installs", "Considera attendibile l'impronta di questo editore verificato per le installazioni future"),
+            Content = WrappingRuntimeLabel(T("Trust this verified publisher fingerprint for future installs", "Considera attendibile l'impronta di questo editore verificato per le installazioni future")),
             IsChecked = false
         };
 
@@ -103,7 +104,7 @@ namespace PaRuX.Views
             };
             body.Children.Add(virtualContext);
 
-            var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var controls = new WrapRowPanel { ColumnSpacing = 8, RowSpacing = 6 };
             controls.Children.Add(new TextBlock
             {
                 Text = T("Physical length", "Lunghezza fisica"),
@@ -111,6 +112,8 @@ namespace PaRuX.Views
                 Opacity = 0.7
             });
             GuidanceUi.Help(_contextLength, ControlHelpIds.RuntimeContextSize);
+            AutomationProperties.SetName(_allowBeyondTrained, T(
+                "Allow physical context beyond the trained window", "Consenti il contesto fisico oltre la finestra di addestramento"));
             controls.Children.Add(_contextLength);
 
             var apply = new Button { Content = T("Apply", "Applica") };
@@ -154,7 +157,7 @@ namespace PaRuX.Views
                 _executionQuality.Items.Add(new ComboBoxItem { Content = ExecutionQualityLabel(quality), Tag = quality });
             _executionQuality.SelectedIndex = 1;
 
-            var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var controls = new WrapRowPanel { ColumnSpacing = 8, RowSpacing = 6 };
             controls.Children.Add(new TextBlock { Text = T("Quality", "Qualità"), VerticalAlignment = VerticalAlignment.Center, Opacity = 0.7 });
             controls.Children.Add(_executionQuality);
             var apply = new Button { Content = T("Apply profile", "Applica il profilo") };
@@ -186,7 +189,8 @@ namespace PaRuX.Views
                 Opacity = 0.76
             });
 
-            var pathRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var pathRow = new WrapRowPanel { ColumnSpacing = 8, RowSpacing = 6 };
+            AutomationProperties.SetName(_pluginBundlePath, T("Plugin bundle path", "Percorso del bundle di plugin"));
             pathRow.Children.Add(_pluginBundlePath);
             var browse = new Button { Content = T("Browse…", "Sfoglia…") };
             browse.Click += async (_, _) => await ChoosePluginBundleAsync();
@@ -196,10 +200,16 @@ namespace PaRuX.Views
             pathRow.Children.Add(inspect);
             body.Children.Add(pathRow);
             body.Children.Add(_pluginInspectionSummary);
+            AutomationProperties.SetName(_pluginAllowUnsigned, T(
+                "Allow unsigned bundle for this install (explicit unsafe exception)",
+                "Consenti il bundle non firmato per questa installazione (eccezione esplicita non sicura)"));
+            AutomationProperties.SetName(_pluginTrustPublisher, T(
+                "Trust this verified publisher fingerprint for future installs",
+                "Considera attendibile l'impronta di questo editore verificato per le installazioni future"));
             body.Children.Add(_pluginAllowUnsigned);
             body.Children.Add(_pluginTrustPublisher);
 
-            var installRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var installRow = new WrapRowPanel { ColumnSpacing = 8, RowSpacing = 6 };
             var install = new Button { Content = T("Install inspected bundle", "Installa il bundle ispezionato") };
             install.Click += async (_, _) => await InstallPluginBundleAsync();
             installRow.Children.Add(install);
@@ -420,13 +430,25 @@ namespace PaRuX.Views
             string trust = inspection.SignaturePresent
                 ? inspection.PublisherTrusted ? "Publisher is already trusted." : "Publisher is not yet trusted."
                 : "UNSIGNED bundle: publisher identity is not cryptographically verified.";
+            var review = new ScrollViewer
+            {
+                Content = WrappingRuntimeLabel(inspection.Manifest.DisplayName + " " + inspection.Manifest.Version + "\n"
+                    + trust + "\n"
+                    + BuildPermissionSummary(inspection.EffectivePermissions) + "\n\n"
+                    + T("Skills/automations will be installed disabled and MCP definitions staged inert. Review them before enabling anything.", "Skill e automazioni verranno installate disattivate e le definizioni MCP preparate come inerti. Controllale prima di abilitare qualsiasi cosa.")),
+                MaxHeight = 320,
+                IsTabStop = true,
+                HorizontalScrollMode = ScrollMode.Disabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollMode = ScrollMode.Enabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            };
+            AutomationProperties.SetName(review, T("Review plugin permissions", "Controlla i permessi del plugin"));
+            AutomationProperties.SetAutomationId(review, "RuntimeManager_PluginPermissionReview");
             var dialog = new ContentDialog
             {
                 Title = T("Install inspected plugin bundle?", "Installare il bundle di plugin ispezionato?"),
-                Content = inspection.Manifest.DisplayName + " " + inspection.Manifest.Version + "\n"
-                    + trust + "\n"
-                    + BuildPermissionSummary(inspection.EffectivePermissions) + "\n\n"
-                    + T("Skills/automations will be installed disabled and MCP definitions staged inert. Review them before enabling anything.", "Skill e automazioni verranno installate disattivate e le definizioni MCP preparate come inerti. Controllale prima di abilitare qualsiasi cosa."),
+                Content = review,
                 PrimaryButtonText = T("Install", "Installa"),
                 CloseButtonText = T("Cancel", "Annulla"),
                 DefaultButton = ContentDialogButton.Close,
@@ -473,12 +495,12 @@ namespace PaRuX.Views
 
                 foreach (PluginPublisherTrustDto publisher in publishers.OrderBy(x => x.Publisher))
                 {
-                    var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                    var row = new WrapRowPanel { ColumnSpacing = 8, RowSpacing = 6 };
                     row.Children.Add(new TextBlock
                     {
                         Text = publisher.Publisher + " · " + ShortFingerprint(publisher.Fingerprint),
                         VerticalAlignment = VerticalAlignment.Center,
-                        MinWidth = 360
+                        TextWrapping = TextWrapping.Wrap
                     });
                     var revoke = new Button { Content = T("Revoke trust", "Revoca l'attendibilità"), Tag = publisher.Fingerprint };
                     revoke.Click += async (sender, _) =>
@@ -508,6 +530,12 @@ namespace PaRuX.Views
                 });
             }
         }
+
+        private static TextBlock WrappingRuntimeLabel(string text) => new()
+        {
+            Text = text,
+            TextWrapping = TextWrapping.Wrap
+        };
 
         private static string RenderPluginInspection(PluginBundleInspection inspection)
         {

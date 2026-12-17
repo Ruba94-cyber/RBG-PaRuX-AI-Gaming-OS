@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep Runtime Manager controls reachable at narrow widths
+
+- BIC-06: Physical Context, Execution Profile and plugin actions use the existing ordered wrap layout without fixed-wide input minimums. The same permission confirmation is keyboard-focusable and scrollable with default Cancel. Action order, actual install consent, trust semantics and system display preferences are unchanged.
+- Validation against the patch on source matching e10e374: 10/10 selected managed layout/wiring and synthetic width checks versus 4/10 with prior view; seven plan contracts. Native WinUI, screen reader, real 100/125/150 percent DPI, picker and plugin installation: NOT RUN.
+
 ## 2026-12-17 — Preserve exact guided download recovery without replay
 
 - BIC-16: If a previously reviewed transfer's IDs disappear, setup retains its original publisher manifest and owner rather than choosing a new file. Explicit Retry can only recheck those receipts. Persisted unconfirmed admission cannot resend through resume, Reset or Skip, and points the owner to Model Hub Downloads. A crash while showing the initial confirmation may conservatively require manual review. Legacy non-pinned behavior is unchanged.
