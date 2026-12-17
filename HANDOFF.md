@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep Create result actions reachable at narrow widths
+
+- BIC-06: The measured Gallery action layout also serves Create's result actions, stacking them when they do not fit rather than extending beyond the result viewport. Captions wrap and controls retain names, action order and handlers. Collapsed controls do not occupy space. This does not start a picker or change media, settings or permissions.
+- Validation against the patch on source matching 2e126e9: 10/10 committed managed width/wiring tests plus three exact-panel tests using inert control primitives; the new Create wiring assertion failed against the original. Seven plan contracts and changed source syntax passed. Real WinUI/DPI, keyboard, media and Windows playback: NOT RUN.
+
 ## 2026-12-17 — Do not mark incomplete structured Ollama-compatible replies as successful
 
 - BIC-05: When the caller requests a structured format on compatible [Chat](https://docs.ollama.com/api/chat) or [Generate](https://docs.ollama.com/api/generate), the translator requires one complete bounded JSON response before clean completion. Duplicate keys, partial values and text outside the JSON cannot produce success. Existing tools-only and ordinary text behavior remain; an already exposed partial stream ends in an error. This validates JSON shape, not full JSON Schema conformance.

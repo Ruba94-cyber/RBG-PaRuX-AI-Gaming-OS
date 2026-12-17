@@ -23,7 +23,7 @@ namespace PaRuX.Views
             Visibility = Visibility.Collapsed
         };
         private BitmapImage? _cutoutPreviewImage;
-        private readonly StackPanel _resultActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Visibility = Visibility.Collapsed };
+        private readonly MediaOutputActionPanel _resultActions = new() { Visibility = Visibility.Collapsed };
         private readonly MediaPlayerElement _resultAudio = new MediaPlayerElement
         {
             AreTransportControlsEnabled = true, AutoPlay = false, Height = 110, HorizontalAlignment = HorizontalAlignment.Stretch, MaxWidth = 720, Visibility = Visibility.Collapsed
@@ -53,11 +53,8 @@ namespace PaRuX.Views
         };
         private long _resultVideoVisit;
         private Windows.Media.Core.MediaSource? _ownedResultVideoSource;
-        private readonly Button _useResultAsVideoStart = new Button
-        {
-            Content = T("Use as video start image", "Usa come immagine iniziale del video"),
-            Visibility = Visibility.Collapsed
-        };
+        private readonly Button _useResultAsVideoStart = CreateResultActionButton(
+            T("Use as video start image", "Usa come immagine iniziale del video"), Visibility.Collapsed);
         private readonly Button _useResultAsTranscriptionSource = new()
         {
             Content = T("Use as transcription source", "Usa come origine della trascrizione"),
@@ -245,9 +242,20 @@ namespace PaRuX.Views
 
         private static Button ResultButton(string label, string automationId, RoutedEventHandler click)
         {
-            var button = new Button { Content = label };
+            var button = CreateResultActionButton(label);
             AutomationProperties.SetAutomationId(button, automationId);
             button.Click += click;
+            return button;
+        }
+
+        private static Button CreateResultActionButton(string caption, Visibility visibility = Visibility.Visible)
+        {
+            var button = new Button
+            {
+                Content = new TextBlock { Text = caption, TextWrapping = TextWrapping.Wrap },
+                Visibility = visibility
+            };
+            AutomationProperties.SetName(button, caption);
             return button;
         }
 

@@ -61,19 +61,37 @@ public sealed class MediaGalleryActionLayoutTests
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "MediaGalleryView.cs"));
-        Assert.Contains("var actions = new GalleryActionPanel", view);
+        Assert.Contains("var actions = new MediaOutputActionPanel", view);
         Assert.Contains("AutomationProperties.SetName(button, caption);", view);
         Assert.Contains("Text = caption, TextWrapping = TextWrapping.Wrap", view);
-        int start = view.IndexOf("private sealed class GalleryActionPanel", StringComparison.Ordinal);
-        int end = view.IndexOf("private async Task ShowDetailsAsync", StringComparison.Ordinal);
-        Assert.True(start >= 0 && end > start);
-        string layout = view[start..end];
-        Assert.Contains("widths[i] = Children[i].DesiredSize.Width;", layout);
-        Assert.Contains("MediaGalleryActionLayout.FitsSingleRow(availableSize.Width, widths)", layout);
+        string layout = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "MediaOutputActionPanel.cs"));
+        Assert.Contains("widths[visible++] = child.DesiredSize.Width;", layout);
+        Assert.Contains("child.Visibility == Visibility.Collapsed", layout);
+        Assert.Contains("widths[..visible]", layout);
+        Assert.Contains("MediaGalleryActionLayout.FitsSingleRow(availableSize.Width, widths[..visible])", layout);
         Assert.Contains("child.Measure(new Windows.Foundation.Size(availableSize.Width", layout);
         Assert.Contains("foreach (UIElement child in Children)", layout);
         Assert.DoesNotContain("Children.Clear", layout);
         Assert.DoesNotContain(".Focus(", layout);
         Assert.DoesNotContain("actions.Orientation = compact", view);
+    }
+
+    [Fact]
+    public void Create_result_actions_wrap_without_moving_or_replacing_action_buttons()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "CreateWorkspaceView.Result.cs"));
+        Assert.Contains("readonly MediaOutputActionPanel _resultActions", view);
+        Assert.Contains("foreach (Button b in _imageOnlyResultButtons) _resultActions.Children.Add(b);", view);
+        Assert.Contains("panel.Children.Add(_resultActions);", view);
+        Assert.Contains("_useResultAsVideoStart = CreateResultActionButton(", view);
+        Assert.Contains("var button = CreateResultActionButton(label);", view);
+        Assert.Contains("Text = caption, TextWrapping = TextWrapping.Wrap", view);
+        Assert.Contains("AutomationProperties.SetName(button, caption);", view);
+        Assert.Contains("_resultActions.Children.Add(ResultButton(\"Open\"", view);
+        Assert.Contains("_resultActions.Children.Add(ResultButton(\"Show in folder\"", view);
+        Assert.DoesNotContain("_resultActions.Children.Clear", view);
     }
 }

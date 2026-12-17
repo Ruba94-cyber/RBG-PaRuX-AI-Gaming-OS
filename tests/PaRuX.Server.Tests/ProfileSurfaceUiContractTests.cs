@@ -439,7 +439,7 @@ public sealed class ProfileSurfaceUiContractTests
             "MediaGallery_ViewDetails_", "AutomationProperties.SetName(detailsBtn,",
             "detailsBtn.Click += async (_, _) => await ShowDetailsAsync(item);", "actions.Children.Add(detailsBtn)");
         string actionButton = MethodSlice(gallery, "private static Button GalleryActionButton(string caption)",
-            "private sealed class GalleryActionPanel");
+            "private async Task ShowDetailsAsync");
         AssertOrdered(actionButton, "Content = new TextBlock { Text = caption", "AutomationProperties.SetName(button, caption);",
             "return button;");
         Assert.Contains("DecodePixelWidth = MediaGalleryPreviewPolicy.PreviewDecodeWidth", gallery, StringComparison.Ordinal);
