@@ -500,11 +500,19 @@ internal static class MediaSetupPlanner
             && MediaDiscoveryPolicy.LiveExecutionBlock(path, v.Precision) is null
             && ModelLicenseReviewRules.IsConservativePermissiveSpdx(v.License);
 
+    internal enum GuidedOfferReview { NotCurrent, HardwareNotAdmitted, Ready }
+
+    internal static bool IsCurrentGuidedCheckpointOffer(MediaCatalogue catalogue, DateTime? batch, MediaSetupStep reviewed, string type) =>
+        ReviewGuidedCheckpointOffer(catalogue, batch, reviewed, type) == GuidedOfferReview.Ready;
+
     // Check the reviewed artifact, not the current winner or its installed flag: a
     // valid independent offer can reorder, and setup may already have copied this file.
-    internal static bool IsCurrentGuidedCheckpointOffer(MediaCatalogue catalogue, DateTime? batch, MediaSetupStep reviewed, string type) =>
-        type is "image" or "edit" or "video" && reviewed.IsDiscovered && reviewed.Id == CheckpointStepIdFor(type)
-        && catalogue.VariantsFor(CapabilityFor(type)).Count(row =>
+    internal static GuidedOfferReview ReviewGuidedCheckpointOffer(MediaCatalogue catalogue, DateTime? batch,
+        MediaSetupStep reviewed, string type, MediaHardware? hardware = null, bool requiresCudaBootstrap = false)
+    {
+        if (type is not ("image" or "edit" or "video") || !reviewed.IsDiscovered || reviewed.Id != CheckpointStepIdFor(type))
+            return GuidedOfferReview.NotCurrent;
+        var matches = catalogue.VariantsFor(CapabilityFor(type)).Where(row =>
         {
             var (family, variant) = row;
             return family.Id == reviewed.FamilyId && family.RegistryFamily == reviewed.RegistryFamilyId
@@ -513,7 +521,16 @@ internal static class MediaSetupPlanner
                 && variant.Sha256 == reviewed.Sha256 && variant.License == reviewed.License
                 && HasGuidedDiscoveryMetadata(family, variant) && MediaDiscoveryCatalogue.IsCurrentOffer(variant, batch)
                 && ModelDiscoveryIdentity.PinnedUrl(variant.Repository!, variant.Revision!, variant.Path!) == reviewed.DownloadUrl;
-        }) == 1;
+        }).Take(2).ToArray();
+        if (matches.Length != 1) return GuidedOfferReview.NotCurrent;
+        if (hardware is null) return GuidedOfferReview.Ready;
+
+        if (requiresCudaBootstrap) hardware = hardware.ForManagedCudaBootstrap();
+        var (fitFamily, fitVariant) = matches[0];
+        var evaluated = MediaSelectionEngine.Evaluate(catalogue, fitFamily, fitVariant, hardware,
+            new HashSet<string>(), _ => null);
+        return FitsGuidedSetup(evaluated) ? GuidedOfferReview.Ready : GuidedOfferReview.HardwareNotAdmitted;
+    }
 
     // Music and cutout have exact workflow-specific artefacts, not an
     // arbitrary media-registry loader. Reuse their existing publisher rules.

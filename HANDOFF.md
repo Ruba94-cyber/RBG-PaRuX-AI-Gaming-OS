@@ -1,3 +1,8 @@
+## 2026-12-17 — Recheck the reviewed media offer against current hardware
+
+- Guided image, edit and video setup rechecks the exact approved publisher file and current estimated fit before transfer and again before committing the active selection. A request that admitted the known portable CUDA setup keeps that scope after dependencies finish; an AMD adapter cannot supply the CUDA estimate after the NVIDIA device is no longer detected. The previous checkpoint is kept if the estimate cannot admit the exact offer. There is no reranking, substitute, or change to manual setup. This is a point-in-time hardware estimate, not a native allocation guarantee.
+- Validation against the patch on `0eaca1e`: 105/105 selected source-linked planner/discovery/wiring cases, with 21/25 passing in a dedicated identity-only comparison that lacked the new fit behavior. The exact changed service parsed without errors; seven plan contracts passed. Whole build, physical eGPU disconnect, native ComfyUI transfer/activation, and Windows acceptance: NOT RUN.
+
 ## 2026-12-17 — Combine multiple named outputs in one workflow draft
 
 - PRX-AUTO: The existing editor can link two or more prior outputs, in the chosen order, to one new blank final draft step. Step labels and ordered picks remain visible; the last pick can be removed and reselected. A rename refreshes labels without changing the selected identity. The existing limit is 64 total steps, so at most 63 outputs can feed the new step. No existing step is changed; adding and undoing the draft step neither saves nor runs it.

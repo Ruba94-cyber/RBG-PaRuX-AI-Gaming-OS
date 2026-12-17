@@ -21,7 +21,8 @@ public sealed class MediaSetupService
     private readonly MediaSetupInventoryCache<ThreedEngineStatus> _threedStatus = new();
     private readonly object _gate = new();
     private sealed record SetupRequest(string Type, bool Discover, string? Offer, bool VerifyOnly, CancellationToken InternetEpoch,
-        string? VerificationStamp, GuidedMediaDiscoveryPin? InstalledPin, CancellationToken ComfyInternetEpoch, LocalAiPaths.GuidedMediaOverrideSnapshot? PriorMediaOverride);
+        string? VerificationStamp, GuidedMediaDiscoveryPin? InstalledPin, CancellationToken ComfyInternetEpoch, LocalAiPaths.GuidedMediaOverrideSnapshot? PriorMediaOverride,
+        bool RequiresCudaBootstrap);
     private readonly Queue<SetupRequest> _queuedTypes = new();
     private CancellationTokenSource? _cts;
     // True from the moment a run is started until the drain under _gate finds nothing queued. Decisions read this flag
@@ -334,6 +335,9 @@ public sealed class MediaSetupService
     private static string? CheckpointName(MediaSetupPlan plan, string type) =>
         plan.Steps.FirstOrDefault(step => step.Id == MediaSetupPlanner.GuidedCheckpointStepId(type))?.FileName;
 
+    private static bool RequiresGuidedCudaBootstrap(MediaSetupPlan? plan) =>
+        plan?.Steps.Any(step => step.Id == MediaSetupPlanner.ComfyStepId && step.State == MediaSetupStepState.Pending) == true;
+
     private static GuidedMediaDiscoveryPin? InstalledDiscoveryPin(MediaSetupPlan plan, string type) =>
         plan.Steps.FirstOrDefault(step => step.Id == MediaSetupPlanner.GuidedCheckpointStepId(type)
             && step.State == MediaSetupStepState.Done)?.DiscoveryPin;
@@ -355,7 +359,8 @@ public sealed class MediaSetupService
             ? InstalledDiscoveryPin(current, type) : null;
         var request = new SetupRequest(type, discoverSetup, checkpointOffer, verifyOnly, epoch,
             verifyOnly && (type == "music" || installedPin is not null) ? current?.CompanionInventoryStamp : null,
-            installedPin, supportsComfy ? currentEpoch : CancellationToken.None, prior);
+            installedPin, supportsComfy ? currentEpoch : CancellationToken.None, prior,
+            RequiresGuidedCudaBootstrap(current));
         if (verifyOnly && !CanVerifyOnly(current!, type)) return InventoryChanged();
         if (discoverSetup && !verifyOnly && type is ("image" or "edit" or "video")
             && current?.Steps.FirstOrDefault(step => step.Id == MediaSetupPlanner.GuidedCheckpointStepId(type)
@@ -484,6 +489,9 @@ public sealed class MediaSetupService
         try
         {
             MediaSetupPlan plan = PlanFor(type, freshSpeech: true, discover: request.Discover, ct: ct, observeOnly: request.VerifyOnly);
+            // A portable CUDA runtime installed for this request does not
+            // become a generic established runtime just because prerequisites finished.
+            request = request with { RequiresCudaBootstrap = request.RequiresCudaBootstrap || RequiresGuidedCudaBootstrap(plan) };
             GuidedMediaDiscoveryPin? plannedInstalledPin = InstalledDiscoveryPin(plan, type);
             if (((request.VerifyOnly || request.Discover) && request.InstalledPin != plannedInstalledPin)
                 || (request.VerifyOnly && (!CanVerifyOnly(plan, type)
@@ -1014,8 +1022,13 @@ public sealed class MediaSetupService
         // checks, Gaming fence and settings CAS remain separate requirements.
         MediaDiscoveryLive.Snapshot snapshot = MediaDiscoveryLive.ReadSnapshot();
         DateTime now = DateTime.UtcNow;
-        if (!MediaDiscoveryLive.IsCurrentDiscovery(snapshot.Status, now)
-            || !MediaSetupPlanner.IsCurrentGuidedCheckpointOffer(snapshot.CatalogueForGuidedSetup(now), snapshot.Status.LastSuccess, step, request.Type))
+        var review = MediaDiscoveryLive.IsCurrentDiscovery(snapshot.Status, now)
+            ? MediaSetupPlanner.ReviewGuidedCheckpointOffer(snapshot.CatalogueForGuidedSetup(now), snapshot.Status.LastSuccess,
+                step, request.Type, MediaCatalogueLive.DetectHardware().Hardware, request.RequiresCudaBootstrap)
+            : MediaSetupPlanner.GuidedOfferReview.NotCurrent;
+        if (review == MediaSetupPlanner.GuidedOfferReview.HardwareNotAdmitted)
+            throw new MediaSetupException(step.Id, "The detected hardware no longer meets the estimated fit for the reviewed model. Review setup again; the previous checkpoint was not changed.");
+        if (review != MediaSetupPlanner.GuidedOfferReview.Ready)
             throw new MediaSetupException(step.Id, "The reviewed publisher offer is no longer current. Review setup again; the previous checkpoint was not changed.");
     }
 

@@ -115,6 +115,70 @@ public sealed class GuidedExactCuratedMediaOfferTests
             Published, step, "image"));
     }
 
+    [Theory]
+    [InlineData("image", "z-image-turbo-nvfp4", 16)]
+    [InlineData("edit", "flux2-klein-4b", 24)]
+    [InlineData("video", "wan2.2-ti2v-5b-fp16", 24)]
+    public void RecheckDoesNotTransferOrActivateAnExactOfferAfterItsEstimatedFitIsLost(
+        string type, string variantId, int vram)
+    {
+        var (family, curated) = Canonical(variantId);
+        var snapshot = Snapshot(PublisherRow(family, curated));
+        var catalogue = snapshot.CatalogueForGuidedSetup(Published);
+        var (_, reviewed) = Planned(snapshot, type, Published, vram);
+        Assert.True(MediaSetupPlanner.IsCurrentGuidedCheckpointOffer(catalogue, Published, reviewed, type));
+
+        Assert.Equal(MediaSetupPlanner.GuidedOfferReview.Ready, Review(new MediaHardware(vram * GiB, 32 * GiB)));
+        Assert.Equal(MediaSetupPlanner.GuidedOfferReview.HardwareNotAdmitted, Review(new MediaHardware(1 * GiB, 32 * GiB)));
+        Assert.Equal(MediaSetupPlanner.GuidedOfferReview.HardwareNotAdmitted, Review(new MediaHardware(null, 32 * GiB)));
+        Assert.Equal(MediaSetupPlanner.GuidedOfferReview.NotCurrent,
+            MediaSetupPlanner.ReviewGuidedCheckpointOffer(catalogue, Published.AddTicks(1), reviewed, type,
+                new MediaHardware(vram * GiB, 32 * GiB)));
+
+        MediaSetupPlanner.GuidedOfferReview Review(MediaHardware fresh) =>
+            MediaSetupPlanner.ReviewGuidedCheckpointOffer(catalogue, Published, reviewed, type, fresh);
+    }
+
+    [Fact]
+    public void RecheckForTheSameCudaBootstrapCannotBorrowAnotherAdaptersDedicatedMemory()
+    {
+        var (family, curated) = Canonical("z-image-turbo-nvfp4");
+        var snapshot = Snapshot(PublisherRow(family, curated));
+        var catalogue = snapshot.CatalogueForGuidedSetup(Published);
+        var (_, reviewed) = Planned(snapshot, "image", Published, 16);
+        var amd = new PaRuX.Contracts.GpuAdapterStatus { Index = 0, VendorId = 0x1002, DedicatedVideoMemoryBytes = 24 * GiB };
+        var nvidia = new PaRuX.Contracts.GpuAdapterStatus { Index = 1, VendorId = GpuInventoryService.NvidiaVendorId,
+            DedicatedVideoMemoryBytes = 16 * GiB };
+        var mixed = MediaHardware.From(GpuInventoryService.BuildStatus([amd, nvidia], "dxgi"), 32 * GiB);
+        var disconnected = MediaHardware.From(GpuInventoryService.BuildStatus([amd], "dxgi"), 32 * GiB);
+        Assert.Equal(MediaSetupPlanner.GuidedOfferReview.Ready, Review(mixed, bootstrap: true));
+        Assert.Equal(MediaSetupPlanner.GuidedOfferReview.HardwareNotAdmitted, Review(disconnected, bootstrap: true));
+        Assert.Equal(MediaSetupPlanner.GuidedOfferReview.Ready, Review(disconnected, bootstrap: false));
+
+        MediaSetupPlanner.GuidedOfferReview Review(MediaHardware fresh, bool bootstrap) =>
+            MediaSetupPlanner.ReviewGuidedCheckpointOffer(catalogue, Published, reviewed, "image", fresh, bootstrap);
+    }
+
+    [Fact]
+    public void MediaSetupWiringRechecksFitBeforePreparationAndBeforeSavingTheSelection()
+    {
+        DirectoryInfo? root = new DirectoryInfo(Environment.CurrentDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string service = File.ReadAllText(Path.Combine(root!.FullName, "src", "PaRuX.Server", "MediaSetupService.cs"));
+
+        const string reviewCall = "RequireCurrentGuidedCheckpointOffer(request, step);";
+        int transfer = service.IndexOf("prepared = await PrepareCheckpointAsync", StringComparison.Ordinal);
+        int startReview = service.IndexOf(reviewCall, StringComparison.Ordinal);
+        int activationBody = service.IndexOf("private async Task ActivatePreparedCheckpointAsync", StringComparison.Ordinal);
+        int finalReview = service.IndexOf(reviewCall, activationBody, StringComparison.Ordinal);
+        int commit = service.IndexOf("LocalAiPaths.TryCommitGuidedMediaOverride", activationBody, StringComparison.Ordinal);
+        Assert.True(startReview >= 0 && transfer > startReview);
+        Assert.True(finalReview >= 0 && commit > finalReview);
+        Assert.Contains("MediaCatalogueLive.DetectHardware().Hardware, request.RequiresCudaBootstrap", service);
+        Assert.Contains("request.RequiresCudaBootstrap || RequiresGuidedCudaBootstrap(plan)", service);
+    }
+
     private static (MediaCatalogueFamily Family, MediaCatalogueVariant Variant) Canonical(string id) =>
         MediaCatalogue.Shipped.Families.SelectMany(family => family.Variants.Select(variant => (Family: family, Variant: variant)))
             .Single(row => row.Variant.Id == id);
