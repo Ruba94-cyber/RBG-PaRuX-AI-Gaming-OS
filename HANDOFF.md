@@ -1,3 +1,9 @@
+## 2026-12-17 — Require a canonical signed manifest version literal
+
+Signed source-proven manifest version text must be the same exact major.minor.patch spelling used by its installer and release URLs. Prefixes and whitespace remain acceptable only in the existing external tag discovery normalization, not signed metadata. Exact managed validation and inert discovery/asset/envelope checks: 147/147 versus 142/147 before. Release-plan contracts: 7/7. Live download, signing and Windows install: NOT RUN.
+
+Base `a6c9e8dfb`.
+
 ## 2026-12-17 — Require typed Corporate sampling evidence
 
 The existing acceptance evaluator accepts only a true sampler flag, positive integer sample counts and a nonnegative integer error total. A coerced string such as false or a missing error total cannot produce a clean PASS. No sampler, host settings or deployment behavior changed. Exact production AST evaluator passed the original suite and ten added inert cases; the earlier evaluator reproduces the false PASS. Release-plan contracts: 7/7. Live Windows, no-admin Corporate and actual network measurement: NOT RUN.

@@ -179,7 +179,8 @@ namespace PaRuX.Services
             if (manifest == null) return "The signed update manifest is empty.";
             if (manifest.SchemaVersion != CurrentManifestSchemaVersion)
                 return "The signed update manifest schema is unsupported; source-proven schema 2 is required.";
-            if (!TryNormalizeMsiVersion(manifest.Version, out string? version))
+            if (!TryNormalizeMsiVersion(manifest.Version, out string? version)
+                || !string.Equals(manifest.Version, version, StringComparison.Ordinal))
                 return "The signed update version must be a canonical Windows Installer major.minor.patch within 255.255.65535.";
             if (!IsCanonicalSourceCommit(manifest.SourceCommit))
                 return "The signed update source commit must be a canonical lowercase 40-hex Git commit.";

@@ -209,6 +209,29 @@ public sealed class SignedAppUpdateChannelTests : IDisposable
     }
 
     [Theory]
+    [InlineData("1.5.0", true)]
+    [InlineData("v1.5.0", false)]
+    [InlineData("V1.5.0", false)]
+    [InlineData("vV1.5.0", false)]
+    [InlineData(" 1.5.0", false)]
+    [InlineData("1.5.0 ", false)]
+    public void Manifest_version_has_one_canonical_literal(string version, bool valid)
+    {
+        SignedAppUpdateManifest manifest = ValidManifest();
+        manifest.Version = version;
+
+        // Discovery may still normalize external tag labels, but the signed
+        // MSI declaration and its matching URL have one canonical spelling.
+        Assert.True(SignedAppUpdateVerifier.TryNormalizeMsiVersion(version, out string? normalized));
+        Assert.Equal("1.5.0", normalized);
+        string? error = SignedAppUpdateVerifier.ValidateManifest(manifest);
+        if (valid)
+            Assert.Null(error);
+        else
+            Assert.Contains("major.minor.patch", error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
     [InlineData("1.5")]
     [InlineData("1.5.0.1")]
     [InlineData("1.5.0-beta")]
