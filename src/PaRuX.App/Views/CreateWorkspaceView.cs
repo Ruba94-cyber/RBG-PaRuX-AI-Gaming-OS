@@ -463,7 +463,7 @@ namespace PaRuX.Views
             panel.Children.Add(GuidanceUi.TemplateRow("Create_Video_Template", WorkspaceTemplateCatalog.For(TemplateWorkspaces.MediaVideo), ApplyVideoTemplate));
             panel.Children.Add(_enhanceVideo);
             panel.Children.Add(_videoModelRow);
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var row = new WrapRowPanel { ColumnSpacing = 8, RowSpacing = 8 };
             row.Children.Add(Labeled("Width", _videoWidth, ControlHelpIds.MediaWidth));
             row.Children.Add(Labeled("Height", _videoHeight, ControlHelpIds.MediaHeight));
             panel.Children.Add(SizePresets("Create_Video_Size", _videoWidth, _videoHeight,
@@ -471,12 +471,12 @@ namespace PaRuX.Views
             row.Children.Add(Labeled("Seconds", _videoDuration, ControlHelpIds.MediaSeconds));
             panel.Children.Add(row);
             // Smoothness and steps are technical: folded away, still one click and fully keyboard reachable.
-            var videoAdvanced = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var videoAdvanced = new WrapRowPanel { ColumnSpacing = 8, RowSpacing = 8 };
             videoAdvanced.Children.Add(Labeled("FPS", _videoFps, ControlHelpIds.MediaFps));
             videoAdvanced.Children.Add(Labeled("Steps", _videoSteps, ControlHelpIds.MediaSteps));
             panel.Children.Add(GuidanceUi.Advanced(videoAdvanced, "Create_Video_Advanced_Expander"));
-            var startRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            var chooseStart = GuidanceUi.Help(new Button { Content = T("Choose start image…", "Scegli l'immagine iniziale…") }, ControlHelpIds.MediaStartImage);
+            var startRow = new WrapRowPanel { ColumnSpacing = 8, RowSpacing = 8 };
+            var chooseStart = GuidanceUi.Help(VideoStartImageAction(T("Choose start image…", "Scegli l'immagine iniziale…")), ControlHelpIds.MediaStartImage);
             chooseStart.Click += async (_, _) =>
             {
                 long picker = ++_videoStartPickerRequest;
@@ -486,7 +486,7 @@ namespace PaRuX.Views
                     && !GamingManager.Current.IsActive)
                     await SetVideoStartImageAsync(picked);
             };
-            var clearStart = new Button { Content = T("Clear start image", "Cancella l'immagine iniziale") };
+            var clearStart = VideoStartImageAction(T("Clear start image", "Cancella l'immagine iniziale"));
             clearStart.Click += async (_, _) =>
             {
                 ++_videoStartPickerRequest;
@@ -509,6 +509,16 @@ namespace PaRuX.Views
             panel.Children.Add(run);
             panel.Children.Add(BuildInterruptedVideoReview());
             return panel;
+        }
+
+        private static Button VideoStartImageAction(string caption)
+        {
+            var action = new Button
+            {
+                Content = new TextBlock { Text = caption, TextWrapping = TextWrapping.Wrap }
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(action, caption);
+            return action;
         }
 
         // A preview reads metadata once for each explicit selection. Core still validates
