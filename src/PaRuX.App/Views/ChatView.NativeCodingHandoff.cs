@@ -936,6 +936,7 @@ namespace PaRuX.Views
             side.Items.Add(T("Added only", "Solo aggiunte"));
             side.Items.Add(T("Removed only", "Solo rimozioni"));
             side.Items.Add(T("Saved context only", "Solo contesto salvato"));
+            side.Items.Add(T("All saved lines", "Tutte le righe salvate"));
             side.SelectedIndex = 0;
             var find = AutoId(new Button { Content = T("Find saved lines", "Trova righe salvate"), IsEnabled = false },
                 "Chat_CodingTask_SavedDiff_FindChanges");
@@ -1048,16 +1049,20 @@ namespace PaRuX.Views
                     _ => (CodingHunkReviewPlanner.SavedDiffSearchSide?)null
                 };
                 bool contextOnly = side.SelectedIndex == 3;
+                bool allLines = side.SelectedIndex == 4;
                 if (contextOnly) found = snapshot.SearchContextLines(query.Text, fileScope.SelectedIndex);
+                else if (allLines) found = snapshot.SearchAllLines(query.Text, fileScope.SelectedIndex);
                 else if (selectedSide is not null)
                     found = snapshot.SearchChangedLines(query.Text, selectedSide.Value, fileScope.SelectedIndex);
                 else return;
                 if (found is null)
                     status.Text = T("Enter valid literal text from one source line.", "Inserisci testo letterale valido di una sola riga sorgente.");
                 else if (found.Total == 0)
-                    status.Text = contextOnly
-                        ? T("No saved context line matches this text.", "Nessuna riga di contesto salvata corrisponde al testo.")
-                        : T("No added or removed line matches this text.", "Nessuna riga aggiunta o rimossa corrisponde al testo.");
+                    status.Text = allLines
+                        ? T("No saved line matches this text.", "Nessuna riga salvata corrisponde al testo.")
+                        : contextOnly
+                            ? T("No saved context line matches this text.", "Nessuna riga di contesto salvata corrisponde al testo.")
+                            : T("No added or removed line matches this text.", "Nessuna riga aggiunta o rimossa corrisponde al testo.");
                 else
                 {
                     if (found.MatchingFiles.Count > 1)

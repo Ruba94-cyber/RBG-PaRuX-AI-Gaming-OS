@@ -8,6 +8,51 @@ public sealed class CodingSavedDiffSearchTests
     private static string File(string path, string body) =>
         $"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n" + body;
 
+    [Fact]
+    public void All_saved_lines_come_from_one_snapshot_in_original_order_with_exact_coordinates()
+    {
+        string diff = File("one/same.cs", "@@ -10,2 +10,2 @@ needle header\n needle before\n-needle old\n+needle new\n")
+            + File("two/same.cs", "@@ -30,2 +30,3 @@\n other\n+needle later addition\n needle later context\n");
+        var snapshot = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(diff)!;
+        var result = snapshot.SearchAllLines("needle")!;
+        Assert.Equal(5, result.Total);
+        Assert.Collection(result.Results,
+            row => { Assert.Equal("one/same.cs", row.FileLabel); Assert.Equal(10, row.OldContextLine); Assert.Equal(10, row.Line); },
+            row => Assert.Equal(new("one/same.cs", 11, false, "-needle old", false), row),
+            row => Assert.Equal(new("one/same.cs", 11, true, "+needle new", false), row),
+            row => Assert.Equal(new("two/same.cs", 31, true, "+needle later addition", false), row),
+            row => { Assert.Equal("two/same.cs", row.FileLabel); Assert.Equal(31, row.OldContextLine); Assert.Equal(32, row.Line); });
+        Assert.Collection(result.MatchingFiles, file => Assert.Equal(new(1, "one/same.cs", 3), file),
+            file => Assert.Equal(new(2, "two/same.cs", 2), file));
+        var selected = snapshot.SearchAllLines("needle", 2)!;
+        Assert.Empty(selected.MatchingFiles);
+        Assert.Equal(2, selected.Total);
+        Assert.All(selected.Results, row => Assert.Equal("two/same.cs", row.FileLabel));
+        Assert.Equal(new(null, 31, true, "+needle later addition", false),
+            Assert.Single(snapshot.ReadMatchContext(selected.Results[0])!, row => row.IsMatch));
+        Assert.Null(snapshot.SearchAllLines("needle\nold"));
+        Assert.Null(snapshot.SearchAllLines("needle", 3));
+        Assert.Equal(3, snapshot.SearchChangedLines("needle")!.Total);
+        Assert.Equal(2, snapshot.SearchContextLines("needle")!.Total);
+    }
+
+    [Fact]
+    public void All_mode_counts_later_files_beyond_shared_result_cap_even_when_earlier_context_fills_it()
+    {
+        string diff = File("early.cs", "@@ -1,129 +1,130 @@\n"
+                + string.Concat(Enumerable.Repeat(" needle context\n", 129)) + "+other\n")
+            + File("later.cs", "@@ -1 +1 @@\n-no hit\n+needle later\n");
+        var snapshot = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(diff)!;
+        var result = snapshot.SearchAllLines("needle")!;
+        Assert.Equal(130, result.Total);
+        Assert.Equal(CodingHunkReviewPlanner.SavedDiffSnapshot.MaximumSearchResults, result.Results.Count);
+        Assert.All(result.Results, row => Assert.Equal("early.cs", row.FileLabel));
+        Assert.Collection(result.MatchingFiles, file => Assert.Equal(new(1, "early.cs", 129), file),
+            file => Assert.Equal(new(2, "later.cs", 1), file));
+        Assert.Equal(new("later.cs", 1, true, "+needle later", false),
+            Assert.Single(snapshot.SearchAllLines("needle", result.MatchingFiles[1].ScopeIndex)!.Results));
+    }
+
     [Theory]
     [InlineData(false, 130, 2, 0)]
     [InlineData(true, 130, 2, 1)]

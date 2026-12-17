@@ -758,13 +758,18 @@ namespace PaRuX.Services
 
             internal SavedDiffSearchResult? SearchChangedLines(string query,
                 SavedDiffSearchSide side = SavedDiffSearchSide.Both, int fileScopeIndex = 0) =>
-                SearchLines(query, side, fileScopeIndex, contextOnly: false);
+                SearchLines(query, side, fileScopeIndex, SavedRecordScope.Changed);
 
             internal SavedDiffSearchResult? SearchContextLines(string query, int fileScopeIndex = 0) =>
-                SearchLines(query, SavedDiffSearchSide.Both, fileScopeIndex, contextOnly: true);
+                SearchLines(query, SavedDiffSearchSide.Both, fileScopeIndex, SavedRecordScope.Context);
+
+            internal SavedDiffSearchResult? SearchAllLines(string query, int fileScopeIndex = 0) =>
+                SearchLines(query, SavedDiffSearchSide.Both, fileScopeIndex, SavedRecordScope.All);
+
+            private enum SavedRecordScope { Changed, Context, All }
 
             private SavedDiffSearchResult? SearchLines(string query, SavedDiffSearchSide side, int fileScopeIndex,
-                bool contextOnly)
+                SavedRecordScope scope)
             {
                 if (!IsLiteralQuery(query) || side is not (SavedDiffSearchSide.Both or SavedDiffSearchSide.Added
                     or SavedDiffSearchSide.Removed) || fileScopeIndex < 0
@@ -796,7 +801,8 @@ namespace PaRuX.Services
                         int? oldLine = marker == '+' ? null : hunk.OldStart + oldConsumed++;
                         int? newLine = marker == '-' ? null : hunk.NewStart + newConsumed++;
                         bool context = marker == ' ';
-                        if (contextOnly != context
+                        if ((scope == SavedRecordScope.Changed && context)
+                            || (scope == SavedRecordScope.Context && !context)
                             || (side == SavedDiffSearchSide.Added && marker != '+')
                             || (side == SavedDiffSearchSide.Removed && marker != '-')
                             || !record[1..].Contains(query.AsSpan(), StringComparison.Ordinal)) continue;

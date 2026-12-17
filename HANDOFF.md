@@ -1,3 +1,9 @@
+## 2026-12-17 — Search changes and context together in a saved diff
+
+The read-only native review offers an opt-in All saved lines search over the exact snapshot, preserving saved order, result budget, file scope and coordinates. Existing changed-only behavior stays the default. Source-linked cases passed 71/71 and inert UI-handler checks 7/7; the 68/68 prior cases passed on the base, whose UI had no combined option. All four changed C# files parsed cleanly and release-plan contracts passed 7/7. No source was opened, applied, or executed. Native WinUI remains NOT RUN.
+
+Base `cfe213a6d`.
+
 ## 2026-12-17 — Keep the GLB comparison frame while rebuilding the review
 
 The GLB preview carries the comparison frame setting through the temporary original panel and restores it in each newly verified geometry or color review. Fit and Reset retain that setting; the verified revised model still opens first and no file writes change. Source-linked camera/direction checks passed 22/22 (20/22 with the prior panel); all three complete edited C# files parsed cleanly and release-plan contracts passed 7/7. Native WinUI, GLB rendering and save remain NOT RUN.

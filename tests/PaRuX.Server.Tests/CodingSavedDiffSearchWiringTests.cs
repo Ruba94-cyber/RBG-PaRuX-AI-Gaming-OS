@@ -5,6 +5,26 @@ namespace PaRuX.Server.Tests;
 public sealed class CodingSavedDiffSearchWiringTests
 {
     [Fact]
+    public void All_saved_lines_is_opt_in_and_scans_only_the_exact_current_file_scope()
+    {
+        const string path = "src/PaRuX.App/Views/ChatView.NativeCodingHandoff.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, path))) directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, path));
+        int picker = view.IndexOf("private static Expander BuildSavedDiffChangedSearch(", StringComparison.Ordinal);
+        int saved = view.IndexOf("private async Task ViewSavedCodingDiffAsync(", StringComparison.Ordinal);
+        string search = view[picker..saved];
+        int option = search.IndexOf("side.Items.Add(T(\"All saved lines", StringComparison.Ordinal);
+        int changedDefault = search.IndexOf("side.SelectedIndex = 0;", StringComparison.Ordinal);
+        int owned = search.IndexOf("if (!OwnsPanel() || !panel.IsExpanded || !find.IsEnabled) return;", StringComparison.Ordinal);
+        int match = search.IndexOf("else if (allLines) found = snapshot.SearchAllLines(query.Text, fileScope.SelectedIndex);", StringComparison.Ordinal);
+        Assert.True(option >= 0 && changedDefault > option && owned > changedDefault && match > owned);
+        Assert.Contains("bool allLines = side.SelectedIndex == 4;", search);
+        Assert.Contains("No saved line matches this text.", search);
+    }
+
+    [Fact]
     public void Saved_search_is_only_a_current_local_projection_of_the_verified_original()
     {
         const string path = "src/PaRuX.App/Views/ChatView.NativeCodingHandoff.cs";
