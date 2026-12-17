@@ -35,8 +35,18 @@ namespace PaRuX.Services
                 ?? throw new LocalAiException("PaRuX Core returned no 3D design.");
         }
 
-        public static async Task<(string Stl, string Preview, string StlSha256)> SaveAsync(PrintableModelResponse model, CancellationToken ct)
+        public static Task<(string Stl, string Preview, string StlSha256)> SaveAsync(PrintableModelResponse model, CancellationToken ct) =>
+            SaveAsync(model, ct, null, null);
+
+        internal sealed class RevisionStageRetiredException(bool leftUnlinked) : Exception
         {
+            internal bool LeftUnlinked { get; } = leftUnlinked;
+        }
+
+        internal static async Task<(string Stl, string Preview, string StlSha256)> SaveAsync(PrintableModelResponse model,
+            CancellationToken ct, Func<bool>? isCurrent, Func<Task<bool>>? verifySourceBeforeCommit)
+        {
+            if (isCurrent?.Invoke() == false) throw new RevisionStageRetiredException(leftUnlinked: false);
             byte[] stl = Convert.FromBase64String(model.StlBase64), png = Convert.FromBase64String(model.PreviewPngBase64);
             AppPaths.EnsureCreated();
             StorageQuotaService.EnsureCapacity(stl.LongLength + png.LongLength);
@@ -50,25 +60,43 @@ namespace PaRuX.Services
             try
             {
                 ct.ThrowIfCancellationRequested();
+                CheckRevision();
                 await using (var stream = new FileStream(stlPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 64 * 1024, true))
                 {
                     ownStl = true;
                     await stream.WriteAsync(stl, ct).ConfigureAwait(false);
                 }
                 ct.ThrowIfCancellationRequested();
+                CheckRevision();
                 await using (var stream = new FileStream(pngPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 64 * 1024, true))
                 {
                     ownPreview = true;
                     await stream.WriteAsync(png, ct).ConfigureAwait(false);
                 }
                 ct.ThrowIfCancellationRequested();
+                CheckRevision();
+                if (verifySourceBeforeCommit is not null && !await verifySourceBeforeCommit().ConfigureAwait(false))
+                    throw new RevisionStageRetiredException(ownStl || ownPreview);
+                CheckRevision();
+                ct.ThrowIfCancellationRequested();
                 return (stlPath, pngPath, Convert.ToHexString(SHA256.HashData(stl)));
+            }
+            catch (RevisionStageRetiredException)
+            {
+                // CreateNew proves original staging, not current ownership
+                // of the paths after I/O. Do not delete them on a retired revision.
+                throw;
             }
             catch
             {
                 if (ownPreview) TryDelete(pngPath);
                 if (ownStl) TryDelete(stlPath);
                 throw;
+            }
+
+            void CheckRevision()
+            {
+                if (isCurrent?.Invoke() == false) throw new RevisionStageRetiredException(ownStl || ownPreview);
             }
 
             static void TryDelete(string path)

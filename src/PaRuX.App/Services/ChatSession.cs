@@ -3534,6 +3534,7 @@ namespace PaRuX.Services
             }
 
             Conversation turnConversation = dictationOwner ?? Conversation;
+            long printableVisit = ConversationRevision;
             long computerUseTurnRevision = ConversationRevision;
             var reply = new ChatMessage { Role = "assistant", Content = string.Empty, IsStreaming = true };
             ChatMessage? turnUser = turnConversation.Messages.LastOrDefault(m => m.Role == "user");
@@ -4030,16 +4031,29 @@ namespace PaRuX.Services
                 else if (route == RouteKind.PrintableModel)
                 {
                     ChatMessage request = turnConversation.Messages.Last(m => m.Role == "user");
+                    string? submittedRevision = request.PrintableRevisionTargetId is null ? null : request.Content;
+                    var holeRetryInputs = ChatPrintableRevisionPolicy.CaptureHoleRetryInputs(turnConversation, request);
+                    var revisionSource = submittedRevision is null ? null :
+                        ChatPrintableRevisionPolicy.CaptureRevisionSource(turnConversation, printableVisit, request, reply);
                     Status = request.PrintableRevisionTargetId == null
                         && PrintableReferencePhrasing.TryParse(request.Content, out _)
                         ? T("Building the printable shape from your measurements…", "Creazione della forma stampabile dalle tue misure…")
                         : T("Designing your 3D object locally… this can take a few minutes.",
                             "Progettazione dell'oggetto 3D in corso localmente… può richiedere qualche minuto.");
                     RaiseState();
-                    string? submittedRevision = request.PrintableRevisionTargetId is null ? null : request.Content;
-                    var holeRetryInputs = ChatPrintableRevisionPolicy.CaptureHoleRetryInputs(turnConversation, request);
+                    bool OwnsRevisionVisit() => ReferenceEquals(turnConversation, Conversation)
+                        && ConversationRevision == printableVisit && !turnConversation.IsIncognito;
+                    bool RevisionCurrent() => revisionSource?.Matches(Conversation, ConversationRevision) == true;
+                    LocalAiException RevisionRetired(bool leftUnlinked = false) => new(leftUnlinked ? T(
+                        "The STL revision was not attached because its source or request changed. Its new files were left unlinked.",
+                        "La revisione STL non è stata allegata perché l’originale o la richiesta sono cambiati. I nuovi file non sono stati collegati.") : T(
+                        "The selected STL or request changed. No revision was attached to this chat.",
+                        "Lo STL selezionato o la richiesta sono cambiati. Non è stata allegata alcuna revisione a questa chat."));
                     PaRuX.Contracts.PrintableModelResponse model =
-                        await DesignOrRevisePrintableAsync(turnConversation, request, cts.Token).ConfigureAwait(false);
+                        await DesignOrRevisePrintableAsync(request, revisionSource, submittedRevision is not null, cts.Token)
+                            .ConfigureAwait(false);
+                    if (submittedRevision is not null && !OwnsRevisionVisit()) return;
+                    if (revisionSource is not null && !RevisionCurrent()) throw RevisionRetired();
                     if (!string.IsNullOrEmpty(model.ErrorCode))
                     {
                         reply.Content = model.ErrorCode switch
@@ -4067,7 +4081,30 @@ namespace PaRuX.Services
                     {
                         cts.Token.ThrowIfCancellationRequested();
                         if (!ReferenceEquals(turnConversation, Conversation)) return;
-                        var (stlPath, previewPath, stlSha256) = await PrintableModelClient.SaveAsync(model, cts.Token).ConfigureAwait(false);
+                        if (revisionSource is not null && !await revisionSource.VerifyAsync(RevisionCurrent,
+                            VerifyPrintableRevisionFileAsync, cts.Token).ConfigureAwait(false))
+                            throw RevisionRetired();
+                        (string stlPath, string previewPath, string stlSha256) saved;
+                        try
+                        {
+                            saved = await PrintableModelClient.SaveAsync(model, cts.Token,
+                                revisionSource is null ? null : RevisionCurrent,
+                                revisionSource is null ? null : () => revisionSource.VerifyAsync(RevisionCurrent,
+                                    VerifyPrintableRevisionFileAsync, cts.Token)).ConfigureAwait(false);
+                        }
+                        catch (PrintableModelClient.RevisionStageRetiredException retired)
+                        {
+                            if (!OwnsRevisionVisit()) return;
+                            throw RevisionRetired(retired.LeftUnlinked);
+                        }
+                        var (stlPath, previewPath, stlSha256) = saved;
+                        if (revisionSource is not null && (!RevisionCurrent() || cts.IsCancellationRequested))
+                        {
+                            // Stage ownership ended on return. Do not delete a path that may
+                            // no longer be ours or attach an output to a retired source.
+                            if (!OwnsRevisionVisit()) return;
+                            throw RevisionRetired(leftUnlinked: true);
+                        }
                         if (model.RecipeJson is { Length: > 0 and <= PrintableHeightRevision.MaximumRecipeCharacters })
                         {
                             ConversationBranching.EnsureMessageId(reply);

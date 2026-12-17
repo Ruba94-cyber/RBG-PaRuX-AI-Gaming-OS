@@ -3,6 +3,8 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using PaRuX.Contracts;
 using PaRuX.Models;
 
@@ -192,6 +194,48 @@ internal static class ChatPrintableRevisionPolicy
         && string.Equals(target.PrintableRecipeOwnerId, owner.Id, StringComparison.Ordinal)
         && target.PrintableRecipeJson is { Length: > 0 and <= PrintableHeightRevision.MaximumRecipeCharacters }
         && target.Attachments?.Count(a => a?.MediaType == "model/stl") == 1;
+
+    internal sealed record RevisionSource(Conversation Owner, string OwnerId, long Visit,
+        ChatMessage Request, ChatMessage Reply, ChatMessage Target, ChatAttachment Attachment,
+        string Instruction, string Recipe, string Path, string Sha256)
+    {
+        internal bool Matches(Conversation active, long visit)
+        {
+            if (!ReferenceEquals(Owner, active) || Owner.IsIncognito || Visit != visit ||
+                !string.Equals(OwnerId, Owner.Id, StringComparison.Ordinal) ||
+                Owner.Messages.Count < 3 || !ReferenceEquals(Owner.Messages[^1], Reply) ||
+                !ReferenceEquals(Owner.Messages[^2], Request) ||
+                !ReferenceEquals(ResolveTarget(Owner, Request), Target) ||
+                !string.Equals(Request.Content, Instruction, StringComparison.Ordinal) ||
+                !string.Equals(Target.PrintableRecipeJson, Recipe, StringComparison.Ordinal) ||
+                !string.Equals(Target.PrintableStlSha256, Sha256, StringComparison.Ordinal))
+                return false;
+
+            return ReferenceEquals(Attachment, Target.Attachments.FirstOrDefault(a => a?.MediaType == "model/stl"))
+                && string.Equals(Attachment.LocalPath, Path, StringComparison.Ordinal);
+        }
+
+        internal async Task<bool> VerifyAsync(Func<bool> current,
+            Func<string, string, CancellationToken, Task<bool>> verify, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!current() || !await verify(Path, Sha256, ct).ConfigureAwait(false)) return false;
+            ct.ThrowIfCancellationRequested();
+            return current();
+        }
+    }
+
+    internal static RevisionSource? CaptureRevisionSource(Conversation owner, long visit, ChatMessage request, ChatMessage reply)
+    {
+        if (ResolveTarget(owner, request) is not { } target || target.PrintableRecipeJson is not { } recipe ||
+            target.PrintableStlSha256 is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit) ||
+            target.Attachments.FirstOrDefault(a => a?.MediaType == "model/stl") is not { LocalPath: { Length: > 0 } path } attachment)
+            return null;
+
+        var source = new RevisionSource(owner, owner.Id, visit, request, reply, target, attachment,
+            request.Content, recipe, path, digest);
+        return source.Matches(owner, visit) ? source : null;
+    }
 
     internal static string? Resolve(Conversation owner, ChatMessage request) =>
         ResolveTarget(owner, request)?.PrintableRecipeJson;

@@ -106,43 +106,25 @@ public sealed partial class ChatSession
         return true;
     }
 
-    private async Task<PrintableModelResponse> DesignOrRevisePrintableAsync(Conversation owner, ChatMessage request, CancellationToken ct)
+    private static Task<bool> VerifyPrintableRevisionFileAsync(string path, string receipt, CancellationToken ct) =>
+        Task.Run(() => PrintableStlViewport.VerifyGeneratedReceipt(AppPaths.GeneratedModelsDir, path, receipt, ct), ct);
+
+    private async Task<PrintableModelResponse> DesignOrRevisePrintableAsync(ChatMessage request,
+        ChatPrintableRevisionPolicy.RevisionSource? source, bool boundRevision, CancellationToken ct)
     {
-        if (request.PrintableRevisionTargetId == null)
+        if (!boundRevision)
             return await PrintableModelClient.Current.DesignAsync(request.Content, ct);
 
-        string instruction = request.Content;
-        ChatMessage? target = ChatPrintableRevisionPolicy.ResolveTarget(owner, request);
-        string? recipe = target?.PrintableRecipeJson;
-        if (target is null || recipe is null) return Unavailable();
-
-        // Recipe and attachment selection also support historical previews. Neither proves
-        // that this chat still owns the exact original bytes needed for a revision.
-        string? receipt = target.PrintableStlSha256;
-        if (string.IsNullOrEmpty(receipt))
+        if (source is null || !await source.VerifyAsync(() => source.Matches(Conversation, ConversationRevision),
+            VerifyPrintableRevisionFileAsync, ct).ConfigureAwait(false))
             return new PrintableModelResponse
             {
                 ErrorCode = "invalid_recipe",
-                Error = T(
-                    "This STL has no verification receipt for the original file, so it remains read-only. No change was made.",
-                    "Questo STL è in sola lettura perché manca la verifica del file originale. Non ho modificato nulla.")
+                Error = "The selected editable geometry is no longer available or does not match the saved STL in this chat."
             };
-        ChatAttachment? attachment = target.Attachments.SingleOrDefault(a => a?.MediaType == "model/stl");
-        string? path = attachment?.LocalPath;
-        if (string.IsNullOrEmpty(path) || !await Task.Run(() =>
-            PrintableStlViewport.VerifyGeneratedReceipt(AppPaths.GeneratedModelsDir, path, receipt, ct), ct))
-            return Unavailable();
-        ct.ThrowIfCancellationRequested();
-        if (!ReferenceEquals(owner, Conversation)
-            || !ReferenceEquals(target, ChatPrintableRevisionPolicy.ResolveTarget(owner, request))
-            || !string.Equals(instruction, request.Content, StringComparison.Ordinal)
-            || !string.Equals(recipe, target.PrintableRecipeJson, StringComparison.Ordinal)
-            || !string.Equals(path, attachment?.LocalPath, StringComparison.Ordinal)
-            || !string.Equals(receipt, target.PrintableStlSha256, StringComparison.Ordinal)
-            || !ReferenceEquals(attachment, target.Attachments.SingleOrDefault(a => a?.MediaType == "model/stl")))
-            return Unavailable();
 
-        PrintableModelResponse result = await PrintableModelClient.Current.DesignAsync(instruction, ct, recipe, receipt);
+        PrintableModelResponse result = await PrintableModelClient.Current.DesignAsync(source.Instruction, ct,
+            source.Recipe, source.Sha256).ConfigureAwait(false);
         result.Error = result.ErrorCode switch
         {
             "revision_receipt_required" => T(result.Error, "Seleziona uno STL con il file originale verificato. Nessuna modifica effettuata."),
@@ -150,11 +132,5 @@ public sealed partial class ChatSession
             _ => result.Error
         };
         return result;
-
-        static PrintableModelResponse Unavailable() => new()
-        {
-            ErrorCode = "invalid_recipe",
-            Error = "The selected editable geometry is no longer available or does not match the saved STL in this chat."
-        };
     }
 }

@@ -41,7 +41,7 @@ public sealed class PrintableRevisionNoticeTests
             root = root.Parent;
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root.FullName, relative));
-        int dispatched = view.IndexOf("await DesignOrRevisePrintableAsync(turnConversation, request, cts.Token)", StringComparison.Ordinal);
+        int dispatched = view.IndexOf("await DesignOrRevisePrintableAsync(request, revisionSource, submittedRevision is not null, cts.Token)", StringComparison.Ordinal);
         int captured = view.IndexOf("string? submittedRevision = request.PrintableRevisionTargetId is null ? null : request.Content;", StringComparison.Ordinal);
         int report = view.IndexOf("DescribeCompletedRevision(submittedRevision, T)", StringComparison.Ordinal);
         Assert.True(captured >= 0 && dispatched > captured && report > dispatched);
