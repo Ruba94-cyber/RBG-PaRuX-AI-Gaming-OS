@@ -43,14 +43,16 @@ internal static class LocalGlbPreviewPanel
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var view = new ComboBox { Header = translate("View direction", "Direzione di vista") };
         foreach (string label in new[] { translate("Free orbit", "Orbita libera"), translate("Top view", "Vista dall’alto"),
-            translate("Front view", "Vista frontale"), translate("Side view", "Vista laterale") })
+            translate("Front view", "Vista frontale"), translate("Side view", "Vista laterale"),
+            translate("Bottom view", "Vista dal basso"), translate("Rear view", "Vista posteriore"),
+            translate("Opposite side view", "Vista laterale opposta") })
             view.Items.Add(label);
         view.SelectedIndex = start.Direction;
         yaw.IsEnabled = pitch.IsEnabled = start.Direction == 0;
         AutomationProperties.SetAutomationId(view, automationPrefix + "_ViewDirection");
         AutomationProperties.SetHelpText(view, translate(
-            "Top looks down the GLB Y axis, front faces the X/Y plane, and side faces the Z/Y plane. Choose Free orbit to rotate by dragging.",
-            "La vista dall’alto guarda lungo l’asse Y del GLB, quella frontale mostra il piano X/Y e quella laterale il piano Z/Y. Scegli Orbita libera per ruotare trascinando."));
+            "Inspect each axis from either side. Top and bottom look along GLB Y, front and rear show X/Y, and the side views show Z/Y. Free orbit lets you rotate by dragging.",
+            "Ispeziona ogni asse da entrambi i lati. Alto e basso guardano lungo Y del GLB, fronte e retro mostrano X/Y e le viste laterali mostrano Z/Y. Con Orbita libera puoi ruotare trascinando."));
         var reset = new Button { Content = translate("Reset view", "Reimposta vista") };
         var move = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = translate("Move view", "Sposta vista") };
         AutomationProperties.SetAutomationId(move, automationPrefix + "_MoveView");
@@ -182,6 +184,7 @@ internal static class LocalGlbPreviewPanel
 
         void ApplyCamera(Camera camera)
         {
+            if (!LocalGlbPreviewDirection.TryRead(camera.Direction, ownsPreview, out _)) return;
             uint? oldPointer = pointer;
             pointer = null;
             if (oldPointer.HasValue) image.ReleasePointerCaptures();
@@ -217,7 +220,11 @@ internal static class LocalGlbPreviewPanel
         void Invalidate()
         {
             if (pending || applyingCamera) return;
-            pending = result.DispatcherQueue.TryEnqueue(() => { pending = false; if (result.IsLoaded) Draw(); });
+            pending = result.DispatcherQueue.TryEnqueue(() =>
+            {
+                pending = false;
+                if (result.IsLoaded && result.Parent != null) Draw();
+            });
         }
 
         void MoveView(Vector2 delta)
@@ -228,14 +235,8 @@ internal static class LocalGlbPreviewPanel
 
         void Draw()
         {
+            if (!LocalGlbPreviewDirection.TryRead(view.SelectedIndex, ownsPreview, out var axis)) return;
             float cameraYaw = (float)yaw.Value, cameraPitch = (float)pitch.Value, cameraZoom = (float)zoom.Value;
-            PrintableStlViewport.AxisView? axis = view.SelectedIndex switch
-            {
-                1 => PrintableStlViewport.AxisView.Top,
-                2 => PrintableStlViewport.AxisView.Front,
-                3 => PrintableStlViewport.AxisView.Side,
-                _ => null
-            };
             if (comparisonOriginal == null)
             {
                 if (axis is { } direction) scene.RenderAxisInto(direction, frame, width, height, cameraZoom, pan);
@@ -245,6 +246,7 @@ internal static class LocalGlbPreviewPanel
                 comparisonOriginal.RenderComparisonInto(scene, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan, keepModelPositions, axis);
             else
                 scene.RenderComparisonInto(comparisonOriginal, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan, keepModelPositions, axis);
+            if (!LocalGlbPreviewDirection.IsCurrent(ownsPreview)) return;
             using Stream pixels = bitmap.PixelBuffer.AsStream();
             pixels.Write(frame, 0, frame.Length);
             bitmap.Invalidate();

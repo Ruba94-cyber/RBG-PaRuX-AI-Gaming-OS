@@ -1,3 +1,9 @@
+## 2026-12-17 — Review the opposite GLB directions in normal Chat
+
+Add bottom, rear and opposite-side choices through the existing orthographic projection and shared exact comparison camera. Existing camera indices and file/edit behavior are unchanged. Invalid directions no longer fall back to orbit and retired/detached previews cannot publish queued frames. Focused managed direction/ownership and wiring checks: 15/15; four C# syntax checks passed. Release-plan contracts: 7/7. Live WinUI, actual GLB preview and renderer performance: NOT RUN.
+
+Base `d9f6f8824`.
+
 ## 2026-12-17 — Navigate exact Go grouped constants in Saved Symbols
 
 The syntax projection adds physical declaration navigation for valid bounded grouped package-level constant names, rejecting ambiguous alias/local/lexical decoys without evaluating values. A Go-only epoch refresh preserves file, older symbol and manual relation IDs and withdraws invalid edits. Focused exact parser, index and real temporary SQLite tests: 28/28 versus 26/28 on the parent. Release-plan contracts: 7/7. Live WinUI, LSP and native 50,000-file benchmark: NOT RUN.

@@ -57,6 +57,33 @@ public sealed class GlbCameraContinuityWiringTests
     }
 
     [Fact]
+    public void Reverse_directions_feed_the_same_owned_preview_and_comparison_camera()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.Glb.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string panel = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "LocalGlbPreviewPanel.cs"));
+
+        int prior = panel.IndexOf("""translate("Side view",""", StringComparison.Ordinal);
+        int bottom = panel.IndexOf("""translate("Bottom view",""", StringComparison.Ordinal);
+        int rear = panel.IndexOf("""translate("Rear view",""", StringComparison.Ordinal);
+        int opposite = panel.IndexOf("""translate("Opposite side view",""", StringComparison.Ordinal);
+        Assert.True(prior >= 0 && bottom > prior && rear > bottom && opposite > rear);
+        Assert.Contains("if (!LocalGlbPreviewDirection.TryRead(camera.Direction, ownsPreview, out _)) return;", panel);
+        Assert.Contains("if (result.IsLoaded && result.Parent != null) Draw();", panel);
+        int draw = panel.IndexOf("void Draw()", StringComparison.Ordinal);
+        int admit = panel.IndexOf("TryRead(view.SelectedIndex, ownsPreview, out var axis)", draw, StringComparison.Ordinal);
+        int compare = panel.IndexOf("comparisonOriginal.RenderComparisonInto", draw, StringComparison.Ordinal);
+        int owner = panel.IndexOf("if (!LocalGlbPreviewDirection.IsCurrent(ownsPreview)) return;", compare, StringComparison.Ordinal);
+        int publish = panel.IndexOf("bitmap.Invalidate();", owner, StringComparison.Ordinal);
+        Assert.True(draw >= 0 && admit > draw && compare > admit && owner > compare && publish > owner);
+        Assert.Contains("keepModelPositions, axis", panel[compare..owner]);
+        Assert.Contains("initialCamera: activePreview.ReadCamera(), ownsPreview: StillHere", view);
+    }
+
+    [Fact]
     public void Replacing_a_review_reads_only_the_current_view_and_returns_it_to_the_original()
     {
         const string relative = "src/PaRuX.App/Views/ChatView.Glb.cs";
