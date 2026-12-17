@@ -30,6 +30,7 @@ namespace PaRuX.Services
         public const string Completed = "completed";
         public const string Failed = "failed";
         public const string Cancelled = "cancelled";
+        internal const string StoryboardUnconfirmed = "storyboard-video-unconfirmed";
 
         public const string CancelledText = "Media generation was cancelled.";
         public const string LostText = "The media job is no longer known to the local server (it was lost, for example after a data reset), so it cannot be resumed.";
@@ -150,6 +151,13 @@ namespace PaRuX.Services
             m.IsStreaming = false;
         }
 
+        internal static void MarkStoryboardUnconfirmed(ChatMessage m, string detail)
+        {
+            m.MediaJobState = StoryboardUnconfirmed;
+            m.MediaJobError = detail;
+            m.MediaEtaSeconds = null;
+        }
+
         public static void ApplyCancelled(ChatMessage m)
         {
             m.MediaJobState = Cancelled;
@@ -192,6 +200,8 @@ namespace PaRuX.Services
                     return new ChatMediaPresentation(true,
                         stage + " · " + Math.Clamp(m.MediaProgressPercent, 0, 100) + "%" + estimate,
                         null, false, string.Empty);
+                case StoryboardUnconfirmed:
+                    return new ChatMediaPresentation(false, null, m.MediaJobError, false, string.Empty);
                 case Cancelled:
                     return new ChatMediaPresentation(false, null, CancelledText, true, RetryLabel(m));
                 case Failed:

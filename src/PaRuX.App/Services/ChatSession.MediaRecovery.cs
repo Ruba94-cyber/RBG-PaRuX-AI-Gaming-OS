@@ -318,18 +318,26 @@ namespace PaRuX.Services
         public void ReconcileMediaJobs(ChatMessage? activeReply = null)
         {
             Conversation owner = Conversation;
-            bool pinnedInterrupted = false;
+            bool interrupted = false;
             foreach (ChatMessage m in owner.Messages.Where(ChatMediaJobReconciler.NeedsReconcile).ToList())
             {
                 if (!ReferenceEquals(owner, Conversation)) break;
                 if (ReferenceEquals(m, activeReply) || ReferenceEquals(m, _retryingMediaReply) || m.IsStreaming) continue;
+                if (ChatCharacterReferencePolicy.TryMarkUnconfirmedStoryboardVideo(owner, m, T(
+                    "The saved storyboard clip could not be verified after reopening this chat. No result was attached or restarted.",
+                    "Non è stato possibile verificare il video salvato dello storyboard dopo la riapertura della chat. Nessun risultato è stato allegato né riavviato.")))
+                {
+                    interrupted = true;
+                    NotifyMediaChanged(m);
+                    continue;
+                }
                 if (!owner.IsIncognito && ChatCharacterReferencePolicy.IsOwnedBy(owner, m)
                     && ChatCharacterReferencePolicy.HasPinnedImageEditBinding(owner, m))
                 {
                     ChatMediaJobReconciler.ApplyFailure(m, T(
                         "The pinned image edit cannot be verified after reopening. No result was attached or restarted.",
                         "Non è possibile verificare la modifica dell’immagine fissata dopo la riapertura. Nessun risultato è stato allegato né riavviato."));
-                    pinnedInterrupted = true;
+                    interrupted = true;
                     NotifyMediaChanged(m);
                     continue;
                 }
@@ -342,11 +350,11 @@ namespace PaRuX.Services
                         "The pinned-image video could not be verified after reopening this chat. No result was attached or restarted.",
                         "Non è stato possibile verificare il video dall’immagine fissata dopo la riapertura di questa chat. Nessun risultato è stato allegato né riavviato."));
                     m.MediaProgressStage = ChatCharacterReferencePolicy.UnconfirmedPinnedVideoStage;
-                    pinnedInterrupted = true;
+                    interrupted = true;
                     NotifyMediaChanged(m);
                     continue;
                 }
-                if (!ChatCharacterReferencePolicy.CanRecoverMedia(owner, m)) continue;
+                if (!ChatCharacterReferencePolicy.CanReattachPersistedMedia(owner, m)) continue;
                 var cts = new CancellationTokenSource();
                 lock (_mediaGate)
                 {
@@ -355,7 +363,7 @@ namespace PaRuX.Services
                 }
                 _ = Task.Run(() => ReattachAsync(owner, m, cts));
             }
-            if (pinnedInterrupted) PersistConversation(owner, localCheckpoint: false);
+            if (interrupted) PersistConversation(owner, localCheckpoint: false);
         }
 
         internal InlineMediaCancellation? CaptureInlineMediaCancellation(Conversation owner, ChatMessage reply)
@@ -384,9 +392,11 @@ namespace PaRuX.Services
 
         private async Task ReattachAsync(Conversation owner, ChatMessage m, CancellationTokenSource cts)
         {
+            bool MayReattach() => m.MediaJobState != ChatMediaJobReconciler.StoryboardUnconfirmed
+                && !ChatCharacterReferencePolicy.HasStoryboardVideoBinding(owner, m);
             try
             {
-                if (!ChatCharacterReferencePolicy.CanRecoverMedia(owner, m)) return;
+                if (!ChatCharacterReferencePolicy.CanReattachPersistedMedia(owner, m)) return;
                 // Bounded wait for the server (it may still be starting after an app restart).
                 MediaJobStatus? job = null;
                 bool reachable = false;
@@ -394,17 +404,21 @@ namespace PaRuX.Services
                 {
                     try
                     {
+                        if (!MayReattach()) return;
                         await PaRuXServerController.Current.EnsureRunningAsync(null, cts.Token).ConfigureAwait(false);
+                        if (!MayReattach()) return;
                         if (!string.IsNullOrEmpty(m.MediaJobId))
                             (job, reachable) = await MediaJobClient.Current.TryGetStatusAsync(m.MediaJobId!, cts.Token).ConfigureAwait(false);
                         else reachable = true;
                     }
                     catch (OperationCanceledException) { throw; }
                     catch (Exception ex) { Log.Write("Media re-attach: server not ready: " + ex.Message); reachable = false; }
+                    if (!MayReattach()) return;
                     if (reachable) break;
                     await Task.Delay(TimeSpan.FromSeconds(2 * (attempt + 1)), cts.Token).ConfigureAwait(false);
                 }
 
+                if (!MayReattach()) return;
                 string? expectedType = m.CharacterReferenceAction == ChatCharacterReferencePolicy.VideoRender ? "video" : m.MediaJobKind;
                 if (job != null && !string.IsNullOrEmpty(expectedType) && job.Type != expectedType)
                 {
@@ -423,23 +437,25 @@ namespace PaRuX.Services
                     NotifyMediaChanged(m);
                     var progress = new Progress<MediaJobStatus>(j =>
                     {
+                        if (!MayReattach()) return;
                         ChatMediaJobReconciler.ReportProgress(m, j);
                         NotifyMediaChanged(m);
                     });
+                    if (!MayReattach()) return;
                     MediaAsset asset = await MediaJobClient.Current.AttachAsync(m.MediaJobId!, progress, cts.Token, expectedType: job!.Type).ConfigureAwait(false);
-                    FinishAttachedAsset(m, asset);
+                    if (MayReattach()) FinishAttachedAsset(m, asset);
                 }
                 else if (action == ChatMediaReconcileAction.AttachAsset)
                 {
-                    FinishAttachedAsset(m, job!.Asset!);
+                    if (MayReattach()) FinishAttachedAsset(m, job!.Asset!);
                 }
             }
-            catch (OperationCanceledException) { ChatMediaJobReconciler.ApplyCancelled(m); }
-            catch (LocalAiException ex) { ChatMediaJobReconciler.ApplyFailure(m, ex.Message); }
+            catch (OperationCanceledException) { if (MayReattach()) ChatMediaJobReconciler.ApplyCancelled(m); }
+            catch (LocalAiException ex) { if (MayReattach()) ChatMediaJobReconciler.ApplyFailure(m, ex.Message); }
             catch (Exception ex)
             {
                 Log.Write("Media re-attach failed: " + ex);
-                ChatMediaJobReconciler.ApplyFailure(m, ex.Message);
+                if (MayReattach()) ChatMediaJobReconciler.ApplyFailure(m, ex.Message);
             }
             finally
             {

@@ -1153,12 +1153,40 @@ internal static class ChatCharacterReferencePolicy
         !string.IsNullOrEmpty(chat.Id) && string.Equals(chat.Id, message.CharacterReferenceOwnerId, StringComparison.Ordinal);
 
     internal static bool CanRecoverMedia(Conversation chat, ChatMessage reply) =>
-        !IsLocalTurn(reply) || (reply.Role == "assistant" && IsOwnedBy(chat, reply)
+        reply.MediaJobState != ChatMediaJobReconciler.StoryboardUnconfirmed
+        && (!IsLocalTurn(reply) || (reply.Role == "assistant" && IsOwnedBy(chat, reply)
             && ((reply.CharacterReferenceAction == Render && reply.MediaJobKind == "edit")
                 || (reply.CharacterReferenceAction == VideoRender && reply.MediaJobKind == "video"))
             && !reply.MediaChainVideoPending && chat.Messages.Contains(reply)
             && !HasPinnedImageEditBinding(chat, reply)
-            && (reply.CharacterReferenceAction != VideoRender || VideoReplyKeepsPinnedReference(chat, reply, MaximumBytes)));
+            && (reply.CharacterReferenceAction != VideoRender || VideoReplyKeepsPinnedReference(chat, reply, MaximumBytes))));
+
+    // Generic status/asset responses cannot attest a storyboard clip's
+    // exact scope and output-byte receipt. Even a partial marker is
+    // meaningful here; never downgrade it to the ordinary video lane.
+    internal static bool HasStoryboardVideoBinding(Conversation chat, ChatMessage reply)
+    {
+        if (reply.Role != "assistant" || reply.CharacterReferenceAction != VideoRender) return false;
+        if (Marked(reply)) return true;
+        int at = chat.Messages.FindIndex(message => ReferenceEquals(message, reply));
+        return at > 0 && chat.Messages[at - 1] is { Role: "user", CharacterReferenceAction: Video } request
+            && IsOwnedBy(chat, request) && Marked(request);
+
+        static bool Marked(ChatMessage message) =>
+            message.CharacterStorySceneId is not null || message.CharacterStoryScopeId is not null;
+    }
+
+    internal static bool CanReattachPersistedMedia(Conversation chat, ChatMessage reply) =>
+        CanRecoverMedia(chat, reply) && !HasStoryboardVideoBinding(chat, reply);
+
+    internal static bool TryMarkUnconfirmedStoryboardVideo(Conversation chat, ChatMessage reply, string detail)
+    {
+        if (chat.IsIncognito || !ChatMediaJobReconciler.NeedsReconcile(reply)
+            || !IsOwnedBy(chat, reply) || !chat.Messages.Contains(reply)
+            || !HasStoryboardVideoBinding(chat, reply)) return false;
+        ChatMediaJobReconciler.MarkStoryboardUnconfirmed(reply, detail);
+        return true;
+    }
 
     internal sealed record PinnedVideoReference(ChatMessage Pin, ChatAttachment Image, string Digest);
 
