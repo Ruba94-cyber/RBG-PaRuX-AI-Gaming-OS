@@ -19,6 +19,15 @@ namespace PaRuX.Services
         public static AutoSetupViewModel Present(AutoSetupState state, bool italian)
         {
             if (state == null) throw new ArgumentNullException(nameof(state));
+            if (state is { Phase: AutoSetupPhase.Failed, FailedPhase: AutoSetupPhase.AssigningRoles,
+                Message: OnboardingAutoSetupService.RoleChoicePausedMessage })
+                return new AutoSetupViewModel(
+                    italian ? "Assegnazione dei ruoli sospesa" : "Role assignment paused",
+                    italian
+                        ? "I file del modello sono stati conservati. La scelta Chat è manuale o non è stata confermata. "
+                          + "Nessun ruolo è stato assegnato in questo passaggio. Scegli Verifica chat locale oppure imposta Auto nel Model Hub e premi Riprova."
+                        : OnboardingAutoSetupService.RoleChoicePausedMessage,
+                    italian ? "Configura automaticamente" : "Set up automatically", false, false, true, true, false);
             if (italian) return PresentItalian(state);
             string message = state.Message ?? string.Empty;
             string runtime = string.IsNullOrWhiteSpace(state.RuntimeNote) ? string.Empty : " " + state.RuntimeNote;

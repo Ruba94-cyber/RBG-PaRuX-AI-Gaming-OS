@@ -1325,6 +1325,102 @@ namespace PaRuX.Server.Tests
         }
 
         [Theory]
+        [InlineData("manual")]
+        [InlineData("unreadable")]
+        [InlineData("unknown-mode")]
+        [InlineData("could-not-read")]
+        [InlineData("cancelled-read")]
+        public async Task Completed_download_keeps_files_and_pauses_only_the_unconfirmed_role_step(string mode)
+        {
+            using var cancellation = new CancellationTokenSource();
+            var store = new InMemoryAutoSetupStateStore();
+            var purchased = new AutoSetupState
+            {
+                Phase = AutoSetupPhase.Downloading,
+                RepoId = "fixture/model",
+                Revision = Rev,
+                TotalBytes = 4 * Gb,
+                DownloadIds = ["dl-1"],
+                PartCount = 1,
+                ReviewedDownloadFiles = [new("model-Q4_K_M.gguf", 4 * Gb, Hash)]
+            };
+            store.Save(purchased);
+            var host = new FakeHost();
+            host.Polls.Enqueue(new() { ReviewedCompletion(4 * Gb, ModelPath) });
+            host.OnReadChatPreference = ct => mode switch
+            {
+                "manual" => Task.FromResult<ChatRoutingPreferenceDto?>(ExistingManualChoice()),
+                "unreadable" => Task.FromResult<ChatRoutingPreferenceDto?>(new() { Unreadable = true }),
+                "unknown-mode" => Task.FromResult<ChatRoutingPreferenceDto?>(new() { Mode = "fixture-unknown" }),
+                "cancelled-read" => CancelRead(ct),
+                _ => Task.FromException<ChatRoutingPreferenceDto?>(new InvalidOperationException("inert read error"))
+            };
+
+            Task<ChatRoutingPreferenceDto?> CancelRead(CancellationToken ct)
+            {
+                cancellation.Cancel();
+                return Task.FromCanceled<ChatRoutingPreferenceDto?>(ct);
+            }
+
+            var service = Make(host, store);
+            AutoSetupState paused = await service.RunAsync(cancellation.Token);
+            Assert.Equal(AutoSetupPhase.Failed, paused.Phase);
+            Assert.Equal(AutoSetupPhase.AssigningRoles, paused.FailedPhase);
+            Assert.Equal(OnboardingAutoSetupService.RoleChoicePausedMessage, paused.Message);
+            Assert.Equal(purchased.RepoId, paused.RepoId);
+            Assert.Equal(purchased.Revision, paused.Revision);
+            Assert.Equal(purchased.ReviewedDownloadFiles, paused.ReviewedDownloadFiles);
+            Assert.Empty(paused.DownloadIds);
+            Assert.False(paused.DownloadAdmissionUnconfirmed);
+            Assert.Equal(0, host.CancelCalls);
+            Assert.Equal(0, host.AdmissionCalls);
+            Assert.Equal(0, host.AssignCalls);
+            Assert.Equal(0, host.VerifyCalls);
+
+            var resumedHost = new FakeHost { ChatPreference = new() { Mode = RouteMode.Auto } };
+            var restored = Make(resumedHost, store);
+            Assert.False(restored.IsResumable);
+            Assert.Equal(AutoSetupPhase.Failed, (await restored.RunAsync(default)).Phase);
+            Assert.Equal(0, resumedHost.AssignCalls);
+            if (mode == "manual")
+            {
+                resumedHost.ChatPreference = null;
+                Assert.True(restored.TryPrepareRetry());
+                Assert.Equal(AutoSetupPhase.Failed, (await restored.RunAsync(default)).Phase);
+                Assert.Equal(0, resumedHost.AssignCalls);
+                Assert.Equal(0, resumedHost.AdmissionCalls);
+                resumedHost.ChatPreference = new() { Mode = RouteMode.Auto };
+            }
+            Assert.True(restored.TryPrepareRetry());
+            Assert.Equal(AutoSetupPhase.AssigningRoles, restored.State.Phase);
+            Assert.Equal(AutoSetupPhase.Ready, (await restored.RunAsync(default)).Phase);
+            Assert.Equal(mode == "manual" ? 2 : 1, resumedHost.ManualPreferenceReads);
+            Assert.Equal(1, resumedHost.AssignCalls);
+            Assert.Equal(1, resumedHost.VerifyCalls);
+            Assert.Equal(0, resumedHost.PlanCalls);
+            Assert.Equal(0, resumedHost.LicenceCalls);
+            Assert.Equal(0, resumedHost.AdmissionCalls);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Paused_role_setup_distinguishes_kept_files_from_an_unverified_chat(bool italian)
+        {
+            var state = new AutoSetupState
+            {
+                Phase = AutoSetupPhase.Failed,
+                FailedPhase = AutoSetupPhase.AssigningRoles,
+                Message = OnboardingAutoSetupService.RoleChoicePausedMessage
+            };
+            var card = OnboardingAutoSetupPresenter.Present(state, italian);
+            Assert.Contains(italian ? "Verifica chat locale" : "Verify local Chat", card.Detail);
+            Assert.True(card.ShowRetry);
+            Assert.False(card.ShowCancel);
+            Assert.False(card.PrimaryEnabled);
+        }
+
+        [Theory]
         [InlineData(false)]
         [InlineData(true)]
         public async Task Restart_MidDownload_ResumesFromPersistedState_WithoutReplanning(bool newManualChoice)
@@ -1351,11 +1447,11 @@ namespace PaRuX.Server.Tests
             Assert.Equal(AutoSetupPhase.Downloading, resumed.State.Phase);
             AutoSetupState result = await resumed.RunAsync(CancellationToken.None);
 
-            Assert.Equal(AutoSetupPhase.Ready, result.Phase);
+            Assert.Equal(newManualChoice ? AutoSetupPhase.Failed : AutoSetupPhase.Ready, result.Phase);
             Assert.Equal(0, host2.PlanCalls);
             Assert.Equal(0, host2.LicenceCalls);   // already reviewed and started before the restart
-            Assert.Equal(0, host2.ManualPreferenceReads);
-            Assert.Equal(1, host2.AssignCalls);
+            Assert.Equal(1, host2.ManualPreferenceReads);
+            Assert.Equal(newManualChoice ? 0 : 1, host2.AssignCalls);
         }
 
         [Theory]

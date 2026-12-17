@@ -56,6 +56,8 @@ namespace PaRuX.Services
         public string? Revision { get; set; }
         public long TotalBytes { get; set; }
         public bool DownloadAdmissionUnconfirmed { get; set; }
+        /// <summary>A paused role step requires a positively read Auto choice before explicit Retry can assign.</summary>
+        public bool RoleChoiceRequiresAuto { get; set; }
         public List<string> DownloadIds { get; set; } = new();
         /// <summary>Exact publisher files for a discovery-first transfer. Null identifies legacy/manual state.</summary>
         public AutoSetupReviewedDownload[]? ReviewedDownloadFiles { get; set; }
@@ -68,7 +70,8 @@ namespace PaRuX.Services
             ModelNote = ModelNote, ReadyWithdrawn = ReadyWithdrawn,
             RepoId = RepoId, ModelTitle = ModelTitle, Quantization = Quantization, SetName = SetName,
             Directory = Directory, PartCount = PartCount, Revision = Revision, TotalBytes = TotalBytes,
-            DownloadAdmissionUnconfirmed = DownloadAdmissionUnconfirmed, DownloadIds = new List<string>(DownloadIds), Attempts = new Dictionary<string, int>(Attempts),
+            DownloadAdmissionUnconfirmed = DownloadAdmissionUnconfirmed, RoleChoiceRequiresAuto = RoleChoiceRequiresAuto,
+            DownloadIds = new List<string>(DownloadIds), Attempts = new Dictionary<string, int>(Attempts),
             ReviewedDownloadFiles = ReviewedDownloadFiles?.ToArray(), UpdatedUtc = UpdatedUtc
         };
     }
@@ -632,6 +635,11 @@ namespace PaRuX.Services
             "The exact file no longer has a confirmed hardware fit; no download was attempted. "
             + "Try setup again or choose a model manually in Model Hub.";
 
+        internal const string RoleChoicePausedMessage =
+            "The model files were kept, but your current Chat choice is manual or could not be confirmed. "
+            + "No roles were assigned in this step. Choose Verify local Chat to check your choice, "
+            + "or select Auto in Model Hub and explicitly retry to resume role assignment.";
+
         private sealed class DiscoveryAdmissionException : Exception
         {
             public DiscoveryAdmissionException(string message) : base(message) { }
@@ -1042,10 +1050,34 @@ namespace PaRuX.Services
         private async Task AssignRolesAsync(CancellationToken ct)
         {
             Move(AutoSetupPhase.AssigningRoles, "Assigning model roles...");
+            // Files can finish after the owner changes Chat while setup is downloading or closed.
+            // Retain this checkpoint, not the authority implied by the original configuration.
+            ChatRoutingPreferenceDto? current;
+            try { current = await _host.ReadChatPreferenceAsync(ct).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                PauseRoleChoice();
+                return;
+            }
+            // Null remains the legacy default only before this step has ever
+            // been paused. A retry cannot replace that refusal with an absent read.
+            bool confirmedAuto = current is { Mode: RouteMode.Auto, Unreadable: false };
+            if (ct.IsCancellationRequested || (!confirmedAuto && (current is not null || _state.RoleChoiceRequiresAuto)))
+            {
+                PauseRoleChoice();
+                return;
+            }
             RoleAutoAssignResponse response = await _host.AutoAssignRolesAsync(ct).ConfigureAwait(false);
             if (!response.Success)
                 throw new InvalidOperationException("Roles could not be assigned automatically: " + response.Summary);
+            _state.RoleChoiceRequiresAuto = false;
             Move(AutoSetupPhase.VerifyingChat, "Asking the local model to repeat a one-time code...");
+        }
+
+        private void PauseRoleChoice()
+        {
+            _state.RoleChoiceRequiresAuto = true;
+            Fail(AutoSetupPhase.AssigningRoles, RoleChoicePausedMessage);
         }
 
         private async Task VerifyAsync(CancellationToken ct)

@@ -1,3 +1,8 @@
+## 2026-12-17 — Pause onboarding role assignment after a verified transfer
+
+- BIC-16: An accepted transfer still completes under its existing admission and receipts. Before the subsequent role mutation, reread the current preference. Manual, unreadable, invalid, interrupted or failed reads keep the verified model files and record a resumable role checkpoint, not Ready or a failed download. After such a pause, only a positively read Auto setting plus explicit Retry resumes the role step; there is no repeat admission, implicit verification or model start.
+- Validation: 156/156 source-linked onboarding/presenter checks vs 148/156 exact prior behavior (baseline-only caption constant shim); active execution-plan contract 7/7. Live file transfer, Core, model and WinUI: NOT RUN.
+
 ## 2026-12-17 — Preview a local grayscale rectangle in Chat
 
 - Exact rectangular image selection now offers a local grayscale effect without cropping. Require bounded dimensions, unchanged alpha and all outside pixels, and recheck decoded PNG against the exact selected effect before preview. An explicit current-scope Save Copy is the only persistence action; the original is untouched. Oval/lasso and opaque cover remain separate, and this is not redaction or inference.
