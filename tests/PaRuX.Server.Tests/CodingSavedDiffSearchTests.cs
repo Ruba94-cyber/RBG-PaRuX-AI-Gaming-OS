@@ -145,6 +145,53 @@ public sealed class CodingSavedDiffSearchTests
         Assert.Equal(1, captured.SearchChangedLines("  ")!.Total);
     }
 
+    [Theory]
+    [InlineData("My Project/notes.cs")]
+    [InlineData("folder b/sub dir/notes.cs")]
+    public void A_canonical_single_spaced_path_is_searchable_without_an_apply_or_file_picker(string path)
+    {
+        string exact = SpacedFile(path);
+        var saved = Assert.IsType<CodingHunkReviewPlanner.SavedDiffSnapshot>(
+            CodingHunkReviewPlanner.ReadSavedDiffSnapshot(exact));
+        Assert.Null(saved.NavigationFiles);
+        Assert.Throws<FormatException>(() => CodingHunkReviewPlanner.Parse(exact));
+
+        var changed = Assert.Single(saved.SearchChangedLines("needle",
+            CodingHunkReviewPlanner.SavedDiffSearchSide.Added)!.Results);
+        Assert.Equal(new CodingHunkReviewPlanner.SavedDiffChangedLine(path, 8, true, "+needle new", false), changed);
+        var unchanged = Assert.Single(saved.SearchContextLines("needle")!.Results);
+        Assert.Equal(7, unchanged.OldContextLine);
+        Assert.Equal(7, unchanged.Line);
+        Assert.Contains(saved.ReadMatchContext(changed)!, row => row.IsMatch && row.NewLine == 8);
+    }
+
+    [Theory]
+    [InlineData("untabbed")]
+    [InlineData("wrong-header")]
+    [InlineData("wrong-marker")]
+    [InlineData("second-file")]
+    [InlineData("reserved-segment")]
+    [InlineData("terminator")]
+    public void Spaced_saved_file_search_does_not_weaken_exact_diff_admission(string defect)
+    {
+        const string path = "My Project/notes.cs";
+        string exact = SpacedFile(path);
+        exact = defect switch
+        {
+            "untabbed" => exact.Replace("\t\n", "\n", StringComparison.Ordinal),
+            "wrong-header" => exact.Replace($" b/{path}\n", " b/Xy Project/notes.cs\n", StringComparison.Ordinal),
+            "wrong-marker" => exact.Replace("+++ b/My Project/", "+++ b/Xy Project/", StringComparison.Ordinal),
+            "second-file" => exact + File("other.cs", "@@ -1 +1 @@\n-old\n+new\n"),
+            "reserved-segment" => SpacedFile("CON.txt/My Project/notes.cs"),
+            _ => exact[..^1]
+        };
+        Assert.Null(CodingHunkReviewPlanner.ReadSavedDiffSnapshot(exact));
+    }
+
+    private static string SpacedFile(string path) =>
+        $"diff --git a/{path} b/{path}\n--- a/{path}\t\n+++ b/{path}\t\n"
+        + "@@ -7,2 +7,2 @@\n needle stays\n-old\n+needle new\n";
+
     [Fact]
     public void Long_changed_record_keeps_true_position_but_never_looks_like_a_complete_clipped_line()
     {
