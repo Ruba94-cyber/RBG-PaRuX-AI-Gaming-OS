@@ -195,13 +195,42 @@ public sealed class GoReceiverNavigationTests
     }
 
     [Fact]
+    public void Array_size_arithmetic_admits_only_complete_exact_go_fields()
+    {
+        var rows = RepoIndexService.ExtractSymbols("frame.go",
+        [
+            "package fixture",
+            "type Frame[T any] struct {",
+            "    Payload [limits.Count + 1]T",
+            "    Segment,",
+            "       Trailer [Size*2 - 3][]byte",
+            "    Embedded[limits.Record]",
+            "    Incomplete [Size+]Record",
+            "    Split [Size +",
+            "          1]Record",
+            "    Literal [\"Size\"+1]Record",
+            "    WithoutElement [Size+1]",
+            "    OverBudget [1" + string.Concat(Enumerable.Repeat("+1", 16)) + "]Record",
+            "    Good [Count/2%3]Record",
+            "}"
+        ]);
+        Assert.Equal(new[]
+        {
+            ("Frame.Payload", "struct field Frame.Payload", 3),
+            ("Frame.Segment", "struct field Frame.Segment", 4),
+            ("Frame.Trailer", "struct field Frame.Trailer", 5),
+            ("Frame.Good", "struct field Frame.Good", 13)
+        }, rows.Where(row => row.Signature.StartsWith("struct field ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public void Go_storage_field_epoch_appends_and_later_edit_withdraws_only_exact_declarations()
     {
         using var sandbox = new TemporaryStore();
         string repo = sandbox.Repo, state = sandbox.State;
         const string relative = "codec.go";
         string path = Path.Combine(repo, relative);
-        File.WriteAllText(path, "package fixture\ntype Codec struct {\n    Stamp int\n    Stream <-chan Event\n    Pending []Event\n}\n");
+        File.WriteAllText(path, "package fixture\ntype Codec struct {\n    Stamp int\n    Stream <-chan Event\n    Pending []Event\n    Batch [limits.Count+1]Event\n}\n");
         File.WriteAllText(Path.Combine(repo, "other.cs"), "class Retained {}");
         var graph = new ContextGraphStore(state);
         var index = new RepoIndexService(graph) { GitHistoryEvidenceProviderForTest = _ =>
@@ -218,14 +247,14 @@ public sealed class GoReceiverNavigationTests
             { EntityType = "note", Name = "Reviewed fixture", Source = "owner" });
         var link = graph.CreateRelation(new CreateContextRelationRequest
             { FromEntityId = note.Id, ToEntityId = stamp, RelationType = "USES", Source = "owner" });
-        foreach (var row in graph.ListEntities("symbol").Where(item => item.Name is "Codec.Stream" or "Codec.Pending"))
+        foreach (var row in graph.ListEntities("symbol").Where(item => item.Name is "Codec.Stream" or "Codec.Pending" or "Codec.Batch"))
             Assert.True(graph.DeleteEntity(row.Id));
         using (var sqlite = new SqliteConnection(new SqliteConnectionStringBuilder
             { DataSource = Path.Combine(state, "semantic-index-v2.db"), Pooling = false }.ToString()))
         {
             sqlite.Open();
             using var command = sqlite.CreateCommand();
-            command.CommandText = "UPDATE semantic_go_projection SET epoch=3 WHERE alias='fixture';";
+            command.CommandText = "UPDATE semantic_go_projection SET epoch=4 WHERE alias='fixture';";
             Assert.Equal(1, command.ExecuteNonQuery());
         }
 
@@ -241,6 +270,7 @@ public sealed class GoReceiverNavigationTests
             Path.Combine(state, "context-graph.db"), repoKey, name, default, relative, filterFile: true);
         Assert.Equal(new SavedRepoSymbol("Codec.Stream", relative, 4), Assert.Single(Read("Codec.Stream").Symbols));
         Assert.Equal(new SavedRepoSymbol("Codec.Pending", relative, 5), Assert.Single(Read("Codec.Pending").Symbols));
+        Assert.Equal(new SavedRepoSymbol("Codec.Batch", relative, 6), Assert.Single(Read("Codec.Batch").Symbols));
         Assert.Equal(file, Assert.Single(graph.ListEntities("file"), item => item.Name == relative).Id);
         Assert.Equal(stamp, Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Codec.Stamp").Id);
         Assert.Equal(other, Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Retained").Id);
@@ -249,12 +279,13 @@ public sealed class GoReceiverNavigationTests
         reopened.Sync(request);
         Assert.Empty(observed);
 
-        File.WriteAllText(path, "package fixture\ntype Codec struct {\n    Stamp int\n    Embedded[Event]\n    Pending []Event\n}\n");
+        File.WriteAllText(path, "package fixture\ntype Codec struct {\n    Stamp int\n    Embedded[Event]\n    Pending []Event\n    Batch [limits.Count+]Event\n}\n");
         var edit = Assert.Single(reopened.Sync(request).Repositories);
         Assert.False(edit.FullRebuild);
         Assert.Equal(1, edit.ChangedFiles);
         Assert.Empty(Read("Codec.Stream").Symbols);
         Assert.Empty(Read("Codec.Embedded").Symbols);
+        Assert.Empty(Read("Codec.Batch").Symbols);
         Assert.Equal(new SavedRepoSymbol("Codec.Pending", relative, 5), Assert.Single(Read("Codec.Pending").Symbols));
     }
 

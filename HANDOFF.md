@@ -1,3 +1,9 @@
+## 2026-12-17 — Navigate exact Go array fields with arithmetic lengths
+
+Recognize bounded decimal/qualified-name arithmetic in syntactic Go array lengths without executing code, resolving constants or turning generic embeddings into named fields. Reobserve affected unchanged Go files using the Go epoch without rebuilding unrelated language projections. Focused source and real temporary SQLite tests: 26/26 versus 24/26 before the change, with stable IDs and withdrawal of invalid edits. Release-plan contracts: 7/7. Live WinUI, LSP and 50,000-file benchmark: NOT RUN.
+
+Base `42f2c9ade`.
+
 ## 2026-12-17 — Require dated guided media cache evidence for conditional refresh
 
 A prior local search response with a future, unspecified or missing timestamp cannot carry its validator into a guided catalogue refresh. Fresh response bodies can replace it; same-page valid dated conditional reuse and multi-page safeguards are unchanged. Exact managed service/store and publisher fixture tests: 29/29 versus 26/29 before the fix. Release-plan contracts: 7/7. Live publisher, ComfyUI, Windows guided setup and image/video acceptance: NOT RUN.

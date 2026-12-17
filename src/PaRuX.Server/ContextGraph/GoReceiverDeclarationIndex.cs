@@ -187,18 +187,23 @@ internal static class GoReceiverDeclarationIndex
             Token open = tokens[i++];
             if (open.Text == "[")
             {
-                int beforeLength = i;
-                if (i < tokens.Count && IsDecimalToken(tokens[i]))
-                    i++;
-                else if (i < tokens.Count && IsMemberName(tokens[i]))
+                if (i >= tokens.Count) return false;
+                int lengthLine = tokens[i].Line;
+                if (tokens[i].Text != "]")
                 {
-                    i++;
-                    if (i + 1 < tokens.Count && tokens[i].Text == "." && tokens[i - 1].Line == tokens[i].Line
-                        && IsMemberName(tokens[i + 1]))
-                        i += 2;
+                    if (!ReadArrayLengthOperand(tokens, lengthLine, ref i)) return false;
+                    int terms = 1;
+                    while (i < tokens.Count && tokens[i].Line == lengthLine
+                        && tokens[i].Text is "+" or "-" or "*" or "/" or "%")
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (++terms > 16) return false;
+                        i++;
+                        if (!ReadArrayLengthOperand(tokens, lengthLine, ref i)) return false;
+                    }
                 }
-                if (i + 1 >= tokens.Count || tokens[i].Text != "]" || tokens[i].Line != tokens[i + 1].Line
-                    || (i > beforeLength && tokens[i - 1].Line != tokens[i].Line))
+                if (i + 1 >= tokens.Count || tokens[i].Text != "]" || tokens[i].Line != lengthLine
+                    || tokens[i].Line != tokens[i + 1].Line)
                     return false;
             }
             else if (open.Text == "<-")
@@ -216,6 +221,21 @@ internal static class GoReceiverDeclarationIndex
             return IsStorageElementStart(tokens, i);
         }
         return false;
+    }
+
+    // Conservative arithmetic over decimal and qualified-name operands. This recognizes
+    // declaration layout only: it neither resolves names nor evaluates the expression.
+    private static bool ReadArrayLengthOperand(List<Token> tokens, int line, ref int i)
+    {
+        if (i >= tokens.Count || tokens[i].Line != line) return false;
+        Token operand = tokens[i++];
+        if (IsDecimalToken(operand)) return true;
+        if (!IsMemberName(operand)) return false;
+        if (i >= tokens.Count || tokens[i].Text != ".") return true;
+        if (i + 1 >= tokens.Count || tokens[i].Line != line || tokens[i + 1].Line != line
+            || !IsMemberName(tokens[i + 1])) return false;
+        i += 2;
+        return true;
     }
 
     private static bool IsStorageElementStart(List<Token> tokens, int i)
