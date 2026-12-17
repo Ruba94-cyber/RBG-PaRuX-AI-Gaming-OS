@@ -15,6 +15,9 @@ public sealed class BackupReviewedRestoreTests
         "fixture-only", 12, 23, 24, "fixture.exe", "fixture-owner");
     private static readonly WorkflowQueueIdentity Replacement = Core with { ProcessStartUtcTicks = 25 };
 
+    private static readonly ReviewedBackupRestoreRisk Risk =
+        ReviewedBackupRestoreRisk.Create(new string('a', 64), ["Memory (memory.db)"])!;
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -25,8 +28,12 @@ public sealed class BackupReviewedRestoreTests
         {
             Assert.Equal("fixture-only", Assert.Single(request.Headers.GetValues("X-PaRuX-Token")));
             Assert.Equal(HttpMethod.Post, request.Method);
-            Assert.Equal("/api/v2/backup/import", request.RequestUri!.AbsolutePath);
-            Assert.Equal(overrideSnapshot ? "?allowIncompleteRollbackSnapshot=true" : "", request.RequestUri.Query);
+            Assert.Equal(overrideSnapshot ? ReviewedBackupRestoreRisk.Route : "/api/v2/backup/import", request.RequestUri!.AbsolutePath);
+            Assert.Empty(request.RequestUri.Query);
+            if (overrideSnapshot)
+                Assert.Equal(Risk.Encode(), Assert.Single(request.Headers.GetValues(ReviewedBackupRestoreRisk.HeaderName)));
+            else
+                Assert.False(request.Headers.Contains(ReviewedBackupRestoreRisk.HeaderName));
             Assert.Equal("application/zip", request.Content!.Headers.ContentType!.MediaType);
             Assert.Equal(new byte[] { 1, 2, 3 }, await request.Content.ReadAsByteArrayAsync(ct));
             return new(HttpStatusCode.OK)
@@ -39,7 +46,7 @@ public sealed class BackupReviewedRestoreTests
         });
         using var client = new HttpMessageInvoker(handler);
         await BackupClient.SendReviewedImportForReceiptAsync(Core, () => { reads++; return Core; }, client,
-            () => new ByteArrayContent([1, 2, 3]), default, overrideSnapshot);
+            () => new ByteArrayContent([1, 2, 3]), default, overrideSnapshot ? Risk : null);
         Assert.Equal(2, reads);
         Assert.Equal(1, handler.Attempts);
     }
@@ -59,7 +66,7 @@ public sealed class BackupReviewedRestoreTests
                 opened++;
                 current = Replacement;
                 return new ByteArrayContent([1]);
-            }, default, allowIncompleteRollbackSnapshot: true));
+            }, default, Risk));
         Assert.Equal(afterCreatingContent ? 1 : 0, opened);
         Assert.Equal(0, handler.Attempts);
     }
@@ -161,6 +168,141 @@ public sealed class BackupReviewedRestoreTests
         Assert.Contains("allowUnattestedWhenPlatformUnsupported: false", binding);
         Assert.Contains("archive.CreateReviewedContent(expectedDigest)", binding);
         Assert.DoesNotContain("EnsureRunningAsync", binding);
+    }
+
+    [Theory]
+    [InlineData(412, true)]
+    [InlineData(404, false)]
+    [InlineData(409, false)]
+    public async Task Reviewed_risk_refusal_does_not_retry_or_downgrade(int status, bool changed)
+    {
+        using var handler = new Handler((request, _) =>
+        {
+            Assert.Equal(ReviewedBackupRestoreRisk.Route, request.RequestUri!.AbsolutePath);
+            return Task.FromResult(new HttpResponseMessage((HttpStatusCode)status)
+                { Content = new StringContent("""{"code":"incomplete_rollback_snapshot","unsnapshottableStores":["Memory (memory.db)"]}""") });
+        });
+        using var transport = new HttpMessageInvoker(handler);
+        Task send() => BackupClient.SendReviewedImportForReceiptAsync(Core, () => Core,
+            transport, () => new ByteArrayContent([1]), default, Risk);
+        if (changed) await Assert.ThrowsAsync<BackupRestoreRiskChangedException>(send);
+        else await Assert.ThrowsAsync<BackupRestoreUnconfirmedException>(send);
+        Assert.Equal(1, handler.Attempts);
+    }
+
+    [Theory]
+    [InlineData("exact", 200)]
+    [InlineData("duplicate", 400)]
+    [InlineData("unknown", 400)]
+    [InlineData("query", 400)]
+    [InlineData("no owner", 403)]
+    public async Task Reviewed_risk_zip_guard_requires_one_canonical_header_and_desktop_owner(string variant, int status)
+    {
+        using var upload = new MemoryStream();
+        using (var zip = new ZipArchive(upload, ZipArchiveMode.Create, true))
+        using (var entry = zip.CreateEntry("manifest.json").Open())
+            await entry.WriteAsync(new byte[] { 123, 125 });
+        upload.Position = 0;
+        var ctx = new DefaultHttpContext();
+        ctx.Request.Method = HttpMethods.Post;
+        ctx.Request.Path = ReviewedBackupRestoreRisk.Route;
+        ctx.Request.Body = upload;
+        ctx.Response.Body = new MemoryStream();
+        ctx.Items["PaRuXOwner"] = variant == "no owner" ? "paired" : "desktop";
+        ctx.Request.Headers[ReviewedBackupRestoreRisk.HeaderName] = variant switch
+        {
+            "duplicate" => new Microsoft.Extensions.Primitives.StringValues([Risk.Encode(), Risk.Encode()]),
+            "unknown" => Risk.Encode().Replace("Memory (memory.db)", "Unknown", StringComparison.Ordinal),
+            _ => Risk.Encode()
+        };
+        if (variant == "query") ctx.Request.QueryString = new QueryString("?allowIncompleteRollbackSnapshot=true");
+        int calls = 0;
+        var guard = new BackupImportGuardMiddleware(current =>
+        {
+            calls++;
+            Assert.Equal(Risk.Encode(), BackupImportGuardMiddleware.GetReviewedRisk(current)?.Encode());
+            Assert.NotNull(BackupImportGuardMiddleware.GetAdmittedBody(current));
+            return Task.CompletedTask;
+        });
+        await guard.InvokeAsync(ctx);
+        Assert.Equal(status, ctx.Response.StatusCode);
+        Assert.Equal(status == 200 ? 1 : 0, calls);
+        Assert.Null(BackupImportGuardMiddleware.GetAdmittedBody(ctx));
+        Assert.Null(BackupImportGuardMiddleware.GetReviewedRisk(ctx));
+    }
+
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("empty", false)]
+    [InlineData("changed", false)]
+    [InlineData("duplicate", false)]
+    [InlineData("unknown", false)]
+    public void Actual_fresh_snapshot_policy_requires_the_same_nonempty_known_store_set(string variant, bool allowed)
+    {
+        string[] fresh = variant switch
+        {
+            "exact" => ["Memory (memory.db)"],
+            "empty" => [],
+            "changed" => ["context-graph.db"],
+            "duplicate" => ["Memory (memory.db)", "Memory (memory.db)"],
+            _ => ["unknown-store"]
+        };
+        if (allowed) BackupService.RequireReviewedSnapshotRisk(Risk, fresh);
+        else Assert.Throws<BackupService.ReviewedRestoreRiskChangedException>(
+            () => BackupService.RequireReviewedSnapshotRisk(Risk, fresh));
+    }
+
+    [Fact]
+    public async Task Verified_private_stage_rewinds_the_exact_bytes_and_refuses_a_different_digest()
+    {
+        using var staged = new MemoryStream([1, 2, 3]);
+        string digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(staged.ToArray()));
+        var expected = ReviewedBackupRestoreRisk.Create(digest, Risk.UnsnapshottableStores)!;
+        staged.Position = 2;
+        await BackupService.RequireReviewedArchiveAsync(staged, expected, default);
+        Assert.Equal(0, staged.Position);
+        await Assert.ThrowsAsync<BackupService.ReviewedRestoreRiskChangedException>(
+            () => BackupService.RequireReviewedArchiveAsync(staged, Risk, default));
+    }
+
+    [Fact]
+    public async Task Changed_risk_drops_only_private_stage_and_never_publishes_the_snapshot()
+    {
+        string root = Directory.CreateTempSubdirectory("parux-snapshot-risk-").FullName;
+        try
+        {
+            string existing = Path.Combine(root, "previous.zip");
+            string final = Path.Combine(root, "new.zip");
+            await File.WriteAllTextAsync(existing, "previous fixture");
+            await Assert.ThrowsAsync<BackupService.ReviewedRestoreRiskChangedException>(() =>
+                BackupService.PublishPreRestoreSnapshotAsync(final, Guid.NewGuid(), async (stage, ct) =>
+                {
+                    await stage.WriteAsync(new byte[] { 1, 2, 3 }, ct);
+                    BackupService.RequireReviewedSnapshotRisk(Risk, ["context-graph.db"]);
+                }, requireOrdinaryDirectory: false, () => { }, default));
+            Assert.False(File.Exists(final));
+            Assert.Equal(existing, Assert.Single(Directory.GetFiles(root)));
+            Assert.Equal("previous fixture", await File.ReadAllTextAsync(existing));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void Reviewed_checks_are_wired_to_gated_bytes_and_the_private_stage_before_retention()
+    {
+        DirectoryInfo? repository = new(AppContext.BaseDirectory);
+        const string path = "src/PaRuX.Server/BackupService.cs";
+        while (repository is not null && !File.Exists(Path.Combine(repository.FullName, path))) repository = repository.Parent;
+        Assert.NotNull(repository);
+        string backup = File.ReadAllText(Path.Combine(repository.FullName, path));
+        int gated = backup.IndexOf("private async Task<BackupImportResult> ImportCoreAsync", StringComparison.Ordinal);
+        int verified = backup.IndexOf("RequireReviewedArchiveAsync(reviewedStage", gated, StringComparison.Ordinal);
+        Assert.True(verified > gated && verified < backup.IndexOf("new ZipArchive(reviewedStage", gated, StringComparison.Ordinal));
+        int snapshot = backup.IndexOf("private async Task<(string Path, IReadOnlyList<string> Missing)> CreatePreRestoreSnapshotAsync", StringComparison.Ordinal);
+        int write = backup.IndexOf("WriteArchiveAsync(stage, token, missing)", snapshot, StringComparison.Ordinal);
+        int requireRisk = backup.IndexOf("RequireReviewedSnapshotRisk(reviewedRisk, missing)", snapshot, StringComparison.Ordinal);
+        int retention = backup.IndexOf("retention is best effort", snapshot, StringComparison.Ordinal);
+        Assert.True(snapshot < write && write < requireRisk && requireRisk < retention);
     }
 
     private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler

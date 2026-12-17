@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using PaRuX.Contracts;
 
 namespace PaRuX.Services
 {
@@ -14,22 +15,23 @@ namespace PaRuX.Services
     {
         internal static async Task<BackupImportResponsePolicy.RestoreSuccessEvidence> SendReviewedImportForReceiptAsync(
             WorkflowQueueIdentity core, Func<WorkflowQueueIdentity?> readIdentity, HttpMessageInvoker transport,
-            Func<HttpContent> createContent, CancellationToken ct, bool allowIncompleteRollbackSnapshot)
+            Func<HttpContent> createContent, CancellationToken ct, ReviewedBackupRestoreRisk? reviewedRisk = null)
         {
             ct.ThrowIfCancellationRequested();
             if (readIdentity() != core) throw new BackupRestoreReviewRetiredException();
             using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(core.Endpoint,
-                "/api/v2/backup/import" + (allowIncompleteRollbackSnapshot ? "?allowIncompleteRollbackSnapshot=true" : string.Empty)));
+                reviewedRisk is null ? "/api/v2/backup/import" : ReviewedBackupRestoreRisk.Route));
             request.Headers.Add("X-PaRuX-Token", core.OwnerToken);
+            if (reviewedRisk is not null) request.Headers.Add(ReviewedBackupRestoreRisk.HeaderName, reviewedRisk.Encode());
             request.Content = createContent();
             request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/zip");
             if (readIdentity() != core) throw new BackupRestoreReviewRetiredException();
-            try { return await SendImportForReceiptAsync(transport, request, ct).ConfigureAwait(false); }
+            try { return await SendImportForReceiptAsync(transport, request, ct, reviewedRisk is not null).ConfigureAwait(false); }
             catch (PaRuX.Server.PeerAttestationException) { throw new BackupRestoreUnconfirmedException(); }
         }
 
         internal static async Task<BackupImportResponsePolicy.RestoreSuccessEvidence> SendImportForReceiptAsync(
-            HttpMessageInvoker transport, HttpRequestMessage request, CancellationToken ct)
+            HttpMessageInvoker transport, HttpRequestMessage request, CancellationToken ct, bool reviewedRisk = false)
         {
             // Cancellation before dispatch is not a lost receipt. Once a send has
             // started, transport and body-read failures cannot prove no mutation.
@@ -63,7 +65,10 @@ namespace PaRuX.Services
                 throw new BackupRestoreUnconfirmedException();
             }
 
-            if (status == HttpStatusCode.Conflict
+            if (reviewedRisk && status == HttpStatusCode.PreconditionFailed)
+                throw new BackupRestoreRiskChangedException();
+
+            if (!reviewedRisk && status == HttpStatusCode.Conflict
                 && BackupImportResponsePolicy.ReadIncompleteSnapshot(body) is { } refusal)
                 throw new IncompleteRollbackSnapshotException(refusal.Error, refusal.UnsnapshottableStores);
 
@@ -173,6 +178,11 @@ namespace PaRuX.Services
     }
 
     /// <summary>The exact reviewed destination is no longer available, before opening the request.</summary>
+    internal sealed class BackupRestoreRiskChangedException : LocalAiException
+    {
+        public BackupRestoreRiskChangedException() : base("The selected backup or rollback snapshot risk changed.") { }
+    }
+
     internal sealed class BackupRestoreReviewRetiredException : LocalAiException
     {
         internal BackupRestoreReviewRetiredException() : base("The reviewed restore destination changed.") { }

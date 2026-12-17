@@ -58,11 +58,12 @@ public sealed class ExecutionProfileBackupService
     }
 
     internal async Task<BackupImportResult> ImportAdmittedAsync(
-        Stream zipContent, CancellationToken ct, bool allowIncompleteRollbackSnapshot = false)
+        Stream zipContent, CancellationToken ct, bool allowIncompleteRollbackSnapshot = false,
+        ReviewedBackupRestoreRisk? reviewedRisk = null)
     {
         ExecutionProfileStatus? profiles = InspectAdmittedArchive(zipContent, ct);
         var restore = profiles is null ? null : new ExecutionProfileStore.BackupRestore(_profiles, profiles);
-        return await _backups.ImportWithExecutionProfilesAsync(zipContent, restore, ct, allowIncompleteRollbackSnapshot)
+        return await _backups.ImportWithExecutionProfilesAsync(zipContent, restore, ct, allowIncompleteRollbackSnapshot, reviewedRisk)
             .ConfigureAwait(false);
     }
 

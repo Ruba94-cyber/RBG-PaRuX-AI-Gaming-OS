@@ -15,6 +15,7 @@ internal static class CorporateAuditMiddleware
         ["GET /api/v2/backup/export"] = "backup.export",
         ["POST /api/v1/backup/import"] = "backup.import",
         ["POST /api/v2/backup/import"] = "backup.import",
+        ["POST " + ReviewedBackupRestoreRisk.Route] = "backup.import",
         ["DELETE /api/v1/backup/safety-snapshots"] = "backup.snapshots.delete",
         ["POST /api/v1/memory"] = "memory.add",
         ["PUT /api/v1/memory/{id}"] = "memory.update",

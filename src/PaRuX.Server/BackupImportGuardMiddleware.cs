@@ -26,6 +26,10 @@ public sealed class BackupImportGuardMiddleware
     internal const long DiskHeadroomBytes = 2L * 1024 * 1024 * 1024;
 
     private static readonly object AdmittedBodyKey = new();
+    private static readonly object ReviewedRiskKey = new();
+
+    internal static ReviewedBackupRestoreRisk? GetReviewedRisk(HttpContext context) =>
+        context.Items.TryGetValue(ReviewedRiskKey, out object? risk) ? risk as ReviewedBackupRestoreRisk : null;
     private readonly RequestDelegate _next;
 
     /// <summary>Only the exact private, validated spool may be reused without a new snapshot.</summary>
@@ -37,7 +41,8 @@ public sealed class BackupImportGuardMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        bool backupImportPath = context.Request.Path == "/api/v1/backup/import"
+        bool reviewed = context.Request.Path == ReviewedBackupRestoreRisk.Route;
+        bool backupImportPath = reviewed || context.Request.Path == "/api/v1/backup/import"
             || context.Request.Path == "/api/v2/backup/import";
         if (!HttpMethods.IsPost(context.Request.Method) || !backupImportPath)
         {
@@ -53,6 +58,19 @@ public sealed class BackupImportGuardMiddleware
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             await context.Response.WriteAsJsonAsync(new { error = "Backup restore is desktop-only." }, context.RequestAborted);
             return;
+        }
+
+        ReviewedBackupRestoreRisk? risk = null;
+        if (reviewed)
+        {
+            var headers = context.Request.Headers[ReviewedBackupRestoreRisk.HeaderName];
+            if (context.Request.QueryString.HasValue || headers.Count != 1
+                || (risk = ReviewedBackupRestoreRisk.Decode(headers[0])) is null)
+            {
+                context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                await context.Response.WriteAsJsonAsync(new { error = "An exact reviewed backup risk is required." }, context.RequestAborted);
+                return;
+            }
         }
 
         if (context.Request.ContentLength is long declared && declared > MaximumCompressedBytes)
@@ -86,6 +104,7 @@ public sealed class BackupImportGuardMiddleware
             context.Request.Body = buffered;
             context.Request.ContentLength = buffered.Length;
             context.Items[AdmittedBodyKey] = buffered;
+            if (risk is not null) context.Items[ReviewedRiskKey] = risk;
             try
             {
                 await _next(context);
@@ -93,6 +112,7 @@ public sealed class BackupImportGuardMiddleware
             finally
             {
                 context.Items.Remove(AdmittedBodyKey);
+                if (risk is not null) context.Items.Remove(ReviewedRiskKey);
                 context.Request.Body = original;
                 context.Request.ContentLength = originalLength;
             }

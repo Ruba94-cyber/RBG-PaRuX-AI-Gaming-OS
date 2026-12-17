@@ -68,13 +68,14 @@ namespace PaRuX.Services
 
         internal async Task<BackupImportResponsePolicy.RestoreSuccessEvidence> ImportReviewedWithReceiptAsync(
             WorkflowQueueIdentity core, BackupRestoreUpload archive, string expectedDigest, Func<bool> ownsReview,
-            CancellationToken ct, bool allowIncompleteRollbackSnapshot = false)
+            CancellationToken ct, ReviewedBackupRestoreRisk? reviewedRisk = null)
         {
             if (!ownsReview() || PaRuXServerController.TryReadReviewedCoreIdentity() != core)
                 throw new BackupRestoreReviewRetiredException();
             string currentDigest = await archive.ReadDigestAsync(ct);
             if (!ownsReview() || PaRuXServerController.TryReadReviewedCoreIdentity() != core
-                || !string.Equals(currentDigest, expectedDigest, StringComparison.Ordinal))
+                || !string.Equals(currentDigest, expectedDigest, StringComparison.Ordinal)
+                || (reviewedRisk is not null && reviewedRisk.ArchiveSha256 != expectedDigest))
                 throw new BackupRestoreReviewRetiredException();
             using var client = new HttpClient(CreateReviewedCoreHandler(core, ct))
             {
@@ -86,7 +87,7 @@ namespace PaRuX.Services
             ct.ThrowIfCancellationRequested();
             return await SendReviewedImportForReceiptAsync(core, PaRuXServerController.TryReadReviewedCoreIdentity,
                 client, () => archive.CreateReviewedContent(expectedDigest), CancellationToken.None,
-                allowIncompleteRollbackSnapshot).ConfigureAwait(false);
+                reviewedRisk).ConfigureAwait(false);
         }
 
         private static SocketsHttpHandler CreateReviewedCoreHandler(WorkflowQueueIdentity core, CancellationToken preflight)

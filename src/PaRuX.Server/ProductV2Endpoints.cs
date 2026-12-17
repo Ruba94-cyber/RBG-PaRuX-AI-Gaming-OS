@@ -74,6 +74,26 @@ public static class ProductV2Endpoints
             catch (IOException ex) { return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status500InternalServerError); }
         });
 
+        app.MapPost(ReviewedBackupRestoreRisk.Route, async (BackupService backups, HttpContext context, CancellationToken ct) =>
+        {
+            if (!IsDesktopOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+            try
+            {
+                if (BackupImportGuardMiddleware.GetAdmittedBody(context) is not { } archive
+                    || BackupImportGuardMiddleware.GetReviewedRisk(context) is not { } risk)
+                    return Results.BadRequest(new { error = "A verified ZIP and exact reviewed backup risk are required." });
+                BackupImportResult result = await new ExecutionProfileBackupService(backups, ExecutionProfileStore.Current)
+                    .ImportAdmittedAsync(archive, ct, reviewedRisk: risk).ConfigureAwait(false);
+                return Results.Ok(result);
+            }
+            catch (BackupService.ReviewedRestoreRiskChangedException)
+            {
+                return Results.StatusCode(StatusCodes.Status412PreconditionFailed);
+            }
+            catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (IOException ex) { return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status500InternalServerError); }
+        }).RequireDesktopOwner();
+
         app.MapGet("/api/v2/execution-profiles", (string? modelKey) =>
             Results.Ok(ExecutionProfileStore.Current.Get(modelKey)));
 

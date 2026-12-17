@@ -1609,7 +1609,9 @@ namespace PaRuX.Views
                     if (!IsCurrent()) return;
                     if (!OwnsRestore() || await zip.ReadDigestAsync(preflight) != digest || !OwnsRestore())
                         throw new BackupRestoreReviewRetiredException();
-                    var risk = BackupRestoreDecisionPresenter.RestoreRefusedIncompleteSnapshot(refusal.UnsnapshottableStores);
+                    var reviewedRisk = ReviewedBackupRestoreRisk.Create(digest, refusal.UnsnapshottableStores)
+                        ?? throw new BackupRestoreRiskChangedException();
+                    var risk = BackupRestoreDecisionPresenter.RestoreRefusedIncompleteSnapshot(reviewedRisk.UnsnapshottableStores);
                     ContentDialogResult retry = await ShowBackupDialogAsync(risk);
                     if (!IsCurrent()) return;
                     if (retry != ContentDialogResult.Primary)
@@ -1619,9 +1621,16 @@ namespace PaRuX.Views
                     }
                     ShowBackupStatus("Restoring…");
                     result = await BackupClient.Current.ImportReviewedWithReceiptAsync(core, zip, digest,
-                        OwnsRestore, preflight, allowIncompleteRollbackSnapshot: true);
+                        OwnsRestore, preflight, reviewedRisk);
                 }
 
+            }
+            catch (BackupRestoreRiskChangedException)
+            {
+                if (IsCurrent()) ShowBackupStatus(UiText.IsItalian
+                    ? "Il backup o il rischio di ripristino è cambiato o non è verificabile. Nessuna modifica: riapri il backup per una nuova verifica."
+                    : "The backup or rollback risk changed or could not be verified. Nothing was changed: select the backup again for a fresh review.");
+                return;
             }
             catch (BackupRestoreReviewRetiredException)
             {

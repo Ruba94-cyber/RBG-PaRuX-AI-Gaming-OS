@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using PaRuX.Contracts;
@@ -450,12 +451,14 @@ public sealed class BackupService
 
     internal async Task<BackupImportResult> ImportWithExecutionProfilesAsync(
         Stream zipContent, ExecutionProfileStore.BackupRestore? profiles, CancellationToken ct,
-        bool allowIncompleteRollbackSnapshot)
+        bool allowIncompleteRollbackSnapshot, ReviewedBackupRestoreRisk? reviewedRisk = null)
     {
+        if (reviewedRisk is not null && allowIncompleteRollbackSnapshot)
+            throw new InvalidDataException("Conflicting restore admission modes.");
         await _restoreGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return await ImportGatedAsync(zipContent, profiles, ct, allowIncompleteRollbackSnapshot).ConfigureAwait(false);
+            return await ImportGatedAsync(zipContent, profiles, ct, allowIncompleteRollbackSnapshot, reviewedRisk).ConfigureAwait(false);
         }
         finally
         {
@@ -509,7 +512,8 @@ public sealed class BackupService
     }
 
     private async Task<BackupImportResult> ImportGatedAsync(
-        Stream zipContent, ExecutionProfileStore.BackupRestore? profiles, CancellationToken ct, bool allowIncompleteRollbackSnapshot)
+        Stream zipContent, ExecutionProfileStore.BackupRestore? profiles, CancellationToken ct, bool allowIncompleteRollbackSnapshot,
+        ReviewedBackupRestoreRisk? reviewedRisk)
     {
         LocalAiPaths.BackupConfigUndo? roleConfigUndo = null;
         string? snapshotPath = null;
@@ -519,7 +523,7 @@ public sealed class BackupService
             BackupImportResult done = await ImportCoreAsync(
                 zipContent, ct, takeSnapshot: true, allowIncompleteRollbackSnapshot,
                 (path, unsnapshottable) => { snapshotPath = path; missing = unsnapshottable.ToList(); },
-                undo => roleConfigUndo = undo, profiles).ConfigureAwait(false);
+                undo => roleConfigUndo = undo, profiles, reviewedRisk).ConfigureAwait(false);
             done.RollbackSnapshotPath = snapshotPath;
             done.UnsnapshottableStores = missing;
             return done;
@@ -624,8 +628,24 @@ public sealed class BackupService
         }
     }
 
+    internal sealed class ReviewedRestoreRiskChangedException() : IOException(
+        "The selected backup or rollback snapshot risk changed; review it again.");
+
+    internal static void RequireReviewedSnapshotRisk(ReviewedBackupRestoreRisk risk, IReadOnlyList<string> fresh)
+    {
+        if (!risk.MatchesSnapshot(fresh)) throw new ReviewedRestoreRiskChangedException();
+    }
+
+    internal static async Task RequireReviewedArchiveAsync(Stream staged, ReviewedBackupRestoreRisk risk, CancellationToken ct)
+    {
+        staged.Position = 0;
+        string actual = Convert.ToHexStringLower(await SHA256.HashDataAsync(staged, ct).ConfigureAwait(false));
+        if (!string.Equals(actual, risk.ArchiveSha256, StringComparison.Ordinal)) throw new ReviewedRestoreRiskChangedException();
+        staged.Position = 0;
+    }
+
     private async Task<(string Path, IReadOnlyList<string> Missing)> CreatePreRestoreSnapshotAsync(
-        CancellationToken ct, bool allowIncomplete)
+        CancellationToken ct, bool allowIncomplete, ReviewedBackupRestoreRisk? reviewedRisk = null)
     {
         var missing = new List<string>();
         string finalPath = Path.Combine(PreRestoreDirectory, "pre-restore-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfff") + "Z.zip");
@@ -636,13 +656,14 @@ public sealed class BackupService
                 // Keep the private rollback archive, including its private rows
                 // and explicit missing-store policy, separate from public export.
                 await WriteArchiveAsync(stage, token, missing).ConfigureAwait(false);
-                if (missing.Count > 0 && !allowIncomplete)
+                if (reviewedRisk is not null) RequireReviewedSnapshotRisk(reviewedRisk, missing);
+                else if (missing.Count > 0 && !allowIncomplete)
                     throw new IncompleteRollbackSnapshotException(missing.ToList());
             }, CorporateMode.IsActive, EnsurePrivateSnapshotDirectory, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            if (ex is OperationCanceledException or IncompleteRollbackSnapshotException) throw;
+            if (ex is OperationCanceledException or IncompleteRollbackSnapshotException or ReviewedRestoreRiskChangedException) throw;
             throw new IOException(
                 "Could not create the pre-restore safety snapshot, so the restore was not started and nothing was changed: " + ex.Message, ex);
         }
@@ -745,7 +766,7 @@ public sealed class BackupService
         Stream zipContent, CancellationToken ct, bool takeSnapshot, bool allowIncompleteRollbackSnapshot,
         Action<string, IReadOnlyList<string>>? snapshotCreated,
         Action<LocalAiPaths.BackupConfigUndo>? registerRoleConfigUndo = null,
-        ExecutionProfileStore.BackupRestore? profiles = null)
+        ExecutionProfileStore.BackupRestore? profiles = null, ReviewedBackupRestoreRisk? reviewedRisk = null)
     {
         string workDir = Path.Combine(CorporateTempFiles.Root, "parux-restore-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(workDir);
@@ -753,10 +774,22 @@ public sealed class BackupService
         {
             ct.ThrowIfCancellationRequested();
             string zipTemp = Path.Combine(workDir, "upload.zip");
-            using (FileStream fileStream = File.Create(zipTemp))
+            using FileStream? reviewedStage = reviewedRisk is null ? null
+                : new FileStream(zipTemp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 64 * 1024,
+                    FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (reviewedStage is null)
+            {
+                using FileStream fileStream = File.Create(zipTemp);
                 await zipContent.CopyToAsync(fileStream, ct).ConfigureAwait(false);
-
-            using ZipArchive archive = OpenArchiveOrThrow(zipTemp);
+            }
+            else
+            {
+                await zipContent.CopyToAsync(reviewedStage, ct).ConfigureAwait(false);
+                await reviewedStage.FlushAsync(ct).ConfigureAwait(false);
+                await RequireReviewedArchiveAsync(reviewedStage, reviewedRisk!, ct).ConfigureAwait(false);
+            }
+            using ZipArchive archive = reviewedStage is null ? OpenArchiveOrThrow(zipTemp)
+                : new ZipArchive(reviewedStage, ZipArchiveMode.Read, leaveOpen: true);
 
             BackupManifest manifest = await ReadManifestAsync(archive, ct).ConfigureAwait(false);
             ValidateFormatVersion(manifest);
@@ -938,7 +971,7 @@ public sealed class BackupService
             if (takeSnapshot)
             {
                 (string snapshot, IReadOnlyList<string> unsnapshottable) =
-                    await CreatePreRestoreSnapshotAsync(ct, allowIncompleteRollbackSnapshot).ConfigureAwait(false);
+                    await CreatePreRestoreSnapshotAsync(ct, allowIncompleteRollbackSnapshot, reviewedRisk).ConfigureAwait(false);
                 snapshotCreated?.Invoke(snapshot, unsnapshottable);
                 PreRestoreSnapshotObserver?.Invoke(snapshot);
             }
