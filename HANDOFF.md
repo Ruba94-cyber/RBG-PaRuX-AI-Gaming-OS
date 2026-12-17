@@ -1,3 +1,9 @@
+## 2026-12-17 — Navigate standalone Go constants in Saved Symbols
+
+The existing bounded constant-spec projection now publishes unambiguous top-level standalone declarations at their physical lines as well as grouped declarations. It does not evaluate source. A Go-only refresh preserves graph identities and manual relationships and withdraws invalidated entries. Focused exact parser/index/real temporary SQLite: 14/14 versus 12/14 before. Release-plan contracts: 7/7. Live WinUI, LSP and native 50,000-file benchmark: NOT RUN.
+
+Base `1f32fa5c0`.
+
 ## 2026-12-17 — Require a strictly typed release asset byte length
 
 GitHub discovery no longer treats a quoted number, fraction, exponent, Boolean, null or overflow as an authoritative package or envelope length. Invalid data does not grant secure installer readiness, while an otherwise valid published release remains visible. Existing size/hash/signature and installation consent are unchanged. Exact linked managed fixtures: 141/141 versus 134/141 before. Release-plan contracts: 7/7. Live release endpoint, package verification on Windows, signing and install: NOT RUN.

@@ -58,18 +58,16 @@ internal static class GoReceiverDeclarationIndex
                 }
                 else
                 {
-                    // A standalone constant is not a new navigation kind here, but
-                    // a case-alias must still make a grouped exact result ambiguous.
-                    foreach (Token constant in ReadGroupedConstants(tokens, i + 1, ct, false, out _))
-                        AddConstant(constant, publish: false);
+                    foreach (Token constant in ReadConstantSpec(tokens, i + 1, ct, false, out _))
+                        AddConstant(constant);
                 }
             }
             else if (brackets.Count == 1 && groupedConstantsAt >= 0 && i > groupedConstantsAt
                 && (statementStart || i == groupedConstantsAt + 1))
             {
-                var constants = ReadGroupedConstants(tokens, i, ct, haveExplicitConstant, out bool explicitValue);
+                var constants = ReadConstantSpec(tokens, i, ct, haveExplicitConstant, out bool explicitValue);
                 if (explicitValue) haveExplicitConstant = true;
-                foreach (Token constant in constants) AddConstant(constant, publish: true);
+                foreach (Token constant in constants) AddConstant(constant);
             }
 
             int typeOwner = -1;
@@ -109,19 +107,19 @@ internal static class GoReceiverDeclarationIndex
             .Concat(members.Where(row => memberCounts[row.Name] == 1 && !counts.ContainsKey(row.Name)))
             .ToList();
 
-        void AddConstant(Token constant, bool publish)
+        void AddConstant(Token constant)
         {
             string name = "const " + constant.Text;
             if (name.Length > 240 || !SavedRepoSymbolSearchPolicy.IsSafeName(name)) return;
             memberCounts[name] = memberCounts.GetValueOrDefault(name) + 1;
-            if (publish) members.Add((name, name, constant.Line));
+            members.Add((name, name, constant.Line));
         }
     }
 
     // Recognize only the names at the beginning of a direct const spec. The
     // initializer is never evaluated, and implicit specs require a preceding
     // explicit value in this same group.
-    private static IReadOnlyList<Token> ReadGroupedConstants(List<Token> tokens, int i, CancellationToken ct,
+    private static IReadOnlyList<Token> ReadConstantSpec(List<Token> tokens, int i, CancellationToken ct,
         bool haveExplicitConstant, out bool explicitValue)
     {
         explicitValue = false;

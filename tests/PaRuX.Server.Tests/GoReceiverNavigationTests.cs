@@ -251,6 +251,7 @@ public sealed class GoReceiverNavigationTests
         ]);
         Assert.Equal(new[]
         {
+            ("const raw", "const raw", 2),
             ("const Start", "const Start", 5),
             ("const Middle", "const Middle", 6),
             ("const Multi", "const Multi", 7),
@@ -320,6 +321,68 @@ public sealed class GoReceiverNavigationTests
         Assert.Equal(1, Assert.Single(reopened.Sync(request).Repositories).ChangedFiles);
         Assert.Empty(Read("Stopped").Symbols);
         Assert.Equal(new SavedRepoSymbol("const StartedAgain", relative, 5), Assert.Single(Read("StartedAgain").Symbols));
+    }
+
+    [Fact]
+    public void Standalone_go_constants_backfill_unchanged_files_without_replacing_saved_symbols()
+    {
+        using var sandbox = new TemporaryStore();
+        string repo = sandbox.Repo, state = sandbox.State;
+        const string relative = "codes.go";
+        string path = Path.Combine(repo, relative);
+        File.WriteAllText(path, "package fixture\ntype Codec struct{}\nconst Started,\n    Stopped units.Code = 2, 3\nconst Folded = 4\nconst folded = 5\nconst Missing\nconst _ = 1\nfunc nested() { const Local = 7 }\n");
+        File.WriteAllText(Path.Combine(repo, "other.cs"), "class Retained {}");
+        var graph = new ContextGraphStore(state);
+        var index = new RepoIndexService(graph) { GitHistoryEvidenceProviderForTest = _ =>
+            new Dictionary<string, (int CommitCount, long LastCommitUnix)>() };
+        var service = new SemanticIndexV2Service(state, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "fixture", RepositoryRoot = repo });
+        var request = new SemanticIndexSyncRequest { Aliases = ["fixture"], VerifyAllHashes = true };
+        service.Sync(request);
+        service.Sync(request);
+        string file = Assert.Single(graph.ListEntities("file"), item => item.Name == relative).Id;
+        string codec = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Codec").Id;
+        var note = graph.CreateEntity(new CreateContextEntityRequest
+            { EntityType = "note", Name = "Reviewed declaration", Source = "owner" });
+        var relation = graph.CreateRelation(new CreateContextRelationRequest
+            { FromEntityId = note.Id, ToEntityId = codec, RelationType = "USES", Source = "owner" });
+        foreach (var row in graph.ListEntities("symbol").Where(item => item.Name.StartsWith("const ", StringComparison.Ordinal)))
+            Assert.True(graph.DeleteEntity(row.Id));
+        using (var sqlite = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Path.Combine(state, "semantic-index-v2.db"), Pooling = false }.ToString()))
+        {
+            sqlite.Open();
+            using var command = sqlite.CreateCommand();
+            command.CommandText = "UPDATE semantic_go_projection SET epoch=6 WHERE alias='fixture';";
+            Assert.Equal(1, command.ExecuteNonQuery());
+        }
+
+        string graphDb = Path.Combine(state, "context-graph.db");
+        var key = SavedRepoSymbolSearchPolicy.RepositoryKey(repo)!;
+        SavedRepoSymbolSearchResult Read(string name) =>
+            SavedRepoSymbolReader.Read(graphDb, key, name, default, relative, filterFile: true);
+        var observed = new List<string>();
+        index.AfterFileProjectedForTest = observed.Add;
+        var reopened = new SemanticIndexV2Service(state, index);
+        var refresh = Assert.Single(reopened.Sync(request).Repositories);
+        Assert.False(refresh.FullRebuild);
+        Assert.Equal(0, refresh.ChangedFiles);
+        Assert.Equal(new[] { relative }, observed);
+        Assert.Equal(new SavedRepoSymbol("const Started", relative, 3), Assert.Single(Read("Started").Symbols));
+        Assert.Equal(new SavedRepoSymbol("const Stopped", relative, 4), Assert.Single(Read("Stopped").Symbols));
+        foreach (string refused in new[] { "Folded", "Missing", "_", "Local" })
+            Assert.Empty(Read(refused).Symbols);
+        Assert.Contains(graph.ListEntities("file"), item => item.Id == file);
+        Assert.Contains(graph.ListEntities("symbol"), item => item.Id == codec);
+        Assert.Contains(graph.GetNeighborhood(note.Id)!.OutgoingRelations, item => item.Id == relation.Id);
+        observed.Clear();
+        reopened.Sync(request);
+        Assert.Empty(observed);
+
+        File.WriteAllText(path, "package fixture\ntype Codec struct{}\nconst StartedAgain = 3\n");
+        Assert.Equal(1, Assert.Single(reopened.Sync(request).Repositories).ChangedFiles);
+        Assert.Empty(Read("Stopped").Symbols);
+        Assert.Equal(new SavedRepoSymbol("const StartedAgain", relative, 3), Assert.Single(Read("StartedAgain").Symbols));
     }
 
     [Fact]
