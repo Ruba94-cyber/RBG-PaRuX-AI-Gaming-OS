@@ -21,6 +21,7 @@ internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison comp
         Func<WorkflowQueueIdentity, ReviewedProofPromotionRequest, CancellationToken, Task<CandidateRecommendationTransitionResponse>> Send,
         Func<DateTimeOffset> Now);
 
+    private static readonly TimeSpan ReviewLifetime = TimeSpan.FromMinutes(2);
     private int _confirmed;
     private WorkflowQueueIdentity Peer => completed.Receipt.Peer;
     private DiscoverSpeedTarget File => completed.File.File;
@@ -74,7 +75,7 @@ internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison comp
         // Repeat the exact read after consent. An equivalent new verification time is fine;
         // neither changed numerical evidence nor a replacement whole proof may inherit consent.
         var confirmedAt = ports.Now();
-        if (displayed.Speed.VerifiedUtc > confirmedAt || confirmedAt - displayed.Speed.VerifiedUtc > TimeSpan.FromMinutes(2))
+        if (!ReviewIsFresh(displayed.Speed.VerifiedUtc, confirmedAt))
             return new("not_sent", "review_expired");
         var current = await PrepareAsync(ports, stillCurrent, ct);
         if (current.Match is not { } now || now.State != displayed.State || now.Witness != displayed.Witness
@@ -85,6 +86,14 @@ internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison comp
         var request = new ReviewedProofPromotionRequest(ReviewedProofPromotionRequest.ProtocolV1, true,
             displayed.State.Generation, File.CandidateKey, File.LocalFile.FileName,
             new(File.Revision, File.Sha256, File.LocalFile.SizeBytes), displayed.Witness);
+        // A new observation proves the evidence, not a new owner's consent.
+        // The re-read itself can outlast the original displayed review.
+        DateTimeOffset dispatchAt = ports.Now();
+        if (dispatchAt < confirmedAt || dispatchAt < now.Speed.VerifiedUtc ||
+            !ReviewIsFresh(displayed.Speed.VerifiedUtc, dispatchAt))
+            return new("not_sent", "review_expired");
+        if (!Owns(ports, stillCurrent, ct)) return new("not_sent", "review_changed");
+
         CandidateRecommendationTransitionResponse receipt;
         try { receipt = await ports.Send(Peer, request, ct); }
         catch (Exception) { return new("unknown"); }
@@ -112,6 +121,10 @@ internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison comp
             return new("refused", receipt.ReasonCode);
         return new("unknown");
     }
+
+    private static bool ReviewIsFresh(DateTimeOffset verifiedAt, DateTimeOffset now) =>
+        verifiedAt.Offset == TimeSpan.Zero && now.Offset == TimeSpan.Zero &&
+        verifiedAt > DateTimeOffset.UnixEpoch && verifiedAt <= now && now - verifiedAt <= ReviewLifetime;
 
     private static bool Ready(CandidateRecommendationStatusResponse? state) => state is
         { CanPromote: true, GamingActive: false, ManualPinReason: null, State: "None" or "Active" or "Historical" }

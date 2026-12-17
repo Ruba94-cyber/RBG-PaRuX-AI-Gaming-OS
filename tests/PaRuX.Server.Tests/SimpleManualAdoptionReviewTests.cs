@@ -159,6 +159,40 @@ public sealed class SimpleManualAdoptionReviewTests
     }
 
     [Theory]
+    [InlineData("boundary", true)]
+    [InlineData("expired-during-read", false)]
+    [InlineData("clock-regressed-during-read", false)]
+    [InlineData("non-utc-after-read", false)]
+    public async Task Refreshing_unchanged_proof_cannot_renew_the_original_deadline(string change, bool sends)
+    {
+        var f = new Fixture();
+        var flow = new SimpleManualAdoptionReview(Completed);
+        var review = Assert.IsType<SimpleManualAdoptionReview.Review>(
+            (await flow.PrepareAsync(f.Ports, () => f.Owns, default)).Match);
+        f.Now = Clock.AddSeconds(119);
+        f.DuringRead = () =>
+        {
+            f.Now = change switch
+            {
+                "expired-during-read" => Clock.AddMinutes(2).AddTicks(1),
+                "clock-regressed-during-read" => Clock.AddSeconds(118),
+                "non-utc-after-read" => Clock.AddMinutes(2).ToOffset(TimeSpan.FromHours(1)),
+                _ => Clock.AddMinutes(2)
+            };
+            // Return an otherwise equivalent proof checked anew while the
+            // original owner's confirmation remains tied to the old display.
+            f.Comparison = Pair() with { DecodeSpeed = Pair().DecodeSpeed! with { VerifiedUtc = f.Now.ToUniversalTime() } };
+        };
+        f.DuringSend = () => f.Recommendation = Ready() with { Generation = 21, State = "Active",
+            ActiveCandidateKey = Candidate, ActiveManagedFileName = "candidate.gguf", ActiveRevision = Revision };
+        var outcome = await flow.ConfirmAsync(review, true, f.Ports, () => f.Owns, default);
+        Assert.Equal(2, f.PairReads);
+        Assert.Equal(sends ? 1 : 0, f.Sends);
+        Assert.Equal(sends ? "committed" : "not_sent", outcome.State);
+        Assert.Equal(sends ? null : "review_expired", outcome.Reason);
+    }
+
+    [Theory]
     [InlineData("exact", "committed")]
     [InlineData("wrong-observed-incumbent", "unknown")]
     [InlineData("uncertain-response", "unknown")]

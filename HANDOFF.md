@@ -1,3 +1,8 @@
+## 2026-12-17 — Expire Simple model consent after a slow review
+
+- BIC-16: Recheck the original displayed UTC deadline after the existing asynchronous evidence checks and before dispatch. A clock regression, invalid UTC or expired display refuses dispatch even with newly observed equivalent evidence. The exact boundary and unchanged valid owner review still work; no change to scoring or AUTO.
+- Validation: 78/78 focused source-linked review checks (75/78 exact prior behaviour with new cases); active execution-plan contract 7/7. Live Core, model adoption, inference and Windows UI: NOT RUN.
+
 ## 2026-12-17 — Keep delayed Fullscreen focus on the owned Playnite launch
 
 - Exact successful manual Fullscreen launch can carry optional PID, UTC process start and executable identity. Desktop rechecks its current Console lease and exact window owner before trying foreground operations. Existing and TV startup paths retain their existing handling; no process-name fallback. An unavailable or retired process witness does not turn a successful launch into a failure.
