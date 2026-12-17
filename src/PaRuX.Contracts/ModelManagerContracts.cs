@@ -499,6 +499,7 @@ public sealed class ModelBenchmarkRun
     public string? HardwareKey { get; set; }
     // Local benchmark custody only; not a public wire field or a cryptographic identity.
     internal string? InputFileObservation { get; set; }
+    internal string? ReportedBenchBuild { get; set; }
     public string? Error { get; set; }
     public DateTime StartedUtc { get; set; }
     public DateTime? CompletedUtc { get; set; }
@@ -544,6 +545,7 @@ public sealed class ModelBenchmarkSummary
     public DateTime ObservedModelWriteUtc { get; set; }
     // Preserve the admitted local evidence through the explicit Fast role comparison.
     internal string? ObservedInputFileStamp { get; set; }
+    internal string? ReportedBenchBuild { get; set; }
     public int? MeasuredGeneratedTokens { get; set; }
     public int? MeasuredRepetitions { get; set; }
     public ModelBenchmarkRun? LastRun { get; set; }

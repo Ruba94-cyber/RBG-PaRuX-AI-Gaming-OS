@@ -19,7 +19,10 @@ public interface IModelBenchmarkRunner
 }
 
 public sealed record ModelBenchmarkMeasurement(
-    double TokensPerSecond, int GeneratedTokens, int Repetitions, string Backend, string HardwareKey);
+    double TokensPerSecond, int GeneratedTokens, int Repetitions, string Backend, string HardwareKey)
+{
+    internal string? ReportedBenchBuild { get; init; }
+}
 
 /// <summary>Runs the native llama.cpp benchmark executable and parses its machine-readable output.
 /// No token count is inferred from text: a missing/invalid avg_ts makes the run fail honestly.</summary>
@@ -144,7 +147,10 @@ public sealed class LlamaBenchRunner : IModelBenchmarkRunner
             string backend = ReadLabel(row, fields, "backends");
             string hardware = ReadLabel(row, fields, "gpu_info");
             return new ModelBenchmarkMeasurement(throughput, DecodeWorkloadTokens,
-                durations.GetArrayLength(), backend, backend + " | " + hardware);
+                durations.GetArrayLength(), backend, backend + " | " + hardware)
+            {
+                ReportedBenchBuild = ReadReportedBuild(row)
+            };
         }
         catch (Exception ex) when (ex is JsonException or ArgumentException or NotSupportedException or PathTooLongException)
         {
@@ -157,6 +163,19 @@ public sealed class LlamaBenchRunner : IModelBenchmarkRunner
             if (!TryReadString(row, name, 240, out string? value, allowEmpty: true))
                 throw new InvalidDataException(failure);
             return string.IsNullOrWhiteSpace(value) ? "unknown" : value;
+        }
+
+        static string? ReadReportedBuild(JsonElement row)
+        {
+            // Upstream emits a Git commit label and build number. This describes the
+            // emitter; it is not an executable hash or a physical device attestation.
+            if (!TryReadString(row, "build_commit", 40, out string? commit)
+                || commit.Length < 7 || !commit.All(Uri.IsHexDigit) || commit.All(c => c == '0')
+                || !row.TryGetProperty("build_number", out JsonElement number) || number.ValueKind != JsonValueKind.Number
+                || !number.TryGetInt32(out int build) || build <= 0)
+                return null;
+
+            return FormattableString.Invariant($"llama-bench-v1:{commit.ToLowerInvariant()}:{build}");
         }
 
         static bool TryReadString(JsonElement row, string name, int maximum,
@@ -293,11 +312,13 @@ public sealed class ModelBenchmarkService : IModelDownloadCompletionHandler
         foreach (var run in runs)
         {
             if (!Measured(run) || run.Backend != latest.Backend || run.HardwareKey != latest.HardwareKey
-                || run.GeneratedTokens != latest.GeneratedTokens || run.Repetitions != latest.Repetitions) continue;
+                || run.GeneratedTokens != latest.GeneratedTokens || run.Repetitions != latest.Repetitions
+                || !string.Equals(run.ReportedBenchBuild, latest.ReportedBenchBuild, StringComparison.Ordinal)) continue;
             mean += (run.TokensPerSecond!.Value - mean) / ++summary.CompletedRunCount;
         }
         summary.AverageTokensPerSecond = mean;
         summary.ObservedInputFileStamp = currentFileObservation;
+        summary.ReportedBenchBuild = latest.ReportedBenchBuild;
         summary.Backend = latest.Backend;
         summary.HardwareKey = latest.HardwareKey;
         summary.LastMeasuredUtc = latest.CompletedUtc;
@@ -436,7 +457,7 @@ public sealed class ModelBenchmarkService : IModelDownloadCompletionHandler
                 ModelBenchmarkMeasurement result = await _runner.RunAsync(path, cancellation.Token);
                 string? fileObservation = lease.CorroborateSingleFileObservation(cancellation.Token);
                 _store.Complete(id, result.TokensPerSecond, result.GeneratedTokens,
-                    result.Repetitions, result.Backend, result.HardwareKey, fileObservation);
+                    result.Repetitions, result.Backend, result.HardwareKey, fileObservation, result.ReportedBenchBuild);
             }
             finally { _queue.Release(); }
         }

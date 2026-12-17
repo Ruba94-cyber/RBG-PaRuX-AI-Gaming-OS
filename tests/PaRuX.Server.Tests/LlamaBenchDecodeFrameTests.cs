@@ -68,6 +68,23 @@ public sealed class LlamaBenchDecodeFrameTests
         Assert.DoesNotContain(Model, error.Message);
     }
 
+    [Theory]
+    [InlineData("ABCDEF12", 5310, "llama-bench-v1:abcdef12:5310")]
+    [InlineData("abcdef12", 0, null)]
+    [InlineData("abcdef12", null, null)]
+    [InlineData("00000000", 5310, null)]
+    [InlineData("build/fixture", 5310, null)]
+    [InlineData(null, 5310, null)]
+    public void Build_labels_are_an_optional_bounded_emitter_observation(string? commit, int? number, string? expected)
+    {
+        JsonArray frame = Frame();
+        if (commit != null) frame[0]!.AsObject()["build_commit"] = commit;
+        if (number.HasValue) frame[0]!.AsObject()["build_number"] = number.Value;
+        ModelBenchmarkMeasurement result = LlamaBenchRunner.ReadDecodeMeasurement(frame.ToJsonString(), Model);
+        Assert.Equal(expected, result.ReportedBenchBuild);
+        Assert.Equal(99.555556, result.TokensPerSecond);
+    }
+
     private static JsonArray Frame() => new(new JsonObject
     {
         ["model_filename"] = Model,

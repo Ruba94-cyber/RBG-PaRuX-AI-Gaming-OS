@@ -74,14 +74,20 @@ public sealed class ModelBenchmarkStoreTests : IDisposable
         Assert.Equal(30, legacy.TokensPerSecond);
         Assert.Null(legacy.InputFileObservation);
         Assert.Equal("completed", legacy.Status);
+        Assert.Null(legacy.ReportedBenchBuild);
         var next = first.Create("fresh-fixture.gguf", "New", false);
         DateTime utc = DateTime.Parse(timestamp, null, System.Globalization.DateTimeStyles.RoundtripKind);
         string observation = ModelBenchmarkInput.SingleFileObservation(16, utc, utc)!;
-        first.Complete(next.Id, 41, 128, 3, "CUDA", "CUDA | fixture", observation);
+        first.Complete(next.Id, 41, 128, 3, "CUDA", "CUDA | fixture", observation,
+            "llama-bench-v1:01234567:1234");
 
         var reopened = new ModelBenchmarkStore(_directory);
         Assert.Equal(observation, reopened.Get(next.Id)?.InputFileObservation);
         Assert.Null(reopened.Get(id)?.InputFileObservation);
+        var newRow = Assert.IsType<ModelBenchmarkRun>(reopened.Get(next.Id));
+        Assert.Equal("llama-bench-v1:01234567:1234", newRow.ReportedBenchBuild);
+        Assert.Null(reopened.Get(id)?.ReportedBenchBuild);
+        Assert.DoesNotContain("llama-bench-v1", System.Text.Json.JsonSerializer.Serialize(newRow));
         Assert.DoesNotContain("file-meta-v1", System.Text.Json.JsonSerializer.Serialize(reopened.Get(next.Id)));
     }
 

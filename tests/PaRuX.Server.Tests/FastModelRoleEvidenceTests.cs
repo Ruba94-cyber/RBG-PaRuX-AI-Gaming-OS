@@ -48,6 +48,23 @@ public sealed class FastModelRoleEvidenceTests : IDisposable
     }
 
     [Theory]
+    [InlineData("llama-bench-v1:77777777:1100", true)]
+    [InlineData("llama-bench-v1:88888888:1101", false)]
+    [InlineData(null, false)]
+    public void Fast_role_does_not_compare_explicitly_different_or_mixed_build_observations(string? other, bool eligible)
+    {
+        var small = Make("small.gguf", 3);
+        var fast = Make("fast.gguf", 8);
+        var one = Saved(small, 22);
+        var two = Saved(fast, 52);
+        one.ReportedBenchBuild = "llama-bench-v1:77777777:1100";
+        two.ReportedBenchBuild = other;
+        var result = ModelRoleAutoAssigner.SelectFastRole([(small, true), (fast, true)], _profile, Inventory(), [one, two]);
+        Assert.Same(eligible ? fast : small, result.Model);
+        Assert.Equal(eligible ? (double?)52 : null, result.SavedRate);
+    }
+
+    [Theory]
     [InlineData(22, 52, 52, 1, true, 0)]
     [InlineData(22, 22, 52, 2, false, 0)]
     [InlineData(52, 22, 52, 0, true, 0)]

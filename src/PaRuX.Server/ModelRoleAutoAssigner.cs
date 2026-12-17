@@ -188,6 +188,7 @@ public static class ModelRoleAutoAssigner
         var byPath = summaries.ToLookup(summary => summary.ModelPath, StringComparer.OrdinalIgnoreCase);
         var modelPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var winner = fallback;
+        string? cohortBuild = null;
         DateTime now = DateTime.UtcNow;
         foreach (ManagedModelInfo model in tier)
         {
@@ -205,6 +206,8 @@ public static class ModelRoleAutoAssigner
                 || !string.Equals(row.HardwareKey, hardware, StringComparison.OrdinalIgnoreCase)
                 || !IsSameOrdinaryFileObservation(model, row.ObservedInputFileStamp))
                 return fallback;
+            if (winner.SavedRate is null) cohortBuild = row.ReportedBenchBuild;
+            else if (!string.Equals(cohortBuild, row.ReportedBenchBuild, StringComparison.Ordinal)) return fallback;
             if (winner.SavedRate is not double previous || observed > previous)
                 winner = new FastRoleSelection(model, observed, TiedAtTop: false);
             else if (observed == previous)

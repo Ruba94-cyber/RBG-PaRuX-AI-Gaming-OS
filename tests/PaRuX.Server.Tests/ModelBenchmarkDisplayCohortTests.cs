@@ -20,6 +20,24 @@ public sealed class ModelBenchmarkDisplayCohortTests
     };
 
     [Fact]
+    public void A_reported_emitter_build_is_not_averaged_with_a_different_or_missing_build()
+    {
+        var old = Observation(1, 200);
+        old.ReportedBenchBuild = "llama-bench-v1:11111111:1023";
+        var legacy = Observation(2, 300);
+        var same = Observation(3, 32);
+        var newest = Observation(4, 28);
+        same.ReportedBenchBuild = newest.ReportedBenchBuild = "llama-bench-v1:22222222:1024";
+
+        var summary = ModelBenchmarkService.DescribeSavedSpeed(Path, "Fixture", 16, Start, Start.AddHours(5),
+            FileStamp, [newest, same, legacy, old]);
+
+        Assert.Equal(newest.ReportedBenchBuild, summary.ReportedBenchBuild);
+        Assert.Equal(2, summary.CompletedRunCount);
+        Assert.Equal(30, summary.AverageTokensPerSecond);
+    }
+
+    [Fact]
     public void Display_uses_latest_completed_comparable_workload_not_latest_attempt()
     {
         var failed = Observation(9, 900, status: "failed");

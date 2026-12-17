@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep different reported benchmark builds out of one speed comparison
+
+- BIC-16: The existing decode frame keeps a bounded build commit/number when present in the [upstream JSON format](https://github.com/ggml-org/llama.cpp/blob/master/tools/llama-bench/README.md). Local history stores it additively, without backfilling legacy rows or changing the public payload. History and explicit Fast-role comparison avoid mixing different reported builds or known and unknown builds. A report is not an executable hash, driver identity, or a current inference result. No automatic routing or authority change.
+- Validation: 74/74 source-linked core cases, including exact JSON, populated legacy SQLite migration, history projections and seven plan contracts; 38/38 separate Fast-role cases with disposable model files. Actual llama-bench, runtime/driver measurement and Windows acceptance: NOT RUN.
+
 ## 2026-12-17 — Find additions and removals separately in a saved diff
 
 - BIC-09: The current read-only saved diff can search both sides or only additions or removals. The side is applied before counting and the result cap, not to an already clipped list. Switching it clears only the local match state; results retain the saved old/new line coordinates. No source file, Git process, rerun or Apply is involved.

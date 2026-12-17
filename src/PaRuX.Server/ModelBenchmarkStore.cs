@@ -50,9 +50,9 @@ public sealed class ModelBenchmarkStore
         Complete(id, tokensPerSecond, generatedTokens, repetitions, backend, hardwareKey, null);
 
     internal void Complete(string id, double tokensPerSecond, int generatedTokens, int repetitions,
-        string? backend, string? hardwareKey, string? inputFileObservation) =>
+        string? backend, string? hardwareKey, string? inputFileObservation, string? reportedBenchBuild = null) =>
         Update(id, "completed", "Completed", tokensPerSecond, generatedTokens, repetitions, backend, hardwareKey,
-            null, true, inputFileObservation);
+            null, true, inputFileObservation, reportedBenchBuild);
 
     public void Fail(string id, string error) => Update(id, "failed", "Failed", null, 0, 0, null, null, error, true);
 
@@ -90,14 +90,15 @@ public sealed class ModelBenchmarkStore
         ModelBenchmarkRun? latestCompleted = runs.FirstOrDefault(r => r.Status == "completed" && r.TokensPerSecond.HasValue);
         double[] completed = runs.Where(r => r.Status == "completed" && r.TokensPerSecond.HasValue
                 && string.Equals(r.Backend, latestCompleted?.Backend, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(r.HardwareKey, latestCompleted?.HardwareKey, StringComparison.OrdinalIgnoreCase))
+                && string.Equals(r.HardwareKey, latestCompleted?.HardwareKey, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(r.ReportedBenchBuild, latestCompleted?.ReportedBenchBuild, StringComparison.Ordinal))
             .Select(r => r.TokensPerSecond!.Value).ToArray();
         return (completed.Length, completed.Length == 0 ? null : completed.Average(), runs.FirstOrDefault());
     }
 
     private void Update(string id, string status, string stage, double? tokensPerSecond,
         int generatedTokens, int repetitions, string? backend, string? hardwareKey, string? error, bool terminal,
-        string? inputFileObservation = null)
+        string? inputFileObservation = null, string? reportedBenchBuild = null)
     {
         EnsureSchema();
         using SqliteConnection connection = Open();
@@ -106,6 +107,7 @@ public sealed class ModelBenchmarkStore
             UPDATE benchmark_runs SET status=$status, stage=$stage, tokens_per_second=$tps,
                 generated_tokens=$tokens, repetitions=$repetitions, backend=$backend,
                 hardware_key=$hardware, error=$error, input_file_observation=$input,
+                reported_bench_build=$build,
                 completed_utc=$completed WHERE id=$id;
             """;
         command.Parameters.AddWithValue("$id", id);
@@ -118,6 +120,7 @@ public sealed class ModelBenchmarkStore
         command.Parameters.AddWithValue("$hardware", (object?)hardwareKey ?? DBNull.Value);
         command.Parameters.AddWithValue("$error", (object?)error ?? DBNull.Value);
         command.Parameters.AddWithValue("$input", (object?)inputFileObservation ?? DBNull.Value);
+        command.Parameters.AddWithValue("$build", (object?)reportedBenchBuild ?? DBNull.Value);
         command.Parameters.AddWithValue("$completed", terminal ? DateTime.UtcNow.ToString("O") : DBNull.Value);
         command.ExecuteNonQuery();
     }
@@ -137,7 +140,8 @@ public sealed class ModelBenchmarkStore
                     status TEXT NOT NULL, stage TEXT NOT NULL, automatic INTEGER NOT NULL,
                     tokens_per_second REAL NULL, generated_tokens INTEGER NOT NULL DEFAULT 0,
                     repetitions INTEGER NOT NULL DEFAULT 0, backend TEXT NULL, hardware_key TEXT NULL, error TEXT NULL,
-                    started_utc TEXT NOT NULL, completed_utc TEXT NULL, input_file_observation TEXT NULL
+                    started_utc TEXT NOT NULL, completed_utc TEXT NULL, input_file_observation TEXT NULL,
+                    reported_bench_build TEXT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_benchmark_model_started
                     ON benchmark_runs(model_path, started_utc DESC);
@@ -147,24 +151,33 @@ public sealed class ModelBenchmarkStore
                 """;
             command.Parameters.AddWithValue("$now", DateTime.UtcNow.ToString("O"));
             command.ExecuteNonQuery();
-            EnsureInputObservationColumn(connection);
+            EnsureEvidenceColumns(connection);
             _initialized = true;
         }
     }
 
-    private static void EnsureInputObservationColumn(SqliteConnection connection)
+    private static void EnsureEvidenceColumns(SqliteConnection connection)
     {
         // The check and additive change are serialized across reopened stores.
         using SqliteTransaction migration = connection.BeginTransaction(deferred: false);
         using SqliteCommand column = connection.CreateCommand();
         column.Transaction = migration;
         column.CommandText = "PRAGMA table_info(benchmark_runs)";
-        bool exists = false;
+        bool inputExists = false, buildExists = false;
         using (SqliteDataReader reader = column.ExecuteReader())
-            while (reader.Read()) exists |= reader.GetString(1) == "input_file_observation";
-        if (!exists)
+            while (reader.Read())
+            {
+                inputExists |= reader.GetString(1) == "input_file_observation";
+                buildExists |= reader.GetString(1) == "reported_bench_build";
+            }
+        if (!inputExists)
         {
             column.CommandText = "ALTER TABLE benchmark_runs ADD COLUMN input_file_observation TEXT NULL";
+            column.ExecuteNonQuery();
+        }
+        if (!buildExists)
+        {
+            column.CommandText = "ALTER TABLE benchmark_runs ADD COLUMN reported_bench_build TEXT NULL";
             column.ExecuteNonQuery();
         }
         migration.Commit();
@@ -220,6 +233,8 @@ public sealed class ModelBenchmarkStore
         HardwareKey = reader.IsDBNull(reader.GetOrdinal("hardware_key")) ? null : reader.GetString(reader.GetOrdinal("hardware_key")),
         InputFileObservation = reader.IsDBNull(reader.GetOrdinal("input_file_observation")) ? null
             : reader.GetString(reader.GetOrdinal("input_file_observation")),
+        ReportedBenchBuild = reader.IsDBNull(reader.GetOrdinal("reported_bench_build")) ? null
+            : reader.GetString(reader.GetOrdinal("reported_bench_build")),
         Error = reader.IsDBNull(reader.GetOrdinal("error")) ? null : reader.GetString(reader.GetOrdinal("error")),
         StartedUtc = DateTime.Parse(reader.GetString(reader.GetOrdinal("started_utc")), null, System.Globalization.DateTimeStyles.RoundtripKind),
         CompletedUtc = reader.IsDBNull(reader.GetOrdinal("completed_utc")) ? null : DateTime.Parse(reader.GetString(reader.GetOrdinal("completed_utc")), null, System.Globalization.DateTimeStyles.RoundtripKind)
