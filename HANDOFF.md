@@ -1,3 +1,8 @@
+## 2026-12-17 — Refuse ambiguous fields in buffered quality evidence
+
+- BIC-16: The existing ordinary buffered quality parser does not count case-aliased consumed evidence fields as omitted legacy metadata. A contradictory model, error, role, tool or terminal claim cannot score as the exact requested response. Genuinely absent optional claims and unrelated metadata retain existing behavior. No scoring threshold, transport, tool diagnostic or AUTO change.
+- Validation: 29/29 exact compiler-extracted parser/xUnit checks versus 23/29 on the prior parser; active execution-plan contract 7/7. Full Core integration and live model inference: NOT RUN.
+
 ## 2026-12-17 — Keep a reviewed Playnite switch away from competing processes
 
 - After the original reviewed process closes, a competing instance does not receive focus and an unavailable or nonempty process inventory stops the switch. Authorization is also rechecked after the bounded observation and before dispatch. Current and legacy paths retain their separate behavior; this is not a process or window lease.

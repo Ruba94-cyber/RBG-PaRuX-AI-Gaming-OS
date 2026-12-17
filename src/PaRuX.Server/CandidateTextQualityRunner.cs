@@ -727,6 +727,10 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
 
     private static readonly UTF8Encoding StrictCompletionUtf8 = new(false, true);
 
+    private static readonly string[] QualityEnvelopeFields = ["error", "choices", "model"];
+    private static readonly string[] QualityChoiceFields = ["index", "message", "finish_reason"];
+    private static readonly string[] QualityMessageFields = ["role", "tool_calls", "function_call", "content"];
+
     internal static TextQualityCompletion ParseCompletion(byte[] bytes, string? expectedAlias = null)
     {
         try
@@ -738,6 +742,7 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
                 new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             JsonElement root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object
+                || HasQualityCaseAlias(root, QualityEnvelopeFields)
                 || (root.TryGetProperty("error", out JsonElement error) && error.ValueKind != JsonValueKind.Null)
                 || !root.TryGetProperty("choices", out JsonElement choices)
                 || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() != 1)
@@ -750,9 +755,11 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
                 throw InvalidCompletion();
             JsonElement choice = choices[0];
             if (choice.ValueKind != JsonValueKind.Object
+                || HasQualityCaseAlias(choice, QualityChoiceFields)
                 || (choice.TryGetProperty("index", out JsonElement index)
                     && (index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out int ordinal) || ordinal != 0))
                 || !choice.TryGetProperty("message", out JsonElement message) || message.ValueKind != JsonValueKind.Object
+                || HasQualityCaseAlias(message, QualityMessageFields)
                 || (message.TryGetProperty("role", out JsonElement role)
                     && (role.ValueKind != JsonValueKind.String || role.GetString() != "assistant"))
                 || (message.TryGetProperty("tool_calls", out JsonElement toolCalls)
@@ -777,6 +784,16 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
             // InvalidOperationException. Keep all text decoding failures on the same ledger path.
             throw InvalidCompletion();
         }
+    }
+
+    // An explicitly noncanonical spelling is not equivalent to a legacy omission.
+    private static bool HasQualityCaseAlias(JsonElement value, string[] canonicalFields)
+    {
+        foreach (JsonProperty property in value.EnumerateObject())
+            foreach (string field in canonicalFields)
+                if (property.Name != field && property.Name.Equals(field, StringComparison.OrdinalIgnoreCase))
+                    return true;
+        return false;
     }
 
     private static InvalidDataException InvalidCompletion() => new("Invalid local quality response.");

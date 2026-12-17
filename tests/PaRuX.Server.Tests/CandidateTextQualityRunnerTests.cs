@@ -105,6 +105,12 @@ public sealed class CandidateTextQualityRunnerTests : IDisposable
     [InlineData("""{"choices":[{"message":{"content":"\ud800"},"finish_reason":"stop"}]}""")]
     [InlineData("""{"model":"\udfff","choices":[{"message":{"content":"PARUX"},"finish_reason":"stop"}]}""")]
     [InlineData("""{"choices":""")]
+    [InlineData("""{"Model":"other","choices":[{"message":{"content":"PARUX"},"finish_reason":"stop"}]}""")]
+    [InlineData("""{"model":"candidate","Model":"other","choices":[{"message":{"content":"PARUX"},"finish_reason":"stop"}]}""")]
+    [InlineData("""{"choices":[{"message":{"Role":"user","content":"PARUX"},"finish_reason":"stop"}]}""")]
+    [InlineData("""{"choices":[{"message":{"content":"PARUX","Tool_Calls":[{}]},"finish_reason":"stop"}]}""")]
+    [InlineData("""{"choices":[{"message":{"content":"PARUX"},"finish_reason":"stop","Finish_Reason":"length"}]}""")]
+    [InlineData("""{"Error":{"message":"failed"},"choices":[{"message":{"content":"PARUX"},"finish_reason":"stop"}]}""")]
     public void AmbiguousOrContradictoryQualityEnvelopesCannotScore(string json)
     {
         Assert.Throws<InvalidDataException>(() =>
@@ -134,6 +140,16 @@ public sealed class CandidateTextQualityRunnerTests : IDisposable
     {
         var result = LlamaTextQualitySession.ParseCompletion(Encoding.UTF8.GetBytes(
             """{"model":"candidate","choices":[{"index":0,"message":{"role":"assistant","content":"PARUX"},"finish_reason":"stop"}]}"""),
+            "candidate");
+        Assert.Equal("PARUX", result.Content);
+        Assert.Equal("stop", result.FinishReason);
+    }
+
+    [Fact]
+    public void TransportBoundLegacyOmissionAndUnrelatedCaseVariantsStillScore()
+    {
+        var result = LlamaTextQualitySession.ParseCompletion(Encoding.UTF8.GetBytes(
+            """{"RuntimeMetadata":{"Model":"other"},"choices":[{"message":{"content":"PARUX"},"finish_reason":"stop"}]}"""),
             "candidate");
         Assert.Equal("PARUX", result.Content);
         Assert.Equal("stop", result.FinishReason);
