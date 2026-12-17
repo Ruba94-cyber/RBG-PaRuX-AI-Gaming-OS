@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -60,7 +61,49 @@ namespace PaRuX.Services
         public const long MaximumPackageBytes = 2L * 1024 * 1024 * 1024;
         public const int MaximumEnvelopeBytes = 128 * 1024;
         private const int MaximumManifestPayloadBytes = 64 * 1024;
-        private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+        private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+        {
+            PropertyNameCaseInsensitive = false
+        };
+        private static readonly string[] EnvelopeMembers = ["payloadBase64", "signatureBase64"];
+        private static readonly string[] ManifestMembers =
+        [
+            "schemaVersion", "version", "architecture", "sourceCommit",
+            "packageUrl", "packageSha256", "packageSizeBytes", "issuedUtc"
+        ];
+
+        internal static SignedAppUpdateEnvelope? ParseEnvelope(string json)
+        {
+            using JsonDocument document = JsonDocument.Parse(json);
+            RequireDeclaredMembers(document.RootElement, EnvelopeMembers);
+            return document.RootElement.Deserialize<SignedAppUpdateEnvelope>(JsonOptions);
+        }
+
+        internal static SignedAppUpdateManifest? ParseManifestPayload(byte[] payload)
+        {
+            using JsonDocument document = JsonDocument.Parse(payload);
+            RequireDeclaredMembers(document.RootElement, ManifestMembers, optionalMember: "releaseNotesUrl");
+            return document.RootElement.Deserialize<SignedAppUpdateManifest>(JsonOptions);
+        }
+
+        private static void RequireDeclaredMembers(JsonElement value, string[] required, string? optionalMember = null)
+        {
+            if (value.ValueKind != JsonValueKind.Object) throw new JsonException("Expected an update JSON object.");
+            var declared = new HashSet<string>(StringComparer.Ordinal);
+            foreach (JsonProperty property in value.EnumerateObject())
+            {
+                // Unknown extensions are not evidence. Preserve their former
+                // ignored behavior, but never let a consumed field be ambiguous.
+                string key = property.Name;
+                string? known = Array.Find(required, name => string.Equals(name, key, StringComparison.OrdinalIgnoreCase));
+                if (known is null && string.Equals(optionalMember, key, StringComparison.OrdinalIgnoreCase))
+                    known = optionalMember;
+                if (known is not null && (!property.NameEquals(known) || !declared.Add(known)))
+                    throw new JsonException("An update evidence field was duplicated or used a noncanonical spelling.");
+            }
+            if (!required.All(declared.Contains))
+                throw new JsonException("A required update field was not declared.");
+        }
 
         public static SignedAppUpdateVerification Verify(string envelopeJson, string trustedPublicKeyPem)
         {
@@ -72,7 +115,7 @@ namespace PaRuX.Services
 
             try
             {
-                SignedAppUpdateEnvelope? envelope = JsonSerializer.Deserialize<SignedAppUpdateEnvelope>(envelopeJson, JsonOptions);
+                SignedAppUpdateEnvelope? envelope = ParseEnvelope(envelopeJson);
                 if (envelope == null || string.IsNullOrWhiteSpace(envelope.PayloadBase64)
                     || string.IsNullOrWhiteSpace(envelope.SignatureBase64))
                     return Invalid("The signed update envelope is incomplete.");
@@ -87,7 +130,7 @@ namespace PaRuX.Services
                 if (!rsa.VerifyData(payload, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
                     return Invalid("The update manifest signature is not trusted.");
 
-                SignedAppUpdateManifest? manifest = JsonSerializer.Deserialize<SignedAppUpdateManifest>(payload, JsonOptions);
+                SignedAppUpdateManifest? manifest = ParseManifestPayload(payload);
                 string? error = ValidateManifest(manifest);
                 return error == null
                     ? new SignedAppUpdateVerification { Valid = true, Manifest = manifest, Message = "Signed MSI update manifest and source provenance verified." }
