@@ -1,3 +1,8 @@
+## 2026-12-17 — Agree on exact dedicated AMD and Intel VRAM in Desktop
+
+- BIC-04: Runtime Advisor and Diagnostics validate the same dedicated Windows usage figure against a complete DXGI snapshot and the exact selected discrete AMD/Intel Vulkan adapter and capacity. Nested, incomplete or contradictory status does not show a number; measured zero is retained. The physical adapter table labels known UMA reservations as system RAM rather than dedicated VRAM. Existing NVIDIA fallback and native telemetry collection are unchanged.
+- Validation against the patch on `895bf81`: 140/140 focused source-linked Advisor and Diagnostics mapper cases versus 122/140 on the exact parent. Seven plan contracts passed. Native WinUI, DXGI/PDH, AMD or Intel driver and eGPU measurement: NOT RUN.
+
 ## 2026-12-17 — Keep redirected inference out of independent benchmark evidence
 
 - BIC-03: Comparison requests stay at their configured target. Any redirect is inconclusive before its body or destination enters the receipt, so two configured entries cannot silently follow redirects and count one target as two. Exact model, workload, usage and parity on direct requests remain required; disabling redirects does not itself prove independent physical runtimes.

@@ -217,7 +217,7 @@ namespace PaRuX.Services
             snapshot.GpuUsageMeasured = false;
         }
 
-        private static IReadOnlyList<GpuAdapterStatus>? CompleteDxgiInventory(RuntimeManagerHardwareStatus? status) =>
+        internal static IReadOnlyList<GpuAdapterStatus>? CompleteDxgiInventory(RuntimeManagerHardwareStatus? status) =>
             status is { GpuInventoryAvailable: true, GpuInventorySource: "dxgi",
                 GpuAdapters: { Count: <= MaximumGpuRows } adapters }
             && string.IsNullOrEmpty(status.GpuInventoryError)
@@ -230,32 +230,43 @@ namespace PaRuX.Services
         private static bool ConfirmsNoPhysicalAdapter(RuntimeManagerHardwareStatus? status) =>
             CompleteDxgiInventory(status)?.All(adapter => adapter.IsSoftware) == true;
 
-        // Core only emits this root metric after binding the Windows usage
-        // counter to the selected adapter in the same hardware response.
-        // Confirm that projection, but do not infer utilization, free budget,
-        // driver liveness, model allocation, or a more recent sample.
+        // Core only emits the root Windows metric after binding the counter to
+        // the selected device. The client confirms that same status projection,
+        // never promotes older nested usage, and makes no live inference claim.
+        internal static int? ReadSelectedWindowsDedicatedUsage(RuntimeManagerHardwareStatus? status,
+            IReadOnlyList<GpuAdapterStatus>? completeInventory) =>
+            status is { DedicatedVramUsage: { Source: "windows-system-dedicated-usage", UsedMib: >= 0 and int used },
+                AcceleratorProfile: { } profile }
+            && MatchesSelectedDiscreteWindowsAdapter(completeInventory, profile)
+            && used <= profile.DedicatedVideoMemoryBytes / MiB ? used : null;
+
+        internal static bool MatchesSelectedDiscreteWindowsAdapter(IReadOnlyList<GpuAdapterStatus>? completeInventory,
+            RuntimeAcceleratorProfile profile)
+        {
+            if (completeInventory is null
+                || profile is not { GpuPresent: true, AcceleratorEligible: true, InventorySource: "dxgi",
+                    Backend: "text-vulkan", Vendor: "amd" or "intel", SharedMemoryPrimary: false,
+                    DedicatedVideoMemoryBytes: > 0 }
+                || NormalizedName(profile.AdapterName) is not { } name)
+                return false;
+
+            uint vendor = profile.Vendor == "amd" ? 0x1002u : 0x8086u;
+            var matching = completeInventory.Where(adapter => !adapter.IsSoftware && adapter.VendorId == vendor
+                && string.Equals(NormalizedName(adapter.Name), name, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            return matching is [var physical] && GpuMemoryTopology.IsNonNvidiaDiscreteMemoryTarget(physical)
+                && physical.DedicatedVideoMemoryBytes == profile.DedicatedVideoMemoryBytes;
+        }
+
         private static int? SelectedWindowsDedicatedUsage(ResourceSnapshot snapshot)
         {
             if (snapshot.GpuMemoryIsShared || snapshot.GpuInventoryConflict || !snapshot.GpuAvailable
-                || snapshot.CoreHardware is not
-                {
-                    DedicatedVramUsage: { Source: "windows-system-dedicated-usage", UsedMib: >= 0 and int used },
-                    AcceleratorProfile: { GpuPresent: true, AcceleratorEligible: true, InventorySource: "dxgi",
-                        Backend: "text-vulkan", Vendor: "amd" or "intel", SharedMemoryPrimary: false } profile
-                } status
+                || snapshot.CoreHardware is not { AcceleratorProfile: { } profile } status
                 || NormalizedName(profile.AdapterName) is not { } name
                 || !string.Equals(NormalizedName(snapshot.GpuName), name, StringComparison.OrdinalIgnoreCase)
-                || profile.DedicatedVideoMemoryBytes <= 0
-                || snapshot.VramTotalMb != profile.DedicatedVideoMemoryBytes / MiB
-                || used > snapshot.VramTotalMb
-                || CompleteDxgiInventory(status) is not { } inventory)
+                || snapshot.VramTotalMb != profile.DedicatedVideoMemoryBytes / MiB)
                 return null;
 
-            uint vendor = profile.Vendor == "amd" ? 0x1002u : 0x8086u;
-            var matching = inventory.Where(adapter => !adapter.IsSoftware && adapter.VendorId == vendor
-                && string.Equals(NormalizedName(adapter.Name), name, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-            return matching is [var physical] && GpuMemoryTopology.IsNonNvidiaDiscreteMemoryTarget(physical)
-                && physical.DedicatedVideoMemoryBytes == profile.DedicatedVideoMemoryBytes ? used : null;
+            return ReadSelectedWindowsDedicatedUsage(status, CompleteDxgiInventory(status));
         }
 
         private static void ClearGpuTelemetry(ResourceSnapshot snapshot)

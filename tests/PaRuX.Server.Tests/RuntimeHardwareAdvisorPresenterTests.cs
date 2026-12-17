@@ -15,9 +15,9 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
             GpuInventoryAvailable = true, GpuInventorySource = "dxgi",
             GpuAdapters =
             [
-                new() { Index = 0, Name = "AMD integrated", DedicatedVideoMemoryBytes = 512 * mib,
+                new() { Index = 0, Name = "AMD Radeon 780M Graphics", VendorId = 0x1002, DedicatedVideoMemoryBytes = 4096 * mib,
                     DedicatedSystemMemoryBytes = 64 * mib, SharedSystemMemoryBytes = 8192 * mib },
-                new() { Index = 1, Name = "Intel discrete", DedicatedVideoMemoryBytes = 12288 * mib,
+                new() { Index = 1, Name = "Intel discrete", VendorId = 0x8086, DedicatedVideoMemoryBytes = 12288 * mib,
                     SharedSystemMemoryBytes = 8192 * mib },
                 new() { Index = 2, Name = "software fixture", IsSoftware = true },
             ],
@@ -26,7 +26,10 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
             DedicatedVramUsage = new(8888, "windows-system-dedicated-usage")
         };
         string text = RuntimeHardwareAdvisorPresenter.BuildPhysicalInventory(snapshot, false);
-        Assert.Contains("AMD integrated · dedicated video: 512 MiB · dedicated system: 64 MiB · shared system limit: 8,192 MiB", text);
+        Assert.Contains("AMD Radeon 780M Graphics · Windows video reservation (part of system RAM, not dedicated VRAM): 4,096 MiB · dedicated system: 64 MiB · shared system limit: 8,192 MiB", text);
+        Assert.DoesNotContain("dedicated video: 4,096 MiB", text);
+        Assert.Contains("parte della RAM di sistema, non VRAM dedicata",
+            RuntimeHardwareAdvisorPresenter.BuildPhysicalInventory(snapshot, true));
         Assert.Contains("Intel discrete · dedicated video: 12,288 MiB · dedicated system: 0 MiB · shared system limit: 8,192 MiB", text);
         Assert.Contains("not live free or used memory", text);
         Assert.Contains("does not select it", text);
@@ -80,8 +83,8 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
         Assert.DoesNotContain("Re-run optimization", en);
         Assert.DoesNotContain("Ottimizza per questo PC", it);
         Assert.Contains("saved benchmark matched by model path", en);
-        Assert.Contains("0 MiB of dedicated VRAM in use across one graphics adapter", en);
-        Assert.Contains("does not identify its active adapter", en);
+        Assert.DoesNotContain("0 MiB of dedicated VRAM in use across one graphics adapter", en);
+        Assert.DoesNotContain("Windows dedicated-memory counter", en);
     }
 
     [Theory]
@@ -315,7 +318,7 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
     [InlineData("unrecognized", 1200, false)]
     [InlineData("nvidia-device-telemetry", -1, false)]
     [InlineData("nvidia-device-telemetry", 0, true)]
-    [InlineData("windows-system-dedicated-usage", 1200, true)]
+    [InlineData("windows-system-dedicated-usage", 1200, false)]
     public void Whole_adapter_usage_is_shown_only_for_observed_numbers_and_not_as_model_usage(
         string? source, int used, bool shown)
     {
@@ -336,7 +339,9 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
     public void Attested_whole_adapter_usage_is_visible_even_while_text_is_not_resident(
         string source, int used, string sourceLabel, string amount)
     {
-        var hardware = NvidiaHardware();
+        var hardware = source == "windows-system-dedicated-usage"
+            ? VulkanHardware(used == 0 ? "amd" : "intel", 0, DateTime.UnixEpoch)
+            : NvidiaHardware();
         hardware.TextLoad = null;
         hardware.DedicatedVramUsage = new RuntimeDedicatedVramUsage(used, source);
         string text = RuntimeHardwareAdvisorPresenter.Build(hardware, null, italian: false);
@@ -375,11 +380,13 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
         var hardware = new RuntimeManagerHardwareStatus
         {
             GpuInventoryAvailable = evidence != "incomplete", GpuInventorySource = "dxgi",
-            GpuAdapters = [new GpuAdapterStatus { VendorId = (uint)vendorId, DedicatedVideoMemoryBytes = dedicated }],
+            GpuAdapters = [new GpuAdapterStatus { Name = "Discrete fixture", VendorId = (uint)vendorId,
+                DedicatedVideoMemoryBytes = dedicated }],
             AcceleratorProfile = new RuntimeAcceleratorProfile
             {
                 Vendor = vendor, GpuPresent = true, AcceleratorEligible = evidence != "cpu",
-                SharedMemoryPrimary = evidence == "shared", Backend = "text-vulkan", DedicatedVideoMemoryBytes = dedicated
+                SharedMemoryPrimary = evidence == "shared", Backend = "text-vulkan", DedicatedVideoMemoryBytes = dedicated,
+                InventorySource = "dxgi", AdapterName = "Discrete fixture"
             },
             DedicatedVramUsage = evidence switch
             {
@@ -397,6 +404,59 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
         Assert.Equal(unavailable, it.Contains("VRAM dedicata non è disponibile", StringComparison.Ordinal));
         Assert.Equal(evidence == "zero", en.Contains("0 MiB of dedicated VRAM in use", StringComparison.Ordinal));
         Assert.DoesNotContain("1,024 MiB", en);
+    }
+
+    [Theory]
+    [InlineData("canonical zero", true)]
+    [InlineData("canonical positive", true)]
+    [InlineData("normalized name", true)]
+    [InlineData("legacy nested only", false)]
+    [InlineData("lost adapter", false)]
+    [InlineData("different name", false)]
+    [InlineData("same name sibling", false)]
+    [InlineData("different capacity", false)]
+    [InlineData("oversized usage", false)]
+    [InlineData("not discrete", false)]
+    [InlineData("known UMA", false)]
+    [InlineData("wrong vendor", false)]
+    public void AdvisorAndDiagnosticsUseTheSameWindowsDedicatedObservation(string scenario, bool shown)
+    {
+        var hardware = VulkanHardware("intel", 0, DateTime.UnixEpoch);
+        var selected = hardware.AcceleratorProfile!;
+        hardware.DedicatedVramUsage = new(scenario == "canonical zero" ? 0 : 1200, "windows-system-dedicated-usage");
+        switch (scenario)
+        {
+            case "normalized name": selected.AdapterName = "General   discrete ADAPTER"; break;
+            case "legacy nested only":
+                hardware.DedicatedVramUsage = null;
+                hardware.TextLoad = new() { VramUsedMib = 1200, VramUsedSource = "windows-system-dedicated-usage" };
+                break;
+            case "lost adapter": hardware.GpuAdapters.Clear(); break;
+            case "different name": hardware.GpuAdapters[0].Name = "Other adapter"; break;
+            case "same name sibling":
+                hardware.GpuAdapters.Add(new()
+                {
+                    Index = 1, Name = selected.AdapterName!, VendorId = 0x8086,
+                    DedicatedVideoMemoryBytes = selected.DedicatedVideoMemoryBytes
+                });
+                break;
+            case "different capacity": hardware.GpuAdapters[0].DedicatedVideoMemoryBytes--; break;
+            case "oversized usage": hardware.DedicatedVramUsage = new(int.MaxValue, "windows-system-dedicated-usage"); break;
+            case "not discrete":
+                hardware.GpuAdapters[0].DedicatedVideoMemoryBytes = selected.DedicatedVideoMemoryBytes = 1L << 30;
+                break;
+            case "known UMA": hardware.GpuAdapters[0].Name = selected.AdapterName = "Intel Iris Xe Graphics"; break;
+            case "wrong vendor": hardware.GpuAdapters[0].VendorId = 0x1002; break;
+        }
+
+        var snapshot = new ResourceSnapshot();
+        ResourceHardwareSnapshotMapper.Apply(snapshot, hardware);
+        string diagnostic = ResourceHardwareSnapshotMapper.DescribeDedicatedUsage(snapshot, false);
+        string advisor = RuntimeHardwareAdvisorPresenter.Build(hardware, null, false);
+        Assert.Equal(shown, diagnostic.Contains("last Core sample for the adapter", StringComparison.Ordinal));
+        Assert.Equal(shown, advisor.Contains("Windows dedicated-memory counter", StringComparison.Ordinal));
+        Assert.DoesNotContain("MiB of dedicated VRAM in use", RuntimeHardwareAdvisorPresenter.Build(
+            new RuntimeManagerHardwareStatus { GpuAdapters = hardware.GpuAdapters }, null, false));
     }
 
     [Fact]

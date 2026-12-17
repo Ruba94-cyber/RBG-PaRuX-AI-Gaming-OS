@@ -13,7 +13,7 @@ internal static class RuntimeHardwareAdvisorPresenter
     {
         string T(string en, string it) => italian ? it : en;
         var culture = CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US");
-        if (CompleteInventory(hardware) is not { } adapters)
+        if (ResourceHardwareSnapshotMapper.CompleteDxgiInventory(hardware) is not { } adapters)
             return T("Complete physical GPU inventory unavailable.", "Inventario completo delle GPU fisiche non disponibile.");
 
         GpuAdapterStatus[] physical = adapters.Where(adapter => !adapter.IsSoftware).ToArray();
@@ -39,25 +39,16 @@ internal static class RuntimeHardwareAdvisorPresenter
                     || char.GetUnicodeCategory(character) is UnicodeCategory.Format or UnicodeCategory.LineSeparator
                         or UnicodeCategory.ParagraphSeparator)
                 ? label.Trim() : T("Graphics adapter", "Adattatore grafico");
-            lines.Add(name + T(" · dedicated video: ", " · video dedicata: ") + Capacity(adapter.DedicatedVideoMemoryBytes)
+            bool sharedPrimary = GpuMemoryTopology.IsSharedMemoryPrimary(adapter);
+            string videoMemory = sharedPrimary
+                ? T(" · Windows video reservation (part of system RAM, not dedicated VRAM): ",
+                    " · riserva video Windows (parte della RAM di sistema, non VRAM dedicata): ")
+                : T(" · dedicated video: ", " · video dedicata: ");
+            lines.Add(name + videoMemory + Capacity(adapter.DedicatedVideoMemoryBytes)
                 + T(" · dedicated system: ", " · di sistema dedicata: ") + Capacity(adapter.DedicatedSystemMemoryBytes)
                 + T(" · shared system limit: ", " · limite di sistema condiviso: ") + Capacity(adapter.SharedSystemMemoryBytes));
         }
         return string.Join("\n", lines);
-    }
-
-    // The capacity details and advice must agree on whether the same
-    // snapshot is a complete, usable Windows inventory.
-    private static IReadOnlyList<GpuAdapterStatus>? CompleteInventory(RuntimeManagerHardwareStatus? hardware)
-    {
-        if (hardware is not { GpuInventoryAvailable: true, GpuInventorySource: "dxgi",
-                GpuAdapters: { Count: <= 64 } adapters } || !string.IsNullOrEmpty(hardware.GpuInventoryError)
-            || adapters.Any(adapter => adapter is null || adapter.Index < 0 || adapter.DedicatedVideoMemoryBytes < 0
-                || adapter.DedicatedSystemMemoryBytes < 0 || adapter.SharedSystemMemoryBytes < 0)
-            || adapters.Select(adapter => adapter.Index).Distinct().Count() != adapters.Count)
-            return null;
-
-        return adapters;
     }
 
     internal static string Build(RuntimeManagerHardwareStatus hardware, RuntimePerformanceProfileSelection? savedBenchmark, bool italian)
@@ -71,7 +62,7 @@ internal static class RuntimeHardwareAdvisorPresenter
         var recommendations = new List<string>();
 
         RuntimeAcceleratorProfile? accelerator = hardware.AcceleratorProfile;
-        var inventory = CompleteInventory(hardware);
+        var inventory = ResourceHardwareSnapshotMapper.CompleteDxgiInventory(hardware);
         bool inventoryComplete = inventory is not null;
         bool inventoryHasPhysicalGpu = inventory?.Any(adapter => !adapter.IsSoftware) == true;
         bool legacyProbeEvidence = hardware.VramTotalMib > 0
@@ -115,13 +106,16 @@ internal static class RuntimeHardwareAdvisorPresenter
             recommendations.Add(T("Hardware: GPU inventory is unavailable. GPU presence and the active inference backend are not confirmed.",
                 "Hardware: l’inventario GPU non è disponibile. La presenza di una GPU e il backend di inferenza attivo non sono confermati."));
 
-        // Older Core only provided observed usage inside TextLoad. A present
-        // but untrusted new observation must not borrow the old nested value.
+        // A newly projected Windows observation must bind to the exact
+        // selected discrete adapter. Never revive that counter from TextLoad.
+        // Legacy NVIDIA telemetry has its independent fallback contract.
         RuntimeDedicatedVramUsage? memory = hardware.DedicatedVramUsage;
-        if (memory is null && hardware.TextLoad is { VramUsedMib: int legacy, VramUsedSource: { } legacySource })
-            memory = new(legacy, legacySource);
+        if (memory is null && hardware.TextLoad is { VramUsedMib: int legacy, VramUsedSource: "nvidia-device-telemetry" })
+            memory = new(legacy, "nvidia-device-telemetry");
         if (!inventoryConflict && accelerator?.SharedMemoryPrimary != true &&
-            memory is { UsedMib: >= 0 and int used, Source: "nvidia-device-telemetry" or "windows-system-dedicated-usage" })
+            memory is { UsedMib: >= 0 and int used, Source: "nvidia-device-telemetry" or "windows-system-dedicated-usage" }
+            && (memory.Source == "nvidia-device-telemetry"
+                || ResourceHardwareSnapshotMapper.ReadSelectedWindowsDedicatedUsage(hardware, inventory) == used))
         {
             string amount = used.ToString("N0", culture);
             string source = memory.Source == "windows-system-dedicated-usage"
@@ -187,18 +181,14 @@ internal static class RuntimeHardwareAdvisorPresenter
     private static RuntimeDedicatedVramHeadroom? TryReadExactDedicatedBudget(IReadOnlyList<GpuAdapterStatus> inventory,
         RuntimeAcceleratorProfile selected, DateTime nowUtc)
     {
-        if (selected.AdapterName is not { Length: > 0 and <= 128 } name || string.IsNullOrWhiteSpace(name)
+        if (!ResourceHardwareSnapshotMapper.MatchesSelectedDiscreteWindowsAdapter(inventory, selected)
             || selected.DedicatedHeadroom is not { StatusCheckedUtc: { Kind: DateTimeKind.Utc } checkedUtc } sample
             || sample.RemainingBudgetBytes < 0 || sample.RemainingBudgetBytes > selected.DedicatedVideoMemoryBytes
             || nowUtc.Kind != DateTimeKind.Utc || checkedUtc == default || checkedUtc > nowUtc
             || nowUtc - checkedUtc > TimeSpan.FromSeconds(30))
             return null;
 
-        uint vendor = selected.Vendor == "amd" ? 0x1002u : 0x8086u;
-        GpuAdapterStatus[] candidates = inventory.Where(adapter => !adapter.IsSoftware && adapter.VendorId == vendor
-            && string.Equals(adapter.Name?.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-        return candidates is [var physical] && GpuMemoryTopology.IsNonNvidiaDiscreteMemoryTarget(physical)
-            && physical.DedicatedVideoMemoryBytes == selected.DedicatedVideoMemoryBytes ? sample : null;
+        return sample;
     }
 
 }
