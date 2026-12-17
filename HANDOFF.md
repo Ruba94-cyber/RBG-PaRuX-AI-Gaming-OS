@@ -1,3 +1,9 @@
+## 2026-12-17 — Find exact challengers in the existing measured shortlist
+
+The existing read-only measured shortlist now searches complete revision and SHA-256 pins, or a publisher path fragment. Matching pins remain separate choices. The selected-file detail shows the publisher path, not the local file or URL. Focused source-linked checks passed 10/10 vs 3/10; three edited C# files parsed cleanly and release-plan contracts passed 7/7. Live WinUI, downloads, benchmark and hardware remain NOT RUN. AUTO unchanged.
+
+Base `2261ff8e7`.
+
 ## 2026-12-17 — Find exact saved storyboard scenes by title from general Chat
 
 The current saved text storyboard can be searched by a quoted part of a title in the general Chat. The exact current-history checkpoint is rechecked and results show only saved positions and titles. Invalid Unicode requests are refused and malformed saved titles do not suppress valid matches. There is no model request, rendering, or new button. Source-linked checks passed 134/134 vs 132/134 with the new Unicode guard removed; all four complete C# files parsed cleanly and release-plan contracts passed 7/7. Windows UI, history and actual rendering remain NOT RUN.

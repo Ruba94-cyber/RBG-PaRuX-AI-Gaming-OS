@@ -157,6 +157,7 @@ internal sealed class DiscoverMeasuredShortlistScope
         string size = target.LocalFile.SizeBytes.ToString("D", CultureInfo.InvariantCulture);
         return target.RepoId + " · " + target.LocalFile.FileName
             + (italian ? "\nDimensione esatta: " : "\nExact size: ") + size + " bytes"
+            + (italian ? "\nPercorso nel repository: " : "\nRepository file: ") + target.RepoFilePath
             + (italian ? "\nRevisione del fornitore: " : "\nPublisher revision: ") + target.Revision
             + "\nSHA-256: " + target.Sha256;
     }
@@ -170,10 +171,16 @@ internal sealed class DiscoverMeasuredShortlistScope
     {
         string text = filter.Trim();
         if (text.Length > ChoiceFilterLimit) return ([], false);
-        DiscoverSpeedTarget[] matches = choices
-            .Where(target => text.Length == 0 || target.RepoId.Contains(text, StringComparison.OrdinalIgnoreCase)
-                || target.LocalFile.FileName.Contains(text, StringComparison.OrdinalIgnoreCase))
-            .Take(ChoiceLimit + 1).ToArray();
+        bool exactPin = ModelRevisionIdentity.IsValid(text);
+        // Full pin searches cannot match unrelated names containing those bytes.
+        // Partial text still filters the human-readable repository and filenames.
+        bool Matches(DiscoverSpeedTarget target) => exactPin
+            ? string.Equals(text, target.Revision, StringComparison.OrdinalIgnoreCase)
+                || (text.Length == 64 && string.Equals(text, target.Sha256, StringComparison.OrdinalIgnoreCase))
+            : text.Length == 0 || target.RepoId.Contains(text, StringComparison.OrdinalIgnoreCase)
+                || target.LocalFile.FileName.Contains(text, StringComparison.OrdinalIgnoreCase)
+                || target.RepoFilePath.Contains(text, StringComparison.OrdinalIgnoreCase);
+        DiscoverSpeedTarget[] matches = choices.Where(Matches).Take(ChoiceLimit + 1).ToArray();
         return (matches.Take(ChoiceLimit).ToArray(), matches.Length > ChoiceLimit);
     }
 

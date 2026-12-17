@@ -3228,7 +3228,7 @@ namespace PaRuX.Views
                 matchingKeys, key => GetPinnedShortlistChallenger(key));
             var secondFilter = new TextBox
             {
-                Header = StartItalian ? "Filtra secondo candidato per repository o file" : "Filter second challenger by repository or file",
+                Header = StartItalian ? "Filtra per repository, file, revisione completa o SHA-256" : "Filter by repository, file, full revision or SHA-256",
                 MaxLength = DiscoverMeasuredShortlistScope.ChoiceFilterLimit,
                 Visibility = otherChoices.Length > 0 ? Visibility.Visible : Visibility.Collapsed
             };

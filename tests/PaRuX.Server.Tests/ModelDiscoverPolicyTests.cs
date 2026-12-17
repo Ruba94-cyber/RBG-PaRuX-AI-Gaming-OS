@@ -205,20 +205,22 @@ public sealed class ModelDiscoverPolicyTests
     }
 
     [Theory]
-    [InlineData(false, "Exact size:", "Publisher revision:")]
-    [InlineData(true, "Dimensione esatta:", "Revisione del fornitore:")]
+    [InlineData(false, "Exact size:", "Publisher revision:", "Repository file:")]
+    [InlineData(true, "Dimensione esatta:", "Revisione del fornitore:", "Percorso nel repository:")]
     public void Shortlist_picker_shows_the_full_publisher_pin_but_no_local_path_or_url(
-        bool italian, string sizeLabel, string revisionLabel)
+        bool italian, string sizeLabel, string revisionLabel, string pathLabel)
     {
         var file = ShortlistReceipt("exact", 'a', "job").Target;
         file = file with
         {
             LocalFile = file.LocalFile with { SizeBytes = 17_182_345_678, FilePath = "/fixture/private/exact.gguf" },
-            PinnedUrl = "https://fixture.invalid/checkpoint"
+            PinnedUrl = "https://fixture.invalid/checkpoint",
+            RepoFilePath = "quantized/nested/exact.gguf"
         };
         string actual = DiscoverMeasuredShortlistScope.DescribeSelectedFile(file, italian);
         Assert.Equal(file.RepoId + " · " + file.LocalFile.FileName + "\n" + sizeLabel + " 17182345678 bytes"
-            + "\n" + revisionLabel + " " + file.Revision + "\nSHA-256: " + file.Sha256, actual);
+            + "\n" + pathLabel + " " + file.RepoFilePath + "\n" + revisionLabel + " " + file.Revision
+            + "\nSHA-256: " + file.Sha256, actual);
         Assert.DoesNotContain(file.LocalFile.FilePath, actual);
         Assert.DoesNotContain(file.PinnedUrl, actual);
     }
@@ -236,6 +238,7 @@ public sealed class ModelDiscoverPolicyTests
         Assert.True(begin >= 0 && end > begin);
         string picker = view[begin..end];
         Assert.Contains("DescribeSelectedFile(first, StartItalian)", picker);
+        Assert.Contains("Filter by repository, file, full revision or SHA-256", picker);
         Assert.Contains("options.SelectedItem is ComboBoxItem { Tag: DiscoverSpeedTarget second }", picker);
         Assert.Contains("? DiscoverMeasuredShortlistScope.DescribeSelectedFile(second, StartItalian) : string.Empty;", picker);
         Assert.Contains("options.SelectedItem = choiceInvalidated ? null : noSecond;\n                ShowSecondDetails();", picker);
@@ -266,6 +269,45 @@ public sealed class ModelDiscoverPolicyTests
         Assert.Same(last, Assert.Single(filtered));
         Assert.False(filteredHasMore);
         Assert.Empty(DiscoverMeasuredShortlistScope.FilterChoices(eligible, new string('a', 161)).Items);
+    }
+
+    [Theory]
+    [InlineData("path", 40)]
+    [InlineData("digest", 40)]
+    [InlineData("revision", 40)]
+    [InlineData("revision", 64)]
+    public void Shortlist_filter_finds_exact_pinned_challengers_beyond_the_visible_cap(string query, int revisionLength)
+    {
+        var exact = ShortlistReceipt("exact", 'b', "job").Target with
+        {
+            Revision = new string('a', revisionLength),
+            RepoFilePath = "publisher-directory/Q5/exact.gguf"
+        };
+        var otherRevision = ShortlistReceipt("different", 'c', "job").Target with
+        {
+            RepoId = "publisher/" + exact.Revision,
+            RepoFilePath = "other-directory/" + exact.Sha256 + ".gguf"
+        };
+        var eligible = Enumerable.Range(0, 52)
+            .Select(i => ShortlistReceipt("candidate-" + i, 'c', "job").Target)
+            .Append(otherRevision).Append(exact).ToArray();
+
+        Assert.DoesNotContain(exact, DiscoverMeasuredShortlistScope.FilterChoices(eligible, "").Items);
+        string filter = query switch
+        {
+            "path" => " PUBLISHER-DIRECTORY/Q5 ",
+            "digest" => exact.Sha256.ToUpperInvariant(),
+            "revision" => exact.Revision.ToUpperInvariant(),
+            _ => throw new ArgumentOutOfRangeException(nameof(query)),
+        };
+        var result = DiscoverMeasuredShortlistScope.FilterChoices(eligible, filter);
+        Assert.Same(exact, Assert.Single(result.Items));
+        Assert.False(result.HasMore);
+
+        // Two real pins with the same revision stay separate options, not an implicit selection.
+        var sameRevision = otherRevision with { Revision = exact.Revision };
+        Assert.Equal(new[] { exact, sameRevision },
+            DiscoverMeasuredShortlistScope.FilterChoices([exact, sameRevision], exact.Revision).Items);
     }
 
     [Theory]
