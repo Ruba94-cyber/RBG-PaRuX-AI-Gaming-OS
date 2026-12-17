@@ -72,7 +72,11 @@ public static class RuntimeLaunchOptimizer
             // A profile measured on an idle GPU must still fit the VRAM that is free now: with a game open
             // (measured: 12.3 GB profile + a 4 GB game saturated 16 GB) the launch planner shrinks it.
             LaunchPlanContext? tunedPlan = planLaunch
-                ? planContext ?? await BuildPlanContextAsync(modelPath, hasCuda, inventory, WithReclaimable(await ResolveLiveFreeDedicatedBytesAsync(inventory, ct).ConfigureAwait(false), reclaimableDedicatedBytes, inventory), runtimeTag, ct).ConfigureAwait(false)
+                ? planContext ?? (hasCuda
+                    ? await BuildPlanContextAsync(modelPath, hasCuda, inventory, WithReclaimable(
+                        await ResolveLiveFreeDedicatedBytesAsync(inventory, ct).ConfigureAwait(false), reclaimableDedicatedBytes, inventory),
+                        runtimeTag, ct).ConfigureAwait(false)
+                    : null) // A saved Vulkan ordinal alone is not today's dedicated-memory witness.
                 : null;
             return Finalize(
                 modelPath,
@@ -134,7 +138,10 @@ public static class RuntimeLaunchOptimizer
             // identical decode throughput. See RuntimeLaunchOptimizerParallelTests.
             profile.ParallelSlots = 0;
             LaunchPlanContext? vulkanPlan = planLaunch
-                ? planContext ?? await BuildPlanContextAsync(modelPath, hasCuda, inventory, WithReclaimable(await ResolveLiveFreeDedicatedBytesAsync(inventory, ct).ConfigureAwait(false), reclaimableDedicatedBytes, inventory), runtimeTag, ct).ConfigureAwait(false)
+                ? planContext ?? (deviceChoice.DedicatedPlanningObservation is { } observation
+                    ? await BuildPlanContextAsync(modelPath, hasCuda, inventory, freeDedicatedBytes: null,
+                        runtimeTag, ct, observation).ConfigureAwait(false)
+                    : null)
                 : null;
             return Finalize(modelPath, profile, "adaptive-default", workload, backend, runtimeTag, hardwareKey, vulkanPlan,
                 deviceChoice.Reason, deviceChoice.CpuFallback);
@@ -273,7 +280,8 @@ public static class RuntimeLaunchOptimizer
     /// whenever the model has no readable GGUF header, so a file the planner cannot reason about is never touched.
     /// </summary>
     private static async Task<LaunchPlanContext?> BuildPlanContextAsync(
-        string modelPath, bool hasCuda, GpuInventoryStatus inventory, long? freeDedicatedBytes, string runtimeTag, CancellationToken ct)
+        string modelPath, bool hasCuda, GpuInventoryStatus inventory, long? freeDedicatedBytes, string runtimeTag, CancellationToken ct,
+        VulkanDedicatedPlanningObservation? selectedVulkan = null)
     {
         try
         {
@@ -291,6 +299,17 @@ public static class RuntimeLaunchOptimizer
 
             LlamaServerCapabilities capabilities = await LlamaServerCapabilityProbe.GetAsync(
                 Path.Combine(runtimeDirectory, LocalAiPaths.LlamaServerExecutable), runtimeTag, ct).ConfigureAwait(false);
+
+            if (selectedVulkan is not null)
+            {
+                if (backend != "text-vulkan") return null;
+                var live = await selectedVulkan.ResolveAsync(new GpuInventoryService().GetStatus,
+                    CachedGpuPerformanceTelemetrySnapshotProvider.Shared, () => DateTime.UtcNow, ct).ConfigureAwait(false);
+                if (live is not { } actual) return null;
+                hardware = actual.Hardware with { SystemRamBytes = totalRam };
+                // The replaced process's reclaimed bytes have no matching Vulkan adapter witness.
+                freeDedicatedBytes = actual.FreeBytes;
+            }
 
             return new LaunchPlanContext(
                 LaunchHardware.From(hardware, freeDedicatedBytes, availableRam, CpuTopology.PhysicalCores(), Environment.ProcessorCount),

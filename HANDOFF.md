@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep Vulkan planning on the selected discrete adapter
+
+- BIC-04: Standard adaptive Vulkan planning obtains a current budget only after the existing complete device listing identifies the selected ordinal and the same exact discrete DXGI topology still holds before and after the sample. Unknown or ambiguous evidence retains baseline launch parameters; an observed zero remains a real value. No reclaimed memory is credited without an exact adapter. Existing Corporate and adaptive CUDA behavior are unchanged. This is planning evidence, not native runtime selection proof.
+- Validation against the patch on source matching 3d2bba1: 15/15 focused exact linked selector/topology/telemetry checks, versus 14/15 prior launch wiring with the additive helper. Seven plan contracts passed. Windows driver, eGPU, physical measurement/launch and resume: NOT RUN.
+
 ## 2026-12-17 — Compare signed update issue times in explicit UTC
 
 - BIC-07: The shared update verifier now accepts the explicit UTC issue timestamp emitted by the release tool and refuses missing or localized timezone declarations before evaluating the existing future-time bound. The signature, release package identity, consent and install policies are unchanged.

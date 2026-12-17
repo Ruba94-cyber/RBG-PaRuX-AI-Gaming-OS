@@ -33,7 +33,10 @@ internal static partial class VulkanDeviceSelector
 
     /// <summary>The outcome of a device choice. <see cref="Device"/> is null only when <see cref="CpuFallback"/> is true
     /// (every candidate failed its health probe), in which case the launch must use CPU arguments.</summary>
-    internal sealed record DeviceChoice(string? Device, string Reason, bool UsedFallback = false, bool CpuFallback = false, bool Discrete = false);
+    internal sealed record DeviceChoice(string? Device, string Reason, bool UsedFallback = false, bool CpuFallback = false, bool Discrete = false)
+    {
+        internal VulkanDedicatedPlanningObservation? DedicatedPlanningObservation { get; init; }
+    }
 
     [GeneratedRegex(@"^\s*Vulkan(?<i>\d+):\s*(?<name>.+?)\s*\((?<total>\d+)\s*MiB(?:,\s*(?<free>\d+)\s*MiB free)?", RegexOptions.CultureInvariant)]
     private static partial Regex DeviceLine();
@@ -56,7 +59,7 @@ internal static partial class VulkanDeviceSelector
         return devices;
     }
 
-    private static bool TryParseCorporateListing(string? output, out List<VulkanDevice> devices)
+    private static bool TryParseCompleteListing(string? output, out List<VulkanDevice> devices)
     {
         devices = [];
         const int maxListingChars = 256 * 1024;
@@ -365,6 +368,8 @@ internal static partial class VulkanDeviceSelector
                     : CorporateListingUnavailable();
             string key = RuntimeKey(exe);
             List<VulkanDevice>? devices = null;
+            List<VulkanDevice>? freshComplete = null;
+            DateTime freshStarted = default;
             lock (CacheLock)
                 if (plannedAdapter is null && Cache.TryGetValue(key, out var cached)
                     && DateTime.UtcNow - cached.FetchedUtc <= (cached.Devices.Count > 0 ? ListingFreshness : TimeSpan.FromMinutes(2)))
@@ -373,15 +378,20 @@ internal static partial class VulkanDeviceSelector
             {
                 try
                 {
-                    string output = ListDevicesOverrideForTests != null
-                        ? await ListDevicesOverrideForTests(exe, ct).ConfigureAwait(false)
-                        : await ListDevicesAsync(exe, ct, requireSuccess: plannedAdapter is not null).ConfigureAwait(false);
+                    freshStarted = DateTime.UtcNow;
+                    (string output, bool succeeded) = ListDevicesOverrideForTests != null
+                        ? (await ListDevicesOverrideForTests(exe, ct).ConfigureAwait(false), true)
+                        : await ListDevicesAsync(exe, ct).ConfigureAwait(false);
                     if (plannedAdapter is not null)
                     {
                         ct.ThrowIfCancellationRequested();
-                        if (!TryParseCorporateListing(output, out devices)) return CorporateListingUnavailable();
+                        if (!succeeded || !TryParseCompleteListing(output, out devices)) return CorporateListingUnavailable();
                     }
-                    else devices = ParseDevices(output);
+                    else
+                    {
+                        devices = ParseDevices(output);
+                        if (succeeded && TryParseCompleteListing(output, out var complete)) freshComplete = complete;
+                    }
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested) { devices = []; }
                 catch (Exception) when (!ct.IsCancellationRequested) { devices = []; }
@@ -393,9 +403,13 @@ internal static partial class VulkanDeviceSelector
             // adapter. Corporate admission already uses its per-model DXGI
             // adapter cooldown; an ordinary failure must not block a
             // separately memory-checked adapter now reusing that ordinal.
-            return plannedAdapter is null
-                ? Select(devices, inventory, requiredMib, null, d => !IsMarkedFailed(d))
-                : SelectForPlannedAdapter(devices, inventory, plannedAdapter, requiredMib, userDevice, isHealthy: null);
+            if (plannedAdapter is not null)
+                return SelectForPlannedAdapter(devices, inventory, plannedAdapter, requiredMib, userDevice, isHealthy: null);
+            DeviceChoice choice = Select(devices, inventory, requiredMib, null, d => !IsMarkedFailed(d));
+            return freshComplete is not null && !choice.UsedFallback && !choice.CpuFallback
+                ? choice with { DedicatedPlanningObservation = VulkanDedicatedPlanningObservation.Capture(
+                    inventory, freshComplete, choice.Device, freshStarted) }
+                : choice;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch
@@ -438,7 +452,7 @@ internal static partial class VulkanDeviceSelector
     /// <summary>The value to pass to --device / -dev for a choice: the device, or "none" (no offload) when every device failed.</summary>
     internal static string ArgumentFor(DeviceChoice choice) => choice.Device ?? "none";
 
-    private static async Task<string> ListDevicesAsync(string exe, CancellationToken ct, bool requireSuccess)
+    private static async Task<(string Output, bool Succeeded)> ListDevicesAsync(string exe, CancellationToken ct)
     {
         using var process = new Process
         {
@@ -460,7 +474,7 @@ internal static partial class VulkanDeviceSelector
             Task<string> stderr = process.StandardError.ReadToEndAsync(timeout.Token);
             await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
             string output = await stdout.ConfigureAwait(false) + "\n" + await stderr.ConfigureAwait(false);
-            return !requireSuccess || process.ExitCode == 0 ? output : string.Empty;
+            return (output, process.ExitCode == 0);
         }
         catch
         {
