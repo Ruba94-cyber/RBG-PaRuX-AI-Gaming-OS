@@ -1,3 +1,9 @@
+## 2026-12-17 — Review shared input changes between saved workflow versions
+
+Default comparison shows where the exact literal shared-input marker was added, removed or repeated by saved step position. It uses the same ordinal nonrecursive match logic as expansion without supplying an input, reading values by default, dispatching, or changing authorizations. Exact focused saved/draft, comparison and wiring tests: 74/74 versus 68/71 comparable prior, three new helper-specific cases not applicable before. Release-plan contracts: 7/7. Live WinUI and workflow execution: NOT RUN.
+
+Base `e47ad3d83`.
+
 ## 2026-12-17 — Compare the original image with the current Chat canvas edit
 
 The existing canvas dialog offers Show original from the same bounded oriented bitmap and preserves its fit, placement and background selections. The original does not acquire save authority, and returning to the canvas redraws it under the existing exact visit and choice checks. Managed pixel, geometry and wiring checks: 112/112 (110 prior plus two new); three C# syntax checks passed. Release-plan contracts: 7/7. Live WinUI, file decode and save: NOT RUN.

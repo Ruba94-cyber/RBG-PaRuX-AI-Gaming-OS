@@ -277,6 +277,18 @@ internal static class WorkflowStepEditor
             }
             if (summary != null)
                 text.AppendLine().Append(position).Append(": ").Append(summary);
+            // Work strictly from saved goals: never expand input, show its
+            // contents, or imply any effect on a run. Show changed literal use
+            // in the default comparison without revealing either goal.
+            int? previousMarkers = i < before.Count ? WorkflowRunExpansion.CountInputPlaceholders(before[i].Goal) : null;
+            int? newerMarkers = i < after.Count ? WorkflowRunExpansion.CountInputPlaceholders(after[i].Goal) : null;
+            if (previousMarkers != newerMarkers && (previousMarkers > 0 || newerMarkers > 0))
+            {
+                string MissingOrCount(int? count) => count?.ToString() ?? T("[no step]", "[nessun passaggio]");
+                text.AppendLine().Append(position).Append(T(": shared-input markers in the saved goal: ",
+                        ": segnaposto per l’input condiviso nell’obiettivo salvato: "))
+                    .Append(MissingOrCount(previousMarkers)).Append(" → ").Append(MissingOrCount(newerMarkers)).Append('.');
+            }
             if (unchangedReferenceNotice != null)
                 text.AppendLine().Append(position).Append(": ").Append(unchangedReferenceNotice);
             if (unchangedWiringNotice != null)

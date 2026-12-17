@@ -270,6 +270,57 @@ public sealed class WorkflowSavedVersionComparisonTests
         Assert.Equal(new[] { second }, WorkflowStepEditor.ComparablePreviousVersions([third, second, first, alternate], third));
     }
 
+    [Theory]
+    [InlineData(false, "Step ", ": shared-input markers in the saved goal: ", "[no step]")]
+    [InlineData(true, "Passaggio ", ": segnaposto per l’input condiviso nell’obiettivo salvato: ", "[nessun passaggio]")]
+    public void Default_comparison_identifies_changes_to_literal_input_use_without_revealing_saved_goals(
+        bool italian, string position, string label, string absent)
+    {
+        var previous = Snapshot(Prior, null, 1);
+        var newer = Snapshot(Next, Prior, 2);
+        previous.Steps[0].Goal = "Private before {{INPUT}} {{ input }}";
+        newer.Steps[0].Goal = "Private after {{input}}{{input}}";
+        previous.Steps[1].Goal = "{{input}}";
+        newer.Steps[1].Goal = "{{input}} remains one marker";
+        previous.Steps[2].Goal = "Summarize {{input}}";
+        newer.Steps[2].Goal = "Summarize without external text";
+        newer.Steps.Add(new() { Goal = "Local revision of {{input}}" });
+        string summary = Assert.IsType<string>(WorkflowStepEditor.CompareSavedVersions(newer, previous, italian));
+
+        Assert.Contains(position + "1" + label + "0 → 2.", summary);
+        Assert.DoesNotContain(position + "2" + label, summary);
+        Assert.Contains(position + "3" + label + "1 → 0.", summary);
+        Assert.Contains(position + "4" + label + absent + " → 1.", summary);
+        Assert.DoesNotContain("Private", summary);
+        Assert.DoesNotContain("{{input}}", summary);
+        Assert.Equal("Private after {{input}}{{input}}", newer.Steps[0].Goal);
+    }
+
+    [Fact]
+    public void Nonconsecutive_comparison_distinguishes_removed_input_step_and_fails_closed_on_missing_lineage()
+    {
+        var previous = Snapshot(Prior, null, 1);
+        previous.Steps.Add(new() { Goal = "{{input}} or {{input}}" });
+        var middle = Snapshot(Next, Prior, 2);
+        var newer = Snapshot(new string('c', 32), Next, 3);
+
+        string diff = Assert.IsType<string>(WorkflowStepEditor.CompareSavedAncestorVersions(
+            [newer, middle, previous], newer, previous, false, showValues: true));
+        Assert.Contains("Step 4: shared-input markers in the saved goal: 2 → [no step].", diff);
+        Assert.Null(WorkflowStepEditor.CompareSavedAncestorVersions([newer, previous], newer, previous, false));
+    }
+
+    [Theory]
+    [InlineData("{{input}}{{input}}", 2)]
+    [InlineData("{ {{input}} } {{INPUT}} {{ input }}", 1)]
+    [InlineData("{{input} {{INPUT}} {{ input }}", 0)]
+    public void Comparison_count_uses_the_same_nonrecursive_ordinal_markers_as_core(string goal, int expected)
+    {
+        Assert.Equal(expected, WorkflowRunExpansion.CountInputPlaceholders(goal));
+        _ = WorkflowRunExpansion.ExpandGoal(goal, "{{input}}", out int actual);
+        Assert.Equal(expected, actual);
+    }
+
     [Fact]
     public void Value_reveal_is_explicit_read_only_and_rechecks_the_current_version_pair()
     {
