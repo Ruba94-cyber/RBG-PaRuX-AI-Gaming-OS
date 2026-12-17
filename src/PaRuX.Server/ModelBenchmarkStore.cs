@@ -47,7 +47,12 @@ public sealed class ModelBenchmarkStore
     public void MarkRunning(string id, string stage) => Update(id, "running", stage, null, 0, 0, null, null, null, false);
 
     public void Complete(string id, double tokensPerSecond, int generatedTokens, int repetitions, string? backend, string? hardwareKey) =>
-        Update(id, "completed", "Completed", tokensPerSecond, generatedTokens, repetitions, backend, hardwareKey, null, true);
+        Complete(id, tokensPerSecond, generatedTokens, repetitions, backend, hardwareKey, null);
+
+    internal void Complete(string id, double tokensPerSecond, int generatedTokens, int repetitions,
+        string? backend, string? hardwareKey, string? inputFileObservation) =>
+        Update(id, "completed", "Completed", tokensPerSecond, generatedTokens, repetitions, backend, hardwareKey,
+            null, true, inputFileObservation);
 
     public void Fail(string id, string error) => Update(id, "failed", "Failed", null, 0, 0, null, null, error, true);
 
@@ -91,7 +96,8 @@ public sealed class ModelBenchmarkStore
     }
 
     private void Update(string id, string status, string stage, double? tokensPerSecond,
-        int generatedTokens, int repetitions, string? backend, string? hardwareKey, string? error, bool terminal)
+        int generatedTokens, int repetitions, string? backend, string? hardwareKey, string? error, bool terminal,
+        string? inputFileObservation = null)
     {
         EnsureSchema();
         using SqliteConnection connection = Open();
@@ -99,7 +105,7 @@ public sealed class ModelBenchmarkStore
         command.CommandText = """
             UPDATE benchmark_runs SET status=$status, stage=$stage, tokens_per_second=$tps,
                 generated_tokens=$tokens, repetitions=$repetitions, backend=$backend,
-                hardware_key=$hardware, error=$error,
+                hardware_key=$hardware, error=$error, input_file_observation=$input,
                 completed_utc=$completed WHERE id=$id;
             """;
         command.Parameters.AddWithValue("$id", id);
@@ -111,6 +117,7 @@ public sealed class ModelBenchmarkStore
         command.Parameters.AddWithValue("$backend", (object?)backend ?? DBNull.Value);
         command.Parameters.AddWithValue("$hardware", (object?)hardwareKey ?? DBNull.Value);
         command.Parameters.AddWithValue("$error", (object?)error ?? DBNull.Value);
+        command.Parameters.AddWithValue("$input", (object?)inputFileObservation ?? DBNull.Value);
         command.Parameters.AddWithValue("$completed", terminal ? DateTime.UtcNow.ToString("O") : DBNull.Value);
         command.ExecuteNonQuery();
     }
@@ -130,7 +137,7 @@ public sealed class ModelBenchmarkStore
                     status TEXT NOT NULL, stage TEXT NOT NULL, automatic INTEGER NOT NULL,
                     tokens_per_second REAL NULL, generated_tokens INTEGER NOT NULL DEFAULT 0,
                     repetitions INTEGER NOT NULL DEFAULT 0, backend TEXT NULL, hardware_key TEXT NULL, error TEXT NULL,
-                    started_utc TEXT NOT NULL, completed_utc TEXT NULL
+                    started_utc TEXT NOT NULL, completed_utc TEXT NULL, input_file_observation TEXT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_benchmark_model_started
                     ON benchmark_runs(model_path, started_utc DESC);
@@ -140,8 +147,27 @@ public sealed class ModelBenchmarkStore
                 """;
             command.Parameters.AddWithValue("$now", DateTime.UtcNow.ToString("O"));
             command.ExecuteNonQuery();
+            EnsureInputObservationColumn(connection);
             _initialized = true;
         }
+    }
+
+    private static void EnsureInputObservationColumn(SqliteConnection connection)
+    {
+        // The check and additive change are serialized across reopened stores.
+        using SqliteTransaction migration = connection.BeginTransaction(deferred: false);
+        using SqliteCommand column = connection.CreateCommand();
+        column.Transaction = migration;
+        column.CommandText = "PRAGMA table_info(benchmark_runs)";
+        bool exists = false;
+        using (SqliteDataReader reader = column.ExecuteReader())
+            while (reader.Read()) exists |= reader.GetString(1) == "input_file_observation";
+        if (!exists)
+        {
+            column.CommandText = "ALTER TABLE benchmark_runs ADD COLUMN input_file_observation TEXT NULL";
+            column.ExecuteNonQuery();
+        }
+        migration.Commit();
     }
 
     private SqliteConnection Open()
@@ -192,6 +218,8 @@ public sealed class ModelBenchmarkStore
         Repetitions = reader.GetInt32(reader.GetOrdinal("repetitions")),
         Backend = reader.IsDBNull(reader.GetOrdinal("backend")) ? null : reader.GetString(reader.GetOrdinal("backend")),
         HardwareKey = reader.IsDBNull(reader.GetOrdinal("hardware_key")) ? null : reader.GetString(reader.GetOrdinal("hardware_key")),
+        InputFileObservation = reader.IsDBNull(reader.GetOrdinal("input_file_observation")) ? null
+            : reader.GetString(reader.GetOrdinal("input_file_observation")),
         Error = reader.IsDBNull(reader.GetOrdinal("error")) ? null : reader.GetString(reader.GetOrdinal("error")),
         StartedUtc = DateTime.Parse(reader.GetString(reader.GetOrdinal("started_utc")), null, System.Globalization.DateTimeStyles.RoundtripKind),
         CompletedUtc = reader.IsDBNull(reader.GetOrdinal("completed_utc")) ? null : DateTime.Parse(reader.GetString(reader.GetOrdinal("completed_utc")), null, System.Globalization.DateTimeStyles.RoundtripKind)

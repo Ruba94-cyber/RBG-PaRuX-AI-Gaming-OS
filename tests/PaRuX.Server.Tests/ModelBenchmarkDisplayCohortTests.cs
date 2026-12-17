@@ -7,6 +7,7 @@ namespace PaRuX.Server.Tests;
 public sealed class ModelBenchmarkDisplayCohortTests
 {
     private static readonly DateTime Start = new(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+    private static readonly string FileStamp = ModelBenchmarkInput.SingleFileObservation(16, Start, Start)!;
     private static readonly string Path = System.IO.Path.GetFullPath("synthetic-cable-label.gguf");
 
     private static ModelBenchmarkRun Observation(int hour, double rate, int tokens = 128, int repeats = 3,
@@ -14,7 +15,8 @@ public sealed class ModelBenchmarkDisplayCohortTests
     {
         ModelPath = path ?? Path, Id = hour.ToString(), StartedUtc = Start.AddHours(hour),
         CompletedUtc = Start.AddHours(hour).AddMinutes(1), Backend = "CUDA", HardwareKey = key,
-        GeneratedTokens = tokens, Repetitions = repeats, Status = status, TokensPerSecond = rate
+        GeneratedTokens = tokens, Repetitions = repeats, Status = status, TokensPerSecond = rate,
+        InputFileObservation = FileStamp
     };
 
     [Fact]
@@ -22,7 +24,7 @@ public sealed class ModelBenchmarkDisplayCohortTests
     {
         var failed = Observation(9, 900, status: "failed");
         var expectedLatest = Observation(6, 32);
-        var summary = ModelBenchmarkService.DescribeSavedSpeed(Path, "Synthetic", 16, Start, Start.AddHours(10),
+        var summary = ModelBenchmarkService.DescribeSavedSpeed(Path, "Synthetic", 16, Start, Start.AddHours(10), FileStamp,
             [failed, expectedLatest, Observation(5, 400, tokens: 64), Observation(4, 800, repeats: 5),
              Observation(3, 300, key: "CUDA | other"), Observation(2, 28), Observation(1, 500, path: Path + ".copy")]);
         Assert.Same(failed, summary.LastRun);
@@ -43,10 +45,15 @@ public sealed class ModelBenchmarkDisplayCohortTests
     [InlineData("missing-device")]
     [InlineData("empty-device")]
     [InlineData("nonfinite")]
+    [InlineData("legacy-without-stamp")]
+    [InlineData("malformed-stamp")]
+    [InlineData("unobserved-current-file")]
+    [InlineData("creation-change")]
     public void Unconfirmed_evidence_remains_visible_as_attempt_but_not_measured_speed(string boundary)
     {
         var run = Observation(1, 30);
         DateTime wrote = Start;
+        string? fileObservation = FileStamp;
         switch (boundary)
         {
             case "before-file": wrote = Start.AddHours(1).AddTicks(1); break;
@@ -57,8 +64,12 @@ public sealed class ModelBenchmarkDisplayCohortTests
             case "missing-device": run.HardwareKey = "CUDA | unknown"; break;
             case "empty-device": run.HardwareKey = "CUDA | "; break;
             case "nonfinite": run.TokensPerSecond = double.PositiveInfinity; break;
+            case "legacy-without-stamp": run.InputFileObservation = null; break;
+            case "malformed-stamp": run.InputFileObservation = "invalid"; break;
+            case "unobserved-current-file": fileObservation = null; break;
+            case "creation-change": fileObservation = ModelBenchmarkInput.SingleFileObservation(16, Start, Start.AddTicks(1)); break;
         }
-        var summary = ModelBenchmarkService.DescribeSavedSpeed(Path, "Synthetic", 16, wrote, Start.AddHours(2), [run]);
+        var summary = ModelBenchmarkService.DescribeSavedSpeed(Path, "Synthetic", 16, wrote, Start.AddHours(2), fileObservation, [run]);
         Assert.Same(run, summary.LastRun);
         Assert.Null(summary.LastMeasuredUtc);
         Assert.Null(summary.AverageTokensPerSecond);
@@ -72,7 +83,7 @@ public sealed class ModelBenchmarkDisplayCohortTests
     [InlineData("wrong-file", false)]
     public void Installed_list_reuses_only_an_agreeing_file_observation(string variation, bool expected)
     {
-        var summary = ModelBenchmarkService.DescribeSavedSpeed(Path, "Synthetic", 16, Start, Start.AddHours(2), [Observation(1, 25)]);
+        var summary = ModelBenchmarkService.DescribeSavedSpeed(Path, "Synthetic", 16, Start, Start.AddHours(2), FileStamp, [Observation(1, 25)]);
         var installed = new ManagedModelInfo {
             FilePath = variation == "wrong-file" ? Path + ".copy" : Path,
             SizeBytes = variation == "different-size" ? 17 : 16,

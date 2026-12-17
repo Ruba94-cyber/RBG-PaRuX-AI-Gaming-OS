@@ -39,6 +39,33 @@ public sealed class ModelBenchmarkServiceTests : IDisposable
         Assert.Equal(1, summary.CompletedRunCount);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reopening_history_only_reuses_the_measured_file_observation(bool substitute)
+    {
+        var runner = new FakeRunner(new ModelBenchmarkMeasurement(31.75, 128, 3, "CUDA", "CUDA | Fixture GPU"));
+        DateTime previousWrite = DateTime.UtcNow.AddDays(-4);
+        File.SetLastWriteTimeUtc(_modelPath, previousWrite);
+        var first = new ModelBenchmarkService(new ModelBenchmarkStore(_directory), runner);
+        var created = first.Start(new ModelBenchmarkRequest { ModelPath = _modelPath });
+        var measured = await WaitAsync(first, created.Id);
+        Assert.Equal("completed", measured.Status);
+        if (substitute)
+        {
+            File.WriteAllBytes(_modelPath, [5, 6, 7, 8, 9]);
+            File.SetLastWriteTimeUtc(_modelPath, previousWrite.AddDays(-2));
+        }
+
+        var restarted = new ModelBenchmarkService(new ModelBenchmarkStore(_directory),
+            new FakeRunner(new InvalidOperationException("No new measurement was requested.")));
+        var row = Assert.Single(restarted.ListModels(), model => model.ModelPath == _modelPath);
+        Assert.Equal(created.Id, row.LastRun?.Id);
+        Assert.Equal(31.75, row.LastRun?.TokensPerSecond);
+        Assert.Equal(substitute ? null : 31.75, row.AverageTokensPerSecond);
+        Assert.Equal(substitute ? 0 : 1, row.CompletedRunCount);
+    }
+
     [Fact]
     public async Task Automatic_post_download_run_is_identified_as_automatic()
     {

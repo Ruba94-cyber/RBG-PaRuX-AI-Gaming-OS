@@ -497,6 +497,8 @@ public sealed class ModelBenchmarkRun
     /// <summary>Stable description of the measured device/backend. Results from different
     /// hardware profiles are never averaged together.</summary>
     public string? HardwareKey { get; set; }
+    // Local benchmark custody only; not a public wire field or a cryptographic identity.
+    internal string? InputFileObservation { get; set; }
     public string? Error { get; set; }
     public DateTime StartedUtc { get; set; }
     public DateTime? CompletedUtc { get; set; }

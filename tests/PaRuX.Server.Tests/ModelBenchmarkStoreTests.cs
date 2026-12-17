@@ -42,6 +42,50 @@ public sealed class ModelBenchmarkStoreTests : IDisposable
     }
 
     [Fact]
+    public void Old_sqlite_receipts_migrate_without_backfilling_file_identity()
+    {
+        const string id = "fixture-id";
+        const string timestamp = "2026-12-01T10:00:00.0000000Z";
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "model-benchmarks.db");
+        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + path))
+        {
+            connection.Open();
+            using var old = connection.CreateCommand();
+            old.CommandText = """
+                CREATE TABLE benchmark_runs (
+                    id TEXT PRIMARY KEY, model_path TEXT NOT NULL, label TEXT NOT NULL,
+                    status TEXT NOT NULL, stage TEXT NOT NULL, automatic INTEGER NOT NULL,
+                    tokens_per_second REAL NULL, generated_tokens INTEGER NOT NULL DEFAULT 0,
+                    repetitions INTEGER NOT NULL DEFAULT 0, backend TEXT NULL, hardware_key TEXT NULL,
+                    error TEXT NULL, started_utc TEXT NOT NULL, completed_utc TEXT NULL
+                );
+                INSERT INTO benchmark_runs VALUES ($id, $model, 'fixture', 'completed', 'Completed', 0,
+                    30, 128, 3, 'CUDA', 'CUDA | fixture', NULL, $stamp, $stamp);
+                """;
+            old.Parameters.AddWithValue("$id", id);
+            old.Parameters.AddWithValue("$model", Path.GetFullPath("legacy-fixture.gguf"));
+            old.Parameters.AddWithValue("$stamp", timestamp);
+            old.ExecuteNonQuery();
+        }
+
+        var first = new ModelBenchmarkStore(_directory);
+        var legacy = Assert.IsType<ModelBenchmarkRun>(first.Get(id));
+        Assert.Equal(30, legacy.TokensPerSecond);
+        Assert.Null(legacy.InputFileObservation);
+        Assert.Equal("completed", legacy.Status);
+        var next = first.Create("fresh-fixture.gguf", "New", false);
+        DateTime utc = DateTime.Parse(timestamp, null, System.Globalization.DateTimeStyles.RoundtripKind);
+        string observation = ModelBenchmarkInput.SingleFileObservation(16, utc, utc)!;
+        first.Complete(next.Id, 41, 128, 3, "CUDA", "CUDA | fixture", observation);
+
+        var reopened = new ModelBenchmarkStore(_directory);
+        Assert.Equal(observation, reopened.Get(next.Id)?.InputFileObservation);
+        Assert.Null(reopened.Get(id)?.InputFileObservation);
+        Assert.DoesNotContain("file-meta-v1", System.Text.Json.JsonSerializer.Serialize(reopened.Get(next.Id)));
+    }
+
+    [Fact]
     public void A_run_left_in_progress_is_recovered_as_failed_after_restart()
     {
         var first = new ModelBenchmarkStore(_directory);

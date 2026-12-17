@@ -55,6 +55,8 @@ public sealed class ModelBenchmarkInputBindingTests : IDisposable
         var completed = await WaitAsync(service, Start(service, entry).Id);
         Assert.Equal("completed", completed.Status);
         Assert.Equal(45, completed.TokensPerSecond);
+        Assert.Null(completed.InputFileObservation);
+        Assert.Null(ModelBenchmarkInput.ReadSingleFileObservation(new FileInfo(entry)));
         Assert.Equal(entry, runner.LastPath);
     }
 

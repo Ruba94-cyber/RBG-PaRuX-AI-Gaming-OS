@@ -256,28 +256,29 @@ public sealed class ModelBenchmarkService : IModelDownloadCompletionHandler
 
     public IReadOnlyList<ModelBenchmarkSummary> ListModels()
     {
-        var paths = new Dictionary<string, (string Label, long Size, DateTime WriteUtc)>(StringComparer.OrdinalIgnoreCase);
+        var paths = new Dictionary<string, (string Label, long Size, DateTime WriteUtc, string? Observation)>(StringComparer.OrdinalIgnoreCase);
         AddModels(paths, LocalAiPaths.ModelsPath);
         AddModels(paths, ModelDownloadService.ModelsDirectory);
         var results = new List<ModelBenchmarkSummary>();
         DateTime observedUtc = DateTime.UtcNow;
-        foreach ((string path, (string label, long size, DateTime writeUtc)) in paths)
-            results.Add(DescribeSavedSpeed(path, label, size, writeUtc, observedUtc, _store.List(path)));
+        foreach ((string path, (string label, long size, DateTime writeUtc, string? observation)) in paths)
+            results.Add(DescribeSavedSpeed(path, label, size, writeUtc, observedUtc, observation, _store.List(path)));
         return results.OrderBy(r => UsagePriority(r.Usage))
             .ThenBy(r => r.Label, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     // Display evidence only. Keep the existing routing history accessor separate.
     internal static ModelBenchmarkSummary DescribeSavedSpeed(string path, string label, long size,
-        DateTime writeUtc, DateTime observedUtc, IReadOnlyList<ModelBenchmarkRun> runs)
+        DateTime writeUtc, DateTime observedUtc, string? currentFileObservation, IReadOnlyList<ModelBenchmarkRun> runs)
     {
         var summary = new ModelBenchmarkSummary
         {
             ModelPath = path, Label = label, Usage = DescribeUsage(path), SizeBytes = size,
             LastRun = runs.FirstOrDefault(), ObservedModelWriteUtc = writeUtc
         };
-        if (size <= 0 || !IsUtc(writeUtc) || !IsUtc(observedUtc) || writeUtc > observedUtc) return summary;
+        if (currentFileObservation is null || size <= 0 || !IsUtc(writeUtc) || !IsUtc(observedUtc) || writeUtc > observedUtc) return summary;
         bool Measured(ModelBenchmarkRun run) => string.Equals(run.ModelPath, path, StringComparison.OrdinalIgnoreCase)
+            && run.InputFileObservation == currentFileObservation
             && run.Status == "completed" && run.TokensPerSecond is double speed && double.IsFinite(speed) && speed > 0
             && run.GeneratedTokens > 0 && run.Repetitions > 0 && Known(run.Backend) && Known(run.HardwareKey)
             && IsUtc(run.StartedUtc) && run.StartedUtc > writeUtc && run.CompletedUtc is DateTime completed
@@ -369,9 +370,9 @@ public sealed class ModelBenchmarkService : IModelDownloadCompletionHandler
                 _store.MarkRunning(id, "Running native llama-bench (128 generated tokens × 3)…");
                 cancellation.Token.ThrowIfCancellationRequested();
                 ModelBenchmarkMeasurement result = await _runner.RunAsync(path, cancellation.Token);
-                lease.RequireCurrent(cancellation.Token);
+                string? fileObservation = lease.CorroborateSingleFileObservation(cancellation.Token);
                 _store.Complete(id, result.TokensPerSecond, result.GeneratedTokens,
-                    result.Repetitions, result.Backend, result.HardwareKey);
+                    result.Repetitions, result.Backend, result.HardwareKey, fileObservation);
             }
             finally { _queue.Release(); }
         }
@@ -402,7 +403,7 @@ public sealed class ModelBenchmarkService : IModelDownloadCompletionHandler
         return path.StartsWith(root, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static void AddModels(Dictionary<string, (string Label, long Size, DateTime WriteUtc)> paths, string directory)
+    private static void AddModels(Dictionary<string, (string Label, long Size, DateTime WriteUtc, string? Observation)> paths, string directory)
     {
         if (!Directory.Exists(directory)) return;
         try
@@ -411,7 +412,7 @@ public sealed class ModelBenchmarkService : IModelDownloadCompletionHandler
             {
                 string full = Path.GetFullPath(file);
                 var info = new FileInfo(full);
-                paths.TryAdd(full, (Path.GetFileNameWithoutExtension(full), info.Length, info.LastWriteTimeUtc));
+                paths.TryAdd(full, (Path.GetFileNameWithoutExtension(full), info.Length, info.LastWriteTimeUtc, ModelBenchmarkInput.ReadSingleFileObservation(info)));
             }
         }
         catch { }

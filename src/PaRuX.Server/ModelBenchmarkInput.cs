@@ -101,8 +101,31 @@ internal sealed class ModelBenchmarkInput
         if (!_members.SequenceEqual(Capture(_entry)._members)) throw new InvalidDataException(ChangedMessage);
     }
 
+    // Versioned file metadata only, not a digest of model bytes or physical device identity.
+    internal static string? SingleFileObservation(long size, DateTime writeUtc, DateTime createdUtc) =>
+        size > 0 && writeUtc.Kind == DateTimeKind.Utc && createdUtc.Kind == DateTimeKind.Utc
+        && writeUtc > DateTime.UnixEpoch && createdUtc > DateTime.UnixEpoch
+            ? FormattableString.Invariant($"file-meta-v1:{size}:{writeUtc.Ticks}:{createdUtc.Ticks}") : null;
+
+    internal static string? ReadSingleFileObservation(FileInfo file)
+    {
+        if (GgufFileNaming.TryParseSplitPart(file.Name, out _) || !file.Exists
+            || (file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Offline
+                | FileAttributes.Device | (FileAttributes)0x00440000)) != 0)
+            return null;
+        return SingleFileObservation(file.Length, file.LastWriteTimeUtc, file.CreationTimeUtc);
+    }
+
     internal sealed class Lease(ModelBenchmarkInput input, List<FileStream> streams) : IDisposable
     {
+        internal string? CorroborateSingleFileObservation(CancellationToken ct)
+        {
+            RequireCurrent(ct);
+            if (input._members is not [var member]
+                || GgufFileNaming.TryParseSplitPart(member.Path, out _)) return null;
+            return SingleFileObservation(member.Size, member.WriteUtc, member.CreatedUtc);
+        }
+
         internal void RequireCurrent(CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
