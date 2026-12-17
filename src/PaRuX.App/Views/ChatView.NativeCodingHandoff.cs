@@ -920,7 +920,7 @@ namespace PaRuX.Views
         }
 
         private static Expander BuildSavedDiffChangedSearch(CodingHunkReviewPlanner.SavedDiffSnapshot snapshot,
-            Func<bool> current, Action retire)
+            ComboBox fileScope, Func<bool> current, Action retire)
         {
             var query = AutoId(new TextBox
             {
@@ -928,8 +928,8 @@ namespace PaRuX.Views
                 MaxLength = CodingHunkReviewPlanner.MaximumChangedTextFilterLength
             }, "Chat_CodingTask_SavedDiff_SearchInput");
             AutomationProperties.SetHelpText(query, T(
-                "Searches case-sensitive text on added and removed lines across all saved files. It never opens a source file.",
-                "Cerca distinguendo maiuscole e minuscole nelle righe aggiunte e rimosse di tutti i file salvati. Non apre i file sorgente."));
+                "Searches case-sensitive text on changed lines in the selected snapshot file or all saved files. It never opens a source file.",
+                "Cerca distinguendo maiuscole e minuscole nelle righe modificate del file selezionato o di tutti i file dello snapshot. Non apre i file sorgente."));
             var side = AutoId(new ComboBox { Header = T("Change type", "Tipo di modifica") },
                 "Chat_CodingTask_SavedDiff_SearchSide");
             side.Items.Add(T("Added and removed", "Aggiunte e rimozioni"));
@@ -976,9 +976,9 @@ namespace PaRuX.Views
             {
                 if (found is null || found.Results.Count == 0) return;
                 var match = found.Results[selected];
-                string side = match.IsAddition ? T("new line", "nuova riga") : T("old line", "vecchia riga");
+                string lineSide = match.IsAddition ? T("new line", "nuova riga") : T("old line", "vecchia riga");
                 status.Text = T($"Match {selected + 1} of {found.Total}", $"Risultato {selected + 1} di {found.Total}")
-                    + " · " + match.FileLabel + " · " + side + " " + match.Line;
+                    + " · " + match.FileLabel + " · " + lineSide + " " + match.Line;
                 if (found.Results.Count < found.Total)
                     status.Text += " · " + T($"Only the first {found.Results.Count} are shown.",
                         $"Sono visibili solo i primi {found.Results.Count}.");
@@ -990,6 +990,7 @@ namespace PaRuX.Views
             }
             query.TextChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };
             side.SelectionChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };
+            fileScope.SelectionChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };
             panel.Collapsed += (_, _) => { if (OwnsPanel()) ClearResults(); };
             find.Click += (_, _) =>
             {
@@ -1003,7 +1004,7 @@ namespace PaRuX.Views
                     _ => (CodingHunkReviewPlanner.SavedDiffSearchSide?)null
                 };
                 if (selectedSide is null) return;
-                found = snapshot.SearchChangedLines(query.Text, selectedSide.Value);
+                found = snapshot.SearchChangedLines(query.Text, selectedSide.Value, fileScope.SelectedIndex);
                 if (found is null)
                     status.Text = T("Enter valid literal text from one source line.", "Inserisci testo letterale valido di una sola riga sorgente.");
                 else if (found.Total == 0)
@@ -1138,7 +1139,7 @@ namespace PaRuX.Views
                     RenderSavedSnapshotView();
                 };
                 RenderSavedSnapshotView();
-                var searchPanel = snapshot is null ? null : BuildSavedDiffChangedSearch(snapshot, Current, Retire);
+                var searchPanel = snapshot is null ? null : BuildSavedDiffChangedSearch(snapshot, fileScope, Current, Retire);
                 dialog = new ContentDialog
                 {
                     XamlRoot = anchor, Title = T("Saved verified diff", "Diff verificato salvato"),

@@ -1,3 +1,8 @@
+## 2026-12-17 — Search only the selected file in a saved diff
+
+- BIC-09: Search can now combine the exact file selected in the saved diff picker with the additions/removals filter before counting and applying the result cap. Switching the file clears previous results. All-files remains the default; old/new coordinates stay intact and no working-tree file or Git process is opened.
+- Validation: 37/37 source-linked checks, including seven plan contracts. The isolated agent also checked semantic compilation of the exact review method before and after the patch using the actual planner and inert WinUI-shaped types, not a native WinUI build. Native editor and Windows interaction: NOT RUN.
+
 ## 2026-12-17 — Retire only the exact completed story render selection
 
 - Normal Chat automatically clears a completed storyboard's private resume checkpoint only if the exact ticket still matches in one write transaction. A replacement, changed digest, changed order or mode, malformed content, or retired visit cannot authorize clearing it. If the checkpoint cannot be retired, the app distinguishes already verified clips from unfinished cleanup and does not assemble anything. Deliberate explicit discard remains separate.

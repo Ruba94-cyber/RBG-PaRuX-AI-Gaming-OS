@@ -17,11 +17,12 @@ public sealed class CodingSavedDiffSearchWiringTests
         Assert.True(picker >= 0 && saved > picker);
         string search = view[picker..saved];
         int guard = search.IndexOf("if (!OwnsPanel() || !panel.IsExpanded", StringComparison.Ordinal);
-        int match = search.IndexOf("snapshot.SearchChangedLines(query.Text, selectedSide.Value)", StringComparison.Ordinal);
+        int match = search.IndexOf("snapshot.SearchChangedLines(query.Text, selectedSide.Value, fileScope.SelectedIndex)", StringComparison.Ordinal);
         Assert.True(guard >= 0 && match > guard);
         Assert.Contains("query.TextChanged", search);
         Assert.Contains("side.SelectedIndex = 0;", search);
         Assert.Contains("side.SelectionChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };", search);
+        Assert.Contains("fileScope.SelectionChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };", search);
         Assert.Contains("if (current()) return true;", search);
         Assert.Contains("previous.Click", search);
         Assert.Contains("next.Click", search);
@@ -33,7 +34,7 @@ public sealed class CodingSavedDiffSearchWiringTests
         Assert.DoesNotContain("await ", search);
         int accepted = view.IndexOf("string.Equals(expectedDiff, exact, StringComparison.Ordinal)", saved, StringComparison.Ordinal);
         int capture = view.IndexOf("CodingHunkReviewPlanner.ReadSavedDiffSnapshot(exact)", saved, StringComparison.Ordinal);
-        int use = view.IndexOf("BuildSavedDiffChangedSearch(snapshot, Current, Retire)", saved, StringComparison.Ordinal);
+        int use = view.IndexOf("BuildSavedDiffChangedSearch(snapshot, fileScope, Current, Retire)", saved, StringComparison.Ordinal);
         Assert.True(accepted >= 0 && capture > accepted && use > capture);
     }
 }

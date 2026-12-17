@@ -89,6 +89,28 @@ public sealed class CodingSavedDiffSearchTests
     }
 
     [Fact]
+    public void Selected_saved_file_and_change_type_are_applied_before_capping_results()
+    {
+        string earlier = File("early/page.cs", "@@ -1,160 +1,160 @@\n" + string.Concat(
+            Enumerable.Range(1, 160).Select(i => "-needle " + i + "\n"))
+            + string.Concat(Enumerable.Repeat("+replacement\n", 160)));
+        string later = File("later/page.cs",
+            "@@ -40,3 +40,3 @@\n context\n-needle before\n+needle after\n context\n");
+        var snapshot = Assert.IsType<CodingHunkReviewPlanner.SavedDiffSnapshot>(
+            CodingHunkReviewPlanner.ReadSavedDiffSnapshot(earlier + later));
+        Assert.Equal(161, snapshot.SearchChangedLines("needle", CodingHunkReviewPlanner.SavedDiffSearchSide.Removed)!.Total);
+        var chosen = snapshot.SearchChangedLines("needle", CodingHunkReviewPlanner.SavedDiffSearchSide.Removed,
+            fileScopeIndex: 2)!;
+        Assert.Equal(1, chosen.Total);
+        Assert.Equal(new("later/page.cs", 41, false, "-needle before", false), Assert.Single(chosen.Results));
+        Assert.Equal(0, snapshot.SearchChangedLines("needle", CodingHunkReviewPlanner.SavedDiffSearchSide.Added,
+            fileScopeIndex: 1)!.Total);
+        Assert.Null(snapshot.SearchChangedLines("needle", fileScopeIndex: -1));
+        Assert.Null(snapshot.SearchChangedLines("needle", fileScopeIndex: 3));
+        Assert.Null(CodingHunkReviewPlanner.ReadSavedDiffSnapshot(later)!.SearchChangedLines("needle", fileScopeIndex: 1));
+    }
+
+    [Fact]
     public void Queries_that_cannot_be_exact_one_line_and_unadmitted_snapshots_never_yield_results()
     {
         string valid = File("first.cs", "@@ -1 +1 @@\n-old\n+needle\n");

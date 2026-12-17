@@ -741,14 +741,19 @@ namespace PaRuX.Services
             }
 
             internal SavedDiffSearchResult? SearchChangedLines(string query,
-                SavedDiffSearchSide side = SavedDiffSearchSide.Both)
+                SavedDiffSearchSide side = SavedDiffSearchSide.Both, int fileScopeIndex = 0)
             {
                 if (!IsLiteralQuery(query) || side is not (SavedDiffSearchSide.Both or SavedDiffSearchSide.Added
-                    or SavedDiffSearchSide.Removed)) return null;
+                    or SavedDiffSearchSide.Removed) || fileScopeIndex < 0
+                    || (fileScopeIndex > 0 && (NavigationFiles is null || fileScopeIndex > NavigationFiles.Count))) return null;
+                // The picker and this filter share the same admitted, ordinal file identities.
+                string? selectedFile = fileScopeIndex == 0 ? null : NavigationFiles![fileScopeIndex - 1].Path;
                 int total = 0;
                 var results = new List<SavedDiffChangedLine>();
                 foreach (CodingReviewHunk hunk in _hunks)
                 {
+                    if (selectedFile is not null && !string.Equals(hunk.RelativePath, selectedFile, StringComparison.Ordinal))
+                        continue;
                     int oldConsumed = 0, newConsumed = 0;
                     ReadOnlySpan<char> rest = hunk.Text.AsSpan();
                     while (!rest.IsEmpty)
