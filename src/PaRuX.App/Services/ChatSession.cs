@@ -3575,6 +3575,8 @@ namespace PaRuX.Services
             // Set when the Core reports it had to compact this turn; used to explain an empty reply
             // instead of leaving the user with a bare notice.
             string? contextCompactedDetail = null;
+            bool scopedStoryboardTailHandled = false;
+            bool scopedStoryboardTailCommitted = false;
             // Set when Core answered with a computer_use_handoff; the agent starts after this turn's bookkeeping is done.
             string? computerUseHandoffTask = null;
             try
@@ -3742,12 +3744,22 @@ namespace PaRuX.Services
                         RaiseState();
                     });
                     RequireCurrentPinnedVideo();
+                    var storyboardBinding = characterVideo ? ChatCharacterReferencePolicy.CoreBinding(request) : null;
+                    bool requiresStoryboardTail = storyCancellation.CanBeCanceled && characterVideo && !pinsVideo;
+                    var trackedStoryboard = requiresStoryboardTail ? ChatCharacterReferencePolicy.ReadStoryboard(turnConversation) : null;
+                    if (requiresStoryboardTail && (trackedStoryboard is null || storyboardBinding is null
+                        || trackedStoryboard.ScopeId != storyboardBinding.ScopeId
+                        || !trackedStoryboard.Scenes.Any(scene => scene.RevisionId == storyboardBinding.RevisionId)))
+                        throw new LocalAiException(T("The tracked storyboard scene changed. No video was started.",
+                            "La scena dello storyboard è cambiata. Nessun video è stato avviato."));
+                    string? storyboardRequestId = trackedStoryboard is null ? null : ConversationBranching.EnsureMessageId(request);
+                    string? storyboardReplyId = trackedStoryboard is null ? null : ConversationBranching.EnsureMessageId(reply);
                     PaRuX.Contracts.MediaAsset video = await RunTrackedMediaJobAsync(reply, "video", chainedVideoSourceBase64 != null,
                         new PaRuX.Contracts.MediaJobRequest
                         {
                             Type = "video", Prompt = characterVideo ? ChatCharacterReferencePolicy.VideoPrompt(request.Content) : request.Content,
                             SourceImageBase64 = videoSourceBase64,
-                            StoryClip = characterVideo ? ChatCharacterReferencePolicy.CoreBinding(request) : null,
+                            StoryClip = storyboardBinding,
                             Width = settings.GeneratedVideoWidth, Height = settings.GeneratedVideoHeight,
                             DurationSeconds = settings.GeneratedVideoDurationSeconds,
                             Fps = settings.GeneratedVideoFps, Steps = settings.GeneratedVideoSteps, Seed = -1
@@ -3768,6 +3780,69 @@ namespace PaRuX.Services
                             pinnedJobId!,
                             T("Used the pinned image as the starting frame · ", "Immagine fissata usata come fotogramma iniziale · ")
                             + DescribeAsset(video, video: true, edited: false));
+                    }
+                    else if (trackedStoryboard is not null)
+                    {
+                        scopedStoryboardTailHandled = true;
+                        string jobId = reply.MediaJobId ?? string.Empty;
+                        bool OwnsVisit() => !cts.IsCancellationRequested && ReferenceEquals(cts, _cts)
+                            && !GamingManager.Current.IsActive && ReferenceEquals(turnConversation, Conversation)
+                            && ConversationRevision == computerUseTurnRevision;
+                        void RequireTail()
+                        {
+                            if (!OwnsVisit() || !ChatCharacterReferencePolicy.IsRunningOwnedStoryboardClipTail(
+                                turnConversation, trackedStoryboard, storyboardRequestId!, storyboardReplyId!, jobId, CharacterImageLimit))
+                                throw new IOException("The tracked storyboard reply changed.");
+                        }
+
+                        string note = T("Clip saved locally. Its storyboard receipt still needs verification.",
+                            "Clip salvata in locale. La ricevuta dello storyboard deve ancora essere verificata.");
+                        HistoryStore.TrackedStoryboardClipCommit? committed = null;
+                        try
+                        {
+                            RequireTail();
+                            SaveMediaAsset(video, true, verifySource: RequireTail, commitStoryboardClip: (clip, digest) =>
+                            {
+                                lock (_persistGate)
+                                {
+                                    RequireTail();
+                                    var checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(turnConversation.Id, readOnly: true);
+                                    if (checkpoint is null || (committed = HistoryStore.SaveTrackedStoryboardClip(
+                                        turnConversation, checkpoint, trackedStoryboard, storyboardRequestId!, storyboardReplyId!,
+                                        jobId, CharacterImageLimit, clip, digest, note, OwnsVisit)) is null)
+                                        throw new IOException("The tracked storyboard clip could not be committed.");
+                                }
+                            });
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                            or NotSupportedException or FormatException or LocalAiException)
+                        {
+                            if (ReferenceEquals(turnConversation, Conversation) && ConversationRevision == computerUseTurnRevision)
+                                ChatCharacterReferencePolicy.TryMarkUnconfirmedStoryboardVideo(turnConversation, reply, T(
+                                    "The clip could not be saved safely to this storyboard. It was not attached or restarted.",
+                                    "Non è stato possibile salvare la clip in modo sicuro nello storyboard. La clip non è stata allegata né riavviata."));
+                            return;
+                        }
+
+                        if (committed is not null)
+                        {
+                            lock (_persistGate)
+                            {
+                                // A committed local record is not a new render. A late
+                                // cancellation does not undo or hide it on this exact
+                                // still-current row, but another visit never inherits it.
+                                if (ReferenceEquals(turnConversation, Conversation)
+                                    && ConversationRevision == computerUseTurnRevision
+                                    && ChatCharacterReferencePolicy.IsRunningOwnedStoryboardClipTail(turnConversation,
+                                        trackedStoryboard, storyboardRequestId!, storyboardReplyId!, jobId, CharacterImageLimit))
+                                {
+                                    reply.CharacterReferenceDigest = committed.Reply.CharacterReferenceDigest;
+                                    ChatMediaJobReconciler.ApplyCompleted(reply, committed.Reply.Attachments.Single(), jobId, note);
+                                    turnConversation.UpdatedUtc = committed.UpdatedUtc;
+                                    scopedStoryboardTailCommitted = true;
+                                }
+                            }
+                        }
                     }
                     else
                     {
@@ -4181,9 +4256,14 @@ namespace PaRuX.Services
                 try { cts.Dispose(); } catch { }
 
                 Action<ChatMessage>? upd = MessageUpdated;
-                if (upd != null) upd(reply);
+                if (upd != null && (!scopedStoryboardTailHandled || (ReferenceEquals(turnConversation, Conversation)
+                    && ConversationRevision == computerUseTurnRevision))) upd(reply);
                 if (ReferenceEquals(turnConversation, Conversation))
-                    PersistConversation(turnConversation, localCheckpoint: false);
+                {
+                    if (!scopedStoryboardTailHandled) PersistConversation(turnConversation, localCheckpoint: false);
+                    else if (scopedStoryboardTailCommitted && ConversationRevision == computerUseTurnRevision)
+                        ConversationPersisted?.Invoke();
+                }
                 RaiseState();
             }
 

@@ -132,6 +132,50 @@ public sealed class LiveStoryboardHandoffTests
         Assert.True(exact < scope && scope < core);
     }
 
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("different job", false)]
+    [InlineData("changed motion", false)]
+    [InlineData("duplicate reply identity", false)]
+    [InlineData("new trailing turn", false)]
+    public void Tracked_completion_requires_the_same_running_board_tail(string scenario, bool accepted)
+    {
+        var (chat, _, board, scene, still) = Fixture();
+        var (request, reply) = AddClip(chat, board, scene, still);
+        reply.Attachments.Clear();
+        reply.CharacterReferenceDigest = null;
+        reply.MediaJobState = ChatMediaJobReconciler.Running;
+        reply.IsStreaming = true;
+        string job = reply.MediaJobId!;
+        switch (scenario)
+        {
+            case "different job": job = Id(); break;
+            case "changed motion": request.Content = "Different movement"; break;
+            case "duplicate reply identity": chat.Messages[0].MessageId = reply.MessageId; break;
+            case "new trailing turn": chat.Messages.Add(new() { Content = "New question" }); break;
+        }
+        var gate = typeof(ChatCharacterReferencePolicy).GetMethod("IsRunningOwnedStoryboardClipTail",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(gate);
+        Assert.Equal(accepted, (bool)gate.Invoke(null, [chat, board, request.MessageId!, reply.MessageId!, job, (long)Limit])!);
+    }
+
+    [Fact]
+    public void Scoped_tail_publishes_completion_only_after_the_guarded_history_commit()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string session = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "ChatSession.cs"));
+        int handled = session.IndexOf("scopedStoryboardTailHandled = true", StringComparison.Ordinal);
+        int lockGate = session.IndexOf("lock (_persistGate)", handled, StringComparison.Ordinal);
+        int commit = session.IndexOf("HistoryStore.SaveTrackedStoryboardClip(", lockGate, StringComparison.Ordinal);
+        int visible = session.IndexOf("ChatMediaJobReconciler.ApplyCompleted(reply, committed.Reply.Attachments.Single()", commit, StringComparison.Ordinal);
+        int loose = session.IndexOf("if (!scopedStoryboardTailHandled) PersistConversation(", visible, StringComparison.Ordinal);
+        Assert.True(0 <= handled && handled < lockGate && lockGate < commit && commit < visible && visible < loose);
+        Assert.Contains("TryMarkUnconfirmedStoryboardVideo(turnConversation, reply", session[commit..visible]);
+    }
+
     private static (Conversation, ChatAttachment, Storyboard, Scene, ChatAttachment) Fixture()
     {
         Conversation chat = new();

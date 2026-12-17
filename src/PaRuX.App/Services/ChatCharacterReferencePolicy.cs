@@ -1525,6 +1525,24 @@ internal static class ChatCharacterReferencePolicy
             && string.Equals(request.Content, scene.Motion, StringComparison.Ordinal) ? render : null;
     }
 
+    internal static bool IsRunningOwnedStoryboardClipTail(Conversation chat, Storyboard expected,
+        string requestId, string replyId, string jobId, long imageLimit)
+    {
+        if (chat.IsIncognito || chat.Messages.Count < 2 || !MatchesRenderStoryboard(chat, expected)
+            || !LocalStoryboardRenderArchive.IsCanonicalId(requestId) || !LocalStoryboardRenderArchive.IsCanonicalId(replyId)
+            || requestId == replyId || !MediaJobReceiptPolicy.IsJobId(jobId)) return false;
+        ChatMessage request = chat.Messages[^2], reply = chat.Messages[^1];
+        if (request.MessageId != requestId || reply.MessageId != replyId
+            || chat.Messages.Count(m => m.MessageId == requestId || m.MessageId == replyId) != 2
+            || !ChatMediaJobReconciler.NeedsReconcile(reply) || reply.MediaJobKind != "video"
+            || reply.MediaJobId != jobId || reply.IsError || reply.MediaChainVideoPending || reply.Attachments.Count != 0
+            || reply.CharacterReferenceDigest is not null || reply.CharacterStoryScopeId != expected.ScopeId
+            || expected.Scenes.Where(scene => scene.RevisionId == reply.CharacterStorySceneId).Take(2).ToArray() is not [var target])
+            return false;
+        var (still, digest, _) = ResolveLiveStoryboardStill(chat, expected, target, imageLimit);
+        return still is not null && ReferenceEquals(ResolveLiveStoryboardClip(chat, expected, target, still, digest, out _), reply);
+    }
+
     private static StillSelection ResolveStoryboardStill(Conversation chat, Storyboard board, Scene scene, long limit,
         bool exactLiveReference = false)
     {

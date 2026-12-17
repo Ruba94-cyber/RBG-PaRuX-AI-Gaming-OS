@@ -111,11 +111,17 @@ namespace PaRuX.Services
         private static LocalAiException PinnedVideoParametersUnavailable() => new PinnedVideoParametersException();
 
         private static ChatAttachment SaveMediaAsset(MediaAsset asset, bool video, ChatMessage? trackedReply = null,
-            Action? verifySource = null, Action<string>? captureOutputDigest = null)
+            Action? verifySource = null, Action<string>? captureOutputDigest = null,
+            Action<ChatAttachment, string>? commitStoryboardClip = null)
         {
             AppSettings settings = SettingsStore.Current.Data;
             bool pinnedEdit = verifySource is not null && !video;
             string encoded = asset.Base64Data, mediaType = asset.MediaType;
+            if (commitStoryboardClip is not null && (verifySource is null || !video
+                || encoded is not { Length: > 0 }
+                || encoded.Length > ((ChatCharacterReferencePolicy.MaximumStoryClipBytes + 2) / 3) * 4
+                || !ChatCharacterReferencePolicy.IsVideoOutput(mediaType)))
+                throw new LocalAiException("The tracked storyboard job returned no bounded video payload.");
             if (pinnedEdit && (encoded is not { Length: > 0 }
                 || encoded.Length > ((ChatCharacterReferencePolicy.MaximumBytes + 2) / 3) * 4))
                 throw new LocalAiException("The pinned image edit returned no bounded image payload.");
@@ -131,8 +137,16 @@ namespace PaRuX.Services
                 : (string.IsNullOrWhiteSpace(settings.GeneratedImagesFolder) ? AppPaths.GeneratedImagesDir : settings.GeneratedImagesFolder);
             string extension = video ? (mediaType == "video/webm" ? ".webm" : ".mp4")
                 : (mediaType == "image/jpeg" ? ".jpg" : ".png");
+            if (commitStoryboardClip is not null)
+            {
+                if (bytes.LongLength is < 12 or > ChatCharacterReferencePolicy.MaximumStoryClipBytes)
+                    throw new IOException("The tracked storyboard video is outside the supported size.");
+                for (DirectoryInfo? directory = new(Path.GetFullPath(folder)); directory is not null; directory = directory.Parent)
+                    if (!directory.Exists || (directory.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0)
+                        throw new IOException("The managed storyboard output folder is not ordinary local storage.");
+            }
             if (StorageQuotaService.IsManagedPath(folder)) StorageQuotaService.EnsureCapacity(bytes.LongLength);
-            Directory.CreateDirectory(folder);
+            if (commitStoryboardClip is null) Directory.CreateDirectory(folder);
             string path = Path.Combine(folder, Guid.NewGuid().ToString("N") + extension);
             if (verifySource is null) File.WriteAllBytes(path, bytes);
             else
@@ -147,6 +161,7 @@ namespace PaRuX.Services
                     {
                         ownsCopy = true;
                         file.Write(bytes);
+                        if (commitStoryboardClip is not null) file.Flush(flushToDisk: true);
                     }
                     verifySource();
                     File.Move(partial, path, overwrite: false);
@@ -154,6 +169,23 @@ namespace PaRuX.Services
                     verifySource();
                     if (captureOutputDigest is not null)
                         captureOutputDigest(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)));
+                    if (commitStoryboardClip is not null)
+                    {
+                        var clip = new ChatAttachment { FileName = asset.FileName, LocalPath = path,
+                            MediaType = mediaType, SizeBytes = bytes.LongLength };
+                        if (!ChatCharacterReferencePolicy.IsManagedSource(clip, folder, folder))
+                            throw new IOException("The staged storyboard clip is no longer in the managed folder.");
+                        using var lease = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                            64 * 1024, FileOptions.SequentialScan);
+                        byte[] digest = System.Security.Cryptography.SHA256.HashData(bytes);
+                        if (lease.Length != bytes.LongLength
+                            || !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(digest,
+                                System.Security.Cryptography.SHA256.HashData(lease))
+                            || lease.Length != bytes.LongLength)
+                            throw new IOException("The staged storyboard clip bytes changed.");
+                        verifySource();
+                        commitStoryboardClip(clip, Convert.ToHexString(digest));
+                    }
                 }
                 catch
                 {

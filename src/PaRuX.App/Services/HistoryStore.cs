@@ -531,6 +531,40 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             return saved ? new(rows.AsReadOnly(), staged.UpdatedUtc) : null;
         }
 
+        internal sealed record TrackedStoryboardClipCommit(ChatMessage Reply, DateTime UpdatedUtc);
+
+        // Completion is staged on a copy. The guarded writer compares the exact
+        // durable predecessor inside its SQLite write transaction; nothing in the
+        // live message becomes Completed before successful commit.
+        internal static TrackedStoryboardClipCommit? SaveTrackedStoryboardClip(Conversation owner,
+            NamedStoryboardCheckpoint checkpoint, ChatCharacterReferencePolicy.Storyboard board,
+            string requestId, string replyId, string jobId, long imageLimit, ChatAttachment clip, string digest,
+            string description, Func<bool> ownsVisit)
+        {
+            bool ExactTail(Conversation chat) => ChatCharacterReferencePolicy.IsRunningOwnedStoryboardClipTail(
+                chat, board, requestId, replyId, jobId, imageLimit);
+            if (!ownsVisit() || !ExactTail(owner) || !ExactTail(checkpoint.Conversation)
+                || !ChatCharacterReferencePolicy.IsDigest(digest) || !ChatCharacterReferencePolicy.IsVideoOutput(clip.MediaType)
+                || clip.SizeBytes is < 12 or > ChatCharacterReferencePolicy.MaximumStoryClipBytes
+                || CloneConversation(owner) is not { } candidate) return null;
+
+            var finished = candidate.Messages[^1];
+            // Only volatile progress fields on the last accepted reply can be
+            // newer than its job-ID checkpoint. Reject other unsaved changes.
+            var savedReply = checkpoint.Conversation.Messages[^1];
+            finished.MediaProgressPercent = savedReply.MediaProgressPercent;
+            finished.MediaProgressStage = savedReply.MediaProgressStage;
+            finished.MediaEtaSeconds = savedReply.MediaEtaSeconds;
+            if (!MatchesNamedStoryboardEditableHistory(candidate, checkpoint) || !ownsVisit()) return null;
+
+            finished.CharacterReferenceDigest = digest;
+            finished.IsStreaming = false;
+            ChatMediaJobReconciler.ApplyCompleted(finished, clip, jobId, description);
+            bool saved = SaveCore(candidate, localCheckpoint: true, checkpoint, (_, durable) =>
+                ownsVisit() && ExactTail(owner) && ExactTail(durable), retainSupersededPath: false);
+            return saved ? new(finished, candidate.UpdatedUtc) : null;
+        }
+
         internal static bool SaveNamedStoryboardSceneEdit(Conversation conversation, ChatCharacterReferencePolicy.Storyboard reviewed,
             NamedStoryboardCheckpoint checkpoint) => SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
                 ChatCharacterReferencePolicy.MatchesNamedSceneEditPredecessor(candidate, durable, reviewed));
@@ -629,9 +663,9 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
 
         private static bool SaveCore(Conversation conversation, bool localCheckpoint, NamedStoryboardCheckpoint? checkpoint,
             Func<Conversation, Conversation, bool>? matchesCheckpoint, bool requireMissingConversation = false,
-            bool requireNoStoryRenderResume = false)
+            bool requireNoStoryRenderResume = false, bool retainSupersededPath = true)
         {
-            if (requireNoStoryRenderResume && (checkpoint is null || requireMissingConversation)) return false;
+            if ((requireNoStoryRenderResume || !retainSupersededPath) && (checkpoint is null || requireMissingConversation)) return false;
             System.Threading.Interlocked.Increment(ref _writeVersion);
             if (conversation == null || conversation.IsIncognito) return false;
             // An untouched empty conversation is intentionally not materialized on disk.
@@ -651,7 +685,7 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 {
                     // The named swap already has an existing row. It must not create,
                     // migrate or repair history to manufacture an empty resume archive.
-                    using (SqliteConnection connection = requireNoStoryRenderResume
+                    using (SqliteConnection connection = requireNoStoryRenderResume || !retainSupersededPath
                         ? OpenExistingHistory(SqliteOpenMode.ReadWrite) : Open())
                     {
                         // Reviewed storyboard writes reserve the row before matching the captured predecessor.
@@ -687,7 +721,7 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                                 return false;
                             previous = durable.Conversation;
                         }
-                        prunedBranches = RetainSupersededPath(candidate, previous);
+                        if (retainSupersededPath) prunedBranches = RetainSupersededPath(candidate, previous);
 
                         // If the conversation already exists and has not changed in content, preserve UpdatedUtc
                         // so selecting, loading, or toggling favorites on a chat does not bump it to the top.
