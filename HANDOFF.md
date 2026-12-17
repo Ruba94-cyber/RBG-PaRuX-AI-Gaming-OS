@@ -1,3 +1,9 @@
+## 2026-12-17 — Read the exact current saved comic panel in ordinary Chat
+
+- BIC-13: `Show comic panel 2` / `Mostra la vignetta 2 del fumetto` opens the caption and description as selectable read-only text. It matches the exact latest durable local comic and active conversation; no previous-draft fallback, media open, inference, transcript write, fixed control or private use. Longer sentences remain ordinary conversation.
+- Validation: 88/88 focused linked/wiring checks, including four real read-only SQLite cases (exact saved reopen, absent store, later durable edit, stale unsaved edit). Parent 57 existing checks passed; the new route oracle failed as expected. Changed C# syntax and active plan contract 7/7 passed. Native text selection, WinUI and rendering: NOT RUN.
+- Independent tooling check on public `728a63c`: competitive initial-scope listing reports 29 planned outcomes across 10 areas, not passed features; 24/24 offline evaluator tests. No matched native competitor performance or breadth claim.
+
 ## 2026-12-17 — Keep exact EXL3 input tokens independently of output usage
 
 - BIC-11: The existing owned EXL3 worker can emit a distinct prompt-only receipt from exact enqueued input IDs and one observed same-job EOS when `new_tokens` is actually absent. The managed parser requires its canonical non-competing envelope, and only the EXL3 direct bridge publishes the input count. The current Chat reader receives the exact prompt count without an invented completion or total. Invalid counts, conflicting or legacy carriers and other-engine partials cannot certify usage.

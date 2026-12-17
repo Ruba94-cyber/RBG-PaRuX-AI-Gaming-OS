@@ -3960,6 +3960,16 @@ namespace PaRuX.Views
                     "Mostra le ricevute testuali locali esistenti. Non avvia modelli o generazioni."));
                 return;
             }
+            if (ComicStoryChat.CurrentPanelNumber(text) is { } currentPanel)
+            {
+                bool local = currentPanel > 0 && !ChatSession.Current.Conversation.IsIncognito && _pendingAttachments.Count == 0;
+                SetRoutePreview(local
+                    ? T("Saved panel text · local", "Testo salvato della vignetta · locale")
+                    : T("Panel review unavailable", "Revisione vignetta non disponibile"));
+                ToolTipService.SetToolTip(RoutePill, T("Read the current panel's saved caption and image description without opening any media.",
+                    "Leggi la didascalia e la descrizione dell’immagine della vignetta salvata, senza aprire contenuti multimediali."));
+                return;
+            }
             if (ComicStoryChat.ComparePreviousPanelNumber(text) is { } comicPanel)
             {
                 bool canOpenLocalReview = comicPanel > 0 && !ChatSession.Current.Conversation.IsIncognito
@@ -4061,6 +4071,17 @@ namespace PaRuX.Views
                         "Mostra il percorso del modello nella chat salvata del fumetto, senza allegati o skill per il singolo invio."));
                 else
                     _ = ShowComicDraftRoutingAsync(owner, text);
+                return;
+            }
+            if (ComicStoryChat.CurrentPanelNumber(slash.stripped) is { } currentComicPanel)
+            {
+                if (owner.IsIncognito || _pendingAttachments.Count != 0 || !string.IsNullOrEmpty(slash.skillId))
+                    ShowTransientStatus(T("Read the panel in its saved comic chat, without attachments or a one-time skill.",
+                        "Leggi la vignetta nella chat del fumetto salvato, senza allegati o skill per il singolo invio."));
+                else if (currentComicPanel == 0)
+                    ShowTransientStatus(T("Use a comic panel number from 1 to 12.", "Indica un numero di vignetta da 1 a 12."));
+                else
+                    _ = ShowCurrentComicPanelTextAsync(owner, currentComicPanel, text);
                 return;
             }
             if (ComicStoryChat.ComparePreviousPanelNumber(slash.stripped) is { } comicPanelNumber)

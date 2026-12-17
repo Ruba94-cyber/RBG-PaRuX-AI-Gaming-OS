@@ -487,6 +487,7 @@ namespace PaRuX.Services
                 || ComicStoryboardBridge.AppendPanelFromComposer(text) is not null
                 || ComicStoryboardBridge.AppendPanelsFromComposer(text) is not null
                 || ComicStoryChat.ComparePreviousPanelNumber(text) is not null
+                || ComicStoryChat.CurrentPanelNumber(text) is not null
                 || ComicStoryChat.IsDraftRouteReview(text)) return Task.CompletedTask;
             if (ChatCharacterReferencePolicy.IsReferenceReview(text))
             {

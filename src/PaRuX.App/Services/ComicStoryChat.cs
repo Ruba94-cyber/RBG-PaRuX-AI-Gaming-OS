@@ -131,6 +131,33 @@ internal static class ComicStoryChat
         }
     }
 
+    // A continued sentence is ordinary Chat, not a local read command.
+    internal static int? CurrentPanelNumber(string? text)
+    {
+        if (text is null || text.Length > 120 || text.Any(char.IsControl)) return null;
+        string request = text.Trim();
+        if (request.Length > 0 && request[^1] is '.' or '?' or '!') request = request[..^1];
+        foreach (string prefix in new[] { "Show comic panel ", "Show the comic panel " })
+            if (request.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return Ordinal(request.AsSpan(prefix.Length));
+
+        const string italianStart = "Mostra la vignetta ";
+        const string italianEnd = " del fumetto";
+        return request.StartsWith(italianStart, StringComparison.OrdinalIgnoreCase)
+            && request.EndsWith(italianEnd, StringComparison.OrdinalIgnoreCase)
+            && request.Length > italianStart.Length + italianEnd.Length
+            ? Ordinal(request.AsSpan(italianStart.Length, request.Length - italianStart.Length - italianEnd.Length)) : null;
+
+        static int? Ordinal(ReadOnlySpan<char> value)
+        {
+            if (value.IsEmpty) return null;
+            foreach (char ch in value)
+                if (ch is < '0' or > '9') return null;
+            return value[0] != '0' && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int number)
+                && number <= ComicStoryDraft.MaximumPanels ? number : 0;
+        }
+    }
+
     // A draft's panel array is mutable even though the records and their text are not.
     // Send an independent request copy and fence the exact reviewed text until publication.
     internal static ComicStoryDraft? CaptureRequestDraft(ComicStoryDraft? draft) =>

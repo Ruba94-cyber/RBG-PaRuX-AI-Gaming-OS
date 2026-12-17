@@ -67,6 +67,33 @@ internal sealed class ComicDiscussionMode(Conversation owner, ChatMessage draftM
 
 }
 
+internal static class ComicSavedPanelReview
+{
+    internal static ComicStoryPanel? ReadCurrent(Conversation live, Conversation durable, ChatMessage liveMarker, int number)
+    {
+        if (live.IsIncognito || durable.IsIncognito || live.Id != durable.Id
+            || number < 1 || number > ComicStoryDraft.MaximumPanels
+            || !ReferenceEquals(liveMarker, Latest(live)) || Latest(durable) is not { } saved
+            || !LocalStoryboardRenderArchive.IsCanonicalId(liveMarker.MessageId) || saved.MessageId != liveMarker.MessageId
+            || !Unique(live, liveMarker.MessageId!) || !Unique(durable, saved.MessageId!)
+            || saved.IsStreaming || saved.IsError || liveMarker.IsStreaming || liveMarker.IsError
+            || saved.CharacterStoryLifecycleParentId != liveMarker.CharacterStoryLifecycleParentId
+            || saved.CharacterReferenceDigest != liveMarker.CharacterReferenceDigest
+            || saved.ComicStory is not { Panels: { } panels } draft || !draft.IsValid(panels.Length)
+            || liveMarker.ComicStory is not { Panels: { } livePanels } liveDraft || !liveDraft.IsValid(livePanels.Length)
+            || number > panels.Length || !ComicStoryChat.MatchesRequestDraft(liveDraft, draft))
+            return null;
+
+        return panels[number - 1] is { } panel && panel.Number == number ? panel : null;
+
+        static ChatMessage? Latest(Conversation owner) => owner.Messages.LastOrDefault(row =>
+            row.Role == "assistant" && row.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft
+            && ChatCharacterReferencePolicy.IsOwnedBy(owner, row));
+        static bool Unique(Conversation owner, string id) =>
+            owner.Messages.Count(row => string.Equals(row.MessageId, id, StringComparison.OrdinalIgnoreCase)) == 1;
+    }
+}
+
 internal static class ComicPreviousDraft
 {
     internal static ComicStoryDraft? Resolve(Conversation owner, ChatMessage current, bool requireUnchangedPinEvent = false) =>

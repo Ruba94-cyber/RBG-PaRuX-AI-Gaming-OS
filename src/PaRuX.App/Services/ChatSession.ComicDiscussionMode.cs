@@ -65,6 +65,24 @@ public sealed partial class ChatSession
         }
     }
 
+    internal ComicStoryPanel? ReadCurrentSavedComicPanel(Conversation owner, int number)
+    {
+        string ownerId = owner.Id;
+        long revision = ConversationRevision;
+        bool Current() => ReferenceEquals(owner, Conversation) && owner.Id == ownerId && !owner.IsIncognito
+            && ConversationRevision == revision && !GamingManager.Current.IsActive && !IsBusy && !_characterIntake;
+        lock (_persistGate)
+        {
+            if (!Current() || number < 1 || number > ComicStoryDraft.MaximumPanels
+                || LatestComicDraft(owner) is not { } target || CaptureComicDraft(target) is not { } selection
+                || HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true) is not { } checkpoint
+                || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint))
+                return null;
+            var panel = ComicSavedPanelReview.ReadCurrent(owner, checkpoint.Conversation, target, number);
+            return Current() && CaptureComicDraft(target, selection) is not null ? panel : null;
+        }
+    }
+
     internal ComicDraftRouteReview? ReadSavedComicDraftRouting(Conversation owner)
     {
         string ownerId = owner.Id;
