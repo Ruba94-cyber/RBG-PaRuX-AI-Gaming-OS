@@ -14,12 +14,16 @@ internal sealed record SimpleEvaluationComparison(SimpleCandidateEvaluation.Rece
         CandidateEvaluationJobStatus? status, DateTime nowUtc)
     {
         if (receipt.ReviewedCandidate is not { } file || file.File.CandidateKey != receipt.CandidateKey
-            || !receipt.Matches(status) || status is not { Status: "Completed", ErrorCode: null,
+            || !receipt.Matches(status) || status is not { Status: "Completed", Phase: "Done", ErrorCode: null,
+                QualityStatus: "Completed", PerformanceStatus: "Completed",
                 StartedUtc: { Kind: DateTimeKind.Utc } start, CompletedUtc: { Kind: DateTimeKind.Utc } end }
             || status.Capability != CandidateEvaluationScope.GeneralChatCapability
             || status.QualityProfileVersion != CandidateEvaluationScope.GeneralChatQualityProfileVersion
             || status.QualitySuiteId != CandidateEvaluationScope.GeneralChatSuiteId
             || status.QualitySuiteVersion != CandidateEvaluationScope.GeneralChatSuiteVersion
+            // General Chat quality is paired with the shared fixed local performance workload.
+            || status.PerformanceWorkloadId != CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId
+            || status.PerformanceWorkloadVersion != CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion
             || nowUtc.Kind != DateTimeKind.Utc || start <= DateTime.UnixEpoch || end < start || end > nowUtc)
             return null;
         return new(receipt, file, start, end);

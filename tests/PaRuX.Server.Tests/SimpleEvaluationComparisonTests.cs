@@ -35,7 +35,10 @@ public sealed class SimpleEvaluationComparisonTests
 
     private static CandidateEvaluationJobStatus Status(SimpleCandidateEvaluation.Receipt receipt) => new()
     {
-        JobId = Job, CandidateKey = receipt.CandidateKey, Status = "Completed",
+        JobId = Job, CandidateKey = receipt.CandidateKey, Status = "Completed", Phase = "Done",
+        QualityStatus = "Completed", PerformanceStatus = "Completed",
+        PerformanceWorkloadId = CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+        PerformanceWorkloadVersion = CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion,
         StartedUtc = Now.AddSeconds(1), CompletedUtc = Now.AddSeconds(2),
         Capability = CandidateEvaluationScope.GeneralChatCapability,
         QualityProfileId = CandidateEvaluationScope.GeneralChatQualityProfileId,
@@ -54,6 +57,12 @@ public sealed class SimpleEvaluationComparisonTests
     [InlineData("future-end")]
     [InlineData("earlier-end")]
     [InlineData("error")]
+    [InlineData("unfinished-phase")]
+    [InlineData("quality-failed")]
+    [InlineData("performance-missing")]
+    [InlineData("performance-failed")]
+    [InlineData("wrong-workload")]
+    [InlineData("old-workload")]
     public void InexactOrUnfinishedResultDoesNotOpenComparison(string change)
     {
         var (_, _, receipt) = Fixture();
@@ -69,6 +78,12 @@ public sealed class SimpleEvaluationComparisonTests
             case "future-end": status.CompletedUtc = Now.AddHours(1); break;
             case "earlier-end": status.CompletedUtc = Now; break;
             case "error": status.ErrorCode = "summary_persistence_failed"; break;
+            case "unfinished-phase": status.Phase = "Performance"; break;
+            case "quality-failed": status.QualityStatus = "Failed"; break;
+            case "performance-missing": status.PerformanceStatus = null; break;
+            case "performance-failed": status.PerformanceStatus = "Unavailable"; break;
+            case "wrong-workload": status.PerformanceWorkloadId = "parux.other.performance"; break;
+            case "old-workload": status.PerformanceWorkloadVersion--; break;
         }
         Assert.Null(SimpleEvaluationComparison.Capture(receipt, status, DateTime.UtcNow));
     }
@@ -96,6 +111,7 @@ public sealed class SimpleEvaluationComparisonTests
     [InlineData("cancel", 0, 0)]
     [InlineData("wrong-shortlist", 0, 0)]
     [InlineData("changed-job", 1, 0)]
+    [InlineData("changed-workload", 1, 0)]
     [InlineData("changed-view", 1, 0)]
     [InlineData("exact", 1, 1)]
     public async Task ConfirmedHandoffRechecksExactCompletedJobAndOnlyComparesItsPinnedFile(
@@ -115,6 +131,10 @@ public sealed class SimpleEvaluationComparisonTests
         {
             reads++;
             if (condition == "changed-job") status.CompletedUtc = Now.AddSeconds(8);
+            if (condition == "changed-workload") status.PerformanceWorkloadVersion--;
+            // Round-trip the same summary shape used by the persisted/API receipt.
+            status = System.Text.Json.JsonSerializer.Deserialize<CandidateEvaluationJobStatus>(
+                System.Text.Json.JsonSerializer.Serialize(status))!;
             if (condition == "changed-view") owns = false;
             return Task.FromResult(status);
         }, (requests, _) =>

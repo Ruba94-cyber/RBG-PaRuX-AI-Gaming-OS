@@ -71,7 +71,9 @@ public sealed class SimpleTrendingEvaluationCohortTests
                     QualitySuiteId = CandidateEvaluationScope.GeneralChatSuiteId,
                     QualitySuiteVersion = CandidateEvaluationScope.GeneralChatSuiteVersion,
                     Capability = CandidateEvaluationScope.GeneralChatCapability,
-                    Status = "Running", StartedUtc = Now
+                    PerformanceWorkloadId = CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+                    PerformanceWorkloadVersion = CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion,
+                    Status = "Running", Phase = "Quality", StartedUtc = Now
                 });
                 return Task.FromResult(new SimpleCandidateEvaluation.StartReply(id));
             },
@@ -100,6 +102,9 @@ public sealed class SimpleTrendingEvaluationCohortTests
         {
             var job = Jobs.Values.Last();
             job.Status = status;
+            job.Phase = "Done";
+            if (status == "Completed")
+                job.QualityStatus = job.PerformanceStatus = "Completed";
             job.CompletedUtc = Now.AddSeconds(50);
         }
 
@@ -432,6 +437,20 @@ public sealed class SimpleTrendingEvaluationCohortTests
         Assert.False(f.Batch.CanCompare);
         Assert.Equal(2, f.Starts.Count);
         Assert.Equal(0, f.CompareCount);
+    }
+
+    [Fact]
+    public async Task A_replaced_performance_receipt_cannot_start_the_next_explicit_run()
+    {
+        var f = new Fixture(0, 1);
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("next_ready", await f.Check());
+        f.Jobs.Values.Single().PerformanceWorkloadVersion--;
+
+        Assert.Equal("previous_unverified", await f.Start());
+        Assert.Single(f.Starts);
+        Assert.False(f.Batch.CanCompare);
     }
 
     [Fact]

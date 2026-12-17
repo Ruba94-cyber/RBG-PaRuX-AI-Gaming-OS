@@ -25,7 +25,10 @@ public sealed class SimpleManualAdoptionReviewTests
 
     private static CandidateEvaluationJobStatus JobStatus() => new()
     {
-        CandidateKey = Candidate, JobId = Job, Status = "Completed",
+        CandidateKey = Candidate, JobId = Job, Status = "Completed", Phase = "Done",
+        QualityStatus = "Completed", PerformanceStatus = "Completed",
+        PerformanceWorkloadId = CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+        PerformanceWorkloadVersion = CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion,
         StartedUtc = Completed.StartedUtc, CompletedUtc = Completed.CompletedUtc,
         Capability = CandidateEvaluationScope.GeneralChatCapability,
         QualityProfileId = CandidateEvaluationScope.GeneralChatQualityProfileId,
@@ -89,6 +92,7 @@ public sealed class SimpleManualAdoptionReviewTests
     [Theory]
     [InlineData("no-capability", "unsupported", 0)]
     [InlineData("no-job", "review_changed", 0)]
+    [InlineData("no-performance-stage", "review_changed", 0)]
     [InlineData("other-core", "review_changed", 0)]
     [InlineData("retired", "unavailable", 1)]
     [InlineData("no-winner", "no_winner", 1)]
@@ -105,6 +109,7 @@ public sealed class SimpleManualAdoptionReviewTests
         {
             case "no-capability": f.Protocol = null; break;
             case "no-job": f.Status.JobId = "replacement"; break;
+            case "no-performance-stage": f.Status.PerformanceStatus = null; break;
             case "other-core": f.Observed = Peer with { ProcessId = 77 }; break;
             case "retired": f.DuringRead = () => f.Owns = false; break;
             case "no-winner": f.Comparison = Pair() with { Disposition = "NoWinner",
