@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep exact EXL3 input tokens independently of output usage
+
+- BIC-11: The existing owned EXL3 worker can emit a distinct prompt-only receipt from exact enqueued input IDs and one observed same-job EOS when `new_tokens` is actually absent. The managed parser requires its canonical non-competing envelope, and only the EXL3 direct bridge publishes the input count. The current Chat reader receives the exact prompt count without an invented completion or total. Invalid counts, conflicting or legacy carriers and other-engine partials cannot certify usage.
+- Validation: 12/12 stock worker AST cases (10/12 parent), 32/32 exact linked worker-parsing, bridge-emission and Chat-reader checks (29/32 parent), and 7/7 plan contract checks. Actual Windows EXL3 worker/inference, GPU and full server suite: NOT RUN.
+
 ## 2026-12-17 — Save the exact initial multi-reference character set
 
 - Ordinary Chat initial reference-set pin captures the current visit and exact ordered two or three managed images. Rechecks selected attachment identity, metadata and digest while keeping local read handles through the standard history save. A refused save rolls back the staged pin, title and project and does not announce a saved active reference. Fresh chats and prior unsaved ordinary discussion remain supported. No training, uploading, new multi-image inference or independent durable-history compare-and-swap.

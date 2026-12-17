@@ -189,9 +189,12 @@ def _generate(generator, tokenizer, config, command):
     raw_prompt = input_ids.shape[-1]
     if exact_job_stream and own_terminal_count == 1 and final_result is not None and final_result.get("eos") is True:
         explicit_count = final_result.get("new_tokens")
-        if (type(raw_prompt) is int and 0 < raw_prompt <= 2_147_483_647
-                and type(explicit_count) is int and 0 <= explicit_count <= max_new_tokens):
-            done["completionUsage"] = {"promptTokens": raw_prompt, "completionTokens": explicit_count}
+        if type(raw_prompt) is int and 0 < raw_prompt <= 2_147_483_647:
+            if type(explicit_count) is int and 0 <= explicit_count <= max_new_tokens:
+                done["completionUsage"] = {"promptTokens": raw_prompt, "completionTokens": explicit_count}
+            elif "new_tokens" not in final_result:
+                # Omission is not zero. An independently known input length can still be reported.
+                done["promptUsage"] = {"promptTokens": raw_prompt}
     _emit(done)
 
 

@@ -15,6 +15,11 @@ internal sealed class ExLlamaWorkerEvent
     public int PromptTokens { get; set; }
     public int GeneratedTokens { get; set; }
     internal OwnedChatTokenUsage? CompletionUsage { get; set; }
+    internal int? PromptOnlyTokens { get; set; }
+
+    internal int? GetPromptOnlyUsage(string requestId) =>
+        Type == "done" && string.Equals(Id, requestId, StringComparison.Ordinal)
+        && Id.Length > 0 && Error is null && CompletionUsage is null ? PromptOnlyTokens : null;
 
     internal OwnedChatTokenUsage? GetCompletionUsage(string requestId, int maximumOutputTokens) =>
         Type == "done" && string.Equals(Id, requestId, StringComparison.Ordinal)
@@ -200,7 +205,8 @@ public sealed class ExLlamaV3LocalInferenceEngine : ILocalInferenceEngine, ILoca
                         completedCleanly = true;
                         yield return new LocalInferenceChunk(null, null, Completed: true)
                         {
-                            OwnedUsage = evt.GetCompletionUsage(requestId, request.MaxOutputTokens)
+                            OwnedUsage = evt.GetCompletionUsage(requestId, request.MaxOutputTokens),
+                            OwnedPromptOnlyTokens = evt.GetPromptOnlyUsage(requestId)
                         };
                         yield break;
                     case "error":
@@ -491,24 +497,46 @@ public sealed class ExLlamaV3LocalInferenceEngine : ILocalInferenceEngine, ILoca
         if (evt.Type == "done" && line.Length <= 4096)
         {
             using JsonDocument document = JsonDocument.Parse(line);
-            evt.CompletionUsage = ReadCompletionUsage(document.RootElement);
+            if (TryReadExactUsageEnvelope(document.RootElement, out var seen))
+            {
+                if (!seen.Contains("promptUsage"))
+                    evt.CompletionUsage = ReadCompletionUsage(document.RootElement);
+                if (!seen.Contains("completionUsage"))
+                    evt.PromptOnlyTokens = ReadPromptOnlyUsage(document.RootElement);
+            }
         }
         return evt;
     }
 
-    private static OwnedChatTokenUsage? ReadCompletionUsage(JsonElement root)
+    private static bool TryReadExactUsageEnvelope(JsonElement root, out HashSet<string> seen)
     {
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        seen = new(StringComparer.OrdinalIgnoreCase);
         foreach (JsonProperty property in root.EnumerateObject())
         {
-            if (!seen.Add(property.Name)) return null;
+            if (!seen.Add(property.Name)) return false;
         }
-        if (!root.TryGetProperty("apiVersion", out JsonElement version)
-            || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out int api) || api != WorkerApiVersion
-            || !root.TryGetProperty("id", out JsonElement id) || id.ValueKind != JsonValueKind.String
-            || !root.TryGetProperty("type", out JsonElement type) || type.ValueKind != JsonValueKind.String || type.GetString() != "done"
-            || seen.Contains("error")
-            || !root.TryGetProperty("completionUsage", out JsonElement evidence) || evidence.ValueKind != JsonValueKind.Object)
+        return root.TryGetProperty("apiVersion", out JsonElement version)
+            && version.ValueKind == JsonValueKind.Number && version.TryGetInt32(out int api) && api == WorkerApiVersion
+            && root.TryGetProperty("id", out JsonElement id) && id.ValueKind == JsonValueKind.String
+            && root.TryGetProperty("type", out JsonElement type) && type.ValueKind == JsonValueKind.String && type.GetString() == "done"
+            && !seen.Contains("error");
+    }
+
+    private static int? ReadPromptOnlyUsage(JsonElement root)
+    {
+        if (!root.TryGetProperty("promptUsage", out JsonElement evidence)
+            || evidence.ValueKind != JsonValueKind.Object)
+            return null;
+        var fields = evidence.EnumerateObject();
+        if (!fields.MoveNext()) return null;
+        var property = fields.Current;
+        return property.NameEquals("promptTokens") && property.Value.ValueKind == JsonValueKind.Number
+            && property.Value.TryGetInt32(out int count) && count > 0 && !fields.MoveNext() ? count : null;
+    }
+
+    private static OwnedChatTokenUsage? ReadCompletionUsage(JsonElement root)
+    {
+        if (!root.TryGetProperty("completionUsage", out JsonElement evidence) || evidence.ValueKind != JsonValueKind.Object)
             return null;
 
         int? prompt = null, completion = null;

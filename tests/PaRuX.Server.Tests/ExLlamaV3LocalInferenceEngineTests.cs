@@ -71,6 +71,28 @@ public sealed class ExLlamaV3LocalInferenceEngineTests
         Assert.Equal("done", evt.Type);
     }
 
+    [Theory]
+    [InlineData(""","promptUsage":{"promptTokens":41}""", "abc", 41)]
+    [InlineData(""","promptUsage":{"promptTokens":41}""", "other", null)]
+    [InlineData(""","promptUsage":{"promptTokens":0}""", "abc", null)]
+    [InlineData(""","promptUsage":{"promptTokens":"41"}""", "abc", null)]
+    [InlineData(""","promptUsage":{"PromptTokens":41}""", "abc", null)]
+    [InlineData(""","promptUsage":{"promptTokens":41,"promptTokens":42}""", "abc", null)]
+    [InlineData(""","PromptUsage":{"promptTokens":41}""", "abc", null)]
+    [InlineData(""","promptUsage":{"promptTokens":41},"PromptUsage":null""", "abc", null)]
+    [InlineData(""","promptUsage":{"promptTokens":41},"CompletionUsage":null""", "abc", null)]
+    [InlineData(""","promptUsage":{"promptTokens":41},"completionUsage":{"promptTokens":41,"completionTokens":3}""", "abc", null)]
+    [InlineData(""","Error":null,"promptUsage":{"promptTokens":41}""", "abc", null)]
+    [InlineData(""","completionUsage":{"promptTokens":41}""", "abc", null)]
+    [InlineData(""","promptTokens":41""", "abc", null)]
+    public void Prompt_only_usage_requires_its_own_exact_receipt(string fields, string requestId, int? expected)
+    {
+        var evt = ExLlamaV3LocalInferenceEngine.ParseWorkerEvent(
+            "{\"apiVersion\":2,\"id\":\"abc\",\"type\":\"done\"" + fields + "}");
+        Assert.Equal(expected, evt.GetPromptOnlyUsage(requestId));
+        Assert.Null(evt.GetCompletionUsage(requestId, 32));
+    }
+
     [Fact]
     public void Oversized_terminal_keeps_legacy_completion_without_exact_usage()
     {

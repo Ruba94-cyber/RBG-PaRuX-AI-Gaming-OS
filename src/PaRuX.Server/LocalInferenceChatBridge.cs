@@ -187,6 +187,17 @@ public sealed class LocalInferenceChatBridge
                         emittedModelDelta = true;
                         await WriteUsageAsync(downstream, usage.Prompt, usage.Completion, cancellationToken).ConfigureAwait(false);
                     }
+                    else if (selection.Engine.Descriptor.Id == LocalInferenceEngineRegistry.ExLlamaV3Id
+                        && chunk.OwnedUsage is null && chunk.OwnedPromptOnlyTokens is int promptOnly && promptOnly > 0)
+                    {
+                        emittedModelDelta = true;
+                        string promptUsage = "data: " + JsonSerializer.Serialize(new
+                        {
+                            choices = Array.Empty<object>(),
+                            usage = new { prompt_tokens = promptOnly }
+                        }) + "\n\n";
+                        await downstream.WriteAsync(promptUsage, cancellationToken).ConfigureAwait(false);
+                    }
                     await WriteDoneAsync(downstream, cancellationToken).ConfigureAwait(false);
                     return new LocalInferenceChatStreamResult(true, false, null);
                 }

@@ -74,6 +74,8 @@ public sealed class LocalInferenceChatBridgeTests
     [InlineData("error", false)]
     [InlineData("wrong-engine", false)]
     [InlineData("exl3-exact", true)]
+    [InlineData("exl3-prompt-only", true)]
+    [InlineData("windows-prompt-only", false)]
     [InlineData("exl3-legacy", false)]
     [InlineData("owned-zero-text", false)]
     [InlineData("owned-zero-reasoning", false)]
@@ -88,7 +90,7 @@ public sealed class LocalInferenceChatBridgeTests
         string engineId = mode switch
         {
             "wrong-engine" => "unrelated-fixture",
-            "exl3-exact" or "exl3-legacy" or "exl3-zero-text" or "exl3-zero-empty" => LocalInferenceEngineRegistry.ExLlamaV3Id,
+            "exl3-exact" or "exl3-prompt-only" or "exl3-legacy" or "exl3-zero-text" or "exl3-zero-empty" => LocalInferenceEngineRegistry.ExLlamaV3Id,
             _ => LocalInferenceEngineRegistry.WindowsMlGenAiId
         };
         var engine = new FixtureEngine(engineId, variant.StableKey, mode, cancellation);
@@ -134,8 +136,22 @@ public sealed class LocalInferenceChatBridgeTests
             Assert.Empty(usageFrame.RootElement.GetProperty("choices").EnumerateArray());
             JsonElement usage = usageFrame.RootElement.GetProperty("usage");
             Assert.Equal(41, usage.GetProperty("prompt_tokens").GetInt32());
-            Assert.Equal(emptyReply ? 0 : 3, usage.GetProperty("completion_tokens").GetInt32());
-            Assert.Equal(emptyReply ? 41 : 44, usage.GetProperty("total_tokens").GetInt64());
+            if (mode == "exl3-prompt-only")
+            {
+                Assert.False(usage.TryGetProperty("completion_tokens", out _));
+                Assert.False(usage.TryGetProperty("total_tokens", out _));
+                body.Position = 0;
+                using var textReader = new StreamReader(body, Encoding.UTF8, leaveOpen: true);
+                var reply = new PaRuX.Intelligence.ChatReplyStreamReader(textReader);
+                while (await reply.ReadPayloadAsync(default) is not null) { }
+                Assert.Equal(41, reply.CompletedUsage?.PromptTokens);
+                Assert.Null(reply.CompletedUsage?.CompletionTokens);
+            }
+            else
+            {
+                Assert.Equal(emptyReply ? 0 : 3, usage.GetProperty("completion_tokens").GetInt32());
+                Assert.Equal(emptyReply ? 41 : 44, usage.GetProperty("total_tokens").GetInt64());
+            }
         }
         else
         {
@@ -192,7 +208,12 @@ public sealed class LocalInferenceChatBridgeTests
             yield return new LocalInferenceChunk(null, null, Completed: true,
                 Error: mode == "error" ? "The fixture failed." : null)
             {
-                OwnedUsage = usage
+                OwnedUsage = mode.EndsWith("-prompt-only", StringComparison.Ordinal) ? null : usage,
+                OwnedPromptOnlyTokens = mode.EndsWith("-prompt-only", StringComparison.Ordinal)
+                    ? ExLlamaV3LocalInferenceEngine.ParseWorkerEvent(
+                        """{"apiVersion":2,"id":"fixture","type":"done","promptUsage":{"promptTokens":41}}""")
+                        .GetPromptOnlyUsage("fixture")
+                    : null
             };
         }
     }
