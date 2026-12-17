@@ -67,6 +67,14 @@ internal static class ComfyBuildCatalog
             string.Equals(variant, InferRecommendedVariant(gpu), StringComparison.Ordinal));
     }
 
+    internal static void ValidateSelectedReleaseAsset(RuntimeReleaseInfo release, Selection selection)
+    {
+        if (release.Assets.Count(asset => string.Equals(asset.Name, selection.Asset.Name, StringComparison.OrdinalIgnoreCase)) != 1
+            || !release.Assets.Contains(selection.Asset))
+            throw new InvalidDataException("ComfyUI release asset identity is ambiguous.");
+        RuntimeArtifactSecurityPolicy.ValidateAssetAtExactReleaseTag(selection.Asset, Owner, Repo, release.Tag);
+    }
+
     public static string? InferRecommendedVariant(GpuInventoryStatus gpu)
     {
         if (!gpu.Available) return null;

@@ -25,6 +25,76 @@ public sealed class ComfyBuildCatalogTests
         }
     };
 
+    private const string VersionedAssetName = "ComfyUI_windows_portable_nvidia.7z";
+
+    [Theory]
+    [InlineData("v1.2.3", "v1.2.3", true)]
+    [InlineData("v1.2.3+cuda", "v1.2.3%2Bcuda", true)]
+    [InlineData("v1.2.3", "v1.2.4", false)]
+    [InlineData("v1.2.3", "V1.2.3", false)]
+    [InlineData("v1.2.3", "%761.2.3", false)]
+    [InlineData("v1.2.3", "junk/../v1.2.3", false)]
+    [InlineData("v1.2.3", "junk/%2E%2E/v1.2.3", false)]
+    [InlineData("v1.2.3", "v1.2.3/", false)]
+    [InlineData("v1.2.3", "v1.2.3%2Ffoo", false)]
+    [InlineData("v1.2.3", "v1.2.3/.", false)]
+    public void Selected_asset_must_point_to_the_canonical_exact_release_tag(string tag, string urlSegment, bool accepted)
+    {
+        var asset = VersionedAsset(urlSegment);
+        var release = new RuntimeReleaseInfo(tag, null, [asset]);
+        var option = Assert.Single(ComfyBuildCatalog.ListSelections(release.Assets, Gpu(0x10DE)));
+        var selected = ComfyBuildCatalog.SelectForInstall(release.Assets, Gpu(0x10DE), null);
+        if (accepted)
+        {
+            ComfyBuildCatalog.ValidateSelectedReleaseAsset(release, option);
+            ComfyBuildCatalog.ValidateSelectedReleaseAsset(release, selected);
+        }
+        else
+        {
+            Assert.Throws<InvalidDataException>(() => ComfyBuildCatalog.ValidateSelectedReleaseAsset(release, option));
+            Assert.Throws<InvalidDataException>(() => ComfyBuildCatalog.ValidateSelectedReleaseAsset(release, selected));
+        }
+    }
+
+    [Fact]
+    public void Colliding_asset_name_or_unlisted_object_does_not_certify_a_release_member()
+    {
+        var asset = VersionedAsset("v1.2.3");
+        var alias = asset with { Name = asset.Name.ToUpperInvariant() };
+        var selection = new ComfyBuildCatalog.Selection("nvidia", asset, true);
+        Assert.Throws<InvalidDataException>(() => ComfyBuildCatalog.ValidateSelectedReleaseAsset(
+            new RuntimeReleaseInfo("v1.2.3", null, [asset, alias]), selection));
+        Assert.Throws<InvalidDataException>(() => ComfyBuildCatalog.ValidateSelectedReleaseAsset(
+            new RuntimeReleaseInfo("v1.2.3", null, [asset, asset]), selection));
+        Assert.Throws<InvalidDataException>(() => ComfyBuildCatalog.ValidateSelectedReleaseAsset(
+            new RuntimeReleaseInfo("v1.2.3", null, [asset with { SizeBytes = 2 }]), selection));
+    }
+
+    [Fact]
+    public void Comfy_discovery_and_worker_both_check_release_identity_before_use()
+    {
+        const string path = "src/PaRuX.Server/RuntimeInstallService.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, path)))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        string source = File.ReadAllText(Path.Combine(directory.FullName, path));
+        const string check = "ComfyBuildCatalog.ValidateSelectedReleaseAsset(release, selection);";
+        int catalog = source.IndexOf("private async Task<List<RuntimeBuildOption>> ListComfyAvailableAsync", StringComparison.Ordinal);
+        int catalogCheck = source.IndexOf(check, catalog, StringComparison.Ordinal);
+        Assert.InRange(catalogCheck, catalog, source.IndexOf("options.Add(new RuntimeBuildOption", catalog, StringComparison.Ordinal));
+        int worker = source.IndexOf("private async Task RunComfyInstallAsync(", StringComparison.Ordinal);
+        int select = source.IndexOf("ComfyBuildCatalog.SelectForInstall(", worker, StringComparison.Ordinal);
+        int workerCheck = source.IndexOf(check, select, StringComparison.Ordinal);
+        Assert.InRange(workerCheck, select, source.IndexOf("_comfyStore.TryActivateInstalled(identity)", select, StringComparison.Ordinal));
+        Assert.True(workerCheck < source.IndexOf("await DownloadAssetAsync(selection.Asset", select, StringComparison.Ordinal));
+    }
+
+    private static RuntimeReleaseAsset VersionedAsset(string tagSegment) =>
+        new(VersionedAssetName,
+            $"https://github.com/Comfy-Org/ComfyUI/releases/download/{tagSegment}/{VersionedAssetName}",
+            1, "sha256:" + new string('a', 64));
+
     [Fact]
     public void ListSelections_exposes_all_official_windows_variants_and_marks_nvidia_recommended()
     {

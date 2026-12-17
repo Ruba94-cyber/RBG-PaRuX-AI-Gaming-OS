@@ -58,6 +58,24 @@ internal static class RuntimeArtifactSecurityPolicy
             throw new InvalidDataException("Runtime release asset URL filename does not match GitHub metadata.");
     }
 
+    internal static void ValidateAssetAtExactReleaseTag(RuntimeReleaseAsset asset, string owner, string repo,
+        string tag)
+    {
+        ValidateAsset(asset, owner, repo);
+        if (string.IsNullOrWhiteSpace(tag) || tag is "." or ".." || tag.Any(char.IsControl)
+            || tag.IndexOfAny(['/', '\\']) >= 0)
+            throw new InvalidDataException("Runtime release tag is not a safe single URL segment.");
+
+        // Compare the raw spelling as well as the canonical escaped tag. Uri
+        // normalizes dot segments and some percent aliases before exposing its
+        // path. Do not let a normalized URL certify a different source.
+        string repository = "https://github.com/" + owner + "/" + repo + "/";
+        string artifactPath = "releases/download/" + Uri.EscapeDataString(tag) + "/" + Uri.EscapeDataString(asset.Name);
+        if (!asset.DownloadUrl.StartsWith(repository, StringComparison.OrdinalIgnoreCase)
+            || !asset.DownloadUrl.AsSpan(repository.Length).SequenceEqual(artifactPath))
+            throw new InvalidDataException("Runtime release asset URL does not match the exact requested release tag and file.");
+    }
+
     internal static void ValidateDownloadResponse(
         HttpResponseMessage response,
         RuntimeReleaseAsset asset,

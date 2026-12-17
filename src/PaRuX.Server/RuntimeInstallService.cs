@@ -253,7 +253,7 @@ public sealed class RuntimeInstallService
         {
             foreach (ComfyBuildCatalog.Selection selection in ComfyBuildCatalog.ListSelections(release.Assets, gpu))
             {
-                try { RuntimeArtifactSecurityPolicy.ValidateAsset(selection.Asset, ComfyBuildCatalog.Owner, ComfyBuildCatalog.Repo); }
+                try { ComfyBuildCatalog.ValidateSelectedReleaseAsset(release, selection); }
                 catch (InvalidDataException) { continue; }
                 var identity = new ComfyBuildIdentity(release.Tag, selection.Variant);
                 options.Add(new RuntimeBuildOption
@@ -1141,7 +1141,7 @@ public sealed class RuntimeInstallService
                 ComfyBuildCatalog.Owner, ComfyBuildCatalog.Repo, request.Tag, entry.Cancellation.Token, admission);
             ComfyBuildCatalog.Selection selection = ComfyBuildCatalog.SelectForInstall(
                 release.Assets, gpu, requestedVariant, requireExactVariant: scope?.ExactGuidedComfyVariant == true);
-            RuntimeArtifactSecurityPolicy.ValidateAsset(selection.Asset, ComfyBuildCatalog.Owner, ComfyBuildCatalog.Repo);
+            ComfyBuildCatalog.ValidateSelectedReleaseAsset(release, selection);
             var identity = new ComfyBuildIdentity(request.Tag, selection.Variant);
             lock (entry.Gate) entry.Status.Variant = selection.Variant;
 
