@@ -49,6 +49,8 @@ internal sealed class GamingDevicesPanel : StackPanel
     private readonly ComboBox _rawDevices = new() { MinWidth = 280 };
     private bool _refreshingRawDeviceChoices;
     private Action<bool>? _onRawEditorSelectionChanged;
+    private bool _rawSelectionRequiresChoice;
+    private string? _hideConsentDeviceId;
     private ControllerMappingWizard? _rawMappingWizard;
     private readonly TextBlock _rawDeviceStatus = new() { TextWrapping = TextWrapping.Wrap };
     private readonly NumberBox _rawA = RawIndex(0);
@@ -480,7 +482,9 @@ internal sealed class GamingDevicesPanel : StackPanel
         _onRawEditorSelectionChanged = append => OnRawEditorSelectionChanged(wizard, liveView, liveToggle, append);
         _rawDevices.SelectionChanged += (_, _) =>
         {
-            if (!_refreshingRawDeviceChoices) _onRawEditorSelectionChanged?.Invoke(false);
+            if (_refreshingRawDeviceChoices) return;
+            if (SelectedDeviceId is not null) _rawSelectionRequiresChoice = false;
+            _onRawEditorSelectionChanged?.Invoke(false);
         };
         Children.Add(startWizard);
         Children.Add(wizard);
@@ -586,8 +590,8 @@ internal sealed class GamingDevicesPanel : StackPanel
 
         string summary = ConsoleRawPadNavigator.ObserveControllerConnections(
             (inventory.Devices.Count, inventory.Complete), T);
-        PublishRawDeviceChoices(inventory.Devices);
         _rawDeviceStatus.Text = summary;
+        PublishRawDeviceChoices(inventory.Devices);
         if (!guided) return;
 
         // Give next-step guidance only for the exact selected row in this
@@ -611,15 +615,16 @@ internal sealed class GamingDevicesPanel : StackPanel
     private void PublishRawDeviceChoices(IReadOnlyList<RawGamepadDeviceInfo> list)
     {
         string? previous = SelectedDeviceId;
-        int selection = -1;
+        var choice = RawMappingWizardModel.ProjectDeviceSelection(list.Select(d => d.Id).ToArray(),
+            previous, _rawSelectionRequiresChoice);
+        _rawSelectionRequiresChoice = choice.RequiresChoice;
         _refreshingRawDeviceChoices = true;
         try
         {
             _rawDevices.Items.Clear();
-            foreach (RawGamepadDeviceInfo device in list)
+            foreach (int row in choice.Rows)
             {
-                if (selection < 0 && string.Equals(previous, device.Id, StringComparison.Ordinal))
-                    selection = _rawDevices.Items.Count;
+                RawGamepadDeviceInfo device = list[row];
                 bool direct = PadMappingPresets.Classify(device.VendorId, device.ProductId) == RawPadRoute.XInputDirect;
                 _rawDevices.Items.Add(new ComboBoxItem
                 {
@@ -629,12 +634,16 @@ internal sealed class GamingDevicesPanel : StackPanel
                     Tag = device.Id
                 });
             }
-            _rawDevices.SelectedIndex = selection >= 0 ? selection : list.Count > 0 ? 0 : -1;
+            _rawDevices.SelectedIndex = choice.SelectedIndex;
         }
         finally { _refreshingRawDeviceChoices = false; }
 
         if (!string.Equals(previous, SelectedDeviceId, StringComparison.Ordinal))
             _onRawEditorSelectionChanged?.Invoke(true);
+        if (_rawSelectionRequiresChoice && SelectedDeviceId is null)
+            _rawDeviceStatus.Text += " " + T(
+                "The previous controller is not uniquely available. Select a controller explicitly before using the retained mapping draft.",
+                "Il controller precedente non è disponibile in modo univoco. Seleziona esplicitamente un controller prima di usare la bozza conservata.");
     }
 
     /// <summary>One click after "Find controllers": loads the built-in preset (if any) for the chosen pad into the mapping boxes and says what comes next.</summary>
@@ -818,6 +827,8 @@ internal sealed class GamingDevicesPanel : StackPanel
 
     private void OnRawEditorSelectionChanged(ControllerMappingWizard wizard, ControllerLiveView liveView, ToggleSwitch liveToggle, bool append)
     {
+        _hideConsentDeviceId = null;
+        _hideConsent.IsChecked = false;
         bool retired = wizard.StopForSelectionChange();
         bool liveUnavailable = false;
         if (liveToggle.IsOn && !liveView.Start(SelectedDeviceId))
@@ -1301,8 +1312,17 @@ internal sealed class GamingDevicesPanel : StackPanel
         _hideConsent.Content = T("Hide the physical controller from games with HidHide (recommended; recorded, and undone with \"Restore PaRuX changes\" below). Needs HidHide. Leave it off to forward without hiding anything.",
                                  "Nascondi il controller fisico ai giochi con HidHide (consigliato; registrato e annullabile con \"Ripristina modifiche PaRuX\" qui sotto). Richiede HidHide. Lascialo spento per inoltrare senza nascondere nulla.");
         AutomationProperties.SetAutomationId(_hideConsent, "GameDevices_Guided_HideConsent_CheckBox");
-        _hideConsent.Checked += (_, _) => UpdateNoHideWarning();
-        _hideConsent.Unchecked += (_, _) => UpdateNoHideWarning();
+        _hideConsent.Checked += (_, _) =>
+        {
+            _hideConsentDeviceId = SelectedDeviceId;
+            if (_hideConsentDeviceId is null) _hideConsent.IsChecked = false;
+            UpdateNoHideWarning();
+        };
+        _hideConsent.Unchecked += (_, _) =>
+        {
+            _hideConsentDeviceId = null;
+            UpdateNoHideWarning();
+        };
         Children.Add(_hideConsent);
         _noHideWarning.Text = NoHideWarningText();
         AutomationProperties.SetAutomationId(_noHideWarning, "GameDevices_Guided_NoHideWarning_Text");
@@ -1441,7 +1461,8 @@ internal sealed class GamingDevicesPanel : StackPanel
     private RawGamepadDeviceInfo? SelectedDeviceInfo()
     {
         if (SelectedDeviceId is not { } id) return null;
-        return WindowsRawGamepadSource.ListDevices().FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.Ordinal));
+        var exact = WindowsRawGamepadSource.ListDevices().Where(d => string.Equals(d.Id, id, StringComparison.Ordinal)).Take(2).ToArray();
+        return exact is [var only] ? only : null;
     }
 
     private async Task StartForwardingAsync()
@@ -1460,7 +1481,15 @@ internal sealed class GamingDevicesPanel : StackPanel
                                    "L'inoltro non può partire: il driver del controller virtuale (ViGEmBus) non è installato. Il passo 2 qui sopra spiega come ottenerlo dalla pagina ufficiale del progetto. HidHide non è richiesto.");
             return;
         }
-        bool hide = _hideConsent.IsChecked == true;
+        bool requestedHide = _hideConsent.IsChecked == true;
+        bool hide = RawMappingWizardModel.HideConsentApplies(requestedHide, _hideConsentDeviceId, device.Id);
+        if (requestedHide && !hide)
+        {
+            _hideConsent.IsChecked = false;
+            _guidedStatus.Text = T("Confirm hiding for this controller before starting forwarding.",
+                "Conferma il nascondimento per questo controller prima di avviare l’inoltro.");
+            return;
+        }
         _guidedStatus.Text = T("Starting…", "Avvio…");
         // Hiding is only ever done with the checked consent; unchecked forwards without touching HidHide at all.
         var status = await VirtualPadActivationController.Current.StartAsync(device, hide, SelectedGameId, allowUnhidden: true);

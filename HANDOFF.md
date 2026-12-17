@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep the reviewed controller and hiding consent on one device
+
+- Exact controller reorder keeps the active selection, but an absent or duplicated identity retires it until the operator explicitly chooses a uniquely observed device. Unsaved mapping values remain intact. Optional HidHide consent is cleared on selection change and is checked against the exact selected device before forwarding. No changes to Playnite, TV rules, persisted mappings or initial eligible selection.
+- Validation: 110/110 linked controller tests (101 existing parent cases; 108/110 expanded on the previous view); active execution-plan contract 7/7. Live device, controller/HidHide driver, Playnite and Windows forwarding: NOT RUN.
+
 ## 2026-12-17 — Guard Documents folder intake across navigation
 
 - BIC-08: The native folder selection, folder drops and existing broad-location review stay tied to one current Documents visit. Indexing requests require the exact confirmed locator and source identity. The result distinguishes registered-disabled, index-acknowledged and indexing-unconfirmed. A request already sent may have committed; no automatic removal or rollback occurs. Ordinary file intake and existing local routes are unchanged.

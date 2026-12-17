@@ -11,8 +11,8 @@ public sealed class ControllerMappingSelectionWiringTests
     {
         string panel = ReadView("GamingDevicesPanel.cs");
         string wizard = ReadView("ControllerMappingWizard.cs");
-        Assert.Contains("if (!_refreshingRawDeviceChoices) _onRawEditorSelectionChanged?.Invoke(false);", panel);
-        Assert.Contains("string.Equals(previous, device.Id, StringComparison.Ordinal)", panel);
+        Assert.Contains("if (_refreshingRawDeviceChoices) return;", panel);
+        Assert.Contains("RawMappingWizardModel.ProjectDeviceSelection(list.Select(d => d.Id).ToArray()", panel);
         Assert.Contains("if (!string.Equals(previous, SelectedDeviceId, StringComparison.Ordinal))", panel);
         Assert.Contains("wizard.StopForSelectionChange()", panel);
         Assert.Contains("if (liveToggle.IsOn && !liveView.Start(SelectedDeviceId))", panel);
@@ -181,6 +181,64 @@ public sealed class ControllerMappingSelectionWiringTests
         Assert.Contains(save, body);
         Assert.Contains("StoredEditResult.Unrepresentable", body);
         Assert.DoesNotContain(".Resolve(", body);
+    }
+
+    [Fact]
+    public void A_retired_pad_cannot_be_substituted_by_row_zero_or_rearmed_by_refresh()
+    {
+        var initial = RawMappingWizardModel.ProjectDeviceSelection(["a", "b"], null, false);
+        Assert.Equal(0, initial.SelectedIndex);
+        var reordered = RawMappingWizardModel.ProjectDeviceSelection(["b", "a"], "a", false);
+        Assert.Equal(1, reordered.SelectedIndex);
+        var lost = RawMappingWizardModel.ProjectDeviceSelection(["b"], "a", false);
+        Assert.Equal(-1, lost.SelectedIndex);
+        Assert.True(lost.RequiresChoice);
+        var reconnected = RawMappingWizardModel.ProjectDeviceSelection(["a", "b"], null, lost.RequiresChoice);
+        Assert.Equal(-1, reconnected.SelectedIndex);
+        Assert.True(reconnected.RequiresChoice);
+        Assert.Equal(0, RawMappingWizardModel.ProjectDeviceSelection(["b", "a"], "b", false).SelectedIndex);
+    }
+
+    [Fact]
+    public void A_duplicate_raw_identity_cannot_become_an_editable_or_default_device()
+    {
+        var duplicate = RawMappingWizardModel.ProjectDeviceSelection(["other", "pad", "pad"], "pad", false);
+        Assert.Equal([0], duplicate.Rows);
+        Assert.Equal(-1, duplicate.SelectedIndex);
+        Assert.True(duplicate.RequiresChoice);
+        var initial = RawMappingWizardModel.ProjectDeviceSelection(["pad", "safe", "pad"], null, false);
+        Assert.Equal([1], initial.Rows);
+        Assert.Equal(0, initial.SelectedIndex);
+    }
+
+    [Theory]
+    [InlineData(true, "exact", "exact", true)]
+    [InlineData(true, "exact", "other", false)]
+    [InlineData(true, "exact", null, false)]
+    [InlineData(true, null, "exact", false)]
+    [InlineData(true, "exact", "Exact", false)]
+    [InlineData(false, "exact", "exact", false)]
+    public void Hiding_consent_belongs_to_the_exact_explicitly_reviewed_raw_device(
+        bool isChecked, string? reviewed, string? selected, bool expected) =>
+        Assert.Equal(expected, RawMappingWizardModel.HideConsentApplies(isChecked, reviewed, selected));
+
+    [Fact]
+    public void Setup_clears_device_consent_on_selection_change_and_rechecks_before_start()
+    {
+        string panel = ReadView("GamingDevicesPanel.cs");
+        Assert.Contains("_rawDevices.SelectedIndex = choice.SelectedIndex;", panel);
+        Assert.Contains("_rawSelectionRequiresChoice = choice.RequiresChoice;", panel);
+        int selection = panel.IndexOf("private void OnRawEditorSelectionChanged", StringComparison.Ordinal);
+        int consent = panel.IndexOf("_hideConsentDeviceId = null;", selection, StringComparison.Ordinal);
+        int learning = panel.IndexOf("wizard.StopForSelectionChange()", selection, StringComparison.Ordinal);
+        Assert.True(selection > 0 && consent > selection && learning > consent);
+        Assert.Contains("_hideConsent.IsChecked = false;", panel[consent..learning]);
+        int reviewed = panel.IndexOf("HideConsentApplies(requestedHide, _hideConsentDeviceId, device.Id)", StringComparison.Ordinal);
+        int start = panel.IndexOf("Current.StartAsync(device, hide", reviewed, StringComparison.Ordinal);
+        Assert.True(reviewed > 0 && start > reviewed);
+        Assert.Contains("if (requestedHide && !hide)", panel[reviewed..start]);
+        Assert.Contains("return;", panel[reviewed..start]);
+        Assert.Contains("return exact is [var only] ? only : null;", panel);
     }
 
     private static string ReadView(string name)

@@ -75,6 +75,33 @@ namespace PaRuX.Services
             return save() ? StoredEditResult.Saved : StoredEditResult.Failed;
         }
 
+        internal static (int[] Rows, int SelectedIndex, bool RequiresChoice) ProjectDeviceSelection(
+            IReadOnlyList<string> ids, string? previous, bool requiresChoice)
+        {
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (string id in ids)
+            {
+                if (string.IsNullOrWhiteSpace(id)) continue;
+                counts[id] = counts.GetValueOrDefault(id) + 1;
+            }
+            var rows = new List<int>();
+            int selectedIndex = -1;
+            for (int i = 0; i < ids.Count; i++)
+            {
+                string id = ids[i];
+                if (string.IsNullOrWhiteSpace(id) || counts[id] != 1) continue;
+                if (string.Equals(id, previous, StringComparison.Ordinal)) selectedIndex = rows.Count;
+                rows.Add(i);
+            }
+            if (previous is not null && selectedIndex < 0) requiresChoice = true;
+            if (!requiresChoice && previous is null && rows.Count > 0) selectedIndex = 0;
+            return (rows.ToArray(), selectedIndex, requiresChoice);
+        }
+
+        internal static bool HideConsentApplies(bool checkedByOwner, string? reviewedId, string? selectedId) =>
+            checkedByOwner && reviewedId is { Length: > 0 } &&
+            string.Equals(reviewedId, selectedId, StringComparison.Ordinal);
+
         public const double AxisDelta = 0.5;
 
         public static DetectedControl Detect(WizardControl want, RawGamepadState baseline, RawGamepadState current)
