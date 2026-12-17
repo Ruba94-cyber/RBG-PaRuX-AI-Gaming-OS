@@ -262,6 +262,45 @@ internal static class DocumentSearchResultLimit
             : (italian ? $"{displayed} risultati restituiti" : $"{displayed} results returned");
 }
 
+/// <summary>Presentation-only qualifiers for identical citations in one returned result list.</summary>
+internal static class DocumentCitationLabels
+{
+    internal sealed record Row(string Citation, string? Group);
+    internal readonly record struct Qualifier(int Number, bool IsSource);
+
+    internal static IReadOnlyList<Qualifier?> ForReturnedRows(IReadOnlyList<Row> rows)
+    {
+        var collisions = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var bucket in rows.Where(row => !string.IsNullOrWhiteSpace(row.Citation))
+                     .GroupBy(row => row.Citation, StringComparer.Ordinal))
+        {
+            int unknown = bucket.Count(row => string.IsNullOrWhiteSpace(row.Group));
+            int known = bucket.Where(row => !string.IsNullOrWhiteSpace(row.Group))
+                .Select(row => row.Group!).Distinct(StringComparer.Ordinal).Count();
+            if (unknown + known > 1) collisions.Add(bucket.Key);
+        }
+
+        // Derive labels once, in the unfiltered returned order. The group is
+        // used only internally and its contents never enter a label.
+        var numbers = new Dictionary<string, int>(StringComparer.Ordinal);
+        var result = new Qualifier?[rows.Count];
+        for (int i = 0; i < rows.Count; i++)
+        {
+            Row row = rows[i];
+            if (!collisions.Contains(row.Citation)) continue;
+            if (string.IsNullOrWhiteSpace(row.Group))
+            {
+                result[i] = new(i + 1, IsSource: false);
+                continue;
+            }
+            if (!numbers.TryGetValue(row.Group, out int number))
+                numbers.Add(row.Group, number = numbers.Count + 1);
+            result[i] = new(number, IsSource: true);
+        }
+        return result;
+    }
+}
+
 /// <summary>At most two inspectable excerpts from one still-visible returned result list.</summary>
 internal sealed class DocumentSearchExcerptComparison
 {

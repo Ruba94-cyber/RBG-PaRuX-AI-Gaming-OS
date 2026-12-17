@@ -1,3 +1,8 @@
+## 2026-12-17 — Distinguish identical citations in Document Search
+
+- BIC-08: Visible duplicate citations receive stable per-list source numbers for known, distinct indexed identities. Missing identity receives a result number, not an inferred source claim. Labels survive local filtering and carry through excerpt comparison; the literal citation copied by the existing action is unchanged. No source path, new search or file read is introduced.
+- Validation: 21/21 source-linked cases using the repository test assertions (4 new label/wiring cases, 10 excerpt comparison regressions, 7 active plan contract cases). Native WinUI, clipboard and live RAG retrieval: NOT RUN.
+
 ## 2026-12-17 — Preview surrounding context at an exact video cut
 
 - The existing local viewer can preview up to a second on either side of the selected start or end cut, limited by the actual reviewed video bounds. Show the requested bounded interval and preserve the original trim marks, audio and existing export behavior. Recheck exact current source/player/window/marks and duration before pause, seek and play; retirement or same-duration replacement cannot authorize further playback and no automatic replay is introduced.

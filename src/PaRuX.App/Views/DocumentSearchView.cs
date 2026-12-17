@@ -1638,12 +1638,21 @@ namespace PaRuX.Views
                         : T("Nothing found in the indexed folders. Try other words, or check that the folder is indexed.", "Nessun risultato nelle cartelle indicizzate. Prova altre parole o controlla che la cartella sia indicizzata.")
                     : DocumentSearchResultLimit.Describe(displayedCount, requested, UiText.IsItalian);
                 var displayed = _displayedResults = _openFeedback.BeginResults();
-                foreach (KnowledgeHitView hit in hits.Take(requested))
+                var returned = hits.Take(requested).ToArray();
+                var citationQualifiers = DocumentCitationLabels.ForReturnedRows(returned.Select(hit =>
+                    new DocumentCitationLabels.Row(hit.Citation, hit.ReturnedDocumentGroup)).ToArray());
+                for (int index = 0; index < returned.Length; index++)
                 {
+                    KnowledgeHitView hit = returned[index];
+                    string displayCitation = hit.Citation;
+                    if (citationQualifiers[index] is { } qualifier)
+                        displayCitation += " · " + (qualifier.IsSource
+                            ? T($"Source {qualifier.Number}", $"Fonte {qualifier.Number}")
+                            : T($"Result {qualifier.Number}", $"Risultato {qualifier.Number}"));
                     var item = new StackPanel { Spacing = 3 };
                     var card = new Border { Padding = new Thickness(12), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Child = item };
                     bool CanUseRow() => _shown && _openFeedback.IsDisplayed(displayed) && card.Visibility == Visibility.Visible;
-                    item.Children.Add(new TextBlock { Text = hit.Citation, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+                    item.Children.Add(new TextBlock { Text = displayCitation, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
                     if (hit.IsPreviousIndexedVersion)
                         item.Children.Add(new TextBlock
                         {
@@ -1679,10 +1688,10 @@ namespace PaRuX.Views
                     {
                         string compareLabel = T("Add to excerpt comparison", "Aggiungi al confronto estratti");
                         var compare = new Button { Content = compareLabel };
-                        var comparisonRow = new DocumentSearchExcerptComparison.Row(displayed, card, hit.Citation,
+                        var comparisonRow = new DocumentSearchExcerptComparison.Row(displayed, card, displayCitation,
                             excerpt, hit.IsPreviousIndexedVersion) { ResultControl = compare };
                         AutomationProperties.SetAutomationId(compare, "DocSearch_CompareExcerpt");
-                        AutomationProperties.SetName(compare, compareLabel + ": " + hit.Citation);
+                        AutomationProperties.SetName(compare, compareLabel + ": " + displayCitation);
                         compare.Click += (_, _) =>
                         {
                             if (!CanUseRow() || !item.Children.Contains(compare)) return;
