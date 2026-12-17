@@ -124,6 +124,10 @@ public sealed partial class ChatView
             string[] matchedPaths = [];
             SavedRepoSymbolSearchResult? visibleResult = null;
             bool visibleMatchesAttested = false;
+            bool OwnsExactFileCore(bool sourceWasAttested) => SavedRepoSymbolPeerScope.CanUseExactFile(
+                sourceWasAttested, lineCore, PaRuXServerController.TryReadReviewedCoreIdentity());
+            string ReviewCoreUnavailable() => T("The reviewed Core is unavailable or changed. Reopen saved symbols to continue.",
+                "Il Core esaminato non è disponibile o è cambiato. Riapri i simboli salvati per proseguire.");
             AutomationProperties.SetAutomationId(exactFiles, "Chat_SavedRepoSymbol_ExactFile");
             AutomationProperties.SetAutomationId(outline, "Chat_SavedRepoSymbol_Outline");
             AutomationProperties.SetAutomationId(backToMatches, "Chat_SavedRepoSymbol_BackToMatches");
@@ -311,12 +315,11 @@ public sealed partial class ChatView
                     || previousMatches is not { } prior || prior.SelectedFile != path
                     || SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) != prior.Query
                     || SavedRepoSymbolSearchPolicy.RestoreMatchList(prior.Result, key, prior.Query, path) is null
-                    || !SavedRepoSymbolSearchPolicy.TryParseIndexedStartLine(lineInput.Text, out int start))
+                    || !prior.Attested || !SavedRepoSymbolSearchPolicy.TryParseIndexedStartLine(lineInput.Text, out int start))
                     return;
                 if (lineCore is null || lineCore != PaRuXServerController.TryReadReviewedCoreIdentity())
                 {
-                    status.Text = T("The reviewed Core is unavailable or changed. Reopen saved symbols to continue.",
-                        "Il Core esaminato non è disponibile o è cambiato. Riapri i simboli salvati per proseguire.");
+                    status.Text = ReviewCoreUnavailable();
                     return;
                 }
 
@@ -391,6 +394,7 @@ public sealed partial class ChatView
                     || SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) != prior.Query
                     || SavedRepoSymbolSearchPolicy.RestoreMatchList(prior.Result, key, prior.Query, prior.SelectedFile) is not { } restored)
                     return;
+                if (!OwnsExactFileCore(prior.Attested)) { status.Text = ReviewCoreUnavailable(); return; }
                 previousMatches = null;
                 RetireFileSearch();
                 backToMatches.Visibility = Visibility.Collapsed;
@@ -415,6 +419,7 @@ public sealed partial class ChatView
                     || SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) != prior.Query
                     || SavedRepoSymbolSearchPolicy.RestoreFileOutline(previousOutline, key, path) is not { } restored)
                     return;
+                if (!OwnsExactFileCore(prior.Attested)) { status.Text = ReviewCoreUnavailable(); return; }
                 fileInput.Text = "";
                 lineInput.Text = "";
                 RetireMatches();
@@ -428,6 +433,12 @@ public sealed partial class ChatView
             async Task ReadSavedAsync(string query, string? exactPath, bool filterFile = false)
             {
                 if (!IsCurrent() || currentRead != null) return;
+                if (exactPath is not null
+                    && !OwnsExactFileCore(filterFile ? previousMatches?.Attested == true : visibleMatchesAttested))
+                {
+                    status.Text = ReviewCoreUnavailable();
+                    return;
+                }
                 if (filterFile)
                 {
                     if (activeFile != exactPath || !SavedRepoSymbolSearchPolicy.IsExactFileSearch(query, exactPath)
@@ -469,11 +480,13 @@ public sealed partial class ChatView
                 try
                 {
                     bool attestMatches = exactPath is null && lineCore is not null;
-                    var (response, unsupported) = attestMatches
-                        ? await RepoIndexClient.Current.BrowseAttestedSavedMatchesAsync(repository, query, lineCore!, read.Token)
-                        : await RepoIndexClient.Current.BrowseSavedSymbolsAsync(repository, query, read.Token, exactPath, filterFile);
+                    var (response, unsupported) = exactPath is not null
+                        ? await RepoIndexClient.Current.BrowseAttestedSavedFileAsync(repository, query, exactPath, filterFile, lineCore!, read.Token)
+                        : attestMatches
+                            ? await RepoIndexClient.Current.BrowseAttestedSavedMatchesAsync(repository, query, lineCore!, read.Token)
+                            : await RepoIndexClient.Current.BrowseSavedSymbolsAsync(repository, query, read.Token);
                     if (!OwnsRead()) return;
-                    if (read.IsCancellationRequested || (attestMatches && lineCore != PaRuXServerController.TryReadReviewedCoreIdentity()))
+                    if (read.IsCancellationRequested || ((exactPath is not null || attestMatches) && !OwnsExactFileCore(true)))
                     {
                         status.Text = Unavailable();
                         return;
@@ -532,6 +545,7 @@ public sealed partial class ChatView
             orderOutline.Click += (_, _) =>
             {
                 if (!IsCurrent() || currentRead is not null || orderOutline.Visibility != Visibility.Visible
+                    || !OwnsExactFileCore(previousMatches?.Attested == true)
                     || visibleResult is not { } current
                     || SavedRepoSymbolSearchPolicy.OutlineInIndexedLineOrder(visibleResult, current, key, activeFile)
                         is not { } ordered)
@@ -543,6 +557,8 @@ public sealed partial class ChatView
                 IReadOnlyList<SavedRepoSymbol>? orderedOutline = null, bool matchesAttested = false)
             {
                 results.Children.Clear();
+                visibleResult = response;
+                visibleMatchesAttested = exactPath is null && OwnsExactFileCore(matchesAttested);
                 if (exactPath is not null && response.LineWindow is { } window && response.Status == "indexed")
                 {
                     int last = window.EndLineExclusive - 1;
@@ -586,16 +602,16 @@ public sealed partial class ChatView
                                 ? T("First 25 matches. Narrow the name to see other results.", "Prime 25 corrispondenze. Cerca un nome più preciso per vedere gli altri risultati.")
                                 : T("Matches in the saved index.", "Corrispondenze nell’indice salvato.");
                     matchedPaths = response.Symbols.Select(symbol => symbol.RelativePath).Distinct(StringComparer.Ordinal).ToArray();
-                    if (matchedPaths.Length != 0)
+                    if (matchedPaths.Length != 0 && visibleMatchesAttested)
                     {
                         exactFiles.ItemsSource = matchedPaths;
                         exactFiles.SelectedIndex = selectedFile is null ? 0 : Array.IndexOf(matchedPaths, selectedFile);
                         outlineAction.Visibility = Visibility.Visible;
                     }
+                    else if (matchedPaths.Length != 0)
+                        status.Text += "\n" + T("Exact-file browsing requires a reviewed local Core.",
+                            "Per consultare un file esatto è necessario un Core locale verificato.");
                 }
-                visibleResult = response;
-                visibleMatchesAttested = exactPath is null && matchesAttested && lineCore is not null
-                    && lineCore == PaRuXServerController.TryReadReviewedCoreIdentity();
                 lineNavigation.Children.Clear();
                 PresentSavedLineMove(response, exactPath, forward: false);
                 PresentSavedLineMove(response, exactPath, forward: true);
@@ -634,7 +650,7 @@ public sealed partial class ChatView
                         copy.Click += (_, _) =>
                         {
                             if (!IsCurrent()
-                                || (response.LineWindow is not null && lineCore != PaRuXServerController.TryReadReviewedCoreIdentity())
+                                || (response.FileScope is not null && !OwnsExactFileCore(previousMatches?.Attested == true))
                                 || SavedRepoSymbolSearchPolicy.IndexedLocationForCopy(visibleResult, response, symbol) is not { } exact)
                                 return;
                             bool copied;
@@ -659,7 +675,8 @@ public sealed partial class ChatView
                         };
                         row.Children.Add(copy);
                     }
-                    if (exactPath is null && SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) is { } matchedQuery
+                    if (exactPath is null && visibleMatchesAttested
+                        && SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) is { } matchedQuery
                         && SavedRepoSymbolSearchPolicy.OutlinePathForMatch(visibleResult, response, symbol, key, matchedQuery) is { } matchedPath)
                     {
                         string outlineLabel = T("Outline this saved file", "Mostra le dichiarazioni di questo file");
@@ -673,6 +690,7 @@ public sealed partial class ChatView
                         {
                             if (!IsCurrent() || currentRead is not null || !results.Children.Contains(row)
                                 || !row.Children.Contains(rowOutline)
+                                || !OwnsExactFileCore(visibleMatchesAttested)
                                 || SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) != matchedQuery
                                 || SavedRepoSymbolSearchPolicy.OutlinePathForMatch(visibleResult, response, symbol, key, matchedQuery)
                                     is not { } selectedPath)

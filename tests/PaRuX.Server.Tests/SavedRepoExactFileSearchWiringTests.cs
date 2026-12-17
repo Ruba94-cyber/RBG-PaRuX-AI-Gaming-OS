@@ -51,16 +51,70 @@ public sealed class SavedRepoExactFileSearchWiringTests
         Assert.Contains("IsExactFileSearch(request.Query, request.ExactRelativePath)", body);
         Assert.Contains("graph.BrowseSavedSymbols(key, query, read.Token, request.ExactRelativePath, filterFile, startLine)", body);
 
-        string client = Between(Read("src/PaRuX.App/Services/RepoIndexClient.cs"),
-            "internal async Task<(SavedRepoSymbolSearchResult? Result", "public Task<ContextPackDto>");
-        Assert.Contains("\"" + route + "\" : \"/api/v1/repo-index/saved-symbols\"", client);
-        Assert.Contains("return (null, true)", client);
-        Assert.Contains("current.ProcessId != core.ProcessId", client);
-        Assert.Contains("current.Token != core.Token", client);
-        Assert.DoesNotContain("EnsureRunningAsync", client);
-        int send = client.IndexOf("Http.SendAsync(", StringComparison.Ordinal);
+        string transport = Read("src/PaRuX.App/Services/RepoIndexClient.cs");
+        string exact = Between(transport, "BrowseAttestedSavedFileAsync(", "BrowseSavedLineWindowAsync(");
+        Assert.Contains("\"" + route + "\" : \"/api/v1/repo-index/saved-symbols\"", exact);
+        Assert.Contains("new SavedRepoSymbolSearchRequest(repositoryPath, query, exactRelativePath)", exact);
+        Assert.Contains("BrowseAttestedSavedIndexAsync", exact);
+        Assert.DoesNotContain("GetCurrentBootstrap", exact);
+
+        string legacy = Between(transport, "BrowseSavedSymbolsAsync(", "BrowseAttestedSavedMatchesAsync(");
+        Assert.Contains("return (null, true)", legacy);
+        Assert.Contains("current.ProcessId != core.ProcessId", legacy);
+        Assert.Contains("current.Token != core.Token", legacy);
+        Assert.DoesNotContain("exactRelativePath", legacy);
+        Assert.DoesNotContain("file-search", legacy);
+
+        string reads = Between(transport, "BrowseSavedSymbolsAsync(", "public Task<ContextPackDto>");
+        Assert.DoesNotContain("EnsureRunningAsync", reads);
+        int send = reads.IndexOf("Http.SendAsync(", StringComparison.Ordinal);
         Assert.True(send >= 0);
-        Assert.Equal(send, client.LastIndexOf("Http.SendAsync(", StringComparison.Ordinal));
+        Assert.Equal(send, reads.LastIndexOf("Http.SendAsync(", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("same", true, true)]
+    [InlineData("same", false, false)]
+    [InlineData("old-source", true, false)]
+    [InlineData("not-running", true, false)]
+    [InlineData("same-address-new-process", true, false)]
+    [InlineData("same-pid-restarted", true, false)]
+    [InlineData("changed-token", true, false)]
+    [InlineData("changed-image", true, false)]
+    public void Exact_file_navigation_never_promotes_a_legacy_or_replaced_peer(string variant, bool attested, bool allowed)
+    {
+        var peer = new PaRuX.Services.WorkflowQueueIdentity(new Uri("http://127.0.0.1:4123/"),
+            "fixture-only", 10, 20, 30, "fixture-core", "fixture-bootstrap");
+        var current = variant switch
+        {
+            "not-running" => null,
+            "same-address-new-process" => peer with { ProcessId = 11 },
+            "same-pid-restarted" => peer with { ProcessStartUtcTicks = 99 },
+            "changed-token" => peer with { OwnerToken = "other-fixture" },
+            "changed-image" => peer with { ImagePath = "other-fixture-core" },
+            _ => peer with { }
+        };
+        Assert.Equal(allowed, PaRuX.Services.SavedRepoSymbolPeerScope.CanUseExactFile(
+            attested, variant == "old-source" ? null : peer, current));
+    }
+
+    [Fact]
+    public void Dependent_file_views_bracket_exact_reads_and_disable_their_actions_when_the_peer_changes()
+    {
+        string view = Read("src/PaRuX.App/Views/ChatView.SavedRepoSymbols.cs");
+        string reads = Between(view, "async Task ReadSavedAsync(", "orderOutline.Click +=");
+        int guard = reads.IndexOf("!OwnsExactFileCore(filterFile ? previousMatches?.Attested == true : visibleMatchesAttested)", StringComparison.Ordinal);
+        int exact = reads.IndexOf("BrowseAttestedSavedFileAsync(repository, query, exactPath, filterFile, lineCore!, read.Token)", StringComparison.Ordinal);
+        int after = reads.IndexOf("((exactPath is not null || attestMatches) && !OwnsExactFileCore(true))", StringComparison.Ordinal);
+        int publish = reads.IndexOf("PublishResult(response, exactPath,", StringComparison.Ordinal);
+        Assert.True(guard >= 0 && exact > guard && after > exact && publish > after);
+        Assert.Contains("BrowseSavedSymbolsAsync(repository, query, read.Token);", reads);
+        Assert.DoesNotContain("BrowseSavedSymbolsAsync(repository, query, read.Token, exactPath", reads);
+
+        Assert.Contains("!OwnsExactFileCore(prior.Attested)", Between(view, "backToMatches.Click +=", "void RefreshBackToOutline()"));
+        Assert.Contains("!OwnsExactFileCore(prior.Attested)", Between(view, "backToOutline.Click +=", "async Task ReadSavedAsync("));
+        Assert.Contains("response.FileScope is not null && !OwnsExactFileCore", view);
+        Assert.Contains("matchedPaths.Length != 0 && visibleMatchesAttested", view);
     }
 
     [Fact]

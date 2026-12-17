@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep exact-file symbol navigation on its reviewed Core
+
+- BIC-10: File outline and in-file search reached from an attested Saved Symbols match now go through the same Core and original scope. A replacement process cannot inherit the match even at the same endpoint. Dependent navigation and restore refuse stale sources; ordinary legacy whole-repository browsing remains read-only. No source body or live index is loaded through this change.
+- Validation against the patch on source matching 36e9275: 110/110 exact managed cases including temporary SQLite, peer and exact UI/transport wiring, with 101 prior managed regressions and seven plan contracts. Native WinUI/Core sockets, exact on-device LSP and 50,000-file benchmark: NOT RUN.
+
 ## 2026-12-17 — Keep queued inpainting bound to the reviewed image and mask
 
 - BIC-13: Inpainting retains checksums of the validated source and mask across the queue. The dispatcher refuses changed bytes or workflow before entering the GPU lane, then uses the same prepared bytes for the built-in runner. Source and mask are bounded; exact accepted geometry and the direct runner path remain supported. This does not certify pixels or native output.

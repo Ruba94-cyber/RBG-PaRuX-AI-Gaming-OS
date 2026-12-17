@@ -31,27 +31,22 @@ namespace PaRuX.Services
                 new RepoContextSearchRequest { RepositoryPath = repositoryPath, GoalText = goalText }, ct);
 
         internal async Task<(SavedRepoSymbolSearchResult? Result, bool Unsupported)> BrowseSavedSymbolsAsync(
-            string repositoryPath, string query, CancellationToken ct, string? exactRelativePath = null, bool filterFile = false)
+            string repositoryPath, string query, CancellationToken ct)
         {
-            if (filterFile ? !SavedRepoSymbolSearchPolicy.IsExactFileSearch(query, exactRelativePath)
-                : exactRelativePath is not null && !SavedRepoSymbolSearchPolicy.IsExactFileOutline(query, exactRelativePath))
-                return (null, false);
-            // Never start Core and never fall back to the semantic/embedding search.
+            // Legacy whole-repository browsing only. Exact-file actions never
+            // inherit a new bootstrap or fall back from the reviewed peer.
+            if (SavedRepoSymbolSearchPolicy.NormalizeQuery(query) != query) return (null, false);
             ServerBootstrap core = PaRuXServerController.Current.GetCurrentBootstrap();
             using var request = new HttpRequestMessage(HttpMethod.Post,
-                core.Endpoint.TrimEnd('/') + (filterFile
-                    ? "/api/v1/repo-index/saved-symbols/file-search" : "/api/v1/repo-index/saved-symbols"));
+                core.Endpoint.TrimEnd('/') + "/api/v1/repo-index/saved-symbols");
             request.Headers.Add("X-PaRuX-Token", core.Token);
-            request.Content = JsonContent.Create(new SavedRepoSymbolSearchRequest(repositoryPath, query, exactRelativePath));
+            request.Content = JsonContent.Create(new SavedRepoSymbolSearchRequest(repositoryPath, query));
             using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
                 .ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            if (response.StatusCode == System.Net.HttpStatusCode.NotFound
-                || (exactRelativePath is not null && response.StatusCode == System.Net.HttpStatusCode.BadRequest))
-                return (null, true);
-            int bodyLimit = (exactRelativePath is null ? 192 : 256) * 1024;
-            if ((filterFile ? response.StatusCode != System.Net.HttpStatusCode.OK : !response.IsSuccessStatusCode)
-                || response.Content.Headers.ContentLength > bodyLimit)
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return (null, true);
+            const int bodyLimit = 192 * 1024;
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > bodyLimit)
                 return (null, false);
             await response.Content.LoadIntoBufferAsync(bodyLimit, ct).ConfigureAwait(false);
             SavedRepoSymbolSearchResult? result = await response.Content.ReadFromJsonAsync<SavedRepoSymbolSearchResult>(JsonOptions, ct)
@@ -70,6 +65,17 @@ namespace PaRuX.Services
                     new SavedRepoSymbolSearchRequest(repositoryPath, query), 192 * 1024, core, ct)
                 : Task.FromResult<(SavedRepoSymbolSearchResult?, bool)>((null, false));
 
+        internal Task<(SavedRepoSymbolSearchResult? Result, bool Unsupported)> BrowseAttestedSavedFileAsync(
+            string repositoryPath, string query, string exactRelativePath, bool filterFile,
+            WorkflowQueueIdentity core, CancellationToken ct) =>
+            (filterFile ? SavedRepoSymbolSearchPolicy.IsExactFileSearch(query, exactRelativePath)
+                : SavedRepoSymbolSearchPolicy.IsExactFileOutline(query, exactRelativePath))
+                ? BrowseAttestedSavedIndexAsync(filterFile
+                    ? "/api/v1/repo-index/saved-symbols/file-search" : "/api/v1/repo-index/saved-symbols",
+                    new SavedRepoSymbolSearchRequest(repositoryPath, query, exactRelativePath), 256 * 1024, core, ct,
+                    badRequestIsUnsupported: !filterFile)
+                : Task.FromResult<(SavedRepoSymbolSearchResult?, bool)>((null, false));
+
         internal Task<(SavedRepoSymbolSearchResult? Result, bool Unsupported)> BrowseSavedLineWindowAsync(
             string repositoryPath, string exactRelativePath, int startLine, WorkflowQueueIdentity core, CancellationToken ct) =>
             SavedRepoSymbolSearchPolicy.IsSafeRelativePath(exactRelativePath)
@@ -79,7 +85,8 @@ namespace PaRuX.Services
                 : Task.FromResult<(SavedRepoSymbolSearchResult?, bool)>((null, false));
 
         private static async Task<(SavedRepoSymbolSearchResult? Result, bool Unsupported)> BrowseAttestedSavedIndexAsync<T>(
-            string route, T body, int limit, WorkflowQueueIdentity core, CancellationToken ct)
+            string route, T body, int limit, WorkflowQueueIdentity core, CancellationToken ct,
+            bool badRequestIsUnsupported = false)
         {
             if (ct.IsCancellationRequested || core != PaRuXServerController.TryReadReviewedCoreIdentity()) return (null, false);
             var expected = new ExpectedPeerIdentity(core.ProcessId, core.ProcessStartUtcTicks, core.ImagePath);
@@ -93,7 +100,9 @@ namespace PaRuX.Services
             using HttpResponseMessage response = await local.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
                 .ConfigureAwait(false);
             if (ct.IsCancellationRequested || core != PaRuXServerController.TryReadReviewedCoreIdentity()) return (null, false);
-            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return (null, true);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound
+                || (badRequestIsUnsupported && response.StatusCode == System.Net.HttpStatusCode.BadRequest))
+                return (null, true);
             if (response.StatusCode != System.Net.HttpStatusCode.OK || response.Content.Headers.ContentLength > limit)
                 return (null, false);
             await response.Content.LoadIntoBufferAsync(limit, ct).ConfigureAwait(false);
