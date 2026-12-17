@@ -1,3 +1,8 @@
+## 2026-12-17 — Distinguish a known restored Simple recommendation
+
+- BIC-16: An exact failure/restored receipt and read-only same-Core status must both confirm the expected generation and exact previous recommendation/state. The view can explain that the previous model was kept or restored and permits only a new explicit review, never a replay or automatic retry. Stopped, pending, contradictory, replaced and late outcomes still remain unknown.
+- Validation: 91/91 focused source-linked review tests (88/91 exact previous behaviour with three known cases incorrectly uncertain), active execution-plan contract 7/7. Live Core, model restoration/inference and WinUI: NOT RUN.
+
 ## 2026-12-17 — Separate explicit summary and action-set receipt verification
 
 - UAI-07: Command Center polls structure without opening the signing key or promoting a report. On explicit review, check the exact visible terminal task and receipt before and after the existing attested current Core read. A legacy summary can use the existing independent summary signature checker; a supplied action set requires full verification and cannot downgrade. Labels distinguish local signature facts from system effects and goal verification.

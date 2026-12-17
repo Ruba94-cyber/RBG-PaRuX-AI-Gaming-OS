@@ -60,11 +60,13 @@ public sealed class SimpleManualAdoptionReviewTests
         internal bool Owns = true;
         internal Action? DuringRead, DuringSend;
         internal bool Unknown;
+        internal CandidateRecommendationTransitionResponse? ReturnReceipt;
+        internal Action? DuringRecommendationRead;
 
         internal SimpleManualAdoptionReview.Ports Ports => new(() => Observed,
             (peer, _) => { Assert.Equal(Peer, peer); return Task.FromResult(Protocol); },
             (peer, receipt, _) => { Assert.Equal(Peer, peer); Assert.Equal(Receipt, receipt); return Task.FromResult(Status); },
-            (peer, _) => { Assert.Equal(Peer, peer); return Task.FromResult(Recommendation); },
+            (peer, _) => { Assert.Equal(Peer, peer); DuringRecommendationRead?.Invoke(); return Task.FromResult(Recommendation); },
             (peer, request, _) =>
             {
                 Assert.Equal(Peer, peer);
@@ -85,7 +87,7 @@ public sealed class SimpleManualAdoptionReviewTests
                     Candidate, "candidate.gguf", new(Revision, Digest, 1024), Witness), body);
                 DuringSend?.Invoke();
                 if (Unknown) throw new InvalidOperationException("inert uncertain transport");
-                return Task.FromResult(new CandidateRecommendationTransitionResponse("Committed", "committed", "fixture", 21, null));
+                return Task.FromResult(ReturnReceipt ?? new CandidateRecommendationTransitionResponse("Committed", "committed", "fixture", 21, null));
             }, () => Now);
     }
 
@@ -218,4 +220,53 @@ public sealed class SimpleManualAdoptionReviewTests
         Assert.Equal("not_sent", (await flow.ConfirmAsync(review, true, f.Ports, () => f.Owns, default)).State);
         Assert.Equal(1, f.Sends);
     }
+
+    [Theory]
+    [InlineData("first-winner", "challenger_load_failed", "restored")]
+    [InlineData("active-predecessor", "challenger_unhealthy", "restored")]
+    [InlineData("active-predecessor", "challenger_not_admissible", "restored")]
+    [InlineData("same-generation", "challenger_load_failed", "unknown")]
+    [InlineData("later-stock", "challenger_load_failed", "unknown")]
+    [InlineData("pending", "challenger_load_failed", "unknown")]
+    [InlineData("changed-active", "challenger_load_failed", "unknown")]
+    [InlineData("replacement-core", "challenger_load_failed", "unknown")]
+    [InlineData("retired-in-read", "challenger_load_failed", "unknown")]
+    [InlineData("not-restored", "challenger_load_failed", "unknown")]
+    [InlineData("runtime-stopped", "challenger_load_failed", "unknown")]
+    [InlineData("active-predecessor", "challenger_load_failed_pending_abort_failed", "unknown")]
+    [InlineData("active-predecessor", "rolled_back", "unknown")]
+    public async Task KnownRestorationRequiresExactFailureAndUnchangedOwnedPredecessor(string mode, string reason, string outcome)
+    {
+        var f = new Fixture();
+        if (mode is "active-predecessor" or "changed-active")
+            f.Recommendation = Ready() with
+            {
+                State = "Active", ActiveCandidateKey = Witness.ReferenceCandidateKey,
+                ActiveManagedFileName = Witness.ReferenceManagedFileName, ActiveRevision = Witness.ReferenceRevision,
+                PromotedUtc = Clock.AddDays(-1).UtcDateTime
+            };
+        var prior = f.Recommendation;
+        var flow = new SimpleManualAdoptionReview(Completed);
+        var review = Assert.IsType<SimpleManualAdoptionReview.Review>(
+            (await flow.PrepareAsync(f.Ports, () => f.Owns, default)).Match);
+        var transcript = new CandidateRecommendationTransitionResponse(
+            mode == "runtime-stopped" ? "FailedRuntimeStopped" : "FailedRestored", reason, "fixture",
+            mode == "same-generation" ? prior.Generation : prior.Generation + 2,
+            mode is not ("not-restored" or "runtime-stopped"));
+        f.ReturnReceipt = transcript;
+        f.DuringSend = () =>
+        {
+            f.Recommendation = prior with { Generation = mode == "later-stock" ? 22 : 21 };
+            if (mode == "pending") f.Recommendation = f.Recommendation with { State = "Pending" };
+            if (mode == "changed-active") f.Recommendation = f.Recommendation with { ActiveCandidateKey = Candidate };
+            if (mode == "replacement-core") f.Observed = Peer with { ProcessId = 77 };
+            if (mode == "retired-in-read") f.DuringRecommendationRead = () => f.Owns = false;
+        };
+        var result = await flow.ConfirmAsync(review, true, f.Ports, () => f.Owns, default);
+        Assert.Equal(outcome, result.State);
+        Assert.Equal(outcome == "restored" ? reason : null, result.Reason);
+        Assert.Equal("not_sent", (await flow.ConfirmAsync(review, true, f.Ports, () => f.Owns, default)).State);
+        Assert.Equal(1, f.Sends);
+    }
+
 }

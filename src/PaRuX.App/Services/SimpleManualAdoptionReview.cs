@@ -113,6 +113,23 @@ internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison comp
             catch (Exception) { }
             return new("unknown");
         }
+        // Core can positively attest a failed load and verified restoration after
+        // the exact Pending record was aborted. Confirm the unchanged predecessor
+        // on the same Core before unblocking another explicit review.
+        if (receipt is { Outcome: "FailedRestored", RuntimeRestored: true }
+            && receipt.Generation == displayed.State.Generation + 2
+            && receipt.ReasonCode is "challenger_load_failed" or "challenger_unhealthy" or "challenger_not_admissible")
+        {
+            try
+            {
+                var observed = await CandidateUtilityReadFence.ReadAsync(token => ports.ReadRecommendation(Peer, token),
+                    ct, () => Owns(ports, stillCurrent, ct));
+                if (observed == (displayed.State with { Generation = receipt.Generation }))
+                    return new("restored", receipt.ReasonCode);
+            }
+            catch (Exception) { }
+            return new("unknown");
+        }
         if (receipt is { Outcome: "Refused", RuntimeRestored: null }
             && receipt.Generation == displayed.State.Generation && receipt.ReasonCode is
                 "promotion_reviewed_proof_changed" or "promotion_reviewed_proof_unavailable"

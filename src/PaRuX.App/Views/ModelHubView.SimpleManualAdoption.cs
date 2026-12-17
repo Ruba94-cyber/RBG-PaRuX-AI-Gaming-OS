@@ -119,11 +119,13 @@ public sealed partial class ModelHubView
             result.Text = T("Rechecking the exact comparison before requesting the change…",
                 "Nuova verifica del confronto esatto prima di richiedere la modifica…");
             var outcome = await workflow.ConfirmAsync(review, true, ports, Current, operation.Token);
-            if (outcome.State is "committed" or "refused") _simpleAdoptionUnknown = false;
+            if (outcome.State is "committed" or "refused" or "restored") _simpleAdoptionUnknown = false;
             if (CanShow()) result.Text = outcome.State switch
             {
                 "committed" => T("The exact model is now recommended for Standard/Balanced Chat.",
                     "Il modello esatto è ora consigliato per la chat Standard/Bilanciata."),
+                "restored" => T("The candidate was not promoted. Core confirmed the previous model was kept or restored. Nothing was retried.",
+                    "Il candidato non è stato promosso. Core ha confermato che il modello precedente è rimasto in uso o è stato ripristinato. Nessun nuovo tentativo."),
                 "refused" => T("Core refused the change. No model was promoted by this request.",
                     "Core ha rifiutato la modifica. Questa richiesta non ha promosso alcun modello."),
                 "not_sent" => DescribeSimpleAdoptionGate(outcome.Reason),
