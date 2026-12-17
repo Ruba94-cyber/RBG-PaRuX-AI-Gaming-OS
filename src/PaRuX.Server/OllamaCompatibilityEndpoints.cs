@@ -1444,6 +1444,7 @@ public static class OllamaCompatibilityEndpoints
         OllamaReportedTokenUsage usage = OllamaReportedTokenUsage.Read(root);
         if (usage.Conflict) return;
         if (usage.Prompt is int prompt) payload["prompt_eval_count"] = prompt;
+        if (usage.CachedPrompt is int cached) payload["prompt_eval_cached_count"] = cached;
         // A think=false caller still received provider-side accounting for any
         // reasoning. Inspect only known string fields, without decoding or relaying them.
         if (!observedOutput && usage.Completion == 0)

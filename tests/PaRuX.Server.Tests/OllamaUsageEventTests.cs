@@ -85,6 +85,140 @@ public sealed class OllamaUsageEventTests
         if (publish) Assert.Equal(2, completion.GetInt32());
     }
 
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(false, 5)]
+    [InlineData(true, 9)]
+    public void Buffered_chat_and_generate_expose_the_exact_optional_cache_subset(bool generate, int count)
+    {
+        string buffer = BufferedCache(""" "prompt_tokens_details":{"cached_tokens":""" + count + "}", generate);
+        using var doc = JsonDocument.Parse(buffer);
+        Assert.Equal(9, doc.RootElement.GetProperty("prompt_eval_count").GetInt32());
+        Assert.Equal(2, doc.RootElement.GetProperty("eval_count").GetInt32());
+        Assert.Equal(count, doc.RootElement.GetProperty("prompt_eval_cached_count").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(""" "prompt_tokens_details":{"cached_tokens":-1} """)]
+    [InlineData(""" "prompt_tokens_details":{"cached_tokens":10} """)]
+    [InlineData(""" "prompt_tokens_details":{"cached_tokens":4294967296} """)]
+    [InlineData(""" "prompt_tokens_details":{"cached_tokens":"2"} """)]
+    [InlineData(""" "prompt_tokens_details":{"cached_tokens":2.0} """)]
+    [InlineData(""" "prompt_tokens_details":{"cached_tokens":null} """)]
+    [InlineData(""" "prompt_tokens_details":{"other_detail":3} """)]
+    [InlineData(""" "prompt_tokens_details":{"cached_tokens":2,"cached_tokens":2} """)]
+    [InlineData(""" "prompt_tokens_details":{"cached_tokens":2,"Cached_Tokens":2} """)]
+    [InlineData(""" "prompt_tokens_details":null,"prompt_tokens_details":{"cached_tokens":2} """)]
+    [InlineData(""" "Prompt_Tokens_Details":{"cached_tokens":2} """)]
+    [InlineData(""" "prompt_tokens_details":[] """)]
+    public void Buffered_invalid_optional_cache_never_erases_independent_exact_totals(string detail)
+    {
+        using var doc = JsonDocument.Parse(BufferedCache(detail));
+        Assert.Equal(9, doc.RootElement.GetProperty("prompt_eval_count").GetInt32());
+        Assert.Equal(2, doc.RootElement.GetProperty("eval_count").GetInt32());
+        Assert.False(doc.RootElement.TryGetProperty("prompt_eval_cached_count", out _));
+    }
+
+    [Fact]
+    public void The_projection_itself_rejects_undecodable_cache_metadata_without_losing_totals()
+    {
+        using var doc = JsonDocument.Parse(BufferedCache(
+            """ "prompt_tokens_details":{"cached_tokens":2,"\uD800":1} """, normalizeModel: false));
+        Assert.Equal(9, doc.RootElement.GetProperty("prompt_eval_count").GetInt32());
+        Assert.Equal(2, doc.RootElement.GetProperty("eval_count").GetInt32());
+        Assert.False(doc.RootElement.TryGetProperty("prompt_eval_cached_count", out _));
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(false, 5)]
+    [InlineData(true, 9)]
+    public async Task Stream_chat_and_generate_emit_exact_cache_only_in_the_dispatched_terminal_reply(bool generate, int count)
+    {
+        var frames = await TranslateAsync(string.Join("\n\n", [Answer, Finish, CacheReport(count), CacheReport(count), "data: [DONE]", ""]),
+            generate);
+        Assert.True(frames.Length > 1);
+        Assert.All(frames[..^1], frame => Assert.False(frame.TryGetProperty("prompt_eval_cached_count", out _)));
+        AssertTerminal(frames, haveUsage: true);
+        Assert.Equal(count, frames[^1].GetProperty("prompt_eval_cached_count").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("inconsistent snapshots", true)]
+    [InlineData("different id", false)]
+    [InlineData("contradictory model", false)]
+    [InlineData("split prompt", true)]
+    [InlineData("cache alias", true)]
+    [InlineData("malformed earlier cache", true)]
+    [InlineData("cache before finish", true)]
+    [InlineData("no dispatched done", true)]
+    public async Task Stream_uncertain_cache_cannot_be_recertified_or_grafted_onto_other_usage(string scenario, bool totals)
+    {
+        string prefix = Answer + "\n\n" + Finish + "\n\n";
+        string suffix = "\n\ndata: [DONE]\n\n";
+        string reports = scenario switch
+        {
+            "inconsistent snapshots" => CacheReport(4) + "\n\n" + CacheReport(5),
+            "different id" => CacheReport(4).Insert("data: {".Length, """ "id":"other", """),
+            "contradictory model" => CacheReport(4).Insert("data: {".Length, """ "model":"other", """),
+            "split prompt" => """data: {"choices":[],"usage":{"prompt_tokens_details":{"cached_tokens":4}}}"""
+                + "\n\n" + Usage,
+            "cache alias" => """data: {"choices":[],"usage":{"Prompt_Tokens_Details":{"cached_tokens":4}}}"""
+                + "\n\n" + CacheReport(4),
+            "malformed earlier cache" => """data: {"choices":[],"usage":{"prompt_tokens_details":{"cached_tokens":-1}}}"""
+                + "\n\n" + CacheReport(4),
+            _ => CacheReport(4)
+        };
+        if (scenario == "contradictory model")
+            prefix = prefix.Insert("data: {".Length, """ "model":"actual", """);
+        if (scenario == "cache before finish") { prefix = Answer + "\n\n"; reports += "\n\n" + Finish; }
+        if (scenario == "no dispatched done") suffix = "\n\ndata: [DONE]\n";
+        var frames = await TranslateAsync(prefix + reports + suffix);
+        AssertTerminal(frames, totals);
+        Assert.False(frames[^1].TryGetProperty("prompt_eval_cached_count", out _));
+    }
+
+    [Theory]
+    [InlineData("data: [DONE]\n\n", true)]
+    [InlineData("data: [DONE]\n", false)]
+    [InlineData("event: accounting\ndata: [DONE]\n\n", false)]
+    public async Task Pumped_cache_needs_a_physically_dispatched_native_done_marker(string marker, bool exact)
+    {
+        using var output = new MemoryStream();
+        using var translator = new OllamaStreamTranslator(output, "example-model", generate: false);
+        using var input = new StringContent(string.Join("\n\n", [Answer, Finish, CacheReport(4), marker]),
+            Encoding.UTF8, "text/event-stream");
+        MethodInfo pump = typeof(LocalApiServerService).GetMethod("PumpSseAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
+        await Assert.IsAssignableFrom<Task>(pump.Invoke(null,
+            new object[] { input, translator, "example-model", true, CancellationToken.None }));
+        await translator.WriteDoneAsync(CancellationToken.None);
+        var frames = ReadFrames(output);
+        AssertTerminal(frames, haveUsage: true);
+        Assert.Equal(exact, frames[^1].TryGetProperty("prompt_eval_cached_count", out var count));
+        if (exact) Assert.Equal(4, count.GetInt32());
+    }
+
+    private static string BufferedCache(string detail, bool generate = false, bool normalizeModel = true)
+    {
+        string json = """{"choices":[{"index":0,"message":{"content":"visible"}}],"usage":{"prompt_tokens":9,"completion_tokens":2,"total_tokens":11,"""
+            + detail + "}}";
+        // Match the buffered proxy's model normalization without any runtime call.
+        if (normalizeModel)
+        {
+            var upstream = Assert.IsType<System.Text.Json.Nodes.JsonObject>(System.Text.Json.Nodes.JsonNode.Parse(json));
+            upstream["model"] = "example-model";
+            json = upstream.ToJsonString();
+        }
+        MethodInfo frame = typeof(OllamaCompatibilityEndpoints)
+            .GetMethod("FrameFromOpenAi", BindingFlags.Static | BindingFlags.NonPublic)!;
+        return Assert.IsType<string>(frame.Invoke(null, new object?[]
+            { "example-model", "fixture", json, generate, false, false, null, null }));
+    }
+
+    private static string CacheReport(int cached) =>
+        """data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":2,"total_tokens":11,"prompt_tokens_details":{"cached_tokens":"""
+        + cached + "}}}";
+
     [Fact]
     public async Task Invalid_prompt_alone_before_more_text_does_not_make_later_completion_stale()
     {
@@ -392,10 +526,10 @@ public sealed class OllamaUsageEventTests
         AssertTerminal(frames, haveUsage);
     }
 
-    private static async Task<JsonElement[]> TranslateAsync(string input)
+    private static async Task<JsonElement[]> TranslateAsync(string input, bool generate = false)
     {
         using var output = new MemoryStream();
-        using var translator = new OllamaStreamTranslator(output, "example-model", generate: false);
+        using var translator = new OllamaStreamTranslator(output, "example-model", generate);
         byte[] bytes = Encoding.UTF8.GetBytes(input);
         // Framing comes from line endings rather than WriteAsync call boundaries.
         for (int start = 0; start < bytes.Length; start += 7)

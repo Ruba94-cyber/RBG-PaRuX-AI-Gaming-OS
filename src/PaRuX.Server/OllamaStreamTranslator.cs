@@ -51,6 +51,8 @@ internal sealed class OllamaStreamTranslator : Stream
     private string _eventName = string.Empty;
     private bool _usagePredatesContent;
     private bool _observedOutput;
+    private bool _dispatchedDone;
+    private bool _cachedUsagePredatesFinish;
 
     internal OllamaStreamTranslator(Stream destination, string model, bool generate, bool includeThinking = false)
         : this(destination, model, generate, includeThinking, false, null)
@@ -120,6 +122,7 @@ internal sealed class OllamaStreamTranslator : Stream
         if (message == null) return SseSignal.None;
         if (message == "[DONE]")
         {
+            _dispatchedDone = true;
             if (_toolProposals != null)
             {
                 _completedToolProposals = _toolProposals.Complete();
@@ -241,6 +244,9 @@ internal sealed class OllamaStreamTranslator : Stream
                     _usageIdentityConflict = true;
             }
         }
+        if (piece.Usage.ReportedCachedPrompt.HasValue && !PermitsExactCache(_doneReason)
+            && !PermitsExactCache(piece.DoneReason))
+            _cachedUsagePredatesFinish = true;
         _usage = _usage.Merge(piece.Usage);
         _doneReasonConflict |= piece.DoneReasonInvalid;
         if (piece.DoneReason is { Length: > 0 } reported)
@@ -250,6 +256,8 @@ internal sealed class OllamaStreamTranslator : Stream
                 _doneReasonConflict = true;
         }
     }
+
+    private static bool PermitsExactCache(string? reason) => reason is "stop" or "length" or "tool_calls";
 
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
         WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
@@ -309,6 +317,10 @@ internal sealed class OllamaStreamTranslator : Stream
                 && !(_missingUsageId && _usageCompletionId is not null))
             {
                 if (_usage.Prompt is int prompt) payload["prompt_eval_count"] = prompt;
+                if (_dispatchedDone && !_doneReasonConflict && !_cachedUsagePredatesFinish
+                    && PermitsExactCache(_doneReason) && (_doneReason != "tool_calls" || _confirmedToolStream)
+                    && _usage.CachedPrompt is int cached)
+                    payload["prompt_eval_cached_count"] = cached;
                 bool observedOutput = _observedOutput || _completedToolProposals is { Count: > 0 };
                 if (_usage.CompletionForObservedOutput(observedOutput) is int completion) payload["eval_count"] = completion;
             }
@@ -414,7 +426,7 @@ internal sealed class OllamaStreamTranslator : Stream
             }
 
             if (content == null && thinking == null && doneReason == null
-                && !doneReasonInvalid && !choiceObserved && !usage.HasEvidence && logprobs is not { Count: > 0 })
+                && !doneReasonInvalid && !choiceObserved && !usage.HasEvidence && !usage.HasCacheEvidence && logprobs is not { Count: > 0 })
                 return null;
 
             var (id, idInvalid) = ReadOptionalResponseIdentity(root, "id");

@@ -6,10 +6,14 @@ namespace PaRuX.Server;
 /// Unknown optional fields are compatible with a single known count.
 /// Duplicate aggregate evidence or contradictory totals cannot certify any count.</summary>
 internal readonly record struct OllamaReportedTokenUsage(int? ReportedPrompt, int? ReportedCompletion, int? Total,
-    bool Conflict = false, bool InvalidPrompt = false, bool InvalidCompletion = false)
+    bool Conflict = false, bool InvalidPrompt = false, bool InvalidCompletion = false,
+    int? ReportedCachedPrompt = null, bool InvalidCachedPrompt = false)
 {
     internal int? Prompt => InvalidPrompt ? null : ReportedPrompt;
     internal int? Completion => InvalidCompletion ? null : ReportedCompletion;
+    internal int? CachedPrompt => !Conflict && !InvalidCachedPrompt && Prompt is int prompt
+        && ReportedCachedPrompt is int count && count <= prompt ? count : null;
+    internal bool HasCacheEvidence => ReportedCachedPrompt.HasValue || InvalidCachedPrompt;
 
     // A provider can report a genuine zero for an immediate stop. Once this exact
     // completion produced tokens, an otherwise consistent zero is not exact evidence.
@@ -58,6 +62,8 @@ internal readonly record struct OllamaReportedTokenUsage(int? ReportedPrompt, in
 
             int? prompt = null, completion = null, total = null;
             bool invalidPrompt = false, invalidCompletion = false, seenCompletionDetails = false;
+            JsonElement promptDetails = default;
+            bool invalidCache = false;
             var properties = new HashSet<string>(StringComparer.Ordinal);
             foreach (JsonProperty property in usage.EnumerateObject())
             {
@@ -67,6 +73,12 @@ internal readonly record struct OllamaReportedTokenUsage(int? ReportedPrompt, in
                     invalidCompletion |= seenCompletionDetails || name != "completion_tokens_details"
                         || HasUnrelayedCompletion(property.Value);
                     seenCompletionDetails = true;
+                    continue;
+                }
+                if (string.Equals(name, "prompt_tokens_details", StringComparison.OrdinalIgnoreCase))
+                {
+                    invalidCache |= name != "prompt_tokens_details" || promptDetails.ValueKind != JsonValueKind.Undefined;
+                    promptDetails = property.Value;
                     continue;
                 }
                 if (!properties.Add(name) || IsUsageCaseAlias(name, "prompt_tokens")
@@ -89,8 +101,10 @@ internal readonly record struct OllamaReportedTokenUsage(int? ReportedPrompt, in
                 }
             }
 
+            int? cache = ReadCachedPrompt(promptDetails, !invalidPrompt ? prompt : null, ref invalidCache);
             return Consistent(prompt, completion, total)
-                ? new(prompt, completion, total, InvalidPrompt: invalidPrompt, InvalidCompletion: invalidCompletion)
+                ? new(prompt, completion, total, InvalidPrompt: invalidPrompt, InvalidCompletion: invalidCompletion,
+                    ReportedCachedPrompt: cache, InvalidCachedPrompt: invalidCache)
                 : Conflicting;
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return Conflicting; }
@@ -105,8 +119,35 @@ internal readonly record struct OllamaReportedTokenUsage(int? ReportedPrompt, in
         var merged = new OllamaReportedTokenUsage(ReportedPrompt ?? other.ReportedPrompt,
             ReportedCompletion ?? other.ReportedCompletion, Total ?? other.Total,
             InvalidPrompt: InvalidPrompt || other.InvalidPrompt,
-            InvalidCompletion: InvalidCompletion || other.InvalidCompletion);
+            InvalidCompletion: InvalidCompletion || other.InvalidCompletion,
+            ReportedCachedPrompt: ReportedCachedPrompt ?? other.ReportedCachedPrompt,
+            InvalidCachedPrompt: InvalidCachedPrompt || other.InvalidCachedPrompt
+                || Disagrees(ReportedCachedPrompt, other.ReportedCachedPrompt));
         return Consistent(merged.ReportedPrompt, merged.ReportedCompletion, merged.Total) ? merged : Conflicting;
+    }
+
+    // Optional cache usage is exact only beside the prompt count in this
+    // same record, not reconstructed later from a different report or timings.
+    private static int? ReadCachedPrompt(JsonElement details, int? prompt, ref bool invalid)
+    {
+        if (invalid || details.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null) return null;
+        if (details.ValueKind != JsonValueKind.Object) { invalid = true; return null; }
+        JsonElement observed = default;
+        try
+        {
+            foreach (JsonProperty field in details.EnumerateObject())
+            {
+                if (!string.Equals(field.Name, "cached_tokens", StringComparison.OrdinalIgnoreCase)) continue;
+                if (field.Name != "cached_tokens" || observed.ValueKind != JsonValueKind.Undefined)
+                { invalid = true; return null; }
+                observed = field.Value;
+            }
+        }
+        catch (InvalidOperationException) { invalid = true; return null; }
+        if (observed.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null) return null;
+        if (Count(observed) is int count && prompt is int exactPrompt && count <= exactPrompt) return count;
+        invalid = true;
+        return null;
     }
 
     // A provider can bill audio or rejected predictions in its aggregate
