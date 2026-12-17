@@ -8,8 +8,8 @@ public sealed class CandidatePreparedEvaluationPresentationTests
 {
     private static readonly DateTimeOffset Checked = new(2026, 12, 11, 20, 0, 0, TimeSpan.Zero);
     private static readonly DiscoverSpeedTarget File = new(new string('a', 64),
-        new("fixture.gguf", "fixture.gguf", 420, Checked.UtcDateTime),
-        "fixture/model", "revision", "fixture.gguf", "fixture", new string('b', 64));
+        new("fixture.gguf", "local-private-fixture/fixture.gguf", 420, Checked.UtcDateTime),
+        "fixture/model", new string('c', 40), "fixture.gguf", "https://fixture.invalid/model", new string('b', 64));
 
     private static CandidateUtilityPolicyDefinition Policy() => new()
     {
@@ -43,6 +43,37 @@ public sealed class CandidatePreparedEvaluationPresentationTests
         Assert.Contains("not a single run or evidence of current eligibility", english);
         Assert.Contains("non superata", italian);
         Assert.Contains("exact-profile v2", italian);
+    }
+
+    [Theory]
+    [InlineData(false, "File matched for this review: ", "Publisher revision: ")]
+    [InlineData(true, "File corrispondente per questa verifica: ", "Revisione del fornitore: ")]
+    public void The_review_displays_the_exact_matched_pin_but_no_local_path_or_url(
+        bool italian, string fileLabel, string revisionLabel)
+    {
+        var policy = Policy();
+        var result = Assert.IsType<CandidatePreparedEvaluation>(Match(Good(policy), policy));
+        string text = CandidatePreparedEvaluationPresentation.Describe(result, italian);
+        Assert.StartsWith(fileLabel + File.LocalFile.FileName + " · 420 bytes\n"
+            + revisionLabel + File.Revision + "\nSHA-256: " + File.Sha256 + "\n", text);
+        Assert.DoesNotContain(File.LocalFile.FilePath, text);
+        Assert.DoesNotContain(File.PinnedUrl, text);
+    }
+
+    [Fact]
+    public void The_existing_read_only_review_presents_selectable_evidence_only_after_matching()
+    {
+        const string relative = "src/PaRuX.App/Views/ModelHubView.PreparedEvidence.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !System.IO.File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = System.IO.File.ReadAllText(Path.Combine(root.FullName, relative));
+        Assert.Contains("IsTextSelectionEnabled = true", view);
+        int owned = view.IndexOf("if (!OwnsView()) return;", StringComparison.Ordinal);
+        int matched = view.IndexOf("CandidatePreparedEvaluationPresentation.Match(read, review.File, policy,", StringComparison.Ordinal);
+        int presented = view.IndexOf("CandidatePreparedEvaluationPresentation.Describe(valid, StartItalian)", StringComparison.Ordinal);
+        Assert.True(owned >= 0 && owned < matched && matched < presented);
+        Assert.DoesNotContain("Clipboard", view);
     }
 
     [Theory]

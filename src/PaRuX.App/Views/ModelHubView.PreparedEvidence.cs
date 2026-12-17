@@ -71,7 +71,7 @@ namespace PaRuX.Views
                 Content = StartItalian ? "Annulla questa verifica" : "Cancel this check",
                 Visibility = Visibility.Collapsed
             };
-            var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            var status = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
             AutomationProperties.SetAutomationId(cancel, "ModelHub_CandidatePreparedEvidenceCancel_" + candidateKey);
             AutomationProperties.SetAutomationId(button, "ModelHub_CandidatePreparedEvidence_" + candidateKey);
             AutomationProperties.SetAutomationId(status, "ModelHub_CandidatePreparedEvidenceStatus_" + candidateKey);

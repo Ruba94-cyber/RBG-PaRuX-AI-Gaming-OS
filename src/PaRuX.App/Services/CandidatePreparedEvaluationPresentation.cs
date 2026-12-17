@@ -59,7 +59,12 @@ internal static class CandidatePreparedEvaluationPresentation
         string attempts = item.QualityAttempts is { } total && item.QualityPassingAttempts is { } passed
             ? "\n" + T("Saved quality attempts passed: ", "Tentativi di qualità salvati e superati: ")
                 + passed + "/" + total : string.Empty;
-        return T("Latest saved quality: ", "Ultima prova di qualità salvata: ") + Stage(item.LatestQuality) + attempts
+        string bytes = item.PublisherPin.SizeBytes.ToString("D", System.Globalization.CultureInfo.InvariantCulture);
+        return T("File matched for this review: ", "File corrispondente per questa verifica: ")
+            + item.ManagedFileName + " · " + bytes + " bytes"
+            + "\n" + T("Publisher revision: ", "Revisione del fornitore: ") + item.Revision
+            + "\nSHA-256: " + item.PublisherPin.Sha256
+            + "\n" + T("Latest saved quality: ", "Ultima prova di qualità salvata: ") + Stage(item.LatestQuality) + attempts
             + "\n" + T("Latest saved performance: ", "Ultime misure prestazionali salvate: ") + Stage(item.LatestPerformance)
             + "\n" + T("Scope: ", "Ambito: ") + item.Capability + " · " + item.QualitySuiteId + " v" + item.QualitySuiteVersion
                 + " · " + item.QualityProfileId + " v" + item.QualityProfileVersion

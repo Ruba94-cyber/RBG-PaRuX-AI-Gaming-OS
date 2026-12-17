@@ -1,3 +1,9 @@
+## 2026-12-17 — Expose the matched immutable file in saved model evidence review
+
+The existing owner review displays file label, byte count, publisher revision and SHA-256 only after the current exact file, policy and ownership match. The text is selectable with no programmatic clipboard or new action. Focused source-linked cases passed 24/24 vs 21/24, three edited files parsed and release-plan contracts passed 7/7. No live WinUI, downloads, model, performance, hardware or AUTO action ran.
+
+Base `f631a0490`.
+
 ## 2026-12-17 — Review the latest saved storyboard reorder without changing it
 
 An explicit normal Chat instruction shows the previous and current positions and titles affected by the last undoable reorder. Exact saved owner, visit and checkpoint remain required; duplicates are distinguished by internal scene identity, and prompts/media never appear. The separate Undo action is unchanged; no file changes, model or render are triggered. Source-linked selected suites passed 138/138 (137/138 with the previous handler); four edited files parsed cleanly and release-plan contracts passed 7/7. No native WinUI or media acceptance ran.
