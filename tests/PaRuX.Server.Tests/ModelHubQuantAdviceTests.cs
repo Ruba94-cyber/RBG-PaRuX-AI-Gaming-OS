@@ -185,16 +185,57 @@ public sealed class ModelHubQuantAdviceTests
         Assert.DoesNotContain("dedicated VRAM headroom at the", advice.Text);
     }
 
+    [Theory]
+    [InlineData("amd", "gone")]
+    [InlineData("intel", "renamed")]
+    [InlineData("amd", "other-vendor")]
+    [InlineData("intel", "different-capacity")]
+    [InlineData("amd", "ambiguity")]
+    [InlineData("intel", "claimed-uma")]
+    public void Complete_contradictory_inventory_cannot_donate_live_or_estimated_vulkan_capacity(
+        string vendor, string mismatch)
+    {
+        var hw = VulkanHw(vendor, 8 * Gib, System.DateTime.UtcNow);
+        hw.RamAvailableBytes = 0;
+        var adapter = hw.GpuAdapters[0];
+        switch (mismatch)
+        {
+            case "gone": hw.GpuAdapters.Clear(); break;
+            case "renamed": adapter.Name = "Another graphics adapter"; break;
+            case "other-vendor": adapter.VendorId = 0x10de; break;
+            case "different-capacity": adapter.DedicatedVideoMemoryBytes--; break;
+            case "ambiguity":
+                hw.GpuAdapters.Add(new() { Index = 1, Name = adapter.Name, VendorId = adapter.VendorId,
+                    DedicatedVideoMemoryBytes = adapter.DedicatedVideoMemoryBytes });
+                break;
+            case "claimed-uma": adapter.Name = hw.AcceleratorProfile!.AdapterName = "Intel Iris Xe Graphics"; break;
+        }
+
+        Assert.Equal(0, ModelHubQuantAdvice.BudgetFor(hw).GpuFreeBytes);
+        var suggestion = ModelHubQuantAdvice.Build(Options(), hw, QuantTask.Technical, false);
+        Assert.Null(suggestion.PreferredIndex);
+        Assert.Contains("its VRAM was not counted", suggestion.Text);
+        Assert.DoesNotContain("capacity estimate", suggestion.Text);
+        Assert.DoesNotContain("headroom at the", suggestion.Text);
+        var manual = ModelHubQuantAdvice.Build(Options(), hw, QuantTask.Technical, false,
+            pinnedSetName: "m-Q5_K_M");
+        Assert.Equal(QuantDecisionStatus.UserChoice, manual.Decision.Status);
+        Assert.NotNull(manual.PreferredIndex);
+    }
+
     private static RuntimeManagerHardwareStatus VulkanHw(string vendor, long headroom, System.DateTime when)
     {
         // The unbound scalar can be from a different adapter or status observation.
         RuntimeManagerHardwareStatus hw = Hw(16 * 1024, 12 * 1024, 32);
         hw.GpuInventoryAvailable = true;
         hw.GpuInventorySource = "dxgi";
+        const string label = "Fixture graphics";
+        hw.GpuAdapters = [new() { Index = 0, Name = label,
+            VendorId = vendor == "amd" ? 0x1002u : 0x8086u, DedicatedVideoMemoryBytes = 8 * Gib }];
         hw.AcceleratorProfile = new RuntimeAcceleratorProfile
         {
             GpuPresent = true, AcceleratorEligible = true, Backend = "text-vulkan", Vendor = vendor,
-            InventorySource = "dxgi", DedicatedVideoMemoryBytes = 8 * Gib,
+            InventorySource = "dxgi", AdapterName = label, DedicatedVideoMemoryBytes = 8 * Gib,
             DedicatedHeadroom = new RuntimeDedicatedVramHeadroom(headroom, when)
         };
         return hw;

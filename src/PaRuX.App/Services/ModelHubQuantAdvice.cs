@@ -25,12 +25,13 @@ namespace PaRuX.Services
         public sealed record Advice(int? PreferredIndex, string Text, QuantDecision Decision);
 
         public static QuantBudget BudgetFor(RuntimeManagerHardwareStatus? hardware) =>
-            BudgetFor(hardware, DateTime.UtcNow, out _);
+            BudgetFor(hardware, DateTime.UtcNow, out _, out _);
 
         private static QuantBudget BudgetFor(RuntimeManagerHardwareStatus? hardware, DateTime nowUtc,
-            out RuntimeDedicatedVramHeadroom? selectedHeadroom)
+            out RuntimeDedicatedVramHeadroom? selectedHeadroom, out bool disputedVulkanCapacity)
         {
             selectedHeadroom = null;
+            disputedVulkanCapacity = false;
             if (hardware == null) return new QuantBudget(0, 0, DefaultReserveBytes);
 
             RuntimeAcceleratorProfile? profile = hardware.AcceleratorProfile;
@@ -45,10 +46,14 @@ namespace PaRuX.Services
                 {
                     long capacity = Math.Max(0, profile.DedicatedVideoMemoryBytes);
                     bool requiresBoundSample = profile.Vendor is "amd" or "intel";
-                    if (requiresBoundSample && hardware is
-                        { GpuInventoryAvailable: true, GpuInventorySource: "dxgi", GpuInventoryError: null }
-                        && profile is { InventorySource: "dxgi", Backend: "text-vulkan", DedicatedHeadroom: { } sample }
-                        && capacity > 0 && sample.RemainingBudgetBytes >= 0 && sample.RemainingBudgetBytes <= capacity
+                    bool reportedWindowsVulkan = requiresBoundSample && profile is
+                        { InventorySource: "dxgi", Backend: "text-vulkan", DedicatedVideoMemoryBytes: > 0 };
+                    var inventory = reportedWindowsVulkan
+                        ? ResourceHardwareSnapshotMapper.CompleteDxgiInventory(hardware) : null;
+                    bool boundAdapter = ResourceHardwareSnapshotMapper.MatchesSelectedDiscreteWindowsAdapter(inventory, profile);
+                    disputedVulkanCapacity = inventory is not null && !boundAdapter;
+                    if (boundAdapter && profile.DedicatedHeadroom is { } sample
+                        && sample.RemainingBudgetBytes >= 0 && sample.RemainingBudgetBytes <= capacity
                         && sample.StatusCheckedUtc.Kind == DateTimeKind.Utc && nowUtc.Kind == DateTimeKind.Utc
                         && sample.StatusCheckedUtc <= nowUtc && nowUtc - sample.StatusCheckedUtc <= TimeSpan.FromSeconds(30))
                         selectedHeadroom = sample;
@@ -59,7 +64,9 @@ namespace PaRuX.Services
                         ?? (!requiresBoundSample && hardware.VramFreeMib is >= 0
                             ? Math.Min(capacity, (long)hardware.VramFreeMib.Value * MiB)
                             : (long)(capacity * AssumedFreeVramFraction));
-                    gpuFree = Math.Clamp(measuredFree, 0, capacity);
+                    // Complete contradictory evidence cannot donate a fallback
+                    // capacity from a different or no-longer-selected adapter.
+                    gpuFree = disputedVulkanCapacity ? 0 : Math.Clamp(measuredFree, 0, capacity);
                 }
                 // UMA: dedicated GPU budget must be zero because the shared
                 // aperture and model RAM are backed by the same physical RAM.
@@ -163,7 +170,11 @@ namespace PaRuX.Services
                 return new Advice(null, italian ? none.ReasonIt : none.ReasonEn, none);
             }
 
-            QuantBudget budget = BudgetFor(hardware, DateTime.UtcNow, out RuntimeDedicatedVramHeadroom? headroom);
+            QuantBudget budget = BudgetFor(hardware, DateTime.UtcNow, out RuntimeDedicatedVramHeadroom? headroom,
+                out bool disputedVulkanCapacity);
+            string disputed = italian
+                ? " La GPU Vulkan selezionata non corrisponde in modo univoco all’inventario attuale; la sua VRAM non è stata conteggiata."
+                : " The selected Vulkan adapter does not match the current inventory uniquely; its VRAM was not counted.";
             if (pinnedId == null && budget.GpuFreeBytes <= 0 && budget.RamFreeBytes <= 0
                 && headroom is null && ObservedAvailableRam(hardware) is null)
             {
@@ -174,7 +185,8 @@ namespace PaRuX.Services
                     "Usable hardware memory is not measured yet. No variant is recommended; check Core hardware status or choose a file manually.",
                     "La memoria hardware utilizzabile non è stata ancora rilevata. Nessuna variante viene consigliata; controlla il Core oppure scegli un file manualmente.",
                     false, false);
-                return new Advice(null, italian ? unknown.ReasonIt : unknown.ReasonEn, unknown);
+                string reasonUnknown = italian ? unknown.ReasonIt : unknown.ReasonEn;
+                return new Advice(null, reasonUnknown + (disputedVulkanCapacity ? disputed : string.Empty), unknown);
             }
 
             QuantDecision decision = QuantLadderPolicy.Decide(candidates, budget, task, pinnedId, kind, evidence);
@@ -216,6 +228,8 @@ namespace PaRuX.Services
                     ? $" Stima basata sul margine di VRAM dedicata dell’adattatore selezionato al controllo delle {checkedAt}; non è una prova di avvio."
                     : $" Estimate uses the selected adapter's dedicated VRAM headroom at the {checkedAt} check; it does not prove a successful launch.";
             }
+            else if (disputedVulkanCapacity)
+                reason += disputed;
             else if (hardware.AcceleratorProfile is { AcceleratorEligible: true, SharedMemoryPrimary: false,
                 Vendor: "amd" or "intel", DedicatedVideoMemoryBytes: > 0 })
             {

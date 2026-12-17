@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep GGUF advice tied to the exact inventoried adapter
+
+Model Hub uses the existing discrete selected-adapter observation before counting AMD/Intel live headroom. Complete conflicting or ambiguous inventory cannot supply a fallback estimate for that disputed adapter; incomplete inventory is labeled estimate only. A matching observed zero and explicit manual choice are unchanged. Source-linked selected checks passed 37/37 vs 31/37, both edited files parsed and release-plan contracts passed 7/7. No native GPU, WinUI, downloads or model ran.
+
+Base `a6ef84bcb`.
+
 ## 2026-12-17 — Keep the STL revision handoff tied to the clicked control and center
 
 The existing STL preview captures the exact hole/height choice and projected hole center in the clicked button event, then uses that immutable view within the same review scope. Missing or invalid picks do not fall through to a default position. Existing explicit revision consent and saved copy checks stay separate. Source-linked selected cases passed 46/46, four complete C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI, slicer, real STL modification or save ran.
