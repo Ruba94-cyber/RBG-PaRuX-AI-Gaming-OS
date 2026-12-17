@@ -154,11 +154,12 @@ public static class DocumentSkills
     {
         if (args.Count != 1 || string.IsNullOrWhiteSpace(args[0]))
             return new(DocumentChatKind.Deterministic, "Use /outline <file name or hash> in Document Chat.", [], []);
-        var (file, error) = Resolve(index, scope, args[0]);
-        if (file is null) return NotEnough(error!);
-
         const int displayLimit = 40;
-        var outline = index.ReadIndexedOutline(file, displayLimit);
+        var (file, outline, ambiguous) = index.ReadIndexedOutline(args[0], scope, displayLimit);
+        if (ambiguous)
+            return NotEnough("The outline matches more than one indexed copy. Narrow the selected folders or use a unique file name or hash.");
+        if (file is null)
+            return NotEnough("No indexed document matches the requested file name or hash in the selected folders.");
         if (outline is null)
             return NotEnough("The indexed revision changed while preparing the outline. Retry /outline.");
         if (outline.Landmarks.Count == 0)

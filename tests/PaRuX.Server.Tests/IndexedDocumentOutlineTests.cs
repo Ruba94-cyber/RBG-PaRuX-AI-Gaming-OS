@@ -112,6 +112,84 @@ public sealed class IndexedDocumentOutlineTests : IDisposable
         Assert.Empty(plan.Citations);
     }
 
+    [Theory]
+    [InlineData("résumé.docx")]
+    [InlineData("AAAAAAAA")]
+    public void Outline_refuses_same_bytes_copies_with_different_projections_and_previous_state(string query)
+    {
+        using var index = new KnowledgeIndex(Database);
+        _ = index.HasFts5;
+        Seed("allowed-current", "inside/current/résumé.docx",
+            [new("CURRENT PRIVATE BODY", new(Heading: "Current eligible heading"))], name: "résumé.docx");
+        Seed("allowed-retained", "inside/retained/RÉSUMÉ.DOCX",
+            [new("RETAINED PRIVATE BODY", new(Heading: "Retained eligible heading"))], previous: true, name: "RÉSUMÉ.DOCX");
+        Seed("outside", "outside/RÉSUMÉ.docx", [new("OUTSIDE PRIVATE BODY", new(Heading: "Outside heading"))], name: "RÉSUMÉ.docx");
+
+        var many = DocumentSkills.IndexedOutline(index, ["allowed-current", "allowed-retained"], [query]);
+        Assert.Equal(DocumentChatKind.NotEnoughInformation, many.Kind);
+        Assert.Contains("more than one indexed copy", many.Text);
+        Assert.DoesNotContain("eligible heading", many.Text);
+        Assert.DoesNotContain("outside/", many.Text);
+        Assert.DoesNotContain("inside/", many.Text);
+        Assert.Empty(many.Citations);
+
+        var current = DocumentSkills.IndexedOutline(index, ["allowed-current"], [query]);
+        Assert.Equal(DocumentChatKind.Deterministic, current.Kind);
+        Assert.Contains("Section: Current eligible heading", current.Text);
+        Assert.DoesNotContain("Previous indexed version", current.Text);
+        Assert.DoesNotContain("PRIVATE BODY", current.Text);
+        Assert.DoesNotContain("Outside heading", current.Text);
+
+        var retained = DocumentSkills.IndexedOutline(index, ["allowed-retained"], [query]);
+        Assert.Contains("Section: Retained eligible heading", retained.Text);
+        Assert.Contains("Previous indexed version", retained.Text);
+        Assert.Empty(retained.Citations);
+        // Revision diff deliberately treats exact same bytes as one revision.
+        Assert.Single(index.FindRevisionCandidates("AAAAAAAA", ["allowed-current", "allowed-retained"], 5));
+    }
+
+    [Fact]
+    public void Outline_prefers_the_exact_unicode_name_in_one_connection_without_weakening_source_scope()
+    {
+        using var index = new KnowledgeIndex(Database);
+        _ = index.HasFts5;
+        Seed("allowed", "allowed/notes_RÉSUMÉ-archive.docx",
+            [new("partial", new(Heading: "Partial heading"))], name: "notes_RÉSUMÉ-archive.docx");
+        Seed("allowed", "allowed/RÉSUMÉ.docx", [new("exact", new(Heading: "Exact heading"))], name: "RÉSUMÉ.docx");
+        Seed("outside", "other/résumé.docx", [new("unrelated", new(Heading: "Outside heading"))], name: "résumé.docx");
+
+        int opens = 0;
+        index.ConfigureConnectionForTests = _ => opens++;
+        var one = DocumentSkills.IndexedOutline(index, ["allowed"], ["résumé.docx"]);
+        Assert.Equal(1, opens);
+        Assert.Equal(DocumentChatKind.Deterministic, one.Kind);
+        Assert.Contains("Section: Exact heading", one.Text);
+        Assert.DoesNotContain("Partial heading", one.Text);
+        Assert.DoesNotContain("Outside heading", one.Text);
+        Assert.Equal(DocumentChatKind.NotEnoughInformation,
+            DocumentSkills.IndexedOutline(index, [], ["résumé.docx"]).Kind);
+        Assert.Equal(1, opens);
+    }
+
+    [Fact]
+    public void An_exact_withheld_copy_cannot_be_replaced_by_an_eligible_same_name_sibling()
+    {
+        using var index = new KnowledgeIndex(Database);
+        _ = index.HasFts5;
+        Seed("allowed", "old/report.docx", [new("old", new(Heading: "Withheld heading"))], name: "report.docx");
+        Seed("allowed", "copy/report.docx", [new("other", new(Heading: "Eligible sibling heading"))], name: "report.docx");
+        using (var db = Open())
+        using (var cmd = db.CreateCommand())
+        {
+            cmd.CommandText = "UPDATE kn_files SET extractor='archive' WHERE path='old/report.docx';";
+            Assert.Equal(1, cmd.ExecuteNonQuery());
+        }
+        var result = DocumentSkills.IndexedOutline(index, ["allowed"], ["report.docx"]);
+        Assert.Equal(DocumentChatKind.NotEnoughInformation, result.Kind);
+        Assert.Contains("more than one indexed copy", result.Text);
+        Assert.DoesNotContain("heading", result.Text);
+    }
+
     private static void WriteWord(string path)
     {
         using var doc = WordprocessingDocument.Create(path, DocumentFormat.OpenXml.WordprocessingDocumentType.Document);
