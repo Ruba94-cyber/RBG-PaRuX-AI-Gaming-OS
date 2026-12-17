@@ -8,6 +8,69 @@ namespace PaRuX.Server.Tests;
 public sealed class TextStoryboardPlanningTests
 {
     [Theory]
+    [InlineData("Review the last reorder in the text-only storyboard.", false)]
+    [InlineData("Rivedi l’ultimo riordino dello storyboard testuale.", true)]
+    public void Normal_chat_can_review_the_exact_last_saved_move_or_swap_without_mutating_the_story(string prompt, bool swap)
+    {
+        var route = Parse(prompt, RouteKind.ChatNormal);
+        Assert.Equal(Story, route.Action);
+        Assert.Equal(ReviewTextStoryboardReorder, ParseStoryCommand(route.Prompt).Operation);
+        Assert.True(IsTextStoryboardPrompt(route.Prompt));
+        Assert.Equal("invalid", ParseStoryCommand(ReviewTextStoryboardReorder + " 1").Operation);
+
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Repeated|First still|First motion"));
+        Apply(owner, new("scene", "Middle|Middle still|Middle motion"));
+        Apply(owner, new("scene", "Repeated|Last still|Last motion"));
+        Apply(owner, new(swap ? "swap" : "move", string.Empty, 1, 3));
+        string json = System.Text.Json.JsonSerializer.Serialize(owner);
+        var persisted = System.Text.Json.JsonSerializer.Deserialize<Conversation>(json)!;
+        var board = ReadTextStoryboard(owner).Active!;
+        var rows = TextStoryboardPlanning.ReviewSavedTextReorder(owner, persisted, board)!;
+        Assert.Equal(swap ? new[] { (3, 1), (1, 3) } : new[] { (2, 1), (3, 2), (1, 3) },
+            rows.Select(row => (row.PreviousPosition, row.CurrentPosition)));
+        Assert.Equal("Repeated", rows.Last().Title);
+        Assert.Equal(json, System.Text.Json.JsonSerializer.Serialize(owner));
+        Assert.Equal(json, System.Text.Json.JsonSerializer.Serialize(persisted));
+    }
+
+    [Fact]
+    public void Text_order_review_distinguishes_no_undo_from_a_stale_or_private_history()
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Pier|Still|Motion"));
+        var persisted = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(owner))!;
+        var board = ReadTextStoryboard(owner).Active!;
+        Assert.Empty(TextStoryboardPlanning.ReviewSavedTextReorder(owner, persisted, board)!);
+        Assert.Null(TextStoryboardPlanning.ReviewSavedTextReorder(owner, new Conversation(), board));
+        persisted.IsIncognito = true;
+        Assert.Null(TextStoryboardPlanning.ReviewSavedTextReorder(owner, persisted, board));
+        persisted.IsIncognito = false;
+        Apply(owner, new("scene", "Another|Still|Motion"));
+        Assert.Null(TextStoryboardPlanning.ReviewSavedTextReorder(owner, persisted, board));
+    }
+
+    [Fact]
+    public void Last_reorder_is_wired_to_an_exact_read_only_checkpoint_not_a_write_or_render()
+    {
+        string source = Source("ChatSession.TextStoryboard.cs");
+        int begin = source.IndexOf("private void ReviewSavedTextStoryboardReorder", StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        string body = source[begin..source.IndexOf("private void ShowSavedTextStoryboardProgress", begin, StringComparison.Ordinal)];
+        Assert.Contains("command.Operation == ReviewTextStoryboardReorder", source[..begin]);
+        Assert.Contains("ConversationRevision == visit && !owner.IsIncognito", body);
+        Assert.Contains("CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true)", body);
+        Assert.Contains("?.Identity != checkpoint.Identity", body);
+        Assert.Contains("persist: false", body);
+        Assert.DoesNotContain("Messages.Add", body);
+        Assert.DoesNotContain("SaveTextStoryboardPlan", body);
+        Assert.DoesNotContain("RenderAsync", body);
+    }
+
+    [Theory]
     [InlineData("Find text storyboard scenes with title containing \"CAFÉ\".")]
     [InlineData("Trova scene dello storyboard testuale con titolo contenente «Cafe\u0301».")]
     public void Normal_chat_finds_duplicate_partial_title_matches_only_in_the_exact_saved_story(string prompt)

@@ -1,3 +1,9 @@
+## 2026-12-17 — Review the latest saved storyboard reorder without changing it
+
+An explicit normal Chat instruction shows the previous and current positions and titles affected by the last undoable reorder. Exact saved owner, visit and checkpoint remain required; duplicates are distinguished by internal scene identity, and prompts/media never appear. The separate Undo action is unchanged; no file changes, model or render are triggered. Source-linked selected suites passed 138/138 (137/138 with the previous handler); four edited files parsed cleanly and release-plan contracts passed 7/7. No native WinUI or media acceptance ran.
+
+Base `2d4bbbf29`.
+
 ## 2026-12-17 — Review an exact UTC date range in existing Corporate audit windows
 
 The existing verified audit review filters its current recent window or earlier page by exact inclusive UTC dates. This intersects category and exact entry number and never treats unobserved timestamps or invalid ranges as findings. Earlier redacted copy remains bound to its existing selected paged rows; no additional audit is fetched and clipboard/authority rules are unchanged. Source-linked selected tests passed 74/74 vs 72/74, three edited files parsed cleanly and release-plan contracts passed 7/7. No native WinUI, clipboard or actual audit data was run.

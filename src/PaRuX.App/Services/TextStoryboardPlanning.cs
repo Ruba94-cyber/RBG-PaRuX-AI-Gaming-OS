@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using PaRuX.Models;
 using static PaRuX.Services.ChatCharacterReferencePolicy;
@@ -267,6 +268,38 @@ internal static class TextStoryboardPlanning
         if (!IsExactSavedTextBoard(owner, persisted, reviewed)
             || FindSceneTitleOrdinals(reviewed, fragment) is not { } ordinals) return null;
         return ordinals.Select(number => (number, reviewed.Scenes[number - 1].Title)).ToArray();
+    }
+
+    internal sealed record SceneOrderChange(string Title, int PreviousPosition, int CurrentPosition);
+
+    internal static SceneOrderChange[]? ReviewSavedTextReorder(
+        Conversation owner, Conversation persisted, Storyboard reviewed)
+    {
+        if (!IsExactSavedTextBoard(owner, persisted, reviewed)) return null;
+        if (reviewed.UndoMove is not { } moved) return [];
+        IReadOnlyList<Scene> current = reviewed.Scenes;
+        int from = moved.PreviousIndex, to = moved.NewIndex;
+        if (!LocalStoryboardRenderArchive.IsCanonicalId(moved.MoveId)
+            || from < 0 || from >= current.Count || to < 0 || to >= current.Count || from == to
+            || current[to] != moved.Scene || (moved.SwapPartner is { } partner && current[from] != partner))
+            return null;
+
+        var prior = current.ToList();
+        if (moved.SwapPartner is { } swapPartner)
+            (prior[from], prior[to]) = (moved.Scene, swapPartner);
+        else
+        {
+            prior.RemoveAt(to);
+            prior.Insert(from, moved.Scene);
+        }
+
+        // Stable scene IDs distinguish duplicate titles. Report every position
+        // affected by the last move (or swap), but never scene prompts/media.
+        var positions = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (int i = 0; i < prior.Count; i++)
+            if (!positions.TryAdd(prior[i].Id, i + 1)) return null;
+        return current.Select((scene, i) => new SceneOrderChange(scene.Title, positions[scene.Id], i + 1))
+            .Where(change => change.PreviousPosition != change.CurrentPosition).ToArray();
     }
 
     internal static (int SceneCount, int RemainingSlots)? ReadSavedTextProgress(

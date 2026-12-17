@@ -35,6 +35,16 @@ public sealed partial class ChatSession
             return true;
         }
 
+        if (command.Operation == ReviewTextStoryboardReorder)
+        {
+            if (plan is null)
+                RecordStoryNotice(T("Open a saved text-only storyboard to review its last reorder.",
+                    "Apri uno storyboard testuale salvato per rivedere l’ultimo riordino."), error: true, persist: false);
+            else
+                ReviewSavedTextStoryboardReorder(owner, visit, plan);
+            return true;
+        }
+
         if (plan is not null && command.Operation == ShowStoryboardProgress)
         {
             ShowSavedTextStoryboardProgress(owner, visit, plan);
@@ -237,6 +247,43 @@ public sealed partial class ChatSession
                 + (review.Scenes.Length == 0 ? T("No scenes yet.", "Nessuna scena per ora.") : string.Join("\n", outline))
                 + "\n" + T("Use Show storyboard scene N for its full text. No render or reference is bound to this draft.",
                     "Scrivi Mostra la scena N dello storyboard per leggere tutto il testo. Nessun rendering o riferimento è associato a questa bozza."),
+                persist: false);
+        }
+    }
+
+    private void ReviewSavedTextStoryboardReorder(Conversation owner, long visit, Storyboard board)
+    {
+        bool Current() => ReferenceEquals(Conversation, owner) && ConversationRevision == visit && !owner.IsIncognito
+            && !IsBusy && !_characterIntake && _comicDiscussion is null && !GamingManager.Current.IsActive;
+
+        lock (_persistGate)
+        {
+            if (!Current()) return;
+            var checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true);
+            if (!Current()) return;
+            if (checkpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                || TextStoryboardPlanning.ReviewSavedTextReorder(owner, checkpoint.Conversation, board) is not { } changes)
+            {
+                RecordStoryNotice(T("The saved text storyboard reorder could not be verified.",
+                    "Non è stato possibile verificare il riordino dello storyboard testuale salvato."), error: true, persist: false);
+                return;
+            }
+
+            if (HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true)?.Identity != checkpoint.Identity
+                || !Current() || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)) return;
+            if (changes.Length == 0)
+            {
+                RecordStoryNotice(T("No undoable reorder is available in this saved text storyboard.",
+                    "Non c’è un riordino annullabile nello storyboard testuale salvato."), persist: false);
+                return;
+            }
+
+            string rows = string.Join("\n", changes.Select(change =>
+                $"{change.PreviousPosition} → {change.CurrentPosition}: {change.Title}"));
+            RecordStoryNotice(T("Last reorder (previous → current):", "Ultimo riordino (prima → ora):")
+                + "\n" + rows + "\n" + T(
+                    "Review only. Say Undo the last storyboard move to restore the previous order.",
+                    "Solo revisione. Scrivi Annulla l’ultimo spostamento dello storyboard per ripristinare l’ordine precedente."),
                 persist: false);
         }
     }

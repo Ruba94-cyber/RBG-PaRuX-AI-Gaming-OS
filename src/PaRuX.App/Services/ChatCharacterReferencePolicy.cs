@@ -151,6 +151,7 @@ internal static class ChatCharacterReferencePolicy
         if (TryScenePromptFollowUp(trimmed) is { } scenePrompt) return (Story, scenePrompt);
         if (IsReopenStoryFollowUp(trimmed)) return (Story, "reopen");
         if (IsStoryboardPromptComparisonFollowUp(trimmed)) return (Story, ComparePromptEdit);
+        if (IsTextStoryboardReorderReviewFollowUp(trimmed)) return (Story, ReviewTextStoryboardReorder);
         if (TryNamedStoryboardSceneEditFollowUp(trimmed) is { } namedEdit) return (Story, namedEdit);
         if (TryQuotedStoryboardTitleFollowUp(trimmed, "find text storyboard scenes with title containing",
             "trova scene dello storyboard testuale con titolo contenente", FindTextStoryboardScenes) is { } findTitles)
@@ -822,6 +823,16 @@ internal static class ChatCharacterReferencePolicy
     }
 
     internal const string ComparePromptEdit = "compare-prompt-edit";
+    internal const string ReviewTextStoryboardReorder = "plan-review-last-reorder";
+
+    private static bool IsTextStoryboardReorderReviewFollowUp(string text)
+    {
+        if (!IsBoundedLine(text, 96)) return false;
+        if (text.EndsWith('.')) text = text[..^1].TrimEnd(' ');
+        return text.Equals("review the last reorder in the text-only storyboard", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("rivedi l’ultimo riordino dello storyboard testuale", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("rivedi l'ultimo riordino dello storyboard testuale", StringComparison.OrdinalIgnoreCase);
+    }
 
     internal static bool IsStoryboardPromptComparisonCommand(string command) =>
         command.StartsWith(ComparePromptEdit, StringComparison.OrdinalIgnoreCase)
@@ -1800,7 +1811,7 @@ internal static class ChatCharacterReferencePolicy
         if (command is RenderSelectedScene or DiscardFocusedStoryboardResume or CheckSceneNarration)
             return !input.Any(char.IsControl) && TryCanonicalFocusedSceneNumber(value, out int focus)
                 ? new(command, string.Empty, focus) : new("invalid", string.Empty);
-        if (command == ShowStoryboardProgress)
+        if (command is ShowStoryboardProgress or ReviewTextStoryboardReorder)
             return value.Length == 0 && !input.Any(char.IsControl) ? new(command, string.Empty) : new("invalid", string.Empty);
         if ((command is "show" or "close" or "reopen" or "checklist" or "check" or "assemble" or "assemble-narrated" or "runtime"
             or "render" or RenderWholeBoard or RenderNextScene or ResumeStoryboard or DiscardStoryboardResume or "restore" or "undo-move" or "undo-prompt-edit" or ComparePromptEdit) && value.Length == 0)
@@ -1972,7 +1983,7 @@ internal static class ChatCharacterReferencePolicy
     {
         int end = prompt.AsSpan().IndexOfAny(" \t\r\n");
         string operation = (end < 0 ? prompt : prompt[..end]).ToLowerInvariant();
-        return operation is TextStoryStartCommand or TextStoryRenameCommand or TextStoryReopenCommand or TextStoryUndoPromptCommand or FindTextStoryboardScenes or "plan-close";
+        return operation is TextStoryStartCommand or TextStoryRenameCommand or TextStoryReopenCommand or TextStoryUndoPromptCommand or FindTextStoryboardScenes or ReviewTextStoryboardReorder or "plan-close";
     }
 
     internal static (Storyboard? Active, ClosedStoryboard? Closed) ReadTextStoryboard(Conversation chat) =>
