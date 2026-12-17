@@ -81,6 +81,128 @@ public sealed class LocalChatComputerUseArchiveTests
         Assert.Null(LocalChatComputerUseArchive.Read(connection, owner, message));
     }
 
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("edited", false)]
+    [InlineData("streaming", false)]
+    [InlineData("different role", false)]
+    [InlineData("duplicate branch", false)]
+    [InlineData("wrong owner", false)]
+    [InlineData("private", false)]
+    public void Hydration_attaches_only_a_unique_exact_completed_reply(string variant, bool attaches)
+    {
+        using SqliteConnection connection = Open();
+        string id = Guid.NewGuid().ToString("N"), owner = AddConversation(connection, id);
+        var receipt = Outcome(owner, id, FixtureText, """{"synthetic":"not-a-signature"}""");
+        Assert.True(LocalChatComputerUseArchive.TryRecord(connection, null, owner, id, FixtureText, receipt));
+        var message = new ChatMessage { Role = variant == "different role" ? "user" : "assistant",
+            MessageId = id, Content = variant == "edited" ? FixtureText + "!" : FixtureText,
+            IsStreaming = variant == "streaming" };
+        var conversation = new Conversation { Id = variant == "wrong owner" ? Guid.NewGuid().ToString("N") : owner,
+            IsIncognito = variant == "private", Messages = [message] };
+        if (variant == "duplicate branch")
+            conversation.Branches = [new() { Messages = [new() { MessageId = id, Role = "user", Content = FixtureText }] }];
+        LocalChatComputerUseArchive.Hydrate(connection, owner, conversation,
+            conversation.Messages.Concat(conversation.Branches.SelectMany(b => b.Messages)));
+        Assert.Equal(attaches ? receipt : null, message.LocalComputerUseReceipt);
+        Assert.Equal(receipt with { CompletedReplyScope = null }, LocalChatComputerUseArchive.Read(connection, owner, id));
+    }
+
+    [Fact]
+    public void Nullable_scope_migration_is_repeatable_and_preserves_legacy_without_hydrating_it()
+    {
+        using SqliteConnection connection = new("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE conversations(id TEXT PRIMARY KEY,document_json TEXT NOT NULL);
+            CREATE TABLE local_chat_computer_use (
+                conversation_id TEXT NOT NULL, message_id TEXT NOT NULL, attempt_id TEXT NOT NULL,
+                result_json TEXT NOT NULL, PRIMARY KEY(conversation_id,message_id));
+            """;
+        command.ExecuteNonQuery();
+        string id = Guid.NewGuid().ToString("N"), owner = AddConversation(connection, id);
+        Guid attempt = Guid.NewGuid();
+        command.CommandText = "INSERT INTO local_chat_computer_use VALUES ($owner,$id,$attempt,'{}');";
+        command.Parameters.AddWithValue("$owner", owner);
+        command.Parameters.AddWithValue("$id", id);
+        command.Parameters.AddWithValue("$attempt", attempt.ToString("N"));
+        Assert.Equal(1, command.ExecuteNonQuery());
+        LocalChatComputerUseArchive.EnsureSchema(connection);
+        LocalChatComputerUseArchive.EnsureSchema(connection);
+
+        var message = new ChatMessage { Role = "assistant", MessageId = id, Content = FixtureText };
+        var conversation = new Conversation { Id = owner, Messages = [message] };
+        LocalChatComputerUseArchive.Hydrate(connection, owner, conversation, conversation.Messages);
+        Assert.Null(message.LocalComputerUseReceipt);
+        Assert.Equal(new LocalChatComputerUseOutcome(attempt, "{}"), LocalChatComputerUseArchive.Read(connection, owner, id));
+
+        string newId = Guid.NewGuid().ToString("N"), newOwner = AddConversation(connection, newId);
+        var newReceipt = Outcome(newOwner, newId, FixtureText, "{}");
+        Assert.True(LocalChatComputerUseArchive.TryRecord(connection, null, newOwner, newId, FixtureText, newReceipt));
+        Assert.Equal(newReceipt, LocalChatComputerUseArchive.ReadConversation(connection, newOwner)[newId]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Noncanonical_scope_storage_is_withheld_without_removing_the_receipt(bool blob)
+    {
+        using SqliteConnection connection = Open();
+        string id = Guid.NewGuid().ToString("N"), owner = AddConversation(connection, id);
+        var receipt = Outcome(owner, id, FixtureText, "{}");
+        Assert.True(LocalChatComputerUseArchive.TryRecord(connection, null, owner, id, FixtureText, receipt));
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE local_chat_computer_use SET reply_scope = $scope;";
+        command.Parameters.AddWithValue("$scope", blob
+            ? System.Text.Encoding.ASCII.GetBytes(receipt.CompletedReplyScope!)
+            : (object)new string('A', 32));
+        Assert.Equal(1, command.ExecuteNonQuery());
+
+        var reply = new ChatMessage { Role = "assistant", MessageId = id, Content = FixtureText };
+        var conversation = new Conversation { Id = owner, Messages = [reply] };
+        LocalChatComputerUseArchive.Hydrate(connection, owner, conversation, conversation.Messages);
+        Assert.Null(reply.LocalComputerUseReceipt);
+        Assert.Equal(receipt with { CompletedReplyScope = null }, LocalChatComputerUseArchive.Read(connection, owner, id));
+    }
+
+    [Fact]
+    public async Task Concurrent_legacy_migrations_serialize_and_leave_one_scope_column()
+    {
+        string file = Path.Combine(Path.GetTempPath(), "parux-receipt-" + Guid.NewGuid().ToString("N") + ".sqlite");
+        string connectionString = new SqliteConnectionStringBuilder { DataSource = file, Pooling = false,
+            DefaultTimeout = 5 }.ToString();
+        try
+        {
+            using var first = new SqliteConnection(connectionString);
+            first.Open();
+            using (var command = first.CreateCommand())
+            {
+                command.CommandText = """
+                    CREATE TABLE conversations(id TEXT PRIMARY KEY,document_json TEXT NOT NULL);
+                    CREATE TABLE local_chat_computer_use (
+                        conversation_id TEXT NOT NULL, message_id TEXT NOT NULL, attempt_id TEXT NOT NULL,
+                        result_json TEXT NOT NULL, PRIMARY KEY(conversation_id,message_id));
+                    """;
+                command.ExecuteNonQuery();
+            }
+            using var second = new SqliteConnection(connectionString);
+            second.Open();
+            using var start = new Barrier(2);
+            Task Migrate(SqliteConnection connection) => Task.Run(() =>
+            {
+                if (!start.SignalAndWait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+                LocalChatComputerUseArchive.EnsureSchema(connection);
+            });
+            await Task.WhenAll(Migrate(first), Migrate(second));
+
+            using var count = first.CreateCommand();
+            count.CommandText = "SELECT count(*) FROM pragma_table_info('local_chat_computer_use') WHERE name='reply_scope';";
+            Assert.Equal(1L, count.ExecuteScalar());
+        }
+        finally { File.Delete(file); }
+    }
+
     private static SqliteConnection Open()
     {
         var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");

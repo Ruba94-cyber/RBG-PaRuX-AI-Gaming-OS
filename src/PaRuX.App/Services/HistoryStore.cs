@@ -173,8 +173,12 @@ namespace PaRuX.Services
         {
             using (SqliteCommand command = connection.CreateCommand())
             {
-                command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('conversations','local_chat_computer_use','local_story_render_resume');";
-                return Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) == 3;
+                command.CommandText = """
+                    SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'
+                        AND name IN ('conversations','local_chat_computer_use','local_story_render_resume')) = 3
+                    AND EXISTS (SELECT 1 FROM pragma_table_info('local_chat_computer_use') WHERE name = 'reply_scope');
+                    """;
+                return Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) == 1;
             }
         }
 
@@ -360,16 +364,12 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                         if (value is not string json || !DesktopChatWireHistory.HasShareablePrivacyMarker(json)) return null;
                         Conversation? result = JsonSerializer.Deserialize<Conversation>(json);
                         if (result == null || !DesktopChatWireHistory.IsShareable(result)) return null;
-                        result.RecoverInterruptedText();
                         try
                         {
-                            var receipts = LocalChatComputerUseArchive.ReadConversation(connection, id);
-                            foreach (ChatMessage message in AllMessages(result))
-                                if (message.Role == "assistant" && message.MessageId is { } messageId
-                                    && receipts.TryGetValue(messageId, out var receipt))
-                                    message.LocalComputerUseReceipt = receipt;
+                            LocalChatComputerUseArchive.Hydrate(connection, id, result, AllMessages(result));
                         }
                         catch (SqliteException) { Log.Write("Local Chat Computer Use receipts could not be loaded."); }
+                        result.RecoverInterruptedText();
                         return result;
                     }
                 }
