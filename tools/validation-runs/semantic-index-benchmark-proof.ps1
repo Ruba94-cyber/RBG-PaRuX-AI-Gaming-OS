@@ -101,6 +101,14 @@ function Read-PaRuXSemanticBenchmarkTime([string]$Text) {
     return $null
 }
 
+function Read-PaRuXSemanticBenchmarkId([string]$Text) {
+    $id = [Guid]::Empty
+    if ($Text.Length -eq 36 -and [Guid]::TryParseExact($Text, 'D', [ref]$id) -and $id -ne [Guid]::Empty) {
+        return $id
+    }
+    return $null
+}
+
 function Read-PaRuXSemanticBenchmarkProof {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Spec,
         [Parameter(Mandatory)][DateTimeOffset]$InvocationStart,
@@ -146,11 +154,29 @@ function Read-PaRuXSemanticBenchmarkProof {
         $reason = 'TRX_INVOCATION_IDENTITY_UNCONFIRMED'
         $run = $doc.SelectSingleNode('/trx:TestRun', $ns)
         $row = $run.SelectSingleNode('trx:Results/trx:UnitTestResult', $ns)
-        $runId = $executionId = [Guid]::Empty
-        if (![Guid]::TryParseExact($run.GetAttribute('id'), 'D', [ref]$runId) -or $runId -eq [Guid]::Empty -or
-            $proof.executionIdentity -cne 'UNIQUE' -or
-            ![Guid]::TryParseExact($row.GetAttribute('executionId'), 'D', [ref]$executionId) -or
-            $executionId -eq [Guid]::Empty) { return $null }
+        $runId = Read-PaRuXSemanticBenchmarkId ($run.GetAttribute('id'))
+        $executionId = Read-PaRuXSemanticBenchmarkId ($row.GetAttribute('executionId'))
+        $testId = Read-PaRuXSemanticBenchmarkId ($row.GetAttribute('testId'))
+        if ($null -eq $runId -or $null -eq $executionId -or $null -eq $testId -or
+            $proof.executionIdentity -cne 'UNIQUE') { return $null }
+
+        # This cohort has one method and one flat, independent result. The
+        # exact definition and entry must both attribute it to this execution.
+        $reason = 'TRX_EXACT_EXECUTION_BINDING_UNCONFIRMED'
+        $definitions = $run.SelectNodes('trx:TestDefinitions/*', $ns)
+        $entrySets = $run.SelectNodes('trx:TestEntries', $ns)
+        if ($definitions.Count -ne 1 -or $entrySets.Count -ne 1) { return $null }
+        $definition = $definitions[0]
+        $entries = $entrySets[0].SelectNodes('*')
+        $executions = @($definition.SelectNodes('*') | Where-Object { $_.LocalName -ieq 'Execution' })
+        $trxNamespace = $ns.LookupNamespace('trx')
+        if ($definition.LocalName -cne 'UnitTest' -or $definition.NamespaceURI -cne $trxNamespace -or
+            $entries.Count -ne 1 -or $entries[0].LocalName -cne 'TestEntry' -or $entries[0].NamespaceURI -cne $trxNamespace -or
+            $executions.Count -ne 1 -or $executions[0].LocalName -cne 'Execution' -or $executions[0].NamespaceURI -cne $trxNamespace -or
+            (Read-PaRuXSemanticBenchmarkId ($definition.GetAttribute('id'))) -ne $testId -or
+            (Read-PaRuXSemanticBenchmarkId ($entries[0].GetAttribute('testId'))) -ne $testId -or
+            (Read-PaRuXSemanticBenchmarkId ($executions[0].GetAttribute('id'))) -ne $executionId -or
+            (Read-PaRuXSemanticBenchmarkId ($entries[0].GetAttribute('executionId'))) -ne $executionId) { return $null }
         $reason = 'TRX_INVOCATION_TIME_UNCONFIRMED'
         $times = $run.SelectNodes('trx:Times', $ns)
         if ($times.Count -ne 1 -or $InvocationStart -ge $InvocationFinish) { return $null }
@@ -162,8 +188,14 @@ function Read-PaRuXSemanticBenchmarkProof {
             $runStart -lt $InvocationStart -or $runFinish -gt $InvocationFinish -or $runStart -ge $runFinish -or
             $caseStart -lt $runStart -or $caseStart -ge $caseFinish -or $caseFinish -gt $runFinish) { return $null }
         $reason = 'TRX_EXACT_ROW_OUTPUT_MISSING_OR_AMBIGUOUS'
-        $output = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult/trx:Output/trx:StdOut', $ns)
-        if ($output.Count -ne 1 -or $output[0].ChildNodes.Count -ne 1 -or
+        $containers = @($row.SelectNodes('*') | Where-Object { $_.LocalName -ieq 'Output' })
+        if ($containers.Count -ne 1 -or $containers[0].LocalName -cne 'Output' -or
+            $containers[0].NamespaceURI -cne $trxNamespace -or
+            @($row.SelectNodes('*') | Where-Object { $_.LocalName -ieq 'InnerResults' }).Count -ne 0 -or
+            @($containers[0].SelectNodes('*') | Where-Object { $_.LocalName -ieq 'ErrorInfo' }).Count -ne 0) { return $null }
+        $output = @($containers[0].SelectNodes('*') | Where-Object { $_.LocalName -ieq 'StdOut' })
+        if ($output.Count -ne 1 -or $output[0].LocalName -cne 'StdOut' -or $output[0].NamespaceURI -cne $trxNamespace -or
+            $output[0].ChildNodes.Count -ne 1 -or
             $output[0].FirstChild.NodeType -notin @([Xml.XmlNodeType]::Text, [Xml.XmlNodeType]::CDATA)) { return $null }
         $reason = 'BENCHMARK_METRICS_REJECTED'
         $metrics = Read-PaRuXSemanticBenchmarkMetrics -Text $output[0].InnerText -Spec $Spec

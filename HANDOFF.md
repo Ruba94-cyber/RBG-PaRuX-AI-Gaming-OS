@@ -1,3 +1,8 @@
+## 2026-12-17 — Bind 50,000-file metrics to the exact passing execution
+
+- BIC-10: The verifier now joins the exact named VSTest result, method execution and one test entry, then accepts only its single flat output. Missing or detached identities and contradictory nested failures cannot become benchmark evidence. Workload, current metrics and scheduling are unchanged.
+- Validation against the patch on 25d40b4: 76/76 synthetic PowerShell evidence cases versus 64/76 with the prior verifier and seven plan contracts. Prior retained managed VSTest evidence was used only to confirm producer structure. Full 50,000-file workload, actual AST/LSP workers, benchmark numbers and Windows: NOT RUN.
+
 ## 2026-12-17 — Recheck exact local discovery advice after licence consent
 
 - BIC-16: Before pinned admission, the same attested Core must still offer the reviewed repo, revision, file sizes and digests, quantization and licence through its existing local advice. A different top recommendation does not suppress the reviewed file if it is still eligible. Withdrawn or ambiguous evidence cannot admit a replacement. This does not start a provider refresh, claim an atomic publisher-policy lease, or change AUTO.

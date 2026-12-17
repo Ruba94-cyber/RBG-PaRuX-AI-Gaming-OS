@@ -37,11 +37,14 @@ try {
         $class = $Method.Substring(0, $lastDot)
         $name = $Method.Substring($lastDot + 1)
         $encoded = [Security.SecurityElement]::Escape($Text)
+        $test = 'a1234567-0000-0000-0000-000000000003'
+        $execution = 'a1234567-0000-0000-0000-000000000002'
         @"
 <TestRun id="a1234567-0000-0000-0000-000000000001" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
   <Times start="2026-01-01T11:00:01.1234567+01:00" finish="2026-01-01T10:04:59Z" />
-  <Results><UnitTestResult executionId="a1234567-0000-0000-0000-000000000002" startTime="2026-01-01T10:00:02Z" endTime="2026-01-01T10:04:58Z" outcome="$Outcome" testName="$Method" testId="01"><Output><StdOut>$encoded</StdOut></Output></UnitTestResult></Results>
-  <TestDefinitions><UnitTest id="01"><TestMethod className="$class" name="$name" /></UnitTest></TestDefinitions>
+  <Results><UnitTestResult executionId="$execution" startTime="2026-01-01T10:00:02Z" endTime="2026-01-01T10:04:58Z" outcome="$Outcome" testName="$Method" testId="$test"><Output><StdOut>$encoded</StdOut></Output></UnitTestResult></Results>
+  <TestDefinitions><UnitTest id="$test"><Execution id="$execution" /><TestMethod className="$class" name="$name" /></UnitTest></TestDefinitions>
+  <TestEntries><TestEntry executionId="$execution" testId="$test" /></TestEntries>
   <ResultSummary outcome="Completed"><Counters total="1" executed="1" passed="1" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" notExecuted="0" /></ResultSummary>
 </TestRun>
 "@
@@ -101,6 +104,11 @@ try {
         @{ Label = 'truncated XML'; Xml = $original.Substring(0, $original.Length - 8) },
         @{ Label = 'over one MiB'; Xml = $original + (' ' * 1MB) }
     )
+    # Logger details which do not provide alternate execution evidence remain allowed.
+    $compatible = $original.Replace('<TestEntry executionId="a1234567', '<TestEntry executionId="A1234567')
+    $compatible = $compatible.Replace('</Output>', '<StdErr>Unrelated warning.</StdErr></Output>')
+    [IO.File]::WriteAllText($trx, $compatible)
+    Check ($null -ne (Read-PaRuXSemanticBenchmarkProof -Path $trx -Spec $spec)) 'equivalent GUID casing and ordinary diagnostic'
     $canary = 'private-fixture-canary-not-for-reporting'
     $classificationFixtures = @(
         @{ Path = Join-Path $work 'never-created.trx'; Xml = $null; Expected = 'TRX_UNAVAILABLE' },
@@ -113,6 +121,20 @@ try {
         @{ Path = $trx; Xml = TestXml $spec.Method "$text`nBENCH50K unexpected=$canary"; Expected = 'BENCHMARK_METRICS_REJECTED' },
         @{ Path = $trx; Xml = $original.Replace(' id="a1234567-0000-0000-0000-000000000001"', ''); Expected = 'TRX_INVOCATION_IDENTITY_UNCONFIRMED' },
         @{ Path = $trx; Xml = $original.Replace(' executionId="a1234567-0000-0000-0000-000000000002"', ''); Expected = 'TRX_INVOCATION_IDENTITY_UNCONFIRMED' },
+        @{ Path = $trx; Xml = $original.Replace('a1234567-0000-0000-0000-000000000003', '01'); Expected = 'TRX_INVOCATION_IDENTITY_UNCONFIRMED' },
+        @{ Path = $trx; Xml = $original.Replace('<Execution id="a1234567-0000-0000-0000-000000000002" />', ''); Expected = 'TRX_EXACT_EXECUTION_BINDING_UNCONFIRMED' },
+        @{ Path = $trx; Xml = $original.Replace('<Execution id="a1234567-0000-0000-0000-000000000002"',
+            '<Execution id="b1234567-0000-0000-0000-000000000002"'); Expected = 'TRX_EXACT_EXECUTION_BINDING_UNCONFIRMED' },
+        @{ Path = $trx; Xml = $original.Replace('<Execution id="a1234567', '<Execution xmlns="urn:parux:synthetic" id="a1234567'); Expected = 'TRX_EXACT_EXECUTION_BINDING_UNCONFIRMED' },
+        @{ Path = $trx; Xml = $original.Replace('<TestEntries', '<NotTestEntries').Replace('</TestEntries>', '</NotTestEntries>'); Expected = 'TRX_EXACT_EXECUTION_BINDING_UNCONFIRMED' },
+        @{ Path = $trx; Xml = $original.Replace('</TestEntries>', '</TestEntries><TestEntries/>'); Expected = 'TRX_EXACT_EXECUTION_BINDING_UNCONFIRMED' },
+        @{ Path = $trx; Xml = $original.Replace('<TestEntry executionId="a1234567', '<TestEntry executionId="b1234567'); Expected = 'TRX_EXACT_EXECUTION_BINDING_UNCONFIRMED' },
+        @{ Path = $trx; Xml = $original.Replace('testId="a1234567-0000-0000-0000-000000000003" />',
+            'testId="b1234567-0000-0000-0000-000000000003" />'); Expected = 'TRX_EXACT_EXECUTION_BINDING_UNCONFIRMED' },
+        @{ Path = $trx; Xml = $original.Replace('</Output>', '<ErrorInfo><Message>Conflicting result.</Message></ErrorInfo></Output>'); Expected = 'TRX_EXACT_ROW_OUTPUT_MISSING_OR_AMBIGUOUS' },
+        @{ Path = $trx; Xml = $original.Replace('</Output>', '</Output><OUTPUT xmlns=""><StdErr>Conflicting result.</StdErr></OUTPUT>'); Expected = 'TRX_EXACT_ROW_OUTPUT_MISSING_OR_AMBIGUOUS' },
+        @{ Path = $trx; Xml = $original.Replace('</Output>', '</Output><InnerResults><UnitTestResult outcome="Failed" /></InnerResults>'); Expected = 'TRX_EXACT_ROW_OUTPUT_MISSING_OR_AMBIGUOUS' },
+        @{ Path = $trx; Xml = $original.Replace('</StdOut>', '</StdOut><stdout xmlns="">Conflicting result.</stdout>'); Expected = 'TRX_EXACT_ROW_OUTPUT_MISSING_OR_AMBIGUOUS' },
         @{ Path = $trx; Xml = $original.Replace('11:00:01.1234567+01:00', '11:00:01.1234567'); Expected = 'TRX_INVOCATION_TIME_UNCONFIRMED' },
         @{ Path = $trx; Xml = $original.Replace('2026-01-01T11:00:01.1234567+01:00', '2026-01-01T09:59:59Z'); Expected = 'TRX_INVOCATION_TIME_UNCONFIRMED' },
         @{ Path = $trx; Xml = $original.Replace('10:04:59Z', '10:05:01Z'); Expected = 'TRX_INVOCATION_TIME_UNCONFIRMED' },
