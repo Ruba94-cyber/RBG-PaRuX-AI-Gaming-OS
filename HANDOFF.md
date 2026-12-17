@@ -1,3 +1,8 @@
+## 2026-12-17 — Repeat the focused offline release tooling regression
+
+- Exact public source checked: `b2e0a12565dece58fa88b0ee9627ce00a27eabdf` (`11270cbcb8e8edf35f8fe79046823f7d521bb4de`). Clean checkout; 143/143 Python tests: 13 Coverlet branch parser, 34 readiness dashboard, 57 FPS evidence evaluator, 29 pre-signing inventory, and 10 paired-incognito synthetic assessor cases. The last suite's hyphenated script was executed directly; generic unittest discovery did not discover it and is not counted.
+- Active execution-plan contract 7/7. This run inspected fixtures only. No current critical branch coverage measurement, candidate packages, game capture, device pair, Windows or actual release verification. All remain NOT RUN.
+
 ## 2026-12-17 — Repair static Ruby relative import navigation
 
 - BIC-10: Use the same exact Ruby resolver for dependency admission and full indexing topology. Statically admitted bare `require_relative` literals resolve to exact local `.rb` source, not a different-language neighbor, inferred index, load-path module or expanded string. The Ruby-only topology witness refreshes unchanged affected files without changing source/symbol identities or manual relations. Ruby code is not executed and unsupported lexical forms are not newly admitted. See the [Ruby Kernel documentation](https://docs.ruby-lang.org/en/4.0/Kernel.html#method-i-require_relative) for the actual requiring-file-relative rule.
