@@ -50,10 +50,10 @@ internal static class MusicWorkflow
         Guid identity = outputId ?? Guid.NewGuid();
         string tags = (request.Prompt ?? string.Empty).Trim();
         if (tags.Length == 0) throw new InvalidDataException("Describe the music first (style, instruments, mood).");
-        if (tags.Length > MaxTagsLength) tags = tags[..MaxTagsLength];
+        tags = LimitWorkflowText(tags, MaxTagsLength);
         string lyrics = (request.Lyrics ?? string.Empty).Trim();
         if (lyrics.Length == 0) lyrics = "[Instrumental]";
-        if (lyrics.Length > MaxLyricsLength) lyrics = lyrics[..MaxLyricsLength];
+        lyrics = LimitWorkflowText(lyrics, MaxLyricsLength);
         double duration = NormalizeDuration(request.DurationSeconds);
         int bpm = Math.Clamp(request.Bpm, 40, 220);
         string language = Languages.Contains(request.Language ?? string.Empty) ? request.Language! : "en";
@@ -83,6 +83,16 @@ internal static class MusicWorkflow
             })
         };
         return new JsonObject { ["prompt"] = graph, ["client_id"] = "parux-music-" + identity.ToString("N") };
+    }
+
+    private static string LimitWorkflowText(string value, int maximumLength)
+    {
+        if (value.Length <= maximumLength) return value;
+
+        // Keep the wire length bound without giving the JSON encoder a split Unicode scalar.
+        int length = char.IsHighSurrogate(value[maximumLength - 1]) && char.IsLowSurrogate(value[maximumLength])
+            ? maximumLength - 1 : maximumLength;
+        return value[..length];
     }
 
     private static JsonObject Node(string classType, JsonObject inputs) => new() { ["class_type"] = classType, ["inputs"] = inputs };
