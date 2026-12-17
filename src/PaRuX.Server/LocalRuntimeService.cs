@@ -548,7 +548,9 @@ public sealed class LocalRuntimeService
                 return new RuntimeResult(false, ex.Message);
             }
             await StopAlternativeEnginesAsync(cancellationToken).ConfigureAwait(false);
-            LocalAiProcessManager.RuntimeResult mediaResult = await _process.RunActionAsync(action, cancellationToken).ConfigureAwait(false);
+            LocalAiProcessManager.RuntimeResult mediaResult = await _process.RunActionAsync(action, cancellationToken,
+                modelPathOverride: null, forceRestart: false,
+                attestedReplacement: MediaExecutionCoordinator.Current.ObserveOwnedMediaReplacement(lease)).ConfigureAwait(false);
             if (mediaResult is { Success: true, ExplicitMediaIdleStillOwned: { } observed })
             {
                 bool SameStart() => !gamingEpochRetired() && !GamingMode && observed();

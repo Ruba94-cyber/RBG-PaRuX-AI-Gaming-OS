@@ -1330,7 +1330,7 @@ public sealed class RuntimeManagerService
             return new RuntimeLoadResult { Success = true, Role = role, ModelPath = checkpointFile, Message = "Already loaded (reused, no swap)." };
 
         await using MediaExecutionCoordinator.Lease transition = await MediaExecutionCoordinator.Current
-            .AcquireAsync("media-transition:role:" + role, ct).ConfigureAwait(false);
+            .AcquireAsync(MediaIdleReleaseService.MediaRoleTransitionPrefix + role, ct).ConfigureAwait(false);
         await _process.WaitForIdleAsync(ct).ConfigureAwait(false);
         LocalInferenceEngineCoordinator? alternative = LocalInferenceEngineSharedServices.TryGetCoordinator();
         if (alternative != null)
@@ -1342,7 +1342,8 @@ public sealed class RuntimeManagerService
         if (await _process.IsMediaHealthyAsync(ct).ConfigureAwait(false))
             return new RuntimeLoadResult { Success = true, Role = role, ModelPath = checkpointFile, Message = "Already loaded after transition wait." };
         ClearActiveRole();
-        LocalAiProcessManager.RuntimeResult result = await _process.StartMediaAsync(ct).ConfigureAwait(false);
+        LocalAiProcessManager.RuntimeResult result = await _process.StartMediaAsync(ct, explicitOwnerStart: false,
+            attestedReplacement: MediaExecutionCoordinator.Current.ObserveOwnedMediaReplacement(transition)).ConfigureAwait(false);
         return new RuntimeLoadResult { Success = result.Success, Role = role, ModelPath = checkpointFile, Message = result.Message };
     }
 

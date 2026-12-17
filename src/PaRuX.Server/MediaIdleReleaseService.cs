@@ -20,10 +20,12 @@ public sealed class MediaIdleReleaseService
     internal const string ImageRaceJobOwner = "engine-race:image";
     internal const string ExplicitMediaStartWriter = "runtime-action:media-start";
     internal const string ExplicitMediaStartCompleted = "runtime-action:media-start-completed";
+    internal const string MediaRoleTransitionPrefix = "media-transition:role:";
+    internal const string OwnedMediaRuntimeReplaced = "runtime-action:owned-media-runtime-replaced";
 
     internal static bool TracksJob(string owner) =>
         owner.StartsWith(JobOwnerPrefix, StringComparison.Ordinal)
-        || owner is MusicJobOwner or ImageRaceJobOwner or ExplicitMediaStartCompleted;
+        || owner is MusicJobOwner or ImageRaceJobOwner or ExplicitMediaStartCompleted or OwnedMediaRuntimeReplaced;
 
     public sealed record IdleReleaseStatus(string State, string Message, DateTime? AtUtc,
         bool? CachedModelsReleased = null, bool? AssistantUnloaded = null,
@@ -122,6 +124,12 @@ public sealed class MediaIdleReleaseService
             Func<bool>? explicitScope = explicitStart ? _hooks.ReadExplicitStartProof?.Invoke(transition) : null;
             bool explicitStartWithoutPendingJob = explicitStart && (_timer is null || explicitScope is null);
             CancelTimerUnderLock();
+            if (owner == OwnedMediaRuntimeReplaced)
+            {
+                _status = new IdleReleaseStatus("not-released", "The owned media runtime changed; no release was admitted for the prior media job.",
+                    _hooks.UtcNow(), ObservationScope: _observationScope);
+                return;
+            }
             if (explicitStartWithoutPendingJob)
             {
                 _status = new IdleReleaseStatus("idle", "The media runtime was started explicitly; no media job idle release is pending.",
@@ -168,7 +176,32 @@ public sealed class MediaIdleReleaseService
         catch (Exception ex) when (IsObservationFailure(ex)) { return null; }
     }
 
-    private static bool IsObservationFailure(Exception ex) =>
+    internal static bool HasNewOwnedRuntime<T>(T? before, T? after,
+        Func<T, (int Pid, long StartUtcTicks)> identify, Func<T, bool> owns,
+        DateTime dispatchUtc, Func<DateTime> utcNow) where T : class
+    {
+        if (after is null) return false;
+        var next = identify(after);
+        if (next.Pid <= 0 || next.StartUtcTicks <= 0 || next.StartUtcTicks > DateTime.MaxValue.Ticks)
+            return false;
+        if (before is not null)
+        {
+            var previous = identify(before);
+            if (previous.Pid > 0 && previous.StartUtcTicks > 0 && previous.StartUtcTicks <= DateTime.MaxValue.Ticks)
+                return previous != next && owns(after);
+        }
+
+        // An absent record may have been denied or unreadable: its later
+        // recovery cannot certify a change. Only a proved process created
+        // strictly after dispatch and no later than this observation can.
+        if (dispatchUtc.Kind != DateTimeKind.Utc || dispatchUtc.Ticks <= 0 ||
+            dispatchUtc.Ticks >= next.StartUtcTicks || !owns(after))
+            return false;
+        DateTime observed = utcNow();
+        return observed.Kind == DateTimeKind.Utc && observed.Ticks >= next.StartUtcTicks;
+    }
+
+    internal static bool IsObservationFailure(Exception ex) =>
         ex is IOException or ArgumentException or UnauthorizedAccessException or InvalidOperationException
             or System.ComponentModel.Win32Exception or NotSupportedException;
 

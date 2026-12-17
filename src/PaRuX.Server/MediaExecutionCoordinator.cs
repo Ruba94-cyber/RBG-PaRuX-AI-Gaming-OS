@@ -311,6 +311,27 @@ public sealed class MediaExecutionCoordinator
         }
     }
 
+    internal Action? ObserveOwnedMediaReplacement(Lease lease)
+    {
+        lock (_gate)
+        {
+            if (_mediaQuarantined || _lastTrackedMediaTransition <= 0 ||
+                !ReferenceEquals(_activeMediaLease, lease) || !ReferenceEquals(lease.Coordinator, this) ||
+                (lease.Name != MediaIdleReleaseService.ExplicitMediaStartWriter &&
+                 !lease.Name.StartsWith(MediaIdleReleaseService.MediaRoleTransitionPrefix, StringComparison.Ordinal)))
+                return null;
+
+            long predecessor = _lastTrackedMediaTransition;
+            return () =>
+            {
+                lock (_gate)
+                    if (!_mediaQuarantined && predecessor == _lastTrackedMediaTransition &&
+                        ReferenceEquals(_activeMediaLease, lease) && ReferenceEquals(lease.Coordinator, this))
+                        lease.ReplacedMediaPredecessor = predecessor;
+            };
+        }
+    }
+
     internal void MarkExplicitMediaStartCompleted(Lease lease, Func<bool> proof, CancellationToken ct)
     {
         lock (_gate)
@@ -402,6 +423,9 @@ public sealed class MediaExecutionCoordinator
                 Func<bool>? explicitProof = lease.ExplicitMediaIdleProof;
                 if (explicitProof is not null)
                     observationOwner = MediaIdleReleaseService.ExplicitMediaStartCompleted;
+                else if (lease.ReplacedMediaPredecessor is > 0 &&
+                    lease.ReplacedMediaPredecessor == _lastTrackedMediaTransition)
+                    observationOwner = MediaIdleReleaseService.OwnedMediaRuntimeReplaced;
                 mediaReleased = NextMediaTransition(observationOwner);
                 if (explicitProof is not null)
                     _completedExplicitStartProof = explicitProof;
@@ -463,6 +487,7 @@ public sealed class MediaExecutionCoordinator
         // Written only by the coordinator under the gate, before disposal
         // changes observation state. The original authority label is unchanged.
         internal Func<bool>? ExplicitMediaIdleProof { get; set; }
+        internal long? ReplacedMediaPredecessor { get; set; }
 
 
         internal void CompleteDeferredRelease(MediaExecutionCoordinator coordinator) =>

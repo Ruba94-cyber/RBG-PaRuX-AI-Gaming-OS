@@ -68,6 +68,110 @@ public sealed class MediaIdleReleaseServiceTests
         }
     }
 
+    private sealed record ProcessObservation(int Pid, long StartUtcTicks);
+
+    [Theory]
+    [InlineData(-1, 5, true, false)]
+    [InlineData(0, 5, true, false)]
+    [InlineData(1, 1, true, true)]
+    [InlineData(1, 5, true, true)]
+    [InlineData(1, 5, false, false)]
+    [InlineData(6, 5, true, false)]
+    [InlineData(1, -1, true, false)]
+    public void Unreadable_prior_identity_requires_new_owned_process_within_exact_utc_window(
+        int start, int observed, bool owned, bool expected)
+    {
+        var dispatch = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var after = new ProcessObservation(42, dispatch.AddTicks(start).Ticks);
+        Assert.Equal(expected, MediaIdleReleaseService.HasNewOwnedRuntime<ProcessObservation>(
+            null, after, p => (p.Pid, p.StartUtcTicks), _ => owned, dispatch, () => dispatch.AddTicks(observed)));
+        Assert.False(MediaIdleReleaseService.HasNewOwnedRuntime<ProcessObservation>(
+            null, after, p => (p.Pid, p.StartUtcTicks), _ => owned, DateTime.SpecifyKind(dispatch, DateTimeKind.Unspecified),
+            () => dispatch.AddTicks(observed)));
+    }
+
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(true, true, false)]
+    public async Task Prior_idle_release_cannot_touch_a_proven_replacement_but_no_op_does_not_retire(
+        bool explicitStart, bool identityChanged, bool ownsReplacement)
+    {
+        var rig = new Rig();
+        long ended = 0;
+        MediaExecutionCoordinator.IdleReleaseAdmission? beforeObserver = null;
+        rig.Coordinator.MediaLeaseChanged -= rig.Service.OnLeaseChanged;
+        rig.Coordinator.MediaLeaseChanged += (name, acquired, transition) =>
+        {
+            if (name == "media:image" && !acquired) ended = transition;
+            if (name == MediaIdleReleaseService.OwnedMediaRuntimeReplaced)
+                beforeObserver = rig.Coordinator.TryAcquireIdleRelease(ended).Outcome;
+        };
+        rig.Coordinator.MediaLeaseChanged += rig.Service.OnLeaseChanged;
+        await using (await rig.Coordinator.AcquireAsync("media:image", default)) { }
+        TaskCompletionSource fire = await rig.WaitForDelayAsync(0);
+        long previous = ended;
+        string owner = explicitStart ? MediaIdleReleaseService.ExplicitMediaStartWriter :
+            MediaIdleReleaseService.MediaRoleTransitionPrefix + "image";
+        await using (var writer = await rig.Coordinator.AcquireAsync(owner, default))
+        {
+            Action? replacement = rig.Coordinator.ObserveOwnedMediaReplacement(writer);
+            Assert.NotNull(replacement);
+            Assert.Equal(MediaExecutionCoordinator.IdleReleaseAdmission.Busy,
+                rig.Coordinator.TryAcquireIdleRelease(previous).Outcome);
+            if (MediaIdleReleaseService.HasNewOwnedRuntime("old", identityChanged ? "new" : "old",
+                identity => (identity == "old" ? 1 : 2, 10), _ => ownsReplacement, default, () => default))
+                replacement!();
+        }
+
+        fire.TrySetResult();
+        await rig.Service.WhenIdleForTests();
+        if (identityChanged && ownsReplacement)
+        {
+            Assert.Equal(MediaExecutionCoordinator.IdleReleaseAdmission.Superseded, beforeObserver);
+            Assert.Equal(0, rig.FreeCalls);
+            Assert.Equal(0, rig.AssistantCalls);
+            Assert.Equal("not-released", rig.Service.Snapshot().State);
+            Assert.Null(rig.Service.Snapshot().CachedModelsReleased);
+        }
+        else
+        {
+            Assert.Null(beforeObserver);
+            Assert.Equal(1, rig.FreeCalls);
+            Assert.Equal(1, rig.AssistantCalls);
+        }
+    }
+
+    [Fact]
+    public async Task Exact_explicit_completion_overrides_invalidation_and_newer_jobs_ignore_late_replacement()
+    {
+        var rig = new Rig();
+        await using (await rig.Coordinator.AcquireAsync("media:image", default)) { }
+        TaskCompletionSource oldDelay = await rig.WaitForDelayAsync(0);
+        Action stale;
+        await using (var writer = await rig.Coordinator.AcquireAsync(MediaIdleReleaseService.ExplicitMediaStartWriter, default))
+        {
+            stale = rig.Coordinator.ObserveOwnedMediaReplacement(writer)!;
+            stale();
+            rig.Coordinator.MarkExplicitMediaStartCompleted(writer, () => true, default);
+        }
+        TaskCompletionSource renewed = await rig.WaitForDelayAsync(1);
+        Assert.Equal("armed", rig.Service.Snapshot().State);
+        oldDelay.TrySetResult();
+        renewed.TrySetResult();
+        await rig.Service.WhenIdleForTests();
+        Assert.Equal(1, rig.FreeCalls);
+
+        await using (await rig.Coordinator.AcquireAsync("media:image", default))
+            stale();
+        TaskCompletionSource newer = await rig.WaitForDelayAsync(2);
+        newer.TrySetResult();
+        await rig.Service.WhenIdleForTests();
+        Assert.Equal(2, rig.FreeCalls);
+    }
+
     [Theory]
     [InlineData(true, true, true, true, true)]
     [InlineData(false, true, true, true, false)]

@@ -2518,9 +2518,13 @@ public sealed class LocalAiProcessManager
 
     public Task<RuntimeResult> StartMediaAsync(CancellationToken ct) => StartMediaAsync(ct, explicitOwnerStart: false);
 
-    private async Task<RuntimeResult> StartMediaAsync(CancellationToken ct, bool explicitOwnerStart)
+    internal async Task<RuntimeResult> StartMediaAsync(CancellationToken ct, bool explicitOwnerStart,
+        Action? attestedReplacement = null)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
+        ManagedProcessRecord? priorMedia = null;
+        TextLaunchBinding? priorAssistant = null;
+        DateTime? replacementDispatchUtc = null;
         try
         {
             if (GamingActive) return new RuntimeResult(false, "A game is currently active; local AI start is blocked.");
@@ -2542,6 +2546,12 @@ public sealed class LocalAiProcessManager
                 comfy = Task.Run(() => EnsureComfyRunningAsync(comfyState, overlapCts.Token), CancellationToken.None);
             }
 
+            if (attestedReplacement != null && OperatingSystem.IsWindows())
+            {
+                priorMedia = ReadManagedProcessRecord(LocalAiPaths.MediaPidFile);
+                priorAssistant = ReadTextLaunchBinding();
+                replacementDispatchUtc = DateTime.UtcNow;
+            }
             RuntimeResult assistant;
             try { assistant = await StartMediaAssistantAsync(ct, BeginComfy).ConfigureAwait(false); }
             catch
@@ -2574,7 +2584,30 @@ public sealed class LocalAiProcessManager
             }
             return launched;
         }
-        finally { _gate.Release(); }
+        finally
+        {
+            try
+            {
+                if (replacementDispatchUtc is { } dispatch &&
+                    (MediaIdleReleaseService.HasNewOwnedRuntime(priorAssistant, GetVerifiedCurrentTextLaunchBinding(),
+                        launch => (launch.Identity.ProcessId, launch.Identity.StartTimeUtcTicks),
+                        launch => HasMediaAssistantProfile && ManagedListenerOwnership.IsStrictlyOwnedBy(TextPort, launch.Identity.ProcessId)
+                            && ReferenceEquals(launch, GetVerifiedCurrentTextLaunchBinding()), dispatch, () => DateTime.UtcNow) ||
+                     MediaIdleReleaseService.HasNewOwnedRuntime(priorMedia, ReadOwnedMediaStartRecord(),
+                        record => (record.ProcessId, record.StartTimeUtcTicks),
+                        record => ManagedListenerOwnership.IsStrictlyOwnedBy(MediaPortForTests, record.ProcessId)
+                            && record == ReadOwnedMediaStartRecord(), dispatch, () => DateTime.UtcNow)))
+                    attestedReplacement!();
+            }
+            catch (Exception ex) when (MediaIdleReleaseService.IsObservationFailure(ex)) { }
+            finally { _gate.Release(); }
+        }
+    }
+
+    private static ManagedProcessRecord? ReadOwnedMediaStartRecord()
+    {
+        using Process? media = GetManagedProcess(LocalAiPaths.MediaPidFile, "python", "pythonw");
+        return media is null ? null : ReadExactPrewarmIdentity(media);
     }
 
     private Func<bool>? CaptureExplicitMediaIdleOwnership(CancellationToken ct)
@@ -2586,11 +2619,7 @@ public sealed class LocalAiProcessManager
         return MediaIdleReleaseService.CaptureExplicitStartOwnership(
             () => !ct.IsCancellationRequested && !GamingActive && HasMediaAssistantProfile
                 && mediaPort == MediaPortForTests && textPort == TextPort && lifecycle == TextLifecycleVersion,
-            () =>
-            {
-                using Process? media = GetManagedProcess(LocalAiPaths.MediaPidFile, "python", "pythonw");
-                return media is null ? null : ReadExactPrewarmIdentity(media);
-            },
+            ReadOwnedMediaStartRecord,
             GetVerifiedCurrentTextLaunchBinding,
             peer => ManagedListenerOwnership.IsStrictlyOwnedBy(mediaPort, peer.ProcessId),
             peer => ManagedListenerOwnership.IsStrictlyOwnedBy(textPort, peer.Identity.ProcessId));
@@ -3746,8 +3775,12 @@ public sealed class LocalAiProcessManager
     }
 
     /// <param name="forceRestart">Standard/Uncensored only: stop and relaunch even when the identical runtime is already healthy.</param>
-    public async Task<RuntimeResult> RunActionAsync(
-        string action, CancellationToken ct, string? modelPathOverride = null, bool forceRestart = false)
+    public Task<RuntimeResult> RunActionAsync(
+        string action, CancellationToken ct, string? modelPathOverride = null, bool forceRestart = false) =>
+        RunActionAsync(action, ct, modelPathOverride, forceRestart, null);
+
+    internal async Task<RuntimeResult> RunActionAsync(
+        string action, CancellationToken ct, string? modelPathOverride, bool forceRestart, Action? attestedReplacement)
     {
         TextStartIntent profileIntent = forceRestart ? TextStartIntent.ForcedRestart : TextStartIntent.ProfileRequest;
         switch (action)
@@ -3789,7 +3822,7 @@ public sealed class LocalAiProcessManager
                 return await StartTextAsync(ct, modelPathOverride, profileIntent).ConfigureAwait(false);
             case "MediaStart":
                 if (GetMode() == "OFF") return new RuntimeResult(false, "Local AI is in OFF mode.");
-                return await StartMediaAsync(ct, explicitOwnerStart: true).ConfigureAwait(false);
+                return await StartMediaAsync(ct, explicitOwnerStart: true, attestedReplacement).ConfigureAwait(false);
             case "MediaStop":
                 bool mediaStopped = StopMedia();
                 bool textStopped = StopText();
