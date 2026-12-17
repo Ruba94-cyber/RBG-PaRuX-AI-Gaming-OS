@@ -90,6 +90,8 @@ internal sealed class ModelDiscoveryService
                 || current.Revision != reviewed.Revision || current.RepoFilePath != reviewed.RepoFilePath
                 || current.PinnedUrl != reviewed.PinnedUrl || current.DeclaredSizeBytes != reviewed.DeclaredSizeBytes
                 || current.DeclaredSha256 != reviewed.DeclaredSha256 || current.DeclaredLicense != reviewed.DeclaredLicense
+                || current.DeclaredPipelineTag != reviewed.DeclaredPipelineTag
+                || current.DeclaredArchitecture != reviewed.DeclaredArchitecture
                 || ModelLaneClassifier.Assign(current.RepoId, current.RepoFilePath, current.DeclaredTags).Lane
                     != ModelLaneClassifier.Assign(reviewed.RepoId, reviewed.RepoFilePath, reviewed.DeclaredTags).Lane)
                 throw new InvalidDataException(failure);

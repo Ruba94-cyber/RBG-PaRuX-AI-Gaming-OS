@@ -1,3 +1,9 @@
+## 2026-12-17 — Re-attest a reviewed GGUF runtime before transfer
+
+A fresh exact publisher lookup must retain the reviewed task and GGUF architecture along with the existing license and byte pin before the transfer. Also distinguish case-only aliases from repeated basenames in distinct paths in the publisher fixture; no assertions were removed. Focused managed provider/discovery tests with inert HTTP fixtures: 52/52, versus 48/52 with the earlier service on the repaired and expanded fixture set. Release-plan contracts: 7/7. Live provider/download, hardware, runtime and promotion: NOT RUN.
+
+Base `11c013c22`.
+
 ## 2026-12-17 — Shorten the lifetime of the Incognito request buffer
 
 Private HTTP parsing now clears its dedicated byte buffer before forwarding to the existing text path or sending a rejection. Only parsed input survives for inference; the change does not claim to erase all application or framework memory. Focused endpoint checks with ASP.NET DefaultHttpContext and instrumented request/response streams: 31/31 versus 29/31 on the prior endpoint with identical tests. Release-plan contracts: 7/7. Live runtime and physical phone/PC pairing and restart: NOT RUN.

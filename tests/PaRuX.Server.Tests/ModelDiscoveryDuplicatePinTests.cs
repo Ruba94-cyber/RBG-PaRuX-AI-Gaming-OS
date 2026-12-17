@@ -25,7 +25,7 @@ public sealed class ModelDiscoveryDuplicatePinTests
             "/api/models/org/mixed" => Details("org/mixed", FileEntry("weights/model.gguf", OldSha),
                 malformed ? new { rfilename = "weights/model.gguf", size = 0 } : FileEntry("weights/model.gguf", NewSha)),
             "/api/models/org/clean" => Details("org/clean", FileEntry("first/model.gguf", OldSha),
-                FileEntry("second/model.gguf", NewSha), FileEntry("first/Model.gguf", NewSha)),
+                FileEntry("second/model.gguf", NewSha), FileEntry("third/Model.gguf", NewSha)),
             _ => throw new InvalidOperationException("Unexpected fixture request.")
         }));
         var provider = new HuggingFaceModelDiscoveryProvider(http);
@@ -36,6 +36,29 @@ public sealed class ModelDiscoveryDuplicatePinTests
         Assert.Equal(3, results.Count);
         Assert.All(results, row => Assert.Contains("trending", row.DiscoveryCohorts));
         Assert.Equal(3, results.Select(row => row.Key).Distinct().Count());
+    }
+
+    [Fact]
+    public async Task Broad_catalogue_omits_case_only_aliases_and_keeps_repeated_basenames_in_distinct_directories()
+    {
+        using var http = new HttpClient(new InertHandler(uri => uri.AbsolutePath switch
+        {
+            "/api/models" => JsonSerializer.Serialize(new[] { new { id = "org/aliased" }, new { id = "org/clean" } }),
+            "/api/models/org/aliased" => Details("org/aliased", FileEntry("weights/model.gguf", OldSha),
+                FileEntry("weights/Model.gguf", NewSha)),
+            "/api/models/org/clean" => Details("org/clean", FileEntry("first/model.gguf", OldSha),
+                FileEntry("second/model.gguf", NewSha)),
+            _ => throw new InvalidOperationException("Unexpected fixture request.")
+        }));
+        var provider = new HuggingFaceModelDiscoveryProvider(http);
+
+        var results = await provider.DiscoverAsync(CancellationToken.None);
+
+        Assert.All(results, row => Assert.Equal("org/clean", row.RepoId));
+        Assert.Equal(new[] { "first/model.gguf", "second/model.gguf" },
+            results.Select(row => row.RepoFilePath).OrderBy(path => path, StringComparer.Ordinal));
+        Assert.Equal(2, results.Select(row => row.Key).Distinct().Count());
+        Assert.All(results, row => Assert.Contains("trending", row.DiscoveryCohorts));
     }
 
     [Fact]
