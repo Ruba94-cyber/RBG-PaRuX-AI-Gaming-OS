@@ -13,15 +13,19 @@ namespace PaRuX.Server.Tests
         [Theory]
         [InlineData(320.0, WindowWidthBreakpoint.Minimal)]
         [InlineData(479.0, WindowWidthBreakpoint.Minimal)]
+        [InlineData(479.75, WindowWidthBreakpoint.Minimal)]
         [InlineData(480.0, WindowWidthBreakpoint.Compact)]
         [InlineData(600.0, WindowWidthBreakpoint.Compact)]
         [InlineData(640.0, WindowWidthBreakpoint.Compact)]
+        [InlineData(640.75, WindowWidthBreakpoint.Compact)]
         [InlineData(641.0, WindowWidthBreakpoint.Medium)]
         [InlineData(800.0, WindowWidthBreakpoint.Medium)]
         [InlineData(1007.0, WindowWidthBreakpoint.Medium)]
+        [InlineData(1007.75, WindowWidthBreakpoint.Medium)]
         [InlineData(1008.0, WindowWidthBreakpoint.Expanded)]
         [InlineData(1280.0, WindowWidthBreakpoint.Expanded)]
         [InlineData(1439.0, WindowWidthBreakpoint.Expanded)]
+        [InlineData(1439.75, WindowWidthBreakpoint.Expanded)]
         [InlineData(1440.0, WindowWidthBreakpoint.UltraWide)]
         [InlineData(1920.0, WindowWidthBreakpoint.UltraWide)]
         [InlineData(2560.0, WindowWidthBreakpoint.UltraWide)]
@@ -35,15 +39,27 @@ namespace PaRuX.Server.Tests
         [InlineData(400.0, WindowHeightBreakpoint.Compact)]
         [InlineData(450.0, WindowHeightBreakpoint.Compact)]
         [InlineData(599.0, WindowHeightBreakpoint.Compact)]
+        [InlineData(599.75, WindowHeightBreakpoint.Compact)]
         [InlineData(600.0, WindowHeightBreakpoint.Regular)]
         [InlineData(720.0, WindowHeightBreakpoint.Regular)]
         [InlineData(899.0, WindowHeightBreakpoint.Regular)]
+        [InlineData(899.75, WindowHeightBreakpoint.Regular)]
         [InlineData(900.0, WindowHeightBreakpoint.Tall)]
         [InlineData(1080.0, WindowHeightBreakpoint.Tall)]
         public void Breakpoint_Classification_Matches_Height_Tiers(double height, WindowHeightBreakpoint expected)
         {
             var actual = WindowResponsivenessPolicy.GetHeightBreakpoint(height);
             Assert.Equal(expected, actual);
+        }
+
+        [Fact]
+        public void Fractional_snapped_width_keeps_the_compact_navigation_policy()
+        {
+            var profile = WindowResponsivenessPolicy.Evaluate(640.75, 720, isPaneExplicitlyOpen: true);
+
+            Assert.True(profile.ShouldAutoClosePane);
+            Assert.Equal(NavigationViewPaneDisplayModeRecommendation.LeftCompact, profile.RecommendedPaneDisplayMode);
+            Assert.Equal(WindowResponsivenessPolicy.DefaultCompactPaneLength, profile.EffectivePaneWidth);
         }
 
         #endregion

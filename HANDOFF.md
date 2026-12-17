@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep continuous WinUI dimensions in their intended layout tier
+
+Use next-tier exclusive thresholds for fractional DIPs without rounding or changing any established whole-DIP tier. The narrow rail stays compact at 640.75 DIPs; other width/height tiers follow the same rule. Existing WinUI handlers remain unchanged. Actual linked policy tests and source/XAML fixtures: 86/86 versus 81/86 on the parent. Release-plan contracts: 7/7. Actual WinUI/DPI/display sizes: NOT RUN.
+
+Base `37b412536`.
+
 ## 2026-12-17 — Require canonical assistant evidence in buffered Ollama compatibility
 
 The existing buffered adapter now applies the canonical response-field rules already used for streamed evidence. Aliased or conflicting message/role/content fields cannot relabel a nonassistant reply as a successful response. Canonical and legacy genuinely omitted role behavior remain. Exact linked managed/inert endpoints: 194/194 versus 188/194 before. Release-plan contracts: 7/7. Live Ollama caller/provider/Windows: NOT RUN.

@@ -5,18 +5,18 @@ namespace PaRuX.Services
 {
     public enum WindowWidthBreakpoint
     {
-        Minimal,    // < 480px (extreme narrow pane)
-        Compact,    // 480px .. 640px (compact / snapped half-screen)
-        Medium,     // 641px .. 1007px (tablet / medium window)
-        Expanded,   // 1008px .. 1439px (standard desktop)
-        UltraWide   // >= 1440px (widescreen desktop)
+        Minimal,    // < 480 DIPs (extreme narrow pane)
+        Compact,    // 480 to below 641 DIPs (compact / snapped half-screen)
+        Medium,     // 641 to below 1008 DIPs (tablet / medium window)
+        Expanded,   // 1008 to below 1440 DIPs (standard desktop)
+        UltraWide   // >= 1440 DIPs (widescreen desktop)
     }
 
     public enum WindowHeightBreakpoint
     {
-        Compact,    // < 600px (low window height)
-        Regular,    // 600px .. 899px (standard height)
-        Tall        // >= 900px (tall / vertical monitor)
+        Compact,    // < 600 DIPs (low window height)
+        Regular,    // 600 to below 900 DIPs (standard height)
+        Tall        // >= 900 DIPs (tall / vertical monitor)
     }
 
     public enum NavigationViewPaneAdaptation
@@ -72,13 +72,14 @@ namespace PaRuX.Services
     /// </summary>
     public static class WindowResponsivenessPolicy
     {
-        public const double BreakpointMinimalMax = 479.0;
-        public const double BreakpointCompactMax = 640.0;
-        public const double BreakpointMediumMax = 1007.0;
-        public const double BreakpointExpandedMax = 1439.0;
-
-        public const double HeightBreakpointCompactMax = 599.0;
-        public const double HeightBreakpointRegularMax = 899.0;
+        // WinUI delivers fractional DIPs, so classify by the start of the next
+        // tier instead of the last whole DIP in the current tier.
+        private const double CompactWidthStart = 480.0;
+        private const double MediumWidthStart = 641.0;
+        private const double ExpandedWidthStart = 1008.0;
+        private const double UltraWideWidthStart = 1440.0;
+        private const double RegularHeightStart = 600.0;
+        private const double TallHeightStart = 900.0;
 
         public const double DefaultOpenPaneLength = 288.0;
         public const double DefaultCompactPaneLength = 52.0;
@@ -100,17 +101,17 @@ namespace PaRuX.Services
 
         public static WindowWidthBreakpoint GetWidthBreakpoint(double width)
         {
-            if (width < 480.0) return WindowWidthBreakpoint.Minimal;
-            if (width <= BreakpointCompactMax) return WindowWidthBreakpoint.Compact;
-            if (width <= BreakpointMediumMax) return WindowWidthBreakpoint.Medium;
-            if (width <= BreakpointExpandedMax) return WindowWidthBreakpoint.Expanded;
+            if (width < CompactWidthStart) return WindowWidthBreakpoint.Minimal;
+            if (width < MediumWidthStart) return WindowWidthBreakpoint.Compact;
+            if (width < ExpandedWidthStart) return WindowWidthBreakpoint.Medium;
+            if (width < UltraWideWidthStart) return WindowWidthBreakpoint.Expanded;
             return WindowWidthBreakpoint.UltraWide;
         }
 
         public static WindowHeightBreakpoint GetHeightBreakpoint(double height)
         {
-            if (height < 600.0) return WindowHeightBreakpoint.Compact;
-            if (height <= HeightBreakpointRegularMax) return WindowHeightBreakpoint.Regular;
+            if (height < RegularHeightStart) return WindowHeightBreakpoint.Compact;
+            if (height < TallHeightStart) return WindowHeightBreakpoint.Regular;
             return WindowHeightBreakpoint.Tall;
         }
 
