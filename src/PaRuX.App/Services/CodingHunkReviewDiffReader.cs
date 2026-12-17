@@ -121,6 +121,40 @@ namespace PaRuX.Services
             }
         }
 
+        // Read-only display admission. The picker can be open while another
+        // operation edits the task worktree or retires its Core verification.
+        // Bound every re-entry to one repeated read bracketed by observations.
+        internal static async Task<bool> ConfirmVerifiedDisplayAsync(
+            CodingHunkDiffRead first, string path, string verified,
+            Func<bool> isCurrent,
+            Func<Task<(bool Approved, string? VerifiedFingerprint)>> readCoreVerification,
+            Func<Task<string?>> captureWorkspace,
+            Func<Task<CodingHunkDiffRead>> repeatDiff)
+        {
+            if (!isCurrent() || !first.Ready || string.IsNullOrEmpty(first.Diff)
+                || first.Hunks.Count is < 1 or > 40
+                || first.Hunks.Any(hunk => !string.Equals(hunk.RelativePath, path, StringComparison.Ordinal)))
+                return false;
+
+            (bool approved, string? currentReceipt) = await readCoreVerification();
+            if (!isCurrent() || !approved
+                || !CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(verified, currentReceipt))
+                return false;
+
+            string? before = await captureWorkspace();
+            if (!isCurrent() || !CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(verified, before))
+                return false;
+
+            CodingHunkDiffRead repeated = await repeatDiff();
+            if (!isCurrent() || !repeated.Ready
+                || !string.Equals(first.Diff, repeated.Diff, StringComparison.Ordinal)
+                || !first.Hunks.SequenceEqual(repeated.Hunks))
+                return false;
+
+            string? after = await captureWorkspace();
+            return isCurrent() && CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(verified, after);
+        }
+
         internal static string[]? ExactFileDiffArguments(string relativePath) =>
             SafePath(relativePath) ? ExactLiteralDiffArguments(relativePath) : null;
 

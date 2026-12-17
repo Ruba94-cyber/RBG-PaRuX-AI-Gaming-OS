@@ -217,7 +217,19 @@ namespace PaRuX.Views
                 CodingHunkPreviewResult candidate;
                 while (true)
                 {
+                    bool currentSnapshot = await CodingHunkReviewDiffReader.ConfirmVerifiedDisplayAsync(
+                        fetched, relativePath, verified, IsCurrent,
+                        () => GetFreshCodingTaskApplyApprovalAsync(taskId),
+                        () => FingerprintReviewedTaskDiffAsync(authority, worktree, false, CancellationToken.None),
+                        () => CodingHunkReviewDiffReader.ReadAsync(worktree, relativePath, CancellationToken.None));
                     if (!IsCurrent()) return;
+                    if (!currentSnapshot)
+                    {
+                        ShowTransientStatus(GameUi.T(
+                            "The verified task snapshot changed. Reopen the review before selecting blocks.",
+                            "L’istantanea verificata del task è cambiata. Riapri la revisione prima di selezionare i blocchi."));
+                        return;
+                    }
                     var retainedIds = new HashSet<string>(StringComparer.Ordinal);
                     if (retainedDecisions is not null)
                     {
