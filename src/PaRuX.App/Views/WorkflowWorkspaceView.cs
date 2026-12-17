@@ -2655,6 +2655,12 @@ namespace PaRuX.Views
                     var append = new Button { Content = T("Add input", "Aggiungi input"), IsEnabled = false };
                     var removeLast = new Button { Content = T("Remove last input", "Rimuovi l’ultimo input"), IsEnabled = false };
                     var order = new TextBlock { TextWrapping = TextWrapping.Wrap };
+                    var selectedInput = new ComboBox { Header = T("Input to move", "Input da spostare"), IsEnabled = false };
+                    var earlier = new Button { Content = T("Move input earlier", "Anticipa input"), IsEnabled = false };
+                    var later = new Button { Content = T("Move input later", "Posticipa input"), IsEnabled = false };
+                    AutomationProperties.SetAutomationId(selectedInput, "Workflows_JoinOutputs_SelectedInput");
+                    AutomationProperties.SetAutomationId(earlier, "Workflows_JoinOutputs_MoveEarlier");
+                    AutomationProperties.SetAutomationId(later, "Workflows_JoinOutputs_MoveLater");
                     var join = new Button { Content = T("Add blank step using the selected outputs",
                         "Aggiungi passaggio vuoto con gli output selezionati"), IsEnabled = false };
                     AutomationProperties.SetAutomationId(next, "Workflows_JoinOutputs_Next");
@@ -2663,8 +2669,26 @@ namespace PaRuX.Views
                     AutomationProperties.SetAutomationId(order, "Workflows_JoinOutputs_Order");
                     AutomationProperties.SetAutomationId(join, "Workflows_JoinOutputs_Apply");
                     bool OwnsJoinEditor() => RangeVisitCurrent() && rendered == editorRender;
+                    var joinEditor = new Expander
+                    {
+                        Header = T("Combine step outputs", "Combina gli output dei passaggi")
+                    };
 
-                    void RefreshJoin(int? preservePicker = null)
+                    int? CurrentPickedInput() => next.SelectedItem is ComboBoxItem { Tag: int index } option
+                        && next.Items.Contains(option) ? index : null;
+
+                    (int Slot, int Index, WorkflowStepTemplate Card)? CurrentOrderSelection() =>
+                        selectedInput.SelectedItem is ComboBoxItem { Tag: ValueTuple<int, int, WorkflowStepTemplate> choice } item
+                        && selectedInput.Items.Contains(item) ? choice : null;
+
+                    void RefreshOrderButtons()
+                    {
+                        var selection = OwnsJoinEditor() ? CurrentOrderSelection() : null;
+                        earlier.IsEnabled = selection is { Slot: > 0 } previous && previous.Slot < ordered.Count;
+                        later.IsEnabled = selection is { Slot: >= 0 } following && following.Slot + 1 < ordered.Count;
+                    }
+
+                    void RefreshJoin(int? preservePicker = null, int? preserveOrderInput = null)
                     {
                         if (!OwnsJoinEditor()) return;
                         var selectedIndexes = ordered.Select(source => source.Index).ToHashSet();
@@ -2682,12 +2706,36 @@ namespace PaRuX.Views
                         append.IsEnabled = next.SelectedItem is ComboBoxItem;
                         removeLast.IsEnabled = ordered.Count > 0;
                         join.IsEnabled = ordered.Count >= 2;
+                        selectedInput.Items.Clear();
+                        for (int i = 0; i < ordered.Count; i++)
+                        {
+                            var (index, card) = ordered[i];
+                            var option = new ComboBoxItem
+                            {
+                                Tag = (i, index, card),
+                                Content = $"{i + 1}. " + WorkflowStepEditor.StepLabel(card, index, UiText.IsItalian)
+                            };
+                            selectedInput.Items.Add(option);
+                            if (preserveOrderInput == index) selectedInput.SelectedItem = option;
+                        }
+                        selectedInput.IsEnabled = ordered.Count >= 2;
+                        RefreshOrderButtons();
                         order.Text = ordered.Count == 0 ? T("No inputs selected", "Nessun input selezionato")
                             : string.Join("\n", ordered.Select((source, i) => $"{i + 1}. "
                                 + WorkflowStepEditor.StepLabel(source.Card, source.Index, UiText.IsItalian)));
                     }
-                    refreshJoinLabels = () => RefreshJoin(
-                        next.SelectedItem is ComboBoxItem { Tag: int index } ? index : null);
+                    refreshJoinLabels = () => RefreshJoin(CurrentPickedInput(), CurrentOrderSelection()?.Index);
+                    selectedInput.SelectionChanged += (_, _) => RefreshOrderButtons();
+                    void MoveInput(int offset)
+                    {
+                        if (!OwnsJoinEditor() || !joinEditor.IsExpanded || CurrentOrderSelection() is not { } selected
+                            || !WorkflowStepEditor.TryMoveJoinOutput(steps, ordered, selected.Slot,
+                                selected.Index, selected.Card, offset))
+                            return;
+                        RefreshJoin(CurrentPickedInput(), selected.Index);
+                    }
+                    earlier.Click += (_, _) => MoveInput(-1);
+                    later.Click += (_, _) => MoveInput(1);
                     next.SelectionChanged += (_, _) => append.IsEnabled =
                         OwnsJoinEditor() && next.SelectedItem is ComboBoxItem;
                     append.Click += (_, _) =>
@@ -2697,7 +2745,7 @@ namespace PaRuX.Views
                             || index >= steps.Count || !ReferenceEquals(steps[index], joinSources[index])
                             || ordered.Any(source => source.Index == index)) return;
                         ordered.Add((index, joinSources[index]));
-                        RefreshJoin();
+                        RefreshJoin(preserveOrderInput: index);
                     };
                     removeLast.Click += (_, _) =>
                     {
@@ -2720,22 +2768,18 @@ namespace PaRuX.Views
                             "Aggiunto un passaggio vuoto nell’ordine degli input selezionato. Nulla è stato salvato o eseguito.");
                         RenderSteps(joined.Added.Position, focusGoal: true);
                     };
-                    var joinEditor = new Expander
+                    joinEditor.Content = new StackPanel
                     {
-                        Header = T("Combine step outputs", "Combina gli output dei passaggi"),
-                        Content = new StackPanel
+                        Spacing = 6,
+                        Children =
                         {
-                            Spacing = 6,
-                            Children =
+                            new TextBlock
                             {
-                                new TextBlock
-                                {
-                                    Text = T("Choose at least two inputs in order for a new final step. Existing steps and inputs stay unchanged.",
-                                        "Scegli in ordine almeno due input per un nuovo passaggio finale. I passaggi e gli input esistenti non cambiano."),
-                                    TextWrapping = TextWrapping.Wrap
-                                },
-                                next, append, order, removeLast, join
-                            }
+                                Text = T("Choose at least two inputs for a new final step. You can reorder the selection before adding it. Existing steps and inputs stay unchanged.",
+                                    "Scegli almeno due input per un nuovo passaggio finale. Puoi riordinare la selezione prima di aggiungerlo. I passaggi e gli input esistenti non cambiano."),
+                                TextWrapping = TextWrapping.Wrap
+                            },
+                            next, append, order, selectedInput, earlier, later, removeLast, join
                         }
                     };
                     joinEditor.Expanding += (_, _) => refreshJoinLabels?.Invoke();

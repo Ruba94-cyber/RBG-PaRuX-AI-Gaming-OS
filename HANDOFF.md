@@ -1,3 +1,9 @@
+## 2026-12-17 — Reorder a proposed combination of existing draft outputs
+
+Move earlier/later in the existing Combine outputs editor only changes the reviewed selection order. Exact step/slot, canonical edges and open editor ownership are checked; a separate existing Add action can still append just a blank final draft step with undo. No network, publication, run or tool dispatch. Exact managed and source wiring: 95/95 versus 84/84 seeded parent; extracted handler checks and three C# syntax checks passed. Release-plan contracts: 7/7. Live WinUI and any workflow execution: NOT RUN.
+
+Base `b5a960cda`.
+
 ## 2026-12-17 — Preserve authored hash signs in Markdown citations
 
 Markdown extraction distinguishes a whitespace-separated closing ATX delimiter from authored trailing hashes. Existing fences and positive scope remain unchanged; an unchanged historical index must be rebuilt or re-imported. Exact managed extractor and real temporary SQLite RAG tests: 102/102 versus 97/102 on prior source, including exact file, heading and citation evidence beside a decoy. Release-plan contracts: 7/7. Live Office, inference and Windows acceptance: NOT RUN.

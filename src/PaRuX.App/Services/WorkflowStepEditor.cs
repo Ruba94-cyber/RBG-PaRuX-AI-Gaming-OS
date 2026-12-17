@@ -1372,6 +1372,31 @@ internal static class WorkflowStepEditor
     internal static FollowUpInsertion? JoinOutputsWithUndo(List<WorkflowStepTemplate> steps,
         IReadOnlyList<(int Index, WorkflowStepTemplate Card)> sources)
     {
+        if (ReadJoinOrder(steps, sources) is not { } ordered) return null;
+        int position = steps.Count;
+        steps.Add(new WorkflowStepTemplate { DependsOnStepIndexes = ordered });
+        return new(ordered[0], new AddedDraftStep(steps, position));
+    }
+
+    // Reorder only the unsent selection; the draft and its dependency lists
+    // are untouched until the user separately confirms adding a blank card.
+    internal static bool TryMoveJoinOutput(IReadOnlyList<WorkflowStepTemplate> steps,
+        List<(int Index, WorkflowStepTemplate Card)> sources, int slot,
+        int expectedIndex, WorkflowStepTemplate expectedCard, int offset)
+    {
+        if (offset is not (-1 or 1) || slot < 0 || slot >= sources.Count
+            || slot + offset < 0 || slot + offset >= sources.Count
+            || sources[slot].Index != expectedIndex || !ReferenceEquals(sources[slot].Card, expectedCard)
+            || ReadJoinOrder(steps, sources) is null)
+            return false;
+        int target = slot + offset;
+        (sources[slot], sources[target]) = (sources[target], sources[slot]);
+        return true;
+    }
+
+    private static List<int>? ReadJoinOrder(IReadOnlyList<WorkflowStepTemplate> steps,
+        IReadOnlyList<(int Index, WorkflowStepTemplate Card)> sources)
+    {
         if (steps.Count >= MaximumSteps || sources.Count < 2 || sources.Count > steps.Count)
             return null;
 
@@ -1383,11 +1408,7 @@ internal static class WorkflowStepEditor
                 return null;
             ordered.Add(index);
         }
-        if (!HasCanonicalEdges(steps)) return null;
-
-        int position = steps.Count;
-        steps.Add(new WorkflowStepTemplate { DependsOnStepIndexes = ordered });
-        return new(ordered[0], new AddedDraftStep(steps, position));
+        return HasCanonicalEdges(steps) ? ordered : null;
     }
 
     internal static DuplicatedStep? DuplicateWithUndo(List<WorkflowStepTemplate> steps, int index) =>

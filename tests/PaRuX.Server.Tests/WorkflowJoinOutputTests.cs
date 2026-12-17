@@ -157,6 +157,75 @@ public sealed class WorkflowJoinOutputTests
         for (int i = 0; i < original.Length; i++) Assert.Same(inputs[i], draft[i].DependsOnStepIndexes);
     }
 
+    [Theory]
+    [InlineData(2, 1, -1, 0, 2, -1)]
+    [InlineData(2, 0, 1, 0, 2, -1)]
+    [InlineData(3, 2, -1, 2, 1, 0)]
+    [InlineData(3, 1, 1, 2, 1, 0)]
+    public void Reorder_touches_only_reviewed_selection_then_blank_card_uses_that_priority(
+        int count, int slot, int direction, int first, int second, int third)
+    {
+        WorkflowDto saved = SavedWorkflow();
+        List<WorkflowStepTemplate> draft = WorkflowStepEditor.Copy(saved.Steps);
+        var order = draft.ToArray();
+        var originalInputs = draft.Select(card => card.DependsOnStepIndexes).ToArray();
+        List<(int Index, WorkflowStepTemplate Card)> selection = count == 2 ? [(2, draft[2]), (0, draft[0])]
+            : [(2, draft[2]), (0, draft[0]), (1, draft[1])];
+        var picked = selection[slot];
+
+        Assert.True(WorkflowStepEditor.TryMoveJoinOutput(draft, selection, slot, picked.Index, picked.Card, direction));
+        Assert.Equal(3, draft.Count);
+        Assert.Equal(3, saved.Steps.Count);
+        for (int i = 0; i < order.Length; i++)
+        {
+            Assert.Same(order[i], draft[i]);
+            Assert.Same(originalInputs[i], draft[i].DependsOnStepIndexes);
+        }
+        int[] expected = count == 2 ? [first, second] : [first, second, third];
+        Assert.Equal(expected, selection.Select(source => source.Index));
+
+        var join = Assert.IsType<WorkflowStepEditor.FollowUpInsertion>(
+            WorkflowStepEditor.JoinOutputsWithUndo(draft, selection));
+        Assert.Equal(expected, draft[3].DependsOnStepIndexes);
+        Assert.Empty(draft[3].Goal);
+        Assert.Null(draft[3].Role);
+        Assert.True(join.Added.TryUndo(draft));
+    }
+
+    [Theory]
+    [InlineData("boundary")]
+    [InlineData("unsupported-move")]
+    [InlineData("stale-slot")]
+    [InlineData("stale-card")]
+    [InlineData("other-card-replaced")]
+    [InlineData("duplicate")]
+    [InlineData("malformed-input")]
+    public void Ambiguous_or_stale_reorders_keep_selection_and_draft_unchanged(string reason)
+    {
+        var draft = WorkflowStepEditor.Copy(SavedWorkflow().Steps);
+        var sources = new List<(int Index, WorkflowStepTemplate Card)> { (2, draft[2]), (0, draft[0]) };
+        int slot = 1, index = 0, move = -1;
+        var card = draft[0];
+        switch (reason)
+        {
+            case "boundary": move = 1; break;
+            case "unsupported-move": move = int.MinValue; break;
+            case "stale-slot": index = 2; break;
+            case "stale-card": card = WorkflowStepEditor.Copy([card])[0]; break;
+            case "other-card-replaced": draft[2] = WorkflowStepEditor.Copy([draft[2]])[0]; break;
+            case "duplicate": sources[0] = sources[1]; break;
+            case "malformed-input": draft[1].DependsOnStepIndexes = [2]; break;
+        }
+        var originalSelection = sources.ToArray();
+        var originalCards = draft.ToArray();
+        var originalInputs = draft.Select(step => step.DependsOnStepIndexes).ToArray();
+
+        Assert.False(WorkflowStepEditor.TryMoveJoinOutput(draft, sources, slot, index, card, move));
+        Assert.Equal(originalSelection, sources);
+        Assert.Equal(originalCards, draft);
+        for (int i = 0; i < draft.Count; i++) Assert.Same(originalInputs[i], draft[i].DependsOnStepIndexes);
+    }
+
     [Fact]
     public void Join_editor_action_uses_exact_rendered_cards_and_never_queues_or_saves()
     {
@@ -179,5 +248,16 @@ public sealed class WorkflowJoinOutputTests
         Assert.Contains("ordered.Any(source => source.Index == index)", view);
         Assert.Contains("WorkflowStepEditor.StepLabel(source.Card, source.Index", view);
         Assert.Contains("joinEditor.Expanding += (_, _) => refreshJoinLabels?.Invoke()", view);
+        int move = view.IndexOf("void MoveInput(int offset)", StringComparison.Ordinal);
+        int next = view.IndexOf("next.SelectionChanged", move, StringComparison.Ordinal);
+        Assert.True(move >= 0 && next > move);
+        string reorder = view[move..next];
+        Assert.Contains("!OwnsJoinEditor() || !joinEditor.IsExpanded || CurrentOrderSelection() is not", reorder);
+        Assert.Contains("TryMoveJoinOutput(steps, ordered, selected.Slot,", reorder);
+        Assert.Contains("RefreshJoin(CurrentPickedInput(), selected.Index);", reorder);
+        Assert.DoesNotContain("JoinOutputsWithUndo", reorder);
+        Assert.DoesNotContain("RenderSteps", reorder);
+        Assert.DoesNotContain("Save", reorder);
+        Assert.DoesNotContain("await ", reorder);
     }
 }
