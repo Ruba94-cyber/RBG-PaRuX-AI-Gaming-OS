@@ -48,6 +48,15 @@ internal static class LocalStoryboardRenderArchive
         return true;
     }
 
+    // The durable ticket is a selection, not an execution grant. Reobserve
+    // its exact owner and contents at a stage boundary without claiming a
+    // cross-process lock over a dispatch that has already started.
+    internal static bool OwnsStageDispatch(StoryRenderResumeTicket ticket, string revision,
+        Func<bool> ownsVisit, Func<StoryRenderResumeTicket?> readSavedSelection) =>
+        ownsVisit() && IsValid(ticket) && Array.IndexOf(ticket.AllowedRevisions, revision) >= 0
+        && ChatCharacterReferencePolicy.SameSavedStoryRenderSelection(ticket, readSavedSelection())
+        && ownsVisit();
+
     internal static bool Save(SqliteConnection connection, string conversationId, StoryRenderResumeTicket ticket,
         string? observedStaleAttempt = null)
     {

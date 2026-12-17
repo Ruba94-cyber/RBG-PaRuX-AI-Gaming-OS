@@ -768,11 +768,12 @@ namespace PaRuX.Services
 
         private async Task SendCharacterTurnAsync(string action, string prompt, IReadOnlyList<ChatAttachment>? input,
             string? replayDigest = null, string? storySceneId = null, string? storyScopeId = null,
-            CancellationToken storyCancellation = default)
+            CancellationToken storyCancellation = default, Action? requireSavedStoryDispatch = null)
         {
             bool isRenderStep = storyCancellation.CanBeCanceled && _storyRender is { } batch && batch.Token == storyCancellation;
             if (storyCancellation.CanBeCanceled && !isRenderStep) return;
             storyCancellation.ThrowIfCancellationRequested();
+            requireSavedStoryDispatch?.Invoke();
             Conversation owner = Conversation;
             if (action == ChatCharacterReferencePolicy.Story)
             {
@@ -858,9 +859,11 @@ namespace PaRuX.Services
                             "Il video richiede un’immagine verificata dell’ultima richiesta per questo personaggio in questa chat. Attendi che sia pronta o creane una nuova con /character."), error: true);
                     return;
                 }
+                requireSavedStoryDispatch?.Invoke();
                 LastRoute = RouteKind.Video;
                 AddCharacterMessage("user", ChatCharacterReferencePolicy.Video, prompt, still, stillDigest, storySceneId: storySceneId, storyScopeId: storyScopeId);
-                await RunTurnAsync(RouteKind.Video, oneShotSkillId: null, forcedModelRoute: null, storyCancellation);
+                await RunTurnAsync(RouteKind.Video, oneShotSkillId: null, forcedModelRoute: null, storyCancellation,
+                    requireSavedStoryDispatch: requireSavedStoryDispatch);
                 return;
             }
             if (action != ChatCharacterReferencePolicy.Edit)
@@ -881,10 +884,14 @@ namespace PaRuX.Services
                     "Nessun riferimento utilizzabile in questa chat. Allega una sola immagine supportata o fissala con /character pin."), error: true);
                 return;
             }
+            requireSavedStoryDispatch?.Invoke();
             LastRoute = RouteKind.ImageEdit;
-            MediaPrewarmClient.Request("chat-media-intent");
+            // The batch must not start detached media work that can outlive
+            // its exact saved selection. Its awaited job path owns startup.
+            if (!isRenderStep) MediaPrewarmClient.Request("chat-media-intent");
             AddCharacterMessage("user", ChatCharacterReferencePolicy.Edit, prompt, image, digest, storySceneId: storySceneId, storyScopeId: storyScopeId);
-            await RunTurnAsync(RouteKind.ImageEdit, oneShotSkillId: null, forcedModelRoute: null, storyCancellation);
+            await RunTurnAsync(RouteKind.ImageEdit, oneShotSkillId: null, forcedModelRoute: null, storyCancellation,
+                requireSavedStoryDispatch: requireSavedStoryDispatch);
         }
 
         private async Task SendCharacterStoryAsync(string prompt, IReadOnlyList<ChatAttachment>? input)
@@ -1941,11 +1948,24 @@ namespace PaRuX.Services
                     Status = T($"Story scene {sceneNumber}/{board.Scenes.Count}…", $"Scena {sceneNumber}/{board.Scenes.Count}…");
                     RaiseState();
                     CheckScope();
+                    bool OwnsStageVisit() => !owner.IsIncognito && owner.Id == ownerId
+                        && ReferenceEquals(owner, Conversation) && ConversationRevision == ownerVisit
+                        && ReferenceEquals(_storyRender, batch) && !ct.IsCancellationRequested && !gaming.IsActive;
+                    void RequireSavedStoryDispatch()
+                    {
+                        CheckScope();
+                        if (checkpoint is null || !LocalStoryboardRenderArchive.OwnsStageDispatch(
+                            checkpoint, scene.RevisionId, OwnsStageVisit,
+                            () => HistoryStore.ReadStoryRenderResume(owner, readOnly: true)))
+                            throw new StoryMediaException("story_selection_retired");
+                    }
+
                     if (stage == ChatCharacterReferencePolicy.SceneRenderStage.Image)
                     {
                         await SendCharacterTurnAsync(ChatCharacterReferencePolicy.Edit, scene.Still, null,
-                            storySceneId: scene.RevisionId, storyScopeId: board.ScopeId, storyCancellation: ct);
-                        CheckScope();
+                            storySceneId: scene.RevisionId, storyScopeId: board.ScopeId, storyCancellation: ct,
+                            requireSavedStoryDispatch: RequireSavedStoryDispatch);
+                        RequireSavedStoryDispatch();
                         stage = ChatCharacterReferencePolicy.NextSceneRenderStage(owner, board, scene, CharacterImageLimit);
                         if (stage != ChatCharacterReferencePolicy.SceneRenderStage.Video)
                             throw new StoryMediaException("story_image_failed");
@@ -1954,8 +1974,9 @@ namespace PaRuX.Services
                     if (stage == ChatCharacterReferencePolicy.SceneRenderStage.Video)
                     {
                         await SendCharacterTurnAsync(ChatCharacterReferencePolicy.Video, scene.Motion, null,
-                            storySceneId: scene.RevisionId, storyScopeId: board.ScopeId, storyCancellation: ct);
-                        CheckScope();
+                            storySceneId: scene.RevisionId, storyScopeId: board.ScopeId, storyCancellation: ct,
+                            requireSavedStoryDispatch: RequireSavedStoryDispatch);
+                        RequireSavedStoryDispatch();
                         if (ChatCharacterReferencePolicy.NextSceneRenderStage(owner, board, scene, CharacterImageLimit)
                             != ChatCharacterReferencePolicy.SceneRenderStage.Verify)
                             throw new StoryMediaException("story_clip_failed");
@@ -2018,6 +2039,7 @@ namespace PaRuX.Services
                         "Il riferimento locale fissato manca, è cambiato o non è più un’immagine supportata. Ripristina il file già verificato prima di avviare la generazione."),
                     "story_scope_changed" => T("The character reference, scene order or revision changed.",
                         "Il riferimento del personaggio, l’ordine o la revisione delle scene è cambiato."),
+                    "story_selection_retired" => StoryRenderSelectionRetiredNotice(),
                     "story_selection_unverified" => T("No verified render selection was saved. Review the storyboard and try again.",
                         "Non è stata salvata una selezione di generazione verificata. Controlla lo storyboard e riprova."),
                     "story_job_pending" => T("A story job is already running. Check its result before continuing.",
@@ -3428,10 +3450,15 @@ namespace PaRuX.Services
             }
         }
 
+        private static string StoryRenderSelectionRetiredNotice() => T(
+            "The saved selection is no longer current. No further stage was submitted. Existing scene results were kept.",
+            "La selezione salvata non è più attuale. Nessuna fase successiva è stata inviata. I risultati delle scene sono stati mantenuti.");
+
         private async Task RunTurnAsync(RouteKind route, string? oneShotSkillId, RouteRequest? forcedModelRoute,
             CancellationToken storyCancellation = default, ChatCharacterReferencePolicy.PinnedImageEditInput? pinnedImageEdit = null,
             Conversation? dictationOwner = null, ChatMessage? dictatedRequest = null,
-            string? dictationOwnerId = null, long dictationRevision = 0, string? dictatedText = null)
+            string? dictationOwnerId = null, long dictationRevision = 0, string? dictatedText = null,
+            Action? requireSavedStoryDispatch = null)
         {
             bool OwnsDictationTurn() => dictationOwner is null || (!storyCancellation.IsCancellationRequested
                 && ReferenceEquals(dictationOwner, Conversation) && dictationOwner.Id == dictationOwnerId
@@ -3443,6 +3470,7 @@ namespace PaRuX.Services
                 || ReferenceEquals(dictationOwner.Messages.LastOrDefault(), dictatedRequest));
             if (!DictationStillOwned()) return;
             storyCancellation.ThrowIfCancellationRequested();
+            requireSavedStoryDispatch?.Invoke();
             if (Conversation.IsIncognito && route is not (RouteKind.ChatFast or RouteKind.ChatNormal or RouteKind.DeepReasoning))
             {
                 AddIncognitoTextOnlyNotice();
@@ -3600,6 +3628,7 @@ namespace PaRuX.Services
                     await RunPinnedImageEditAsync(pinnedImageEdit!, imageEditSnapshot!, cts.Token).ConfigureAwait(false);
                     return;
                 }
+                requireSavedStoryDispatch?.Invoke();
                 await PaRuXServerController.Current.EnsureRunningAsync(progress, cts.Token).ConfigureAwait(false);
 
                 Status = null;
@@ -3773,6 +3802,7 @@ namespace PaRuX.Services
                                 storyboardBinding.RevisionId, storyboardBinding.ScopeId, reviewedStoryboardStill, reviewedStoryboardStillDigest))
                             throw new LocalAiException(T("The tracked storyboard scene changed. No video was started.",
                                 "La scena dello storyboard è cambiata. Nessun video è stato avviato."));
+                        requireSavedStoryDispatch?.Invoke();
                     }
                     if (requiresStoryboardTail) RequireTrackedStoryboardDispatch();
                     PaRuX.Contracts.MediaAsset video = await RunTrackedMediaJobAsync(reply, "video", chainedVideoSourceBase64 != null,
@@ -3955,7 +3985,7 @@ namespace PaRuX.Services
                                     : request.Content,
                                 SourceImageBase64 = sourceBase64, Seed = -1,
                                 Strength = strength
-                            }, mediaProgress, cts.Token).ConfigureAwait(false);
+                            }, mediaProgress, cts.Token, verifyBeforeCreate: requireSavedStoryDispatch).ConfigureAwait(false);
 
                         AppSettings settings = SettingsStore.Current.Data;
                         byte[] bytes = Convert.FromBase64String(edited.Base64Data);
@@ -4208,6 +4238,14 @@ namespace PaRuX.Services
                         ? T("_The model returned an empty response._", "_Il modello ha restituito una risposta vuota._")
                         : T("_The model returned an empty response. ", "_Il modello ha restituito una risposta vuota. ") + contextCompactedDetail.TrimEnd('.') + "._";
                 }
+            }
+            catch (StoryMediaException ex) when (requireSavedStoryDispatch is not null
+                && ex.Code == "story_selection_retired" && string.IsNullOrEmpty(reply.MediaJobId))
+            {
+                // This refusal is local and precedes a job receipt. Do not
+                // turn it into a generic recoverable/retryable media failure.
+                ChatMediaJobReconciler.MarkStoryboardUnconfirmed(reply, StoryRenderSelectionRetiredNotice());
+                throw; // Let the batch stop; its finally still releases the turn.
             }
             catch (OperationCanceledException) when (ChatMediaJobReconciler.NeedsReconcile(reply))
             {
