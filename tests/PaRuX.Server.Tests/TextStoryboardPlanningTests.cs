@@ -113,6 +113,61 @@ public sealed class TextStoryboardPlanningTests
     }
 
     [Theory]
+    [InlineData("Compare the last storyboard prompt edit.")]
+    [InlineData("Confronta l’ultima modifica dei prompt dello storyboard")]
+    public void Normal_chat_compares_only_the_exact_saved_text_story_prompt_fields(string prompt)
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Pier|Old pier at dawn|Pan left"));
+        Apply(owner, new("scene", "Light|Lighthouse|Static"));
+        Apply(owner, new("edit", "Jetty|Old pier at dawn|Push in", 1));
+        var review = ReadTextStoryboard(owner).Active!;
+        string before = System.Text.Json.JsonSerializer.Serialize(owner);
+        var persisted = System.Text.Json.JsonSerializer.Deserialize<Conversation>(before)!;
+        var route = Parse(prompt, RouteKind.ChatNormal, hasTextStoryboard: true);
+        Assert.Equal(Story, route.Action);
+        Assert.Equal(ComparePromptEdit, ParseStoryCommand(route.Prompt).Operation);
+
+        var comparison = Assert.IsType<StoryPromptComparison>(
+            TextStoryboardPlanning.CompareSavedPromptEdit(owner, persisted, review));
+        Assert.Equal(("Jetty", 1), (comparison.Title, comparison.Number));
+        Assert.Equal(new[]
+        {
+            new StoryPromptDifference(StoryPromptField.Title, "Pier", "Jetty"),
+            new StoryPromptDifference(StoryPromptField.Motion, "Pan left", "Push in")
+        }, comparison.Changes);
+        Assert.Equal(before, System.Text.Json.JsonSerializer.Serialize(owner));
+        Assert.Equal(before, System.Text.Json.JsonSerializer.Serialize(persisted));
+    }
+
+    [Fact]
+    public void Comparison_never_uses_an_unsaved_retired_or_another_chats_text_edit()
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        Apply(owner, new("scene", "Pier|Old pier|Still"));
+        var persisted = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(owner))!;
+        Apply(owner, new("edit-still", "New pier", 1));
+        var review = ReadTextStoryboard(owner).Active!;
+        Assert.Null(TextStoryboardPlanning.CompareSavedPromptEdit(owner, persisted, review));
+
+        persisted = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(owner))!;
+        persisted.IsIncognito = true;
+        Assert.Null(TextStoryboardPlanning.CompareSavedPromptEdit(owner, persisted, review));
+        persisted.IsIncognito = false;
+        string originalId = persisted.Id;
+        persisted.Id = Id();
+        Assert.Null(TextStoryboardPlanning.CompareSavedPromptEdit(owner, persisted, review));
+        persisted.Id = originalId;
+        Apply(owner, new("plan-close", ""));
+        Apply(owner, new("plan-reopen", ""));
+        Assert.Null(TextStoryboardPlanning.CompareSavedPromptEdit(owner, persisted, review));
+    }
+
+    [Theory]
     [InlineData("Undo the last scene prompt edit in the text-only storyboard.", "plan-undo-prompt-edit")]
     [InlineData("Annulla l’ultima modifica dei prompt nello storyboard testuale", "plan-undo-prompt-edit")]
     [InlineData("Undo the last storyboard prompt edit", "undo-prompt-edit")]
@@ -648,6 +703,11 @@ public sealed class TextStoryboardPlanningTests
         Assert.Contains("or \"scene\" or \"insert\" or \"duplicate\"", plan);
         Assert.Contains("or \"insert\" or MoveStoryboardSceneBefore or MoveNamedStoryboardSceneBefore;", plan);
         Assert.Contains("or \"swap\" or \"undo-move\"", plan);
+        Assert.Contains("command.Operation == ComparePromptEdit", plan);
+        Assert.Contains("CompareSavedTextStoryboardPromptEdit(owner, visit, plan);", plan);
+        Assert.Contains("CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true)", plan);
+        Assert.Contains("CompareSavedPromptEdit(owner, checkpoint.Conversation, board)", plan);
+        Assert.Contains("if (Current()) RecordStoryNotice(string.Join", plan);
         Assert.DoesNotContain("RunTurnAsync", plan);
         Assert.DoesNotContain("StartAsync", plan);
         Assert.DoesNotContain("MediaClient", plan);

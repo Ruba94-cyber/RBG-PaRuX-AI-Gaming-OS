@@ -2697,6 +2697,11 @@ internal static class ChatCharacterReferencePolicy
             || edit.Previous.Id != edit.Edited.Id || edit.Previous.RevisionId == edit.Edited.RevisionId)
             return null;
 
+        return DescribeStoryPromptEdit(edit);
+    }
+
+    internal static StoryPromptComparison? DescribeStoryPromptEdit(PromptEdit edit)
+    {
         var changes = new List<StoryPromptDifference>(3);
         void Add(StoryPromptField field, string before, string after)
         {

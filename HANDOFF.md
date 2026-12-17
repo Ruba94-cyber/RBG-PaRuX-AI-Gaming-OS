@@ -1,3 +1,9 @@
+## 2026-12-17 — Compare exact saved before-and-after scene prompts in normal Chat
+
+The existing bilingual comparison now also supports text-only stories, using the durable selected story and same-view revision. Missing, stale, private and cross-chat history cannot be compared. Existing pinned-media behavior is unchanged; no media is displayed, rendered or modified, and no new history write occurs. Focused managed and wiring checks: 110/110 including seven plan contracts. Prior comparable 106/107; three helper cases were unavailable before. Live WinUI and native history interaction: NOT RUN.
+
+Base `955ee545a`.
+
 ## 2026-12-17 — Reorder a proposed combination of existing draft outputs
 
 Move earlier/later in the existing Combine outputs editor only changes the reviewed selection order. Exact step/slot, canonical edges and open editor ownership are checked; a separate existing Add action can still append just a blank final draft step with undo. No network, publication, run or tool dispatch. Exact managed and source wiring: 95/95 versus 84/84 seeded parent; extracted handler checks and three C# syntax checks passed. Release-plan contracts: 7/7. Live WinUI and any workflow execution: NOT RUN.

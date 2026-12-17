@@ -205,6 +205,21 @@ internal static class TextStoryboardPlanning
         return new(before, closed, marker, after, closedAfter);
     }
 
+    internal static StoryPromptComparison? CompareSavedPromptEdit(Conversation owner, Conversation persisted,
+        Storyboard reviewed)
+    {
+        if (owner.IsIncognito || persisted.IsIncognito || owner.Id != persisted.Id
+            || !LocalStoryboardRenderArchive.IsCanonicalId(reviewed.ScopeId)
+            || ReadStoryboard(owner) is not null || ReadStoryboard(persisted) is not null
+            || !Same(reviewed, ReadTextStoryboard(owner).Active)
+            || !Same(reviewed, ReadTextStoryboard(persisted).Active)
+            || reviewed.UndoPromptEdit is not { } edit || edit.Index < 0 || edit.Index >= reviewed.Scenes.Count
+            || edit.Edited != reviewed.Scenes[edit.Index] || edit.Previous.Id != edit.Edited.Id
+            || edit.Previous.RevisionId == edit.Edited.RevisionId)
+            return null;
+        return DescribeStoryPromptEdit(edit);
+    }
+
     internal static bool MatchesPredecessor(Conversation durable, Mutation review)
     {
         var (board, closed) = ReadTextStoryboard(durable);

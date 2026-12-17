@@ -24,6 +24,12 @@ public sealed partial class ChatSession
             return true;
         }
 
+        if (plan is not null && command.Operation == ComparePromptEdit)
+        {
+            CompareSavedTextStoryboardPromptEdit(owner, visit, plan);
+            return true;
+        }
+
         if (plan is not null && command.Operation is ("show" or "show-scenes" or "show-scene" or "checklist"))
         {
             if (command.Operation == "show-scene" && NumberedScene(plan, command.Number) is { } scene)
@@ -157,4 +163,46 @@ public sealed partial class ChatSession
         }
         return true;
     }
+    private void CompareSavedTextStoryboardPromptEdit(Conversation owner, long visit, Storyboard board)
+    {
+        bool Current() => ReferenceEquals(Conversation, owner) && ConversationRevision == visit && !owner.IsIncognito
+            && !IsBusy && !_characterIntake && _comicDiscussion is null && !GamingManager.Current.IsActive;
+
+        lock (_persistGate)
+        {
+            if (!Current()) return;
+            var checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true);
+            if (!Current()) return;
+            if (checkpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                || TextStoryboardPlanning.CompareSavedPromptEdit(owner, checkpoint.Conversation, board) is not { } comparison)
+            {
+                RecordStoryNotice(T("No exact saved, undoable text storyboard edit could be confirmed.",
+                    "Non è stato possibile confermare una modifica testuale salvata e annullabile dello storyboard."),
+                    error: true, persist: false);
+                return;
+            }
+
+            var lines = new List<string>
+            {
+                T($"Last undoable text edit • Scene {comparison.Number}: {comparison.Title}",
+                    $"Ultima modifica testuale annullabile • Scena {comparison.Number}: {comparison.Title}"),
+                T("Saved text only. No media was opened or changed.", "Solo testo salvato. Nessun media è stato aperto o modificato.")
+            };
+            foreach (var change in comparison.Changes)
+            {
+                string label = change.Field switch
+                {
+                    StoryPromptField.Title => T("Scene title", "Titolo della scena"),
+                    StoryPromptField.Still => T("Image description", "Descrizione dell’immagine"),
+                    _ => T("Motion description", "Descrizione del movimento")
+                };
+                lines.Add(label + "\n" + T("Before: ", "Prima: ") + change.Before
+                    + "\n" + T("After: ", "Dopo: ") + change.After);
+            }
+            lines.Add(T("Say Undo the last scene prompt edit in the text-only storyboard to restore the previous text.",
+                "Scrivi Annulla l’ultima modifica dei prompt nello storyboard testuale per ripristinare il testo precedente."));
+            if (Current()) RecordStoryNotice(string.Join("\n\n", lines), persist: false);
+        }
+    }
+
 }
