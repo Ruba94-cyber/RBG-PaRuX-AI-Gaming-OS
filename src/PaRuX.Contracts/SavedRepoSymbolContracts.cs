@@ -124,6 +124,18 @@ public static class SavedRepoSymbolSearchPolicy
         return row.RelativePath;
     }
 
+    /// <summary>Start at the exact saved match line, never a live source position.</summary>
+    public static SavedRepoSymbolLineWindow? LineWindowForMatch(SavedRepoSymbolSearchResult? active,
+        SavedRepoSymbolSearchResult captured, SavedRepoSymbol row, string key, string query) =>
+        OutlinePathForMatch(active, captured, row, key, query) is not null && row.IndexedLine is int line
+            ? WindowForStart(line) : null;
+
+    /// <summary>A direct jump must still contain its exact saved anchor, not just the same file and range.</summary>
+    public static bool ConfirmsLineWindowAnchor(SavedRepoSymbolSearchResult? result, string key,
+        SavedRepoSymbol anchor) => anchor.IndexedLine is int line
+        && ConfirmsLineWindow(result, key, anchor.RelativePath, line)
+        && result is { Status: "indexed" } && result.Symbols.Contains(anchor);
+
     /// <summary>Reissue a previously reviewed match list with a new display identity, without contacting Core.</summary>
     public static SavedRepoSymbolSearchResult? RestoreMatchList(SavedRepoSymbolSearchResult? captured,
         string key, string query, string? selectedFile) =>

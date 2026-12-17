@@ -496,6 +496,45 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
     public void Indexed_start_line_has_bounded_ascii_decimal_grammar(string input, bool valid) =>
         Assert.Equal(valid, SavedRepoSymbolSearchPolicy.TryParseIndexedStartLine(input, out _));
 
+    [Fact]
+    public void Saved_match_can_browse_its_own_physical_line_even_when_outline_does_not_include_it()
+    {
+        const string file = "src/First Worker.cs";
+        using (var db = CreateSchema())
+        {
+            for (int line = 1; line <= 26; line++) AddLine(db, Exact, file, "Earlier" + line, line);
+            AddLine(db, Exact, file, "RunLate", 500);
+            AddLine(db, Exact, file, "StartsAfter", 501);
+            AddLine(db, Exact, "src/Second Worker.cs", "RunLate", 501);
+        }
+        var matches = Read("RunLate");
+        var anchor = Assert.Single(matches.Symbols.Where(row => row.RelativePath == file));
+        Assert.DoesNotContain(anchor, SavedRepoSymbolReader.Read(Database, Exact, "", default, file).Symbols);
+        var window = SavedRepoSymbolSearchPolicy.LineWindowForMatch(matches, matches, anchor, Exact, "RunLate");
+        Assert.Equal(new SavedRepoSymbolLineWindow(500, 600), window);
+        var admitted = SavedRepoSymbolReader.Read(Database, Exact, "", default, file, startLine: window!.StartLine);
+        Assert.True(SavedRepoSymbolSearchPolicy.ConfirmsLineWindowAnchor(admitted, Exact, anchor));
+        Assert.Equal(new[] { "RunLate", "StartsAfter" }, admitted.Symbols.Select(row => row.Name));
+        var other = SavedRepoSymbolReader.Read(Database, Exact, "", default, "src/Second Worker.cs", startLine: 500);
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsLineWindowAnchor(other, Exact, anchor));
+        var moved = anchor with { IndexedLine = 502 };
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsLineWindowAnchor(admitted, Exact, moved));
+        Assert.Null(SavedRepoSymbolSearchPolicy.LineWindowForMatch(matches with { }, matches, anchor, Exact, "RunLate"));
+        Assert.Null(SavedRepoSymbolSearchPolicy.LineWindowForMatch(matches, matches, anchor with { }, Exact, "RunLate"));
+        using (var writer = OpenFixture())
+        {
+            using var move = writer.CreateCommand();
+            move.CommandText = "UPDATE context_entities SET metadata_json=json_set(metadata_json, '$.line', 502) " +
+                "WHERE name='RunLate' AND json_extract(metadata_json, '$.relativePath')=$file";
+            move.Parameters.AddWithValue("$file", file);
+            Assert.Equal(1, move.ExecuteNonQuery());
+        }
+        var updated = SavedRepoSymbolReader.Read(Database, Exact, "", default, file, startLine: 500);
+        Assert.Contains(moved, updated.Symbols);
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsLineWindowAnchor(updated, Exact, anchor));
+
+    }
+
     private static void AddLine(SqliteConnection db, string scope, string path, string name, int line) =>
         Add(db, scope, path, name, System.Text.Json.JsonSerializer.Serialize(new { relativePath = path, line }));
 

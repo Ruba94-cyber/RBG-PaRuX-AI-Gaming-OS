@@ -12,7 +12,7 @@ public sealed class SavedRepoExactFileSearchWiringTests
         Assert.NotNull(root);
         string Read(string path) => File.ReadAllText(Path.Combine(root!.FullName, path));
         string view = Read("src/PaRuX.App/Views/ChatView.SavedRepoSymbols.cs");
-        int begin = view.IndexOf("async Task SubmitSavedLineWindowAsync()", StringComparison.Ordinal);
+        int begin = view.IndexOf("async Task SubmitSavedLineWindowAsync(", StringComparison.Ordinal);
         int end = view.IndexOf("backToMatches.Click +=", begin, StringComparison.Ordinal);
         Assert.True(begin >= 0 && end > begin);
         string action = view[begin..end];

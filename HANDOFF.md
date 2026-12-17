@@ -1,3 +1,8 @@
+## 2026-12-17 — Jump from a reviewed match to its exact saved lines
+
+- BIC-10: An already-attested repository-wide saved match with an exact indexed line can open the indexed line window directly. The same Core and immutable match must remain current, and the window must still contain the same declaration. Back restores the original result list without another query. Ordinary legacy browse stays available without the new jump. No worktree file is opened, and neither indexing nor a replacement Core starts.
+- Validation: 86/86 source-linked policy/UI wiring and actual disposable SQLite cases, including exact late declaration beyond the first outline and a moved declaration refused. Parent 84 existing checks passed and new UI oracle failed as expected; three production syntax checks and active execution-plan contract 7/7. Live WinUI, Core transport, LSP and Windows benchmark: NOT RUN.
+
 ## 2026-12-17 — Pause onboarding role assignment after a verified transfer
 
 - BIC-16: An accepted transfer still completes under its existing admission and receipts. Before the subsequent role mutation, reread the current preference. Manual, unreadable, invalid, interrupted or failed reads keep the verified model files and record a resumable role checkpoint, not Ready or a failed download. After such a pause, only a positively read Auto setting plus explicit Retry resumes the role step; there is no repeat admission, implicit verification or model start.

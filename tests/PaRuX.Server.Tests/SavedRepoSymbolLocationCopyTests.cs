@@ -55,6 +55,35 @@ public sealed class SavedRepoSymbolLocationCopyTests
     }
 
     [Fact]
+    public void Match_line_jump_requires_attested_single_read_and_a_still_visible_exact_match()
+    {
+        const string file = "src/PaRuX.App/Views/ChatView.SavedRepoSymbols.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, file))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, file));
+        int start = view.IndexOf("rowLines.Click +=", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string action = view[start..view.IndexOf("row.Children.Add(rowLines);", start, StringComparison.Ordinal)];
+        Assert.Contains("!IsCurrent() || currentRead is not null || !visibleMatchesAttested", action);
+        Assert.Contains("lineCore != PaRuXServerController.TryReadReviewedCoreIdentity()", action);
+        Assert.Contains("LineWindowForMatch(", action);
+        Assert.Contains("await SubmitSavedLineWindowAsync(symbol);", action);
+        Assert.DoesNotContain("File.Open", action);
+        Assert.Contains("matchesAttested: prior.Attested", view);
+        Assert.Contains("&& !SavedRepoSymbolSearchPolicy.ConfirmsLineWindowAnchor(response, key, anchor)", view);
+        Assert.Contains("? await RepoIndexClient.Current.BrowseAttestedSavedMatchesAsync", view);
+        string transport = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/RepoIndexClient.cs"));
+        int begin = transport.IndexOf("internal Task<(SavedRepoSymbolSearchResult? Result, bool Unsupported)> BrowseAttestedSavedMatchesAsync", StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        string exact = transport[begin..transport.IndexOf("public Task<ContextPackDto>", begin, StringComparison.Ordinal)];
+        Assert.Contains("allowUnattestedWhenPlatformUnsupported: false", exact);
+        Assert.Contains("core == PaRuXServerController.TryReadReviewedCoreIdentity()", exact);
+        Assert.DoesNotContain("EnsureRunning", exact);
+        Assert.DoesNotContain("BrowseSavedSymbolsAsync(", exact);
+    }
+
+    [Fact]
     public void Copies_exact_relative_path_and_positive_saved_line_only()
     {
         var row = new SavedRepoSymbol("Prüfen", "src/file name.cs", 27);
@@ -186,7 +215,7 @@ public sealed class SavedRepoSymbolLocationCopyTests
         Assert.Contains("!IsCurrent() || currentRead != null", handler);
         Assert.Contains("RestoreMatchList(prior.Result, key, prior.Query, prior.SelectedFile)", handler);
         Assert.Contains("RetireMatches();", handler);
-        Assert.Contains("PublishResult(restored, null, prior.SelectedFile)", handler);
+        Assert.Contains("PublishResult(restored, null, prior.SelectedFile, matchesAttested: prior.Attested)", handler);
         Assert.DoesNotContain("Async", handler);
         Assert.DoesNotContain("RepoIndexClient", handler);
         int edited = view.IndexOf("input.TextChanged +=", StringComparison.Ordinal);

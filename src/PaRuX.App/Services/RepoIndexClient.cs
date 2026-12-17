@@ -63,25 +63,37 @@ namespace PaRuX.Services
             return (result, false);
         }
 
-        internal async Task<(SavedRepoSymbolSearchResult? Result, bool Unsupported)> BrowseSavedLineWindowAsync(
-            string repositoryPath, string exactRelativePath, int startLine, WorkflowQueueIdentity core, CancellationToken ct)
+        internal Task<(SavedRepoSymbolSearchResult? Result, bool Unsupported)> BrowseAttestedSavedMatchesAsync(
+            string repositoryPath, string query, WorkflowQueueIdentity core, CancellationToken ct) =>
+            SavedRepoSymbolSearchPolicy.NormalizeQuery(query) == query
+                ? BrowseAttestedSavedIndexAsync("/api/v1/repo-index/saved-symbols",
+                    new SavedRepoSymbolSearchRequest(repositoryPath, query), 192 * 1024, core, ct)
+                : Task.FromResult<(SavedRepoSymbolSearchResult?, bool)>((null, false));
+
+        internal Task<(SavedRepoSymbolSearchResult? Result, bool Unsupported)> BrowseSavedLineWindowAsync(
+            string repositoryPath, string exactRelativePath, int startLine, WorkflowQueueIdentity core, CancellationToken ct) =>
+            SavedRepoSymbolSearchPolicy.IsSafeRelativePath(exactRelativePath)
+                && SavedRepoSymbolSearchPolicy.WindowForStart(startLine) is not null
+                ? BrowseAttestedSavedIndexAsync("/api/v1/repo-index/saved-symbols/line-window",
+                    new SavedRepoSymbolLineWindowRequest(repositoryPath, exactRelativePath, startLine), 256 * 1024, core, ct)
+                : Task.FromResult<(SavedRepoSymbolSearchResult?, bool)>((null, false));
+
+        private static async Task<(SavedRepoSymbolSearchResult? Result, bool Unsupported)> BrowseAttestedSavedIndexAsync<T>(
+            string route, T body, int limit, WorkflowQueueIdentity core, CancellationToken ct)
         {
-            if (!SavedRepoSymbolSearchPolicy.IsSafeRelativePath(exactRelativePath)
-                || SavedRepoSymbolSearchPolicy.WindowForStart(startLine) is null
-                || core != PaRuXServerController.TryReadReviewedCoreIdentity()) return (null, false);
+            if (ct.IsCancellationRequested || core != PaRuXServerController.TryReadReviewedCoreIdentity()) return (null, false);
             var expected = new ExpectedPeerIdentity(core.ProcessId, core.ProcessStartUtcTicks, core.ImagePath);
             using var local = new HttpClient(AttestedLoopbackHttp.CreateHandler(
                 endpoint => endpoint.Port == core.Endpoint.Port ? new[] { expected } : Array.Empty<ExpectedPeerIdentity>(),
                 allowUnattestedWhenPlatformUnsupported: false)) { Timeout = TimeSpan.FromSeconds(5) };
             using var request = new HttpRequestMessage(HttpMethod.Post,
-                new Uri(core.Endpoint, "/api/v1/repo-index/saved-symbols/line-window"));
+                new Uri(core.Endpoint, route));
             request.Headers.Add("X-PaRuX-Token", core.OwnerToken);
-            request.Content = JsonContent.Create(new SavedRepoSymbolLineWindowRequest(repositoryPath, exactRelativePath, startLine));
+            request.Content = JsonContent.Create(body);
             using HttpResponseMessage response = await local.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
                 .ConfigureAwait(false);
             if (ct.IsCancellationRequested || core != PaRuXServerController.TryReadReviewedCoreIdentity()) return (null, false);
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return (null, true);
-            const int limit = 256 * 1024;
             if (response.StatusCode != System.Net.HttpStatusCode.OK || response.Content.Headers.ContentLength > limit)
                 return (null, false);
             await response.Content.LoadIntoBufferAsync(limit, ct).ConfigureAwait(false);

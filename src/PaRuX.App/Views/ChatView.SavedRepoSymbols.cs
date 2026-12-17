@@ -120,9 +120,10 @@ public sealed partial class ChatView
                 Content = T("Back to saved matches", "Torna alle corrispondenze salvate"),
                 Visibility = Visibility.Collapsed
             };
-            (SavedRepoSymbolSearchResult Result, string Query, string SelectedFile)? previousMatches = null;
+            (SavedRepoSymbolSearchResult Result, string Query, string SelectedFile, bool Attested)? previousMatches = null;
             string[] matchedPaths = [];
             SavedRepoSymbolSearchResult? visibleResult = null;
+            bool visibleMatchesAttested = false;
             AutomationProperties.SetAutomationId(exactFiles, "Chat_SavedRepoSymbol_ExactFile");
             AutomationProperties.SetAutomationId(outline, "Chat_SavedRepoSymbol_Outline");
             AutomationProperties.SetAutomationId(backToMatches, "Chat_SavedRepoSymbol_BackToMatches");
@@ -159,6 +160,7 @@ public sealed partial class ChatView
             void RetireMatches()
             {
                 visibleResult = null;
+                visibleMatchesAttested = false;
                 orderOutline.Visibility = Visibility.Collapsed;
                 lineNavigation.Children.Clear();
                 copyFeedback.Text = "";
@@ -302,7 +304,7 @@ public sealed partial class ChatView
                     && SavedRepoSymbolSearchPolicy.TryParseIndexedStartLine(lineInput.Text, out _);
             }
 
-            async Task SubmitSavedLineWindowAsync()
+            async Task SubmitSavedLineWindowAsync(SavedRepoSymbol? anchor = null)
             {
                 if (!lineSearch.IsEnabled || !IsCurrent() || currentRead is not null
                     || fileActions.Visibility != Visibility.Visible || activeFile is not string path
@@ -354,6 +356,13 @@ public sealed partial class ChatView
                         return;
                     }
                     if (response.Status == "not_indexed") RetireFileSearch();
+                    if (anchor is not null && response.Status != "not_indexed"
+                        && !SavedRepoSymbolSearchPolicy.ConfirmsLineWindowAnchor(response, key, anchor))
+                    {
+                        status.Text = T("The selected declaration was not confirmed in this saved window. Return to the saved matches or search again.",
+                            "La dichiarazione scelta non è stata confermata in queste righe salvate. Torna alle corrispondenze o ripeti la ricerca.");
+                        return;
+                    }
                     PublishResult(response, path);
                 }
                 catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or IOException
@@ -386,7 +395,7 @@ public sealed partial class ChatView
                 RetireFileSearch();
                 backToMatches.Visibility = Visibility.Collapsed;
                 RetireMatches();
-                PublishResult(restored, null, prior.SelectedFile);
+                PublishResult(restored, null, prior.SelectedFile, matchesAttested: prior.Attested);
                 status.Text = T("Showing previous saved matches. No new search.", "Corrispondenze salvate precedenti. Nessuna nuova ricerca.")
                     + "\n" + status.Text;
                 exactFiles.Focus(FocusState.Programmatic);
@@ -435,7 +444,7 @@ public sealed partial class ChatView
                         || visibleResult is not { } source || SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) is not { } previousQuery
                         || SavedRepoSymbolSearchPolicy.RestoreMatchList(source, key, previousQuery, exactPath) is null)
                         return;
-                    previousMatches = (source, previousQuery, exactPath);
+                    previousMatches = (source, previousQuery, exactPath, visibleMatchesAttested);
                     RetireFileSearch();
                 }
                 else
@@ -459,9 +468,12 @@ public sealed partial class ChatView
                 results.Children.Clear();
                 try
                 {
-                    var (response, unsupported) = await RepoIndexClient.Current.BrowseSavedSymbolsAsync(repository, query, read.Token, exactPath, filterFile);
+                    bool attestMatches = exactPath is null && lineCore is not null;
+                    var (response, unsupported) = attestMatches
+                        ? await RepoIndexClient.Current.BrowseAttestedSavedMatchesAsync(repository, query, lineCore!, read.Token)
+                        : await RepoIndexClient.Current.BrowseSavedSymbolsAsync(repository, query, read.Token, exactPath, filterFile);
                     if (!OwnsRead()) return;
-                    if (read.IsCancellationRequested)
+                    if (read.IsCancellationRequested || (attestMatches && lineCore != PaRuXServerController.TryReadReviewedCoreIdentity()))
                     {
                         status.Text = Unavailable();
                         return;
@@ -491,7 +503,7 @@ public sealed partial class ChatView
                         fileActions.Visibility = Visibility.Visible;
                     }
                     else if (filterFile) RetireFileSearch();
-                    PublishResult(response, exactPath, filterFile: filterFile);
+                    PublishResult(response, exactPath, filterFile: filterFile, matchesAttested: attestMatches);
                 }
                 catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or IOException
                     or JsonException or LocalAiException or InvalidOperationException)
@@ -528,7 +540,7 @@ public sealed partial class ChatView
             };
 
             void PublishResult(SavedRepoSymbolSearchResult response, string? exactPath, string? selectedFile = null, bool filterFile = false,
-                IReadOnlyList<SavedRepoSymbol>? orderedOutline = null)
+                IReadOnlyList<SavedRepoSymbol>? orderedOutline = null, bool matchesAttested = false)
             {
                 results.Children.Clear();
                 if (exactPath is not null && response.LineWindow is { } window && response.Status == "indexed")
@@ -582,6 +594,8 @@ public sealed partial class ChatView
                     }
                 }
                 visibleResult = response;
+                visibleMatchesAttested = exactPath is null && matchesAttested && lineCore is not null
+                    && lineCore == PaRuXServerController.TryReadReviewedCoreIdentity();
                 lineNavigation.Children.Clear();
                 PresentSavedLineMove(response, exactPath, forward: false);
                 PresentSavedLineMove(response, exactPath, forward: true);
@@ -666,6 +680,34 @@ public sealed partial class ChatView
                             await ReadSavedAsync("", selectedPath);
                         };
                         row.Children.Add(rowOutline);
+                        if (visibleMatchesAttested
+                            && SavedRepoSymbolSearchPolicy.LineWindowForMatch(visibleResult, response, symbol, key, matchedQuery) is { } startWindow)
+                        {
+                            string lineLabel = T("Show saved lines from here", "Mostra righe salvate da qui");
+                            var rowLines = new Button { Content = lineLabel };
+                            AutomationProperties.SetAutomationId(rowLines, "Chat_SavedRepoSymbol_MatchLineWindow");
+                            AutomationProperties.SetName(rowLines, lineLabel + ": " + location);
+                            rowLines.Click += async (_, _) =>
+                            {
+                                if (!IsCurrent() || currentRead is not null || !visibleMatchesAttested
+                                    || !results.Children.Contains(row) || !row.Children.Contains(rowLines)
+                                    || lineCore is null || lineCore != PaRuXServerController.TryReadReviewedCoreIdentity()
+                                    || SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) != matchedQuery
+                                    || SavedRepoSymbolSearchPolicy.LineWindowForMatch(
+                                        visibleResult, response, symbol, key, matchedQuery) != startWindow)
+                                    return;
+                                previousMatches = (response, matchedQuery, matchedPath, true);
+                                RetireFileSearch();
+                                activeFile = matchedPath;
+                                fileScope.Text = T("Search only in: ", "Cerca solo in: ") + matchedPath;
+                                fileActions.Visibility = Visibility.Visible;
+                                lineInput.Text = startWindow.StartLine.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                                RestoreSearchButtons();
+                                await SubmitSavedLineWindowAsync(symbol);
+                            };
+                            row.Children.Add(rowLines);
+                        }
+
                     }
                     results.Children.Add(row);
                 }
