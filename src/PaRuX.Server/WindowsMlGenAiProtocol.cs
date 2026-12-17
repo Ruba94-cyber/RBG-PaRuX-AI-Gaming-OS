@@ -318,7 +318,15 @@ internal static class WindowsMlGenAiProtocol
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool unambiguous = true;
         foreach (JsonProperty property in root.EnumerateObject())
+        {
             unambiguous &= seen.Add(property.Name);
+            // The owned worker only emits generated content on deltas. A done
+            // marker with an error or ignored content cannot certify usage,
+            // even when permissive event deserialization can still finish Chat.
+            if (string.Equals(property.Name, "error", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(property.Name, "content", StringComparison.OrdinalIgnoreCase))
+                unambiguous &= (property.Name is "error" or "content") && property.Value.ValueKind == JsonValueKind.Null;
+        }
 
         bool promptPresent = TryReadExactCounter(root, "promptTokens", out int prompt);
         bool outputPresent = TryReadExactCounter(root, "generatedTokens", out int generated);

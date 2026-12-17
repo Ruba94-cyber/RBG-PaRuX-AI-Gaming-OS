@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep exact WinML usage off ambiguous completions
+
+- BIC-11: WinML Chat only uses the terminal's optional exact counts when its error and content fields are absent or canonical JSON null. An ambiguous field name, non-null error or unrelayed content cannot certify usage. The completion, Chat output, budget checks and strict benchmark path are unchanged.
+- Validation against the patch on `80ad2c8`: 69/69 source-linked managed cases, including 62 actual protocol cases and seven plan contracts. The exact parent passed 64/69; all five new false-exact cases reproduced. Native Windows ML and actual model/accounting performance: NOT RUN.
+
 ## 2026-12-17 — Recheck the reviewed media offer against current hardware
 
 - Guided image, edit and video setup rechecks the exact approved publisher file and current estimated fit before transfer and again before committing the active selection. A request that admitted the known portable CUDA setup keeps that scope after dependencies finish; an AMD adapter cannot supply the CUDA estimate after the NVIDIA device is no longer detected. The previous checkpoint is kept if the estimate cannot admit the exact offer. There is no reranking, substitute, or change to manual setup. This is a point-in-time hardware estimate, not a native allocation guarantee.

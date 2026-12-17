@@ -201,6 +201,11 @@ public sealed class WindowsMlGenAiProtocolTests : IDisposable
     [InlineData(""" ,"promptTokens":41,"PromptTokens":41,"generatedTokens":0 """)]
     [InlineData(""" ,"promptTokens":41,"generatedTokens":0,"Id":"request-a" """)]
     [InlineData(""" ,"promptTokens":41,"generatedTokens":0,"error":"interrupted" """)]
+    [InlineData(""" ,"promptTokens":41,"generatedTokens":3,"error":"" """)]
+    [InlineData(""" ,"promptTokens":41,"generatedTokens":3,"Error":null """)]
+    [InlineData(""" ,"promptTokens":41,"generatedTokens":3,"content":"unrelayed" """)]
+    [InlineData(""" ,"promptTokens":41,"generatedTokens":3,"content":"" """)]
+    [InlineData(""" ,"promptTokens":41,"generatedTokens":3,"Content":null """)]
     public void Bad_or_ambiguous_accounting_leaves_the_done_marker_usable(string fields)
     {
         WindowsMlGenAiWorkerEvent evt = WindowsMlGenAiProtocol.ParseWorkerEvent(
@@ -208,6 +213,17 @@ public sealed class WindowsMlGenAiProtocolTests : IDisposable
 
         Assert.Equal("done", evt.Type);
         Assert.Null(evt.GetCompletionUsage("request-a", 32));
+    }
+
+    [Fact]
+    public void Actual_worker_shape_with_canonical_null_optional_fields_keeps_exact_counts()
+    {
+        const string worker = """
+            {"apiVersion":4,"id":"request-a","type":"done","content":null,"error":null,
+             "promptTokens":41,"generatedTokens":3,"vendor_extension":true}
+            """;
+        var evt = WindowsMlGenAiProtocol.ParseWorkerEvent(worker, allowOptionalCompletionUsage: true);
+        Assert.Equal(new OwnedChatTokenUsage(41, 3), evt.GetCompletionUsage("request-a", 32));
     }
 
     [Fact]
