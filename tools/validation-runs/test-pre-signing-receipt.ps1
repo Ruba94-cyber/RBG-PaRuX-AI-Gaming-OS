@@ -118,6 +118,55 @@ try {
     Assert-ThrowsLike {
         Write-PaRuXPreSigningReceipt -Kind 'windows-msi' -ArtifactPath $file -SourceCommit $commit -ExpectedHash $hash
     } '*expected distribution*'
+    # Only ordinary local synthetic bytes are used. Override metadata, not
+    # filesystem treatment, so even the exact parent cannot hydrate anything.
+    $boundary = [IO.Directory]::CreateDirectory((Join-Path $fixture 'candidate-boundary')).FullName
+    $nested = [IO.Directory]::CreateDirectory((Join-Path $boundary 'nested')).FullName
+    $isolated = Join-Path $nested 'synthetic.msi'
+    [IO.File]::WriteAllText($isolated, 'neutral synthetic MSI bytes')
+    $isolatedHash = (Get-FileHash -LiteralPath $isolated -Algorithm SHA256).Hash.ToLowerInvariant()
+    $isolatedReceipt = $isolated + '.pre-signing-receipt.json'
+
+    function Test-RefusedCandidateMetadata([string]$flaggedPath, [int]$mask, [bool]$ancestor) {
+        $observed = [Collections.Generic.List[string]]::new()
+        function Get-Item {
+            [CmdletBinding()]
+            param([string]$LiteralPath, [switch]$Force)
+            $observed.Add($LiteralPath)
+            $item = Microsoft.PowerShell.Management\Get-Item @PSBoundParameters
+            if ($LiteralPath -ceq $flaggedPath) {
+                $values = [int]$item.Attributes -bor $mask
+                $item | Add-Member -MemberType NoteProperty -Name Attributes -Value $values -Force
+            }
+            return $item
+        }
+        try {
+            Write-PaRuXPreSigningReceipt -Kind 'windows-msi' -ArtifactPath $isolated -SourceCommit $commit -ExpectedHash $isolatedHash
+            return $false
+        } catch {
+            $message = if ($ancestor) { '*linked, unavailable or non-directory ancestor*' }
+                else { '*artifact is linked or unavailable*' }
+            if ($_.Exception.Message -notlike $message) { throw }
+            if ($ancestor -and ($observed.Contains($nested) -or $observed.Contains($isolated))) {
+                throw 'Deferred or linked ancestor was traversed.'
+            }
+            if (Test-Path -LiteralPath $isolatedReceipt) { throw 'Refused metadata left a receipt.' }
+            return $true
+        } finally {
+            if (Test-Path -LiteralPath $isolatedReceipt) { Remove-Item -LiteralPath $isolatedReceipt -Force }
+        }
+    }
+
+    $metadataPasses = 0
+    foreach ($attribute in @(0x1000, 0x40000, 0x400000)) {
+        if (Test-RefusedCandidateMetadata $isolated $attribute $false) { $metadataPasses++ }
+        if (Test-RefusedCandidateMetadata $boundary $attribute $true) { $metadataPasses++ }
+    }
+    if (Test-RefusedCandidateMetadata $boundary 0x400 $true) { $metadataPasses++ }
+    Write-Host "Metadata preflight: $metadataPasses/7 fixture checks passed."
+    if ($metadataPasses -ne 7) { throw 'Unsigned receipt metadata fixtures incorrectly admitted an unavailable candidate.' }
+    Write-PaRuXPreSigningReceipt -Kind 'windows-msi' -ArtifactPath $isolated -SourceCommit $commit -ExpectedHash $isolatedHash
+    if (-not (Test-Path -LiteralPath $isolatedReceipt)) { throw 'Resident candidate receipt was not created.' }
     if (@(Get-ChildItem -LiteralPath $fixture -File -Filter '*.tmp').Count -ne 0) { throw 'Temporary receipt residue.' }
     Write-Host 'PASS: five PowerShell ASTs, exact validation wiring, clean, dirty and four masked Git fixtures, receipt metadata and no-overwrite behavior.'
 } finally {

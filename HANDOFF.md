@@ -1,3 +1,9 @@
+## 2026-12-17 — Check local candidate metadata before writing a pre-signing receipt
+
+The unsigned receipt helper verifies an ordinary fully qualified local path and observes each ancestor before reaching the candidate leaf. Linked, offline and deferred metadata is refused before receipt hashing; existing expected artifact digest and no-overwrite checks remain. Seven inert metadata checks passed vs 0/7 on base, the existing pre-signing tests and 7/7 plan contracts passed and both changed scripts parsed cleanly. The earlier build's own reads, physical Windows, real packages, installation, signing and publication were not executed.
+
+Base `684182892`.
+
 ## 2026-12-17 — Expose the matched immutable file in saved model evidence review
 
 The existing owner review displays file label, byte count, publisher revision and SHA-256 only after the current exact file, policy and ownership match. The text is selectable with no programmatic clipboard or new action. Focused source-linked cases passed 24/24 vs 21/24, three edited files parsed and release-plan contracts passed 7/7. No live WinUI, downloads, model, performance, hardware or AUTO action ran.

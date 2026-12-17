@@ -58,6 +58,47 @@ function Assert-PaRuXCandidateSource {
     }
 }
 
+function Get-PaRuXResidentCandidateFile {
+    param([string]$ArtifactPath, [string]$Extension)
+
+    # The unsigned builders already name exact fully qualified outputs. Walk
+    # their ordinary filesystem ancestors before inspecting the candidate leaf.
+    $ordinaryAbsolute = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        $ArtifactPath -cmatch '^[A-Za-z]:[\\/]'
+    } else {
+        $ArtifactPath.StartsWith('/', [StringComparison]::Ordinal) -and
+            -not $ArtifactPath.StartsWith('//', [StringComparison]::Ordinal)
+    }
+    if (-not $ordinaryAbsolute) {
+        throw "Candidate artifact must use a fully qualified non-UNC filesystem path."
+    }
+    $path = [IO.Path]::GetFullPath($ArtifactPath)
+    if ($path -eq [IO.Path]::GetPathRoot($path)) {
+        throw "Candidate artifact is not a regular file of the expected distribution."
+    }
+    $unavailable = [IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline -bor 0x00440000
+    $ancestors = [Collections.Generic.Stack[string]]::new()
+    for ($at = [IO.DirectoryInfo]::new($path).Parent; $null -ne $at; $at = $at.Parent) {
+        $ancestors.Push($at.FullName)
+    }
+    while ($ancestors.Count -gt 0) {
+        $directory = Get-Item -LiteralPath ($ancestors.Pop()) -Force -ErrorAction Stop
+        if ($directory -isnot [IO.DirectoryInfo] -or ($directory.Attributes -band $unavailable)) {
+            throw "Candidate artifact has a linked, unavailable or non-directory ancestor."
+        }
+    }
+
+    $candidate = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+    if ($candidate -isnot [IO.FileInfo] -or $candidate.Extension -ine $Extension) {
+        throw "Candidate artifact is not a regular file of the expected distribution."
+    }
+    if ($candidate.Attributes -band $unavailable) {
+        throw "Candidate artifact is linked or unavailable."
+    }
+    # This observation is not a filesystem-identity lease or proof of native packaging.
+    return $candidate
+}
+
 function Write-PaRuXPreSigningReceipt {
     param(
         [ValidateSet('windows-msi', 'corporate-portable')] [string]$Kind,
@@ -69,12 +110,8 @@ function Write-PaRuXPreSigningReceipt {
     if ($SourceCommit -cnotmatch '^[0-9a-f]{40}$' -or $ExpectedHash -cnotmatch '^[0-9a-f]{64}$') {
         throw "Invalid source commit or measured artifact hash."
     }
-    $candidate = Get-Item -LiteralPath $ArtifactPath -ErrorAction Stop
     $extension = if ($Kind -eq 'windows-msi') { '.msi' } else { '.zip' }
-    if ($candidate -isnot [IO.FileInfo] -or $candidate.Extension -ine $extension -or
-        ($candidate.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "Candidate artifact is not a regular file of the expected distribution."
-    }
+    $candidate = Get-PaRuXResidentCandidateFile -ArtifactPath $ArtifactPath -Extension $extension
     $destination = $candidate.FullName + '.pre-signing-receipt.json'
     if (Test-Path -LiteralPath $destination) { throw "Candidate receipt already exists; refusing to replace it." }
     $temporary = $destination + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
