@@ -52,33 +52,46 @@ internal static class IncognitoChatEndpoint
             return;
         }
 
-        var bytes = new byte[MaximumBodyBytes + 1];
         CancellationToken ct = context.RequestAborted;
+        var (request, oversized) = await ReadPrivateRequestAsync(context.Request.Body, ct).ConfigureAwait(false);
+        if (oversized)
+        {
+            response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+            return;
+        }
+        if (!IsPrivateText(request))
+        {
+            response.StatusCode = StatusCodes.Status400BadRequest;
+            await response.WriteAsJsonAsync(new { error = new
+            {
+                message = "Incognito accepts only text from this conversation, without saved context, tools, or attachments."
+            } }, ct);
+            return;
+        }
+        await forward(request!, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<(ChatCompletionRequest? Request, bool Oversized)> ReadPrivateRequestAsync(
+        Stream body, CancellationToken ct)
+    {
+        var bytes = new byte[MaximumBodyBytes + 1];
         try
         {
-            int read = await context.Request.Body.ReadAtLeastAsync(bytes, bytes.Length, false, ct);
-            if (read > MaximumBodyBytes)
+            int read = await body.ReadAtLeastAsync(bytes, bytes.Length, false, ct).ConfigureAwait(false);
+            if (read > MaximumBodyBytes) return (null, true);
+            try
             {
-                response.StatusCode = StatusCodes.Status413PayloadTooLarge;
-                return;
+                return (JsonSerializer.Deserialize<ChatCompletionRequest>(bytes.AsSpan(0, read), Wire), false);
             }
-            ChatCompletionRequest? request = null;
-            try { request = JsonSerializer.Deserialize<ChatCompletionRequest>(bytes.AsSpan(0, read), Wire); }
-            catch (JsonException) { }
-            if (!IsPrivateText(request))
+            catch (JsonException)
             {
-                response.StatusCode = StatusCodes.Status400BadRequest;
-                await response.WriteAsJsonAsync(new { error = new
-                {
-                    message = "Incognito accepts only text from this conversation, without saved context, tools, or attachments."
-                } }, ct);
-                return;
+                return (null, false);
             }
-            await forward(request!, ct).ConfigureAwait(false);
         }
         finally
         {
-            // The request bytes are not shared with a history handler or retained for another turn.
+            // Clear our raw request copy before writing any response or starting a potentially
+            // long-lived inference stream. Only the parsed request is needed after this point.
             Array.Clear(bytes);
         }
     }

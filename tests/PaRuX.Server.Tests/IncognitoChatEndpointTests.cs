@@ -141,6 +141,74 @@ public sealed class IncognitoChatEndpointTests
         Assert.Equal(415, wrongType.Response.StatusCode);
     }
 
+    [Fact]
+    public async Task Private_raw_request_copy_is_cleared_before_inference_begins()
+    {
+        var context = Make("device:test", Valid);
+        using var input = new ObservedRequestBody(Valid);
+        context.Request.Body = input;
+        int forwarded = 0;
+        await IncognitoChatEndpoint.HandleAsync(context, (request, _) =>
+        {
+            forwarded++;
+            Assert.True(input.HasClearedPrefix, "Raw private bytes were still present as inference began.");
+            Assert.Equal("Which color?", request.Messages[^1].Content);
+            return Task.CompletedTask;
+        });
+        Assert.Equal(1, forwarded);
+    }
+
+    [Fact]
+    public async Task Invalid_private_raw_request_copy_is_cleared_before_error_response_starts()
+    {
+        const string invalid = "{\"incognito\":true,\"messages\":[\"transient private form\"]}";
+        var context = Make("device:test", invalid);
+        using var input = new ObservedRequestBody(invalid);
+        using var output = new ObservedResponseBody(() =>
+            Assert.True(input.HasClearedPrefix, "Raw private bytes were still present as rejection began."));
+        context.Request.Body = input;
+        context.Response.Body = output;
+        await IncognitoChatEndpoint.HandleAsync(context, (_, _) =>
+            throw new InvalidOperationException("Unexpected dispatch."));
+        Assert.Equal(400, context.Response.StatusCode);
+        Assert.True(output.Wrote);
+    }
+
+    private sealed class ObservedRequestBody(string text) : MemoryStream(Encoding.UTF8.GetBytes(text))
+    {
+        private Memory<byte> _firstRead;
+        private int _firstReadLength;
+
+        // Test the actual request buffer supplied by ReadAtLeastAsync while the response is in progress.
+        internal bool HasClearedPrefix => _firstReadLength > 0
+            && _firstRead.Span[.._firstReadLength].IndexOfAnyExcept((byte)0) == -1;
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer,
+            CancellationToken cancellationToken = default)
+        {
+            int read = await base.ReadAsync(buffer, cancellationToken);
+            if (_firstReadLength == 0 && read > 0)
+            {
+                _firstRead = buffer;
+                _firstReadLength = read;
+            }
+            return read;
+        }
+    }
+
+    private sealed class ObservedResponseBody(Action observe) : MemoryStream
+    {
+        internal bool Wrote { get; private set; }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,
+            CancellationToken cancellationToken = default)
+        {
+            observe();
+            Wrote = true;
+            return base.WriteAsync(buffer, cancellationToken);
+        }
+    }
+
     private static DefaultHttpContext Make(string? owner, string body)
     {
         var context = new DefaultHttpContext();

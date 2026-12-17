@@ -1,3 +1,9 @@
+## 2026-12-17 — Shorten the lifetime of the Incognito request buffer
+
+Private HTTP parsing now clears its dedicated byte buffer before forwarding to the existing text path or sending a rejection. Only parsed input survives for inference; the change does not claim to erase all application or framework memory. Focused endpoint checks with ASP.NET DefaultHttpContext and instrumented request/response streams: 31/31 versus 29/31 on the prior endpoint with identical tests. Release-plan contracts: 7/7. Live runtime and physical phone/PC pairing and restart: NOT RUN.
+
+Base `9fb69998a`.
+
 ## 2026-12-17 — Keep Playnite Console support during game-exit grace
 
 Core now projects confirmed game-session activity independently of process count. The existing watcher consumes both before it declares owned or external Playnite settled or confirms early support-app cleanup. Focused managed policy, watcher and Core wiring tests: 42/42, versus 37/42 with the earlier policy and an inert property on the old DTO. Release-plan contracts: 7/7. Live Playnite, WinUI, a physical TV/controller and native resource restoration: NOT RUN.
