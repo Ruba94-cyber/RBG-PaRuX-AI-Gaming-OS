@@ -111,6 +111,30 @@ internal static class WorkflowStepEditor
         return string.IsNullOrEmpty(title) ? number : number + ": " + title;
     }
 
+    // A role is the draft's request, not a resolved provider or model.
+    internal static string? ReviewDraftRoles(IReadOnlyList<WorkflowStepTemplate> steps, bool italian)
+    {
+        if (steps.Count is < 1 or > MaximumSteps) return null;
+        static bool ValidLabel(string text) => text.Length <= 256 && CanEncodeLiteralText(text)
+            && !text.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) is
+                System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.LineSeparator
+                or System.Globalization.UnicodeCategory.ParagraphSeparator);
+
+        var rows = new List<string>(steps.Count);
+        for (int i = 0; i < steps.Count; i++)
+        {
+            if (steps[i] is not { Name: { } name } step || !ValidLabel(name)
+                || (step.Role is { } role && !ValidLabel(role)))
+                return null;
+
+            string requested = string.IsNullOrEmpty(step.Role)
+                ? (italian ? "ruolo predefinito" : "default role")
+                : step.Role;
+            rows.Add(StepLabel(step, i, italian) + " — " + requested);
+        }
+        return string.Join("\n", rows);
+    }
+
     // A snapshot preview is literal text, never an editable draft or a rendered prompt.
     internal static string? InspectSavedSteps(IReadOnlyList<WorkflowStepTemplate>? steps, bool italian)
     {

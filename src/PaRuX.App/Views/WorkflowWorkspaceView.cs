@@ -2282,6 +2282,45 @@ namespace PaRuX.Views
                 sampleSummary.Text = WorkflowStepEditor.ReviewDraftInputOverview(steps, sampleInput.Text, T("en", "it") == "it");
             };
 
+            var checkRoles = new Button { Content = T("Review requested roles", "Rivedi i ruoli richiesti") };
+            AutomationProperties.SetAutomationId(checkRoles, "Workflows_DraftRoles_Check");
+            var roleSummary = new TextBox
+            {
+                IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 210,
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(roleSummary, "Workflows_DraftRoles_Summary");
+            var draftRoleReview = new Expander
+            {
+                Header = T("Roles and model routing", "Ruoli e scelta del modello"),
+                Content = new StackPanel
+                {
+                    Spacing = 6, Children =
+                    {
+                        new TextBlock
+                        {
+                            TextWrapping = TextWrapping.Wrap,
+                            Text = T("Shows requested roles only. No model is resolved and no step is run.",
+                                "Mostra solo i ruoli richiesti. Non viene scelto alcun modello né eseguito alcun passaggio.")
+                        },
+                        checkRoles, roleSummary
+                    }
+                }
+            };
+            void ClearDraftRoleReview()
+            {
+                roleSummary.Text = string.Empty;
+                roleSummary.Visibility = Visibility.Collapsed;
+            }
+            draftRoleReview.Collapsed += (_, _) => ClearDraftRoleReview();
+            checkRoles.Click += (_, _) =>
+            {
+                if (!RangeVisitCurrent() || !draftRoleReview.IsExpanded) return;
+                roleSummary.Text = WorkflowStepEditor.ReviewDraftRoles(steps, UiText.IsItalian)
+                    ?? T("The draft roles could not be reviewed.", "Impossibile rivedere i ruoli della bozza.");
+                roleSummary.Visibility = Visibility.Visible;
+            };
+
             WorkflowStepEditor.DuplicatedDraftRange? lastRangeCopy = null;
             var undoRangeCopy = new Button
             {
@@ -2312,6 +2351,9 @@ namespace PaRuX.Views
             void RetireRangeVisit()
             {
                 rangeVisitRetired = true;
+                draftRoleReview.IsExpanded = false;
+                draftRoleReview.IsEnabled = false;
+                ClearDraftRoleReview();
                 draftInputReview.IsExpanded = false;
                 draftInputReview.IsEnabled = false;
                 ClearDraftInputReview();
@@ -2410,6 +2452,7 @@ namespace PaRuX.Views
                 bool focusGoal = false, int focusDependency = -1)
             {
                 long rendered = ++editorRender;
+                ClearDraftRoleReview();
                 ClearDraftInputResult();
                 cards.Children.Clear();
                 inputRemovalActions.Clear();
@@ -2822,6 +2865,7 @@ namespace PaRuX.Views
                     {
                         if (!OwnsRenderedStep() || step.Name == stepName.Text) return;
                         step.Name = stepName.Text;
+                        ClearDraftRoleReview();
                         CheckInsertedDraft();
                         RefreshDraftFinder();
                         refreshJoinLabels?.Invoke();
@@ -2861,6 +2905,7 @@ namespace PaRuX.Views
                         string? selectedRoleName = selected.Tag as string;
                         if (step.Role == selectedRoleName) return;
                         step.Role = selectedRoleName;
+                        ClearDraftRoleReview();
                         CheckInsertedDraft();
                     };
                     fields.Children.Add(stepName);
@@ -3867,6 +3912,7 @@ namespace PaRuX.Views
                 TextWrapping = TextWrapping.Wrap
             });
             panel.Children.Add(draftInputReview);
+            panel.Children.Add(draftRoleReview);
             panel.Children.Add(stepFinder);
             panel.Children.Add(cards);
             panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { add, undoRemove } });

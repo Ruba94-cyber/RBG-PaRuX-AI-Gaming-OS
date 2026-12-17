@@ -1,3 +1,9 @@
+## 2026-12-17 — Review requested model roles in the local workflow draft
+
+The existing editor exposes a read-only role overview by exact current step ordinal and label. It is not model routing and does not resolve or dispatch any role. Editing/reordering and visit retirement clear the view; malformed or control-bearing labels are refused. Exact managed and neighboring wiring: 22/22. Release-plan contracts: 7/7. Live WinUI/workflow runs: NOT RUN.
+
+Base `50f5fb088`.
+
 ## 2026-12-17 — Nudge the reviewed video playhead without editing output
 
 Add accessible EN/IT Back/Forward 1 second buttons to the existing current decoder's preview. Both use the existing bounded pause/recheck/seek and leave marks, audio and exports unchanged. Forward refuses EOF and backward can return inside the timeline. Exact managed and neighboring source contracts: 221/221, including ten new policy cases; a stale centering assertion was bounded to its actual preexisting handler. Release-plan contracts: 7/7. Live WinUI/decoder/playback: NOT RUN.
