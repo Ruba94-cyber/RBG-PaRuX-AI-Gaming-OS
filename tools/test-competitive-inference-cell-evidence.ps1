@@ -652,6 +652,56 @@ if ($null -ne (Get-ObservedVisibleDecodeTps 10.0 10.0 900.0 3)) {
 }
 $passed += 3
 
+# Run only the production orchestration block, with local recorder functions
+# in place of matrix execution and the operator's manual pause.
+$dispatchStart = $text.IndexOf('$stackOrder = if ($CompetitorFirst)', [StringComparison]::Ordinal)
+$dispatchEnd = $text.IndexOf('# Reserve output names without replacement.', [StringComparison]::Ordinal)
+if ($dispatchStart -lt 0 -or $dispatchEnd -le $dispatchStart) { throw 'Counterbalanced stack scheduling is missing.' }
+$dispatch = [scriptblock]::Create($text.Substring($dispatchStart, $dispatchEnd - $dispatchStart))
+function Check-StackDispatch([bool]$CompetitorFirst, [bool]$PauseBetweenStacks) {
+    $expected = if ($CompetitorFirst) { @('Competitor', 'PaRuX') } else { @('PaRuX', 'Competitor') }
+    $calls = [System.Collections.Generic.List[string]]::new()
+    $notices = [System.Collections.Generic.List[string]]::new()
+    function Invoke-StackMatrixChecked($name, $endpoint, $header, $token, $model) {
+        $calls.Add($name)
+        $expectedValues = if ($name -ceq 'PaRuX') {
+            @('https://left.fixture','left-header','left-placeholder','left-model')
+        } else { @('https://right.fixture','right-header','right-placeholder','right-model') }
+        if ((@($endpoint,$header,$token,$model) -join '|') -cne ($expectedValues -join '|')) {
+            throw 'Reversing the stacks must not reverse provider-specific arguments.'
+        }
+        foreach ($phase in @('warmup', 'measurement')) { [pscustomobject]@{stack=$name;phase=$phase} }
+    }
+    function Read-Host { $calls.Add('pause') }
+    function Write-Host([string]$Object, $ForegroundColor) { $notices.Add($Object) }
+    $parux = 'https://left.fixture'; $competitor = 'https://right.fixture'
+    $PaRuXAuthHeader = 'left-header'; $CompetitorAuthHeader = 'right-header'
+    $PaRuXToken = 'left-placeholder'; $CompetitorToken = 'right-placeholder'
+    $PaRuXModel = 'left-model'; $CompetitorModel = 'right-model'
+    $all = @()
+    . $dispatch
+    $expectedCalls = if ($PauseBetweenStacks) { @($expected[0], 'pause', $expected[1]) } else { $expected }
+    $expectedRows = @($expected | ForEach-Object { ($_ + ":warmup"); ($_ + ":measurement") })
+    $actualRows = @($all | ForEach-Object { $_.stack + ':' + $_.phase })
+    if (($calls -join '|') -cne ($expectedCalls -join '|') -or
+        ($stackOrder -join '|') -cne ($expected -join '|') -or
+        ($actualRows -join '|') -cne ($expectedRows -join '|') -or
+        -not $notices[0].StartsWith("Stack order: " + $expected[0] + ", then " + $expected[1], [StringComparison]::Ordinal)) {
+        throw 'The benchmark did not complete two separate full ordered passes.'
+    }
+    if ($PauseBetweenStacks -and -not $notices[-1].StartsWith(
+        $expected[0] + ' pass complete. Stop/unload ' + $expected[0] + ' GPU inference, start/load ' + $expected[1], [StringComparison]::Ordinal)) {
+        throw 'Manual handoff prompted for the wrong first or second stack.'
+    }
+}
+foreach ($reverse in @($false, $true)) {
+    foreach ($pause in @($false, $true)) {
+        Check-StackDispatch $reverse $pause
+        $passed++
+    }
+}
+Write-Host 'PASS both full pass orders, with and without the manual handoff.'
+
 # Evaluate the actual report accounting and final gate without running the
 # benchmark entrypoint, writing outputs or issuing any requests.
 $reportStart = $text.IndexOf('$losses=@(', [StringComparison]::Ordinal)
@@ -671,6 +721,7 @@ function Check-Report($case, [object[]]$observedCells, [int]$wins, [int]$losses,
         foreach ($cell in $observedCells) { $cells.Add($cell) }
         $started = [DateTime]::UtcNow
         $PauseBetweenStacks = $false; $ContextTargets = @(8192); $Concurrency = @(1)
+        $stackOrder = @('PaRuX', 'Competitor')
         $MaxOutputTokens = 128; $RunsPerCell = 2; $WarmupRuns = 0
         $PaRuXAuthHeader = 'fixture'; $CompetitorAuthHeader = 'fixture'
         $evidenceRunId = '20261216T011400Z-0123456789abcdef0123456789abcdef'
@@ -776,6 +827,7 @@ try {
     $rawCsvSha256 = $first.hash
     $cells = [System.Collections.Generic.List[object]]::new()
     $PauseBetweenStacks = $false; $ContextTargets = @(8192); $Concurrency = @(1)
+    $stackOrder = @('Competitor', 'PaRuX')
     $MaxOutputTokens = 128; $RunsPerCell = 2; $WarmupRuns = 0
     $PaRuXAuthHeader = 'fixture'; $CompetitorAuthHeader = 'fixture'
     $parux = 'http://localhost:9001/v1/chat/completions'
@@ -784,7 +836,8 @@ try {
     & $writeReport
     $summaryPath = Join-Path $OutputDirectory "competitive-inference-$($first.id).json"
     $bound = Get-Content -Raw -LiteralPath $summaryPath | ConvertFrom-Json
-    if ($bound.bestInClassRuntimeGatePassed -or $bound.requestEvidence.fileName -cne $rawCsvName -or
+    if ($bound.bestInClassRuntimeGatePassed -or ($bound.fairness.stackOrder -join '|') -cne 'Competitor|PaRuX' -or
+        $bound.requestEvidence.fileName -cne $rawCsvName -or
         $bound.requestEvidence.sha256 -cne (Get-FileHash -LiteralPath $first.path).Hash.ToLowerInvariant() -or
         [System.IO.Directory]::GetFiles($testDirectory).Count -ne 3) {
         throw 'The standalone report did not bind the exact raw CSV, or produced extra evidence.'

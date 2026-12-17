@@ -1,3 +1,9 @@
+## 2026-12-17 — Allow counterbalanced same-device comparison runs
+
+The owner can opt into a separate competitor-first run using the existing identical per-stack workload and optional manual handoff. Default PaRuX-first, benchmark evidence and winner rules remain unchanged. The v13 summary binds the actual order and explicitly does not certify thermal state, residency or order independence. Four inert exact orchestration cases passed; the selected matrix/clock/report fixture passed 267/267 and in-memory transport 12/12. Both scripts parsed and release-plan contracts passed 7/7. No live stacks, hardware, process handoff or benchmark measurements ran.
+
+Base `e8a73ca4b`.
+
 ## 2026-12-17 — Keep a Gallery preview bound to its exact visible card
 
 The existing Gallery Preview checks the same issuing card and visible attached page revision before entry and when publishing. Rebuild, unload or changed ancestors retire its existing dialog scope. Pager behavior, preview rendering and file actions stay separate. Exact inert route, layout and wiring cases passed 21/21; four new exact-method cases failed on base. Five whole C# files parsed cleanly and release-plan contracts passed 7/7. No WinUI, actual player or file operations ran.
