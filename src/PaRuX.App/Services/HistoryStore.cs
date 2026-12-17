@@ -477,12 +477,13 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
         }
 
         internal static bool SaveTextStoryboardPlan(Conversation conversation, NamedStoryboardCheckpoint? checkpoint,
-            TextStoryboardPlanning.Mutation review) =>
+            TextStoryboardPlanning.Mutation review, Func<bool>? ownsExactWrite = null) =>
             SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
-                MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 2)
+                (ownsExactWrite?.Invoke() ?? true) && MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 2)
                 && TextStoryboardPlanning.MatchesPredecessor(durable, review)
                 && TextStoryboardPlanning.MatchesSuccessor(candidate, review),
-                requireMissingConversation: checkpoint is null);
+                requireMissingConversation: checkpoint is null, retainSupersededPath: ownsExactWrite is null,
+                confirmExactWrite: ownsExactWrite);
 
         internal sealed record TextComicStoryboardBatchCommit(IReadOnlyList<ChatMessage> Rows, DateTime UpdatedUtc);
 
@@ -637,6 +638,25 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 && projected.Scenes.SequenceEqual(reviewed.Scenes.Select((scene, index) =>
                     index + 1 == swap.FirstPosition ? reviewed.Scenes[swap.SecondPosition - 1]
                     : index + 1 == swap.SecondPosition ? reviewed.Scenes[swap.FirstPosition - 1] : scene)), requireNoStoryRenderResume: true);
+
+        internal static bool SaveRelativeStoryboardMove(Conversation conversation, NamedStoryboardCheckpoint checkpoint,
+            ChatCharacterReferencePolicy.Storyboard reviewed, ChatCharacterReferencePolicy.RelativeSceneMove move,
+            string markerId, Func<bool> ownsWrite) =>
+            SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
+                ownsWrite() && MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 2)
+                && ChatCharacterReferencePolicy.MatchesNamedSceneEditPredecessor(candidate, durable, reviewed)
+                && candidate.Messages is { Count: >= 2 } rows
+                && rows[^2] is { Role: "user", Attachments.Count: 0, IsError: false, IsStreaming: false } marker
+                && marker.MessageId == markerId && marker.CharacterReferenceOwnerId == candidate.Id
+                && marker.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryMove
+                && marker.CharacterStorySwap is null && marker.CharacterStoryScopeId == reviewed.ScopeId
+                && marker.CharacterStorySceneId == move.Source.Id
+                && marker.Content == move.Destination.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                && rows[^1] is { Role: "assistant", Attachments.Count: 0, CharacterReferenceAction: ChatCharacterReferencePolicy.StorySummary } notice
+                && notice.CharacterReferenceOwnerId == candidate.Id && !notice.IsError
+                && ChatCharacterReferencePolicy.MatchesRelativeMoveProjection(reviewed,
+                    ChatCharacterReferencePolicy.ReadStoryboard(candidate), move, markerId),
+                requireNoStoryRenderResume: true, retainSupersededPath: false, confirmExactWrite: ownsWrite);
 
         internal static bool SaveStoryboardDirectionCopy(Conversation conversation, NamedStoryboardCheckpoint checkpoint,
             ChatCharacterReferencePolicy.Storyboard reviewed, ChatCharacterReferencePolicy.Scene expected, string fields) =>

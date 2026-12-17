@@ -63,7 +63,7 @@ public sealed partial class ChatSession
         }
 
         if (!TextStoryboardPlanning.IsFieldEdit(command.Operation)
-            && command.Operation is not (TextStoryStartCommand or TextStoryReopenCommand or "plan-close" or "close" or "scene" or "duplicate" or "edit" or "move" or "swap" or "undo-move" or "remove" or "restore" or SwapNamedStoryboardScenes))
+            && command.Operation is not (TextStoryStartCommand or TextStoryReopenCommand or "plan-close" or "close" or "scene" or "duplicate" or "edit" or "move" or "swap" or "undo-move" or "remove" or "restore" or SwapNamedStoryboardScenes or MoveStoryboardSceneBefore or MoveNamedStoryboardSceneBefore))
         {
             RecordStoryNotice(T("This storyboard is text only. Add, duplicate, edit, move, remove, restore or show scenes, or close the storyboard. It does not run any media jobs.",
                 "Questo storyboard è testuale. Puoi aggiungere, duplicare, modificare, spostare, rimuovere, ripristinare o mostrare le scene, oppure chiudere lo storyboard. Non avvia lavori multimediali."),
@@ -87,6 +87,12 @@ public sealed partial class ChatSession
             }
             var checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true);
             if (!Current()) return true;
+            bool relative = command.Operation is MoveStoryboardSceneBefore or MoveNamedStoryboardSceneBefore;
+            if (relative && (checkpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)))
+            {
+                Refused();
+                return true;
+            }
             marker = review.Marker;
             notice = new ChatMessage
             {
@@ -99,6 +105,9 @@ public sealed partial class ChatSession
                         "Storyboard testuale chiuso. Scrivi Riapri lo storyboard testuale per continuare la bozza salvata."),
                     "duplicate" => T("Scene text duplicated. No media or character reference was copied.",
                         "Testo della scena duplicato. Nessun media o riferimento al personaggio è stato copiato."),
+                    MoveStoryboardSceneBefore or MoveNamedStoryboardSceneBefore =>
+                        T("Scene moved before the selected anchor. Say Undo the last storyboard move before another scene edit to restore the previous order.",
+                            "Scena spostata prima di quella indicata. Scrivi Annulla l’ultimo spostamento dello storyboard prima di modificare un’altra scena per ripristinare l’ordine."),
                     "swap" or SwapNamedStoryboardScenes => T("Scene positions swapped. Say Undo the last storyboard move before your next scene edit to reverse it.",
                         "Posizioni delle scene scambiate. Scrivi Annulla l’ultimo spostamento dello storyboard prima di modificare un’altra scena."),
                     "undo-move" => T("The previous scene order was restored. The scene text is unchanged.",
@@ -120,7 +129,8 @@ public sealed partial class ChatSession
             owner.Messages.Add(marker);
             owner.Messages.Add(notice);
             bool saved = false;
-            try { saved = Current() && HistoryStore.SaveTextStoryboardPlan(owner, checkpoint, review); }
+            try { saved = Current() && (relative ? HistoryStore.SaveTextStoryboardPlan(owner, checkpoint, review, Current)
+                : HistoryStore.SaveTextStoryboardPlan(owner, checkpoint, review)); }
             finally
             {
                 if (!saved) { owner.Messages.Remove(notice); owner.Messages.Remove(marker); }

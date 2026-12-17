@@ -546,6 +546,15 @@ namespace PaRuX.Services
                 return Task.CompletedTask;
             }
             if (character.Action == ChatCharacterReferencePolicy.Story
+                && ChatCharacterReferencePolicy.IsStoryboardMoveBeforeCommand(character.Prompt)
+                && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
+            {
+                if (!Conversation.IsIncognito)
+                    RecordStoryNotice(T("Move the scene in its saved storyboard chat without attachments or a one-time skill.",
+                        "Sposta la scena nella chat dello storyboard salvato, senza allegati o skill per questo invio."), error: true, persist: false);
+                return Task.CompletedTask;
+            }
+            if (character.Action == ChatCharacterReferencePolicy.Story
                 && ChatCharacterReferencePolicy.IsNamedStoryboardSwapCommand(character.Prompt)
                 && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
             {
@@ -904,7 +913,8 @@ namespace PaRuX.Services
                 || ChatCharacterReferencePolicy.HasActiveStoryJobs(Conversation))) return;
             if (command.Operation == "invalid" || input is { Count: > 0 })
             {
-                RecordStoryNotice(StoryHelp(), error: true, persist: !ChatCharacterReferencePolicy.IsStoryboardScenePairCommand(prompt) && !ChatCharacterReferencePolicy.IsNamedStoryboardSwapCommand(prompt));
+                RecordStoryNotice(StoryHelp(), error: true, persist: !ChatCharacterReferencePolicy.IsStoryboardScenePairCommand(prompt) && !ChatCharacterReferencePolicy.IsNamedStoryboardSwapCommand(prompt)
+                    && !ChatCharacterReferencePolicy.IsStoryboardMoveBeforeCommand(prompt));
                 return;
             }
 
@@ -917,6 +927,11 @@ namespace PaRuX.Services
             long boardVisit = ConversationRevision;
             Conversation boardOwner = Conversation;
             var board = ChatCharacterReferencePolicy.ReadStoryboard(boardOwner);
+            if (command.Operation is ChatCharacterReferencePolicy.MoveStoryboardSceneBefore or ChatCharacterReferencePolicy.MoveNamedStoryboardSceneBefore)
+            {
+                MoveCharacterStoryboardSceneBefore(boardOwner, boardVisit, board, command);
+                return;
+            }
             if (command.Operation == ChatCharacterReferencePolicy.SwapNamedStoryboardScenes)
             {
                 SwapNamedCharacterStoryboardScenes(boardOwner, boardVisit, board, command);
@@ -2512,6 +2527,9 @@ namespace PaRuX.Services
             "Questo storyboard ha una generazione interrotta salvata. Riprendi la generazione dello storyboard oppure scrivi Scarta la generazione salvata dello storyboard prima di proseguire.");
 
         private static string StoryHelp() => StoryHelpBase() + "\n\n" + T(
+            "Say Move storyboard scene 2 before scene 5 to move an existing scene by its anchor without changing the media. You can also use two exact, unique quoted scene titles.",
+            "Scrivi Sposta la scena 2 dello storyboard prima della scena 5 per spostare una scena rispetto all’altra senza cambiare i media. Puoi usare anche due titoli esatti e univoci tra virgolette.")
+            + "\n\n" + T(
             "Say Compare storyboard scene named “Arrival” with scene named “Departure” to compare two saved scenes without opening their media.",
             "Scrivi Confronta la scena dello storyboard intitolata «Arrivo» con la scena intitolata «Partenza» per confrontare due scene salvate senza aprire i media.")
             + "\n\n" + T(

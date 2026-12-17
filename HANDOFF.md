@@ -1,3 +1,8 @@
+## 2026-12-17 — Move a saved storyboard scene relative to its anchor
+
+- BIC-13: `Move storyboard scene 2 before scene 5` and its Italian counterpart perform a structural move in exact saved ordinary pinned or text-only storyboards. Exact unique quoted titles also work. Preserve identities, revisions, other scenes, rendered media and previous order via existing undo. Reject no-op or ambiguous/stale and retired moves, and protect the pinned scope against any concurrent resume admission. No model or media reads/renders.
+- Validation: 60/60 focused linked checks including six exact temporary SQLite save/reopen/retirement fixtures; 42 existing passed and new route invariant failed on the parent. Seven production sources parse; active execution-plan contract 7/7. Live WinUI, Android sync and media playback/rendering: NOT RUN.
+
 ## 2026-12-17 — Reuse an exact managed document for import retries
 
 - BIC-08: Compare bounded bytes under the current import visit against only the available ordinary same-name file in the managed collection. A match is reported as reused rather than copied; different or inadmissible observations do not grant reuse or overwrite another file. An all-reused batch can retry the existing index registration/acknowledgment flow, not claim completion.

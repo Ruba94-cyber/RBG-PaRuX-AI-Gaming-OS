@@ -49,6 +49,13 @@ internal static class TextStoryboardPlanning
             return null;
 
         var (before, closed) = ReadTextStoryboard(owner);
+        RelativeSceneMove? relativeMove = null;
+        if (command.Operation is MoveStoryboardSceneBefore or MoveNamedStoryboardSceneBefore)
+        {
+            if (before is null || BindStoryboardMoveBefore(before, command) is not { } move) return null;
+            relativeMove = move;
+            command = new("move", string.Empty, move.From, move.Destination);
+        }
         if (command.Operation == SwapNamedStoryboardScenes)
         {
             if (before is null || BindNamedStoryboardSwap(before, command) is not { } pair) return null;
@@ -149,6 +156,7 @@ internal static class TextStoryboardPlanning
         var projected = new Conversation { Id = owner.Id, Messages = owner.Messages.Append(marker).ToList() };
         var (after, closedAfter) = ReadTextStoryboard(projected);
         if (Same(before, after) && closed == closedAfter) return null;
+        if (relativeMove is not null && !MatchesRelativeMoveProjection(before!, after, relativeMove, id)) return null;
         if (command.Operation == TextStoryStartCommand && (after?.ScopeId != id || after.Scenes.Count != 0))
             return null;
         if ((command.Operation is "scene" or "duplicate") && (after is null || after.Scenes.Count != before!.Scenes.Count + 1))

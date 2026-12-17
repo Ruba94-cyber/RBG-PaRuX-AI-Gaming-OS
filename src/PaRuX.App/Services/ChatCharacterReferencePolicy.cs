@@ -142,6 +142,7 @@ internal static class ChatCharacterReferencePolicy
         if (TryStoryboardInsertFollowUp(trimmed) is { } insert) return (Story, insert);
         if (TryStoryboardDuplicateFollowUp(trimmed) is { } duplicate) return (Story, duplicate);
         if (TryStoryboardSceneTitleFollowUp(trimmed) is { } sceneTitle) return (Story, sceneTitle);
+        if (TryStoryboardMoveBeforeFollowUp(trimmed) is { } relativeMove) return (Story, relativeMove);
         if ((TryNamedStoryboardSwapFollowUp(trimmed) ?? TrySceneSwapFollowUp(trimmed)) is { } swap) return (Story, swap);
         if (TryScenePromptFollowUp(trimmed) is { } scenePrompt) return (Story, scenePrompt);
         if (IsReopenStoryFollowUp(trimmed)) return (Story, "reopen");
@@ -966,6 +967,28 @@ internal static class ChatCharacterReferencePolicy
         text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
         && (text.Length == prefix.Length || char.IsWhiteSpace(text[prefix.Length]));
 
+    internal const string MoveStoryboardSceneBefore = "move-before";
+    internal const string MoveNamedStoryboardSceneBefore = "move-before-named";
+    private const string MoveNamedSceneEnglish = "move storyboard scene named ";
+    private const string MoveNamedSceneItalian = "sposta la scena dello storyboard intitolata ";
+    private static readonly Regex NumberedMoveBefore = new(
+        @"\A(?:move storyboard scene (?<from>[0-9]{1,2}) before scene (?<anchor>[0-9]{1,2})|sposta la scena (?<from>[0-9]{1,2}) dello storyboard prima della scena (?<anchor>[0-9]{1,2}))\.?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    internal static bool IsStoryboardMoveBeforeCommand(string command) =>
+        HasCommandPrefix(command, MoveStoryboardSceneBefore) || HasCommandPrefix(command, MoveNamedStoryboardSceneBefore);
+
+    private static string? TryStoryboardMoveBeforeFollowUp(string text)
+    {
+        int prefix = PrefixLength(text, MoveNamedSceneEnglish, MoveNamedSceneItalian);
+        if (prefix > 0 && prefix < text.Length && MatchingSceneQuote(text[prefix]) != default && !text.EndsWith('?'))
+            return IsBoundedLine(text, 320) ? MoveNamedStoryboardSceneBefore + " " + text : MoveNamedStoryboardSceneBefore;
+        if (!IsBoundedLine(text, 96)) return null;
+        Match match = NumberedMoveBefore.Match(text);
+        return match.Success ? FormattableString.Invariant($"{MoveStoryboardSceneBefore} {match.Groups["from"].Value} {match.Groups["anchor"].Value}")
+            : null;
+    }
+
     internal const string SwapNamedStoryboardScenes = "swap-scenes-named";
     private const string SwapNamedStoryboardScenesEnglish = "swap storyboard scenes named ";
     private const string SwapNamedStoryboardScenesItalian = "scambia le scene dello storyboard intitolate ";
@@ -992,8 +1015,9 @@ internal static class ChatCharacterReferencePolicy
     {
         var invalid = new StoryCommand("invalid", string.Empty);
         bool swap = operation == SwapNamedStoryboardScenes;
-        string english = swap ? SwapNamedStoryboardScenesEnglish : CompareNamedStoryboardScenesEnglish;
-        string italian = swap ? SwapNamedStoryboardScenesItalian : CompareNamedStoryboardScenesItalian;
+        bool move = operation == MoveNamedStoryboardSceneBefore;
+        string english = swap ? SwapNamedStoryboardScenesEnglish : move ? MoveNamedSceneEnglish : CompareNamedStoryboardScenesEnglish;
+        string italian = swap ? SwapNamedStoryboardScenesItalian : move ? MoveNamedSceneItalian : CompareNamedStoryboardScenesItalian;
         int prefix = PrefixLength(text, english, italian);
         if (prefix == 0 || text.Length == prefix || !IsBoundedLine(text, 320)) return invalid;
         var rest = text.AsSpan(prefix);
@@ -1001,6 +1025,7 @@ internal static class ChatCharacterReferencePolicy
         if (end == default) return invalid;
         int close = rest[1..].IndexOf(end) + 1;
         string separator = swap ? (prefix == english.Length ? " and " : " e ")
+            : move ? (prefix == english.Length ? " before scene named " : " prima della scena intitolata ")
             : (prefix == english.Length ? " with scene named " : " con la scena intitolata ");
         if (close < 2 || !TryReadQuotedSceneTitle(rest[..(close + 1)], out string first)
             || !rest[(close + 1)..].StartsWith(separator, StringComparison.OrdinalIgnoreCase)) return invalid;
@@ -1733,9 +1758,9 @@ internal static class ChatCharacterReferencePolicy
         if (fields.Length == 0) return new("show", string.Empty);
         string command = fields[0].ToLowerInvariant();
         string value = fields.Length == 2 ? fields[1].Trim() : string.Empty;
-        if (command is CompareNamedStoryboardScenes or SwapNamedStoryboardScenes)
+        if (command is CompareNamedStoryboardScenes or SwapNamedStoryboardScenes or MoveNamedStoryboardSceneBefore)
             return !input.Any(char.IsControl) ? ParseNamedStoryboardScenePair(value, command) : new("invalid", string.Empty);
-        if (command == CompareStoryboardScenes)
+        if (command is CompareStoryboardScenes or MoveStoryboardSceneBefore)
         {
             string[] ordinals = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             return !input.Any(char.IsControl) && ordinals.Length == 2
@@ -2192,6 +2217,47 @@ internal static class ChatCharacterReferencePolicy
 
     // A single history marker binds both reviewed positions, identities and revisions.
     // Replayed or reordered histories cannot silently substitute a different scene.
+    internal sealed record RelativeSceneMove(Scene Source, Scene Anchor, int From, int AnchorPosition, int Destination)
+    {
+        internal IReadOnlyList<Scene> Project(Storyboard board)
+        {
+            var scenes = board.Scenes.ToList();
+            scenes.RemoveAt(From - 1);
+            scenes.Insert(Destination - 1, Source);
+            return scenes;
+        }
+    }
+
+    internal static RelativeSceneMove? BindStoryboardMoveBefore(Storyboard board, StoryCommand command)
+    {
+        var pair = command.Operation switch
+        {
+            MoveStoryboardSceneBefore => (command.Number, command.Destination),
+            MoveNamedStoryboardSceneBefore => ResolveNamedStoryboardScenePair(board, command),
+            _ => null
+        };
+        return pair is { } ordinals ? MakeStoryboardMoveBefore(board, ordinals.Item1, ordinals.Item2) : null;
+    }
+
+    internal static RelativeSceneMove? MakeStoryboardMoveBefore(Storyboard board, int from, int anchorPosition)
+    {
+        if (!LocalStoryboardRenderArchive.IsCanonicalId(board.ScopeId) || from == anchorPosition
+            || NumberedScene(board, from) is not { } source || NumberedScene(board, anchorPosition) is not { } anchor
+            || !LocalStoryboardRenderArchive.IsCanonicalId(source.Id) || !LocalStoryboardRenderArchive.IsCanonicalId(source.RevisionId)
+            || !LocalStoryboardRenderArchive.IsCanonicalId(anchor.Id) || !LocalStoryboardRenderArchive.IsCanonicalId(anchor.RevisionId))
+            return null;
+        int destination = from < anchorPosition ? anchorPosition - 1 : anchorPosition;
+        return destination == from ? null : new(source, anchor, from, anchorPosition, destination);
+    }
+
+    internal static bool MatchesRelativeMoveProjection(Storyboard reviewed, Storyboard? projected,
+        RelativeSceneMove move, string markerId) =>
+        MakeStoryboardMoveBefore(reviewed, move.From, move.AnchorPosition) == move
+        && projected is not null && projected.Title == reviewed.Title && projected.ScopeId == reviewed.ScopeId
+        && projected.ReopenedById == reviewed.ReopenedById && projected.UndoRemoval is null && projected.UndoPromptEdit is null
+        && projected.UndoMove == new MovedScene(move.Source, move.From - 1, move.Destination - 1, markerId)
+        && projected.Scenes.SequenceEqual(move.Project(reviewed));
+
     internal static (StoryboardChangeAdmission Admission, StorySceneSwapReceipt? Receipt) PrepareSceneSwap(
         Conversation chat, Storyboard board, int first, int second, ChatAttachment? pin, string? digest,
         StoryRenderResumeTicket? resume)
