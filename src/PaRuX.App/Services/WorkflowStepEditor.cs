@@ -218,6 +218,7 @@ internal static class WorkflowStepEditor
             string position = T("Step ", "Passaggio ") + (i + 1);
             string? summary = null;
             string? unchangedReferenceNotice = null;
+            string? unchangedWiringNotice = null;
             if (i >= before.Count || i >= after.Count)
             {
                 bool newStepExists = i < after.Count;
@@ -260,22 +261,17 @@ internal static class WorkflowStepEditor
                 }
                 else
                 {
-                    // An unchanged list of positions can still refer to different
-                    // saved text after editing or replacing a predecessor. This
-                    // compares only direct targets, not persistent step identity.
-                    int[] changedTargets = after[i].DependsOnStepIndexes.Where(target =>
-                        !SameSavedText(before[target], after[target])).ToArray();
-                    if (changedTargets.Length > 0)
-                    {
-                        const int shownTargets = 8;
-                        string numbers = string.Join(", ", changedTargets.Take(shownTargets).Select(index => index + 1));
-                        if (changedTargets.Length > shownTargets)
-                            numbers += T(" and ", " e ") + (changedTargets.Length - shownTargets) + T(" more", " altri");
-                        unchangedReferenceNotice = T(
+                    // The same positional inputs can point to changed saved text or
+                    // changed wiring. Only compare direct inputs, not runtime outputs
+                    // or persistent step identity.
+                    unchangedReferenceNotice = DescribeChangedInputTargets(after[i].DependsOnStepIndexes,
+                        target => !SameSavedText(before[target], after[target]), T(
                             "dependency positions and order unchanged; saved text changed at input steps: ",
-                            "posizioni e ordine delle dipendenze invariati; testo salvato modificato nei passaggi di input: ")
-                            + numbers + ".";
-                    }
+                            "posizioni e ordine delle dipendenze invariati; testo salvato modificato nei passaggi di input: "));
+                    unchangedWiringNotice = DescribeChangedInputTargets(after[i].DependsOnStepIndexes,
+                        target => !before[target].DependsOnStepIndexes.SequenceEqual(after[target].DependsOnStepIndexes), T(
+                            "dependency positions and order unchanged; input steps changed their own dependency positions or order: ",
+                            "posizioni e ordine delle dipendenze invariati; i passaggi di input hanno cambiato le proprie posizioni o il proprio ordine delle dipendenze: "));
                 }
                 if (fields.Count > 0) summary = string.Join(", ", fields);
             }
@@ -283,6 +279,8 @@ internal static class WorkflowStepEditor
                 text.AppendLine().Append(position).Append(": ").Append(summary);
             if (unchangedReferenceNotice != null)
                 text.AppendLine().Append(position).Append(": ").Append(unchangedReferenceNotice);
+            if (unchangedWiringNotice != null)
+                text.AppendLine().Append(position).Append(": ").Append(unchangedWiringNotice);
         }
         if (text.Length == reported)
             text.AppendLine().Append(T("No step fields changed.", "Nessun campo dei passaggi è cambiato."));
@@ -296,6 +294,17 @@ internal static class WorkflowStepEditor
                 "Some value pairs could not be shown safely within the comparison limits. Inspect each saved version to review its steps.",
                 "Alcune coppie di valori non possono essere mostrate in sicurezza entro i limiti del confronto. Ispeziona ogni versione salvata per controllarne i passaggi."));
         return text.ToString();
+
+        string? DescribeChangedInputTargets(IEnumerable<int> targets, Func<int, bool> changed, string prefix)
+        {
+            int[] changedTargets = targets.Where(changed).ToArray();
+            if (changedTargets.Length == 0) return null;
+            const int shownTargets = 8;
+            string numbers = string.Join(", ", changedTargets.Take(shownTargets).Select(index => index + 1));
+            if (changedTargets.Length > shownTargets)
+                numbers += T(" and ", " e ") + (changedTargets.Length - shownTargets) + T(" more", " altri");
+            return prefix + numbers + ".";
+        }
 
         static bool SameSavedText(WorkflowStepTemplate first, WorkflowStepTemplate second) =>
             string.Equals(first.Name, second.Name, StringComparison.Ordinal)

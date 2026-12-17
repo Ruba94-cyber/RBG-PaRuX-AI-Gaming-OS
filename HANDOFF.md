@@ -1,3 +1,8 @@
+## 2026-12-17 — Compare direct saved input wiring between workflow versions
+
+- PRX-AUTO: When a step retains the same direct dependencies, the exact version comparison distinguishes changed saved text in those inputs from a change in their own dependency positions or order. Output is bounded and labels direct evidence only. No raw detail, transitive runtime inference, save, dispatch or mutation was added.
+- Validation against the patch on source matching 4dd57c1: 34/34 exact managed saved comparison, view wiring and policy checks versus 32/34 on the prior implementation. Seven plan contracts passed. Native WinUI, actual authoring and live workflows: NOT RUN.
+
 ## 2026-12-17 — Rebuild ordinary history for every portable Chat import
 
 - BIC-15: Every portable Chat restore first reconstructs the known retained-history schema instead of trusting a plain legacy database whose private tables happen to be absent. Private or ambiguous rows, unrelated references and historical deleted fragments do not enter the new DB. The result count reflects admitted rows, not the manifest's raw declaration. Local-only rollback remains byte-preserving.

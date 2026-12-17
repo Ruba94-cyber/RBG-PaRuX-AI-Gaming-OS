@@ -180,6 +180,39 @@ public sealed class WorkflowSavedVersionComparisonTests
             : "Step 3: dependency positions or order", reordered);
     }
 
+    [Theory]
+    [InlineData(false, "Step 4: dependency positions and order unchanged; input steps changed their own dependency positions or order: 3.")]
+    [InlineData(true, "Passaggio 4: posizioni e ordine delle dipendenze invariati; i passaggi di input hanno cambiato le proprie posizioni o il proprio ordine delle dipendenze: 3.")]
+    public void An_ancestor_comparison_identifies_changed_direct_input_wiring_without_guessing_transitive_outputs(
+        bool italian, string expected)
+    {
+        var previous = Snapshot(Prior, null, 1);
+        var middle = Snapshot(Next, Prior, 2);
+        var newer = Snapshot(new string('c', 32), Next, 3);
+        foreach (WorkflowDto row in new[] { previous, middle, newer })
+        {
+            row.Steps.Add(new() { Goal = "Consumer", DependsOnStepIndexes = [2, 0] });
+            row.Steps.Add(new() { Goal = "Indirect consumer", DependsOnStepIndexes = [3] });
+        }
+        newer.Steps[2].DependsOnStepIndexes = [1, 0];
+        WorkflowDto[] history = [newer, middle, previous];
+
+        string summary = Assert.IsType<string>(
+            WorkflowStepEditor.CompareSavedAncestorVersions(history, newer, previous, italian));
+        Assert.Contains(expected, summary);
+        Assert.DoesNotContain(italian ? "Passaggio 5:" : "Step 5:", summary);
+        Assert.DoesNotContain("Consumer", summary);
+        Assert.Contains(expected,
+            WorkflowStepEditor.CompareSavedAncestorVersions(history, newer, previous, italian, showValues: true));
+        Assert.Equal(new[] { 2, 0 }, newer.Steps[3].DependsOnStepIndexes);
+
+        // A direct change to the consumer's own input order takes precedence.
+        newer.Steps[3].DependsOnStepIndexes = [0, 2];
+        string reordered = Assert.IsType<string>(
+            WorkflowStepEditor.CompareSavedAncestorVersions(history, newer, previous, italian));
+        Assert.DoesNotContain(expected, reordered);
+    }
+
     [Fact]
     public void The_notice_preserves_the_saved_input_order_and_bounds_its_target_list()
     {
