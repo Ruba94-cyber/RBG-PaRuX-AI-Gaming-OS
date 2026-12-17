@@ -1,3 +1,8 @@
+## 2026-12-17 — Retain recovery cancellation across resumed video clips
+
+- BIC-13: Startup recovery of an already finished clip passes the combined job and recovery token through extraction, preparation and remaining clips under the existing execution gate. It rechecks admission before completing. A recovery-only stop remains distinct from explicit job cancellation and does not publish late work. The separate already-running reattach route is unchanged.
+- Validation against the patch on 55be1cb: 8/8 committed exact managed helper and service wiring cases; a separate extraction of the prior admission body reproduced 3/5 failures versus 5/5 with the linked token. Seven plan contracts and changed source syntax passed. Full service, loopback ComfyUI fixture, native host and actual rendering: NOT RUN.
+
 ## 2026-12-17 — Keep the publisher's Trending order in Simple review
 
 - BIC-16: The existing [official Trending sort](https://huggingface.co/docs/huggingface_hub/en/package_reference/hf_api) now retains bounded original repository positions including gaps. Simple reviews eligible ranked rows first instead of treating lifetime downloads as the Trending order. An exact manual refresh of a row never invents or refreshes Trending position, and legacy rows remain reviewable at the end. Rank is discovery evidence, not capability, speed, proof or AUTO authority.

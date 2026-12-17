@@ -1093,22 +1093,11 @@ public sealed class MediaJobService
                 {
                     if (entry.Status.Type == "video")
                     {
-                        // The remaining clips run like a live run: under the execution gate and the job's own cancel token,
-                        // so a user cancel or the gaming hard-off stops them instead of letting them finish.
-                        using var admission = CancellationTokenSource.CreateLinkedTokenSource(
-                            entry.Cancellation.Token, recoveryToken);
-                        await _executionGate.WaitAsync(admission.Token).ConfigureAwait(false);
-                        try
-                        {
-                            admission.Token.ThrowIfCancellationRequested();
-                            if (entry.Work?.StopRequested == true) return;
-                            Complete(entry, await CompleteRecoveredVideoAsync(entry, comfy, probe.PromptId,
-                                probe.OutputPath, -1, entry.Cancellation.Token, probe.ClientId).ConfigureAwait(false));
-                        }
-                        finally
-                        {
-                            _executionGate.Release();
-                        }
+                        await MediaStartupContinuation.RunAsync(_executionGate,
+                            entry.Cancellation.Token, recoveryToken, () => entry.Work?.StopRequested == true,
+                            token => CompleteRecoveredVideoAsync(entry, comfy, probe.PromptId,
+                                probe.OutputPath, -1, token, probe.ClientId),
+                            recovered => Complete(entry, recovered)).ConfigureAwait(false);
                     }
                     else
                         Complete(entry, CollectOutput(entry, probe.OutputPath, recoveryToken));
