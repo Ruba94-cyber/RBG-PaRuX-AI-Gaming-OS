@@ -324,9 +324,17 @@ internal static class RuntimeGpuMemoryBudget
         RuntimeHardwareProfile hardware,
         GpuPerformanceTelemetrySnapshot? snapshot,
         DateTime nowUtc,
-        out long? usedBytes)
+        out long? usedBytes) => TryResolveAvailableDedicatedGpuBytes(hardware, snapshot, nowUtc, out usedBytes, out _);
+
+    internal static long? TryResolveAvailableDedicatedGpuBytes(
+        RuntimeHardwareProfile hardware,
+        GpuPerformanceTelemetrySnapshot? snapshot,
+        DateTime nowUtc,
+        out long? usedBytes,
+        out DateTime? dxgiObservedUtc)
     {
         usedBytes = null;
+        dxgiObservedUtc = null;
         if (!hardware.AcceleratorEligible
             || hardware.UsesSharedSystemMemoryAsPrimary
             || hardware.DedicatedVideoMemoryBytes <= 0)
@@ -356,7 +364,7 @@ internal static class RuntimeGpuMemoryBudget
             // AMD/Intel discrete: the dedicated total is not free capacity. Use the OS video-memory
             // budget (DXGI QueryVideoMemoryInfo), matched to exactly one adapter; anything else is
             // unknown (0). Shared UMA capacity is handled via RAM, not here.
-            return ResolveDxgiBudgetFreeBytes(hardware, snapshot, nowUtc, out usedBytes);
+            return ResolveDxgiBudgetFreeBytes(hardware, snapshot, nowUtc, out usedBytes, out dxgiObservedUtc);
         }
 
         GpuPerformanceTelemetryDto[] matches = candidates.ToArray();
@@ -395,9 +403,11 @@ internal static class RuntimeGpuMemoryBudget
     /// are zero or duplicate, or the budget is non-positive. Advisory, not a reservation.
     /// </summary>
     private static long? ResolveDxgiBudgetFreeBytes(
-        RuntimeHardwareProfile hardware, GpuPerformanceTelemetrySnapshot snapshot, DateTime nowUtc, out long? usedBytes)
+        RuntimeHardwareProfile hardware, GpuPerformanceTelemetrySnapshot snapshot, DateTime nowUtc,
+        out long? usedBytes, out DateTime? observedUtc)
     {
         usedBytes = null;
+        observedUtc = null;
         uint vendorId = hardware.Vendor.ToLowerInvariant() switch { "amd" => 0x1002u, "intel" => 0x8086u, _ => 0u };
         if (vendorId == 0 || string.IsNullOrWhiteSpace(hardware.AdapterName) || snapshot.AdapterMemory is null
             || hardware.SelectedDxgiLuid is not long luid || luid == 0
@@ -415,7 +425,9 @@ internal static class RuntimeGpuMemoryBudget
             return null;
 
         TimeSpan age = nowUtc - selected.SampledUtc;
-        if (age < TimeSpan.Zero || age > CachedGpuPerformanceTelemetrySnapshotProvider.MaximumSampleAge
+        if (nowUtc.Kind != DateTimeKind.Utc || snapshot.ObservedUtc.Kind != DateTimeKind.Utc
+            || selected.SampledUtc.Kind != DateTimeKind.Utc
+            || age < TimeSpan.Zero || age > CachedGpuPerformanceTelemetrySnapshotProvider.MaximumSampleAge
             || selected.BudgetBytes < 0 || selected.CurrentUsageBytes < 0 || selected.DedicatedBytes <= 0
             || selected.SystemDedicatedUsageBytes is not long systemUsage || systemUsage < 0)
             return null; // no trusted system-wide usage: never report per-process-only headroom
@@ -428,6 +440,10 @@ internal static class RuntimeGpuMemoryBudget
         // Only the system-wide counter can be shown as whole-adapter usage.
         if (systemUsage >= selected.CurrentUsageBytes)
             usedBytes = systemUsage;
+        // Carry the oldest input of the admitted observation. A later status
+        // check cannot renew either the snapshot or this selected adapter row.
+        if (selected.BudgetBytes > 0 || usedBytes is not null)
+            observedUtc = selected.SampledUtc <= snapshot.ObservedUtc ? selected.SampledUtc : snapshot.ObservedUtc;
         // A zero/unavailable budget is not measured exhaustion. It prevents
         // admission even when the independently scoped PDH usage is credible.
         if (selected.BudgetBytes == 0) return null;

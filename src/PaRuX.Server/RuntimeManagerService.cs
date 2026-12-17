@@ -84,9 +84,10 @@ public sealed class RuntimeManagerService
         GpuPerformanceTelemetrySnapshot? snapshot = await _gpuTelemetryProvider.GetSnapshotAsync(ct).ConfigureAwait(false);
         DateTime statusCheckedUtc = DateTime.UtcNow;
         long? freeBytes = RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(
-            hardware, snapshot, statusCheckedUtc, out long? usedBytes);
-        if ((freeBytes is not null || usedBytes is not null) && hardware.Vendor is ("amd" or "intel"))
-            observeHeadroom?.Invoke(new(hardware, freeBytes, statusCheckedUtc) { SystemDedicatedUsageBytes = usedBytes });
+            hardware, snapshot, statusCheckedUtc, out long? usedBytes, out DateTime? dxgiObservedUtc);
+        if (observeHeadroom is not null
+            && RuntimeSelectedDedicatedHeadroom.FromMetrics(hardware, freeBytes, usedBytes, dxgiObservedUtc) is { } witness)
+            observeHeadroom(witness);
         string? usedSource = usedBytes is null ? null : hardware.Vendor.ToLowerInvariant() switch
         {
             "nvidia" => "nvidia-device-telemetry",

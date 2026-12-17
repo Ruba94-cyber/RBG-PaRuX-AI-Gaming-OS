@@ -10,6 +10,73 @@ public sealed class RuntimeDedicatedStatusBindingTests
     private const long GiB = 1024L * 1024 * 1024;
 
     [Theory]
+    [InlineData("amd", 0x1002u, true, false)]
+    [InlineData("intel", 0x8086u, false, false)]
+    [InlineData("amd", 0x1002u, true, true)]
+    [InlineData("intel", 0x8086u, false, true)]
+    public void Cached_exact_observation_is_not_renewed_at_status_reprojection(
+        string vendor, uint vendorId, bool olderRow, bool usageOnly)
+    {
+        const string name = "Fixture Discrete";
+        var profile = new RuntimeHardwareProfile(true, true, "text-vulkan", vendor, name,
+            16 * GiB, 0, 32 * GiB, false, "dxgi") { SelectedDxgiLuid = 11, SelectedDxgiDeviceId = 123 };
+        var inventory = new GpuInventoryStatus
+        {
+            Available = true, Source = "dxgi",
+            Adapters = [new GpuAdapterStatus
+            { VendorId = vendorId, DeviceId = 123, Name = name, DedicatedVideoMemoryBytes = 16 * GiB, DxgiLuid = 11 }]
+        };
+        DateTime oldest = Now.AddMilliseconds(-1900);
+        var adapter = new GpuAdapterMemorySample(vendorId, 123, name, 16 * GiB, usageOnly ? 0 : 8 * GiB,
+            GiB, olderRow ? oldest : Now.AddMilliseconds(-500), 11, 8 * GiB);
+        var snapshot = new GpuPerformanceTelemetrySnapshot(
+            olderRow ? Now.AddMilliseconds(-500) : oldest, [], [adapter]);
+        long? free = RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(profile, snapshot, Now,
+            out long? used, out DateTime? observedUtc);
+        Assert.Equal(usageOnly ? null : 0L, free);
+        Assert.Equal(8 * GiB, used);
+        Assert.Equal(oldest, observedUtc);
+        var witness = Assert.IsType<RuntimeSelectedDedicatedHeadroom>(
+            RuntimeSelectedDedicatedHeadroom.FromMetrics(profile, free, used, observedUtc));
+        var rootUsage = new RuntimeDedicatedVramUsage(8192, "windows-system-dedicated-usage");
+        var atLimit = RuntimeSelectedDedicatedHeadroom.BindStatus(witness, profile, inventory,
+            Now.AddMilliseconds(100), usageOnly ? null : 0, rootUsage);
+        Assert.Equal(usageOnly ? null : new RuntimeDedicatedVramHeadroom(0, oldest), atLimit.DedicatedHeadroom);
+        Assert.Equal(rootUsage, atLimit.Usage);
+
+        long? laterFree = RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(profile, snapshot,
+            Now.AddMilliseconds(50), out long? laterUsed, out DateTime? laterObservation);
+        Assert.Equal(free, laterFree);
+        Assert.Equal(used, laterUsed);
+        Assert.Equal(witness, RuntimeSelectedDedicatedHeadroom.FromMetrics(profile, laterFree, laterUsed, laterObservation));
+
+        var expired = RuntimeSelectedDedicatedHeadroom.BindStatus(witness, profile, inventory,
+            Now.AddMilliseconds(100).AddTicks(1), usageOnly ? null : 0, rootUsage);
+        Assert.Null(expired.DedicatedHeadroom);
+        Assert.Null(expired.FreeMib);
+        Assert.Null(expired.Usage);
+    }
+
+    [Theory]
+    [InlineData("row")]
+    [InlineData("snapshot")]
+    [InlineData("clock")]
+    public void Non_utc_dxgi_observation_cannot_supply_a_live_witness(string source)
+    {
+        const string name = "Fixture Discrete";
+        DateTime bad = DateTime.SpecifyKind(Now, DateTimeKind.Unspecified);
+        var profile = new RuntimeHardwareProfile(true, true, "text-vulkan", "amd", name,
+            16 * GiB, 0, 32 * GiB, false, "dxgi") { SelectedDxgiLuid = 11, SelectedDxgiDeviceId = 123 };
+        var sample = new GpuAdapterMemorySample(0x1002, 123, name, 16 * GiB, 10 * GiB, GiB,
+            source == "row" ? bad : Now, 11, 2 * GiB);
+        var snapshot = new GpuPerformanceTelemetrySnapshot(source == "snapshot" ? bad : Now, [], [sample]);
+        Assert.Null(RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(
+            profile, snapshot, source == "clock" ? bad : Now, out long? used, out DateTime? observedUtc));
+        Assert.Null(used);
+        Assert.Null(observedUtc);
+    }
+
+    [Theory]
     [InlineData("amd", 0x1002u, "same")]
     [InlineData("intel", 0x8086u, "same")]
     [InlineData("amd", 0x1002u, "different-selection")]

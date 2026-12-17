@@ -7,6 +7,12 @@ internal sealed record RuntimeSelectedDedicatedHeadroom(RuntimeHardwareProfile S
 {
     internal long? SystemDedicatedUsageBytes { get; init; }
 
+    internal static RuntimeSelectedDedicatedHeadroom? FromMetrics(RuntimeHardwareProfile hardware,
+        long? freeBytes, long? usedBytes, DateTime? dxgiObservedUtc) =>
+        (freeBytes is not null || usedBytes is not null) && dxgiObservedUtc is { Kind: DateTimeKind.Utc } observed
+            ? new(hardware, freeBytes, observed) { SystemDedicatedUsageBytes = usedBytes }
+            : null;
+
     internal static RuntimeDedicatedVramHeadroom? Bind(RuntimeSelectedDedicatedHeadroom? sample,
         RuntimeHardwareProfile selected, GpuInventoryStatus inventory, DateTime nowUtc) =>
         sample?.RemainingBudgetBytes is long bytes && bytes >= 0 && bytes <= selected.DedicatedVideoMemoryBytes
