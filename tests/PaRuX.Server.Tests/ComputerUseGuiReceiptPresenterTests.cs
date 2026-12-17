@@ -399,6 +399,29 @@ public sealed class ComputerUseGuiReceiptPresenterTests
         Assert.Contains("final checks 2 (2 failed)", line);
     }
 
+    [Theory]
+    [InlineData(0, 0, true, 0, 0, false)]
+    [InlineData(2, 2, true, 0, 0, false)]
+    [InlineData(0, 0, false, 2, 1, false)]
+    [InlineData(2, 2, false, 2, 1, false)]
+    [InlineData(2, 2, false, 0, 0, true)]
+    [InlineData(2, 1, false, 2, 1, true)]
+    public void Nonready_history_does_not_display_positive_readback_without_a_successful_check(
+        int checks, int failures, bool verified, int controls, int windows, bool displayed)
+    {
+        var root = JsonNode.Parse(Receipt(outcome: "unverified", ready: false))!.AsObject();
+        var summary = root["guiRunReceipt"]!.AsObject();
+        summary["finalReadbackChecks"] = checks;
+        summary["finalReadbackFailures"] = failures;
+        summary["finalControlReadbackVerified"] = verified;
+        summary["finalDistinctControlsVerified"] = controls;
+        summary["finalDistinctWindowsVerified"] = windows;
+
+        string? text = ComputerUseGuiReceiptPresenter.BuildLine("computer-use", root.ToJsonString());
+        Assert.Equal(displayed, text is not null);
+        if (displayed) Assert.Contains("GUI result unverified", text);
+    }
+
     [Fact]
     public void Unrealistic_action_or_check_counts_are_not_rendered()
     {

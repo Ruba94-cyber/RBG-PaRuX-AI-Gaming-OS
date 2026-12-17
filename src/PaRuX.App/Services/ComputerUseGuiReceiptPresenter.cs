@@ -233,6 +233,10 @@ namespace PaRuX.Services
                     || (hasFinalControls && finalWindows > finalControls)))
                     return null;
 
+                if (!ComputerUseActionDeliveryPolicy.HasConsistentFinalReadbackObservation(
+                    finalReadback, finalControls, finalWindows, checks, failures))
+                    return null;
+
                 string status = outcome switch
                 {
                     "ready_for_independent_verifier" =>

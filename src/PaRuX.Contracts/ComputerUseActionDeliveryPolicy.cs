@@ -26,6 +26,12 @@ public static class ComputerUseActionDeliveryPolicy
         && passedAssertions <= attempted && readbackChecks <= attempted
         && (requiresGuiTest || !finalReadbackVerified);
 
+    // One successful readback may cover several controls. A positive final
+    // observation still requires at least one successful recorded check.
+    internal static bool HasConsistentFinalReadbackObservation(
+        bool finalReadbackVerified, int distinctControls, int distinctWindows, int checks, int failures) =>
+        (!finalReadbackVerified && distinctControls == 0 && distinctWindows == 0) || failures < checks;
+
     public static bool IsConsistent(uint mask, int attempted, int delivered)
         => attempted is > 0 and <= MaximumActionOrdinals
         && delivered >= 0 && delivered <= attempted

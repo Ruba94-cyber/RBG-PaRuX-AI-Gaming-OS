@@ -603,6 +603,43 @@ public sealed class ComputerUseRunAttestationTests
         Assert.Null(ComputerUseRunAttestation.Sign(worker, "task", RunId, Stamp, CancelledAfterDelivery()));
     }
 
+    [Theory]
+    [InlineData(true, 0, 0, 0, false)]
+    [InlineData(true, 0, 2, 2, false)]
+    [InlineData(false, 1, 0, 0, false)]
+    [InlineData(false, 1, 2, 2, false)]
+    [InlineData(false, 0, 2, 2, true)]
+    [InlineData(false, 1, 2, 1, true)]
+    [InlineData(true, 1, 2, 1, true)]
+    public void Nonready_signed_readback_observation_requires_a_successful_check(
+        bool verified, int targets, int checks, int failures, bool accepted)
+    {
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var receipt = new ComputerUseGuiRunReceipt
+        {
+            SchemaVersion = 1, Outcome = "cancelled", ReasonCode = "execution_cancelled",
+            Assurance = "executor-reported-not-independently-attested",
+            GuiTestRequired = true, ActionsAttempted = 3, ActionsDelivered = 3, StepsTaken = 3,
+            UiAssertionsPassed = 1, FinalReadbackChecks = checks, FinalReadbackFailures = failures,
+            FinalDistinctControlsVerified = targets, FinalDistinctWindowsVerified = targets,
+            FinalControlReadbackVerified = verified
+        };
+        Assert.Equal(accepted, ComputerUseRunAttestation.Sign(signer, TaskId, RunId, Stamp, receipt) is not null);
+
+        // A legacy v1 receipt can have a valid signature over internally contradictory telemetry.
+        // Generate a fixture with an ephemeral key, without invoking the current admission check.
+        string payload = JsonSerializer.Serialize(receipt, Wire);
+        string signedInput = FormattableString.Invariant(
+            $"PaRuX.ComputerUse.WorkerOutcome.v1\n{TaskId}\n{RunId:N}\n{Stamp.ToUnixTimeSeconds()}\n{payload}");
+        byte[] signature = signer.SignData(System.Text.Encoding.UTF8.GetBytes(signedInput),
+            HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+        var legacy = new ComputerUseReceiptAttestation(1, RunId.ToString("N"), Stamp.ToUnixTimeSeconds(),
+            Convert.ToBase64String(signature));
+
+        Assert.Equal(accepted, ComputerUseRunAttestation.VerifyAcceptedEnvelope(
+            signer, TaskId, RunId, ActionEnvelope(receipt, legacy, null), Stamp, null));
+    }
+
     private static ComputerUseGuiRunReceipt CancelledAfterDelivery()
     {
         var trace = new ComputerUseGuiRunTrace();

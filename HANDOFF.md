@@ -1,3 +1,8 @@
+## 2026-12-17 — Require a recorded success behind positive final readback evidence
+
+- UAI-07: The worker signer, accepted-envelope verifier and redacted receipt presentation reject any positive verified final readback or distinct controls/windows with no successful check, even when the outcome is cancelled, incomplete or unverified. Honest failures and successful retries are unchanged. No execution, action authority, key policy or independent effect claim changed.
+- Validation against the patch on 39de7bf: 179/179 focused managed receipt, ephemeral ECDsa, policy and presentation cases, compared with 171/179 on the exact prior implementation. Seven plan contracts passed. Windows CNG, native receipt UI and independent Windows effects: NOT RUN.
+
 ## 2026-12-17 — Release Core's one-shot backup staging handles on failure
 
 - BIC-15: Fourteen existing Core backup stores use one unpooled destination helper, so the destination handle cannot return to a pool when SQLite fails during the copy. Source settings and locks, unrelated pools, restore and Incognito filtering remain unchanged. The static guard now names the replacement helper.

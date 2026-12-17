@@ -292,6 +292,9 @@ internal static class ComputerUseRunAttestation
             && r.FinalDistinctWindowsVerified <= r.FinalDistinctControlsVerified
             // Match the status and verifier boundaries: signing cannot turn
             // impossible distinct-target counters into trusted observations.
+            && ComputerUseActionDeliveryPolicy.HasConsistentFinalReadbackObservation(
+                r.FinalControlReadbackVerified, r.FinalDistinctControlsVerified, r.FinalDistinctWindowsVerified,
+                r.FinalReadbackChecks, r.FinalReadbackFailures)
             && r.FinalDistinctControlsVerified <= r.UiAssertionsPassed
             && (r.GuiTestRequired || r.FinalDistinctControlsVerified == 0)
             && (!r.GuiTestRequired || !r.ReadyForIndependentVerifier || r.FinalDistinctWindowsVerified > 0)
