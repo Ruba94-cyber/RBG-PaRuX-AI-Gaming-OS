@@ -1,3 +1,9 @@
+## 2026-12-17 — Check diagonal clearance when verifying a round STL bore
+
+The existing round-bore confirmation now samples diagonal rays near both opening bounds. Synthetic CSG proves that equal-volume oblique ellipses which matched all old cardinal witnesses are refused, while the circular control is accepted. Focused builder/geometry checks: 26/26 versus 24/26 exact prior. Production managed resize/restoration for centered/offset plates and a two-hole raised stand: 4/4 on both versions; flat-bed cable clip: 1/1 from unchanged builder. Release-plan contracts: 7/7. Live Chat/3D UI, Windows, slicer and printer: NOT RUN.
+
+Base `1a48d759d`.
+
 ## 2026-12-17 — Reject explicit provider stream errors in benchmark evidence
 
 The existing comparison scanner now withholds valid-cell evidence for dispatched data-bearing SSE error events, including case aliases, after DONE or when the stream ends before dispatch. Ordinary diagnostics and timing still exclude these payloads. Exact embedded PowerShell scanner and cell fixtures: 263/263; prior suite 254/254 and the expanded suite reproduces the earlier false-positive. Release-plan contracts: 7/7. Live providers, model benchmarks and native Windows: NOT RUN.

@@ -26,14 +26,23 @@ internal static class PrintableBoreEvidence
         double removed = before.VolumeMm3 - after.VolumeMm3;
         if (!double.IsFinite(removed) || removed < expected * 0.75 || removed > expected * 1.25) return false;
 
-        // A 0.35 mm radial band at four axes bounds the bore more tightly than volume alone.
-        // Another ring of rays further out checks that the surrounding wall remains present.
+        // A 0.35 mm radial band at eight angles checks more than removed volume.
+        // In particular, an oblique elliptical opening can match every cardinal ray.
+        // The further-out cardinal ring still checks the surrounding material.
         float inside = (float)(radius - 0.35), outside = (float)(radius + 0.35), wall = (float)(radius + 1);
+        const float diagonal = 0.70710678118f;
+        float innerDiagonal = inside * diagonal, outerDiagonal = outside * diagonal;
+        Vector2 jitter = new(0.027f, -0.019f);
+        const int openingRayCount = 9;
         Vector2[] rays =
         [
             new(0.113f, 0.071f), new(inside, 0.043f), new(-inside, 0.071f),
             new(0.071f, inside), new(0.043f, -inside),
+            new Vector2(innerDiagonal, innerDiagonal) + jitter, new Vector2(-innerDiagonal, innerDiagonal) + jitter,
+            new Vector2(innerDiagonal, -innerDiagonal) + jitter, new Vector2(-innerDiagonal, -innerDiagonal) + jitter,
             new(outside, 0.043f), new(-outside, 0.071f), new(0.071f, outside), new(0.043f, -outside),
+            new Vector2(outerDiagonal, outerDiagonal) + jitter, new Vector2(-outerDiagonal, outerDiagonal) + jitter,
+            new Vector2(outerDiagonal, -outerDiagonal) + jitter, new Vector2(-outerDiagonal, -outerDiagonal) + jitter,
             new(wall, 0.113f), new(-wall, 0.113f), new(0.113f, wall), new(0.113f, -wall)
         ];
         Vector2 relative = boreCenter - before.WorldCenter;
@@ -43,7 +52,7 @@ internal static class PrintableBoreEvidence
         Vector2 delta = before.WorldCenter - after.WorldCenter;
         for (int i = 0; i < rays.Length; i++) rays[i] += delta;
         bool[] revised = Hits(after.Stl, rays, ct);
-        return original.All(hit => hit) && !revised.Take(5).Any(hit => hit) && revised.Skip(5).All(hit => hit);
+        return original.All(hit => hit) && !revised.Take(openingRayCount).Any(hit => hit) && revised.Skip(openingRayCount).All(hit => hit);
     }
 
     private static bool[] Hits(byte[] stl, Vector2[] points, CancellationToken ct)
