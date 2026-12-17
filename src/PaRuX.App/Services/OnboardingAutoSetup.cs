@@ -216,7 +216,8 @@ namespace PaRuX.Services
         /// agrees, starts the pinned plan. Call ensureAdmission after consent and before queuing.
         /// Returns the download ids, or null when the user declined.</summary>
         Task<IReadOnlyList<string>?> ReviewLicenceAndStartAsync(ModelDownloadPlan plan, ModelQuantChoice choice,
-            IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles, Func<Task> ensureAdmissionAsync, CancellationToken ct);
+            IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles,
+            Func<Func<CancellationToken, Task<FirstModelAdvice>>?, Task> ensureAdmissionAsync, CancellationToken ct);
         Task<IReadOnlyList<ModelDownloadStatus>> ListDownloadsAsync(CancellationToken ct);
         Task<IReadOnlyList<ModelDownloadStatus>> ListReviewedDownloadsAsync(AutoSetupDownloadOwner owner, CancellationToken ct);
         Task<ChatRoutingPreferenceDto?> ReadReviewedChatPreferenceAsync(AutoSetupDownloadOwner owner, CancellationToken ct);
@@ -431,6 +432,30 @@ namespace PaRuX.Services
             // A projector is also transferred by Core; a general-chat model pin cannot authorize an extra file.
             && plan.Projector == null
             && MatchesPublisherInventory(model, plan.Parts.Select(part => (part.RepoFilePath, part.SizeBytes, part.Sha256)));
+
+        internal static bool CurrentAdviceStillOffersReviewedArtifact(FirstModelAdvice? current, string reviewedRepoId,
+            DateTime? reviewedCatalogueUtc, DateTime? reviewedPublisherUtc, string? reviewedLicense,
+            ModelQuantChoice choice, ModelDownloadPlan plan,
+            DateTimeOffset now)
+        {
+            if (current is not { DiscoveryFirst: true, DiscoveryLastSuccessUtc: { } latestCatalogue, Candidates: not null }
+                || reviewedCatalogueUtc is not { } priorCatalogue || latestCatalogue < priorCatalogue
+                || reviewedPublisherUtc is not { } priorPublisher)
+                return false;
+
+            // Require one current eligible advice row for this publisher, not
+            // the new default recommendation (which might be a different model).
+            // Exact case matters for the selected publisher request; aliases
+            // still count when detecting ambiguity.
+            FirstModelCandidate[] matches = RankedCandidates(current, now).Where(row =>
+                string.Equals(row.Model.HuggingFaceRepoId, reviewedRepoId, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            return matches is [var match] && match.Model.HuggingFaceRepoId == reviewedRepoId
+                && match.Model.ProviderObservedUtc is { } latestPublisher && latestPublisher >= priorPublisher
+                && string.Equals(match.Model.ChosenQuant, choice.Quantization, StringComparison.OrdinalIgnoreCase)
+                && match.Model.EstimatedSizeBytes == choice.SizeBytes
+                && string.Equals(match.Model.DeclaredLicense, reviewedLicense, StringComparison.Ordinal)
+                && PlanMatchesPublisherInventory(match.Model, choice, plan);
+        }
 
         internal static bool CanAdmitMeasuredFit(AutoSetupFit fit) =>
             fit is AutoSetupFit.Fits or AutoSetupFit.Tight;
@@ -671,6 +696,10 @@ namespace PaRuX.Services
             "The local Core cannot enforce the discovered publisher file pins; no download was attempted. "
             + "Update PaRuX Core or choose a model manually in Model Hub.";
 
+        internal const string DiscoveryAdviceChangedMessage =
+            "Current discovery advice no longer confirms the exact reviewed publisher files; no download was attempted. "
+            + "Refresh public model metadata or choose a model manually in Model Hub.";
+
         internal const string DiscoveryPlanChangedMessage =
             "The current download plan does not match the discovered publisher revision and files; no download was attempted. "
             + "Refresh public model metadata or choose a model manually in Model Hub.";
@@ -891,6 +920,9 @@ namespace PaRuX.Services
             string reviewedSetName = choice.SetName;
             string? reviewedDirectory = choice.Directory;
             string reviewedQuantization = choice.Quantization;
+            DateTime? reviewedCatalogueUtc = advice.DiscoveryLastSuccessUtc;
+            DateTime? reviewedPublisherUtc = candidate.Model.ProviderObservedUtc;
+            string? reviewedLicense = candidate.Model.DeclaredLicense;
             var reviewedFiles = expectedPublisherFiles?
                 .Select(file => (file.Path, file.SizeBytes, file.Sha256)).ToArray();
 
@@ -910,7 +942,7 @@ namespace PaRuX.Services
             IReadOnlyList<string>? ids;
             try
             {
-                ids = await _host.ReviewLicenceAndStartAsync(plan, choice, expectedPublisherFiles, async () =>
+                ids = await _host.ReviewLicenceAndStartAsync(plan, choice, expectedPublisherFiles, async readCurrentAdvice =>
                 {
                     // This callback runs after any owner review but before contacting the
                     // download endpoint. A paused review cannot carry a prior fit into admission.
@@ -957,6 +989,36 @@ namespace PaRuX.Services
                         || !reviewedFiles.SequenceEqual(plan.Parts.OrderBy(part => part.Index)
                             .Select(part => (part.RepoFilePath, part.SizeBytes, part.Sha256!)))))
                         throw new DiscoveryAdmissionException(DiscoveryPlanChangedMessage);
+                    if (advice.DiscoveryFirst)
+                    {
+                        FirstModelAdvice? currentAdvice;
+                        try
+                        {
+                            currentAdvice = readCurrentAdvice is null ? null : await readCurrentAdvice(ct).ConfigureAwait(false);
+                            ct.ThrowIfCancellationRequested();
+                        }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                        {
+                            _state.DownloadAdmissionUnconfirmed = false;
+                            throw;
+                        }
+                        catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested)
+                        {
+                            throw new DiscoveryAdmissionException(DiscoveryAdviceChangedMessage);
+                        }
+                        if (!AutoSetupModelPicker.CurrentAdviceStillOffersReviewedArtifact(currentAdvice, repoId,
+                                reviewedCatalogueUtc, reviewedPublisherUtc, reviewedLicense, choice, plan, _now()))
+                            throw new DiscoveryAdmissionException(DiscoveryAdviceChangedMessage);
+                        // Preserve the review across the fresh read, not only
+                        // across the dialog; the new advice cannot replace it.
+                        if (choice.SizeBytes != reviewedBytes || plan.RepoId != repoId
+                            || plan.Revision != reviewedRevision || choice.SetName != reviewedSetName
+                            || choice.Directory != reviewedDirectory || choice.Quantization != reviewedQuantization
+                            || !plan.SupportsExpectedPublisherFiles || reviewedFiles == null
+                            || !reviewedFiles.SequenceEqual(plan.Parts.OrderBy(part => part.Index)
+                                .Select(part => (part.RepoFilePath, part.SizeBytes, part.Sha256!))))
+                            throw new DiscoveryAdmissionException(DiscoveryPlanChangedMessage);
+                    }
                 }, ct).ConfigureAwait(false);
             }
             catch (DiscoveryAdmissionException ex)

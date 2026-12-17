@@ -76,6 +76,21 @@ public sealed class OnboardingCancellationWiringTests
         Assert.Contains("throw new OnboardingDownloadCoreChangedException();", view[pinnedPreflight..pinnedDispatch]);
     }
 
+    [Fact]
+    public void Fresh_advice_uses_the_same_attested_peer_as_the_subsequent_reviewed_start()
+    {
+        string view = ReadSource("src", "PaRuX.App", "Views", "OnboardingView.AutoSetup.cs");
+        int begin = view.IndexOf("WorkflowQueueIdentity? peer = expectedPublisherFiles is not null", StringComparison.Ordinal);
+        int check = view.IndexOf("ReadReviewedOnboardingAdviceAsync(reviewedPeer, token)", begin, StringComparison.Ordinal);
+        int start = view.IndexOf("StartReviewedOnboardingPlanAsync(peer, request, ct)", check, StringComparison.Ordinal);
+        Assert.True(begin >= 0 && check > begin && start > check);
+        Assert.Contains("peer is { } reviewedPeer", view[begin..check]);
+        Assert.DoesNotContain("GetAdviceForThisPcAsync(", view[begin..start]);
+
+        string client = ReadSource("src", "PaRuX.App", "Services", "ModelDownloadClient.cs");
+        Assert.Contains("SendManualGgufAsync<FirstModelAdvice>(peer, HttpMethod.Get, \"/api/v1/models/recommended/for-this-pc\"", client);
+    }
+
     private static string ReadSource(params string[] pieces)
     {
         foreach (string start in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() })

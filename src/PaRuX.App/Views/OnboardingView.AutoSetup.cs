@@ -68,6 +68,8 @@ namespace PaRuX.Views
                         "Nessun modello pubblico è idoneo con i metadati attuali. Nessun download tentato. Aggiorna i metadati o scegli un modello nel Model Hub.",
                     OnboardingAutoSetupService.DiscoveryPinUnsupportedMessage =>
                         "Il Core locale non può imporre la corrispondenza dei file dell’editore. Nessun download tentato. Aggiorna il Core o scegli un modello nel Model Hub.",
+                    OnboardingAutoSetupService.DiscoveryAdviceChangedMessage =>
+                        "I metadati correnti non confermano più i file esaminati. Nessun download richiesto. Aggiorna la scoperta oppure scegli un modello manualmente nel Model Hub.",
                     OnboardingAutoSetupService.DiscoveryPlanChangedMessage =>
                         "La revisione o i file non corrispondono ai metadati dell’editore. Nessun download tentato. Aggiorna i metadati o scegli un modello nel Model Hub.",
                     _ => vm.Detail
@@ -337,7 +339,7 @@ namespace PaRuX.Views
 
             public Task<IReadOnlyList<string>?> ReviewLicenceAndStartAsync(
                 ModelDownloadPlan plan, ModelQuantChoice choice, IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles,
-                Func<Task> ensureAdmissionAsync, CancellationToken ct) =>
+                Func<Func<CancellationToken, Task<FirstModelAdvice>>?, Task> ensureAdmissionAsync, CancellationToken ct) =>
                 _view.OnUiAsync<IReadOnlyList<string>?>(async () =>
                 {
                     if (_view.XamlRoot == null) throw new InvalidOperationException("The setup window is not visible.");
@@ -365,11 +367,17 @@ namespace PaRuX.Views
                         decision, plan.Revision,
                         async (_, evidence) =>
                         {
-                            await ensureAdmissionAsync();
                             ct.ThrowIfCancellationRequested();
-                            WorkflowQueueIdentity? peer = PaRuXServerController.TryReadReviewedCoreIdentity();
+                            WorkflowQueueIdentity? peer = expectedPublisherFiles is not null
+                                ? PaRuXServerController.TryReadReviewedCoreIdentity() : null;
                             if (expectedPublisherFiles is not null && peer is null)
                                 throw new OnboardingDownloadCoreChangedException();
+                            await ensureAdmissionAsync(expectedPublisherFiles is not null && peer is { } reviewedPeer
+                                ? token => ModelDownloadClient.Current.ReadReviewedOnboardingAdviceAsync(reviewedPeer, token)
+                                : null);
+                            ct.ThrowIfCancellationRequested();
+                            if (expectedPublisherFiles is null)
+                                peer = PaRuXServerController.TryReadReviewedCoreIdentity();
                             var request = new ModelDownloadPlanRequest
                             {
                                 RepoId = plan.RepoId,

@@ -33,7 +33,8 @@ namespace PaRuX.Server.Tests
             public IReadOnlyList<string>? AdmissionIds;
             public bool BundledStarter;
             public bool FailQuantLookup;
-            public int QuantLookupCalls, AdmissionCalls, AdviceCalls, ManualPreferenceReads;
+            public int QuantLookupCalls, AdmissionCalls, AdviceCalls, ManualPreferenceReads, CurrentAdviceReads;
+            public Func<CancellationToken, Task<FirstModelAdvice>>? OnReadCurrentAdvice;
             public ChatRoutingPreferenceDto? ChatPreference;
             public Func<CancellationToken, Task<ChatRoutingPreferenceDto?>>? OnReadChatPreference;
             public Action? OnRuntimeCheck;
@@ -97,12 +98,17 @@ namespace PaRuX.Server.Tests
                 return Task.FromResult(plan);
             }
             public async Task<IReadOnlyList<string>?> ReviewLicenceAndStartAsync(ModelDownloadPlan plan, ModelQuantChoice choice,
-                IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles, Func<Task> ensureAdmissionAsync, CancellationToken ct)
+                IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles,
+                Func<Func<CancellationToken, Task<FirstModelAdvice>>?, Task> ensureAdmissionAsync, CancellationToken ct)
             {
                 LicenceCalls++;
                 if (OnStart is not null) await OnStart(ct);
                 if (!LicenceAccepted) return null;
-                await ensureAdmissionAsync();
+                await ensureAdmissionAsync(expectedPublisherFiles is null ? null : token =>
+                {
+                    CurrentAdviceReads++;
+                    return OnReadCurrentAdvice?.Invoke(token) ?? Task.FromResult(Advice);
+                });
                 AdmissionCalls++;
                 AdmittedPublisherFiles = expectedPublisherFiles;
                 return VerifiedAlreadyInstalled ? Array.Empty<string>() : AdmissionIds ?? new[] { "dl-1" };
@@ -769,6 +775,67 @@ namespace PaRuX.Server.Tests
             Assert.Equal(0, host.AdmissionCalls);
             Assert.Equal(0, host.AssignCalls);
             Assert.Equal(0, host.VerifyCalls);
+        }
+
+        [Theory]
+        [InlineData("removed")]
+        [InlineData("revised")]
+        [InlineData("wrong-digest")]
+        [InlineData("new-terms")]
+        [InlineData("ineligible")]
+        [InlineData("old-cache")]
+        [InlineData("ambiguous")]
+        [InlineData("unavailable")]
+        [InlineData("transport")]
+        [InlineData("retired")]
+        [InlineData("other-recommended")]
+        [InlineData("same")]
+        public async Task Pinned_consent_checks_the_same_eligible_exact_artifact_in_fresh_Core_advice(string scenario)
+        {
+            using var cancel = new CancellationTokenSource();
+            FirstModelAdvice current = FreshDiscoveryAdvice();
+            var host = new FakeHost { VerifiedAlreadyInstalled = true };
+            host.OnReadCurrentAdvice = ct =>
+            {
+                ct.ThrowIfCancellationRequested();
+                switch (scenario)
+                {
+                    case "removed": current.Candidates.Clear(); break;
+                    case "revised": current.Candidates[0].Model.ProviderRevision = new string('b', 40); break;
+                    case "wrong-digest": current.Candidates[0].Model.ProviderFiles[0].Sha256 = new string('b', 64); break;
+                    case "new-terms": current.Candidates[0].Model.DeclaredLicense = "mit"; break;
+                    case "ineligible": current.Candidates[0].Rank = 0; break;
+                    case "old-cache":
+                        current.DiscoveryLastSuccessUtc = DiscoveryNow.UtcDateTime.AddMinutes(-1);
+                        current.Candidates[0].Model.ProviderObservedUtc = current.DiscoveryLastSuccessUtc;
+                        break;
+                    case "ambiguous": current.Candidates.Add(FreshDiscoveryAdvice().Candidates[0]); break;
+                    case "unavailable": return Task.FromResult<FirstModelAdvice>(null!);
+                    case "transport": throw new HttpRequestException("Synthetic unavailable or replaced Core");
+                    case "retired": cancel.Cancel(); break;
+                    case "other-recommended":
+                        FirstModelCandidate other = FreshDiscoveryAdvice().Candidates[0];
+                        other.Model.HuggingFaceRepoId = "fixture/alternate";
+                        other.Model.Id = "alternate";
+                        current.Candidates.Add(other);
+                        current.RecommendedId = other.Model.Id;
+                        break;
+                }
+                return Task.FromResult(current);
+            };
+
+            AutoSetupState outcome = await Make(host).RunAsync(cancel.Token);
+            bool exact = scenario is "other-recommended" or "same";
+            Assert.Equal(exact ? AutoSetupPhase.Ready
+                : scenario == "retired" ? AutoSetupPhase.Cancelled : AutoSetupPhase.NoModelFits, outcome.Phase);
+            Assert.Equal(1, host.CurrentAdviceReads);
+            Assert.Equal(1, host.PlanCalls);
+            Assert.Equal(exact ? 1 : 0, host.AdmissionCalls);
+            Assert.Equal(exact ? 1 : 0, host.AssignCalls);
+            Assert.False(outcome.DownloadAdmissionUnconfirmed);
+            Assert.Equal("fixture/general", outcome.RepoId);
+            if (!exact && scenario != "retired")
+                Assert.Equal(OnboardingAutoSetupService.DiscoveryAdviceChangedMessage, outcome.Message);
         }
 
         [Fact]

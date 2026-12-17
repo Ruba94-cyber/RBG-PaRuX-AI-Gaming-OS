@@ -104,10 +104,10 @@ namespace PaRuX.Services
         };
 
         private static async Task<T> SendManualGgufAsync<T>(WorkflowQueueIdentity peer, HttpMethod method,
-            string path, object? body, CancellationToken ct) where T : class
+            string path, object? body, CancellationToken ct, int maximumResponseBytes = 512 * 1024) where T : class
         {
             RequireReviewedRecommendationCore(peer, ct);
-            using HttpClient client = CreateRecommendationPeerClient(peer, TimeSpan.FromSeconds(30), 512 * 1024);
+            using HttpClient client = CreateRecommendationPeerClient(peer, TimeSpan.FromSeconds(30), maximumResponseBytes);
             using var request = new HttpRequestMessage(method, new Uri(peer.Endpoint, path));
             if (body is not null) request.Content = JsonContent.Create(body);
             request.Headers.Add("X-PaRuX-Token", peer.OwnerToken);
@@ -730,6 +730,10 @@ namespace PaRuX.Services
             SendManualGgufAsync<List<ModelDownloadStatus>>(peer, HttpMethod.Post, request.ExpectedPublisherFiles != null
                 ? "/api/v1/models/download-plan/start-publisher-pinned"
                 : "/api/v1/models/download-plan/start-verified", request, ct);
+
+        internal Task<FirstModelAdvice> ReadReviewedOnboardingAdviceAsync(WorkflowQueueIdentity peer, CancellationToken ct) =>
+            SendManualGgufAsync<FirstModelAdvice>(peer, HttpMethod.Get, "/api/v1/models/recommended/for-this-pc",
+                null, ct, maximumResponseBytes: 8 * 1024 * 1024);
 
         internal Task<List<ModelDownloadStatus>> ReadReviewedOnboardingDownloadsAsync(WorkflowQueueIdentity peer,
             CancellationToken ct) =>

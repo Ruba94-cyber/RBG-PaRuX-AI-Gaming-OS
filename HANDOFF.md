@@ -1,3 +1,8 @@
+## 2026-12-17 — Recheck exact local discovery advice after licence consent
+
+- BIC-16: Before pinned admission, the same attested Core must still offer the reviewed repo, revision, file sizes and digests, quantization and licence through its existing local advice. A different top recommendation does not suppress the reviewed file if it is still eligible. Withdrawn or ambiguous evidence cannot admit a replacement. This does not start a provider refresh, claim an atomic publisher-policy lease, or change AUTO.
+- Validation against the patch on 25d40b4: 200/200 exact managed and wiring cases including seven plan contracts, versus 188/200 substituting prior behavior with a compile-only adapter. Changed client and view parsed successfully. Live Core, publisher, download and Windows: NOT RUN.
+
 ## 2026-12-17 — Bound audio transcription input before local preparation
 
 - BIC-13: Core refuses empty, malformed and oversized Base64 before it prepares a speech script, stages incoming audio or calls the local worker. The existing shared 45 MiB decoded limit now also protects server-side entry points; the accepted audio and fallback behavior are unchanged. Stage retirement after interrupted writes is a separate open issue.
