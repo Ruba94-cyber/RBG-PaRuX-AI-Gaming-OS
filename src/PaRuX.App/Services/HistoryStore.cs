@@ -589,6 +589,31 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             return saved ? new(finished, candidate.UpdatedUtc) : null;
         }
 
+        internal sealed record GeneratedNarrationCommit(DateTime UpdatedUtc, List<ConversationBranch> Branches);
+
+        // Voice intake is asynchronous. Do not append to the live message list or
+        // replace an independently saved history row until this exact CAS commits.
+        internal static GeneratedNarrationCommit? SaveGeneratedStoryboardNarration(Conversation owner,
+            NamedStoryboardCheckpoint checkpoint, ChatCharacterReferencePolicy.NarrationTarget target,
+            ChatMessage marker, Func<bool> ownsWrite)
+        {
+            if (!ownsWrite() || !MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                || !ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)
+                || marker is not { Role: "assistant", CharacterReferenceAction: ChatCharacterReferencePolicy.StoryNarration }
+                || marker.CharacterReferenceOwnerId != owner.Id || marker.CharacterStoryScopeId != target.ScopeId
+                || marker.CharacterStorySceneId != target.RevisionId || !StoryNarrationWav.IsReceipt(marker.CharacterStoryNarration)
+                || CloneConversation(owner) is not { } staged) return null;
+            staged.Messages.Add(marker);
+            bool saved = SaveCore(staged, localCheckpoint: false, checkpoint, (candidate, durable) =>
+                ownsWrite() && MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 1)
+                && ChatCharacterReferencePolicy.MatchesNarrationTarget(durable, target)
+                && candidate.Messages[^1] is { } exact
+                && JsonSerializer.SerializeToUtf8Bytes(exact, JsonOpts).AsSpan()
+                    .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(marker, JsonOpts)),
+                confirmExactWrite: ownsWrite);
+            return saved ? new(staged.UpdatedUtc, staged.Branches) : null;
+        }
+
         internal static bool SaveNamedStoryboardSceneEdit(Conversation conversation, ChatCharacterReferencePolicy.Storyboard reviewed,
             NamedStoryboardCheckpoint checkpoint) => SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
                 ChatCharacterReferencePolicy.MatchesNamedSceneEditPredecessor(candidate, durable, reviewed));
@@ -687,9 +712,10 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
 
         private static bool SaveCore(Conversation conversation, bool localCheckpoint, NamedStoryboardCheckpoint? checkpoint,
             Func<Conversation, Conversation, bool>? matchesCheckpoint, bool requireMissingConversation = false,
-            bool requireNoStoryRenderResume = false, bool retainSupersededPath = true)
+            bool requireNoStoryRenderResume = false, bool retainSupersededPath = true, Func<bool>? confirmExactWrite = null)
         {
-            if ((requireNoStoryRenderResume || !retainSupersededPath) && (checkpoint is null || requireMissingConversation)) return false;
+            if ((requireNoStoryRenderResume || !retainSupersededPath || confirmExactWrite is not null)
+                && (checkpoint is null || requireMissingConversation)) return false;
             System.Threading.Interlocked.Increment(ref _writeVersion);
             if (conversation == null || conversation.IsIncognito) return false;
             // An untouched empty conversation is intentionally not materialized on disk.
@@ -707,9 +733,9 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             {
                 lock (Gate)
                 {
-                    // The named swap already has an existing row. It must not create,
-                    // migrate or repair history to manufacture an empty resume archive.
-                    using (SqliteConnection connection = requireNoStoryRenderResume || !retainSupersededPath
+                    // Reviewed exact writes require an existing store. Do not create,
+                    // migrate or repair it while comparing the captured row.
+                    using (SqliteConnection connection = requireNoStoryRenderResume || !retainSupersededPath || confirmExactWrite is not null
                         ? OpenExistingHistory(SqliteOpenMode.ReadWrite) : Open())
                     {
                         // Reviewed storyboard writes reserve the row before matching the captured predecessor.
@@ -775,7 +801,15 @@ ON CONFLICT(id) DO UPDATE SET
                             command.Parameters.AddWithValue("$created", candidate.CreatedUtc.ToString("O"));
                             command.Parameters.AddWithValue("$updated", candidate.UpdatedUtc.ToString("O"));
                             command.Parameters.AddWithValue("$json", json);
-                            command.ExecuteNonQuery();
+                            int affected = command.ExecuteNonQuery();
+                            if (confirmExactWrite is not null)
+                            {
+                                string expectedSha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
+                                if (affected != 1 || guardedWrite is null
+                                    || ReadNamedStoryboardCheckpoint(connection, candidate.Id, guardedWrite)?.Identity != new NamedStoryboardRowIdentity(
+                                        expectedSha, candidate.Title ?? "New chat", candidate.CreatedUtc.ToString("O"), candidate.UpdatedUtc.ToString("O"))
+                                    || !confirmExactWrite()) return false;
+                            }
                         }
                         guardedWrite?.Commit();
                         // Fresh installs skip their empty startup backup. Make

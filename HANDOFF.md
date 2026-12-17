@@ -1,3 +1,8 @@
+## 2026-12-17 — Guard the saved storyboard narration commit
+
+- BIC-13: Existing explicit generated narration captures the ordinary visit, exact selected scene/marker and durable history checkpoint before local voice intake. Its receipt uses the existing SQLite store only and rechecks the exact row, staged suffix and live owner inside the write reservation. A concurrent change is not overwritten; no live attachment marker is added on refusal, and only the uncommitted new copy uses the existing cleanup. Existing picked/edited/restore workflows, paired sync and backup policy remain unchanged.
+- Validation: 33/33 focused policy/wiring and SQLite cases, including nine real disposable SQLite concurrency/admission cases and an exact old-policy comparator of 19/24; two extra cases refuse a removed store or unrelated replacement schema without creating/migrating it. Active execution-plan contract 7/7. Live voice generation, WAV installation/attachment on WinUI, paired sync and film rendering: NOT RUN.
+
 ## 2026-12-17 — Guard Playnite switching against replacing the reviewed session
 
 - Current controller, Launcher and Settings read an exact owned source with a positive capability and send it only to the desktop-owner reviewed switch route. Core compares launcher epoch, before-close counter and current mode under the lock immediately before the graceful close, refuses a duplicate, and rechecks activity/cancellation before launching the successor. Legacy client compatibility is preserved, without fallback from new Desktop. Automatic TV behaviour is unchanged.

@@ -2260,6 +2260,11 @@ internal static class ChatCharacterReferencePolicy
         && ReferenceEquals(current.Marker, selection.Marker) && current.MarkerAction == selection.MarkerAction
         && ReferenceEquals(current.Receipt, selection.Receipt);
 
+    internal static bool OwnsGeneratedNarrationVisit(Conversation owner, long visit,
+        Conversation currentOwner, long currentVisit, NarrationPickerSelection narration) =>
+        ReferenceEquals(owner, currentOwner) && visit == currentVisit
+        && MatchesNarrationPickerSelection(owner, narration);
+
     internal static NarrationPickerSelection? CaptureNarrationVerification(Conversation chat, int number) =>
         !HasActiveStoryJobs(chat) && CaptureNarrationPickerSelection(chat, number) is
             { MarkerAction: StoryNarration, Receipt: { } receipt } selection && StoryNarrationWav.IsReceipt(receipt)

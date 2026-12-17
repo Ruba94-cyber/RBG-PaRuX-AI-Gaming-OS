@@ -139,6 +139,93 @@ public sealed class StoryNarrationPickerSelectionTests
         Assert.Contains("StoryNarrationVerify", controls);
     }
 
+    [Theory]
+    [InlineData("same visit", true)]
+    [InlineData("other owner", false)]
+    [InlineData("leave and return", false)]
+    [InlineData("reopened board", false)]
+    [InlineData("reordered target", false)]
+    [InlineData("changed motion", false)]
+    [InlineData("changed empty marker", false)]
+    [InlineData("later unrelated narration", true)]
+    public void Generated_track_owns_only_the_original_voice_request_visit_and_saved_scene_activation(string change, bool eligible)
+    {
+        var owner = Board();
+        var current = owner;
+        const long visit = 8;
+        long currentVisit = visit;
+        var review = Assert.IsType<NarrationPickerSelection>(CaptureNarrationPickerSelection(owner, 1));
+        var target = review.Target;
+        switch (change)
+        {
+            case "other owner": current = Board(); break;
+            case "leave and return": currentVisit += 2; break;
+            case "reopened board":
+                var closed = Add(owner, "user", StoryClose, "close", target.ScopeId);
+                var reopened = Add(owner, "user", StoryReopen, "reopen", target.ScopeId);
+                reopened.CharacterStoryLifecycleParentId = closed.MessageId;
+                reopened.CharacterReferenceDigest = new string('A', 64);
+                Assert.Equal(reopened.MessageId, ReadStoryboard(owner)?.ReopenedById);
+                break;
+            case "reordered target":
+                var moved = MakeNarrationTarget(owner, 2)!;
+                Add(owner, "user", StoryMove, "1", moved.ScopeId, moved.SceneId);
+                break;
+            case "changed motion": Add(owner, "user", StoryEdit, "Dock | Dawn | Wait", target.ScopeId, target.SceneId); break;
+            case "changed empty marker":
+                Add(owner, "assistant", StoryNarrationClear, "Detached", target.ScopeId, target.RevisionId);
+                break;
+            case "later unrelated narration":
+                var sibling = MakeNarrationTarget(owner, 2)!;
+                Add(owner, "assistant", StoryNarration, "Other scene", sibling.ScopeId, sibling.RevisionId);
+                break;
+        }
+
+        Assert.Equal(eligible, OwnsGeneratedNarrationVisit(owner, visit, current, currentVisit, review));
+    }
+
+    [Fact]
+    public void Generated_request_uses_the_original_snapshot_through_intake_and_under_the_marker_save_gate()
+    {
+        const string relative = "src/PaRuX.App/Services/ChatSession.StoryNarration.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int generated = source.IndexOf("private async Task GenerateStoryNarrationAsync", StringComparison.Ordinal);
+        string request = source[generated..source.IndexOf("internal Task CheckDisplayedStoryNarrationAsync", generated, StringComparison.Ordinal)];
+        Assert.Contains("long visit = ConversationRevision;", request);
+        Assert.Contains("OwnsGeneratedNarrationVisit(", request);
+        Assert.Contains("HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true)", request);
+        Assert.Contains("ownsIntake: OwnsGeneration, generatedCheckpoint: checkpoint", request);
+        Assert.Contains("watchConversation = generated || editExistingPcm || copy is not null;", source);
+        Assert.Contains("ConversationChanged += StopForRetiredEdit;", source);
+        int save = source.IndexOf("private bool PersistStoryNarrationMarker", StringComparison.Ordinal);
+        string marker = source[save..];
+        int locked = marker.IndexOf("lock (_persistGate)", StringComparison.Ordinal);
+        int exact = marker.IndexOf("ownsIntake is not null && !ownsIntake()", StringComparison.Ordinal);
+        int persist = marker.IndexOf("HistoryStore.SaveGeneratedStoryboardNarration(", StringComparison.Ordinal);
+        int attach = marker.IndexOf("owner.Messages.Add(marker);", persist, StringComparison.Ordinal);
+        Assert.True(locked >= 0 && exact > locked && persist > exact && attach > persist);
+        Assert.Contains("persist: !generated", source);
+        string history = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "HistoryStore.cs"));
+        int reviewed = history.IndexOf("internal static GeneratedNarrationCommit? SaveGeneratedStoryboardNarration", StringComparison.Ordinal);
+        int ordinary = history.IndexOf("internal static bool SaveNamedStoryboardSceneEdit", reviewed, StringComparison.Ordinal);
+        Assert.True(reviewed >= 0 && ordinary > reviewed);
+        string stage = history[reviewed..ordinary];
+        Assert.Contains("CloneConversation(owner)", stage);
+        Assert.Contains("MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 1)", stage);
+        Assert.Contains("confirmExactWrite: ownsWrite", stage);
+        Assert.Contains("SaveCore(staged, localCheckpoint: false", stage);
+        Assert.Contains("|| confirmExactWrite is not null\n                        ? OpenExistingHistory(SqliteOpenMode.ReadWrite) : Open()", history.Replace("\r\n", "\n"));
+        int reservation = history.IndexOf("if (confirmExactWrite is not null)", ordinary, StringComparison.Ordinal);
+        int commit = history.IndexOf("guardedWrite?.Commit();", reservation, StringComparison.Ordinal);
+        Assert.True(reservation > ordinary && commit > reservation);
+        Assert.Contains("affected != 1", history[reservation..commit]);
+        Assert.Contains("ReadNamedStoryboardCheckpoint", history[reservation..commit]);
+        Assert.Contains("!confirmExactWrite()", history[reservation..commit]);
+    }
+
     private static NarrationPickerSelection? Capture(Conversation chat, int number) =>
         (NarrationPickerSelection?)Rule("CaptureNarrationVerification").Invoke(null, [chat, number]);
 
