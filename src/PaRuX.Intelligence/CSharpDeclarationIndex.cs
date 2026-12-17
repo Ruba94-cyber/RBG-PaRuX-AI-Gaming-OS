@@ -56,6 +56,8 @@ public static class CSharpDeclarationIndex
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryEvents = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryFields = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Identifier, int Arity)>? constructors = null;
+        List<ConstructorDeclarationSyntax>? staticConstructors = null;
+        bool staticConstructorsOverflow = false;
         List<(TypeDeclarationSyntax Owner, int Arity)>? primaryConstructors = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? nestedTypes = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? genericNestedTypes = null;
@@ -186,6 +188,16 @@ public static class CSharpDeclarationIndex
 
             if (declaration is MethodDeclarationSyntax { Parent: TypeDeclarationSyntax } owner)
                 (localFunctionOwners ??= new()).Add(owner);
+
+            // Keep the ordinary type-name and instance constructor locations.
+            // Separately collect static candidates before generic row admission
+            // so a malformed declaration with this owner can prevent a guess.
+            if (declaration is ConstructorDeclarationSyntax { Parent: TypeDeclarationSyntax } staticCandidate
+                && staticCandidate.Modifiers.Any(SyntaxKind.StaticKeyword))
+            {
+                if ((staticConstructors?.Count ?? 0) < MaxDeclarations) (staticConstructors ??= new()).Add(staticCandidate);
+                else staticConstructorsOverflow = true;
+            }
 
             (SyntaxToken identifier, int end) = declaration switch
             {
@@ -619,8 +631,49 @@ public static class CSharpDeclarationIndex
             AddQualifiedFinalizers(finalizers);
         if (result.Count < MaxDeclarations && conversionLocalBodies is not null)
             AddConversionLocalLocations(conversionLocalBodies);
+        if (result.Count < MaxDeclarations && !staticConstructorsOverflow && staticConstructors is not null)
+            AddQualifiedStaticConstructors(staticConstructors);
         cancellationToken.ThrowIfCancellationRequested();
         return result;
+
+        void AddQualifiedStaticConstructors(List<ConstructorDeclarationSyntax> declarations)
+        {
+            const string prefix = "static constructor ";
+            const int maximumNameLength = 256;
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var locations = new List<(SyntaxToken Identifier, string Name, string Label)>();
+            foreach (ConstructorDeclarationSyntax declaration in declarations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (declaration.Parent is not TypeDeclarationSyntax owner
+                    || !TryReadPrimaryOwner(owner, maximumNameLength - prefix.Length, out var type))
+                    return; // An unrepresentable competing owner cannot establish a unique alias.
+                string name = prefix + type.Name;
+                counts[name] = counts.GetValueOrDefault(name) + 1;
+
+                // This is a named source location, not evidence of execution
+                // or language-level binding. Only admit an ordinary complete
+                // static initializer; malformed competitors still count above.
+                if (owner is not (ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax)
+                    || declaration.Modifiers.Count != 1
+                    || declaration.Identifier.IsMissing || declaration.Identifier.ValueText != owner.Identifier.ValueText
+                    || declaration.Initializer != null || declaration.ParameterList.Parameters.Count != 0
+                    || declaration.ParameterList.OpenParenToken.IsMissing || declaration.ParameterList.CloseParenToken.IsMissing
+                    || declaration.ContainsDiagnostics
+                    || (declaration.Body is not { OpenBraceToken.IsMissing: false, CloseBraceToken.IsMissing: false }
+                        && (declaration.ExpressionBody is null || declaration.SemicolonToken.IsMissing)))
+                    continue;
+
+                locations.Add((declaration.Identifier, name, prefix + type.Label));
+            }
+
+            foreach (var (identifier, name, label) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) return;
+                if (counts[name] == 1) Add(identifier, label, name);
+            }
+        }
 
         void AddQualifiedFinalizers(List<DestructorDeclarationSyntax> declarations)
         {

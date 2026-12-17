@@ -1,3 +1,8 @@
+## 2026-12-17 — Navigate exact C# static constructors from Saved Symbols
+
+- BIC-10: Add a conservative Roslyn file-local alias for an eligible class, struct or record static constructor at its physical source identifier. Same-file malformed, duplicate and case/partial competitors cannot create an ambiguous alias. The C# declaration epoch refreshes unchanged rows without altering existing symbol identities, manual relations, unrelated languages or ordinary ranking.
+- Validation: 19/19 exact linked Roslyn and temporary SQLite cases vs 12/19 exact previous behavior; active execution-plan contract 7/7. This does not execute indexed code or establish project binding. Native LSP, WinUI and Windows 50,000-file benchmark: NOT RUN.
+
 ## 2026-12-17 — Guard a fresh onboarding admission after licence review
 
 - BIC-16: The existing fresh setup callback rechecks current Chat preferences after fit and licence review but before contacting the download endpoint. A newly manual, unreadable or inaccessible setting prevents the request and its role path. The current callback clears uncertainty only when it positively stopped before dispatch. Already accepted transfers preserve existing recovery; no automatic retry.
