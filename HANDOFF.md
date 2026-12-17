@@ -1,3 +1,8 @@
+## 2026-12-17 — Bound audio transcription input before local preparation
+
+- BIC-13: Core refuses empty, malformed and oversized Base64 before it prepares a speech script, stages incoming audio or calls the local worker. The existing shared 45 MiB decoded limit now also protects server-side entry points; the accepted audio and fallback behavior are unchanged. Stage retirement after interrupted writes is a separate open issue.
+- Validation against the patch on source matching 0a7154d: 12/12 focused exact managed decoder and wiring cases versus 11/12 substituting prior SpeechService wiring with the additive helper available, and seven plan contracts. Native microphone/audio, actual ASR, interrupted staging and Windows: NOT RUN.
+
 ## 2026-12-17 — Keep DPI reports scoped to one declared test computer
 
 - BIC-06: The three-scale evidence checker requires compatible declared VSTest host labels on the exact measured rows and rejects aliases, mixed omission and contradictions. Entirely hostless historical reports remain diagnostic and cannot say complete. Output does not reveal the label and a reported match does not authenticate a machine or certify native DPI.

@@ -219,15 +219,10 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
 
     private async Task<TranscribeResponse> TranscribeCoreAsync(TranscribeRequest request, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(request.AudioBase64)) throw new InvalidDataException("audioBase64 is required.");
         EnsureInferenceAllowed();
         long generation = _admission.Capture();
+        byte[] audioBytes = SpeechTranscriptionInput.Decode(request.AudioBase64, ct);
         PrepareScript(ct);
-
-        byte[] audioBytes;
-        try { audioBytes = Convert.FromBase64String(request.AudioBase64); }
-        catch (FormatException) { throw new InvalidDataException("audioBase64 is not valid Base64 audio data."); }
-        if (audioBytes.Length == 0) throw new InvalidDataException("audioBase64 decoded to an empty audio payload.");
 
         string extension;
         try { extension = Path.GetExtension(request.FileName); }
