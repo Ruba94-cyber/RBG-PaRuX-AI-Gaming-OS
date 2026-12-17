@@ -1,3 +1,9 @@
+## 2026-12-17 — Align known container details in Ollama tags and process rows
+
+The existing Ollama process projection now reports the configured GGUF container where known, mirroring tags and retaining the existing show envelope. It does not change aliases, size, residence proof, or file access. Inert source-linked checks passed 134/134 vs 133/134, three edited files parsed cleanly and release-plan contracts passed 7/7. No native Ollama client, model runtime or hardware ran.
+
+Base `021f36c70`.
+
 ## 2026-12-17 — Separate manual discovery results from the displayed catalogue status
 
 The existing Media refresh shows a bounded localized receipt for its own request and exact visit. A deferred or failed local reload retains its separate status. Cooldown, offline and incomplete results are not presented as current listings and raw exception text is omitted. Presenter and actual view wiring checks passed 21/21 (20/21 with the old view); three complete C# files parsed cleanly and release-plan contracts passed 7/7. No live Hugging Face request, runtime, renderer or Windows UI was run.

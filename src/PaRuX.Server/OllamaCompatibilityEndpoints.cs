@@ -1525,7 +1525,7 @@ public static class OllamaCompatibilityEndpoints
         {
             ["name"] = alias,
             ["model"] = Path.GetFileNameWithoutExtension(modelPath),
-            ["details"] = new { family = "parux" }
+            ["details"] = OllamaShowDetails.ForConfiguredRoute(modelPath, usesOnnxEmbedding: false).ToSparseListDetails()
         };
         try { metadata["size"] = new FileInfo(modelPath).Length; }
         catch (IOException) { }
@@ -1543,9 +1543,7 @@ public static class OllamaCompatibilityEndpoints
                     string.Equals(entry.id, LocalApiEmbeddingsService.ModelId, StringComparison.Ordinal));
                 // Match /api/show for configured containers, without exposing the physical
                 // filename or implying that an alias resolves to installed bytes.
-                var details = new Dictionary<string, string> { ["family"] = route.Family };
-                if (route.Format.Length > 0) details["format"] = route.Format;
-                return new { name = entry.id, model = entry.id, details };
+                return new { name = entry.id, model = entry.id, details = route.ToSparseListDetails() };
             }).ToArray()
         };
 

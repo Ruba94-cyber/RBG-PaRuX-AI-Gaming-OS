@@ -24,6 +24,31 @@ public sealed class OllamaShowDetailsTests
     }
 
     [Theory]
+    [InlineData("actual.GGUF", "gguf")]
+    [InlineData("actual.gguf.disabled", null)]
+    public void Process_and_catalog_rows_keep_the_same_sparse_format_without_claiming_resident_size(
+        string fixtureName, string? format)
+    {
+        string unopenedFixture = Path.Combine("non-existing-fixture-" + Guid.NewGuid().ToString("N"), fixtureName);
+        var entry = new LocalApiServerService.LocalApiModel(
+            "parux-fixture", "model", 0, "parux", fixtureName) { ModelPath = unopenedFixture };
+        JsonElement row = JsonSerializer.SerializeToElement(
+            OllamaCompatibilityEndpoints.DescribeRunningModel(entry.id, unopenedFixture));
+        JsonElement catalog = JsonSerializer.SerializeToElement(
+            OllamaCompatibilityEndpoints.BuildTags([entry])).GetProperty("models")[0];
+
+        var details = row.GetProperty("details");
+        Assert.Equal("parux", details.GetProperty("family").GetString());
+        Assert.Equal(format, details.TryGetProperty("format", out var value) ? value.GetString() : null);
+        Assert.Equal(catalog.GetProperty("details").GetRawText(), details.GetRawText());
+        Assert.Equal("parux-fixture", row.GetProperty("name").GetString());
+        Assert.Equal(Path.GetFileNameWithoutExtension(fixtureName), row.GetProperty("model").GetString());
+        Assert.False(row.TryGetProperty("size", out _));
+        Assert.False(row.TryGetProperty("size_vram", out _));
+        Assert.DoesNotContain("non-existing-fixture-", row.GetRawText(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
     [InlineData("candidate.GGUF", "gguf")]
     [InlineData("candidate.gguf.disabled", null)]
     [InlineData(null, null)]
