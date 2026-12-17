@@ -1,3 +1,9 @@
+## 2026-12-17 — Retire incompatible historical speed in Model Hub
+
+Apply the shared General Chat task gate to the unique exact desktop speed binding. The passive existing custody drops the prior result on a conflicting observed task; equivalent optional legacy metadata can offer a new review, not restore retired evidence. Exact scoped production and managed fixtures: 50/50 versus 46/50 before. Release-plan contracts: 7/7. Live WinUI, provider, benchmark and AUTO: NOT RUN and unchanged.
+
+Base `73a816b57`.
+
 ## 2026-12-17 — Honor an explicit model ignore across all reviewed bindings
 
 The existing desktop exact managed bindings now require an active row without an explicit ignore marker, so a stale active disposition cannot revive the Speed/Comparison/General Chat review. No transport, model ordering, download or authority change. Exact scoped production-method fixtures: 46/46 versus 43/46 on prior behavior. Release-plan contracts: 7/7. Live WinUI, provider and model performance: NOT RUN.

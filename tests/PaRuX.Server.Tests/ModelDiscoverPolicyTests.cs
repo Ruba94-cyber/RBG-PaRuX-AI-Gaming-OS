@@ -788,6 +788,33 @@ public sealed class ModelDiscoverPolicyTests
         Assert.NotNull(Bind());
     }
 
+    [Theory]
+    [InlineData("feature-extraction")]
+    [InlineData("sentence-similarity")]
+    [InlineData("text-ranking")]
+    [InlineData("Text-Generation")]
+    public void A_conflicting_publisher_task_retires_the_displayed_general_chat_speed_receipt(string pipeline)
+    {
+        var (entry, model, candidate) = SpeedFixture();
+        DiscoverSpeedTarget? Bind() => ModelDiscoverPolicy.BindVerifiedSpeed(entry, [model], [candidate]);
+        candidate.DeclaredPipelineTag = "text-generation";
+        var exact = Assert.IsType<DiscoverSpeedTarget>(Bind());
+        var peer = new WorkflowQueueIdentity(new Uri("http://127.0.0.1:1234"), "fixture", 1, 2, 3,
+            "fixture.exe", "fixture.json");
+        var displayed = new DiscoverSpeedDisplayScope(exact, peer);
+        Assert.True(displayed.TryRetain(exact, peer, peer));
+
+        candidate.DeclaredPipelineTag = pipeline;
+        Assert.Null(Bind());
+        Assert.False(displayed.TryRetain(Bind(), peer, peer));
+
+        // Missing optional metadata is compatible with legacy discovery, but
+        // does not resurrect a receipt retired by a contradictory observation.
+        candidate.DeclaredPipelineTag = null;
+        Assert.Equal(exact, Bind());
+        Assert.False(displayed.TryRetain(Bind(), peer, peer));
+    }
+
     [Fact]
     public void Shortlist_binding_refuses_old_or_ambiguous_installed_provenance()
     {

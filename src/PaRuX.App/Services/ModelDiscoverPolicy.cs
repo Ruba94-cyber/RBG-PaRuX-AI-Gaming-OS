@@ -472,6 +472,7 @@ public static class ModelDiscoverPolicy
             && candidate.PinnedUrl == pin.PinnedSourceUrl && candidate.DeclaredSizeBytes == local.SizeBytes
             && candidate.DeclaredSha256 == pin.ExpectedSha256).Take(2).ToArray();
         if (matching.Length != 1
+            || !GeneralChatPublisherPipeline.AllowsGeneralChat(matching[0].DeclaredPipelineTag)
             || candidates.Count(candidate => candidate.Key == matching[0].Key) != 1) return null;
         return new DiscoverSpeedTarget(matching[0].Key, binding, pin.RepoId, revision,
             pin.RepoFilePath, pin.PinnedSourceUrl, pin.ExpectedSha256!);
