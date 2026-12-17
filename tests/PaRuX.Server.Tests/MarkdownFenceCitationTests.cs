@@ -61,6 +61,29 @@ public sealed class MarkdownFenceCitationTests
         Assert.Equal("Intro", Heading(document, "Back to intro"));
     }
 
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void Unclosed_front_matter_probe_replays_real_headings_and_code_fences(string newline)
+    {
+        var document = Read(".md", string.Join(newline, "---", "# Notebook", "PROSE-71",
+            "```markdown", "## Example only", "CODE-71", "```", "PROSE-72", "## Appendix", "PROSE-73"));
+        Assert.Equal("Notebook", Heading(document, "PROSE-71"));
+        Assert.Equal("Notebook > code (markdown)", Heading(document, "CODE-71"));
+        Assert.Equal("Notebook", Heading(document, "PROSE-72"));
+        Assert.Equal("Notebook > Appendix", Heading(document, "PROSE-73"));
+    }
+
+    [Fact]
+    public void Bounded_front_matter_probe_replays_the_prefix_and_then_keeps_reading()
+    {
+        var document = Read(".md", "---\n# Notebook\n" + new string('x', 256) + "# Fragment heading\n"
+            + string.Concat(Enumerable.Repeat("\n", 500)) + "PROSE-81\n## Appendix\nPROSE-82");
+        Assert.Equal("Notebook", Heading(document, "# Fragment heading"));
+        Assert.Equal("Notebook", Heading(document, "PROSE-81"));
+        Assert.Equal("Notebook > Appendix", Heading(document, "PROSE-82"));
+    }
+
     [Fact]
     public void Oversized_tilde_info_keeps_later_example_headings_inside_code_until_the_real_close()
     {

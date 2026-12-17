@@ -1,3 +1,9 @@
+## 2026-12-17 — Preserve Markdown headings when an initial metadata probe fails
+
+A leading horizontal rule without a bounded confirmed front-matter closing line now replays the original physical fragments through the normal heading/fence path and continues beyond the lookahead cap. Confirmed metadata handling stays separate. Exact extraction and synthetic temporary-file fixtures: 26/26 versus 23/26 before. Release-plan contracts: 7/7. Live Office/RAG runtime and Windows: NOT RUN.
+
+Base `955cc9acc`.
+
 ## 2026-12-17 — Require a canonical signed manifest version literal
 
 Signed source-proven manifest version text must be the same exact major.minor.patch spelling used by its installer and release URLs. Prefixes and whitespace remain acceptable only in the existing external tag discovery normalization, not signed metadata. Exact managed validation and inert discovery/asset/envelope checks: 147/147 versus 142/147 before. Release-plan contracts: 7/7. Live download, signing and Windows install: NOT RUN.

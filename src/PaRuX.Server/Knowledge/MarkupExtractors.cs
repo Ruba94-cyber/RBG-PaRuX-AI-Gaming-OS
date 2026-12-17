@@ -24,35 +24,52 @@ internal sealed class MarkdownExtractor : StreamExtractor
         FragmentedFence? fragmentedFence = null;
         string? pending = lines.ReadLine(out bool starts, out bool ends);
 
+        List<(string Text, bool Starts, bool Ends)>? replay = null;
+        int replayIndex = 0;
         if (starts && ends && pending?.Trim() == "---")
         {
-            var front = new List<string>();
-            string? l;
+            var front = new List<(string Text, bool Starts, bool Ends)>();
+            string? line;
             bool closed = false;
-            while ((l = lines.ReadLine(out bool frontComplete)) != null)
+            while ((line = lines.ReadLine(out bool frontStarts, out bool frontEnds)) != null)
             {
                 sink.Ct.ThrowIfCancellationRequested();
-                string t = l.Trim();
-                if (frontComplete && (t == "---" || t == "...")) { closed = true; break; }
-                front.Add(l);
+                if (frontStarts && frontEnds && line.Trim() is ("---" or "..."))
+                {
+                    closed = true;
+                    break;
+                }
+                front.Add((line, frontStarts, frontEnds));
                 if (front.Count > 500) break;
             }
             if (closed)
             {
                 sink.Section("front matter");
-                foreach (string f in front) if (f.Trim().Length > 0) sink.Line(f);
+                foreach (var fragment in front)
+                    if (!string.IsNullOrWhiteSpace(fragment.Text)) sink.Line(fragment.Text);
                 pending = lines.ReadLine(out starts, out ends);
             }
             else
             {
-                // Not front matter after all (a horizontal rule): replay what was read.
-                sink.Line("---");
-                foreach (string f in front) sink.Line(f);
-                pending = null;
+                // A leading horizontal rule is not front matter without a confirmed
+                // close. Replay bounded lookahead through the same Markdown parser.
+                replay = front;
             }
         }
 
-        for (string? line = pending; line != null && !sink.Exhausted; line = lines.ReadLine(out starts, out ends))
+        string? ReadNext(out bool startsLine, out bool endsLine)
+        {
+            if (replay is not null && replayIndex < replay.Count)
+            {
+                var fragment = replay[replayIndex++];
+                startsLine = fragment.Starts;
+                endsLine = fragment.Ends;
+                return fragment.Text;
+            }
+            return lines.ReadLine(out startsLine, out endsLine);
+        }
+
+        for (string? line = pending; line != null && !sink.Exhausted; line = ReadNext(out starts, out ends))
         {
             sink.Ct.ThrowIfCancellationRequested();
             if (!starts || !ends)
