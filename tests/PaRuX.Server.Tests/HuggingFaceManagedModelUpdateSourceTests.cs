@@ -34,6 +34,69 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         try { if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true); } catch { }
     }
 
+    [Theory]
+    [InlineData("reviewed/model.gguf", "owner/repo", false, true)]
+    [InlineData("replacement/model.gguf", "owner/repo", false, false)]
+    [InlineData("reviewed/model.gguf", "owner/repo", true, false)]
+    [InlineData("reviewed/model.gguf", "other/repo", false, false)]
+    public async Task Update_inventory_keeps_recorded_publisher_identity_when_public_projection_has_no_pin(
+        string upstreamPath, string pinRepo, bool replaceLocalBytes, bool expectedOffer)
+    {
+        byte[] installed = Encoding.UTF8.GetBytes("installed fixture");
+        ManagedModelInfo model = WriteModel("model.gguf", installed);
+        string digest = Sha(installed);
+        ModelDownloadProvenanceManifestStore.Upsert(_root, model.FileName, new()
+        {
+            RepoId = pinRepo, Revision = RevisionA, RepoFilePath = "reviewed/model.gguf",
+            ModelCardUrl = $"https://huggingface.co/{pinRepo}/tree/{RevisionA}",
+            PinnedSourceUrl = HuggingFaceManagedModelUpdateSource.BuildResolveUrl(pinRepo, RevisionA, "reviewed/model.gguf"),
+            ExpectedSha256 = digest, ComputedSha256 = digest, IntegrityStatus = "verified",
+            SizeBytes = installed.Length, FileLastWriteUtc = DateTime.UtcNow.AddDays(-1), CompletedUtc = DateTime.UtcNow
+        });
+        if (replaceLocalBytes)
+            File.WriteAllBytes(model.FilePath, Enumerable.Repeat((byte)1, installed.Length).ToArray());
+        var revisions = new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json"));
+        using var http = Client(Json(RevisionB, upstreamPath, new string('c', 64)));
+        IManagedAiUpdateSource source = Assert.Single(HuggingFaceManagedModelUpdateSources.BuildFromInventory(
+            [model], _root, _internet, _internet.SwitchOffToken, revisions, http));
+        if (replaceLocalBytes)
+        {
+            var ex = await Assert.ThrowsAsync<InvalidDataException>(() => source.CheckAsync(CancellationToken.None));
+            Assert.Contains("saved publisher digest", ex.Message);
+        }
+        else
+        {
+            var result = await source.CheckAsync(CancellationToken.None);
+            Assert.Equal(expectedOffer, result.UpdateAvailable);
+            if (expectedOffer) Assert.EndsWith("/reviewed/model.gguf", result.SourceUri, StringComparison.Ordinal);
+        }
+        Assert.Equal(expectedOffer, revisions.Find(model.FileName, model.RepoId!) is not null);
+        Assert.Null(model.Provenance);
+    }
+
+    [Fact]
+    public async Task An_absent_sidecar_preserves_legacy_inventory_review()
+    {
+        ManagedModelInfo model = WriteModel("model.gguf", Encoding.UTF8.GetBytes("installed fixture"));
+        using var http = Client(Json(RevisionB, model.FileName, new string('c', 64)));
+        IManagedAiUpdateSource source = Assert.Single(HuggingFaceManagedModelUpdateSources.BuildFromInventory(
+            [model], _root, _internet, _internet.SwitchOffToken, new ManagedModelRevisionStore(Path.Combine(_root, "rev.json")), http));
+        Assert.True((await source.CheckAsync(CancellationToken.None)).UpdateAvailable);
+    }
+
+    [Fact]
+    public async Task Unreadable_ownership_does_not_turn_into_legacy_basename_matching()
+    {
+        ManagedModelInfo model = WriteModel("model.gguf", Encoding.UTF8.GetBytes("installed fixture"));
+        File.WriteAllText(Path.Combine(_root, ".model-provenance.json"), "{");
+        using var http = Client("this response must not be used");
+        IManagedAiUpdateSource source = Assert.Single(HuggingFaceManagedModelUpdateSources.BuildFromInventory(
+            [model], _root, _internet, _internet.SwitchOffToken, new ManagedModelRevisionStore(Path.Combine(_root, "rev.json")), http));
+        var result = await source.CheckAsync(CancellationToken.None);
+        Assert.False(result.UpdateAvailable);
+        Assert.Contains("unreadable", result.Message);
+    }
+
     [Fact]
     public async Task Matching_lfs_sha_is_current_even_when_repo_revision_is_new()
     {
@@ -259,7 +322,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
     public async Task Recorded_publisher_path_refuses_a_sole_replacement(string alternate)
     {
         ManagedModelInfo model = WriteModel("model.gguf", Encoding.UTF8.GetBytes("installed"));
-        model.Provenance = new ModelDownloadProvenance { RepoFilePath = "reviewed/model.gguf" };
+        model.Provenance = new ModelDownloadProvenance { RepoId = model.RepoId!, RepoFilePath = "reviewed/model.gguf" };
         var revisions = new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json"));
         using var http = Client(Json(RevisionB, alternate, Sha(Encoding.UTF8.GetBytes("different"))));
         var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http, _internet);
@@ -275,7 +338,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
     public async Task Recorded_publisher_path_must_match_exactly_once(string additionalPath, bool expectedOffer)
     {
         ManagedModelInfo model = WriteModel("model.gguf", Encoding.UTF8.GetBytes("installed"));
-        model.Provenance = new ModelDownloadProvenance { RepoFilePath = "reviewed/model.gguf" };
+        model.Provenance = new ModelDownloadProvenance { RepoId = model.RepoId!, RepoFilePath = "reviewed/model.gguf" };
         string expectedSha = Sha(Encoding.UTF8.GetBytes("updated"));
         string decoySha = Sha(Encoding.UTF8.GetBytes("decoy"));
         string json = System.Text.Json.JsonSerializer.Serialize(new
@@ -469,7 +532,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
     {
         using var policy = ModelNetworkPolicy.OverrideForTests(false);
         var model = WriteModel("model.gguf", Encoding.UTF8.GetBytes("installed fixture"));
-        model.Provenance = new ModelDownloadProvenance { RepoFilePath = "reviewed/model.gguf" };
+        model.Provenance = new ModelDownloadProvenance { RepoId = model.RepoId!, RepoFilePath = "reviewed/model.gguf" };
         string path = Path.Combine(_root, "revisions.json");
         var revisions = new ManagedModelRevisionStore(path);
         var offers = new ManagedAiUpdateStore(Path.Combine(_root, "updates.json"));
@@ -504,7 +567,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
     {
         using var policy = ModelNetworkPolicy.OverrideForTests(false);
         var model = WriteModel("model.gguf", Encoding.UTF8.GetBytes("installed fixture"));
-        model.Provenance = new ModelDownloadProvenance { RepoFilePath = "reviewed/model.gguf" };
+        model.Provenance = new ModelDownloadProvenance { RepoId = model.RepoId!, RepoFilePath = "reviewed/model.gguf" };
         string upstreamSha = new('a', 64);
         string json = Json(RevisionC, "reviewed/model.gguf", upstreamSha)
             .Replace("\"sha\":", "\"extra\":0,\"extra\":1,\"SHA\":", StringComparison.Ordinal)
@@ -535,7 +598,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
     {
         using var policy = ModelNetworkPolicy.OverrideForTests(false);
         var model = WriteModel("model.gguf", Encoding.UTF8.GetBytes("installed fixture"));
-        model.Provenance = new ModelDownloadProvenance { RepoFilePath = "reviewed/model.gguf" };
+        model.Provenance = new ModelDownloadProvenance { RepoId = model.RepoId!, RepoFilePath = "reviewed/model.gguf" };
         string revisionPath = Path.Combine(_root, "revisions.json");
         var revisions = new ManagedModelRevisionStore(revisionPath);
         var offers = new ManagedAiUpdateStore(Path.Combine(_root, "updates.json"));
@@ -597,7 +660,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
     {
         using var policy = ModelNetworkPolicy.OverrideForTests(false);
         var model = WriteModel("model.gguf", Encoding.UTF8.GetBytes("installed fixture"));
-        model.Provenance = new ModelDownloadProvenance { RepoFilePath = "reviewed/model.gguf" };
+        model.Provenance = new ModelDownloadProvenance { RepoId = model.RepoId!, RepoFilePath = "reviewed/model.gguf" };
         string revisionPath = Path.Combine(_root, "revisions.json");
         var revisions = new ManagedModelRevisionStore(revisionPath);
         var offers = new ManagedAiUpdateStore(Path.Combine(_root, "updates.json"));

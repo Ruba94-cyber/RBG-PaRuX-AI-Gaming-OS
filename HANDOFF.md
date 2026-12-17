@@ -1,3 +1,8 @@
+## 2026-12-17 — Preserve recorded publisher identity during managed update discovery
+
+- BIC-16: The existing managed GGUF update check retains the exact publisher and path pin even when the display inventory omits a stale provenance observation. A missing observation is not permission to change directory or basename identity; the installed file is rehashed before a verified update offer. Unreadable ownership refuses; true legacy absence remains distinct. No settings, update launch or download behavior changes.
+- Validation against the patch on source matching 2e126e9: 83/83 focused exact managed source/store cases with synthetic local files and in-memory metadata replies, plus seven plan contracts. Native, live publisher requests and actual managed updates: NOT RUN.
+
 ## 2026-12-17 — Keep Create result actions reachable at narrow widths
 
 - BIC-06: The measured Gallery action layout also serves Create's result actions, stacking them when they do not fit rather than extending beyond the result viewport. Captions wrap and controls retain names, action order and handlers. Collapsed controls do not occupy space. This does not start a picker or change media, settings or permissions.

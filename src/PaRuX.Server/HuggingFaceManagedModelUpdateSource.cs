@@ -19,6 +19,8 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
     private readonly HttpClient _http;
     private readonly InternetSettingsService _internet;
     private readonly CancellationToken? _expectedInternetEpoch;
+    private readonly ModelDownloadProvenance? _installedPublisherPin;
+    private readonly bool _ownershipReadable;
 
     public HuggingFaceManagedModelUpdateSource(
         ManagedModelInfo model,
@@ -26,11 +28,21 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
         HttpClient? httpClient = null,
         InternetSettingsService? internet = null,
         CancellationToken? expectedInternetEpoch = null)
+        : this(model, revisions, httpClient, internet, expectedInternetEpoch, model.Provenance, ownershipReadable: true)
+    {
+    }
+
+    internal HuggingFaceManagedModelUpdateSource(
+        ManagedModelInfo model, ManagedModelRevisionStore? revisions, HttpClient? httpClient,
+        InternetSettingsService? internet, CancellationToken? expectedInternetEpoch,
+        ModelDownloadProvenance? installedPublisherPin, bool ownershipReadable)
     {
         if (string.IsNullOrWhiteSpace(model.RepoId))
             throw new ArgumentException("A managed model RepoId is required for update discovery.", nameof(model));
         ValidateRepoId(model.RepoId);
         _model = model;
+        _installedPublisherPin = installedPublisherPin;
+        _ownershipReadable = ownershipReadable;
         _revisions = revisions ?? new ManagedModelRevisionStore();
         _http = httpClient ?? SharedHttp;
         _internet = internet ?? new InternetSettingsService();
@@ -49,6 +61,12 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
     {
         if (_model.SplitSet is not null || GgufFileNaming.TryParseSplitPart(_model.FileName, out _))
             return NoUpdate("Split model updates require a verified whole set.");
+        if (!_ownershipReadable)
+            return NoUpdate("The installed publisher identity is unreadable; check ownership before checking for updates.");
+        if (_installedPublisherPin is { } pin
+            && (!string.Equals(pin.RepoId, _model.RepoId, StringComparison.Ordinal)
+                || !ModelDiscoveryIdentity.IsSafeRepoFilePath(pin.RepoFilePath)))
+            return NoUpdate("The installed publisher identity does not match the recorded repository and file path.");
         if (!File.Exists(_model.FilePath))
             return NoUpdate("The managed model file no longer exists.");
         RuntimeDependencyInternetAdmission? admission =
@@ -78,15 +96,10 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
             .ToList();
         // A known publisher path is authoritative, even when only one basename remains.
         // Repository paths are case-sensitive; a different directory is a different variant.
-        if (_model.Provenance?.RepoFilePath is { } reviewedPath && !string.IsNullOrWhiteSpace(reviewedPath))
-        {
-            string? expectedPath = NormalizeExactRepoPath(reviewedPath);
-            if (expectedPath is null)
-                return NoUpdate("The installed variant has no valid recorded publisher path.");
+        if (_installedPublisherPin is { } installedPin)
             sameBasename = sameBasename
-                .Where(file => string.Equals(NormalizeExactRepoPath(file.Path), expectedPath, StringComparison.Ordinal))
+                .Where(file => string.Equals(file.Path.Replace('\\', '/'), installedPin.RepoFilePath, StringComparison.Ordinal))
                 .ToList();
-        }
         if (sameBasename.Count != 1)
             return NoUpdate(sameBasename.Count == 0
                 ? "The installed variant no longer exists in the upstream repository."
@@ -126,7 +139,7 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
         string localSha = Convert.ToHexString(
             await SHA256.HashDataAsync(input, cancellationToken).ConfigureAwait(false)).ToLowerInvariant();
         RequireCurrentLocalObservation();
-        if (_model.Provenance is { IntegrityStatus: "verified" } pin
+        if (_installedPublisherPin is { IntegrityStatus: "verified" } pin
             && (ModelDiscoveryIdentity.NormalizeSha256(pin.ExpectedSha256) != localSha
                 || ModelDiscoveryIdentity.NormalizeSha256(pin.ComputedSha256) != localSha))
             throw new InvalidDataException("The installed model no longer matches its saved publisher digest; update status remains unverified.");
@@ -247,12 +260,6 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
             throw new InvalidDataException("Hugging Face repo id must be a safe owner/repository pair.");
     }
 
-    private static string? NormalizeExactRepoPath(string value)
-    {
-        string path = value.Replace('\\', '/');
-        return ModelDiscoveryIdentity.IsSafeRepoFilePath(path) ? path : null;
-    }
-
     private static long? ReconcilePublisherSize(SnapshotFile file)
     {
         long? artifact = file.Size;
@@ -326,11 +333,20 @@ public static class HuggingFaceManagedModelUpdateSources
 {
     public static IReadOnlyList<IManagedAiUpdateSource> Build(ModelDownloadService models,
         InternetSettingsService internet, CancellationToken expectedEpoch)
+        => BuildFromInventory(models.ListManagedModels(), ModelDownloadService.ModelsDirectory, internet, expectedEpoch);
+
+    internal static IReadOnlyList<IManagedAiUpdateSource> BuildFromInventory(IReadOnlyList<ManagedModelInfo> models,
+        string directory, InternetSettingsService internet, CancellationToken expectedEpoch,
+        ManagedModelRevisionStore? revisions = null, HttpClient? http = null)
     {
-        return models.ListManagedModels()
-            .Where(model => !string.IsNullOrWhiteSpace(model.RepoId))
+        // Library projections expose only currently observed evidence. Preserve the recorded
+        // publisher pin here even after that observation ages out; the source itself rehashes
+        // instead of treating the sidecar (or its absence from the UI) as proof of bytes.
+        ModelProvenanceManifestDocument? ownership = ModelDownloadProvenanceManifestStore.ReadForSplitAdmission(directory);
+        return models.Where(model => !string.IsNullOrWhiteSpace(model.RepoId))
             .Select(model => (IManagedAiUpdateSource)new HuggingFaceManagedModelUpdateSource(model,
-                internet: internet, expectedInternetEpoch: expectedEpoch))
+                revisions, http, internet, expectedEpoch,
+                ownership?.Entries.GetValueOrDefault(model.FileName) ?? model.Provenance, ownership is not null))
             .ToList();
     }
 }
