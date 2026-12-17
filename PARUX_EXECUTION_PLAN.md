@@ -282,6 +282,8 @@ is authorized. Revisit this scope with the owner only after Windows meets the ap
 
 ## Validation prerequisites
 
+- Managed diagnostic on exact `7febe69ca25e4ec923d81c73bc9d6060513e7591`: actual Contracts and Core sources plus embedded resources compiled in the portable Roslyn harness, zero errors and 11 framework-compatibility warnings. 775 selected cases passed, zero failed, with isolated application and temporary data directories. The selected scope includes the benchmark store, held synthetic input, Ollama buffered and streamed usage, backup projection, Go indexing and PDF recovery. It is not a full suite, Windows UI/build run, provider test or branch-coverage result.
+
 - Managed diagnostic on exact `f7cbedb2a0108d0f8e557581279aae0a68c53aeb`: actual Core source and embedded resources compiled in the portable Roslyn harness with zero errors and 11 framework-compatibility warnings. 624 selected offline cases across 30 classes passed, zero failed, adding actual backup projection, exact Google Drive binding and Go index coverage. No real backup/profile, model service, native Windows run, full suite or branch coverage was exercised.
 
 - Managed diagnostic on exact `02aa2d00d1b7d971d5a88a83150d022bc6d7ad10`: actual Core source and embedded resources compiled against the existing Contracts and Intelligence assemblies and genuine Acornima dependency. The portable compiler reported zero errors and 11 framework-compatibility warnings. There were 574 passing selected cases across 27 test classes, zero failures, including paged PDF and watcher, media catalog, EXL3, model evidence, coding index and usage policy. This is not a full suite, a coverage result, WinUI, a Windows build, or physical acceptance.
