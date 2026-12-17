@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep live result finalization within one bounded opened artifact
+
+- BIC-13: Live media now admits the length of one opened result against the existing profile and common 512 MiB inline ceiling, then reads exactly that length and an EOF probe. Built-in video, including one clip, verifies a complete MP4 envelope over the same returned bytes. Larger live output remains an explicit inline result limit; the separate recovery path-only rule is unchanged. No unrelated file is modified.
+- Validation against the patch on e4f9233: 13/13 focused exact C# bounded reader, harmless real temporary files and structural MP4 cases, versus 12/13 substituting original generation wiring. Seven plan contracts passed. Real large renderer output, decoder/content quality, Windows and native workflow: NOT RUN.
+
 ## 2026-12-17 — Keep transcription language and elapsed time truthful
 
 - BIC-13: The built-in Parakeet path uses the documented text result from [Transformers ASR](https://huggingface.co/docs/transformers/main/en/main_classes/pipelines#transformers.AutomaticSpeechRecognitionPipeline) rather than an arbitrary string conversion or the supplied language hint as detection. Create labels a valid elapsed measurement as processing time. Missing legacy timing and silent speech remain valid; malformed or contradictory results cannot become transcripts or trigger a replacement run.

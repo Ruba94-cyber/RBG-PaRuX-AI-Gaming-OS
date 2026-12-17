@@ -235,13 +235,8 @@ public sealed class MediaGenerationService
             };
 
             progress?.Report(("Finalizing media", 92, 10));
-            if (!File.Exists(result.Path)) throw new FileNotFoundException("The generated media could not be found.", result.Path);
-            long artifactBytes = new FileInfo(result.Path).Length;
-            if (!FitsArtifactBudget(artifactBytes, maxArtifactBytes))
-                throw new InvalidOperationException(
-                    $"Generated media is {artifactBytes:N0} bytes, exceeding the active execution profile artifact budget of {maxArtifactBytes:N0} bytes.");
-
-            byte[] bytes = await File.ReadAllBytesAsync(result.Path, runCt);
+            byte[] bytes = await CompletedMediaArtifact.ReadFileAsync(result.Path, maxArtifactBytes,
+                requireMp4: type == "video", runCt).ConfigureAwait(false);
             (int actualWidth, int actualHeight) = TryReadPngSize(bytes) ?? (0, 0);
             var asset = new MediaAsset
             {
@@ -300,7 +295,7 @@ public sealed class MediaGenerationService
     internal static double NormalizeDuration(double value) => Math.Clamp(value <= 0 ? 5 : value, 1, 60);
 
     internal static bool FitsArtifactBudget(long artifactBytes, long maxArtifactBytes) =>
-        artifactBytes >= 0 && maxArtifactBytes > 0 && artifactBytes <= maxArtifactBytes;
+        CompletedMediaArtifact.FitsArtifactBudget(artifactBytes, maxArtifactBytes);
 
     internal static async Task<ExecutionResourceDecision> PrepareAndAdmitMediaAsync(
         Func<Task> startMediaRuntime,

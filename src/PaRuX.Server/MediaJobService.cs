@@ -18,7 +18,7 @@ public sealed class MediaJobService
     internal static readonly TimeSpan DefaultReattachBound = TimeSpan.FromMinutes(30);
     // Assumption: 64 MiB bounds recovery memory while still allowing large image outputs; not hardware-validated.
     internal const long MaximumRecoveredImageBytes = 64L * 1024L * 1024L;
-    internal const long MaximumRecoveredArtifactBytes = 512L * 1024L * 1024L;
+    internal const long MaximumRecoveredArtifactBytes = CompletedMediaArtifact.MaximumInlineBytes;
 
     private sealed class Entry
     {
