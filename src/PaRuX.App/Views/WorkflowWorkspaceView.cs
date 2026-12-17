@@ -2775,6 +2775,69 @@ namespace PaRuX.Views
                     fields.Children.Add(samplePreview);
                     fields.Children.Add(role);
 
+                    if (WorkflowStepEditor.MayNeedInputRepair(step.DependsOnStepIndexes, index))
+                    {
+                        var repairInputs = new Expander
+                        {
+                            Header = T("Review invalid or repeated inputs", "Rivedi input non validi o ripetuti")
+                        };
+                        AutomationProperties.SetAutomationId(repairInputs, "Workflows_ReviewInputRepair_" + index);
+                        repairInputs.Expanding += (_, _) =>
+                        {
+                            if (!RangeVisitCurrent() || !OwnsRenderedStep()) return;
+                            if (WorkflowStepEditor.ReviewDraftInputRepair(steps, index, step) is not { } repair)
+                            {
+                                repairInputs.Content = new TextBlock
+                                {
+                                    Text = T("These inputs cannot be repaired safely in this view. Saved history has not changed.",
+                                        "Impossibile riparare in sicurezza questi input qui. La cronologia salvata non è cambiata."),
+                                    TextWrapping = TextWrapping.Wrap
+                                };
+                                return;
+                            }
+                            long reviewedEpoch = reconnectDraftEpoch;
+                            var reviewPanel = new StackPanel { Spacing = 4 };
+                            reviewPanel.Children.Add(new TextBlock
+                            {
+                                Text = T("Remove only the entries below. Valid earlier inputs keep their order; no other step changes.",
+                                    "Rimuovi solo le voci qui sotto. Gli input precedenti validi mantengono l’ordine; nessun altro passaggio cambia."),
+                                TextWrapping = TextWrapping.Wrap
+                            });
+                            var entries = new TextBlock
+                            {
+                                Text = string.Join("\n", repair.Removed.Select(item =>
+                                    T($"Entry {item.Position + 1} (stored index {item.StoredIndex}): ",
+                                        $"Voce {item.Position + 1} (indice salvato {item.StoredIndex}): ")
+                                    + (item.Duplicate ? T("repeated earlier input", "input precedente ripetuto")
+                                        : T("does not point to an earlier step", "non indica un passaggio precedente")))),
+                                TextWrapping = TextWrapping.Wrap
+                            };
+                            AutomationProperties.SetAutomationId(entries, "Workflows_InputRepairReview_" + index);
+                            reviewPanel.Children.Add(entries);
+                            var apply = new Button { Content = T("Remove reviewed entries in draft", "Rimuovi nella bozza le voci verificate") };
+                            AutomationProperties.SetAutomationId(apply, "Workflows_ApplyInputRepair_" + index);
+                            reviewPanel.Children.Add(apply);
+                            apply.Click += (_, _) =>
+                            {
+                                if (!RangeVisitCurrent() || !OwnsRenderedStep() || !repairInputs.IsExpanded
+                                    || !ReferenceEquals(repairInputs.Content, reviewPanel)) return;
+                                if (reviewedEpoch != reconnectDraftEpoch || !repair.TryApply(steps))
+                                {
+                                    apply.IsEnabled = false;
+                                    error.Text = T("The draft changed. Reopen the review to see current inputs. Nothing changed.",
+                                        "La bozza è cambiata. Riapri la verifica per vedere gli input attuali. Nessuna modifica effettuata.");
+                                    return;
+                                }
+                                reconnectDraftEpoch++;
+                                error.Text = T("Reviewed entries removed from this draft. Nothing was saved or run.",
+                                    "Voci verificate rimosse da questa bozza. Non è stato salvato né eseguito nulla.");
+                                RenderSteps(index);
+                            };
+                            repairInputs.Content = reviewPanel;
+                        };
+                        fields.Children.Add(repairInputs);
+                    }
+
                     if (i > 0)
                     {
                         var dependencyEditor = new Expander

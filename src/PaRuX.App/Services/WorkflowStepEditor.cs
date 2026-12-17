@@ -936,6 +936,72 @@ internal static class WorkflowStepEditor
         return true;
     }
 
+    internal sealed record MalformedInput(int Position, int StoredIndex, bool Duplicate);
+
+    internal static bool MayNeedInputRepair(List<int>? inputs, int consumer) =>
+        inputs is null || inputs.Count > MaximumSteps || inputs.Any(input => input < 0 || input >= consumer)
+        || inputs.Distinct().Count() != inputs.Count;
+
+    internal static DraftInputRepairReview? ReviewDraftInputRepair(IReadOnlyList<WorkflowStepTemplate> steps,
+        int consumer, WorkflowStepTemplate expected)
+    {
+        if (steps.Count is < 1 or > MaximumSteps || consumer < 0 || consumer >= steps.Count
+            || !ReferenceEquals(steps[consumer], expected) || !MayNeedInputRepair(expected.DependsOnStepIndexes, consumer))
+            return null;
+        var identities = new HashSet<WorkflowStepTemplate>(ReferenceEqualityComparer.Instance);
+        foreach (WorkflowStepTemplate step in steps)
+            if (step?.DependsOnStepIndexes is not { Count: <= MaximumSteps } || !identities.Add(step))
+                return null;
+
+        var kept = new List<int>();
+        var removed = new List<MalformedInput>();
+        var seen = new HashSet<int>();
+        for (int position = 0; position < expected.DependsOnStepIndexes.Count; position++)
+        {
+            int input = expected.DependsOnStepIndexes[position];
+            if (input < 0 || input >= consumer) removed.Add(new(position, input, Duplicate: false));
+            else if (!seen.Add(input)) removed.Add(new(position, input, Duplicate: true));
+            else kept.Add(input);
+        }
+        return removed.Count == 0 ? null : new(steps, consumer, kept, removed);
+    }
+
+    internal sealed class DraftInputRepairReview
+    {
+        private readonly WorkflowStepTemplate[] _order;
+        private readonly List<int>[] _lists;
+        private readonly int[][] _raw;
+        private readonly int _consumer;
+        private bool _applied;
+        internal IReadOnlyList<int> Kept { get; }
+        internal IReadOnlyList<MalformedInput> Removed { get; }
+
+        internal DraftInputRepairReview(IReadOnlyList<WorkflowStepTemplate> steps, int consumer,
+            List<int> kept, List<MalformedInput> removed)
+        {
+            _order = steps.ToArray();
+            _lists = steps.Select(step => step.DependsOnStepIndexes).ToArray();
+            _raw = _lists.Select(inputs => inputs.ToArray()).ToArray();
+            _consumer = consumer;
+            Kept = kept.AsReadOnly();
+            Removed = removed.AsReadOnly();
+        }
+
+        internal bool TryApply(IReadOnlyList<WorkflowStepTemplate> steps)
+        {
+            // Other cards may still have bad entries; do not repair or remap
+            // them. Their exact order and raw values must nevertheless be current.
+            if (_applied || !steps.SequenceEqual(_order, ReferenceEqualityComparer.Instance)) return false;
+            for (int index = 0; index < _order.Length; index++)
+                if (!ReferenceEquals(_order[index].DependsOnStepIndexes, _lists[index])
+                    || !_lists[index].SequenceEqual(_raw[index]))
+                    return false;
+            _order[_consumer].DependsOnStepIndexes = Kept.ToList();
+            _applied = true;
+            return true;
+        }
+    }
+
     internal sealed class RemovedInput
     {
         private readonly WorkflowStepTemplate[] _cards;
