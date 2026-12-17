@@ -67,6 +67,7 @@ namespace PaRuX.Views
             IReadOnlyList<ModelHubSplitSetPresentation.QuantChoiceOption> choices,
             int preferredIndex)
         {
+            string? selectedRepositoryRevision = repo.RepositoryRevision;
             if (choices.Count == 0)
             {
                 _status.Text = T("This repository has no GGUF variants to review.", "Questo repository non ha varianti GGUF da controllare.");
@@ -160,7 +161,7 @@ namespace PaRuX.Views
             // The owner explicitly chose this exact set. Keep the choice only
             // for this Model Hub session; do not auto-download or persist paths.
             _manuallyReviewedQuantByRepo[repo.RepoId] = selectedChoice.SetName;
-            try { await ChooseQuantChoiceAsync(repo.RepoId, selectedChoice); }
+            try { await ChooseQuantChoiceAsync(repo.RepoId, selectedChoice, selectedRepositoryRevision: selectedRepositoryRevision); }
             catch (Exception ex) { _status.Text = T("Could not review this variant: ", "Impossibile controllare questa variante: ") + ex.Message; }
             finally { SetBusy(false, _status.Text); }
         }

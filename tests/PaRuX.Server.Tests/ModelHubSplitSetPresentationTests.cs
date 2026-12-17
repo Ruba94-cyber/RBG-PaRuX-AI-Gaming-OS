@@ -46,6 +46,100 @@ public sealed class ModelHubSplitSetPresentationTests
         Assert.Equal(matches, ModelHubSplitSetPresentation.MatchesExactManualReceipt(receipt, review.ReviewId, revision, pins));
     }
 
+    [Theory]
+    [InlineData("match", true)]
+    [InlineData("capital-digest", true)]
+    [InlineData("hash-unknown", true)]
+    [InlineData("size-unknown", true)]
+    [InlineData("legacy-arrays", true)]
+    [InlineData("legacy-no-paths", true)]
+    [InlineData("changed-revision", false)]
+    [InlineData("invalid-listed-revision", false)]
+    [InlineData("unknown-revision", true)]
+    [InlineData("changed-hash", false)]
+    [InlineData("changed-size", false)]
+    [InlineData("negative-size", false)]
+    [InlineData("truncated-hashes", false)]
+    [InlineData("surplus-sizes", false)]
+    [InlineData("known-hash-without-paths", false)]
+    [InlineData("malformed-hash", false)]
+    [InlineData("reordered-listed-hashes", false)]
+    public void Review_does_not_replace_previously_observed_weight_bytes_under_the_same_name(
+        string scenario, bool accepted)
+    {
+        const string repo = "fixture/chat";
+        string a = new('a', 64), b = new('b', 64);
+        var plan = new ModelDownloadPlan
+        {
+            RepoId = repo, Revision = new string('a', 40), PartCount = 2, SetName = "chat", Quantization = "Q4_K_M",
+            Parts =
+            [
+                new() { Index = 2, FileName = "second.gguf", RepoFilePath = "Q4/second.gguf", SizeBytes = 17, Sha256 = b },
+                new() { Index = 1, FileName = "first.gguf", RepoFilePath = "Q4/first.gguf", SizeBytes = 31, Sha256 = a }
+            ],
+            Projector = new() { Index = 0, FileName = "mmproj.gguf", RepoFilePath = "Q4/mmproj.gguf", SizeBytes = 42, Sha256 = a }
+        };
+        var review = new ManualGgufDownloadReview(Guid.NewGuid(), plan, DateTime.UtcNow, "mit", null, null);
+        var choice = new ModelQuantChoice
+        {
+            SetName = plan.SetName, PartCount = 2, Quantization = plan.Quantization, SizeBytes = 48,
+            FilePaths = ["Q4/first.gguf", "Q4/second.gguf"], PartSizeBytes = [31, 17], PartSha256 = [a, b]
+        };
+        string? revision = plan.Revision;
+        switch (scenario)
+        {
+            case "changed-revision": plan.Revision = new string('b', 40); break;
+            case "invalid-listed-revision": revision = "not-a-revision"; break;
+            case "unknown-revision": revision = null; break;
+            case "capital-digest": choice.PartSha256[0] = a.ToUpperInvariant(); break;
+            case "hash-unknown": choice.PartSha256[1] = null; break;
+            case "size-unknown": choice.PartSizeBytes[1] = 0; break;
+            case "legacy-arrays": choice.PartSha256.Clear(); choice.PartSizeBytes.Clear(); break;
+            case "legacy-no-paths": choice.FilePaths.Clear(); choice.PartSha256.Clear(); choice.PartSizeBytes.Clear(); break;
+            case "changed-hash": plan.Parts[0].Sha256 = a; break;
+            case "changed-size": plan.Parts[0].SizeBytes++; break;
+            case "negative-size": choice.PartSizeBytes[1] = -1; break;
+            case "truncated-hashes": choice.PartSha256.RemoveAt(1); break;
+            case "surplus-sizes": choice.PartSizeBytes.Add(1); break;
+            case "known-hash-without-paths": choice.PartSizeBytes.Clear(); choice.FilePaths.Clear(); break;
+            case "malformed-hash": choice.PartSha256[1] = "invalid"; break;
+            case "reordered-listed-hashes": choice.PartSha256.Reverse(); break;
+        }
+
+        // The visible selection is captured before the publisher review. A
+        // later cache update must not rewrite this read-only snapshot.
+        var captured = ModelHubSplitSetPresentation.CaptureManualChoice(choice);
+        choice.PartSha256.Clear();
+        choice.PartSizeBytes.Clear();
+        choice.FilePaths.Clear();
+        var pins = ModelHubSplitSetPresentation.PinExactPlan(repo, captured, review, revision);
+        if (!accepted) Assert.Null(pins);
+        else
+        {
+            Assert.NotNull(pins);
+            Assert.Equal(3, pins.Count);
+            Assert.Contains(pins, pin => pin.Path == "Q4/mmproj.gguf" && pin.SizeBytes == 42);
+            Assert.Contains(pins, pin => pin.Path == "Q4/second.gguf" && pin.SizeBytes == 17 && pin.Sha256 == b);
+        }
+    }
+
+    [Fact]
+    public void Both_search_entrypoints_keep_the_listed_revision_and_freeze_the_exact_manual_variant_before_review()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ModelHubView.cs"));
+        string picker = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ModelHubView.Compact.cs"));
+        Assert.Contains("choices[preferred].Choice, selectedRepositoryRevision: repo.RepositoryRevision", view);
+        Assert.Contains("selectedChoice, selectedRepositoryRevision: selectedRepositoryRevision", picker);
+        int capture = view.IndexOf("choice = ModelHubSplitSetPresentation.CaptureManualChoice(choice)", StringComparison.Ordinal);
+        int exact = view.IndexOf("ReviewManualGgufAsync(manualCore, repoId, choice", capture, StringComparison.Ordinal);
+        int pin = view.IndexOf("PinExactPlan(repoId, choice, exact, selectedRepositoryRevision)", exact, StringComparison.Ordinal);
+        int start = view.IndexOf("StartManualGgufAsync(", pin, StringComparison.Ordinal);
+        Assert.True(capture >= 0 && exact > capture && pin > exact && start > pin);
+    }
+
     [Fact]
     public void Search_choices_show_one_selectable_quant_option_per_set_and_disable_incomplete_sets()
     {

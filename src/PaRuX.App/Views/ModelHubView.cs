@@ -5912,7 +5912,7 @@ namespace PaRuX.Views
                 review.Click += async (_, _) =>
                 {
                     if (!canReviewDefault) return;
-                    try { await ChooseQuantChoiceAsync(repo.RepoId, choices[preferred].Choice); }
+                    try { await ChooseQuantChoiceAsync(repo.RepoId, choices[preferred].Choice, selectedRepositoryRevision: repo.RepositoryRevision); }
                     catch (Exception ex) { _status.Text = T("Could not review this model: ", "Impossibile controllare questo modello: ") + ex.Message; }
                     finally { SetBusy(false, _status.Text); }
                 };
@@ -5947,7 +5947,8 @@ namespace PaRuX.Views
         }
 
         private async Task ChooseQuantChoiceAsync(string repoId, ModelQuantChoice choice,
-            RecommendedModel? reviewedRecommendation = null, Func<bool>? recommendationIsCurrent = null)
+            RecommendedModel? reviewedRecommendation = null, Func<bool>? recommendationIsCurrent = null,
+            string? selectedRepositoryRevision = null)
         {
             SetBusy(true, "Preparing " + choice.Quantization + "…");
             ModelRepoDetails? details = null;
@@ -5959,6 +5960,7 @@ namespace PaRuX.Views
             ModelDownloadPlan plan;
             if (reviewedRecommendation is null && !CorporateMode.IsActive)
             {
+                choice = ModelHubSplitSetPresentation.CaptureManualChoice(choice);
                 RequireVisibleManualReview();
                 await PaRuXServerController.Current.EnsureRunningAsync(null, CancellationToken.None);
                 manualCore = PaRuXServerController.TryReadReviewedCoreIdentity() ?? throw ManualReviewUnavailable();
@@ -5992,7 +5994,8 @@ namespace PaRuX.Views
                 throw new InvalidOperationException("The repository changed while the download plan was being prepared. Refresh the search and try again.");
 
             List<RecommendedModelPublisherFile>? expectedPublisherFiles = exact is null ? ReadReviewedRecommendationPins()
-                : ModelHubSplitSetPresentation.PinExactPlan(repoId, choice, exact) ?? throw ManualReviewUnavailable();
+                : ModelHubSplitSetPresentation.PinExactPlan(repoId, choice, exact, selectedRepositoryRevision)
+                    ?? throw ManualReviewUnavailable();
 
             if (_hardware == null) _hardware = await TryGetHardwareAsync(CancellationToken.None);
             ModelHardwareFitEstimate fit = ModelHardwareFitEstimator.Estimate(plan.TotalBytes, _hardware);

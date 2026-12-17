@@ -177,21 +177,42 @@ namespace PaRuX.Services
             }).ToList();
         }
 
+        /// <summary>Freeze the exact variant observations presented before asking Core for a newer review.</summary>
+        internal static ModelQuantChoice CaptureManualChoice(ModelQuantChoice choice) => new()
+        {
+            Quantization = choice.Quantization,
+            SetName = choice.SetName,
+            Directory = choice.Directory,
+            IsSplit = choice.IsSplit,
+            PartCount = choice.PartCount,
+            Complete = choice.Complete,
+            SizeBytes = choice.SizeBytes,
+            FilePaths = choice.FilePaths?.ToList() ?? [],
+            PartSizeBytes = choice.PartSizeBytes?.ToList() ?? [],
+            PartSha256 = choice.PartSha256?.ToList() ?? []
+        };
+
         /// <summary>Copy the exact final publisher roster, including any visible projector.</summary>
-        internal static List<RecommendedModelPublisherFile>? PinExactPlan(string repoId, ModelQuantChoice choice, ManualGgufDownloadReview review)
+        internal static List<RecommendedModelPublisherFile>? PinExactPlan(string repoId, ModelQuantChoice choice,
+            ManualGgufDownloadReview review, string? selectedRepositoryRevision = null)
         {
             if (review.ReviewId == Guid.Empty || review.MetadataObservedUtc.Kind != DateTimeKind.Utc
                 || review.Plan is not { } plan || plan.Parts is null || plan.ConflictingPaths is null
                 || plan.MissingPartIndexes is null || !plan.Complete
                 || !string.Equals(repoId, plan.RepoId, StringComparison.Ordinal)
                 || !ModelRevisionIdentity.IsValid(plan.Revision)
+                || selectedRepositoryRevision is not null
+                    && (ModelRevisionIdentity.Normalize(selectedRepositoryRevision) is not { } expectedRevision
+                        || !string.Equals(expectedRevision, plan.Revision, StringComparison.Ordinal))
                 || !string.Equals(choice.SetName, plan.SetName, StringComparison.Ordinal)
                 || choice.Directory != null && !string.Equals(choice.Directory, plan.Directory, StringComparison.Ordinal)
                 || !string.IsNullOrWhiteSpace(choice.Quantization)
                     && !string.Equals(choice.Quantization, plan.Quantization, StringComparison.OrdinalIgnoreCase)
                 || choice.PartCount != plan.PartCount || plan.PartCount is < 1 or > 120
                 || plan.Parts.Count != plan.PartCount || plan.Projector is { Index: not 0 }
-                || choice.FilePaths is { Count: > 0 } selectedPaths && selectedPaths.Count != plan.PartCount)
+                || choice.FilePaths is { Count: > 0 } selectedPaths && selectedPaths.Count != plan.PartCount
+                || !HasAlignedListedParts(choice.PartSizeBytes, choice.FilePaths, plan.PartCount)
+                || !HasAlignedListedParts(choice.PartSha256, choice.FilePaths, plan.PartCount))
                 return null;
 
             var pins = new List<RecommendedModelPublisherFile>();
@@ -207,8 +228,7 @@ namespace PaRuX.Services
                     || !indexes.Add(part.Index)
                     || part.Index < 0 || part.Index > plan.PartCount
                     || part.Index == 0 && !ReferenceEquals(part, plan.Projector)
-                    || part.Index > 0 && choice.FilePaths is { Count: > 0 } paths
-                        && !string.Equals(path, paths[part.Index - 1], StringComparison.Ordinal))
+                    || part.Index > 0 && !MatchesListedPart(choice, part, path, digest))
                     return null;
                 string[] segments = path.Split('/');
                 if (segments.Length > 16 || segments.Any(segment => segment.Length is < 1 or > 240
@@ -222,6 +242,23 @@ namespace PaRuX.Services
                 bytesLeft -= part.SizeBytes;
             }
             return pins;
+        }
+
+        private static bool HasAlignedListedParts<T>(IReadOnlyList<T>? values, IReadOnlyList<string>? paths, int count) =>
+            values is null or { Count: 0 } || values.Count == count && paths?.Count == count;
+
+        private static bool MatchesListedPart(ModelQuantChoice choice, ModelDownloadPlanFile part, string path, string digest)
+        {
+            int index = part.Index - 1;
+            if (choice.FilePaths is { Count: > 0 } paths && !string.Equals(path, paths[index], StringComparison.Ordinal))
+                return false;
+            if (choice.PartSizeBytes is { Count: > 0 } sizes && sizes[index] != 0 && sizes[index] != part.SizeBytes)
+                return false;
+            if (choice.PartSha256 is { Count: > 0 } digests && digests[index] is { } knownDigest
+                && (knownDigest.Length != 64 || !knownDigest.All(Uri.IsHexDigit)
+                    || !string.Equals(knownDigest, digest, StringComparison.OrdinalIgnoreCase)))
+                return false;
+            return true;
         }
 
         internal static bool MatchesExactManualReceipt(ManualGgufDownloadReceipt receipt, Guid expectedReview,

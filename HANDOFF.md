@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep known GGUF listing evidence through manual review
+
+- BIC-16: Both search surfaces hold the displayed repository revision and an immutable part selection through the exact final review. The same filename with changed known bytes, size, revision or malformed ordering cannot silently replace the reviewed part. Missing legacy evidence may acquire newly verified pins and the separately displayed projector remains independent. No download or authority is added.
+- Validation against the patch on 36e9275: 263/263 focused exact managed presentation, onboarding and wiring cases including seven plan contracts. Prior review with additive fixture signatures passed 253/263. Both changed WinUI files parsed. Live publisher, download and Windows: NOT RUN.
+
 ## 2026-12-17 — Compare cache conditions across the exact measured shortlist
 
 - BIC-16: Two measured challengers with known contradictory cache conditions cannot enter the same visible rank merely because the older incumbent's cache accounting is unknown. The existing per-repetition accounting also permits equal fractions where tokenizer totals differ. Single-challenger policy, execution and routing authority are unchanged.
