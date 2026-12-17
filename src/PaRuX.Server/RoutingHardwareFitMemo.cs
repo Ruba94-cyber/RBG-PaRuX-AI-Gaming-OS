@@ -1,10 +1,57 @@
 using System.Diagnostics;
+using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
 internal readonly record struct RoutingHardwareFitMemoKey(
     string NormalizedPath, long FileLength, long LastWriteUtcTicks, bool GpuDetected,
-    long RoutingInputsStamp, long ExecutionProfileRevision);
+    long RoutingInputsStamp, long ExecutionProfileRevision, RoutingFitBudget? Budget = null);
+
+/// <summary>One in-memory observation for an ordinary routing fit cohort, not an evaluation receipt.</summary>
+internal readonly record struct RoutingFitObservation(
+    RuntimeHardwareProfile Hardware, SystemRamSnapshot? Ram, bool InventoryComplete)
+{
+    internal static RoutingFitObservation Capture(
+        RuntimeHardwareProfile hardware, SystemRamSnapshot? ram, GpuInventoryStatus inventory)
+    {
+        bool cacheableInventory = inventory is { Available: true, Source: "dxgi" }
+            && (!hardware.AcceleratorEligible || hardware.SelectedDxgiLuid is long luid && luid != 0
+                && inventory.Adapters.Count(adapter => adapter.DxgiLuid == luid) == 1);
+        return new(hardware, ram, cacheableInventory);
+    }
+
+    // An ordinary captured observation cannot cross into the Corporate CPU path.
+    // Null denotes an existing non-ordinary/no-capture path, not hardware evidence.
+    internal static bool ModeAllows(RoutingFitObservation? observation, bool corporateActive) =>
+        observation is null || !corporateActive;
+
+    internal RoutingFitBudget WithRamBudget(long availableRamBytes) =>
+        new(Hardware, availableRamBytes, Ram?.IsValid == true, InventoryComplete);
+}
+
+/// <summary>The exact normalized inputs used for one ordinary fit estimate.</summary>
+internal readonly record struct RoutingFitBudget(
+    RuntimeHardwareProfile Hardware, long AvailableRamBytes, bool RamValid, bool InventoryComplete)
+{
+    private long DedicatedBytes => Hardware.AcceleratorEligible && !Hardware.UsesSharedSystemMemoryAsPrimary
+        ? Hardware.DedicatedVideoMemoryBytes : 0;
+
+    internal bool CanEstimate => RamValid || DedicatedBytes > 0;
+
+    internal bool Cacheable => RamValid && InventoryComplete
+        && (!Hardware.AcceleratorEligible || Hardware.SelectedDxgiLuid is not (null or 0));
+
+    internal double CapacityMib
+    {
+        get
+        {
+            long ram = AvailableRamBytes;
+            if (Hardware.UsesSharedSystemMemoryAsPrimary)
+                ram = Math.Min(Math.Min(ram, Hardware.SharedSystemMemoryLimitBytes), Hardware.UsableSystemRamBytes);
+            return DedicatedBytes / 1024d / 1024d + ram / 1024d / 1024d;
+        }
+    }
+}
 
 /// <summary>Short-lived estimates, scoped to the cache generation and start time of their observation.</summary>
 internal sealed class RoutingHardwareFitMemo(Func<long>? clock = null)
@@ -70,7 +117,9 @@ internal sealed class RoutingHardwareFitMemo(Func<long>? clock = null)
                     .Select(entry => entry.Key).ToArray())
                     observed.Entries.Remove(expired);
                 if (observed.Entries.Count >= MaximumEntries)
-                    return null;
+                    // Effective RAM can move between requests. A fresh typed estimate
+                    // remains useful to its caller even if this exact tuple cannot be retained.
+                    return memoKey.Budget is not null ? estimate : null;
             }
 
             observed.Entries[memoKey] = (probe, estimate);

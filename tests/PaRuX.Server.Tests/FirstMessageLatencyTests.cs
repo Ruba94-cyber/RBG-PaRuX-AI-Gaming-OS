@@ -285,12 +285,15 @@ public sealed class FirstMessageLatencyTests : IDisposable
         Assert.Same(prewarmed, GgufMetadataReader.Read(modelPath));
 
         long stamp = LocalAiPaths.RoutingInputsStamp();
+        var hardware = new RuntimeHardwareProfile(false, false, "cpu", "none", null,
+            0, 0, 8L << 30, false, "dxgi");
+        var observation = new RoutingFitObservation(hardware, new SystemRamSnapshot(8UL << 30, 7UL << 30), true);
         HardwareFitEstimate? firstFit = await router.EstimateHardwareFitMemoizedAsync(
-            modelPath, gpuDetected: false, stamp, CancellationToken.None);
+            modelPath, gpuDetected: false, stamp, observation, CancellationToken.None);
         Assert.NotNull(firstFit);
 
         HardwareFitEstimate? secondFit = await router.EstimateHardwareFitMemoizedAsync(
-            modelPath, gpuDetected: false, stamp, CancellationToken.None);
+            modelPath, gpuDetected: false, stamp, observation, CancellationToken.None);
         Assert.Same(firstFit, secondFit);
 
         // Changing file size + mtime invalidates both GGUF reader and SmartRouter fit memoization.
@@ -299,7 +302,7 @@ public sealed class FirstMessageLatencyTests : IDisposable
         Assert.NotSame(prewarmed, reloaded);
 
         HardwareFitEstimate? updatedFit = await router.EstimateHardwareFitMemoizedAsync(
-            modelPath, gpuDetected: false, stamp, CancellationToken.None);
+            modelPath, gpuDetected: false, stamp, observation, CancellationToken.None);
         Assert.NotNull(updatedFit);
         Assert.NotSame(firstFit, updatedFit);
         Assert.True(updatedFit!.NeededMib > firstFit!.NeededMib);

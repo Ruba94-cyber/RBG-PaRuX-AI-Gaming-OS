@@ -805,27 +805,26 @@ public sealed class RuntimeManagerService
         // Fast estimate used by SmartRouter ranking and as the cheap LoadRole preflight before it
         // acquires the writer. It is never a final admission decision: do not synchronously spawn
         // telemetry per candidate or treat this total-capacity estimate as proof a launch fits.
-        int nvidiaSmiMib = await _process.GetVramMibAsync(ct).ConfigureAwait(false);
-        SystemRamSnapshot? ramSnapshot = TryGetSystemRamSnapshot();
-        GpuInventoryStatus inventory = _process.InventoryProbe();
-        RuntimeHardwareProfile hardware = ResolveAdmissionHardwareProfile(
-            inventory, nvidiaSmiMib, ramSnapshot?.TotalBytesAsLong ?? 0);
-        long availableRamBytes = GetCurrentSystemRamBudgetBytes(path, ramSnapshot);
-        long gpuBytes = !hardware.AcceleratorEligible
-            ? 0
-            : hardware.UsesSharedSystemMemoryAsPrimary
-                ? 0
-                : hardware.DedicatedVideoMemoryBytes;
-        if (hardware.UsesSharedSystemMemoryAsPrimary)
-        {
-            availableRamBytes = Math.Min(availableRamBytes, hardware.SharedSystemMemoryLimitBytes);
-            availableRamBytes = Math.Min(availableRamBytes, hardware.UsableSystemRamBytes);
-        }
-        double availableMib = gpuBytes / 1024d / 1024d + availableRamBytes / 1024d / 1024d;
-        if (ramSnapshot?.IsValid != true && gpuBytes <= 0) return null;
-
-        return BuildHardwareFitEstimate(path, sizeBytes, availableMib);
+        RoutingFitObservation observation = await CaptureRoutingFitObservationAsync(ct).ConfigureAwait(false);
+        if (!RoutingFitObservation.ModeAllows(observation, CorporateMode.IsActive)) return null;
+        HardwareFitEstimate? estimated = EstimateRoutingFit(path, sizeBytes, BuildRoutingFitBudget(path, observation));
+        return RoutingFitObservation.ModeAllows(observation, CorporateMode.IsActive) ? estimated : null;
     }
+
+    internal async Task<RoutingFitObservation> CaptureRoutingFitObservationAsync(CancellationToken ct)
+    {
+        int nvidiaSmiMib = await _process.GetVramMibAsync(ct).ConfigureAwait(false);
+        SystemRamSnapshot? ram = TryGetSystemRamSnapshot();
+        GpuInventoryStatus inventory = _process.InventoryProbe();
+        RuntimeHardwareProfile hardware = ResolveAdmissionHardwareProfile(inventory, nvidiaSmiMib, ram?.TotalBytesAsLong ?? 0);
+        return RoutingFitObservation.Capture(hardware, ram, inventory);
+    }
+
+    internal RoutingFitBudget BuildRoutingFitBudget(string path, RoutingFitObservation observation) =>
+        observation.WithRamBudget(GetCurrentSystemRamBudgetBytes(path, observation.Ram));
+
+    internal static HardwareFitEstimate? EstimateRoutingFit(string path, long sizeBytes, RoutingFitBudget budget) =>
+        budget.CanEstimate ? BuildHardwareFitEstimate(path, sizeBytes, budget.CapacityMib) : null;
 
     /// <summary>
     /// A single live OS RAM sample for one Corporate AUTO routing pass. This never reads

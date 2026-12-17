@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using PaRuX.Server;
+using PaRuX.Contracts;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -162,4 +163,115 @@ public sealed class RoutingHardwareFitMemoTests
         })
             Assert.False(memo.TryGet(scope, changed, out _));
     }
+    private const long GiB = 1L << 30;
+
+    private static RuntimeHardwareProfile Dedicated(string backend, string vendor, long luid, long gib) =>
+        new RuntimeHardwareProfile(true, true, backend, vendor, "fixture GPU",
+            gib * GiB, 16 * GiB, 32 * GiB, false, "dxgi") { SelectedDxgiLuid = luid };
+
+    private static RoutingFitBudget Budget(RuntimeHardwareProfile hardware, long gib = 12) =>
+        RoutingFitObservation.Capture(hardware, new SystemRamSnapshot(32UL << 30, 24UL << 30),
+            new GpuInventoryStatus { Available = true, Source = "dxgi",
+                Adapters = [new GpuAdapterStatus { DxgiLuid = hardware.SelectedDxgiLuid }] })
+        .WithRamBudget(gib * GiB);
+
+    [Theory]
+    [InlineData("smaller-nvidia", true, 24)]
+    [InlineData("same-capacity-nvidia-replacement", true, 28)]
+    [InlineData("amd-to-uma", false, 8)]
+    [InlineData("intel-to-uma", false, 8)]
+    [InlineData("lower-ram-headroom", true, 20)]
+    [InlineData("runtime-config", true, 28)]
+    public void A_distinct_fit_basis_is_a_miss_even_with_the_same_legacy_gpu_flag(
+        string change, bool heavyGpu, int newGiB)
+    {
+        RuntimeHardwareProfile hardware = change switch
+        {
+            "amd-to-uma" => Dedicated("text-vulkan", "amd", 101, 16),
+            "intel-to-uma" => Dedicated("text-vulkan", "intel", 101, 16),
+            _ => Dedicated("text-cuda", "nvidia", 101, 16)
+        };
+        RoutingFitBudget original = Budget(hardware);
+        RoutingFitBudget current = change switch
+        {
+            "smaller-nvidia" => Budget(hardware with { DedicatedVideoMemoryBytes = 12 * GiB }),
+            "same-capacity-nvidia-replacement" => Budget(hardware with { SelectedDxgiLuid = 102 }),
+            "amd-to-uma" or "intel-to-uma" => Budget(hardware with
+            {
+                SharedMemoryPrimary = true, DedicatedVideoMemoryBytes = GiB, SharedSystemMemoryLimitBytes = 8 * GiB,
+                SelectedDxgiLuid = 102
+            }),
+            "lower-ram-headroom" => Budget(hardware, gib: 4),
+            _ => Budget(hardware with { Backend = "text-vulkan" })
+        };
+        Assert.True(original.Cacheable);
+        Assert.True(current.Cacheable);
+        Assert.Equal(28 * 1024d, original.CapacityMib);
+        Assert.Equal(newGiB * 1024d, current.CapacityMib);
+
+        var memo = new RoutingHardwareFitMemo();
+        var scope = memo.Capture();
+        var before = Key with { GpuDetected = heavyGpu, Budget = original };
+        var fresh = before with { Budget = current };
+        var fit = new HardwareFitEstimate(true, 26 * 1024d, original.CapacityMib);
+        memo.Complete(scope, before, memo.BeginProbe(), fit);
+        Assert.False(memo.TryGet(scope, fresh, out _));
+        Assert.True(memo.TryGet(scope, before with { Budget = Budget(hardware) }, out var same));
+        Assert.Same(fit, same);
+    }
+
+    [Theory]
+    [InlineData("missing inventory")]
+    [InlineData("missing RAM")]
+    [InlineData("unknown adapter")]
+    [InlineData("duplicate adapter")]
+    public void Incomplete_observation_can_still_supply_an_estimate_but_is_not_cacheable(string reason)
+    {
+        var hardware = Dedicated("text-vulkan", "amd", 101, 16);
+        if (reason == "unknown adapter") hardware = hardware with { SelectedDxgiLuid = null };
+        GpuAdapterStatus found = new() { DxgiLuid = hardware.SelectedDxgiLuid };
+        var inventory = new GpuInventoryStatus { Source = "dxgi", Available = reason != "missing inventory",
+            Adapters = reason == "duplicate adapter" ? [found, found] : [found] };
+        RoutingFitBudget budget = RoutingFitObservation.Capture(hardware,
+            reason == "missing RAM" ? null : new SystemRamSnapshot(32UL << 30, 24UL << 30), inventory)
+            .WithRamBudget(reason == "missing RAM" ? 0 : 12 * GiB);
+        Assert.True(budget.CanEstimate);
+        Assert.False(budget.Cacheable);
+    }
+
+    [Fact]
+    public void Changing_ram_does_not_hide_the_current_estimate_when_the_cache_is_full()
+    {
+        var hardware = Dedicated("text-cuda", "nvidia", 101, 16);
+        var memo = new RoutingHardwareFitMemo();
+        var scope = memo.Capture();
+        var protectedKey = Key with { Budget = Budget(hardware) };
+        var protectedFit = new HardwareFitEstimate(true, 20 * 1024d, 28 * 1024d);
+        memo.Complete(scope, protectedKey, memo.BeginProbe(), protectedFit);
+        for (int i = 1; i < 256; i++)
+            memo.Complete(scope, protectedKey with { LastWriteUtcTicks = i + 1 }, memo.BeginProbe(), protectedFit);
+
+        var freshKey = protectedKey with { Budget = Budget(hardware, gib: 4) };
+        var freshFit = new HardwareFitEstimate(false, 24 * 1024d, 20 * 1024d);
+        Assert.Same(freshFit, memo.Complete(scope, freshKey, memo.BeginProbe(), freshFit));
+        Assert.Equal(256, scope.Entries.Count);
+        Assert.False(memo.TryGet(scope, freshKey, out _));
+        Assert.True(memo.TryGet(scope, protectedKey, out var same));
+        Assert.Same(protectedFit, same);
+    }
+
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, true)]
+    public void Edition_gate_refuses_only_a_captured_ordinary_fit_when_Corporate_is_now_active(
+        bool captured, bool corporate, bool allowed)
+    {
+        RoutingFitObservation? observation = captured
+            ? new(Dedicated("text-cuda", "nvidia", 101, 16), new SystemRamSnapshot(32UL << 30, 24UL << 30), true)
+            : null;
+        Assert.Equal(allowed, RoutingFitObservation.ModeAllows(observation, corporate));
+    }
+
 }

@@ -138,23 +138,34 @@ public sealed class SmartRouterService : IRoleRouter
         string path,
         bool gpuDetected,
         long routingInputsStamp,
+        RoutingFitObservation? observation,
         CancellationToken ct)
     {
         long profileRevision = ExecutionProfileStore.Current.RoutingRevision;
         ct.ThrowIfCancellationRequested();
+        bool ModeAllows() => RoutingFitObservation.ModeAllows(observation, CorporateMode.IsActive);
+        if (!ModeAllows()) return null;
         RoutingHardwareFitMemo.State fitGeneration = _fitMemo.Capture();
         RoutingHardwareFitMemoKey? key = null;
+        RoutingFitBudget? budget = observation is { } captured
+            ? _runtimeManager.BuildRoutingFitBudget(path, captured) : null;
+        long? fileLength = null;
         try
         {
             var info = new FileInfo(path);
             if (info.Exists)
             {
                 string normalized = OperatingSystem.IsWindows() ? info.FullName.ToLowerInvariant() : info.FullName;
-                key = new RoutingHardwareFitMemoKey(normalized, info.Length, info.LastWriteTimeUtc.Ticks, gpuDetected, routingInputsStamp, profileRevision);
-                if (_fitMemo.TryGet(fitGeneration, key.Value, out HardwareFitEstimate? cached)
-                    && ExecutionProfileStore.Current.RoutingRevision == profileRevision)
+                fileLength = info.Length;
+                if (ModeAllows() && (budget is { Cacheable: true } || budget is null && CorporateMode.IsActive))
                 {
-                    return cached;
+                    key = new RoutingHardwareFitMemoKey(normalized, fileLength.Value, info.LastWriteTimeUtc.Ticks,
+                        gpuDetected, routingInputsStamp, profileRevision, budget);
+                    if (_fitMemo.TryGet(fitGeneration, key.Value, out HardwareFitEstimate? cached)
+                        && ExecutionProfileStore.Current.RoutingRevision == profileRevision && ModeAllows())
+                    {
+                        return cached;
+                    }
                 }
             }
         }
@@ -164,11 +175,15 @@ public sealed class SmartRouterService : IRoleRouter
         }
 
         RoutingHardwareFitMemo.Probe probe = _fitMemo.BeginProbe();
-        var observation = await ObserveRoutingFitAsync(profileRevision,
+        if (!ModeAllows()) return null;
+        var observed = await ObserveRoutingFitAsync(profileRevision,
             () => ExecutionProfileStore.Current.RoutingRevision,
-            token => _runtimeManager.EstimateHardwareFitAsync(path, token), ct).ConfigureAwait(false);
-        if (!observation.Current) return null;
-        return _fitMemo.Complete(fitGeneration, key, probe, observation.Fit);
+            token => budget is { } known
+                ? Task.FromResult(fileLength is long bytes ? RuntimeManagerService.EstimateRoutingFit(path, bytes, known) : null)
+                : _runtimeManager.EstimateHardwareFitAsync(path, token), ct).ConfigureAwait(false);
+        if (!observed.Current || !ModeAllows()) return null;
+        HardwareFitEstimate? result = _fitMemo.Complete(fitGeneration, key, probe, observed.Fit);
+        return ModeAllows() ? result : null;
     }
 
     // Unknown from telemetry and obsolete because the budget changed are distinct
@@ -294,10 +309,21 @@ public sealed class SmartRouterService : IRoleRouter
         bool allowRetrievalReclaim = false,
         bool includeHistoricalInspection = false)
     {
-        var (current, candidates) = await RetryRoutingFitCohortAsync(
-            () => ExecutionProfileStore.Current.RoutingRevision,
-            (revision, token) => CollectCandidateEvidenceAsync(role, includeManagedLibrary, token,
-                allowRetrievalReclaim, includeHistoricalInspection, revision), ct).ConfigureAwait(false);
+        bool current;
+        List<CandidateEvidenceDto> candidates;
+        try
+        {
+            (current, candidates) = await RetryRoutingFitCohortAsync(
+                () => ExecutionProfileStore.Current.RoutingRevision,
+                (revision, token) => CollectCandidateEvidenceAsync(role, includeManagedLibrary, token,
+                    allowRetrievalReclaim, includeHistoricalInspection, revision), ct).ConfigureAwait(false);
+        }
+        catch (RoutingProfileChangedException) when (!allowRetrievalReclaim)
+        {
+            // Inspection/other selectors must not get an ordinary cohort that
+            // was retired while being read, even without the route refusal DTO.
+            return [];
+        }
         if (current) return candidates;
 
         // Null fit alone is not safe for routing (the standard, coding and modality
@@ -365,11 +391,14 @@ public sealed class SmartRouterService : IRoleRouter
         bool corporateAuto = CorporateMode.IsActive && includeManagedLibrary;
         SystemRamSnapshot? corporateRam = corporateAuto ? _runtimeManager.SampleCorporateAutoRam() : null;
         long fitInputsStamp = corporateAuto ? 0 : LocalAiPaths.RoutingInputsStamp();
-        // Outside the corporate AUTO path the per-candidate fit estimates are independent (GGUF header read plus a
-        // cached VRAM/RAM sample), so with several candidates they run concurrently on the first-token path.
+        RoutingFitObservation? routingFit = CorporateMode.IsActive || paths.Count == 0 ? null
+            : await _runtimeManager.CaptureRoutingFitObservationAsync(ct).ConfigureAwait(false);
+        RefuseOrdinaryFitAfterEditionChange(routingFit);
+        // Candidate file/header reads are independent, but all ordinary estimates use
+        // the same captured adapter and RAM observation for this routing cohort.
         Task<HardwareFitEstimate?>[] fitTasks = !corporateAuto && paths.Count > 1
             ? paths.Select(p => Task.Run(() => EstimateHardwareFitMemoizedAsync(
-                p, status.GpuDetected, fitInputsStamp, ct), ct)).ToArray()
+                p, status.GpuDetected, fitInputsStamp, routingFit, ct), ct)).ToArray()
             : Array.Empty<Task<HardwareFitEstimate?>>();
 
         var results = new List<CandidateEvidenceDto>();
@@ -392,7 +421,7 @@ public sealed class SmartRouterService : IRoleRouter
                 : fitTasks.Length > 0
                     ? await fitTasks[pathIndex].ConfigureAwait(false)
                     : await EstimateHardwareFitMemoizedAsync(
-                        path, status.GpuDetected, fitInputsStamp, ct).ConfigureAwait(false);
+                        path, status.GpuDetected, fitInputsStamp, routingFit, ct).ConfigureAwait(false);
 
             bool isCurrentlyLoaded = status.ActiveModelPath != null && PathsEqual(status.ActiveModelPath, path)
                 && string.Equals(status.ActiveRole, normalizedRole, StringComparison.OrdinalIgnoreCase);
@@ -416,6 +445,7 @@ public sealed class SmartRouterService : IRoleRouter
             });
         }
         ChatPhaseTrace.Current?.Mark("r.fits");
+        RefuseOrdinaryFitAfterEditionChange(routingFit);
         // A cancelled or read-only request must never unload the retrieval cache.
         // On AUTO only, recheck after releasing our own idle caches. A Corporate
         // run with no trustworthy RAM sample must not treat a release as fit.
@@ -425,6 +455,7 @@ public sealed class SmartRouterService : IRoleRouter
             static () => Knowledge.KnowledgeContextProvider.Current?.ReleaseIdleRetrievalModelsForMemoryPressure() ?? 0,
             ct).ConfigureAwait(false))
         {
+            RefuseOrdinaryFitAfterEditionChange(routingFit);
             if (corporateAuto)
             {
                 corporateRam = _runtimeManager.SampleCorporateAutoRam();
@@ -441,11 +472,13 @@ public sealed class SmartRouterService : IRoleRouter
             else
             {
                 _fitMemo.Invalidate();
+                RoutingFitObservation? refreshed = CorporateMode.IsActive ? null
+                    : await _runtimeManager.CaptureRoutingFitObservationAsync(ct).ConfigureAwait(false);
                 foreach (CandidateEvidenceDto c in results)
                 {
                     ct.ThrowIfCancellationRequested();
                     HardwareFitEstimate? again = await EstimateHardwareFitMemoizedAsync(
-                        c.FilePath, status.GpuDetected, fitInputsStamp, ct).ConfigureAwait(false);
+                        c.FilePath, status.GpuDetected, fitInputsStamp, refreshed, ct).ConfigureAwait(false);
                     c.HardwareCompatible = ResolveCandidateCompatibility(c.IsCurrentlyLoaded, again?.Compatible);
                     c.EstimatedNeededMib = again?.NeededMib;
                     c.AvailableMib = again?.AvailableMib;
@@ -465,7 +498,14 @@ public sealed class SmartRouterService : IRoleRouter
             }
         }
         ct.ThrowIfCancellationRequested();
+        RefuseOrdinaryFitAfterEditionChange(routingFit);
         return results;
+    }
+
+    private static void RefuseOrdinaryFitAfterEditionChange(RoutingFitObservation? ordinaryFit)
+    {
+        if (!RoutingFitObservation.ModeAllows(ordinaryFit, CorporateMode.IsActive))
+            throw new RoutingProfileChangedException();
     }
 
     /// <summary>
@@ -1021,7 +1061,7 @@ public sealed class SmartRouterService : IRoleRouter
                 TaskType = string.IsNullOrWhiteSpace(request.Role) ? request.TaskType : null,
                 ResolvedRole = normalizedTextRole ?? requestedRole,
                 FellBackToStandard = false, Success = false, Swapped = false,
-                Message = "The Execution Profile kept changing while checking model fit. Retry when the profile is stable.",
+                Message = "The Execution Profile or edition changed while checking model fit. Retry when the configuration is stable.",
                 DurationMs = stopwatch.ElapsedMilliseconds, DecidedUtc = DateTime.UtcNow,
                 FailureReasonCode = "execution_profile_changed"
             };
