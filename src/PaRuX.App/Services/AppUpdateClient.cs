@@ -101,8 +101,12 @@ namespace PaRuX.Services
                     using HttpResponseMessage response = await apiHttp.SendAsync(
                         request, HttpCompletionOption.ResponseHeadersRead, discoveryToken).ConfigureAwait(false);
                     discoveryToken.ThrowIfCancellationRequested();
-                    if (!response.IsSuccessStatusCode)
+                    // Discovery must be the whole direct latest-release reply,
+                    // not an alternate endpoint or a successful partial status.
+                    if (response.StatusCode != HttpStatusCode.OK)
                         return DiscoveryHttpFailure(current, response.StatusCode, authenticated);
+                    if (response.Content.Headers.Contains("Content-Range"))
+                        throw new JsonException("Release metadata cannot be a byte range.");
 
                     release = await ReadBoundedReleaseAsync(response.Content, discoveryToken).ConfigureAwait(false);
                     discoveryToken.ThrowIfCancellationRequested();
@@ -643,22 +647,25 @@ namespace PaRuX.Services
 
         private static HttpClient CreateApiClient()
         {
-            var client = CreateDownloadClient();
-            client.Timeout = TimeSpan.FromSeconds(20);
+            var client = CreateGitHubClient(allowAutoRedirect: false, timeout: ReleaseReadTimeout);
             client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
             return client;
         }
 
-        private static HttpClient CreateDownloadClient()
+        private static HttpClient CreateDownloadClient() =>
+            CreateGitHubClient(allowAutoRedirect: true, timeout: TimeSpan.FromMinutes(30));
+
+        private static HttpClient CreateGitHubClient(bool allowAutoRedirect, TimeSpan timeout)
         {
-            // The .NET handler drops an explicit Authorization header on a
-            // redirect. Do not configure default headers or handler credentials
-            // that could attach it again to the redirected CDN request.
+            // Only detached-envelope and signed-package transfers may follow
+            // GitHub asset CDN redirects. The .NET handler drops an explicit
+            // Authorization header on redirects. Do not add a default header
+            // or handler credentials that could attach it again.
             var client = new HttpClient(new HttpClientHandler
             {
-                AllowAutoRedirect = true,
+                AllowAutoRedirect = allowAutoRedirect,
                 UseDefaultCredentials = false
-            }) { Timeout = TimeSpan.FromMinutes(30) };
+            }) { Timeout = timeout };
             client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("PaRuX", "1.0"));
             return client;
         }

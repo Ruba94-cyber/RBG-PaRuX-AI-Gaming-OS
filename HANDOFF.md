@@ -1,3 +1,9 @@
+## 2026-12-17 — Require a direct complete release response for availability
+
+The latest-release check cannot confirm an update from a redirect, HTTP partial success, or a range-marked 200 reply. Signed package and detached-envelope CDN transfers continue to use their separate existing transport; no verification, authorization or install change. Exact linked managed discovery, asset and envelope fixtures: 134/134 versus 127/134 before the fix. Release-plan contracts: 7/7. Live release endpoint, package verification on Windows, install and signing: NOT RUN.
+
+Base `4a1fa8e26`.
+
 ## 2026-12-17 — Keep Corporate audit paging on its verified Core
 
 Earlier-page reads and manual retries use the exact Core pinned to the recent verified Corporate checkpoint. A changed or unavailable peer cannot dispatch, publish rows, react to another Core's denial, or rearm retry. No account, role or privilege change. Exact focused extracted-handler and source-wiring checks: 14/14 versus 8/13 comparable prior. Release-plan contracts: 7/7. Live WinUI, actual Core and Corporate environment acceptance: NOT RUN.

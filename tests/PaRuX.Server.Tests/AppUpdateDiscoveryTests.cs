@@ -141,6 +141,57 @@ public sealed class AppUpdateDiscoveryTests
         Assert.Equal(hasLength ? 0 : cap + 1, source.Consumed);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.Created, null, "http-error")]
+    [InlineData(HttpStatusCode.NonAuthoritativeInformation, null, "http-error")]
+    [InlineData(HttpStatusCode.PartialContent, "bytes 0-63/128", "http-error")]
+    [InlineData(HttpStatusCode.PartialContent, null, "http-error")]
+    [InlineData(HttpStatusCode.OK, "bytes 0-63/128", "invalid-release-metadata")]
+    [InlineData(HttpStatusCode.OK, "unknown range value", "invalid-release-metadata")]
+    [InlineData(HttpStatusCode.Found, null, "http-error")]
+    public async Task Only_a_whole_200_response_can_confirm_release_availability(
+        HttpStatusCode status, string? contentRange, string expectedState)
+    {
+        using var source = new MetadataStream(PaddedRelease(64));
+        using var content = new StreamContent(source);
+        if (contentRange is not null)
+            Assert.True(content.Headers.TryAddWithoutValidation("Content-Range", contentRange));
+        int calls = 0;
+        AppReleaseStatus result = await Check((_, _) =>
+        {
+            calls++;
+            var response = new HttpResponseMessage(status) { Content = content };
+            if (status == HttpStatusCode.Found)
+                response.Headers.Location = new Uri("https://fixture.invalid/unreviewed-release");
+            return Task.FromResult(response);
+        });
+
+        Assert.Equal(1, calls);
+        Assert.Equal(0, source.Consumed);
+        Assert.False(result.CheckSucceeded);
+        Assert.False(result.UpdateAvailable);
+        Assert.False(result.SecureInstallerReady);
+        Assert.Equal(expectedState, result.DiscoveryState);
+        Assert.DoesNotContain("fixture.invalid", result.Message);
+    }
+
+    [Fact]
+    public void Discovery_uses_the_direct_client_without_removing_signed_asset_redirect_support()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string text = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "AppUpdateClient.cs"));
+        int discovery = text.IndexOf("private static HttpClient CreateApiClient()", StringComparison.Ordinal);
+        int download = text.IndexOf("private static HttpClient CreateDownloadClient()", discovery, StringComparison.Ordinal);
+        int common = text.IndexOf("private static HttpClient CreateGitHubClient(", download, StringComparison.Ordinal);
+        Assert.True(discovery >= 0 && download > discovery && common > download);
+        Assert.Contains("allowAutoRedirect: false", text[discovery..download]);
+        Assert.Contains("allowAutoRedirect: true", text[download..common]);
+        Assert.Contains("AllowAutoRedirect = allowAutoRedirect", text[common..]);
+        Assert.Contains("UseDefaultCredentials = false", text[common..]);
+    }
+
     [Fact]
     public async Task A_complete_json_prefix_does_not_confirm_a_truncated_response()
     {
