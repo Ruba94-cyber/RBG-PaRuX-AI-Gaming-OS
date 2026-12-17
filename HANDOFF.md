@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep Vulkan tuning advice tied to the selected inventoried adapter
+
+Runtime Advisor and the resource mapper share the existing physical vendor/name, memory topology and capacity match before positive AMD/Intel Vulkan advice. Contradictory or ambiguous observations keep dedicated budget unconfirmed. Proven shared memory advice, observed zero, CUDA and older policies retain their separate meaning. Source-linked cases passed 148/148 vs 142/148, three C# files parsed cleanly and release-plan contracts passed 7/7. No live DXGI, Windows device or tuning action ran.
+
+Base `c864dcb03`.
+
 ## 2026-12-17 — Bind Android chat Stop to the visible turn
 
 Android normal and Incognito Stop commands must still belong to the same visible paired client, conversation, composer visit, privacy route and adjacent active message IDs before cancelling. Visible text updates do not retire a still-current command. Pairing cleanup and storage/scope policy remain unchanged. Exact Kotlin fixtures and view/source checks passed 8/8 (7/8 with the previous view/model); four complete Kotlin files parsed and release-plan contracts passed 7/7. No APK, physical pairing, device or live transport was run.

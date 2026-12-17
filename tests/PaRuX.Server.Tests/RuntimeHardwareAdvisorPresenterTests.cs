@@ -593,6 +593,49 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
         Assert.DoesNotContain("666", en);
     }
 
+    [Theory]
+    [InlineData("amd", "exact", true)]
+    [InlineData("intel", "shared", true)]
+    [InlineData("amd", "other-name", false)]
+    [InlineData("intel", "other-vendor", false)]
+    [InlineData("amd", "different-capacity", false)]
+    [InlineData("intel", "same-name", false)]
+    [InlineData("amd", "known-uma", false)]
+    [InlineData("intel", "unknown-name", false)]
+    public void Advisor_requires_the_exact_dxgi_adapter_before_suggesting_vulkan_tuning(
+        string vendor, string condition, bool eligible)
+    {
+        var hardware = VulkanHardware(vendor, 0, DateTime.UnixEpoch);
+        var selected = hardware.AcceleratorProfile!;
+        var actual = hardware.GpuAdapters[0];
+        switch (condition)
+        {
+            case "shared":
+                selected.SharedMemoryPrimary = true;
+                selected.DedicatedVideoMemoryBytes = 0;
+                actual.Name = selected.AdapterName = "Intel Iris Xe Graphics";
+                break;
+            case "other-name": actual.Name = "Another adapter"; break;
+            case "other-vendor": actual.VendorId = 0x10de; break;
+            case "different-capacity": actual.DedicatedVideoMemoryBytes--; break;
+            case "same-name":
+                hardware.GpuAdapters.Add(new()
+                {
+                    Index = 1, Name = actual.Name, VendorId = actual.VendorId,
+                    DedicatedVideoMemoryBytes = actual.DedicatedVideoMemoryBytes
+                });
+                break;
+            case "known-uma": actual.Name = selected.AdapterName = "AMD Radeon 780M"; break;
+            case "unknown-name": selected.AdapterName = null; break;
+        }
+
+        string text = RuntimeHardwareAdvisorPresenter.Build(hardware, null, false);
+        Assert.Equal(eligible, text.Contains("Vulkan is eligible", StringComparison.Ordinal));
+        Assert.Equal(eligible, text.Contains("Optimize for this PC", StringComparison.Ordinal));
+        Assert.Equal(!eligible, text.Contains("no eligible text accelerator backend was confirmed", StringComparison.Ordinal));
+        if (!eligible) Assert.Contains("remaining dedicated budget for the selected Vulkan adapter is not confirmed", text);
+    }
+
     private static RuntimeManagerHardwareStatus VulkanHardware(string vendor, long bytes, DateTime at)
     {
         const long capacity = 16L * 1024 * 1024 * 1024;

@@ -241,20 +241,27 @@ namespace PaRuX.Services
             && used <= profile.DedicatedVideoMemoryBytes / MiB ? used : null;
 
         internal static bool MatchesSelectedDiscreteWindowsAdapter(IReadOnlyList<GpuAdapterStatus>? completeInventory,
+            RuntimeAcceleratorProfile profile) =>
+            !profile.SharedMemoryPrimary
+            && MatchSelectedWindowsVulkanAdapter(completeInventory, profile) is { } physical
+            && GpuMemoryTopology.IsNonNvidiaDiscreteMemoryTarget(physical);
+
+        internal static GpuAdapterStatus? MatchSelectedWindowsVulkanAdapter(IReadOnlyList<GpuAdapterStatus>? completeInventory,
             RuntimeAcceleratorProfile profile)
         {
             if (completeInventory is null
                 || profile is not { GpuPresent: true, AcceleratorEligible: true, InventorySource: "dxgi",
-                    Backend: "text-vulkan", Vendor: "amd" or "intel", SharedMemoryPrimary: false,
-                    DedicatedVideoMemoryBytes: > 0 }
+                    Backend: "text-vulkan", Vendor: "amd" or "intel" }
                 || NormalizedName(profile.AdapterName) is not { } name)
-                return false;
+                return null;
 
             uint vendor = profile.Vendor == "amd" ? 0x1002u : 0x8086u;
             var matching = completeInventory.Where(adapter => !adapter.IsSoftware && adapter.VendorId == vendor
                 && string.Equals(NormalizedName(adapter.Name), name, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-            return matching is [var physical] && GpuMemoryTopology.IsNonNvidiaDiscreteMemoryTarget(physical)
-                && physical.DedicatedVideoMemoryBytes == profile.DedicatedVideoMemoryBytes;
+            return matching is [var physical]
+                && GpuMemoryTopology.IsSharedMemoryPrimary(physical) == profile.SharedMemoryPrimary
+                && (profile.SharedMemoryPrimary ? 0 : physical.DedicatedVideoMemoryBytes) == profile.DedicatedVideoMemoryBytes
+                ? physical : null;
         }
 
         private static int? SelectedWindowsDedicatedUsage(ResourceSnapshot snapshot)

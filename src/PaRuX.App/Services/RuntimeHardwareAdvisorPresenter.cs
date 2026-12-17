@@ -70,9 +70,12 @@ internal static class RuntimeHardwareAdvisorPresenter
         bool inventoryConflict = inventoryComplete && !inventoryHasPhysicalGpu
             && (legacyProbeEvidence || accelerator?.GpuPresent == true);
         bool probeOnly = !inventoryComplete && legacyProbeEvidence;
+        bool observedWindowsVulkan = accelerator is { InventorySource: "dxgi", Backend: "text-vulkan", Vendor: "amd" or "intel" };
+        bool selectedAdapterMatches = !observedWindowsVulkan
+            || ResourceHardwareSnapshotMapper.MatchSelectedWindowsVulkanAdapter(inventory, accelerator!) is not null;
         // A normalized profile cannot certify current tuning eligibility if
         // physical enumeration is missing, incomplete or contradictory.
-        string? backend = inventoryHasPhysicalGpu
+        string? backend = inventoryHasPhysicalGpu && selectedAdapterMatches
             && accelerator is { GpuPresent: true, AcceleratorEligible: true }
             ? accelerator.Backend switch
             {
@@ -132,8 +135,9 @@ internal static class RuntimeHardwareAdvisorPresenter
 
         // A selected DXGI local-memory budget is independent of the adapter-wide
         // usage above. Do not derive it by subtracting or use legacy free MB.
-        if (backend == "Vulkan" && accelerator is { InventorySource: "dxgi", Vendor: "amd" or "intel",
-            SharedMemoryPrimary: false, DedicatedVideoMemoryBytes: > 0 } selected)
+        if (observedWindowsVulkan && inventoryHasPhysicalGpu
+            && accelerator is { GpuPresent: true, AcceleratorEligible: true,
+                SharedMemoryPrimary: false, DedicatedVideoMemoryBytes: > 0 } selected)
         {
             if (TryReadExactDedicatedBudget(inventory!, selected, nowUtc) is { } sample)
             {
