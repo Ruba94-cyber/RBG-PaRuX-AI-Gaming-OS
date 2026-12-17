@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
 using PaRuX.Contracts;
 using PaRuX.Server;
 using Xunit;
@@ -92,6 +94,98 @@ public sealed class VideoContinuityFrameTests : IDisposable
         byte[] png = BuildEnvelopeFixture("split-idat");
         await File.WriteAllBytesAsync(Frame, png);
         Assert.Equal(png, await VideoContinuityFrame.ReadAsync(Frame, default));
+    }
+
+    [Theory]
+    [InlineData("invalid-zlib")]
+    [InlineData("truncated-zlib")]
+    [InlineData("wrong-adler")]
+    [InlineData("junk-repeated-adler")]
+    [InlineData("concatenated-zlib")]
+    [InlineData("short-rows")]
+    [InlineData("extra-rows")]
+    [InlineData("bad-filter")]
+    [InlineData("short-interlace")]
+    [InlineData("extra-interlace")]
+    [InlineData("bad-interlace-filter")]
+    public async Task Valid_container_crc_does_not_certify_malformed_filtered_rows(string reason)
+    {
+        bool interlaced = reason.EndsWith("interlace", StringComparison.Ordinal)
+            || reason == "bad-interlace-filter";
+        byte[] rows = interlaced
+            ? [0, 7, 1, 8, 2, 9, 10, 3, 11, 4, 12, 0, 13, 14, 15, 1, 16, 17, 18]
+            : [0, 7, 8, 1, 9, 10];
+        if (reason is "short-rows" or "short-interlace") rows = rows[..^1];
+        else if (reason is "extra-rows" or "extra-interlace") rows = [.. rows, 0];
+        else if (reason == "bad-filter") rows[3] = 5;
+        else if (reason == "bad-interlace-filter") rows[15] = 255;
+        byte[] compressed = Compress(rows);
+        if (reason == "invalid-zlib") compressed[0] = 0;
+        else if (reason == "truncated-zlib") compressed = compressed[..^1];
+        else if (reason == "wrong-adler") compressed[^1] ^= 1;
+        else if (reason == "junk-repeated-adler")
+            compressed = [.. compressed, 0xDE, 0xAD, 0xBE, 0xEF, .. compressed[^4..]];
+        else if (reason == "concatenated-zlib")
+            compressed = [.. compressed, .. compressed];
+
+        byte[] png = FilteredFixture(interlaced ? 3 : 2, interlaced ? 4 : 2, 8, 0, interlaced,
+            compressed, split: true);
+        Assert.True(LocalPngEnvelope.IsComplete(png, VideoStartImageUpload.MaximumBytes));
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            VideoContinuityFrame.ExtractAsync("synthetic-preceding.mp4", _scratch, 49,
+                (_, output, ct) => File.WriteAllBytesAsync(output, png, ct), default));
+        Assert.Contains("No next clip was submitted", error.Message);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_scratch));
+    }
+
+    [Theory]
+    [InlineData("adam7")]
+    [InlineData("packed-palette")]
+    [InlineData("rgba16")]
+    [InlineData("two-gray-rows")]
+    public async Task Exact_valid_filtered_rows_keep_the_original_split_container(string kind)
+    {
+        byte[] png = kind switch
+        {
+            // Nonempty Adam7 passes contribute 2+2+3+4+8 filtered bytes.
+            "adam7" => FilteredFixture(3, 4, 8, 0, true,
+                Compress([0, 7, 1, 8, 2, 9, 10, 3, 11, 4, 12, 0, 13, 14, 15, 1, 16, 17, 18]), split: true),
+            // Three packed 4-bit pixels use two bytes after their filter byte.
+            "packed-palette" => FilteredFixture(3, 1, 4, 3, false, Compress([0, 0, 0]), split: true),
+            "rgba16" => FilteredFixture(2, 1, 16, 6, false, Compress(new byte[17]), split: true),
+            _ => FilteredFixture(2, 2, 8, 0, false, Compress([0, 2, 3, 4, 5, 6]), split: true),
+        };
+        await File.WriteAllBytesAsync(Frame, png);
+        Assert.Equal(png, await VideoContinuityFrame.ReadAsync(Frame, default));
+    }
+
+    private static byte[] Compress(ReadOnlySpan<byte> rows)
+    {
+        using var output = new MemoryStream();
+        using (var writer = new ZLibStream(output, CompressionLevel.Fastest, leaveOpen: true))
+            writer.Write(rows);
+        return output.ToArray();
+    }
+
+    private static byte[] FilteredFixture(int width, int height, byte depth, byte color, bool interlaced,
+        byte[] compressed, bool split)
+    {
+        var header = new byte[13];
+        BinaryPrimitives.WriteInt32BigEndian(header, width);
+        BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), height);
+        header[8] = depth;
+        header[9] = color;
+        header[12] = interlaced ? (byte)1 : (byte)0;
+        byte[] palette = color == 3 ? Chunk("PLTE"u8, [0, 0, 0]) : [];
+        // Split both the zlib header and its checksum; an empty contiguous
+        // IDAT does not create an extra image or mark the stream as ended.
+        if (split)
+            return [.. Png()[..8], .. Chunk("IHDR"u8, header), .. palette,
+                .. Chunk("IDAT"u8, compressed.AsSpan(0, 1)), .. Chunk("IDAT"u8, []),
+                .. Chunk("IDAT"u8, compressed.AsSpan(1, compressed.Length - 2)),
+                .. Chunk("IDAT"u8, compressed.AsSpan(compressed.Length - 1)), .. Chunk("IEND"u8, [])];
+        return [.. Png()[..8], .. Chunk("IHDR"u8, header), .. palette,
+            .. Chunk("IDAT"u8, compressed), .. Chunk("IEND"u8, [])];
     }
 
     private static byte[] BuildEnvelopeFixture(string reason)
