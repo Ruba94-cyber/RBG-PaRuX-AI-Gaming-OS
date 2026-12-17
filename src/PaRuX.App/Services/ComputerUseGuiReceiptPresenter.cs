@@ -9,7 +9,10 @@ namespace PaRuX.Services
     internal enum CommandCenterDispatchReviewState { Verified, Unverified, Changed, Unavailable, Retired }
 
     internal sealed record CommandCenterDispatchReviewResult(CommandCenterDispatchReviewState State,
-        ComputerUseRunAttestation.VerifiedActionDispatches? Dispatches = null);
+        ComputerUseRunAttestation.VerifiedActionDispatches? Dispatches = null)
+    {
+        internal CommandCenterDispatchReview? VerifiedReview { get; init; }
+    }
 
     /// <summary>Bind an explicit read-only signature check to the exact displayed task and current attempt.</summary>
     internal sealed class CommandCenterDispatchReview
@@ -19,23 +22,60 @@ namespace PaRuX.Services
         private readonly string? _verificationStatus;
         private readonly Guid _runId;
         private readonly string _receipt;
-        private CommandCenterDispatchReview(AgentTaskDto displayed, Guid runId, string receipt)
+        internal bool RequiresActionSignatures { get; }
+        private CommandCenterDispatchReview(AgentTaskDto displayed, Guid runId, string receipt, bool requiresActions)
         {
             _taskId = displayed.Id;
             _status = displayed.Status;
             _verificationStatus = displayed.VerificationStatus;
             _runId = runId;
             _receipt = receipt;
+            RequiresActionSignatures = requiresActions;
         }
 
-        internal static CommandCenterDispatchReview? Capture(AgentTaskDto displayed, bool signedSummary, bool hasActionSet)
+        // Capture is structural eligibility, not a cryptographic or effect claim.
+        // Polling can show it without opening a Windows key or doing another read.
+        internal static CommandCenterDispatchReview? Capture(AgentTaskDto displayed)
         {
-            if (!signedSummary || !hasActionSet || displayed.Role != "computer-use"
+            if (displayed.Role != "computer-use"
                 || displayed.Status is not (AgentTaskStatus.Completed or AgentTaskStatus.Failed or AgentTaskStatus.Cancelled)
-                || string.IsNullOrWhiteSpace(displayed.Id) || displayed.ComputerUseRunId is not Guid run || run == Guid.Empty
-                || displayed.ResultJson is not { Length: > 0 and <= 32_768 } receipt)
+                || !Guid.TryParseExact(displayed.Id, "N", out Guid task) || task == Guid.Empty || displayed.Id != task.ToString("N")
+                || displayed.ComputerUseRunId is not Guid run || run == Guid.Empty
+                || displayed.ResultJson is not { Length: > 0 and <= 32_768 } receipt
+                || ComputerUseGuiReceiptPresenter.BuildTaskLine(displayed) is null)
                 return null;
-            return new(displayed, run, receipt);
+            try
+            {
+                using var document = JsonDocument.Parse(receipt, new JsonDocumentOptions { AllowDuplicateProperties = false });
+                JsonElement root = document.RootElement;
+                foreach (JsonProperty entry in root.EnumerateObject())
+                    if (IsAlias(entry.Name, "guiRunReceipt") || IsAlias(entry.Name, "guiRunAttestation")
+                        || IsAlias(entry.Name, ComputerUseActionDeliveryPolicy.ActionAttestationsField))
+                        return null;
+                if (!root.TryGetProperty("guiRunAttestation", out JsonElement signature) || signature.ValueKind != JsonValueKind.Object
+                    || !signature.TryGetProperty("schemaVersion", out JsonElement version) || !version.TryGetInt32(out int v) || v != 1
+                    || !signature.TryGetProperty("runId", out JsonElement signedRun) || signedRun.GetString() != run.ToString("N")
+                    || !signature.TryGetProperty("recordedUnixSeconds", out JsonElement recorded)
+                    || !recorded.TryGetInt64(out long seconds) || seconds <= 0
+                    || !signature.TryGetProperty("signature", out JsonElement encoded) || encoded.GetString() is not { Length: 88 }
+                    || System.Linq.Enumerable.Count(signature.EnumerateObject()) != 4)
+                    return null;
+
+                if (!root.TryGetProperty(ComputerUseActionDeliveryPolicy.ActionAttestationsField, out JsonElement actions)
+                    || actions.ValueKind == JsonValueKind.Null)
+                    return new(displayed, run, receipt, requiresActions: false);
+
+                JsonElement summary = root.GetProperty("guiRunReceipt");
+                if (actions.ValueKind != JsonValueKind.Array
+                    || actions.GetArrayLength() is <= 0 or > ComputerUseActionDeliveryPolicy.MaximumActionOrdinals
+                    || actions.GetArrayLength() != summary.GetProperty("actionsAttempted").GetInt32()
+                    || !summary.TryGetProperty("actionDeliveryOrdinalMask", out _))
+                    return null;
+                return new(displayed, run, receipt, requiresActions: true);
+            }
+            catch (Exception error) when (error is JsonException or InvalidOperationException) { return null; }
+
+            static bool IsAlias(string name, string field) => name != field && name.Equals(field, StringComparison.OrdinalIgnoreCase);
         }
 
         private bool Matches(AgentTaskDto? current) =>
@@ -45,15 +85,16 @@ namespace PaRuX.Services
             && current.ComputerUseRunId == _runId && string.Equals(current.ResultJson, _receipt, StringComparison.Ordinal);
 
         internal string? BuildVerifiedTaskLine(CommandCenterDispatchReviewResult result) =>
-            result is { State: CommandCenterDispatchReviewState.Verified, Dispatches: { } dispatches }
+            result.State == CommandCenterDispatchReviewState.Verified && ReferenceEquals(result.VerifiedReview, this)
+                && RequiresActionSignatures == result.Dispatches.HasValue
                 ? ComputerUseGuiReceiptPresenter.BuildLine("computer-use", _receipt, _status, _verificationStatus,
-                    boundRunSignatureVerified: true, verifiedDispatches: dispatches)
+                    boundRunSignatureVerified: true, verifiedDispatches: result.Dispatches)
                 : null;
 
         internal async Task<CommandCenterDispatchReviewResult> CheckAsync(
             Func<string, Task<AgentTaskDto?>> readTask,
-            Func<string, Guid, string, Task<ComputerUseRunAttestation.VerifiedActionDispatches?>> verify,
-            Func<bool> isCurrent)
+            Func<string, Guid, string, Task<ComputerUseRunAttestation.VerifiedActionDispatches?>> verifyActions,
+            Func<bool> isCurrent, Func<string, Guid, string, Task<bool>>? verifySummary = null)
         {
             if (!isCurrent()) return new(CommandCenterDispatchReviewState.Retired);
             try
@@ -62,7 +103,9 @@ namespace PaRuX.Services
                 if (!isCurrent()) return new(CommandCenterDispatchReviewState.Retired);
                 if (!Matches(before)) return new(CommandCenterDispatchReviewState.Changed);
 
-                var observed = await verify(_taskId, _runId, _receipt);
+                var observed = RequiresActionSignatures ? await verifyActions(_taskId, _runId, _receipt) : null;
+                bool signedSummary = !RequiresActionSignatures && verifySummary is not null
+                    && await verifySummary(_taskId, _runId, _receipt);
                 if (!isCurrent()) return new(CommandCenterDispatchReviewState.Retired);
 
                 // A different client can retry the task while CNG is reading
@@ -70,9 +113,11 @@ namespace PaRuX.Services
                 AgentTaskDto? after = await readTask(_taskId);
                 if (!isCurrent()) return new(CommandCenterDispatchReviewState.Retired);
                 if (!Matches(after)) return new(CommandCenterDispatchReviewState.Changed);
-                return observed is { } set
-                    && ComputerUseGuiReceiptPresenter.MatchesDispatchSummary(_receipt, set)
-                    ? new(CommandCenterDispatchReviewState.Verified, set)
+                bool verified = RequiresActionSignatures
+                    ? observed is { } set && ComputerUseGuiReceiptPresenter.MatchesDispatchSummary(_receipt, set)
+                    : signedSummary;
+                return verified
+                    ? new(CommandCenterDispatchReviewState.Verified, observed) { VerifiedReview = this }
                     : new(CommandCenterDispatchReviewState.Unverified);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)

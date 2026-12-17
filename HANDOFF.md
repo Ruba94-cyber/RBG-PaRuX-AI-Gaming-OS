@@ -1,3 +1,8 @@
+## 2026-12-17 — Separate explicit summary and action-set receipt verification
+
+- UAI-07: Command Center polls structure without opening the signing key or promoting a report. On explicit review, check the exact visible terminal task and receipt before and after the existing attested current Core read. A legacy summary can use the existing independent summary signature checker; a supplied action set requires full verification and cannot downgrade. Labels distinguish local signature facts from system effects and goal verification.
+- Validation: 99/99 focused linked presenter/command-review tests vs 93 existing parent tests, including six new injected scope/summary/no-downgrade cases. Two affected production sources parse; active execution-plan contract 7/7. Live Windows key, Core transport, signed event execution and OS effect verification: NOT RUN.
+
 ## 2026-12-17 — Read the exact current saved comic panel in ordinary Chat
 
 - BIC-13: `Show comic panel 2` / `Mostra la vignetta 2 del fumetto` opens the caption and description as selectable read-only text. It matches the exact latest durable local comic and active conversation; no previous-draft fallback, media open, inference, transcript write, fixed control or private use. Longer sentences remain ordinary conversation.

@@ -80,8 +80,12 @@ public sealed class ComputerUseVerifiedDispatchReviewTests
         Assert.True(start >= 0 && invoke > start && render > invoke);
         Assert.Contains("actionReviewRevision == Interlocked.Read(ref _agentTasksViewRevision)", source[start..invoke], StringComparison.Ordinal);
         Assert.Contains("if (!IsReviewCurrent() || !verifyActions.IsEnabled) return;", source[start..invoke], StringComparison.Ordinal);
-        Assert.Contains("if (!IsReviewCurrent() || checkedReview.State == CommandCenterDispatchReviewState.Retired) return;",
-            source[invoke..render], StringComparison.Ordinal);
+        string resultGate = source[invoke..render];
+        Assert.Contains("if (!IsReviewCurrent()) return;", resultGate, StringComparison.Ordinal);
+        Assert.Contains("if (!OwnsReviewedCore() || checkedReview.State == CommandCenterDispatchReviewState.Retired)",
+            resultGate, StringComparison.Ordinal);
+        Assert.Contains("return;", resultGate[resultGate.IndexOf("if (!OwnsReviewedCore()", StringComparison.Ordinal)..],
+            StringComparison.Ordinal);
     }
 
     private static string Fixture(ECDsa key)
