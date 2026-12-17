@@ -30,9 +30,25 @@ public sealed class MediaSetupBlockedRecoveryTests
         Assert.Null(blocked.CheckpointReview);
         Assert.False(MediaSetupPresenter.Present(blocked).ButtonEnabled);
 
-        plan = new(new[] { new MediaSetupStep(checkpoint, "Checkpoint", MediaSetupStepState.Pending,
-            1_000_000_000, "Fresh fit.", type == "cutout" ? "model.onnx" : "model.safetensors", "fixture/models", "https://example.invalid/model",
-            Revision, "apache-2.0", PublisherSha, IsDiscovered: true) }, now);
+        string expectedSha = type == "music" ? MusicWorkflow.CheckpointSha256 : PublisherSha;
+        MediaSetupStep validOffer;
+        if (type == "music")
+        {
+            // The pinned ACE-Step workflow accepts only its exact publisher file.
+            string path = "checkpoints/" + MusicWorkflow.CheckpointFileName;
+            validOffer = new MediaSetupStep(checkpoint, "Checkpoint", MediaSetupStepState.Pending,
+                MusicWorkflow.CheckpointBytes, "Fresh fit.", MusicWorkflow.CheckpointFileName,
+                MusicDiscoveryOffer.PublisherRepository,
+                ModelDiscoveryIdentity.PinnedUrl(MusicDiscoveryOffer.PublisherRepository, Revision, path),
+                Revision, MusicWorkflow.License, expectedSha, IsDiscovered: true, FamilyId: MusicDiscoveryOffer.Family)
+            { PublisherFilePath = path };
+        }
+        else
+            validOffer = new MediaSetupStep(checkpoint, "Checkpoint", MediaSetupStepState.Pending,
+                1_000_000_000, "Fresh fit.", type == "cutout" ? "model.onnx" : "model.safetensors",
+                "fixture/models", "https://example.invalid/model", Revision, "apache-2.0", expectedSha,
+                IsDiscovered: true);
+        plan = new(new[] { validOffer }, now);
         var recovered = service.GetStatus(type, discover: true);
         Assert.Equal("idle", recovered.State);
         Assert.False(recovered.Ready);
@@ -41,7 +57,7 @@ public sealed class MediaSetupBlockedRecoveryTests
         Assert.True(MediaSetupPresenter.Present(recovered).ButtonEnabled);
         Assert.Equal(MediaSetupPresenter.CheckpointReviewState.Confirmed,
             MediaSetupPresenter.ReadCheckpointReview(type, recovered, out var review, now));
-        Assert.Equal(PublisherSha, review!.Sha256);
+        Assert.Equal(expectedSha, review!.Sha256);
         Assert.False(service.IsBusy);
     }
 
@@ -188,6 +204,6 @@ public sealed class MediaSetupBlockedRecoveryTests
     {
         // Seed the existing worker result without enqueueing or running a setup step.
         typeof(MediaSetupService).GetMethod("Finish", PrivateInstance)!.Invoke(service,
-            new object?[] { state, "Earlier result.", "Earlier error.", "old-step", false, null, null });
+            new object?[] { state, "Earlier result.", "Earlier error.", "old-step", false, null, null, (GuidedMediaDiscoveryPin?)null });
     }
 }

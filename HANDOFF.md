@@ -1,3 +1,8 @@
+## 2026-12-17 — Repair obsolete guided media recovery test fixtures
+
+- Test-only: Align the inert pre-settlement call with the existing optional discovery pin, and use the exact existing pinned ACE-Step workflow offer for the music case. The SHA, state, recovery and readiness assertions are retained; no skips, relaxed production policy or live provider.
+- Validation: 3/13 before repair (10 wrong-arity fixture errors), 12/13 with the settlement fix only (the stale music fixture was then exposed), and 13/13 with both exact source-linked repairs. 13/13 also passed with the separately proposed guided preflight change. Active execution-plan contract 7/7. Live media setup and Windows remain NOT RUN.
+
 ## 2026-12-17 — Move a saved storyboard scene relative to its anchor
 
 - BIC-13: `Move storyboard scene 2 before scene 5` and its Italian counterpart perform a structural move in exact saved ordinary pinned or text-only storyboards. Exact unique quoted titles also work. Preserve identities, revisions, other scenes, rendered media and previous order via existing undo. Reject no-op or ambiguous/stale and retired moves, and protect the pinned scope against any concurrent resume admission. No model or media reads/renders.
