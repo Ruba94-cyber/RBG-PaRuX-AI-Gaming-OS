@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep Corporate audit paging on its verified Core
+
+Earlier-page reads and manual retries use the exact Core pinned to the recent verified Corporate checkpoint. A changed or unavailable peer cannot dispatch, publish rows, react to another Core's denial, or rearm retry. No account, role or privilege change. Exact focused extracted-handler and source-wiring checks: 14/14 versus 8/13 comparable prior. Release-plan contracts: 7/7. Live WinUI, actual Core and Corporate environment acceptance: NOT RUN.
+
+Base `be2fea0aa`.
+
 ## 2026-12-17 — Resize Chat image copies by exact width or height
 
 The existing Resize copy dialog supports longest edge, exact width and exact height, keeping proportions within deterministic pixel rounding and preserving the source image. Choice and exact visit retire the old preview after any axis change and still gate preview, confirmation, PNG dimensions, pixel readback and separate publication. Focused managed pixel, geometry and wiring checks: 136/136 versus 129/129 baseline; three C# syntax checks passed. Release-plan contracts: 7/7. Live WinUI, encoding/save, and native media acceptance: NOT RUN.

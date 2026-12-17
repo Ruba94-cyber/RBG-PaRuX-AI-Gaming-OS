@@ -33,6 +33,7 @@ namespace PaRuX.Views
         private Button? _auditEarlierButton;
         private TextBlock? _auditEarlierStatus;
         private AuditHistoryCursor? _auditEarlierCursor;
+        private WorkflowQueueIdentity? _auditEarlierPeer;
         private AuditHistoryCategory? _auditEarlierCategory;
         private Expander? _auditCategoryExpander;
         private TextBlock? _auditCategoryText;
@@ -857,6 +858,7 @@ namespace PaRuX.Views
             UpdateExactEarlierAuditButton();
             _auditEarlierGeneration++;
             _auditEarlierCursor = null;
+            _auditEarlierPeer = null;
             _auditEarlierCategory = null;
             SetAuditCategorySummary(null);
             if (_auditEarlierButton is { } button)
@@ -1060,13 +1062,28 @@ namespace PaRuX.Views
                 || _auditEarlierStatus is not { } status || _auditEarlierPanel is not { } panel) return;
             bool IsCurrent() => OwnsAuditVisit(visit) && ReferenceEquals(section, _auditEarlierSection)
                 && ReferenceEquals(cursor, _auditEarlierCursor);
+            WorkflowQueueIdentity? peer = _auditEarlierPeer;
+            bool SameCore() => peer is null ? !CorporateMode.IsActive
+                : CorporateMode.IsActive && PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
+            bool CanContinue()
+            {
+                if (!IsCurrent()) return false;
+                if (SameCore()) return true;
+                ShowEarlierAuditCursor(null);
+                status.Text = T("The reviewed local Core is no longer available. Check the local log again to continue.",
+                    "Il Core locale verificato non è più disponibile. Verifica di nuovo il registro locale per proseguire.");
+                return false;
+            }
+
+            if (!CanContinue()) return;
             button.IsEnabled = false;
             status.Text = T("Checking the exact local checkpoint again…", "Nuova verifica dello stesso checkpoint locale…");
             try
             {
                 AuditVerifiedHistoryPage? page = await _auditVisit.ReadIfCurrentAsync(visit, VisibleAuditRoot,
-                    ct => OwnerRecordsClient.Current.ReviewEarlierAuditAsync(cursor, ct));
-                if (!IsCurrent() || page is null) return;
+                    ct => peer is null ? OwnerRecordsClient.Current.ReviewEarlierAuditAsync(cursor, ct)
+                        : OwnerRecordsClient.Current.ReviewEarlierAuditAtPeerAsync(peer, cursor, ct));
+                if (!CanContinue() || page is null) return;
                 if (AuditVerifiedPageFilter.Capture(cursor, page) is not { } reviewed) throw new InvalidOperationException();
                 ShowEarlierAuditPage(panel, reviewed, visit);
                 status.Text = T("Earlier entries from the same verified local checkpoint. Only event categories are shown.",
@@ -1077,18 +1094,18 @@ namespace PaRuX.Views
             }
             catch (AuditReadDeniedException)
             {
-                if (IsCurrent()) ClearDeniedAuditReview();
+                if (CanContinue()) ClearDeniedAuditReview();
             }
             catch (AuditReadInterruptedException)
             {
-                if (!IsCurrent()) return;
+                if (!CanContinue()) return;
                 button.IsEnabled = true;
                 status.Text = T("The local read was interrupted. Retry this page to verify the same checkpoint again.",
                     "La lettura locale si è interrotta. Riprova questa pagina per verificare di nuovo lo stesso checkpoint.");
             }
             catch (Exception)
             {
-                if (!IsCurrent()) return;
+                if (!CanContinue()) return;
                 // Keep the already reviewed latest and earlier pages. New
                 // evidence never replaces them when the checkpoint is stale.
                 ShowEarlierAuditCursor(null);
@@ -1133,14 +1150,17 @@ namespace PaRuX.Views
             _auditStatus.Text = T("Checking the displayed log snapshot…", "Verifica dell’istantanea del registro…");
             try
             {
-                WorkflowQueueIdentity? peer = _auditExactEarlierPanel is not null && CorporateMode.IsActive
-                    ? PaRuXServerController.TryReadReviewedCoreIdentity() : null;
+                bool corporate = CorporateMode.IsActive;
+                WorkflowQueueIdentity? peer = corporate ? PaRuXServerController.TryReadReviewedCoreIdentity() : null;
                 AuditReviewedSnapshot? snapshot = peer is null
                     ? await _auditVisit.ReadIfCurrentAsync(visit, VisibleAuditRoot,
                         ct => OwnerRecordsClient.Current.ReviewRecentAuditAsync(ActivityLogReviewWindow.Limit, ct))
                     : await _auditVisit.ReadIfCurrentAsync(visit, VisibleAuditRoot,
                         ct => OwnerRecordsClient.Current.ReviewRecentAuditAtPeerAsync(peer, ActivityLogReviewWindow.Limit, ct));
                 if (!OwnsAuditVisit(visit) || snapshot is null) return;
+                if (corporate != CorporateMode.IsActive ||
+                    (peer is not null && PaRuXServerController.TryReadReviewedCoreIdentity() != peer))
+                    throw new InvalidOperationException();
                 if (!ActivityLogReviewWindow.MatchesRecentSnapshot(snapshot))
                 {
                     ClearAuditRows();
@@ -1154,7 +1174,12 @@ namespace PaRuX.Views
                 if (earlierGeneration == _auditEarlierGeneration &&
                     _auditEarlierSection is { IsLoaded: true, Visibility: Visibility.Visible })
                 {
-                    ShowEarlierAuditCursor(AuditHistoryCursor.FromLatest(snapshot));
+                    _auditEarlierPeer = peer;
+                    AuditHistoryCursor? earlier = AuditHistoryCursor.FromLatest(snapshot);
+                    ShowEarlierAuditCursor(corporate && peer is null ? null : earlier);
+                    if (corporate && peer is null && earlier is not null && _auditEarlierStatus is { } earlierStatus)
+                        earlierStatus.Text = T("The exact local Core could not be verified. Check the log again before reviewing older entries.",
+                            "Impossibile verificare il Core locale esatto. Verifica di nuovo il registro prima di consultare le voci precedenti.");
                     SetExactEarlierAuditScope(visit, peer, _auditEarlierCursor);
                     SetAuditCategorySummary(AuditVerifiedCategorySummary.FromLatest(snapshot));
                 }

@@ -36,6 +36,9 @@ namespace PaRuX.Services
                 "/api/v2/audit/snapshot?limit=" + limit, null, ct, 512 * 1024, peer: peer);
 
         internal Task<AuditVerifiedHistoryPage> ReviewExactAuditEntryAtPeerAsync(WorkflowQueueIdentity peer,
+            AuditHistoryCursor cursor, CancellationToken ct) => ReviewEarlierAuditAtPeerAsync(peer, cursor, ct);
+
+        internal Task<AuditVerifiedHistoryPage> ReviewEarlierAuditAtPeerAsync(WorkflowQueueIdentity peer,
             AuditHistoryCursor cursor, CancellationToken ct) => ReadAuditAsync<AuditVerifiedHistoryPage>(HttpMethod.Post,
                 "/api/v2/audit/snapshot/earlier", cursor, ct, 64 * 1024, allowExplicitRetry: true, peer: peer);
 
@@ -48,7 +51,7 @@ namespace PaRuX.Services
 
         private static void RequireAuditPeer(WorkflowQueueIdentity? peer, CancellationToken ct)
         {
-            if (peer is null) return; // Legacy owner records and sequential review retain existing behavior.
+            if (peer is null) return; // Unpinned legacy owner records retain their existing behavior.
             ct.ThrowIfCancellationRequested();
             if (PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
                 throw new LocalAiException("The reviewed local Core is no longer available.");
