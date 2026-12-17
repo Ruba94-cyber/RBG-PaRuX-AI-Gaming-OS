@@ -277,8 +277,38 @@ foreach ($t in 1..3) {
     Assert-Result "No foreground PASS at return sample $t" (Update-PlayniteControllerSwitchObservation -State $s @d) $null
 }
 $d.Seconds = 4
-Assert-Result 'Observed Fullscreen exit and exact stable PaRuX focus pass' (
-    Update-PlayniteControllerSwitchObservation -State $s @d) 'PASS:fullscreen-switch-target-and-parux-foreground-return-observed'
+Assert-Result 'Stable PaRuX focus after closure is still only a return candidate' (
+    Update-PlayniteControllerSwitchObservation -State $s @d) 'CONFIRM RETURN'
+
+function New-FinalReturn {
+    @{
+        Seconds = 4.25; TopologyUnchanged = $true; PlaynitePresent = $false
+        PaRuXIdentity = 'p1'; ForegroundBefore = 77L; ForegroundAfter = 77L
+    }
+}
+Assert-Result 'Fresh empty inventory bracketed by the same PaRuX focus can qualify' (
+    Confirm-PlayniteControllerReturnCandidate $s 77L 4 10 { New-FinalReturn }
+    ) 'PASS:fullscreen-switch-target-and-parux-foreground-return-observed'
+foreach ($variant in @(
+    @{ Name = 'Playnite reappears after the last normal poll'; Key = 'PlaynitePresent'; Value = $true; Reason = 'playnite-reappeared-at-foreground-return' },
+    @{ Name = 'New display appears during final read'; Key = 'TopologyUnchanged'; Value = $false; Reason = 'target-display-topology-changed' },
+    @{ Name = 'Replacement PaRuX process cannot attest focus'; Key = 'PaRuXIdentity'; Value = 'p2'; Reason = 'foreground-return-recheck-unconfirmed' },
+    @{ Name = 'Another window before inventory cannot qualify'; Key = 'ForegroundBefore'; Value = 88L; Reason = 'foreground-return-recheck-unconfirmed' },
+    @{ Name = 'Foreground changed after inventory'; Key = 'ForegroundAfter'; Value = 88L; Reason = 'foreground-return-recheck-unconfirmed' },
+    @{ Name = 'Final read finished after the deadline'; Key = 'Seconds'; Value = 10.1; Reason = 'foreground-return-recheck-outside-observation-window' },
+    @{ Name = 'Final read took too long to represent the candidate'; Key = 'Seconds'; Value = 5.5; Reason = 'foreground-return-recheck-outside-observation-window' },
+    @{ Name = 'Final clock regressed before candidate'; Key = 'Seconds'; Value = 3.9; Reason = 'foreground-return-recheck-outside-observation-window' },
+    @{ Name = 'Incomplete focus result cannot look like success'; Key = 'ForegroundAfter'; Value = $null; Reason = 'foreground-return-recheck-unavailable' })) {
+    $observed = New-FinalReturn
+    $observed[$variant.Key] = $variant.Value
+    Assert-Result $variant.Name (Confirm-PlayniteControllerReturnCandidate $s 77L 4 10 { $observed }) ('NOT RUN:' + $variant.Reason)
+}
+Assert-Result 'Failed exact return query cannot certify a previously sampled closure' (
+    Confirm-PlayniteControllerReturnCandidate $s 77L 4 10 { throw 'Synthetic inventory unavailable' }
+    ) 'NOT RUN:foreground-return-recheck-unavailable'
+Assert-Result 'Another window cannot be substituted for the candidate witness' (
+    Confirm-PlayniteControllerReturnCandidate $s 88L 4 10 { throw 'The recheck must not be run' }
+    ) 'NOT RUN:foreground-return-recheck-unconfirmed'
 
 $s = New-PlayniteControllerSwitchObservation 'p1' 'd1'
 $d = New-SwitchSample
@@ -341,6 +371,13 @@ Assert-Result 'Both phases use the read-only identity-bound foreground observer'
     $source.Contains('Get-ObservedForegroundWindow $app $fullscreenSample[0] $StartupDisplayDevice') -and
     $source.Contains("Get-ObservedForegroundWindow " + '$parux[0] $paruxSample') -and
     $source.Contains('$Process.MainWindowHandle -ne $handle')) $true
+$confirm = $source.IndexOf('Confirm-PlayniteControllerReturnCandidate $state $paruxWindow $elapsed $TimeoutSeconds', [StringComparison]::Ordinal)
+$inventory = $source.IndexOf('$playnitePresent = @(Get-ObservedPlaynite).Count -ne 0', $confirm, [StringComparison]::Ordinal)
+$observer = $source.IndexOf('$after = if ($before -ne 0)', $confirm, [StringComparison]::Ordinal)
+$reportReturn = $source.IndexOf('$report.exactPaRuXForegroundReturnConfirmed =', $confirm, [StringComparison]::Ordinal)
+Assert-Result 'Native terminal controller witness uses a fresh inventory bracket before reporting focus' (
+    $confirm -ge 0 -and $inventory -gt $confirm -and $observer -gt $inventory -and $reportReturn -gt $observer -and
+    $source.Substring($confirm, $inventory - $confirm).Contains('Get-ObservedForegroundWindow $sameApp[0] $paruxIdentity')) $true
 Assert-Result 'Observer does not inject input, start an app, or take focus' (
     $source -notmatch '(?i)\b(?:SendInput|SendKeys|Start-Process|SetForegroundWindow|SwitchToThisWindow)\b') $true
 

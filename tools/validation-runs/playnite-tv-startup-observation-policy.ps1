@@ -200,8 +200,39 @@ function Update-PlayniteControllerSwitchObservation {
         return 'FAIL:parux-foreground-return-not-confirmed'
     }
     if (Update-PlayniteTvPlacementDwell $State.focus $State.closure $Seconds $PaRuXForegroundWindow) {
-        return 'PASS:fullscreen-switch-target-and-parux-foreground-return-observed'
+        return 'CONFIRM RETURN'
     }
+}
+
+# Candidate dwell is not a terminal verdict until a fresh inventory is
+# bracketed by the same PaRuX foreground window. This is passive, not atomic.
+function Confirm-PlayniteControllerReturnCandidate {
+    param([hashtable]$State, [long]$CandidateWindow, [double]$CandidateSeconds,
+        [double]$TimeoutSeconds, [scriptblock]$ReadFinalObservation)
+
+    if (-not $State.placementConfirmed -or -not $State.closure -or $CandidateWindow -eq 0 -or
+        $CandidateWindow -ne $State.focus.windowIdentity -or $null -eq $State.focus.since -or
+        $CandidateSeconds -ne $State.focus.last -or $CandidateSeconds - $State.focus.since -lt 3) {
+        return 'NOT RUN:foreground-return-recheck-unconfirmed'
+    }
+    try { $observed = & $ReadFinalObservation }
+    catch { return 'NOT RUN:foreground-return-recheck-unavailable' }
+    if ($observed -isnot [hashtable] -or $observed['Seconds'] -isnot [double] -or
+        $observed['TopologyUnchanged'] -isnot [bool] -or $observed['PlaynitePresent'] -isnot [bool] -or
+        $observed['PaRuXIdentity'] -isnot [string] -or $observed['ForegroundBefore'] -isnot [long] -or
+        $observed['ForegroundAfter'] -isnot [long]) { return 'NOT RUN:foreground-return-recheck-unavailable' }
+    if ($observed.Seconds -lt $CandidateSeconds -or
+        [double]::IsNaN($observed.Seconds) -or [double]::IsInfinity($observed.Seconds) -or
+        $observed.Seconds - $CandidateSeconds -gt 1 -or $observed.Seconds -ge $TimeoutSeconds) {
+        return 'NOT RUN:foreground-return-recheck-outside-observation-window'
+    }
+    if (!$observed.TopologyUnchanged) { return 'NOT RUN:target-display-topology-changed' }
+    if ($observed.PlaynitePresent) { return 'NOT RUN:playnite-reappeared-at-foreground-return' }
+    if ($observed.PaRuXIdentity -cne $State.parux -or $observed.ForegroundBefore -ne $CandidateWindow -or
+        $observed.ForegroundAfter -ne $CandidateWindow) {
+        return 'NOT RUN:foreground-return-recheck-unconfirmed'
+    }
+    return 'PASS:fullscreen-switch-target-and-parux-foreground-return-observed'
 }
 
 # A complete empty sample is positive evidence of absence; a failed name or

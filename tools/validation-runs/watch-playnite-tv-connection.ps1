@@ -266,6 +266,27 @@ public static class ParuxPlayniteTvObservation
                 PaRuXForegroundWindow = $paruxWindow; Seconds = $elapsed; Deadline = $elapsed -ge $TimeoutSeconds
             }
             $verdict = Update-PlayniteControllerSwitchObservation @observation
+            if ($verdict -eq 'CONFIRM RETURN') {
+                $verdict = Confirm-PlayniteControllerReturnCandidate $state $paruxWindow $elapsed $TimeoutSeconds {
+                    $sameApp = @(Get-ObservedPaRuX)
+                    $identity = if ($sameApp.Count -eq 1) { Get-ObservedProcessIdentity $sameApp[0] } else { '' }
+                    $before = if ($identity -ceq $paruxIdentity) {
+                        Get-ObservedForegroundWindow $sameApp[0] $paruxIdentity ''
+                    } else { 0L }
+                    # Observe continued closure between two reads of the exact
+                    # current foreground owner, rather than reusing the past inventory.
+                    $playnitePresent = @(Get-ObservedPlaynite).Count -ne 0
+                    $topologyUnchanged = @(Compare-Object $monitors @([ParuxPlayniteTvObservation]::ActiveMonitors())).Count -eq 0
+                    $after = if ($before -ne 0) {
+                        Get-ObservedForegroundWindow $sameApp[0] $paruxIdentity ''
+                    } else { 0L }
+                    @{
+                        Seconds = $clock.Elapsed.TotalSeconds; TopologyUnchanged = $topologyUnchanged
+                        PlaynitePresent = $playnitePresent; PaRuXIdentity = $identity
+                        ForegroundBefore = $before; ForegroundAfter = $after
+                    }
+                }
+            }
             $report.desktopExitObserved = $state.desktopExited
             $report.fullscreenOnTargetConfirmed = $state.placementConfirmed
             $report.fullscreenExitObserved = $state.closure

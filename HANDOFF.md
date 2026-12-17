@@ -1,3 +1,8 @@
+## 2026-12-17 — Recheck Playnite closure before confirming the foreground return
+
+- The passive ControllerSwitchReturn observation treats the first focus match as a candidate. The same exact PaRuX foreground window must bracket a fresh Playnite closure and unchanged monitor topology before the deadline. Replacement, timing, unavailable or changed observations cannot certify return. No startup, focus, input or TV-setting behavior is changed.
+- Validation against the patch on e4f9233: 118/118 synthetic and source/PInvoke declaration compilation checks (no native call) versus 105 existing cases on prior source; seven plan contracts. Present Playnite, real TV, controller and Windows foreground return: NOT RUN.
+
 ## 2026-12-17 — Keep live result finalization within one bounded opened artifact
 
 - BIC-13: Live media now admits the length of one opened result against the existing profile and common 512 MiB inline ceiling, then reads exactly that length and an EOF probe. Built-in video, including one clip, verifies a complete MP4 envelope over the same returned bytes. Larger live output remains an explicit inline result limit; the separate recovery path-only rule is unchanged. No unrelated file is modified.
