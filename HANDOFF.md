@@ -1,3 +1,9 @@
+## 2026-12-17 — Navigate file sections in the saved verified diff
+
+- BIC-09: An optional file chooser shows the original exact section of a fully admitted ordinary multi-file snapshot, with full relative path, whitespace view and an unchanged whole-snapshot option. Quoted/ambiguous, renamed, binary or unsupported diff forms stay in the original whole view. No new Git or Core reads, file edits or apply permission.
+- Validation: 143/143 source-linked planner/receipt/UI wiring cases, with 11 new planner fixtures and one new wiring oracle (131 existing checks passed on the parent; the new oracle failed there); two affected source files parsed without Roslyn syntax errors. WinUI remains NOT RUN. Active execution-plan contract 7/7.
+- Separate exact main regression on `69a7fd9a6cf64169853e723a39379d10b039a7a8` (`fbc09bfe67b2e0be3eb1905903512555f1728217`): Entire current Contracts, Intelligence and Core source with project resources compiled under managed .NET on Linux with 0 errors, 11 CS1701 framework reference compatibility warnings. 56/56 from three unchanged-on-this-slice test classes: reviewed local connection with temporary JSON, Ruby topology with real temporary SQLite and speech wire/WAV with synthetic PCM. This was not the full project build or suite, a coverage result, WinUI, a physical Windows/Android test or release evidence.
+
 ## 2026-12-17 — Repeat the focused offline release tooling regression
 
 - Exact public source checked: `b2e0a12565dece58fa88b0ee9627ce00a27eabdf` (`11270cbcb8e8edf35f8fe79046823f7d521bb4de`). Clean checkout; 143/143 Python tests: 13 Coverlet branch parser, 34 readiness dashboard, 57 FPS evidence evaluator, 29 pre-signing inventory, and 10 paired-incognito synthetic assessor cases. The last suite's hyphenated script was executed directly; generic unittest discovery did not discover it and is not counted.

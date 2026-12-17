@@ -970,44 +970,67 @@ namespace PaRuX.Views
                     MaxHeight = 380, FontFamily = new FontFamily("Consolas, Cascadia Code, Courier New")
                 }, "Chat_CodingTask_SavedDiff_Text");
                 AutomationProperties.SetName(readOnly, T("Saved verification diff", "Diff salvato della verifica"));
+                var files = CodingHunkReviewPlanner.ReadSavedDiffFiles(exact);
+                var fileScope = AutoId(new ComboBox
+                {
+                    Header = T("Snapshot file", "File nello snapshot"),
+                    Visibility = files is null ? Visibility.Collapsed : Visibility.Visible,
+                    HorizontalAlignment = HorizontalAlignment.Stretch
+                }, "Chat_CodingTask_SavedDiff_FileScope");
+                fileScope.Items.Add(T("All files in the snapshot", "Tutti i file dello snapshot"));
+                if (files != null)
+                    foreach (var file in files) fileScope.Items.Add(file.Label);
+                fileScope.SelectedIndex = 0;
+
                 string? whitespace = CodingHunkReviewPlanner.FormatSavedDiffWhitespace(exact);
                 var showWhitespace = new ToggleSwitch
                 {
-                    Header = T("Show whitespace and line endings", "Mostra spazi invisibili e fine riga"),
-                    IsEnabled = whitespace is not null
+                    Header = T("Show whitespace and line endings", "Mostra spazi invisibili e fine riga")
                 };
                 AutomationProperties.SetAutomationId(showWhitespace, "Chat_CodingTask_SavedDiff_Whitespace");
-                var whitespaceLegend = new TextBlock
+                var whitespaceLegend = new TextBlock { TextWrapping = TextWrapping.Wrap };
+                var whitespaceText = new TextBlock
                 {
-                    Text = whitespace is null
-                        ? T("This snapshot cannot be shown completely in whitespace view.", "Non si può mostrare per intero questo snapshot con gli spazi visibili.")
-                        : T("Display only, not a patch. Markers describe the saved diff records, not live source files. Turn off to select or copy the original diff.",
-                            "Solo visualizzazione, non è una patch. I marcatori descrivono le righe del diff salvato, non i file attuali. Disattiva per selezionare o copiare il diff originale."),
-                    TextWrapping = TextWrapping.Wrap,
-                    Visibility = whitespace is null ? Visibility.Visible : Visibility.Collapsed
+                    IsTextSelectionEnabled = false, TextWrapping = TextWrapping.Wrap, FontFamily = readOnly.FontFamily
                 };
-                var whitespaceView = new ScrollViewer
+                var whitespaceView = new ScrollViewer { Content = whitespaceText, MaxHeight = 380 };
+
+                void RenderSavedSnapshotView()
                 {
-                    Content = new TextBlock
-                    {
-                        Text = whitespace ?? string.Empty, IsTextSelectionEnabled = false,
-                        TextWrapping = TextWrapping.Wrap, FontFamily = readOnly.FontFamily
-                    },
-                    MaxHeight = 380,
-                    Visibility = Visibility.Collapsed
-                };
+                    bool show = showWhitespace.IsOn && whitespace is not null;
+                    showWhitespace.IsEnabled = whitespace is not null;
+                    whitespaceText.Text = show ? whitespace! : string.Empty;
+                    whitespaceView.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                    whitespaceLegend.Visibility = show || whitespace is null ? Visibility.Visible : Visibility.Collapsed;
+                    whitespaceLegend.Text = whitespace is null
+                        ? T("This selection cannot be shown completely in whitespace view.", "Non si può mostrare per intero questa selezione con gli spazi visibili.")
+                        : T("Display only, not a patch. Markers describe saved diff records, not live source files. Turn off to select or copy the original records.",
+                            "Solo visualizzazione, non è una patch. I marcatori descrivono le righe del diff salvato, non i file attuali. Disattiva per selezionare o copiare le righe originali.");
+                    readOnly.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+                }
                 showWhitespace.Toggled += (_, _) =>
                 {
-                    if (!Current())
-                    {
-                        Retire();
-                        return;
-                    }
-                    bool show = showWhitespace.IsOn && whitespace is not null;
-                    whitespaceView.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-                    whitespaceLegend.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-                    readOnly.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+                    if (!Current()) { Retire(); return; }
+                    RenderSavedSnapshotView();
                 };
+                fileScope.SelectionChanged += (_, _) =>
+                {
+                    if (!Current()) { Retire(); return; }
+                    string selected;
+                    if (fileScope.SelectedIndex == 0) selected = exact;
+                    else if (files is not null && fileScope.SelectedIndex > 0 && fileScope.SelectedIndex <= files.Count)
+                    {
+                        var file = files[fileScope.SelectedIndex - 1];
+                        selected = exact.Substring(file.Offset, file.Length);
+                    }
+                    else return;
+                    readOnly.Text = selected;
+                    readOnly.Select(0, 0);
+                    whitespace = CodingHunkReviewPlanner.FormatSavedDiffWhitespace(selected);
+                    if (whitespace is null) showWhitespace.IsOn = false;
+                    RenderSavedSnapshotView();
+                };
+                RenderSavedSnapshotView();
                 dialog = new ContentDialog
                 {
                     XamlRoot = anchor, Title = T("Saved verified diff", "Diff verificato salvato"),
@@ -1023,6 +1046,7 @@ namespace PaRuX.Views
                                     "Questo è il diff salvato con la verifica del task, non la copia di lavoro attuale. Non verrà applicato nulla."),
                                 TextWrapping = TextWrapping.Wrap
                             },
+                            fileScope,
                             showWhitespace,
                             whitespaceLegend,
                             readOnly,

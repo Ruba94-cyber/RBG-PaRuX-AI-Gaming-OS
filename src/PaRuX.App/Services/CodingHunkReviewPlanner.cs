@@ -718,6 +718,52 @@ namespace PaRuX.Services
                 : null;
         }
 
+        internal sealed record SavedDiffFile(string Path, string Label, int Offset, int Length);
+
+        // Optional navigation only: the complete saved snapshot remains the
+        // source of truth. An unsupported record anywhere means whole-view only.
+        internal static IReadOnlyList<SavedDiffFile>? ReadSavedDiffFiles(string exact)
+        {
+            if (exact.Length is 0 or > CodingWorkspaceVerificationFingerprint.MaximumInlineReviewCharacters)
+                return null;
+            const string Prefix = "diff --git a/";
+            const int MaximumFiles = 64;
+            if (!exact.StartsWith(Prefix, StringComparison.Ordinal)) return null;
+
+            // The ordinary parser must first account for every file header,
+            // marker and hunk; a header-like line inside a hunk is not a file.
+            IReadOnlyList<CodingReviewHunk> hunks;
+            try { hunks = Parse(exact); }
+            catch (Exception error) when (error is FormatException or ArgumentException) { return null; }
+            var paths = hunks.Select(hunk => hunk.RelativePath).Distinct(StringComparer.Ordinal).ToArray();
+            var starts = new List<(string Path, string Label, int Offset)>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            int offset = 0;
+            while (offset < exact.Length)
+            {
+                int end = exact.IndexOf('\n', offset);
+                if (end < 0) return null;
+                var line = exact.AsSpan(offset, end - offset);
+                if (line.StartsWith("diff --git ", StringComparison.Ordinal))
+                {
+                    if (starts.Count == MaximumFiles || starts.Count >= paths.Length
+                        || !line.StartsWith(Prefix, StringComparison.Ordinal)) return null;
+                    string path = paths[starts.Count];
+                    string expected = Prefix + path + " b/" + path;
+                    if (line.Length > 0 && line[^1] == '\r') line = line[..^1];
+                    if (!line.SequenceEqual(expected) || !seen.Add(path)
+                        || FormatPickerPath(path) is not { } label)
+                        return null;
+                    starts.Add((path, label, offset));
+                }
+                offset = end + 1;
+            }
+            if (starts.Count < 2 || starts.Count != paths.Length) return null;
+            return starts.Select((file, index) => new SavedDiffFile(file.Path, file.Label, file.Offset,
+                (index + 1 < starts.Count ? starts[index + 1].Offset : exact.Length) - file.Offset)).ToArray();
+        }
+
         /// <summary>Display-only projection of the same saved diff. It cannot
         /// replace the original diff or certify the live source file's line endings.</summary>
         internal static string? FormatSavedDiffWhitespace(string exact)
