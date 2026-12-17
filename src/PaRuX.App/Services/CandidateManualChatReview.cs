@@ -1,5 +1,6 @@
 using System;
 using PaRuX.Contracts;
+using PaRuX.Intelligence;
 using PaRuX.Server;
 
 namespace PaRuX.Services;
@@ -18,6 +19,8 @@ internal static class CandidateManualChatReview
             || stored.File.Sha256 != candidate.DeclaredSha256 || stored.File.PinnedUrl != candidate.PinnedUrl
             || stored.CandidateObservedUtc != candidate.LastSeenUtc
             || stored.CandidateObservedUtc.Kind != DateTimeKind.Utc || stored.CandidateObservedUtc > nowUtc
+            || !GgufFileNaming.IsSinglePrimaryTextWeight(stored.File.LocalFile.FileName)
+            || !GgufFileNaming.IsSinglePrimaryTextWeight(candidate.RepoFilePath)
             || CorporateModelImportPolicy.IsFallbackOnlyModelPath(stored.File.LocalFile.FileName)
             || !candidate.PublicUngatedVerified
             || ModelLaneClassifier.Assign(candidate.RepoId, stored.File.LocalFile.FileName, candidate.DeclaredTags).Lane

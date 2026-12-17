@@ -704,6 +704,24 @@ public sealed class ModelDiscoverPolicyTests
             receipt with { ReviewCandidateKey = a }, selected, now, italian));
     }
 
+    [Theory]
+    [InlineData("weights/nested/draft/model.gguf", false)]
+    [InlineData("weights/model-mtp.gguf", false)]
+    [InlineData("weights/model-mmproj.gguf", false)]
+    [InlineData("weights/model-00001-of-00002.gguf", false)]
+    [InlineData("weights/drafting/model.gguf", true)]
+    [InlineData("weights/model.gguf", true)]
+    public void Measured_review_will_not_bind_a_current_pin_for_a_nonprimary_file(string path, bool accepted)
+    {
+        var (_, model, candidate) = SpeedFixture();
+        var pin = model.Provenance!;
+        candidate.RepoFilePath = pin.RepoFilePath = path;
+        model.FileName = path.Split('/')[^1];
+        Assert.Null(model.SplitSet); // A legacy inventory row can be missing split metadata.
+        var review = ModelDiscoverPolicy.BindGeneralChatReview(candidate.Key, model.FileName, [candidate], [model]);
+        Assert.Equal(accepted, review is not null);
+    }
+
     [Fact]
     public void Shortlist_binding_refuses_old_or_ambiguous_installed_provenance()
     {

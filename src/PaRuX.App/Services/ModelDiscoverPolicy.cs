@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using PaRuX.Contracts;
+using PaRuX.Intelligence;
 
 namespace PaRuX.Services;
 
@@ -504,7 +505,8 @@ public static class ModelDiscoverPolicy
     public static DiscoverSpeedTarget? BindShortlistChallenger(ModelDiscoveryCandidate candidate, string fileName,
         IEnumerable<ManagedModelInfo> inventory)
     {
-        if (!SafeShortlistFileName(fileName) || string.IsNullOrWhiteSpace(candidate.RepoFilePath)
+        if (!SafeShortlistFileName(fileName) || !GgufFileNaming.IsSinglePrimaryTextWeight(fileName)
+            || string.IsNullOrWhiteSpace(candidate.RepoFilePath) || !GgufFileNaming.IsSinglePrimaryTextWeight(candidate.RepoFilePath)
             || candidate.RepoFilePath.Split('/')[^1] != fileName
             || string.IsNullOrWhiteSpace(candidate.RepoId) || string.IsNullOrWhiteSpace(candidate.PinnedUrl)
             || ModelRevisionIdentity.Normalize(candidate.Revision) is not { } revision || revision != candidate.Revision

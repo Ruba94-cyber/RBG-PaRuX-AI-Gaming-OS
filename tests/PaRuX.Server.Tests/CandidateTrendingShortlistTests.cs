@@ -19,6 +19,27 @@ public sealed class CandidateTrendingShortlistTests
     private static ModelDiscoveryCatalog Catalogue(ModelDiscoveryCandidate row) =>
         new() { LastSuccessUtc = Now, Candidates = [row] };
 
+    [Theory]
+    [InlineData("weights/DRAFT/candidate.gguf", false)]
+    [InlineData("weights/mtp/candidate.gguf", false)]
+    [InlineData("weights/candidate-draft-head.gguf", false)]
+    [InlineData("weights/candidate-mmproj.gguf", false)]
+    [InlineData("weights/candidate-00001-of-00002.gguf", false)]
+    [InlineData("weights/drafting/candidate.gguf", true)]
+    [InlineData("weights/candidate.gguf", true)]
+    public void Exact_current_publisher_identity_is_not_primary_text_file_eligibility(string path, bool accepted)
+    {
+        ModelDiscoveryCandidate row = Row();
+        row.RepoFilePath = path;
+        var pick = Pick with
+        {
+            ManagedFileName = path.Split('/')[^1],
+            ReviewedPublisherSha256 = row.DeclaredSha256,
+            ReviewedPublisherSizeBytes = row.DeclaredSizeBytes
+        };
+        Assert.Equal(accepted, CandidateTrendingShortlist.Capture(Catalogue(row), [pick], Now) is not null);
+    }
+
     [Fact]
     public void Fresh_standard_cohort_is_bound_to_the_exact_publisher_row()
     {

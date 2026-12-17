@@ -115,6 +115,14 @@ public static class GgufFileNaming
         return true;
     }
 
+    /// <summary>Filename/path eligibility only for evaluation paths requiring one primary text weight.
+    /// Does not verify the tensor contents, serving compatibility, or path ownership.</summary>
+    public static bool IsSinglePrimaryTextWeight(string? fileNameOrPath) =>
+        !string.IsNullOrWhiteSpace(fileNameOrPath) &&
+        fileNameOrPath.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) &&
+        !IsProjector(fileNameOrPath) && !IsAuxiliaryHead(fileNameOrPath) &&
+        !TryParseSplitPart(fileNameOrPath, out _);
+
     /// <summary>True for a vision projector ("mmproj-*.gguf"). A projector is never a model in its own
     /// right: it is never a split part, never routed to, and only ever pairs with a model.</summary>
     public static bool IsProjector(string fileNameOrPath) =>

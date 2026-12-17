@@ -1,4 +1,5 @@
 using PaRuX.Contracts;
+using PaRuX.Intelligence;
 
 namespace PaRuX.Server;
 
@@ -42,6 +43,8 @@ internal sealed record CandidateTrendingShortlist(DateTime ObservedUtc, IReadOnl
                 c.IgnoredUtc is not null || c.DiscoveryCohorts?.Contains("trending", StringComparer.Ordinal) != true ||
                 !ModelDiscoveryIdentity.IsSafeRepoId(c.RepoId) || !ModelDiscoveryIdentity.IsSafeRepoFilePath(c.RepoFilePath) ||
                 !string.Equals(c.RepoFilePath.Split('/')[^1], request.ManagedFileName, StringComparison.Ordinal) ||
+                !GgufFileNaming.IsSinglePrimaryTextWeight(request.ManagedFileName)
+                || !GgufFileNaming.IsSinglePrimaryTextWeight(c.RepoFilePath) ||
                 !ModelRevisionIdentity.IsValid(c.Revision) ||
                 ModelDiscoveryIdentity.NormalizeSha256(c.DeclaredSha256) is not { } sha ||
                 (request.ReviewedPublisherSha256 is { } reviewed && (sha != reviewed

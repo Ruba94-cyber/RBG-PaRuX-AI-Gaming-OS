@@ -35,6 +35,31 @@ public sealed class SimpleTrendingReviewTests
             candidates.ToDictionary(c => c.Key, Row));
     }
 
+    [Theory]
+    [InlineData("weights/text-draft-head.gguf")]
+    [InlineData("weights/Draft/plain-name.gguf")]
+    [InlineData("weights/MTP/plain-name.gguf")]
+    [InlineData("weights/mmproj-model.gguf")]
+    [InlineData("weights/model-Q4-00001-of-00002.gguf")]
+    public void A_high_popularity_nonprimary_file_does_not_consume_a_current_trending_slot(string path)
+    {
+        var (catalog, rows) = Fixture();
+        var unsuitable = Candidate('d', long.MaxValue);
+        unsuitable.RepoFilePath = path;
+        string leaf = path.Split('/')[^1];
+        rows.Add(unsuitable.Key, Row(unsuitable) with
+        {
+            File = Row(unsuitable).File with { LocalFile = new(leaf, "fixture/" + leaf, 128, Now) }
+        });
+        catalog.Candidates.Add(unsuitable);
+        var shortReview = Assert.IsType<SimpleTrendingReview>(
+            SimpleTrendingReview.Capture(catalog, Now, Peer, rows.GetValueOrDefault));
+        Assert.Equal(new[] { "fixture/model-c · c.gguf", "fixture/model-b · b.gguf" }, shortReview.Labels);
+        var batch = Assert.IsType<SimpleTrendingReview>(
+            SimpleTrendingReview.CaptureBatchOptions(catalog, Now, Peer, rows.GetValueOrDefault));
+        Assert.Equal(new[] { "fixture/model-c · c.gguf", "fixture/model-b · b.gguf", "fixture/model-a · a.gguf" }, batch.Labels);
+    }
+
     [Fact]
     public async Task ExplicitReadFreezesAtMostTwoExactPinsAndCannotRepeat()
     {
