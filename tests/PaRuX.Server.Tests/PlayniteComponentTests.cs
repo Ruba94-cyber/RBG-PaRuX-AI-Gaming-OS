@@ -231,6 +231,55 @@ public sealed class PlayniteLauncherTests
     }
 
     [Theory]
+    [InlineData("same-install")]
+    [InlineData("other-install")]
+    [InlineData("canceled-after-close")]
+    [InlineData("canceled-during-inventory")]
+    [InlineData("unavailable-inventory")]
+    [InlineData("legacy-same-install")]
+    public void Reviewed_switch_never_focuses_a_separate_successor_after_close(string scenario)
+    {
+        var (launcher, host, env, component, directory) = Make();
+        try
+        {
+            var settings = new PlayniteSettingsDto();
+            var opened = launcher.Launch(component, settings, PlayniteModes.Desktop, null, explicitRequest: true);
+            var anchor = Assert.IsType<PlayniteOwnedLaunchReturnAnchor>(opened.OwnedLaunchReturnAnchor);
+            var source = host.Last!;
+            var reviewed = new PlayniteSwitchReturnAnchor(anchor.LauncherEpoch, anchor.BeforeCloseCounter, PlayniteModes.Desktop);
+            bool dispatch = true;
+            bool legacy = scenario == "legacy-same-install";
+            source.OnWait = () =>
+            {
+                if (scenario is "same-install" or "other-install" or "canceled-after-close" or "legacy-same-install")
+                    env.Running.Add(new(77, Path.Combine(scenario == "other-install" ? Path.Combine(directory, "other") : directory,
+                        "Playnite.FullscreenApp.exe")));
+                if (scenario == "canceled-after-close") dispatch = false;
+                env.OnProcessSnapshot = () =>
+                {
+                    if (scenario == "canceled-during-inventory") dispatch = false;
+                    if (scenario == "unavailable-inventory") throw new System.ComponentModel.Win32Exception("Unavailable fixture inventory.");
+                };
+            };
+
+            var result = launcher.Switch(component, settings, false, null, reviewedSource: legacy ? null : reviewed,
+                reviewedDispatchAllowed: legacy ? null : () => dispatch);
+
+            Assert.Equal(legacy, result.Ok);
+            Assert.Equal(1, source.CloseCalls);
+            Assert.Single(host.Starts);
+            Assert.Null(result.SwitchReturnAnchor);
+            if (legacy) Assert.Equal(77, Assert.Single(host.Focused));
+            else
+            {
+                Assert.Empty(host.Focused);
+                Assert.Contains("no successor was started or focused", result.Message);
+            }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
     [InlineData("exact")]
     [InlineData("other-core")]
     [InlineData("wrong-mode")]

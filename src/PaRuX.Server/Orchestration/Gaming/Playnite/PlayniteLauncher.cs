@@ -176,6 +176,7 @@ internal sealed class PlayniteLauncher
         string? requestedMode, string? requestedDisplay, bool explicitRequest, bool requireConnectedDisplay,
         string? stableDisplayId, Func<bool>? canDispatch, IOwnedPlayniteProcess? switchSource = null, StartupDispatch? startup = null)
     {
+        bool reviewedSuccessor = switchSource is not null && canDispatch is not null;
         if (settings.Skipped) return Refused("Playnite is skipped. Choose it again in Settings before starting it.");
         if (requireConnectedDisplay && !settings.ConsoleStartsPlaynite)
             return Refused("Automatic Console startup is disabled; nothing was changed.");
@@ -193,6 +194,9 @@ internal sealed class PlayniteLauncher
             // The graceful close wait must not authorize actions on a different owned session.
             if (switchSource is not null && (!ReferenceEquals(_owned, switchSource) || !switchSource.HasExited))
                 return Refused("The original Playnite session is no longer available for this switch; nothing else was changed.");
+
+            if (reviewedSuccessor && canDispatch?.Invoke() != true)
+                return ReviewedSwitchInterrupted();
 
             // A just-started process may not yet be visible in a Windows process snapshot.
             // The exact process PaRuX owns is stronger evidence than discovery, and must
@@ -219,7 +223,9 @@ internal sealed class PlayniteLauncher
             }
 
             // For Playnite not launched by PaRuX, use the read-only OS process snapshot.
-            PlayniteRunningProcess? running = _env.RunningPlaynite()
+            // A reviewed switch cannot borrow the focus/start behavior of a
+            // separately launched Playnite, even in the exact target folder.
+            PlayniteRunningProcess? running = reviewedSuccessor ? null : _env.RunningPlaynite()
                 .FirstOrDefault(r => PlayniteLocator.IsInFolder(r.ExePath, component.Folder));
             if (running is not null)
             {
@@ -257,8 +263,8 @@ internal sealed class PlayniteLauncher
                 // Account for that exact retired process before anchoring a new
                 // launch, so a delayed predecessor signal cannot prove this close.
                 if (_owned is { HasExited: true }) _recordOwnedExit?.Invoke();
-                if (switchSource is not null && canDispatch?.Invoke() == false)
-                    return Refused("The reviewed switch was interrupted after the previous session closed; nothing was started.");
+                if (reviewedSuccessor && (!CanProveNoCompetingPlaynite() || canDispatch?.Invoke() != true))
+                    return ReviewedSwitchInterrupted();
                 long beforeStart = ClosedCounter;
                 if (!TryDispatchStartup(() => _host.Start(exe, component.Folder, minimized), out IOwnedPlayniteProcess? started))
                     return Refused("Playnite startup is no longer available; nothing was changed.");
@@ -409,6 +415,19 @@ internal sealed class PlayniteLauncher
             reviewedSource.LauncherEpoch == ObservationEpoch && reviewedSource.BeforeCloseCounter == ClosedCounter &&
             reviewedSource.PreviousMode == _ownedMode;
     }
+
+    private bool CanProveNoCompetingPlaynite()
+    {
+        // The no-Playnite observation also sees unreadable or other-folder
+        // instances in production. It is a point-in-time precondition, not a lease.
+        try { return _env.CanProvePlayniteIsAbsent(); }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException
+            or IOException or UnauthorizedAccessException or NotSupportedException)
+        { return false; }
+    }
+
+    private static PlayniteLaunchResultDto ReviewedSwitchInterrupted() =>
+        Refused("The reviewed switch was interrupted after the previous session closed; no successor was started or focused.");
 
     private static PlayniteLaunchResultDto Refused(string message) => new() { Ok = false, Outcome = "refused", Message = message };
 }

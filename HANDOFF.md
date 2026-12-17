@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep a reviewed Playnite switch away from competing processes
+
+- After the original reviewed process closes, a competing instance does not receive focus and an unavailable or nonempty process inventory stops the switch. Authorization is also rechecked after the bounded observation and before dispatch. Current and legacy paths retain their separate behavior; this is not a process or window lease.
+- Validation: 172/172 focused inert checks (166 on prior suite; 167/172 on the prior launcher with expanded cases); active execution-plan contract 7/7. Live Playnite, Win32 focus, TV and controllers remain NOT RUN.
+
 ## 2026-12-17 — Guard the saved storyboard narration commit
 
 - BIC-13: Existing explicit generated narration captures the ordinary visit, exact selected scene/marker and durable history checkpoint before local voice intake. Its receipt uses the existing SQLite store only and rechecks the exact row, staged suffix and live owner inside the write reservation. A concurrent change is not overwritten; no live attachment marker is added on refusal, and only the uncommitted new copy uses the existing cleanup. Existing picked/edited/restore workflows, paired sync and backup policy remain unchanged.
