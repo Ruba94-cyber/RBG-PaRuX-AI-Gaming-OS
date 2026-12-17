@@ -158,10 +158,14 @@ public sealed class ComfyWorkflowRunner
     /// <summary>Mask inpainting on the Z-Image graph (z-image-inpaint-api.json): the source and the painted mask are uploaded,
     /// only the masked area is regenerated from <paramref name="prompt"/>, and the rest of the picture is composited back
     /// unchanged. The source is scaled to about one megapixel, so the result can be smaller than a very large input.</summary>
-    public async Task<MediaResult> RunInpaintAsync(string prompt, long seed, byte[] sourceImage, string sourceFileName,
-        string maskBase64, int? growPixels, IReadOnlyList<MediaLoraSelection>? loras, CancellationToken ct, IProgress<int>? progressPercent = null)
+    public Task<MediaResult> RunInpaintAsync(string prompt, long seed, byte[] sourceImage, string sourceFileName,
+        string maskBase64, int? growPixels, IReadOnlyList<MediaLoraSelection>? loras, CancellationToken ct, IProgress<int>? progressPercent = null) =>
+        RunInpaintAsync(prompt, seed, MediaInpaintMask.PreparedInput.FromSource(sourceImage, maskBase64, ct),
+            sourceFileName, growPixels, loras, ct, progressPercent);
+
+    internal async Task<MediaResult> RunInpaintAsync(string prompt, long seed, MediaInpaintMask.PreparedInput input, string sourceFileName,
+        int? growPixels, IReadOnlyList<MediaLoraSelection>? loras, CancellationToken ct, IProgress<int>? progressPercent = null)
     {
-        byte[] mask = MediaInpaintMask.Validate(sourceImage, maskBase64);
         await EnsureMediaReadyAsync(ct);
         try
         {
@@ -173,8 +177,8 @@ public sealed class ComfyWorkflowRunner
             // prompt (subject, setting, lighting), which on a small mask buried "a blue butterfly" under the scene and the repaint ignored it
             // (measured: same seed and mask, the verbatim prompt paints the butterfly, the scene-style rewrite does not).
             string refinedPrompt = MediaInpaintMask.RegionPrompt(prompt);
-            string uploadedSource = await UploadImageAsync(sourceImage, sourceFileName, ct);
-            string uploadedMask = await UploadImageAsync(mask, "inpaint_mask.png", ct);
+            string uploadedSource = await UploadImageAsync(input.Source, sourceFileName, ct);
+            string uploadedMask = await UploadImageAsync(input.Mask, "inpaint_mask.png", ct);
             string? submittedModel = null;
             string path = await SubmitAndWaitAsync(LocalAiPaths.InpaintWorkflowTemplate, request =>
             {

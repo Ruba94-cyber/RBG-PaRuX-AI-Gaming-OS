@@ -249,8 +249,9 @@ public sealed class MediaJobService
         string? initialVideoLane = hasVideoStartImage ? MediaContentLaneStore.Get() : null;
         MediaCheckpointEffective? selected = MediaJobModelSelection.Resolve(type, request.MediaModelId);
         // The mask pair and the LoRA stack are checked now, so a bad request fails here and not on the GPU queue.
-        if (type == "inpaint")
-            MediaInpaintMask.Validate(MediaStartImageValidator.DecodePayload(request.SourceImageBase64), request.MaskImageBase64);
+        MediaInpaintMask.Admission? inpaintReference = type == "inpaint"
+            ? new(MediaInpaintMask.PreparedInput.FromRequest(request.SourceImageBase64, request.MaskImageBase64, CancellationToken.None))
+            : null;
         if (request.Loras is { Count: > 0 })
         {
             if (type is not ("image" or "inpaint"))
@@ -320,7 +321,7 @@ public sealed class MediaJobService
         }
         PruneTerminalEntries();
         Persist();
-        _ = RunOwnedAsync(work, () => RunAsync(entry, request, videoReference));
+        _ = RunOwnedAsync(work, () => RunAsync(entry, request, videoReference, inpaintReference));
         transferred = true;
         return Snapshot(entry, includePayload: true);
     }
@@ -469,7 +470,8 @@ public sealed class MediaJobService
         entry.Cancellation.Token.ThrowIfCancellationRequested();
     }
 
-    private async Task RunAsync(Entry entry, MediaJobRequest request, VideoStartImageAdmission? videoReference)
+    private async Task RunAsync(Entry entry, MediaJobRequest request, VideoStartImageAdmission? videoReference,
+        MediaInpaintMask.Admission? inpaintReference)
     {
         Update(entry, "queued", "Waiting for another generation to finish", 0, null);
         try
@@ -508,7 +510,7 @@ public sealed class MediaJobService
             else if (_generateOverride != null)
                 asset = await _generateOverride(request, progress, entry.Cancellation.Token).ConfigureAwait(false);
             else
-                outcome = await _generator.GenerateForJobAsync(request, progress, entry.Cancellation.Token, videoReference).ConfigureAwait(false);
+                outcome = await _generator.GenerateForJobAsync(request, progress, entry.Cancellation.Token, videoReference, inpaintReference).ConfigureAwait(false);
 
             ThrowIfStopped(entry);
             if (outcome is { Succeeded: false })

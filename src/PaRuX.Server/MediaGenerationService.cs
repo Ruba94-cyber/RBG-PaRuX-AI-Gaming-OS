@@ -41,7 +41,7 @@ public sealed class MediaGenerationService
         MediaJobRequest request,
         IProgress<(string Stage, int Percent, int? Eta)>? progress,
         CancellationToken ct,
-        VideoStartImageAdmission? videoReference)
+        VideoStartImageAdmission? videoReference, MediaInpaintMask.Admission? inpaintReference = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         // The same prompt scope as GenerateAsync, so the model named in the provenance is the one the router will pick for this request.
@@ -49,7 +49,7 @@ public sealed class MediaGenerationService
         MediaJobProvenance provenance = CreateManagedEngineProvenance(request);
         try
         {
-            (MediaAsset asset, string? submittedModel, string? secondaryModel) = await GenerateWithSubmittedModelAsync(request, progress, ct, videoReference).ConfigureAwait(false);
+            (MediaAsset asset, string? submittedModel, string? secondaryModel) = await GenerateWithSubmittedModelAsync(request, progress, ct, videoReference, inpaintReference).ConfigureAwait(false);
             string type = (request.Type ?? string.Empty).Trim().ToLowerInvariant();
             if (type == "video")
                 provenance = MediaJobProvenanceFactory.WithSubmittedVideoModels(provenance, submittedModel, secondaryModel);
@@ -97,10 +97,12 @@ public sealed class MediaGenerationService
 
     private async Task<(MediaAsset Asset, string? SubmittedModel, string? SecondaryModel)> GenerateWithSubmittedModelAsync(MediaJobRequest request,
         IProgress<(string Stage, int Percent, int? Eta)>? progress, CancellationToken ct,
-        VideoStartImageAdmission? videoReference = null)
+        VideoStartImageAdmission? videoReference = null, MediaInpaintMask.Admission? inpaintReference = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         string type = (request.Type ?? string.Empty).Trim().ToLowerInvariant();
+        if (inpaintReference is not null && type != "inpaint")
+            throw new InvalidDataException("The queued inpaint workflow changed. No media runtime was started.");
         if (_runtime.GamingMode) throw new InvalidOperationException("Gaming Mode is active, so media generation is unavailable.");
         if (type is not ("image" or "video" or "edit" or "img2img" or "inpaint" or "upscale" or "custom" or "imported"))
             throw new InvalidDataException("Media type must be image, video, edit, img2img, inpaint, upscale, custom, or imported.");
@@ -156,6 +158,12 @@ public sealed class MediaGenerationService
                 }
             }
         }
+        // A bad mask or source must not unload a working text model or start
+        // a media runtime. Carry exactly this parsed pair through the queue.
+        MediaInpaintMask.PreparedInput? inpaint = type == "inpaint"
+            ? MediaInpaintMask.PreparedInput.FromRequest(request.SourceImageBase64, request.MaskImageBase64, ct)
+            : null;
+        if (inpaintReference is not null) inpaintReference.RequireMatch(inpaint!);
         progress?.Report(("Waiting for exclusive media GPU", 1, null));
         await using MediaExecutionCoordinator.Lease executionLease = await MediaExecutionCoordinator.Current
             .AcquireAsync("media:" + type, ct).ConfigureAwait(false);
@@ -221,9 +229,8 @@ public sealed class MediaGenerationService
                 "img2img" => await _comfy.RunImg2ImgAsync(request.Prompt.Trim(), seed,
                     Convert.FromBase64String(request.SourceImageBase64), "source.png",
                     request.Strength ?? 0.6, runCt),
-                "inpaint" => await _comfy.RunInpaintAsync(request.Prompt.Trim(), seed,
-                    Convert.FromBase64String(request.SourceImageBase64), "source.png",
-                    request.MaskImageBase64, request.MaskGrowPixels, request.Loras, runCt, liveProgress),
+                "inpaint" => await _comfy.RunInpaintAsync(request.Prompt.Trim(), seed, inpaint!, "source.png",
+                    request.MaskGrowPixels, request.Loras, runCt, liveProgress),
                 "upscale" => await _comfy.RunUpscaleAsync(Convert.FromBase64String(request.SourceImageBase64), "source.png", runCt),
                 "custom" => await _comfy.RunCustomAsync(request.CustomWorkflowId!, request.Prompt?.Trim() ?? string.Empty, seed,
                     string.IsNullOrWhiteSpace(request.SourceImageBase64) ? null : Convert.FromBase64String(request.SourceImageBase64),

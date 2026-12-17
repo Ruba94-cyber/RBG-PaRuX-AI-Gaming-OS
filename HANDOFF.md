@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep queued inpainting bound to the reviewed image and mask
+
+- BIC-13: Inpainting retains checksums of the validated source and mask across the queue. The dispatcher refuses changed bytes or workflow before entering the GPU lane, then uses the same prepared bytes for the built-in runner. Source and mask are bounded; exact accepted geometry and the direct runner path remain supported. This does not certify pixels or native output.
+- Validation against the patch on source matching 36e9275: 12/12 focused managed fixtures including replacement of either source or mask with the same geometry, versus 11/12 substituting prior generation wiring. Seven plan contracts and changed source syntax passed. Actual GPU/ComfyUI/Windows, image decoders and renderer: NOT RUN.
+
 ## 2026-12-17 — Keep known GGUF listing evidence through manual review
 
 - BIC-16: Both search surfaces hold the displayed repository revision and an immutable part selection through the exact final review. The same filename with changed known bytes, size, revision or malformed ordering cannot silently replace the reviewed part. Missing legacy evidence may acquire newly verified pins and the separately displayed projector remains independent. No download or authority is added.

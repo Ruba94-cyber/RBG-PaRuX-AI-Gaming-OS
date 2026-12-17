@@ -25,6 +25,63 @@ internal static class MediaInpaintMask
     internal const string SamplerNode = "16";
     internal const string SaveNode = "19";
 
+    /// <summary>The exact source bytes and their validated mask, prepared before acquiring the GPU lane.</summary>
+    internal sealed class PreparedInput
+    {
+        internal byte[] Source { get; }
+        internal byte[] Mask { get; }
+
+        private PreparedInput(byte[] source, byte[] mask)
+        {
+            Source = source;
+            Mask = mask;
+        }
+
+        internal static PreparedInput FromRequest(string? sourceBase64, string maskBase64, CancellationToken ct,
+            int maximumSourceBytes = (int)MediaStartImageValidator.MaximumBytes)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (maximumSourceBytes < 1 || maximumSourceBytes > MediaStartImageValidator.MaximumBytes)
+                throw new ArgumentOutOfRangeException(nameof(maximumSourceBytes));
+            if (string.IsNullOrWhiteSpace(sourceBase64))
+                throw new InvalidDataException("inpaint requires sourceImageBase64.");
+            if (sourceBase64.Length > (maximumSourceBytes + 2) / 3 * 4)
+                throw new InvalidDataException("The selected source image exceeds the inpaint upload limit.");
+
+            byte[] source;
+            try { source = Convert.FromBase64String(sourceBase64); }
+            catch (FormatException) { throw new InvalidDataException("The source image is not valid base64 data."); }
+            if (source.Length > maximumSourceBytes)
+                throw new InvalidDataException("The selected source image exceeds the inpaint upload limit.");
+            ct.ThrowIfCancellationRequested();
+            return FromSource(source, maskBase64, ct);
+        }
+
+        internal static PreparedInput FromSource(byte[] source, string maskBase64, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            byte[] mask = Validate(source, maskBase64);
+            ct.ThrowIfCancellationRequested();
+            return new(source, mask);
+        }
+    }
+
+    /// <summary>Only the exact-byte witness is retained while an inpaint job waits in the queue.</summary>
+    internal sealed class Admission(PreparedInput reviewed)
+    {
+        private readonly byte[] _source = System.Security.Cryptography.SHA256.HashData(reviewed.Source);
+        private readonly byte[] _mask = System.Security.Cryptography.SHA256.HashData(reviewed.Mask);
+
+        internal void RequireMatch(PreparedInput actual)
+        {
+            if (!System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(_source,
+                    System.Security.Cryptography.SHA256.HashData(actual.Source))
+                || !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(_mask,
+                    System.Security.Cryptography.SHA256.HashData(actual.Mask)))
+                throw new InvalidDataException("The queued inpaint source or mask changed. Review the inputs before starting another job.");
+        }
+    }
+
     /// <summary>Checks the pair and returns the decoded mask bytes. Throws InvalidDataException with the user-facing reason.</summary>
     internal static byte[] Validate(byte[] source, string maskBase64)
     {
@@ -34,6 +91,9 @@ internal static class MediaInpaintMask
         byte[] mask;
         try { mask = MediaStartImageValidator.DecodePayload(maskBase64); }
         catch (InvalidDataException) { throw new InvalidDataException("The mask is not valid base64 data."); }
+
+        if (mask.LongLength > MediaStartImageValidator.MaximumBytes)
+            throw new InvalidDataException("The mask exceeds the inpaint upload limit.");
 
         MediaStartImageValidator.ImageInfo? maskInfo = MediaStartImageValidator.TryReadInfo(mask);
         if (maskInfo is not { Format: "png" })
