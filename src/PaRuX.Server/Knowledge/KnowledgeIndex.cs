@@ -876,19 +876,26 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         }
     }
 
+    private static void RegisterProjectionExtensionComparison(SqliteConnection connection) =>
+        connection.CreateFunction<string, string, bool>("kn_same_projection_extension",
+            (first, second) => string.Equals(Path.GetExtension(first), Path.GetExtension(second),
+                StringComparison.OrdinalIgnoreCase), isDeterministic: true);
+
     private (long id, string path, string extractor, bool failed, bool oldArchiveProjection, bool previousIndexedVersion, ProjectionDiagnostic diagnostic, bool ocrMode, bool textProjection)? FindByHash(string sourceId, string hash, string excludePath)
     {
         lock (_gate)
         {
             using SqliteConnection c = Open();
+            RegisterProjectionExtensionComparison(c);
             using SqliteCommand cmd = c.CreateCommand();
             // The package suffix can change interpretation, including presentation
             // visibility. A ZIP or differently typed ODF cannot witness this projection.
             const string twinFormat = " AND (($odfExtension IS NULL AND (f.extractor IS NULL OR f.extractor NOT IN ($odfPrior,$odfCurrent)))"
                 + " OR ($odfExtension IS NOT NULL AND f.extractor IN ($odfPrior,$odfCurrent) AND LOWER(SUBSTR(f.name,-4))=$odfExtension))";
             cmd.CommandText = "SELECT id,path,extractor,tier, " + WithheldArchiveProjectionSql
-                + ",previous_indexed_version,note,projection_truncated,pdf_empty_pages,pdf_ocr_available,pdf_ocr_last_unimproved_ticks,ocr_mode FROM kn_files f WHERE source_id=$s AND hash=$h AND path<>$p" + twinFormat + " ORDER BY id LIMIT 1;";
+                + ",previous_indexed_version,note,projection_truncated,pdf_empty_pages,pdf_ocr_available,pdf_ocr_last_unimproved_ticks,ocr_mode FROM kn_files f WHERE source_id=$s AND hash=$h AND path<>$p AND kn_same_projection_extension(f.name,$name)" + twinFormat + " ORDER BY id LIMIT 1;";
             cmd.Parameters.AddWithValue("$s", sourceId); cmd.Parameters.AddWithValue("$h", hash); cmd.Parameters.AddWithValue("$p", excludePath);
+            cmd.Parameters.AddWithValue("$name", Path.GetFileName(excludePath));
             cmd.Parameters.AddWithValue("$odfPrior", OpenDocumentExtractor.PriorName);
             cmd.Parameters.AddWithValue("$odfCurrent", OpenDocumentExtractor.CurrentName);
             cmd.Parameters.AddWithValue("$odfExtension", OpenDocumentExtractor.IsPath(excludePath)
@@ -1776,16 +1783,19 @@ FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f AND 
         lock (_gate)
         {
             using SqliteConnection c = Open();
+            RegisterProjectionExtensionComparison(c);
             using SqliteCommand cmd = c.CreateCommand();
             // duplicate_of names an earlier observation, not a permanent
             // exclusion: its canonical file may have since been deleted,
             // replaced, or withheld. Use one live body from the same source
-            // and digest, preferring a canonical body, before applying LIMIT.
+            // and digest with the same projection extension, preferring a canonical
+            // body before applying LIMIT. Equal bytes can have different citations.
             cmd.CommandText = @"SELECT k.id,k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,k.archive_member_path,f.previous_indexed_version,k.ord,f.tier
 FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id
 WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
     SELECT 1 FROM kn_searchable_files prior
     WHERE prior.source_id=f.source_id AND prior.hash=f.hash AND prior.id<>f.id
+      AND kn_same_projection_extension(prior.name,f.name)
       AND (prior.duplicate_of IS NULL OR prior.id<f.id)
       AND EXISTS (SELECT 1 FROM kn_chunks prior_body WHERE prior_body.file_id=prior.id AND prior_body.ord>0)))"
                 + AppendSourceRestriction(cmd, sourceIds, "f") + " ORDER BY f.id,k.ord LIMIT $limit;";

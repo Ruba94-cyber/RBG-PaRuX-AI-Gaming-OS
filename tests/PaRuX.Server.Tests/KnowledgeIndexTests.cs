@@ -526,6 +526,76 @@ public sealed class KnowledgeIndexTests : IDisposable
         Assert.Equal(1, dup.Duplicates);
     }
 
+    private const string CalibrationTable = "Name,Value\ncalibrationmarker,42\n";
+
+    [Theory]
+    [InlineData("txt", "csv")]
+    [InlineData("csv", "txt")]
+    public async Task Cross_format_move_indexes_the_new_projection_even_when_bytes_are_identical(
+        string from, string to)
+    {
+        string original = W("old." + from, CalibrationTable);
+        Assert.Equal(1, (await Index()).Indexed);
+
+        string movedName = "new." + to;
+        File.Move(original, Path.Combine(_docs, movedName));
+        var scan = await Index();
+        Assert.Equal(0, scan.Renamed);
+        Assert.Equal(1, scan.Indexed);
+        Assert.Equal(1, scan.Removed);
+        Assert.Equal(1, (await Index()).Unchanged);
+        var hit = Assert.Single(_index.ScanChunks(["s1"], 10));
+        Assert.Equal(movedName, hit.FileName);
+        Assert.Equal(to == "csv" ? movedName : null, hit.Position.Sheet);
+    }
+
+    [Fact]
+    public async Task Corpus_dedup_preserves_different_projections_and_falls_back_to_same_format_copy()
+    {
+        W("reference.txt", CalibrationTable);
+        await Index();
+        string table = W("primary.csv", CalibrationTable);
+        Assert.Equal(0, (await Index()).Duplicates);
+        W("copy.CSV", CalibrationTable);
+        Assert.Equal(1, (await Index()).Duplicates);
+        var initial = _index.ScanChunks(["s1"], 10);
+        Assert.Equal(2, initial.Count);
+        Assert.Contains(initial, hit => hit.FileName == "reference.txt" && hit.Position.Sheet == null);
+        Assert.Contains(initial, hit => hit.FileName == "primary.csv" && hit.Position.Sheet == "primary.csv");
+
+        File.Delete(table);
+        Assert.Equal(1, (await Index()).Removed);
+        var surviving = _index.ScanChunks(["s1"], 10);
+        Assert.Equal(2, surviving.Count);
+        Assert.Contains(surviving, hit => hit.FileName == "copy.CSV" && hit.Position.Sheet == "copy.CSV");
+    }
+
+    [Fact]
+    public async Task Ordinary_move_with_different_extension_casing_still_reuses_the_index()
+    {
+        string original = W("old.txt", CalibrationTable);
+        await Index();
+        File.Move(original, Path.Combine(_docs, "new.TXT"));
+        var scan = await Index();
+        Assert.Equal(1, scan.Renamed);
+        Assert.Equal(0, scan.Indexed);
+        Assert.Equal("new.TXT", Assert.Single(_index.ScanChunks(["s1"], 10)).FileName);
+    }
+
+    [Fact]
+    public async Task Failed_cross_format_decode_does_not_publish_an_old_text_projection_under_the_new_name()
+    {
+        string original = W("old.txt", "ordinary text, not a workbook: calibrationmarker");
+        await Index();
+        File.Move(original, Path.Combine(_docs, "new.xlsx"));
+        var scan = await Index();
+        Assert.Equal(0, scan.Renamed);
+        Assert.Equal(1, scan.Failed);
+        Assert.Equal(1, scan.Removed);
+        Assert.Empty(_index.ScanChunks(["s1"], 10));
+        Assert.Empty(_index.Search("calibrationmarker", KnowledgeSearchMode.Lexical));
+    }
+
     [Fact]
     public async Task Exact_identifier_beats_fuzzy_words_and_partial_identifiers_are_found()
     {
