@@ -1,3 +1,9 @@
+## 2026-12-17 — Date the recorded passive 4B idle observation
+
+The read-only Media status shows the exact UTC instant of recorded terminal observations, including a skipped observation. Busy, armed or idle status never gains a terminal timestamp. The separate ComfyUI acknowledgement, assistant exit and unmeasured VRAM labels are unchanged. Source-linked cases passed 20/20 vs 15/20; both changed C# files parsed cleanly and release-plan contracts passed 7/7. No process, timer, settings or resource action occurred. Native WinUI, idle behavior and VRAM measurement remain NOT RUN.
+
+Base `05f58293e`.
+
 ## 2026-12-17 — Search changes and context together in a saved diff
 
 The read-only native review offers an opt-in All saved lines search over the exact snapshot, preserving saved order, result budget, file scope and coordinates. Existing changed-only behavior stays the default. Source-linked cases passed 71/71 and inert UI-handler checks 7/7; the 68/68 prior cases passed on the base, whose UI had no combined option. All four changed C# files parsed cleanly and release-plan contracts passed 7/7. No source was opened, applied, or executed. Native WinUI remains NOT RUN.

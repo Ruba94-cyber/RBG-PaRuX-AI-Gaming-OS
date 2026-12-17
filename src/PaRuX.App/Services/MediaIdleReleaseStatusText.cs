@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 
 namespace PaRuX.Services;
 
@@ -24,9 +25,13 @@ internal static class MediaIdleReleaseStatusText
                 return Text("Idle cleanup is scheduled; nothing is confirmed yet.",
                     "Rilascio dopo inattività programmato; nessun esito ancora confermato.");
         }
+        // This is the timestamp from the recorded observation, not the current
+        // time, a countdown, or proof of the assistant's current residency.
+        string AtRecordedTime() => Text(" Recorded: ", " Osservazione registrata: ")
+            + observed.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture) + ".";
         if (row.State == "skipped")
             return Text("Idle cleanup was skipped or interrupted; passive memory recovery is unconfirmed.",
-                "Rilascio dopo inattività saltato o interrotto; recupero passivo della memoria non confermato.");
+                "Rilascio dopo inattività saltato o interrotto; recupero passivo della memoria non confermato.") + AtRecordedTime();
         bool cacheConfirmed = cache == true, assistantConfirmed = assistant == true;
         bool valid = row.State switch
         {
@@ -43,6 +48,6 @@ internal static class MediaIdleReleaseStatusText
                 ? Text("The 4B assistant exited.", "Il processo dell’assistente 4B è terminato.")
                 : Text("4B assistant exit unconfirmed.", "Terminazione dell’assistente 4B non confermata."));
         return Text("Last idle cleanup: ", "Ultimo rilascio dopo inattività: ") + result + " "
-            + Text("VRAM was not measured.", "La VRAM non è stata misurata.");
+            + Text("VRAM was not measured.", "La VRAM non è stata misurata.") + AtRecordedTime();
     }
 }

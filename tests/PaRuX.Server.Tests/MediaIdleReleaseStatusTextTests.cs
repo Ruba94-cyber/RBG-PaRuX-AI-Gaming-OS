@@ -43,6 +43,30 @@ public sealed class MediaIdleReleaseStatusTextTests
         Assert.DoesNotContain("ha confermato", actual);
     }
 
+    [Theory]
+    [InlineData("released", false, "Recorded:")]
+    [InlineData("partially-released", true, "Osservazione registrata:")]
+    [InlineData("not-released", false, "Recorded:")]
+    [InlineData("failed", true, "Osservazione registrata:")]
+    [InlineData("skipped", true, "Osservazione registrata:")]
+    public void Terminal_status_labels_the_exact_recorded_instant_without_claiming_current_residency(
+        string state, bool italian, string dateLabel)
+    {
+        bool cache = state is "released" or "partially-released";
+        bool assistant = state == "released";
+        string text = MediaIdleReleaseStatusText.Present(new(state, Observed, cache, assistant, Scope), italian);
+        Assert.EndsWith(dateLabel + " 2026-12-15 02:00:00 UTC.", text);
+        Assert.DoesNotContain("2026-12-15", MediaIdleReleaseStatusText.Present(
+            new(state, DateTime.SpecifyKind(Observed, DateTimeKind.Local), cache, assistant, Scope), italian));
+    }
+
+    [Theory]
+    [InlineData("idle")]
+    [InlineData("armed")]
+    [InlineData("busy")]
+    public void In_progress_or_idle_status_does_not_present_a_terminal_timestamp(string state) =>
+        Assert.DoesNotContain(" UTC.", MediaIdleReleaseStatusText.Present(new(state, Observed, null, null, Scope), false));
+
     [Fact]
     public void Old_runtime_missing_time_and_current_states_keep_their_own_meaning()
     {
