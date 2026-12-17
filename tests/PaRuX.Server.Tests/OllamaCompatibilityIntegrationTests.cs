@@ -1295,7 +1295,9 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     [Fact]
     public async Task Responses_streaming_is_encoded_live_and_continues_with_previous_response_id()
     {
-        using var provider = new RecordingProviderHandler(ProviderToolStream, "text/event-stream");
+        using var provider = new RecordingProviderHandler(ProviderToolStream.Replace(
+            "\"total_tokens\":49", "\"total_tokens\":49,\"prompt_tokens_details\":{\"cached_tokens\":8},\"completion_tokens_details\":{\"reasoning_tokens\":2}",
+            StringComparison.Ordinal), "text/event-stream");
         using var providerHttp = new HttpClient(provider);
         using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
         using HttpClient client = CreateAuthenticatedClient(appFactory);
@@ -1312,6 +1314,8 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         using JsonDocument completed = JsonDocument.Parse(completedLine[6..]);
         JsonElement final = completed.RootElement.GetProperty("response");
         Assert.Equal(49, final.GetProperty("usage").GetProperty("total_tokens").GetInt32());
+        Assert.Equal(8, final.GetProperty("usage").GetProperty("input_tokens_details").GetProperty("cached_tokens").GetInt32());
+        Assert.Equal(2, final.GetProperty("usage").GetProperty("output_tokens_details").GetProperty("reasoning_tokens").GetInt32());
         string id = final.GetProperty("id").GetString()!;
 
         // The streamed turn (text + tool call) is the continuation state for the next request.
@@ -1323,6 +1327,9 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         using HttpResponseMessage followUp = await nextClient.PostAsync("/v1/responses", JsonBody(
             "{\"model\":\"parux-code\",\"previous_response_id\":\"" + id + "\",\"input\":[{\"type\":\"function_call_output\",\"call_id\":\"call_1\",\"output\":\"hello\"}]}"));
         Assert.Equal(HttpStatusCode.OK, followUp.StatusCode);
+        using JsonDocument buffered = JsonDocument.Parse(await followUp.Content.ReadAsStringAsync());
+        Assert.Equal(JsonValueKind.Null, buffered.RootElement.GetProperty("usage").ValueKind);
+        Assert.Equal("done", buffered.RootElement.GetProperty("output_text").GetString());
         using JsonDocument forwarded = JsonDocument.Parse(Assert.IsType<string>(next.LastRequestBody));
         JsonElement messages = forwarded.RootElement.GetProperty("messages");
         Assert.Contains(messages.EnumerateArray(), m => m.TryGetProperty("tool_calls", out JsonElement calls)

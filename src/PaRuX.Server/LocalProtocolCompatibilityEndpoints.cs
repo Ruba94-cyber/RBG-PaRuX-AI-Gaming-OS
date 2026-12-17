@@ -1297,27 +1297,66 @@ public static partial class LocalProtocolCompatibilityEndpoints
         // Responses usage uses input/output/total_tokens (with details objects); copying the chat
         // shape (prompt_tokens/completion_tokens) made Codex fail to parse response.completed and
         // retry every turn (live smoke).
-        response["usage"] = BuildResponsesUsage(answer.Usage);
+        response["usage"] = BuildResponsesUsage(answer.Usage, answer.Text.Length != 0 || output.Any(IsResponsesFunctionCall));
         if (answer.FinishReason == "length")
             response["incomplete_details"] = new JsonObject { ["reason"] = "max_output_tokens" };
         return response;
     }
 
-    internal static JsonObject BuildResponsesUsage(JsonNode? chatUsage)
+    private static bool IsResponsesFunctionCall(JsonNode? item) =>
+        item is JsonObject output && ReadString(output["type"]) == "function_call";
+
+    internal static JsonObject? BuildResponsesUsage(JsonNode? chatUsage, bool observedOutput = false)
     {
-        int Read(string name) => chatUsage is JsonObject usage && usage[name] is JsonValue value && value.TryGetValue(out int number) ? number : 0;
-        int input = Read("prompt_tokens");
-        int output = Read("completion_tokens");
-        int cached = chatUsage is JsonObject u && u["prompt_tokens_details"] is JsonObject details
-            && details["cached_tokens"] is JsonValue cachedValue && cachedValue.TryGetValue(out int c) ? c : 0;
-        return new JsonObject
+        // Responses admits a null usage. A non-null object requires complete
+        // numeric aggregates and their detail fields for strict hosted SDKs.
+        // Missing data is not an observed zero.
+        try
         {
-            ["input_tokens"] = input,
-            ["input_tokens_details"] = new JsonObject { ["cached_tokens"] = cached },
-            ["output_tokens"] = output,
-            ["output_tokens_details"] = new JsonObject { ["reasoning_tokens"] = 0 },
-            ["total_tokens"] = Read("total_tokens") is int total && total > 0 ? total : input + output
-        };
+            if (chatUsage is not JsonObject usage || !HasExactUsageFields(usage,
+                    "prompt_tokens", "completion_tokens", "total_tokens", "prompt_tokens_details", "completion_tokens_details")
+                || ReadUsageCount(usage["prompt_tokens"]) is not int input
+                || ReadUsageCount(usage["completion_tokens"]) is not int output
+                || ReadUsageCount(usage["total_tokens"]) is not int total
+                || (long)input + output != total || (observedOutput && output == 0)
+                || !TryReadUsageSubset(usage["prompt_tokens_details"], "cached_tokens", input, out int cached)
+                || !TryReadUsageSubset(usage["completion_tokens_details"], "reasoning_tokens", output, out int reasoning))
+                return null;
+
+            return new JsonObject
+            {
+                ["input_tokens"] = input,
+                ["input_tokens_details"] = new JsonObject { ["cached_tokens"] = cached },
+                ["output_tokens"] = output,
+                ["output_tokens_details"] = new JsonObject { ["reasoning_tokens"] = reasoning },
+                ["total_tokens"] = total
+            };
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
+        {
+            // JsonObject can defer decoding duplicate properties until enumeration.
+            return null;
+        }
+    }
+
+    private static int? ReadUsageCount(JsonNode? count) =>
+        count is JsonValue value && value.TryGetValue(out int exact) && exact >= 0 ? exact : null;
+
+    private static bool HasExactUsageFields(JsonObject obj, params string[] consumed) =>
+        !obj.Any(property => consumed.Any(name => property.Key != name
+            && string.Equals(property.Key, name, StringComparison.OrdinalIgnoreCase)));
+
+    private static bool TryReadUsageSubset(JsonNode? details, string key, int aggregate, out int subset)
+    {
+        subset = 0;
+        // Every nonnegative subset of an observed zero is exactly zero. Do
+        // not use that rule to erase a supplied malformed or contradictory value.
+        if (details is null) return aggregate == 0;
+        if (details is not JsonObject fields || !HasExactUsageFields(fields, key)) return false;
+        if (fields[key] is null) return aggregate == 0;
+        if (ReadUsageCount(fields[key]) is not int value || value > aggregate) return false;
+        subset = value;
+        return true;
     }
 
     private static JsonObject BuildAnthropicPayload(string id, string model, ChatAssistantOutput answer)

@@ -207,15 +207,17 @@ public sealed class GatewayCompatibilityTests
     public void Responses_usage_uses_input_output_total_tokens()
     {
         // Codex rejected response.completed whose usage used chat field names.
-        JsonObject usage = LocalProtocolCompatibilityEndpoints.BuildResponsesUsage(
-            JsonNode.Parse("{\"prompt_tokens\":120,\"completion_tokens\":30,\"total_tokens\":150}"));
+        JsonObject usage = Assert.IsType<JsonObject>(LocalProtocolCompatibilityEndpoints.BuildResponsesUsage(
+            JsonNode.Parse("""{"prompt_tokens":120,"completion_tokens":30,"total_tokens":150,"prompt_tokens_details":{"cached_tokens":12},"completion_tokens_details":{"reasoning_tokens":4}}""")));
 
         Assert.Equal(120, usage["input_tokens"]!.GetValue<int>());
         Assert.Equal(30, usage["output_tokens"]!.GetValue<int>());
         Assert.Equal(150, usage["total_tokens"]!.GetValue<int>());
         Assert.NotNull(usage["input_tokens_details"]);
         Assert.NotNull(usage["output_tokens_details"]);
-        Assert.Equal(0, LocalProtocolCompatibilityEndpoints.BuildResponsesUsage(null)["input_tokens"]!.GetValue<int>());
+        Assert.Equal(12, usage["input_tokens_details"]!["cached_tokens"]!.GetValue<int>());
+        Assert.Equal(4, usage["output_tokens_details"]!["reasoning_tokens"]!.GetValue<int>());
+        Assert.Null(LocalProtocolCompatibilityEndpoints.BuildResponsesUsage(null));
     }
 
     [Fact]

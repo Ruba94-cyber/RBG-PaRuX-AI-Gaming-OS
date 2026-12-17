@@ -385,7 +385,7 @@ public static partial class LocalProtocolCompatibilityEndpoints
             // A turn cut off by the token limit ends as response.incomplete, as the Responses API does,
             // instead of claiming a complete answer.
             bool truncated = finishReason == "length";
-            JsonObject completed = Envelope(truncated ? "incomplete" : "completed", BuildResponsesUsage(chatUsage));
+            JsonObject completed = Envelope(truncated ? "incomplete" : "completed", BuildResponsesUsage(chatUsage, _allText.Length != 0 || _items.Any(IsResponsesFunctionCall)));
             if (truncated) completed["incomplete_details"] = new JsonObject { ["reason"] = "max_output_tokens" };
             string terminal = truncated ? "response.incomplete" : "response.completed";
             await _sink.EventAsync(terminal, new JsonObject { ["type"] = terminal, ["response"] = completed.DeepClone() }).ConfigureAwait(false);
