@@ -1,3 +1,9 @@
+## 2026-12-17 — Keep an advanced manual variant bound to its exact reviewed listing
+
+Advanced search uses a session-only witness for repository, revision, full variant location and listed roster/size/digest metadata. A same basename in another directory or changed listing cannot preselect itself for the owner. Missing/ambiguous matches require a fresh manual choice; existing transfer verification and first-run defaults are unchanged. Exact linked managed and wiring: 43/43 versus 31/43 name-only/old wiring, six whole-file syntax checks and actual project links verified. Release-plan contracts: 7/7. Live WinUI/provider/transfer: NOT RUN.
+
+Base `65172da0b`.
+
 ## 2026-12-17 — Keep Incognito viewport metadata out of the ordinary saved Android view
 
 Private transcript scrolling is held only in its exact in-memory visit and reset across private visibility/chat changes. It never uses the saveable ordinary list state. Current private ownership gates auto-scroll; history, Core and sync are unchanged. Exact JUnit: 10/10 versus 9/10 previous source, and two full Kotlin files parsed cleanly. Release-plan contracts: 7/7. Live Compose UI, rotation and phone-PC pairing: NOT RUN.

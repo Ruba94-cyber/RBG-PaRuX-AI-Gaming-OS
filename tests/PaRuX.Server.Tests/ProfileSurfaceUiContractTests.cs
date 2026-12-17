@@ -628,9 +628,9 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("!fromFirstModelSetup && !canReviewDefault && choices.Count > 0", hub, StringComparison.Ordinal);
         Assert.Contains("ModelHub_QuantAdvice_Text", hub, StringComparison.Ordinal);
         Assert.Contains("ReviewSearchVariantsAsync(repo, choices, preferred)", hub, StringComparison.Ordinal);
-        Assert.Contains("_manuallyReviewedQuantByRepo.TryGetValue(repo.RepoId, out string? manualSetName)", hub, StringComparison.Ordinal);
-        Assert.Contains("pinnedSetName: fromFirstModelSetup ? null : manualSetName", hub, StringComparison.Ordinal);
-        Assert.Contains("_manuallyReviewedQuantByRepo[repo.RepoId] = selectedChoice.SetName", variants, StringComparison.Ordinal);
+        Assert.Contains("_manuallyReviewedQuantByRepo.TryGetValue(repo.RepoId, out var manual)", hub, StringComparison.Ordinal);
+        Assert.Contains("manual.FindCurrentOption(repo, choices) ?? -1", hub, StringComparison.Ordinal);
+        Assert.Contains("pinnedOptionIndex: pinnedOptionIndex", hub, StringComparison.Ordinal);
         Assert.Contains("if (preferredIndex >= 0 && preferredIndex < picker.Items.Count)", variants, StringComparison.Ordinal);
         AssertOrdered(variants, "var item = picker.SelectedItem as ComboBoxItem;",
             "ModelQuantChoice? selected = item?.Tag as ModelQuantChoice;",
@@ -638,8 +638,9 @@ public sealed class ProfileSurfaceUiContractTests
             "picker.SelectionChanged += (_, _) => UpdateSelectionReview();", "UpdateSelectionReview();",
             "if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;",
             "if (picker.SelectedItem is not ComboBoxItem { Tag: ModelQuantChoice selectedChoice } || !selectedChoice.Complete) return;",
-            "_manuallyReviewedQuantByRepo[repo.RepoId] = selectedChoice.SetName",
-            "await ChooseQuantChoiceAsync(repo.RepoId, selectedChoice);");
+            "_manuallyReviewedQuantByRepo[repo.RepoId] =",
+            "new ModelHubSplitSetPresentation.ReviewedQuantChoice(repo, selectedRepositoryRevision, selectedChoice);",
+            "await ChooseQuantChoiceAsync(repo.RepoId, selectedChoice, selectedRepositoryRevision: selectedRepositoryRevision);");
     }
 
     [Fact]

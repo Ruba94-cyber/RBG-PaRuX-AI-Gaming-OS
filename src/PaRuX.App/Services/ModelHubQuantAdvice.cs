@@ -102,10 +102,12 @@ namespace PaRuX.Services
         /// <param name="pinnedSetName">Set name the user chose by hand, or null for the automatic choice.</param>
         /// <param name="kind">Mixture-of-Experts models use the 3-bit Dynamic floor.</param>
         /// <param name="evidence">Speeds measured on this PC for these options (by option index as a string); they decide before any estimate.</param>
+        /// <param name="pinnedOptionIndex">Current index of an exact prior review, or -1 if it cannot be reselected.</param>
         public static Advice Build(
             IReadOnlyList<ModelHubSplitSetPresentation.QuantChoiceOption> options,
             RuntimeManagerHardwareStatus? hardware, QuantTask task, bool italian, string? pinnedSetName = null,
-            QuantModelKind kind = QuantModelKind.Dense, IReadOnlyList<QuantEvidence>? evidence = null)
+            QuantModelKind kind = QuantModelKind.Dense, IReadOnlyList<QuantEvidence>? evidence = null,
+            int? pinnedOptionIndex = null)
         {
             ArgumentNullException.ThrowIfNull(options);
             var candidates = new List<QuantCandidate>(options.Count);
@@ -118,19 +120,27 @@ namespace PaRuX.Services
                     c.Quantization, c.SizeBytes, c.Complete, c.SetName));
             }
             string? pinnedId = null;
-            if (pinnedSetName != null)
+            if (pinnedOptionIndex is int exactIndex)
+            {
+                if (exactIndex >= 0 && exactIndex < options.Count && options[exactIndex].CanDownload)
+                    pinnedId = candidates[exactIndex].Id;
+            }
+            else if (pinnedSetName != null)
                 for (int i = 0; i < options.Count; i++)
                     if (string.Equals(options[i].Choice.SetName, pinnedSetName, StringComparison.OrdinalIgnoreCase))
-                        pinnedId = i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    {
+                        if (pinnedId != null) { pinnedId = null; break; }
+                        pinnedId = candidates[i].Id;
+                    }
 
             // A manual selection is authoritative even while the hardware probe is unavailable.
             // Never silently replace a stale selection with a different quantisation.
-            if (pinnedSetName != null && pinnedId == null)
+            if ((pinnedOptionIndex.HasValue || pinnedSetName != null) && pinnedId == null)
             {
                 var missing = new QuantDecision(QuantDecisionStatus.NoUsableVariant, null,
                     QuantPlacementPlan.Unknown,
-                    "Your previously selected GGUF set is not listed. PaRuX will not replace it automatically; refresh the list or choose another variant manually.",
-                    "Il set GGUF selezionato non è più nell'elenco. PaRuX non lo sostituisce automaticamente; aggiorna l'elenco oppure scegli una variante manualmente.",
+                    "Your previous GGUF selection cannot be confirmed. PaRuX will not replace it automatically; refresh the list or choose another variant manually.",
+                    "La selezione GGUF precedente non è confermabile. PaRuX non lo sostituisce automaticamente; aggiorna l'elenco oppure scegli una variante manualmente.",
                     false, false);
                 return new Advice(null, italian ? missing.ReasonIt : missing.ReasonEn, missing);
             }

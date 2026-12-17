@@ -16,7 +16,7 @@ namespace PaRuX.Views
     {
         // Session-only user intent. A manual choice must not be replaced by a
         // later hardware recommendation or a refreshed catalogue.
-        private readonly Dictionary<string, string> _manuallyReviewedQuantByRepo =
+        private readonly Dictionary<string, ModelHubSplitSetPresentation.ReviewedQuantChoice> _manuallyReviewedQuantByRepo =
             new(StringComparer.OrdinalIgnoreCase);
 
         private async Task ShowModelDetailsAsync(
@@ -160,7 +160,8 @@ namespace PaRuX.Views
             if (picker.SelectedItem is not ComboBoxItem { Tag: ModelQuantChoice selectedChoice } || !selectedChoice.Complete) return;
             // The owner explicitly chose this exact set. Keep the choice only
             // for this Model Hub session; do not auto-download or persist paths.
-            _manuallyReviewedQuantByRepo[repo.RepoId] = selectedChoice.SetName;
+            _manuallyReviewedQuantByRepo[repo.RepoId] =
+                new ModelHubSplitSetPresentation.ReviewedQuantChoice(repo, selectedRepositoryRevision, selectedChoice);
             try { await ChooseQuantChoiceAsync(repo.RepoId, selectedChoice, selectedRepositoryRevision: selectedRepositoryRevision); }
             catch (Exception ex) { _status.Text = T("Could not review this variant: ", "Impossibile controllare questa variante: ") + ex.Message; }
             finally { SetBusy(false, _status.Text); }

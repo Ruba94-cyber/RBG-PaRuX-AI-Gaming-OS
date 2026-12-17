@@ -254,6 +254,87 @@ public sealed class ModelHubQuantAdviceTests
     }
 
     [Fact]
+    public void Reviewed_variant_selects_its_exact_set_even_with_a_shared_basename()
+    {
+        ModelSearchResult repo = Search();
+        ModelQuantChoice selected = Published("first");
+        var reviewed = new ModelHubSplitSetPresentation.ReviewedQuantChoice(repo, repo.RepositoryRevision, selected);
+        // The review owns immutable evidence and must not follow later mutations.
+        selected.FilePaths[0] = "changed.gguf";
+        var options = ModelHubSplitSetPresentation.BuildQuantChoiceOptions([Published("first"), Published("second")]);
+        int? current = reviewed.FindCurrentOption(Search(), options);
+        var advice = ModelHubQuantAdvice.Build(options, null, QuantTask.Technical, false, pinnedOptionIndex: current ?? -1);
+        Assert.Equal(QuantDecisionStatus.UserChoice, advice.Decision.Status);
+        Assert.Equal("first", options[advice.PreferredIndex!.Value].Choice.Directory);
+        Assert.Null(ModelHubQuantAdvice.Build(options, null, QuantTask.Technical, false,
+            pinnedSetName: "model").PreferredIndex);
+    }
+
+    [Theory]
+    [InlineData("revision")]
+    [InlineData("repository")]
+    [InlineData("directory")]
+    [InlineData("path")]
+    [InlineData("size")]
+    [InlineData("hash")]
+    [InlineData("quant")]
+    [InlineData("duplicate")]
+    [InlineData("incomplete")]
+    public void Changed_or_ambiguous_prior_variant_disables_the_default_instead_of_switching(string change)
+    {
+        ModelSearchResult repo = Search();
+        var reviewed = new ModelHubSplitSetPresentation.ReviewedQuantChoice(repo, repo.RepositoryRevision, Published("first"));
+        ModelSearchResult current = Search();
+        ModelQuantChoice updated = Published("first");
+        List<ModelQuantChoice> rows = [updated, Published("second")];
+        switch (change)
+        {
+            case "revision": current.RepositoryRevision = new string('b', 40); break;
+            case "repository": current.RepoId = "fixture/alternate"; break;
+            case "directory": updated.Directory = "other"; break;
+            case "path": updated.FilePaths[0] = "first/other.gguf"; break;
+            case "size": updated.PartSizeBytes[0]--; break;
+            case "hash": updated.PartSha256[0] = new string('b', 64); break;
+            case "quant": updated.Quantization = "Q8_0"; break;
+            case "duplicate": rows.Add(Published("first")); break;
+            case "incomplete": updated.Complete = false; break;
+        }
+        var options = ModelHubSplitSetPresentation.BuildQuantChoiceOptions(rows);
+        int? index = reviewed.FindCurrentOption(current, options);
+        Assert.Null(index);
+        var advice = ModelHubQuantAdvice.Build(options, Hw(16384, 14000, 32), QuantTask.Technical, false,
+            pinnedOptionIndex: index ?? -1);
+        Assert.Null(advice.PreferredIndex);
+        Assert.Contains("will not replace it automatically", advice.Text);
+    }
+
+    [Fact]
+    public void Unpinned_review_can_only_be_reused_in_the_original_listing()
+    {
+        var repo = Search();
+        repo.RepositoryRevision = null;
+        var variant = Published("first");
+        var reviewed = new ModelHubSplitSetPresentation.ReviewedQuantChoice(repo, null, variant);
+        var options = ModelHubSplitSetPresentation.BuildQuantChoiceOptions([variant]);
+        Assert.Equal(0, reviewed.FindCurrentOption(repo, options));
+        var refreshed = Search();
+        refreshed.RepositoryRevision = null;
+        Assert.Null(reviewed.FindCurrentOption(refreshed, options));
+    }
+
+    private static ModelSearchResult Search() => new()
+    {
+        RepoId = "fixture/model", RepositoryRevision = new string('a', 40)
+    };
+
+    private static ModelQuantChoice Published(string directory) => new()
+    {
+        SetName = "model", Directory = directory, Quantization = "Q4_K_M", Complete = true,
+        PartCount = 1, SizeBytes = 4 * Gib, FilePaths = [directory + "/model.gguf"],
+        PartSizeBytes = [4 * Gib], PartSha256 = [new string('a', 64)]
+    };
+
+    [Fact]
     public void Low_memory_without_a_quality_floor_fit_has_no_automatic_quantisation()
     {
         var advice = ModelHubQuantAdvice.Build(Options(), Hw(0, null, 4),

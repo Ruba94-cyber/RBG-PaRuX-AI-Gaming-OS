@@ -177,6 +177,48 @@ namespace PaRuX.Services
             }).ToList();
         }
 
+        /// <summary>Session-only preselection witness, not a byte verification or grant.</summary>
+        internal sealed class ReviewedQuantChoice(ModelSearchResult repo, string? revision, ModelQuantChoice selected)
+        {
+            private readonly WeakReference<ModelSearchResult> _observation = new(repo);
+            private readonly string _repoId = repo.RepoId;
+            private readonly string? _revision = ModelRevisionIdentity.Normalize(revision);
+            private readonly ModelQuantChoice _choice = CaptureManualChoice(selected);
+
+            internal int? FindCurrentOption(ModelSearchResult current, IReadOnlyList<QuantChoiceOption> options)
+            {
+                if (!string.Equals(_repoId, current.RepoId, StringComparison.Ordinal)
+                    || _revision != ModelRevisionIdentity.Normalize(current.RepositoryRevision)
+                    || _revision is null && revision != current.RepositoryRevision)
+                    return null;
+                // Unpinned/incomplete listing metadata can be used only in the
+                // exact reviewed search observation, not after a replacement.
+                bool sameObservation = _observation.TryGetTarget(out var original) && ReferenceEquals(current, original);
+                if (!sameObservation && (_revision is null || _choice.PartCount <= 0
+                    || _choice.FilePaths.Count != _choice.PartCount
+                    || _choice.FilePaths.Any(string.IsNullOrWhiteSpace)))
+                    return null;
+
+                int? match = null;
+                for (int i = 0; i < options.Count; i++)
+                {
+                    if (!options[i].CanDownload || !Matches(options[i].Choice)) continue;
+                    if (match is not null) return null;
+                    match = i;
+                }
+                return match;
+            }
+
+            private bool Matches(ModelQuantChoice option) =>
+                option is { Complete: true } && _choice.Complete
+                && _choice.SetName == option.SetName && _choice.Directory == option.Directory
+                && _choice.Quantization == option.Quantization && _choice.IsSplit == option.IsSplit
+                && _choice.PartCount == option.PartCount && _choice.SizeBytes == option.SizeBytes
+                && _choice.FilePaths.SequenceEqual(option.FilePaths ?? Enumerable.Empty<string>(), StringComparer.Ordinal)
+                && _choice.PartSizeBytes.SequenceEqual(option.PartSizeBytes ?? Enumerable.Empty<long>())
+                && _choice.PartSha256.SequenceEqual(option.PartSha256 ?? Enumerable.Empty<string?>(), StringComparer.Ordinal);
+        }
+
         /// <summary>Freeze the exact variant observations presented before asking Core for a newer review.</summary>
         internal static ModelQuantChoice CaptureManualChoice(ModelQuantChoice choice) => new()
         {

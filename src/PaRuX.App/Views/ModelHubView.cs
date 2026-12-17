@@ -5843,11 +5843,12 @@ namespace PaRuX.Views
                     ? ModelHubSplitSetPresentation.PreferredBalancedQuantChoiceIndex(
                         choices, _firstModelHandoffQuantHint)
                     : -1;
-                _manuallyReviewedQuantByRepo.TryGetValue(repo.RepoId, out string? manualSetName);
+                int? pinnedOptionIndex = !fromFirstModelSetup && _manuallyReviewedQuantByRepo.TryGetValue(repo.RepoId, out var manual)
+                    ? manual.FindCurrentOption(repo, choices) ?? -1 : null;
                 ModelHubQuantAdvice.Advice quantAdvice = ModelHubQuantAdvice.Build(
                     choices, _hardware, PaRuX.Intelligence.QuantTask.Technical,
                     System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "it",
-                    pinnedSetName: fromFirstModelSetup ? null : manualSetName,
+                    pinnedOptionIndex: pinnedOptionIndex,
                     kind: ModelHubQuantAdvice.LooksLikeMixtureOfExperts(repo.RepoId)
                         ? PaRuX.Intelligence.QuantModelKind.MixtureOfExperts : PaRuX.Intelligence.QuantModelKind.Dense);
                 if (!fromFirstModelSetup && quantAdvice.PreferredIndex is int advised
