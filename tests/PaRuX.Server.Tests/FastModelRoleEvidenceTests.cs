@@ -48,6 +48,40 @@ public sealed class FastModelRoleEvidenceTests : IDisposable
     }
 
     [Theory]
+    [InlineData(22, 52, 52, 1, true, 0)]
+    [InlineData(22, 22, 52, 2, false, 0)]
+    [InlineData(52, 22, 52, 0, true, 0)]
+    [InlineData(22, 22, 52, 2, true, 52)]
+    public void Comparable_speed_tie_only_applies_at_the_maximum_and_prefers_the_smaller_tied_file(
+        double smallRate, double midRate, double largeRate, int expectedWinner, bool expectedTie, double extraRate)
+    {
+        var small = Make("small.gguf", 3);
+        var mid = Make("mid.gguf", 8);
+        var large = Make("large.gguf", 12);
+        var models = new List<(ManagedModelInfo, bool)> { (large, true), (small, true), (mid, true) };
+        var observations = new List<ModelBenchmarkSummary> { Saved(mid, midRate), Saved(large, largeRate), Saved(small, smallRate) };
+        if (extraRate > 0)
+        {
+            var extra = Make("extra.gguf", 16);
+            models.Add((extra, true));
+            observations.Add(Saved(extra, extraRate));
+        }
+
+        var result = ModelRoleAutoAssigner.SelectFastRole(models, _profile, Inventory(), observations);
+
+        Assert.Same(new[] { small, mid, large }[expectedWinner], result.Model);
+        Assert.Equal(52, result.SavedRate);
+        Assert.Equal(expectedTie, result.TiedAtTop);
+        if (expectedTie)
+        {
+            Assert.StartsWith("Tied for the highest saved llama-bench decode rate", result.Reason);
+            Assert.Contains("selected the smallest among the tied files", result.Reason);
+        }
+        else
+            Assert.StartsWith("Highest saved llama-bench decode rate", result.Reason);
+    }
+
+    [Theory]
     [InlineData("unknown")]
     [InlineData("device")]
     [InlineData("backend")]
@@ -120,6 +154,7 @@ public sealed class FastModelRoleEvidenceTests : IDisposable
         var result = ModelRoleAutoAssigner.SelectFastRole([(fast, true), (small, true)], _profile, inventory, observations);
         Assert.Same(small, result.Model);
         Assert.Null(result.SavedRate);
+        Assert.False(result.TiedAtTop);
     }
 
     [Fact]
@@ -152,6 +187,8 @@ public sealed class FastModelRoleEvidenceTests : IDisposable
         var picked = ModelRoleAutoAssigner.SelectFastRole([(fast, true), (small, true)], _profile, Inventory(), null);
         Assert.Same(small, picked.Model);
         Assert.Null(picked.SavedRate);
+        Assert.False(picked.TiedAtTop);
+        Assert.Contains("comparable speed unavailable", picked.Reason);
     }
 
     [Fact]

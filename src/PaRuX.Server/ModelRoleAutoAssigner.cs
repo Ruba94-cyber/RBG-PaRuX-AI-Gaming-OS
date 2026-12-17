@@ -122,12 +122,7 @@ public static class ModelRoleAutoAssigner
         var fast = SelectFastRole(scoredModels.Where(m => m.ContentProfile == ModelContentProfileIds.Standard)
             .Select(m => (m.Model, m.IsGpuFit)).ToArray(), profile, inventory, benchmarkSummaries);
         if (fast.Model is { } fastPick)
-        {
-            string reason = fast.SavedRate is double rate
-                ? $"Highest saved llama-bench decode rate among fitting Standard files in the same recorded workload and device-label group ({rate:G4} tok/s; not a current Chat test)."
-                : "Smallest fitting Standard file (comparable speed unavailable) matching available hardware.";
-            Assign(response, "fast", fastPick, reason);
-        }
+            Assign(response, "fast", fastPick, fast.Reason);
 
         Assign(response, "planner", reasoningPick.Model, "Assigned reasoning specialist for planning and task decomposition.");
         Assign(response, "reviewer", codingPick.Model, "Assigned coding specialist for code reviews and audits.");
@@ -138,10 +133,22 @@ public static class ModelRoleAutoAssigner
         return response;
     }
 
+    internal readonly record struct FastRoleSelection(ManagedModelInfo? Model, double? SavedRate, bool TiedAtTop)
+    {
+        internal string Reason => (SavedRate, TiedAtTop) switch
+        {
+            (double rate, true) =>
+                $"Tied for the highest saved llama-bench decode rate among fitting Standard files in the same recorded workload and device-label group ({rate:G4} tok/s); selected the smallest among the tied files. Not a current Chat test.",
+            (double rate, false) =>
+                $"Highest saved llama-bench decode rate among fitting Standard files in the same recorded workload and device-label group ({rate:G4} tok/s; not a current Chat test).",
+            _ => "Smallest fitting Standard file (comparable speed unavailable) matching available hardware."
+        };
+    }
+
     /// <summary>Rank explicit Fast assignments only when every model in the best fit tier has
     /// comparable installed-file history for the selected adapter/backend. These are historical
     /// labels and file observations, not current runtime, driver, or cryptographic identity.</summary>
-    internal static (ManagedModelInfo? Model, double? SavedRate) SelectFastRole(
+    internal static FastRoleSelection SelectFastRole(
         IReadOnlyList<(ManagedModelInfo Model, bool IsGpuFit)> standard,
         RuntimeHardwareProfile? profile, GpuInventoryStatus? inventory,
         IReadOnlyList<ModelBenchmarkSummary>? summaries)
@@ -150,7 +157,7 @@ public static class ModelRoleAutoAssigner
         bool gpuTier = standard.Any(row => row.IsGpuFit);
         var tier = standard.Where(row => row.IsGpuFit == gpuTier).Select(row => row.Model)
             .OrderBy(row => row.SizeBytes).ToArray();
-        var fallback = (Model: tier[0], SavedRate: (double?)null);
+        var fallback = new FastRoleSelection(tier[0], SavedRate: null, TiedAtTop: false);
 
         if (!gpuTier || tier.Length < 2 || summaries is null
             || profile is not { AcceleratorEligible: true, AdapterName: { Length: > 0 } adapterName, InventorySource: "dxgi" }
@@ -198,7 +205,11 @@ public static class ModelRoleAutoAssigner
                 || !string.Equals(row.HardwareKey, hardware, StringComparison.OrdinalIgnoreCase)
                 || !IsSameOrdinaryFileObservation(model, row.ObservedInputFileStamp))
                 return fallback;
-            if (winner.SavedRate is not double previous || observed > previous) winner = (model, observed);
+            if (winner.SavedRate is not double previous || observed > previous)
+                winner = new FastRoleSelection(model, observed, TiedAtTop: false);
+            else if (observed == previous)
+                // Ascending size order already retained the smallest file at this rate.
+                winner = winner with { TiedAtTop = true };
         }
         return winner;
 

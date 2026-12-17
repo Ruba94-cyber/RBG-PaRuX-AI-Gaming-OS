@@ -1,3 +1,8 @@
+## 2026-12-17 — Explain equal saved Fast-role rates without claiming a unique winner
+
+- BIC-16: The explicit Fast-role assignment keeps the smallest fitting Standard file among candidates tied at the maximum comparable saved rate, and reports the tie rather than a unique winner. A later higher rate displaces a lower tie. Existing eligibility, hardware/custody gates and the size-only fallback remain unchanged. This is not a new inference benchmark or a change to AUTO authority or Performance routing.
+- Validation: 35/35 source-linked Fast-role checks with disposable model files (32/35 with exact prior ranking behavior and a result-shape adapter), plus 7/7 plan contracts. Native benchmarks and role assignment in the Windows app: NOT RUN.
+
 ## 2026-12-17 — Recheck the file before showing installed-model speed history
 
 - BIC-16: Desktop and paired model lists and explicit candidate inspection require the saved rate to still describe the current ordinary file observation. Inconsistent metadata, missing/comparison-ineligible evidence, invalid dates or ambiguous summaries suppress the rate, not the model or the owner's ability to select it. This is file metadata, not content identity. The explicitly labeled manual path-only history and actual routing and authority remain unchanged.
