@@ -430,14 +430,14 @@ public sealed class ProfileSurfaceUiContractTests
     {
         string gallery = Read("src", "PaRuX.App", "Views", "MediaGalleryView.cs");
         string admission = Read("src", "PaRuX.App", "Services", "MediaGalleryPreviewPolicy.cs");
-        Assert.Contains("private async Task ShowDetailsAsync(MediaGalleryItem item)", gallery, StringComparison.Ordinal);
+        Assert.Contains("private async Task ShowDetailsAsync(MediaGalleryItem item, Button origin, int pageRevision)", gallery, StringComparison.Ordinal);
         Assert.Contains("MediaGalleryPreviewPolicy.KindFor(item)", gallery, StringComparison.Ordinal);
         Assert.Contains("MediaGallery_DetailImagePreview", gallery, StringComparison.Ordinal);
         Assert.Contains("MediaGallery_DetailVideoPreview", gallery, StringComparison.Ordinal);
         string previewButton = MethodSlice(gallery, "var detailsBtn = GalleryActionButton(", "var revealBtn");
         AssertOrdered(previewButton, "GalleryActionButton(T(\"Preview\", \"Anteprima\"))",
             "MediaGallery_ViewDetails_", "AutomationProperties.SetName(detailsBtn,",
-            "detailsBtn.Click += async (_, _) => await ShowDetailsAsync(item);", "actions.Children.Add(detailsBtn)");
+            "detailsBtn.Click += async (_, _) => await ShowDetailsAsync(item, detailsBtn, previewPageRevision);", "actions.Children.Add(detailsBtn)");
         string actionButton = MethodSlice(gallery, "private static Button GalleryActionButton(string caption)",
             "private async Task ShowDetailsAsync");
         AssertOrdered(actionButton, "Content = new TextBlock { Text = caption", "AutomationProperties.SetName(button, caption);",
@@ -447,7 +447,7 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive()", gallery, StringComparison.Ordinal);
         Assert.Contains("GamingManager.Current.StateChanged += onGamingChange", gallery, StringComparison.Ordinal);
         Assert.Contains("GamingManager.Current.StateChanged -= onGamingChange", gallery, StringComparison.Ordinal);
-        string details = MethodSlice(gallery, "private async Task ShowDetailsAsync(MediaGalleryItem item)",
+        string details = MethodSlice(gallery, "private async Task ShowDetailsAsync(MediaGalleryItem item, Button origin, int pageRevision)",
             "private static bool CanPermanentlyDelete");
         string owns = MethodSlice(details, "bool OwnsPreviewVisit()", "void ReleaseImagePreview()");
         AssertOrdered(owns, "closed || !IsLoaded || !ReferenceEquals(XamlRoot, originRoot)",

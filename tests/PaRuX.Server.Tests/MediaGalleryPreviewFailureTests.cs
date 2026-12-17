@@ -53,6 +53,20 @@ public sealed class MediaGalleryPreviewFailureTests
             "if (!OwnsPreviewVisit())", "RenderPreview();", "if (OwnsPreviewVisit()) await dialog.ShowAsync();");
     }
 
+    [Fact]
+    public void Details_admit_only_the_exact_visible_card_and_retire_on_page_rebuild()
+    {
+        string method = DetailsMethod();
+        InOrder(method, "pageRevision != _pageRenderRevision", "OwnsGalleryControl(origin, originRoot)",
+            "maximumPreviewAncestors = 64", "DependencyObject? node = origin;", "ancestry.Add(node)");
+        InOrder(method, "bool OwnsPreviewVisit()", "if (closed || !IsLoaded", "pageRevision != _pageRenderRevision",
+            "!origin.IsLoaded", "ReferenceEquals(origin.XamlRoot, originRoot)", "DependencyObject? node = origin;",
+            "foreach (DependencyObject expected in ancestry)");
+        InOrder(method, "void OnOriginUnloaded", "=> RetirePreview();", "foreach (DependencyObject ancestor in ancestry)",
+            "framework.Unloaded += OnOriginUnloaded;");
+        Assert.DoesNotContain("DependencyObject? node = this;", method);
+    }
+
     private static void InOrder(string method, params string[] findings)
     {
         int offset = 0;

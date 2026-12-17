@@ -34,7 +34,7 @@ public sealed class ProgressiveDisclosureUiContractTests
     public void Media_details_are_preserved_without_long_file_paths_in_cards()
     {
         string source = ReadSource("MediaGalleryView.cs");
-        Assert.Contains("private async Task ShowDetailsAsync(MediaGalleryItem item)", source, StringComparison.Ordinal);
+        Assert.Contains("private async Task ShowDetailsAsync(MediaGalleryItem item, Button origin, int pageRevision)", source, StringComparison.Ordinal);
         Assert.Contains("MediaGallery_ViewDetails_", source, StringComparison.Ordinal);
         Assert.Contains("MediaGallery_FullPrompt_", source, StringComparison.Ordinal);
         Assert.Contains("MediaGallery_Path_", source, StringComparison.Ordinal);

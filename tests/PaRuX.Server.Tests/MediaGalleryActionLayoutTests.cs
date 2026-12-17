@@ -38,7 +38,7 @@ public sealed class MediaGalleryActionLayoutTests
         Assert.Contains("NavigateGalleryPage(_nextPage, 1)", view);
         int start = view.IndexOf("private void NavigateGalleryPage(", StringComparison.Ordinal);
         int update = view.IndexOf("private void UpdateGalleryPagerButtons(", StringComparison.Ordinal);
-        int check = view.IndexOf("private bool OwnsGalleryPagerButton(", StringComparison.Ordinal);
+        int check = view.IndexOf("private bool OwnsGalleryControl(", StringComparison.Ordinal);
         int render = view.IndexOf("private void ApplyFilterAndSort(", StringComparison.Ordinal);
         Assert.True(start >= 0 && update > start && check > update && render > check);
         Assert.Contains("ApplyFilterAndSort(outgoing);", view[start..update]);

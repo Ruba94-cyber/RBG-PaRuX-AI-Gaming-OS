@@ -342,7 +342,7 @@ namespace PaRuX.Views
 
         private void NavigateGalleryPage(Button outgoing, int direction)
         {
-            if (XamlRoot is not { } root || !outgoing.IsEnabled || !OwnsGalleryPagerButton(outgoing, root)) return;
+            if (XamlRoot is not { } root || !outgoing.IsEnabled || !OwnsGalleryControl(outgoing, root)) return;
             _pageIndex += direction;
             ApplyFilterAndSort(outgoing);
         }
@@ -356,12 +356,12 @@ namespace PaRuX.Views
             // Hand off keyboard focus only on an explicit page turn whose
             // outgoing control still owns it, before making that button unavailable.
             if (requestedBy is not null && reverse is not null && XamlRoot is { } root
-                && OwnsGalleryPagerButton(requestedBy, root) && OwnsGalleryPagerButton(reverse, root)
+                && OwnsGalleryControl(requestedBy, root) && OwnsGalleryControl(reverse, root)
                 && ReferenceEquals(FocusManager.GetFocusedElement(root), requestedBy))
             {
                 reverse.IsEnabled = true;
-                if (revision == _pageRenderRevision && OwnsGalleryPagerButton(requestedBy, root)
-                    && OwnsGalleryPagerButton(reverse, root)
+                if (revision == _pageRenderRevision && OwnsGalleryControl(requestedBy, root)
+                    && OwnsGalleryControl(reverse, root)
                     && ReferenceEquals(FocusManager.GetFocusedElement(root), requestedBy))
                     reverse.Focus(FocusState.Programmatic);
             }
@@ -372,7 +372,7 @@ namespace PaRuX.Views
             if (revision == _pageRenderRevision) _nextPage.IsEnabled = hasNext;
         }
 
-        private bool OwnsGalleryPagerButton(Button button, XamlRoot root)
+        private bool OwnsGalleryControl(Button button, XamlRoot root)
         {
             if (!IsLoaded || !button.IsLoaded || !ReferenceEquals(XamlRoot, root)
                 || !ReferenceEquals(button.XamlRoot, root)) return false;
@@ -693,7 +693,8 @@ namespace PaRuX.Views
             var detailsBtn = GalleryActionButton(T("Preview", "Anteprima"));
             AutomationProperties.SetAutomationId(detailsBtn, $"MediaGallery_ViewDetails_{item.Id}");
             AutomationProperties.SetName(detailsBtn, T("Preview media and show full output details", "Visualizza l'anteprima multimediale e mostra i dettagli completi dell'output"));
-            detailsBtn.Click += async (_, _) => await ShowDetailsAsync(item);
+            int previewPageRevision = _pageRenderRevision;
+            detailsBtn.Click += async (_, _) => await ShowDetailsAsync(item, detailsBtn, previewPageRevision);
             actions.Children.Add(detailsBtn);
 
             var revealBtn = GalleryActionButton(T("Reveal in folder", "Mostra nella cartella"));
@@ -790,14 +791,16 @@ namespace PaRuX.Views
             return button;
         }
 
-        private async Task ShowDetailsAsync(MediaGalleryItem item)
+        private async Task ShowDetailsAsync(MediaGalleryItem item, Button origin, int pageRevision)
         {
-            // Cached Projects can collapse without unloading this gallery child.
+            if (pageRevision != _pageRenderRevision || XamlRoot is not { } originRoot
+                || !OwnsGalleryControl(origin, originRoot)) return;
+
+            // Watch the exact issuing card and its ancestors. A rebuild may
+            // replace just the cards without unloading the cached gallery.
             const int maximumPreviewAncestors = 64;
             var ancestry = new List<DependencyObject>();
-            var originRoot = XamlRoot;
-            if (originRoot == null || !IsLoaded) return;
-            for (DependencyObject? node = this; node != null; node = VisualTreeHelper.GetParent(node))
+            for (DependencyObject? node = origin; node != null; node = VisualTreeHelper.GetParent(node))
             {
                 if (ancestry.Count == maximumPreviewAncestors
                     || node is UIElement { Visibility: not Visibility.Visible }) return;
@@ -840,8 +843,10 @@ namespace PaRuX.Views
 
             bool OwnsPreviewVisit()
             {
-                if (closed || !IsLoaded || !ReferenceEquals(XamlRoot, originRoot)) return false;
-                DependencyObject? node = this;
+                if (closed || !IsLoaded || !ReferenceEquals(XamlRoot, originRoot)
+                    || pageRevision != _pageRenderRevision || !origin.IsLoaded || !ReferenceEquals(origin.XamlRoot, originRoot))
+                    return false;
+                DependencyObject? node = origin;
                 foreach (DependencyObject expected in ancestry)
                 {
                     if (!ReferenceEquals(node, expected)
