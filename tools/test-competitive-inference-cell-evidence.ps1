@@ -10,13 +10,55 @@ Set-StrictMode -Version Latest
 $tokens = $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Source, [ref]$tokens, [ref]$errors)
 if ($errors.Count -ne 0) { throw ('Benchmark source parse failed: ' + $errors[0].Message) }
-$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','New-PairingEvidenceIssue','Get-PairedCellEvidenceIssue','Get-EndpointPairingCode','Normalize-Endpoint','Test-ComparableCellRow','New-ContextPrompt','Get-ReferenceSequenceLength','Write-CompetitiveEvidenceFile','Get-AdmittedGateMetrics')
+$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','New-PairingEvidenceIssue','Get-PairedCellEvidenceIssue','Get-EndpointPairingCode','Normalize-Endpoint','Test-ComparableCellRow','New-ContextPrompt','Get-ContextPromptShape','Get-ReferenceSequenceLength','Assert-CompetitiveWorkloadSchedule','Write-CompetitiveEvidenceFile','Get-AdmittedGateMetrics')
 foreach ($fn in $ast.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $names
 }, $false)) { . ([scriptblock]::Create($fn.Extent.Text)) }
 
 $text = $ast.Extent.Text
+$scheduleChecks = 0
+function Check-WorkloadSchedule([int[]]$contexts, [int[]]$parallelism, [string]$rejection) {
+    $problem = $null
+    try { Assert-CompetitiveWorkloadSchedule $contexts $parallelism 512 }
+    catch { $problem = $_.Exception.Message }
+    if ($rejection -eq '') {
+        if ($null -ne $problem) { throw "Unexpected schedule rejection: $problem" }
+    }
+    elseif ($null -eq $problem -or -not $problem.Contains($rejection, [StringComparison]::Ordinal)) {
+        throw "Expected schedule rejection '$rejection', received '$problem'."
+    }
+    $script:scheduleChecks++
+}
+
+Check-WorkloadSchedule @(8192,32768,65536,131072,180000) @(1,2,4,8) ''
+Check-WorkloadSchedule @(1,1048576) @(64,1) ''
+Check-WorkloadSchedule @(4096,4096) @(1) 'Duplicate context target'
+Check-WorkloadSchedule @(4096,8192) @(1,4,1) 'Duplicate concurrency level'
+Check-WorkloadSchedule @(1,2) @(1) 'same exact workload'
+Check-WorkloadSchedule @(4096,4097) @(1) 'same exact workload'
+Check-WorkloadSchedule @(1048577) @(1) '1048576'
+Check-WorkloadSchedule @(0) @(1) '1048576'
+Check-WorkloadSchedule @(4096) @(65) 'from 1 through 64'
+Check-WorkloadSchedule @(4096) @(0) 'from 1 through 64'
+Check-WorkloadSchedule @() @(1) 'Specify 1 to 32'
+Check-WorkloadSchedule @(4096) @() 'Specify 1 to 32'
+Check-WorkloadSchedule @(1..33) @(1) 'Specify 1 to 32'
+if ((New-ContextPrompt 4096 102) -cne (New-ContextPrompt 4097 102) -or
+    (New-ContextPrompt 4096 102) -ceq (New-ContextPrompt 8192 102)) {
+    throw 'Schedule expectations must agree with the exact emitted prompt body.'
+}
+$scheduleChecks++
+
+$admission = $text.IndexOf('Assert-CompetitiveWorkloadSchedule $ContextTargets $Concurrency $MaxOutputTokens', [StringComparison]::Ordinal)
+$transport = $text.IndexOf('if (-not (''PaRuXCompetitiveHttpBench'' -as [type]))', [StringComparison]::Ordinal)
+$createOutput = $text.IndexOf('New-Item -ItemType Directory -Force -Path $OutputDirectory', [StringComparison]::Ordinal)
+if ($admission -lt 0 -or $transport -le $admission -or $createOutput -le $transport) {
+    throw 'The benchmark must reject an ambiguous schedule before transport preparation or output.'
+}
+$scheduleChecks++
+Write-Host "PASS: $scheduleChecks bounded exact workload-schedule checks."
+
 $clockStart = $text.IndexOf('// A standard dispatched SSE message', [StringComparison]::Ordinal)
 $clockEnd = $text.IndexOf('public static class PaRuXCompetitiveHttpBench', [StringComparison]::Ordinal)
 if ($clockStart -lt 0 -or $clockEnd -le $clockStart) { throw 'Visible frame clock not found.' }

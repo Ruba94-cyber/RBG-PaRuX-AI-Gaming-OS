@@ -1,3 +1,8 @@
+## 2026-12-17 — Reject ambiguity in the paired benchmark schedule before work begins
+
+- BIC-03: The campaign refuses invalid or duplicate context/concurrency cells, including different labels that expand to byte-identical fixed prompts. The same prompt-shape calculation constructs the admitted workload and leaves valid prompt bytes unchanged. No provider or evidence output is opened for a rejected schedule.
+- Validation against the patch on source matching ffcd4c9: 15/15 schedule checks, 254/254 existing cell/report checks, seven transport fixtures and seven plan contracts. Prior and new valid prompt bytes matched in 39 isolated checks. No external traffic, model benchmark, Windows or live provider campaign: NOT RUN.
+
 ## 2026-12-17 — Find unchanged context inside exact saved diffs
 
 - BIC-09: The current saved-diff search has an optional context-only scope for unchanged records such as local method or setting names. Both original line coordinates remain visible and the exact result can open its surrounding records in the same hunk. Changed-line search stays the default. No current source, Git, clipboard, replay or Apply.
