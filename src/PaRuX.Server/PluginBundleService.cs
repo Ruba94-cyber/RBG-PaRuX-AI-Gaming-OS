@@ -17,6 +17,7 @@ public sealed class PluginBundleService
 {
     internal const int MaximumEntries = 128;
     internal const long MaximumUncompressedBytes = 16L * 1024 * 1024;
+    internal const long MaximumInspectionZipBytes = 24L * 1024 * 1024;
     internal const int MaximumJsonBytes = 2 * 1024 * 1024;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
@@ -36,7 +37,7 @@ public sealed class PluginBundleService
 
     private sealed class ParsedBundle : IDisposable
     {
-        public required FileStream Stream { get; init; }
+        public required Stream Stream { get; init; }
         public required ZipArchive Archive { get; init; }
         public required PaRuXPluginManifest Manifest { get; init; }
         public required Dictionary<string, byte[]> JsonFiles { get; init; }
@@ -71,7 +72,7 @@ public sealed class PluginBundleService
     {
         try
         {
-            using ParsedBundle parsed = Parse(bundlePath);
+            using ParsedBundle parsed = Parse(bundlePath, inspectionSnapshot: true);
             return BuildInspection(parsed);
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or JsonException or CryptographicException)
@@ -313,7 +314,19 @@ public sealed class PluginBundleService
         };
     }
 
-    private ParsedBundle Parse(string bundlePath)
+    internal static byte[] ReadInspectionZipSnapshot(Stream input)
+    {
+        long size = input.Length;
+        if (size <= 0 || size > MaximumInspectionZipBytes)
+            throw new InvalidDataException("The plugin ZIP size is outside the inspection bound.");
+        byte[] bytes = new byte[(int)size];
+        input.ReadExactly(bytes);
+        if (input.ReadByte() != -1)
+            throw new InvalidDataException("The plugin ZIP size changed while inspecting. Inspect it again.");
+        return bytes;
+    }
+
+    private ParsedBundle Parse(string bundlePath, bool inspectionSnapshot = false)
     {
         if (string.IsNullOrWhiteSpace(bundlePath) || !File.Exists(bundlePath))
             throw new InvalidDataException("Plugin bundle path does not exist.");
@@ -323,10 +336,22 @@ public sealed class PluginBundleService
             throw new InvalidDataException("Plugin bundle must use .parux-plugin (ZIP container)." );
 
         string bundleHash;
-        using (FileStream hashStream = File.OpenRead(full))
-            bundleHash = Convert.ToHexString(SHA256.HashData(hashStream)).ToLowerInvariant();
-
-        var stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
+        Stream stream;
+        if (inspectionSnapshot)
+        {
+            // The reported digest, signature and permissions must describe the
+            // same bytes. This is read-only and grants no installation authority.
+            using var input = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
+            byte[] snapshot = ReadInspectionZipSnapshot(input);
+            bundleHash = Convert.ToHexStringLower(SHA256.HashData(snapshot));
+            stream = new MemoryStream(snapshot, writable: false);
+        }
+        else
+        {
+            using (FileStream hashStream = File.OpenRead(full))
+                bundleHash = Convert.ToHexString(SHA256.HashData(hashStream)).ToLowerInvariant();
+            stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
+        }
         ZipArchive archive;
         try { archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true); }
         catch { stream.Dispose(); throw; }
@@ -346,9 +371,22 @@ public sealed class PluginBundleService
                     throw new InvalidDataException("Plugin bundle exceeds bounded uncompressed JSON size.");
                 total += entry.Length;
                 using Stream source = entry.Open();
-                using var memory = new MemoryStream();
-                source.CopyTo(memory);
-                jsonFiles[name] = memory.ToArray();
+                if (inspectionSnapshot)
+                {
+                    if (jsonFiles.ContainsKey(name))
+                        throw new InvalidDataException("Plugin archive contains duplicate JSON entry names.");
+                    byte[] entryBytes = new byte[(int)entry.Length];
+                    source.ReadExactly(entryBytes);
+                    if (source.ReadByte() != -1)
+                        throw new InvalidDataException("Plugin archive entry expanded beyond its declared length.");
+                    jsonFiles.Add(name, entryBytes);
+                }
+                else
+                {
+                    using var memory = new MemoryStream();
+                    source.CopyTo(memory);
+                    jsonFiles[name] = memory.ToArray();
+                }
             }
             if (!jsonFiles.TryGetValue("plugin.json", out byte[]? manifestBytes))
                 throw new InvalidDataException("Plugin bundle is missing root plugin.json.");

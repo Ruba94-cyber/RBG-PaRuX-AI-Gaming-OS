@@ -1,3 +1,8 @@
+## 2026-12-17 — Derive plugin inspection from one bounded archive snapshot
+
+- The existing read-only plugin inspection derives the digest, manifest/permissions and signer from one bounded local ZIP snapshot, refuses duplicate normalized JSON entries and validates actual per-entry size against the declaration. Inspection grants no approval or installation authority. No new route, installation, trust, rollback or extraction-to-disk behavior is included. The separate exact-reviewed installation route remains held pending owned staging, no-replacement and rollback safety.
+- Validation against the patch on 4a66410: 3/3 exact-source cases using harmless local ZIP fixtures, compared with 1/3 on the exact prior service. Seven plan contracts passed. Real plugin action, Windows and live endpoint: NOT RUN.
+
 ## 2026-12-17 — Undo the most recent text-only storyboard prompt edit in Chat
 
 - An explicit Italian or English instruction can restore the exact previous text of a scene within the active, saved text-only storyboard. The current edit receipt and exact history must still match. The new text revision does not touch title, ordering, other scenes, pinned media or any renderer. The existing pinned-story undo remains separate and there is no permanent button.
