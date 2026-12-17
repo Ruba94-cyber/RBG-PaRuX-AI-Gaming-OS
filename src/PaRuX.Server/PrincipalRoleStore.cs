@@ -504,9 +504,9 @@ public sealed class PrincipalRoleStore
                 }
                 string target = "target=" + CorporateAuditMiddleware.Actor(transition.Key);
                 if (transition.IsBlockPin)
-                    _recordAudit("role.block.pin", "desktop", target);
+                    AuditLogService.RecordCompletedOperation(_recordAudit, "role.block.pin", "desktop", target);
                 else
-                    _recordAudit("role.set", "desktop", target
+                    AuditLogService.RecordCompletedOperation(_recordAudit, "role.set", "desktop", target
                         + " from=" + transition.Before + " to=" + transition.After);
             }
         }

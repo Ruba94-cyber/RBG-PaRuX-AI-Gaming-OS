@@ -223,7 +223,7 @@ internal static class CorporateAuditMiddleware
         {
             // Fixed vocabulary only. Do not mask an operation's original outcome
             // if its best-effort audit write fails.
-            record("http." + action, Actor(principal), outcome);
+            AuditLogService.RecordCompletedOperation(record, "http." + action, Actor(principal), outcome);
         }
     }
 }

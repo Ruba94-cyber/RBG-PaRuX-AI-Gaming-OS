@@ -1,3 +1,8 @@
+## 2026-12-17 — Preserve real outcomes when a post-operation audit write fails
+
+- Corporate HTTP audit finalization and already-persisted role transition notification keep the original status, error or cancellation when their audit sink is unavailable. The existing per-Core Settings warning counts the failed write without logging exception details. No replay, authorization change or weakening of required audit receipts. The warning is not a durable audit record; named users remain separate.
+- Validation against the patch on `0e8c828`: 115/115 exact-source HTTP, temporary persisted role store, audit and plan cases versus 110/115 using the parent's behavior. Native Windows and real Corporate audit sinks: NOT RUN.
+
 ## 2026-12-17 — Keep all Chat tools reachable in a narrow composer
 
 - BIC-06: The existing Chat tools stay in their same order and responsive rows inside a horizontal viewport bounded by the actual composer grid, not the outer window. The scrollbar is automatic and focus requests visibility for the exact focused tool. The text field, Send and Stop remain outside this viewport. No controls, permissions or system scaling preferences changed.

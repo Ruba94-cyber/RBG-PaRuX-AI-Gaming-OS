@@ -30,6 +30,7 @@ public sealed class AuditLogService
     ];
     private static readonly object Gate = new();
     private static long _observedWriteFailures;
+    internal static long ObservedWriteFailureCount => Interlocked.Read(ref _observedWriteFailures);
     private static string DefaultPath => Path.Combine(ServerState.StateDirectory, "audit-log.jsonl");
     private readonly string _path;
     private string AnchorPath => _path + ".head";
@@ -46,8 +47,30 @@ public sealed class AuditLogService
         try { new AuditLogService().Append(action, subject, detail); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or DecoderFallbackException)
         {
-            Interlocked.Increment(ref _observedWriteFailures);
-            System.Diagnostics.Trace.TraceWarning("Audit write unavailable: " + ex.GetType().Name);
+            ObserveWriteFailure();
+        }
+    }
+
+    // Only for post-operation audit attempts. A failed sink never reserves a
+    // policy grant, supplies a durable receipt, or causes a replay of the write.
+    internal static void RecordCompletedOperation(Action<string, string, string> sink,
+        string action, string subject, string detail)
+    {
+        try { sink(action, subject, detail); }
+        catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException))
+        {
+            ObserveWriteFailure();
+        }
+    }
+
+    private static void ObserveWriteFailure()
+    {
+        Interlocked.Increment(ref _observedWriteFailures);
+        try { System.Diagnostics.Trace.TraceWarning("Audit write unavailable."); }
+        catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException))
+        {
+            // Diagnostics may be unavailable too. The review counter remains
+            // the source of the redacted warning for this Core process.
         }
     }
 
@@ -246,7 +269,7 @@ public sealed class AuditLogService
         lock (Gate)
         {
             long failedWrites = string.Equals(_path, Path.GetFullPath(DefaultPath), StringComparison.OrdinalIgnoreCase)
-                ? Interlocked.Read(ref _observedWriteFailures) : 0;
+                ? ObservedWriteFailureCount : 0;
             try
             {
                 AuditVerification check = Scan(take, out _, out IReadOnlyList<AuditEntry> rows, earlier);
