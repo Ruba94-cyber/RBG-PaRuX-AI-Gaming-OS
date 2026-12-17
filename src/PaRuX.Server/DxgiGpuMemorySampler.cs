@@ -37,6 +37,45 @@ internal sealed class NoGpuAdapterMemorySampler : IGpuAdapterMemorySampler
     public IReadOnlyList<GpuAdapterMemorySample> Sample() => Array.Empty<GpuAdapterMemorySample>();
 }
 
+/// <summary>Publishes local budgets and joined system usage only for one current DXGI topology.</summary>
+internal static class DxgiMemoryObservation
+{
+    internal readonly record struct Slot(bool Exhausted, GpuAdapterMemorySample? Sample = null);
+
+    internal static IReadOnlyList<GpuAdapterMemorySample> Capture(Func<bool> isCurrent, Func<int, Slot> read,
+        Func<IReadOnlyList<GpuAdapterMemorySample>, IReadOnlyList<KeyValuePair<string, long>>?> readSystemUsage)
+    {
+        RequireCurrent();
+        var result = new List<GpuAdapterMemorySample>();
+        for (int index = 0; index <= DxgiAdapterSnapshot.MaximumAdapters; index++)
+        {
+            Slot slot = read(index);
+            if (slot.Exhausted)
+            {
+                RequireCurrent();
+                if (result.Count == 0) return result;
+                var usage = readSystemUsage(result);
+                GpuAdapterMemorySample[] joined = result.Select(row => row with
+                {
+                    SystemDedicatedUsageBytes = usage is null ? null : PdhMemoryCounterValues.TryMatchLuid(usage, row.Luid)
+                }).ToArray();
+                RequireCurrent();
+                return joined;
+            }
+            if (index == DxgiAdapterSnapshot.MaximumAdapters)
+                throw new InvalidDataException("DXGI memory adapter scan exceeds its observation limit.");
+            if (slot.Sample is { } sample) result.Add(sample);
+        }
+        throw new InvalidDataException("DXGI memory adapter scan has no terminal observation.");
+
+        void RequireCurrent()
+        {
+            if (!isCurrent())
+                throw new InvalidDataException("DXGI adapter topology changed during memory observation.");
+        }
+    }
+}
+
 /// <summary>Read-only DXGI 1.4 query. No Direct3D device is created and no memory reservation is
 /// set, so sampling has no GPU side effects.</summary>
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
@@ -61,57 +100,62 @@ internal sealed class DxgiGpuMemorySampler : IGpuAdapterMemorySampler, IDisposab
     {
         Guid iid = typeof(IDXGIFactory1).GUID;
         int hr = CreateDXGIFactory1(ref iid, out IDXGIFactory1 factory);
-        Marshal.ThrowExceptionForHR(hr);
-        var result = new List<GpuAdapterMemorySample>();
         try
         {
-            for (uint index = 0; ; index++)
-            {
-                hr = factory.EnumAdapters1(index, out object adapterObject);
-                if (hr == DxgiErrorNotFound) break;
-                Marshal.ThrowExceptionForHR(hr);
-                try
-                {
-                    if (adapterObject is not IDXGIAdapter3 adapter) continue;
-                    if (adapter.GetDesc1(out DXGI_ADAPTER_DESC1 desc) < 0) continue;
-                    if ((desc.Flags & DxgiAdapterFlagSoftware) != 0) continue;
-                    string name = (desc.Description ?? string.Empty).TrimEnd('\0', ' ');
-                    long dedicated = Saturate(desc.DedicatedVideoMemory.ToUInt64());
-                    if (_nonNvidiaDiscreteOnly && !GpuMemoryTopology.IsNonNvidiaDiscreteMemoryTarget(
-                            new GpuAdapterStatus
-                            {
-                                VendorId = desc.VendorId, Name = name, DedicatedVideoMemoryBytes = dedicated,
-                                SharedSystemMemoryBytes = Saturate(desc.SharedSystemMemory.ToUInt64())
-                            }))
-                        continue;
-                    if (adapter.QueryVideoMemoryInfo(0, SegmentGroupLocal, out DXGI_QUERY_VIDEO_MEMORY_INFO info) < 0)
-                        continue;
-                    result.Add(new GpuAdapterMemorySample(
-                        desc.VendorId, desc.DeviceId,
-                        name, dedicated,
-                        Saturate(info.Budget), Saturate(info.CurrentUsage), DateTime.UtcNow,
-                        desc.AdapterLuid, null));
-                }
-                finally
-                {
-                    if (Marshal.IsComObject(adapterObject)) Marshal.FinalReleaseComObject(adapterObject);
-                }
-            }
+            Marshal.ThrowExceptionForHR(hr);
+            if (factory is null) throw new InvalidDataException("DXGI did not return a memory adapter factory.");
+            return DxgiMemoryObservation.Capture(factory.IsCurrent, index => ReadAdapter(factory, index), ReadSystemUsage);
         }
         finally
         {
-            if (Marshal.IsComObject(factory)) Marshal.FinalReleaseComObject(factory);
+            if (factory is not null && Marshal.IsComObject(factory)) Marshal.FinalReleaseComObject(factory);
         }
-        if (result.Count == 0) return result;
+    }
+
+    private DxgiMemoryObservation.Slot ReadAdapter(IDXGIFactory1 factory, int index)
+    {
+        int hr = factory.EnumAdapters1((uint)index, out object adapterObject);
+        try
+        {
+            if (hr == DxgiErrorNotFound) return new(Exhausted: true);
+            Marshal.ThrowExceptionForHR(hr);
+            if (adapterObject is null) throw new InvalidDataException("DXGI did not return the enumerated memory adapter.");
+
+            // This extra slot establishes completeness without probing an
+            // adapter beyond the bounded limit.
+            if (index == DxgiAdapterSnapshot.MaximumAdapters || adapterObject is not IDXGIAdapter3 adapter)
+                return default;
+            Marshal.ThrowExceptionForHR(adapter.GetDesc1(out DXGI_ADAPTER_DESC1 desc));
+            if ((desc.Flags & DxgiAdapterFlagSoftware) != 0) return default;
+            string name = (desc.Description ?? string.Empty).TrimEnd('\0', ' ');
+            long dedicated = Saturate(desc.DedicatedVideoMemory.ToUInt64());
+            if (_nonNvidiaDiscreteOnly && !GpuMemoryTopology.IsNonNvidiaDiscreteMemoryTarget(
+                    new GpuAdapterStatus
+                    {
+                        VendorId = desc.VendorId, Name = name, DedicatedVideoMemoryBytes = dedicated,
+                        SharedSystemMemoryBytes = Saturate(desc.SharedSystemMemory.ToUInt64())
+                    }))
+                return default;
+            if (adapter.QueryVideoMemoryInfo(0, SegmentGroupLocal, out DXGI_QUERY_VIDEO_MEMORY_INFO info) < 0)
+                return default;
+            return new(Exhausted: false, new GpuAdapterMemorySample(
+                desc.VendorId, desc.DeviceId, name, dedicated,
+                Saturate(info.Budget), Saturate(info.CurrentUsage), DateTime.UtcNow, desc.AdapterLuid, null));
+        }
+        finally
+        {
+            if (adapterObject is not null && Marshal.IsComObject(adapterObject)) Marshal.FinalReleaseComObject(adapterObject);
+        }
+    }
+
+    private IReadOnlyList<KeyValuePair<string, long>>? ReadSystemUsage(IReadOnlyList<GpuAdapterMemorySample> rows)
+    {
         IReadOnlyList<KeyValuePair<string, long>>? usage = _pdh.Read();
         // New adapter since the persistent query was expanded: reopen once and retry.
         // Reopen only when an instance is ABSENT; an ambiguous match is not fixed by reopening.
-        if (usage is null || result.Any(r => PdhMemoryCounterValues.Match(usage, r.Luid, out _) == PdhLuidMatch.Absent))
+        if (usage is null || rows.Any(r => PdhMemoryCounterValues.Match(usage, r.Luid, out _) == PdhLuidMatch.Absent))
             usage = _pdh.Reset().Read();
-        return result.Select(r => r with
-        {
-            SystemDedicatedUsageBytes = usage is null ? null : PdhMemoryCounterValues.TryMatchLuid(usage, r.Luid)
-        }).ToArray();
+        return usage;
     }
 
     private static long Saturate(ulong value) => value > long.MaxValue ? long.MaxValue : (long)value;
@@ -133,7 +177,9 @@ internal sealed class DxgiGpuMemorySampler : IGpuAdapterMemorySampler, IDisposab
         [PreserveSig] int CreateSwapChain(IntPtr device, IntPtr desc, out IntPtr swapChain);
         [PreserveSig] int CreateSoftwareAdapter(IntPtr module, out IntPtr adapter);
         [PreserveSig] int EnumAdapters1(uint adapter, [MarshalAs(UnmanagedType.Interface)] out object ppAdapter);
-        [PreserveSig] int IsCurrent();
+        [PreserveSig]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        bool IsCurrent();
     }
 
     // Full vtable through IDXGIAdapter3 (COM interface inheritance is flattened by slot order).
