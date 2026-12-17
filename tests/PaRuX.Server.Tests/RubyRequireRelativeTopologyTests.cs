@@ -29,6 +29,8 @@ public sealed class RubyRequireRelativeTopologyTests : IDisposable
     [Theory]
     [InlineData("require_relative 'config'")]
     [InlineData("require_relative \"./config.rb\"")]
+    [InlineData("require_relative('config')")]
+    [InlineData("require_relative ( \"./config.rb\" );  # annotated")]
     public void Ruby_source_wins_and_cross_language_or_index_fallback_cannot_return_after_deletion(string source)
     {
         Write(Importer, source + "\ndef drive\nend");
@@ -67,7 +69,15 @@ public sealed class RubyRequireRelativeTopologyTests : IDisposable
     [InlineData("require_relative 'config\"")]
     [InlineData("require_relative 'con' 'fig'")]
     [InlineData("require_relative \"#{name}\"")]
-    public void Whole_bare_literal_is_required_without_expressions_or_quote_mismatch(string source)
+    [InlineData("require_relative('config' + suffix)")]
+    [InlineData("require_relative('config', 'con')")]
+    [InlineData("require_relative('config'")]
+    [InlineData("require_relative 'config')")]
+    [InlineData("require_relative('config').to_s")]
+    [InlineData("require_relative('config'); call")]
+    [InlineData("require_relative(('config'))")]
+    [InlineData("require_relative(\"#{name}\")")]
+    public void Whole_static_literal_is_required_without_expressions_or_quote_mismatch(string source)
     {
         var available = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             { "config.rb", "con.rb", "#{name}.rb" };
@@ -142,7 +152,52 @@ public sealed class RubyRequireRelativeTopologyTests : IDisposable
             JOIN semantic_repositories r ON r.alias=w.alias AND r.repository_root=w.repository_root
             WHERE r.alias='fixture' AND w.synced_utc=r.last_synced_utc;
             """;
-        Assert.Equal(1L, sql.ExecuteScalar());
+        Assert.Equal(2L, sql.ExecuteScalar());
+    }
+
+    [Fact]
+    public void Epoch_one_warm_sync_backfills_parenthesized_dependency_without_replacing_symbols()
+    {
+        Write(Importer, "require_relative('config')\ndef drive\nend");
+        Write(RubyModule, "def exact\nend");
+        Write("neighbor.cs", "public class Neighbor {}");
+        Sync();
+        Assert.False(Sync().FullRebuild);
+        var caller = FileRow(Importer);
+        var target = FileRow(RubyModule);
+        var symbol = Assert.Single(_graph.ListEntities("symbol"), item => item.Name == "drive");
+        // Remove the stored spec and owned edge as in a v1 projection before
+        // synchronizing the unchanged bytes under the new Ruby-only witness.
+        using (var graphDb = Open("context-graph.db"))
+        using (var graphSql = graphDb.CreateCommand())
+        {
+            graphSql.CommandText = """
+                DELETE FROM context_relations WHERE from_entity_id=$id AND source=$scope
+                    AND relation_type='DEPENDS_ON';
+                UPDATE repo_topology_inputs SET imports_json='[]' WHERE entity_id=$id;
+                DELETE FROM repo_topology_import_refs WHERE entity_id=$id;
+                """;
+            graphSql.Parameters.AddWithValue("$id", caller.Id);
+            graphSql.Parameters.AddWithValue("$scope", RepoIndexService.RepoScope(_root));
+            graphSql.ExecuteNonQuery();
+        }
+        using (var db = Open("semantic-index-v2.db"))
+        using (var sql = db.CreateCommand())
+        {
+            sql.CommandText = "UPDATE semantic_ruby_import_topology SET epoch = 1 WHERE alias = 'fixture';";
+            Assert.Equal(1, sql.ExecuteNonQuery());
+        }
+
+        Assert.Empty(Imports());
+        var projected = new List<string>();
+        _projector.AfterFileProjectedForTest = projected.Add;
+        var report = Sync();
+        Assert.False(report.FullRebuild);
+        Assert.Equal(0, report.ChangedFiles);
+        Assert.Empty(projected);
+        Assert.Equal(caller.Id, FileRow(Importer).Id);
+        Assert.Equal(symbol.Id, Assert.Single(_graph.ListEntities("symbol"), item => item.Name == "drive").Id);
+        Assert.Equal(target.Id, Assert.Single(Imports()).ToEntityId);
     }
 
     private SqliteConnection Open(string file)

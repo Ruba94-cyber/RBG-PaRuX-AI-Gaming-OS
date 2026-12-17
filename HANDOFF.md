@@ -1,3 +1,9 @@
+## 2026-12-17 — Index parenthesized literal Ruby relative dependencies
+
+Extend the existing exact local require_relative syntax to one quoted literal in balanced parentheses without running code or accepting expressions, extra arguments, chaining or malformed syntax. Ruby-only topology witness refresh preserves existing IDs and exact .rb resolution. Actual linked parser/SQLite fixtures: 69/69 versus 65/69 on the parent, including the changed epoch expectation; three changed C# files parsed cleanly and actual project links verified. Release-plan contracts: 7/7. Live WinUI, LSP and native 50,000-file benchmark: NOT RUN.
+
+Base `11216e753`.
+
 ## 2026-12-17 — Require unambiguous method joins and output in DPI evidence
 
 The existing synthetic DPI checker now uses the shared canonical TRX evidence guards for the independent reported run, definition, execution and result-output vocabulary. Unrelated extensions and legacy diagnostics remain separate. Exact PowerShell synthetic receipts: 109/109 versus 97/109 on the parent, original 97 retained; full scripts parse. Release-plan contracts: 7/7. Actual WinUI/FlaUI/native DPI runs: NOT RUN.

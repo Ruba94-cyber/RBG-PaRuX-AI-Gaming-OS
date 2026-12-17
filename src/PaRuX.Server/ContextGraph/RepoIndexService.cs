@@ -1371,8 +1371,9 @@ public sealed class RepoIndexService
         RegexOptions.Compiled, TimeSpan.FromSeconds(1));
     private static readonly Regex PythonRelativeImport = new(
         @"^\s*from\s+(\.+[A-Za-z0-9_.]*)\s+import\s+", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+    // Permit parentheses only as a matched wrapper around the same lone literal.
     private static readonly Regex RubyRelativeRequire = new(
-        """^\s*require_relative[ \t]+(?<quote>['"])(?<path>[A-Za-z0-9_./-]+)\k<quote>[ \t]*;?[ \t]*(?:#.*)?$""",
+        """^\s*require_relative(?:[ \t]*(?<paren>\()[ \t]*|[ \t]+)(?<quote>['"])(?<path>[A-Za-z0-9_./-]+)\k<quote>[ \t]*(?(paren)\)[ \t]*);?[ \t]*(?:#.*)?$""",
         RegexOptions.Compiled, TimeSpan.FromSeconds(1));
     private static readonly Regex RustModule = new(
         @"^\s*(?:pub\s+)?mod\s+([A-Za-z_]\w*)\s*;", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
