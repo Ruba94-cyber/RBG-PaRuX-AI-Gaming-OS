@@ -9,7 +9,6 @@ namespace PaRuX.Server.Knowledge;
 internal sealed class MarkdownExtractor : StreamExtractor
 {
     private static readonly IReadOnlySet<string> Exts = Set(".md", ".markdown", ".mdx", ".mkd");
-    private static readonly Regex Heading = new(@"^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$", RegexOptions.Compiled, TimeSpan.FromMilliseconds(200));
 
     public override string Name => "markdown";
     protected override IReadOnlySet<string> Extensions => Exts;
@@ -107,12 +106,10 @@ internal sealed class MarkdownExtractor : StreamExtractor
                 sink.Line(line);
                 continue;
             }
-            Match m = Heading.Match(line);
-            if (m.Success && m.Groups[2].Length > 0)
+            if (TryReadAtxHeading(line, out int level, out string? title))
             {
-                string text = m.Groups[2].Value;
-                sink.Section(stack.Push(m.Groups[1].Length, text));
-                sink.Line(text);
+                sink.Section(stack.Push(level, title!));
+                sink.Line(title!);
                 continue;
             }
             if (line.Trim().Length > 0) sink.Line(line);
@@ -129,6 +126,30 @@ internal sealed class MarkdownExtractor : StreamExtractor
             fenceLength = 0;
             sink.Section(stack.Path);
         }
+    }
+
+    private static bool TryReadAtxHeading(string line, out int level, out string? title)
+    {
+        title = null;
+        int offset = 0;
+        while (offset < line.Length && offset < 4 && line[offset] == ' ') offset++;
+        int first = offset;
+        while (offset < line.Length && line[offset] == '#') offset++;
+        level = offset - first;
+        if (first > 3 || level is < 1 or > 6 || offset >= line.Length || line[offset] is not (' ' or '\t'))
+            return false;
+
+        ReadOnlySpan<char> content = line.AsSpan(offset).TrimEnd(" \t");
+        int close = content.Length;
+        while (close > 0 && content[close - 1] == '#') close--;
+        // A trailing hash run is a closing delimiter only when separated by horizontal
+        // whitespace. Treat C# and Issue #42# as authored text in passage citations.
+        if (close < content.Length && close > 0 && content[close - 1] is ' ' or '\t')
+            content = content[..close];
+        content = content.Trim(" \t");
+        if (content.IsEmpty) return false;
+        title = content.ToString();
+        return true;
     }
 
     private sealed class FragmentedFence(char mark)

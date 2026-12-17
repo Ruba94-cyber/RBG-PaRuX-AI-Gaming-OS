@@ -100,6 +100,22 @@ public sealed class MarkdownFenceCitationTests
         Assert.Equal("Notebook > Real heading", Heading(document, "PROSE-34"));
     }
 
+    [Theory]
+    [InlineData("# C#", "C#")]
+    [InlineData("  ## Issue #42#", "Parent > Issue #42#")]
+    [InlineData("  ## C#   ###", "Parent > C#")]
+    [InlineData("  ##\tC#\t###\t", "Parent > C#")]
+    [InlineData("## C \\#", "Parent > C \\#")]
+    [InlineData("##No space", "Parent")]
+    [InlineData("##\u00a0No horizontal separator", "Parent")]
+    [InlineData("    ## Not a document heading", "Parent")]
+    [InlineData("### ###", "Parent")]
+    public void Atx_headings_keep_attached_hashes_but_ignore_valid_closing_runs(string physical, string expected)
+    {
+        var document = Read(".md", "# Parent\n" + physical + "\nEXACT-MARKER-129");
+        Assert.Equal(expected, Heading(document, "EXACT-MARKER-129"));
+    }
+
     [Fact]
     public void Actual_file_extraction_keeps_the_same_heading_for_a_nested_markdown_example()
     {

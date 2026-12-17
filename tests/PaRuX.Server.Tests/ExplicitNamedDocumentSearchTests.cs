@@ -89,6 +89,32 @@ public sealed class ExplicitNamedDocumentSearchTests : IDisposable
         Assert.NotNull(semantic.IndexedFileHash);
     }
 
+    [Fact]
+    public async Task Named_markdown_RAG_preserves_the_authored_heading_hashes_and_exact_source()
+    {
+        const string filename = "Programming notes.md";
+        const string identifier = "CHECK-4567";
+        var rag = Store();
+        var index = Index();
+        string folder = Child("documents");
+        await File.WriteAllTextAsync(Path.Combine(folder, filename), "# C# ###\n## Issue #42#\n"
+            + identifier + ": Check local parsing before startup.");
+        await File.WriteAllTextAsync(Path.Combine(folder, "Other.md"), "# Decoy\n" + identifier + ": Unrelated entry.");
+        string source = rag.AddSource(folder).Id;
+        Assert.Equal(2, (await index.IndexFolderAsync(source, folder)).Indexed);
+        using var service = Service(rag, index);
+
+        string query = $"In the file \"{filename}\", find {identifier}.";
+        var plan = DocumentChatPlanner.Plan(query, [source], service);
+        var hit = Assert.Single(plan.Hits);
+        Assert.Equal(filename, hit.FileName);
+        Assert.Equal("C# > Issue #42#", hit.Position.Heading);
+        Assert.True(hit.IndexedFileId > 0);
+        Assert.False(string.IsNullOrEmpty(hit.IndexedFileHash));
+        Assert.Contains("Check local parsing", hit.Text);
+        Assert.Contains("C# > Issue #42#", Assert.Single(plan.Citations));
+    }
+
     [Theory]
     [InlineData("Kestrel", false)]
     [InlineData("OspreyArchive", false)]

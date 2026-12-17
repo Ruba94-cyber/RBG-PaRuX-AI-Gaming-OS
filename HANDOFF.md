@@ -1,3 +1,9 @@
+## 2026-12-17 — Preserve authored hash signs in Markdown citations
+
+Markdown extraction distinguishes a whitespace-separated closing ATX delimiter from authored trailing hashes. Existing fences and positive scope remain unchanged; an unchanged historical index must be rebuilt or re-imported. Exact managed extractor and real temporary SQLite RAG tests: 102/102 versus 97/102 on prior source, including exact file, heading and citation evidence beside a decoy. Release-plan contracts: 7/7. Live Office, inference and Windows acceptance: NOT RUN.
+
+Base `c75d9c29a`.
+
 ## 2026-12-17 — Require a direct complete release response for availability
 
 The latest-release check cannot confirm an update from a redirect, HTTP partial success, or a range-marked 200 reply. Signed package and detached-envelope CDN transfers continue to use their separate existing transport; no verification, authorization or install change. Exact linked managed discovery, asset and envelope fixtures: 134/134 versus 127/134 before the fix. Release-plan contracts: 7/7. Live release endpoint, package verification on Windows, install and signing: NOT RUN.
