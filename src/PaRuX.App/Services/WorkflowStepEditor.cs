@@ -1724,17 +1724,30 @@ internal static class WorkflowStepEditor
         if (string.IsNullOrWhiteSpace(name)) return Text("Enter a workflow name.", "Inserisci il nome del workflow.");
         if (steps.Count is < 1 or > MaximumSteps)
             return Text("A workflow needs between 1 and 64 steps.", "Un workflow deve contenere da 1 a 64 passaggi.");
+        var cards = new HashSet<WorkflowStepTemplate>(ReferenceEqualityComparer.Instance);
         for (int i = 0; i < steps.Count; i++)
         {
             string label = Text("Step ", "Passaggio ") + (i + 1) + ": ";
-            if (string.IsNullOrWhiteSpace(steps[i].Goal))
+            if (steps[i] is not { } step || !cards.Add(step))
+                return label + Text("the draft card is missing or reused. Restore this step before saving.",
+                    "la scheda è mancante o riutilizzata. Ripristina il passaggio prima di salvare.");
+            if (string.IsNullOrWhiteSpace(step.Goal))
                 return label + Text("enter a goal.", "inserisci un obiettivo.");
-            if (steps[i].Goal.Length > MaximumGoalCharacters)
+            if (step.Goal.Length > MaximumGoalCharacters)
                 return label + Text("the goal exceeds 16,000 characters.", "l’obiettivo supera i 16.000 caratteri.");
-            foreach (int dependency in steps[i].DependsOnStepIndexes)
+            if (step.DependsOnStepIndexes is not { Count: <= MaximumSteps } inputs)
+                return label + Text("the input list is missing or too large. Restore the inputs before saving.",
+                    "l’elenco degli input è mancante o troppo grande. Ripristina gli input prima di salvare.");
+            var unique = new HashSet<int>();
+            foreach (int dependency in inputs)
+            {
                 if (dependency < 0 || dependency >= i)
                     return label + Text("dependency ", "la dipendenza ") + ((long)dependency + 1)
                         + Text(" must point to an earlier step.", " deve indicare un passaggio precedente.");
+                if (!unique.Add(dependency))
+                    return label + Text("an input is repeated. Review and remove the repeated entry before saving.",
+                        "un input è ripetuto. Verifica e rimuovi la voce ripetuta prima di salvare.");
+            }
         }
         return null;
     }

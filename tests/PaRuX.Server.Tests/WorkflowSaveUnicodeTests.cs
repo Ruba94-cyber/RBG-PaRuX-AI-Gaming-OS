@@ -92,6 +92,50 @@ public sealed class WorkflowSaveUnicodeTests
         Assert.Contains("Steps = WorkflowStepEditor.Copy(steps)", view[request..dispatch]);
     }
 
+    [Fact]
+    public void An_explicit_repair_is_required_before_a_draft_with_repeated_inputs_can_be_saved()
+    {
+        var steps = Steps();
+        var merge = new WorkflowStepTemplate { Goal = "Join inputs", Role = "review", DependsOnStepIndexes = [1, 0, 1] };
+        steps.Add(merge);
+        var inputList = merge.DependsOnStepIndexes;
+        Assert.Contains("repeated", WorkflowStepEditor.ValidateForSave("Fixture", null, steps, false));
+        Assert.Contains("ripetuto", WorkflowStepEditor.ValidateForSave("Fixture", null, steps, true));
+        Assert.Same(inputList, merge.DependsOnStepIndexes);
+        Assert.Equal([1, 0, 1], inputList);
+
+        var review = Assert.IsType<WorkflowStepEditor.DraftInputRepairReview>(
+            WorkflowStepEditor.ReviewDraftInputRepair(steps, 2, merge));
+        Assert.True(review.TryApply(steps));
+        Assert.Null(WorkflowStepEditor.ValidateForSave("Fixture", null, steps, false));
+        var frozen = WorkflowStepEditor.Copy(steps);
+        Assert.Equal([1, 0], frozen[2].DependsOnStepIndexes);
+        Assert.Equal("Join inputs", frozen[2].Goal);
+        Assert.Equal("review", frozen[2].Role);
+    }
+
+    [Theory]
+    [InlineData("missing card", "draft card")]
+    [InlineData("same card", "draft card")]
+    [InlineData("missing list", "input list")]
+    [InlineData("oversized list", "input list")]
+    public void Corrupt_draft_shape_refuses_save_without_repairing_or_throwing(string fault, string explanation)
+    {
+        var steps = Steps();
+        switch (fault)
+        {
+            case "missing card": steps[1] = null!; break;
+            case "same card": steps[1] = steps[0]; break;
+            case "missing list": steps[1].DependsOnStepIndexes = null!; break;
+            case "oversized list": steps[1].DependsOnStepIndexes = Enumerable.Repeat(0, 65).ToList(); break;
+        }
+        var cards = steps.ToArray();
+        var edges = steps.Select(step => step?.DependsOnStepIndexes).ToArray();
+        Assert.Contains(explanation, WorkflowStepEditor.ValidateForSave("Fixture", null, steps, false));
+        Assert.Equal(cards, steps);
+        for (int i = 0; i < edges.Length; i++) Assert.Same(edges[i], steps[i]?.DependsOnStepIndexes);
+    }
+
     private static List<WorkflowStepTemplate> Steps() =>
         [new() { Name = "Source", Goal = "Neutral input" },
          new() { Name = "Compare", Goal = "Compare this input", Role = "review", DependsOnStepIndexes = [0] }];

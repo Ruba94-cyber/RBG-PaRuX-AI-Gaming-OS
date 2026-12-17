@@ -1,3 +1,8 @@
+## 2026-12-17 — Keep malformed workflow input drafts until explicitly repaired
+
+- PRX-AUTO: Ordinary editor Save now refuses missing or aliases of step cards, missing/oversized input lists and repeated positions before request creation or kept-draft consumption. The existing explicit step repair preserves the remaining ordered inputs, goals and roles. Legacy service normalization and run eligibility paths are unchanged.
+- Validation: 27/27 focused source-linked draft/editor checks (22/27 prior behaviour with new cases); active execution-plan contract 7/7. Live WinUI save, real run/recovery, external sources and publication: NOT RUN.
+
 ## 2026-12-17 — Expire Simple model consent after a slow review
 
 - BIC-16: Recheck the original displayed UTC deadline after the existing asynchronous evidence checks and before dispatch. A clock regression, invalid UTC or expired display refuses dispatch even with newly observed equivalent evidence. The exact boundary and unchanged valid owner review still work; no change to scoring or AUTO.
