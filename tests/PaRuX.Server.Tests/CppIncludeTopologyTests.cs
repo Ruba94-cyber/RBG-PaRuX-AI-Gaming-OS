@@ -117,7 +117,7 @@ public sealed class CppIncludeTopologyTests : IDisposable
     {
         (string Table, int Epoch)[] witnesses =
         [
-            ("semantic_javascript_topology", 5),
+            ("semantic_javascript_topology", 6),
             ("semantic_typescript_topology", 1),
             ("semantic_python_topology", 3),
             ("semantic_jvm_import_topology", 3),

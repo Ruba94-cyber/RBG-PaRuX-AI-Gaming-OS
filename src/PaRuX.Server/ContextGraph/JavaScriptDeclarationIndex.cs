@@ -466,19 +466,24 @@ internal static class JavaScriptDeclarationIndex
     private static IReadOnlyList<string> ReadCommonJsLiteralImports(Acornima.Ast.Program syntax, CancellationToken ct)
     {
         var specs = new List<string>();
+        var destructuredSpecs = new List<string>();
         var recognizedCallees = new HashSet<Node>(ReferenceEqualityComparer.Instance);
         foreach (Statement statement in syntax.Body)
         {
             ct.ThrowIfCancellationRequested();
-            if (statement is ExpressionStatement { Expression: CallExpression call }) Add(call);
+            if (statement is ExpressionStatement { Expression: CallExpression call }) Add(call, specs);
             else if (statement is VariableDeclaration variables)
                 foreach (VariableDeclarator variable in variables.Declarations)
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (variable is { Id: Identifier, Init: CallExpression init }) Add(init);
+                    if (variable is { Id: Identifier, Init: CallExpression init }) Add(init, specs);
+                    else if (variables.Kind == VariableDeclarationKind.Const
+                        && variable is { Id: ObjectPattern pattern, Init: CallExpression destructured }
+                        && IsSimpleObjectBinding(pattern, ct))
+                        Add(destructured, destructuredSpecs, requireExactLiteral: true);
                 }
         }
-        if (specs.Count == 0) return specs;
+        if (specs.Count == 0 && destructuredSpecs.Count == 0) return specs;
 
         // This is a conservative static hint, not a CommonJS loader simulation.
         // Any other visible use could shadow, rebind or make the loader ambiguous.
@@ -493,16 +498,35 @@ internal static class JavaScriptDeclarationIndex
             foreach (Node child in node.ChildNodes)
                 pending.Push(child);
         }
+        // Preserve older exact hints and their priority under the caller's budget.
+        specs.AddRange(destructuredSpecs);
         return specs;
 
-        void Add(CallExpression call)
+        void Add(CallExpression call, List<string> destination, bool requireExactLiteral = false)
         {
             if (call.Optional || call.Callee is not Identifier { Name: "require" } callee
                 || callee.End - callee.Start != "require".Length) return; // no escaped callee aliases
-            recognizedCallees.Add(callee);
             if (call.Arguments.Count == 1 && call.Arguments[0] is StringLiteral literal
                 && TryReadSimpleRelativeModule(literal, out string spec))
-                specs.Add(spec);
+            {
+                recognizedCallees.Add(callee);
+                destination.Add(spec);
+            }
+            else if (!requireExactLiteral) recognizedCallees.Add(callee);
+        }
+
+        static bool IsSimpleObjectBinding(ObjectPattern pattern, CancellationToken ct)
+        {
+            if (pattern.Properties.Count == 0) return false;
+            foreach (Node property in pattern.Properties)
+            {
+                ct.ThrowIfCancellationRequested();
+                // This is only evidence of the exact module path, never that
+                // any named export or destructured binding exists at runtime.
+                if (property is not AssignmentProperty
+                    { Computed: false, Key: Identifier or StringLiteral, Value: Identifier }) return false;
+            }
+            return true;
         }
     }
 
