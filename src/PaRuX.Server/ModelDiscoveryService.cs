@@ -224,9 +224,17 @@ internal sealed class ModelDiscoveryService
                 // entries as stale (most recently seen first). Key order breaks timestamp ties.
                 // This bounds state while preserving the most useful explicit user decisions.
                 int remaining = ModelDiscoveryCatalogStore.MaximumCandidates - nextCandidates.Count;
+                bool IsOutsideExplicitScope(ModelDiscoveryCandidate old) => explicitRepositoryIds is not null
+                    && !explicitRepositoryIds.Contains(old.RepoId, StringComparer.OrdinalIgnoreCase);
+                // An exact lookup cannot evict other repositories or their saved owner
+                // decisions. Keep the last valid catalogue if the whole result will not fit.
+                if (explicitRepositoryIds is not null && current.Candidates.Count(IsOutsideExplicitScope) > remaining)
+                    throw new ModelDiscoveryFetchException("catalogue_capacity_limited");
+
                 IEnumerable<ModelDiscoveryCandidate> retentionOrder = current.Candidates
                     .Where(old => !nextCandidates.ContainsKey(old.Key))
-                    .OrderBy(old => old.Disposition == "ignored" ? 0 : 1)
+                    .OrderBy(old => IsOutsideExplicitScope(old) ? 0 : 1)
+                    .ThenBy(old => old.Disposition == "ignored" ? 0 : 1)
                     .ThenByDescending(old => old.Disposition == "ignored"
                         ? old.IgnoredUtc ?? old.LastSeenUtc : old.LastSeenUtc)
                     .ThenBy(old => old.Key, StringComparer.Ordinal)

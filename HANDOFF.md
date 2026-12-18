@@ -1,3 +1,9 @@
+## 2026-12-18 — Preserve unrelated offline catalogue entries during a targeted lookup
+
+The exact repository refresh reserves existing rows outside its scope before applying the catalogue cap. It may replace entries in the requested repository or refuse publication if the full result cannot fit, keeping the previous valid catalogue. Broad discovery, opt-ins and provider behavior are unchanged. Actual source-linked catalogue/service tests passed 62/62 vs 60/62 on base, including two synthetic disk cases; release-plan contracts passed 7/7. No live publisher, download, model, hardware or WinUI ran.
+
+Base `44056710e`.
+
 ## 2026-12-18 — Check every local ancestor before opening a DPI receipt
 
 The native DPI evidence parser validates ordinary local input and each ancestor before reading its bounded TRX snapshot. A linked or deferred input cannot become physical evidence. The actual synthetic suite passed 111/111 vs 110/111 on base, including ordinary relative input and an inert linked ancestor; both scripts parsed and release-plan contracts passed 7/7. This is not a filesystem-identity lease or proof of native Windows, WinUI or DPI acceptance.
