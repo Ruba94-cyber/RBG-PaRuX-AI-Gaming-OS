@@ -92,6 +92,24 @@ public sealed class ExternalChatTokenUsageTests
     }
 
     [Theory]
+    [InlineData(0, true, true, false)]
+    [InlineData(0, false, true, true)]
+    [InlineData(2, true, true, true)]
+    [InlineData(3, true, true, false)]
+    [InlineData(3, true, false, true)]
+    public void Explicit_reasoning_subset_must_leave_tokens_for_each_relayed_output(
+        int reasoningCount, bool relayedReasoning, bool relayedText, bool exact)
+    {
+        string report = Report("{}").Replace(
+            "\"prompt_tokens_details\":",
+            "\"completion_tokens_details\":{\"reasoning_tokens\":" + reasoningCount + "},\"prompt_tokens_details\":",
+            StringComparison.Ordinal);
+
+        Assert.Equal(exact, ExternalChatTokenUsage.ReadFinalReport(
+            report, relayedReasoning, relayedOutput: relayedText) is not null);
+    }
+
+    [Theory]
     [InlineData("""{"audio_tokens":0,"rejected_prediction_tokens":null}""", true)]
     [InlineData("""{"audio_tokens":null,"rejected_prediction_tokens":0}""", true)]
     [InlineData("""{"accepted_prediction_tokens":2,"audio_tokens":0,"rejected_prediction_tokens":0}""", true)]
@@ -663,10 +681,11 @@ public sealed class ExternalChatTokenUsageTests
         Assert.Contains("bool isUsageReport = ExternalChatUsageIdentity.IsTerminalUsageFrame(chunk);", provider, StringComparison.Ordinal);
         Assert.Contains("streamAccountingConsistent &= !dispatch.HasPendingMessage && usageIdentity.CanPublish", provider, StringComparison.Ordinal);
         Assert.Contains("streamAccountingConsistent &= usageIdentity.CanPublish", provider, StringComparison.Ordinal);
-        Assert.Contains("usageSeen ? null : ExternalChatTokenUsage.ReadFinalReport(data, relayedReasoning, relayedOutput: total > 0)", provider, StringComparison.Ordinal);
+        Assert.Contains("usageSeen ? null : ExternalChatTokenUsage.ReadFinalReport(data, relayedReasoning, relayedOutput: relayedContent)", provider, StringComparison.Ordinal);
         Assert.Contains("ExternalUsage = streamAccountingConsistent ? usage : null", provider, StringComparison.Ordinal);
         Assert.Contains("string? content = StringOf(delta?[\"content\"]);", provider, StringComparison.Ordinal);
         Assert.Contains("StringOf(delta?[\"reasoning_content\"]) ?? StringOf(delta?[\"reasoning\"])", provider, StringComparison.Ordinal);
+        Assert.Contains("relayedContent |= !string.IsNullOrEmpty(content);", provider, StringComparison.Ordinal);
         string bridge = File.ReadAllText(Path.Combine(server, "LocalInferenceChatBridge.cs"));
         Assert.Contains("if (chunk.ExternalUsage is { } usage)", bridge, StringComparison.Ordinal);
         Assert.Contains("await downstream.WriteAsync(usage.ToUsageFrame(), cancellationToken)", bridge, StringComparison.Ordinal);

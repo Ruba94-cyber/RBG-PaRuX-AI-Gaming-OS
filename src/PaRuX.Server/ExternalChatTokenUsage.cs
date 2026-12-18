@@ -41,7 +41,9 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int Completion, int? C
                 if (completionDetails.TryGetProperty("reasoning_tokens", out var reasoning)
                     && reasoning.ValueKind != JsonValueKind.Null
                     && (!Count(completionDetails, "reasoning_tokens", out int reasoningCount)
-                        || reasoningCount > completion || (reasoningCount > 0 && !relayedReasoning)))
+                        || reasoningCount > completion
+                        || (reasoningCount > 0) != relayedReasoning
+                        || (reasoningCount == completion && relayedOutput)))
                     return null;
             }
 

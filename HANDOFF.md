@@ -1,3 +1,9 @@
+## 2026-12-18 — Keep explicit provider token subsets coherent with relayed output
+
+The existing external stream independently records relayed text and reasoning. Explicit counts claiming no reasoning when relayed, or all completion tokens as reasoning despite visible text, cannot certify exact usage. Empty/omitted details, reasoning-only and stream content behavior are preserved. Source-linked selected accounting, SSE and source contracts passed 207/207 vs 205/207 on base; three complete C# files parsed cleanly and release-plan contracts passed 7/7. No actual endpoint/provider, runtime, native UI or full build ran.
+
+Base `4530278fd`.
+
 ## 2026-12-18 — Preserve whole Unicode scalars in new RAG chunks
 
 The shared chunker adjusts only a boundary bisecting a valid surrogate pair. Its neighboring overlap retains the whole scalar and ordinary chunk sizes/strides do not change. Exact method and repository assertions passed 4/4 vs 1/4 on base; complete source and test syntax passed and release-plan contracts passed 7/7. Already indexed content is not rewritten automatically. SQLite, actual embedding calls and Windows remain NOT RUN.
