@@ -1,3 +1,9 @@
+## 2026-12-18 — Gaming: honor the VRAM release observation deadline
+
+A stalled async GPU probe no longer holds the verification wait open, and an observation after the deadline cannot certify VRAM release. Independent owner cancellation and final owned-process checks remain. Independent exact managed verifier replay: 14/14 vs 10/14 exact base. Native GPU/probing, actual orchestrator and gaming FPS acceptance NOT RUN.
+
+Base `6e8b76dda`.
+
 ## 2026-12-18 — Chat media: preserve local intent for incomplete storyboard comparisons
 
 Plain or malformed exact comparison stems keep the guidance route without admission. Valid comparisons, unrelated general questions, longer words and quoted examples are unchanged. Independent complete managed comparison test class: 42/42 vs 34/42 on the exact base. Native WinUI, actual media bytes, renderer and live provider NOT RUN.

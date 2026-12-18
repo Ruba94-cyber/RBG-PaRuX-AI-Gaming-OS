@@ -53,10 +53,13 @@ internal static class GamingVramReleaseVerifier
         TimeSpan limit = maxWait ?? DefaultMaxWait;
         TimeSpan step = interval ?? DefaultInterval;
         var watch = Stopwatch.StartNew();
+        using var sampleBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        sampleBudget.CancelAfter(limit > TimeSpan.Zero ? limit : TimeSpan.Zero);
 
         int? previous = null;
         int? last = null;
         bool settled = false;
+        bool finalObservation = false;
         IReadOnlyList<int> alive;
         while (true)
         {
@@ -64,7 +67,23 @@ internal static class GamingVramReleaseVerifier
             alive = ownedProcessesAlive();
             if (alive.Count == 0)
             {
-                int? current = await SafeSampleAsync(sampleUsedMib, ct).ConfigureAwait(false);
+                int? current = null;
+                if (!finalObservation && !sampleBudget.IsCancellationRequested && watch.Elapsed < limit)
+                {
+                    try
+                    {
+                        // The telemetry provider might overlook cancellation.
+                        // Never let its awaited work hold up the Gaming transition.
+                        current = await SafeSampleAsync(sampleUsedMib, sampleBudget.Token)
+                            .WaitAsync(sampleBudget.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested
+                        && sampleBudget.IsCancellationRequested)
+                    {
+                        // Our measurement deadline is an unknown sample, not a cancelled transition.
+                    }
+                }
+                if (sampleBudget.IsCancellationRequested || watch.Elapsed >= limit) current = null;
                 ct.ThrowIfCancellationRequested();
                 last = current;
                 settled = current is int used && previous is int before
@@ -89,8 +108,10 @@ internal static class GamingVramReleaseVerifier
                 last = null;
                 settled = false;
             }
-            if (watch.Elapsed >= limit) break;
-            await Task.Delay(step, ct).ConfigureAwait(false);
+            TimeSpan remaining = limit - watch.Elapsed;
+            if (finalObservation || sampleBudget.IsCancellationRequested || remaining <= TimeSpan.Zero) break;
+            finalObservation = step >= remaining;
+            await Task.Delay(finalObservation ? remaining : step, ct).ConfigureAwait(false);
         }
 
         if (alive.Count > 0)

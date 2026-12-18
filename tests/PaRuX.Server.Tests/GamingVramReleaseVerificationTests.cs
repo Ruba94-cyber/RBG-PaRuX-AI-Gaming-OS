@@ -151,6 +151,64 @@ public sealed class GamingVramReleaseVerificationTests
         Assert.Null(report.ReleasedMib);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Verifier_deadline_bounds_unresponsive_telemetry_and_confirms_ownership(bool survivor)
+    {
+        var pending = new TaskCompletionSource<int?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int ownedReads = 0;
+        var verify = GamingVramReleaseVerifier.VerifyAsync(1000,
+            _ => { started.TrySetResult(); return pending.Task; },
+            () => ++ownedReads == 1 || !survivor ? Array.Empty<int>() : new[] { 404 },
+            CancellationToken.None, TimeSpan.FromMilliseconds(100), Fast);
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            var report = await verify.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Equal(survivor ? GamingVramReleaseOutcome.NotReleased : GamingVramReleaseOutcome.Unverified,
+                report.Outcome);
+            Assert.Equal(2, ownedReads);
+            Assert.Null(report.AfterUsedMib);
+            Assert.Null(report.ReleasedMib);
+        }
+        finally { pending.TrySetResult(500); }
+    }
+
+    [Fact]
+    public async Task Verifier_step_cannot_outlive_deadline_or_start_another_probe_after_it()
+    {
+        int probes = 0;
+        var report = await GamingVramReleaseVerifier.VerifyAsync(1000,
+            _ => { probes++; return Task.FromResult<int?>(200); }, () => Array.Empty<int>(),
+            CancellationToken.None, TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(5))
+            .WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(1, probes);
+        Assert.Equal(GamingVramReleaseOutcome.Unverified, report.Outcome);
+        Assert.Null(report.ReleasedMib);
+    }
+
+    [Fact]
+    public async Task Verifier_outer_cancellation_can_leave_an_unresponsive_telemetry_wait()
+    {
+        var pending = new TaskCompletionSource<int?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var owner = new CancellationTokenSource();
+        var verify = GamingVramReleaseVerifier.VerifyAsync(1000,
+            _ => { started.TrySetResult(); return pending.Task; }, () => Array.Empty<int>(),
+            owner.Token, TimeSpan.FromSeconds(20), Fast);
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            owner.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => verify.WaitAsync(TimeSpan.FromSeconds(2)));
+        }
+        finally { pending.TrySetResult(500); }
+    }
+
     private sealed class OkInput : IInputProvider
     {
         public string Id => "vram-test-input";
