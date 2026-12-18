@@ -41,6 +41,8 @@ internal static class CorporateAuditMiddleware
         ["POST /api/v1/knowledge/sources/{id}/resume"] = "knowledge.index.resume",
         ["POST /api/v1/knowledge/sources/{id}/cancel"] = "knowledge.index.cancel",
         ["POST /api/v1/knowledge/sources/{id}/cancel-run"] = "knowledge.index.cancel",
+        ["POST /api/v1/knowledge/sources/{id}/pause-run"] = "knowledge.index.pause",
+        ["POST /api/v1/knowledge/sources/{id}/resume-run"] = "knowledge.index.resume",
         ["DELETE /api/v1/knowledge/sources/{id}"] = "knowledge.source.delete",
         ["POST /api/v1/knowledge/delete-everything"] = "knowledge.delete_all",
         ["POST /api/v1/knowledge/web-sources"] = "knowledge.web.add",

@@ -1,3 +1,9 @@
+## 2026-12-18 — Corporate: audit revision-scoped indexing pause and resume
+
+Corporate audit recognizes the exact pause-run and resume-run route templates with fixed outcomes and no request data. Independent source-linked middleware and regressions: 14/14 versus 12/14 at the starting code. Full HTTP and Windows NOT RUN.
+
+Base `fe2bc5690`.
+
 ## 2026-12-18 — BIC-10: recover whitespace-separated Java static imports
 
 The existing JVM import graph canonicalizes legal horizontal whitespace in named Java static imports and refreshes the topology without reprojection. Independent source-linked JVM and C++ topology replay using real SQLite: 29/29 versus 28/29 with aligned epoch expectations. Native Windows and 50,000-file benchmark NOT RUN.
