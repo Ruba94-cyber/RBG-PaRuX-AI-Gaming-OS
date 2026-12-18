@@ -1,3 +1,9 @@
+## 2026-12-18 — Let embedding followers cancel a shared cold-load wait
+
+The ordinary embedding and strict batch entry points carry the original token through admission and shared cold-load wait. A follower releases its own borrow without settling the shared task; the service keeps ownership of an admitted load. An ordinary absent-engine failure still returns the normal fallback. Exact source-linked methods and inert native seams: 2/2 focused cases, independently replayed, versus 0/2 on the exact starting source. Native ONNX, API/RAG integration, GPU, Windows and the full suite remain NOT RUN.
+
+Base `1de92f4e8`.
+
 ## 2026-12-18 — Extract fetched Corporate CPU runtime from the checked opened archive
 
 The fetched packaging path does not trust a prior tag-named expansion. It holds one read stream for the existing recognized digest and exact extraction into a fresh verified scope, then observes the selected source and cleans only the owned temporary folder subject to local metadata checks. Inert exact builder/source checks passed 27/27, including a neutral held-path replacement and changed digest refusal; full PowerShell/C# syntax and release-plan contracts passed 7/7. This is not a Windows sharing or atomic identity proof. No native package, download, install, runtime, signing or publishing ran.

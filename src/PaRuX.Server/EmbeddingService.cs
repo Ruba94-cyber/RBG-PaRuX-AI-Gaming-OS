@@ -317,16 +317,22 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
         ct.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(text)) return null;
         lock (_loadGate)
+        {
+            ct.ThrowIfCancellationRequested();
             if (_switchDrain != null || !InferenceIdleAdmission.TryEnter(_loadGate, ref _inFlight, ref _closed))
                 return null;
+        }
         try
         {
             ct.ThrowIfCancellationRequested();
-            if (!TryEnsureLoaded()) return null;
+            bool loaded = TryEnsureLoaded(ct);
+            ct.ThrowIfCancellationRequested();
+            if (!loaded) return null;
             Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
             _inferenceReady?.Invoke(); // Deterministic test seam after the loaded session is protected.
             ct.ThrowIfCancellationRequested();
             IReadOnlyList<int> ids = _tokenizer!.EncodeToIds(text, addSpecialTokens: true);
+            ct.ThrowIfCancellationRequested();
             if (ids.Count == 0) return null;
             if (ids.Count > MaxTokens) ids = ids.Take(MaxTokens).ToList();
 
@@ -339,6 +345,7 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch
         {
+            ct.ThrowIfCancellationRequested();
             return null;
         }
         finally
@@ -357,11 +364,16 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
         tooLongIndex = -1;
         ct.ThrowIfCancellationRequested();
         lock (_loadGate)
+        {
+            ct.ThrowIfCancellationRequested();
             if (_switchDrain != null || !InferenceIdleAdmission.TryEnter(_loadGate, ref _inFlight, ref _closed))
                 return null;
+        }
         try
         {
-            if (!TryEnsureLoaded()) return null;
+            bool loaded = TryEnsureLoaded(ct);
+            ct.ThrowIfCancellationRequested();
+            if (!loaded) return null;
             Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
             _inferenceReady?.Invoke();
             IReadOnlyList<int>[]? batch = PrepareStrictBatchTokens(texts,
@@ -380,6 +392,7 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch
         {
+            ct.ThrowIfCancellationRequested();
             return null;
         }
         finally
@@ -481,13 +494,15 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
         return new(new InferenceSession(Path.Combine(directory, "model.onnx"), options), tokenizer);
     }
 
-    private bool TryEnsureLoaded()
+    private bool TryEnsureLoaded(CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         TaskCompletionSource<bool>? completion = null;
         string? resident = null;
         bool owner = false;
         lock (_loadGate)
         {
+            ct.ThrowIfCancellationRequested();
             if (_closed) return false;
             if (_session != null && _tokenizer != null) resident = _residentDirectory;
             else if (_switchDrain != null) return false;
@@ -511,7 +526,9 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
             catch (Exception ex) when (IsPackReadFailure(ex)) { return false; }
         }
         if (completion == null) return false;
-        if (!owner) return completion.Task.GetAwaiter().GetResult();
+        // The service owns the admitted load. A follower can stop waiting
+        // without cancelling the shared load or any other caller.
+        if (!owner) return completion.Task.WaitAsync(ct).GetAwaiter().GetResult();
 
         NativeEngine? candidate = null;
         bool loaded = false;
