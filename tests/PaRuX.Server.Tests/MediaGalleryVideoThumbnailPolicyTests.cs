@@ -9,6 +9,29 @@ namespace PaRuX.Server.Tests;
 public sealed class MediaGalleryVideoThumbnailPolicyTests
 {
     [Fact]
+    public void Reobserving_the_source_rejects_replaced_or_deleted_video_metadata()
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllBytes(path, new byte[8]);
+            var observed = new FileInfo(path);
+            long length = observed.Length;
+            long time = observed.LastWriteTimeUtc.Ticks;
+            Assert.True(MediaGalleryVideoThumbnailPolicy.SourceMatches(observed, length, time));
+
+            File.SetLastWriteTimeUtc(path, new DateTime(time, DateTimeKind.Utc).AddMinutes(-1));
+            Assert.False(MediaGalleryVideoThumbnailPolicy.SourceMatches(observed, length, time));
+            File.WriteAllBytes(path, new byte[9]);
+            File.SetLastWriteTimeUtc(path, new DateTime(time, DateTimeKind.Utc));
+            Assert.False(MediaGalleryVideoThumbnailPolicy.SourceMatches(observed, length, time));
+            File.Delete(path);
+            Assert.False(MediaGalleryVideoThumbnailPolicy.SourceMatches(observed, length, time));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void Cache_key_is_deterministic_private_and_changes_for_replaced_video()
     {
         string path = Path.Combine(Path.GetTempPath(), "private-media-" + Guid.NewGuid().ToString("N"), "holiday.mp4");

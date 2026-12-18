@@ -62,6 +62,7 @@ namespace PaRuX.Services
                         // occasionally; never rescan the directory per card.
                         await MaintainCacheIfDueAsync(gamingActive, cancellationToken);
                         return !gamingActive() && !cancellationToken.IsCancellationRequested
+                            && MediaGalleryVideoThumbnailPolicy.SourceMatches(fileInfo, size, ticks)
                             && IsUsableCachedThumbnail(hit) ? hit : null;
                     }
                 }
@@ -95,8 +96,7 @@ namespace PaRuX.Services
                 if (!MediaGalleryVideoThumbnailPolicy.TryGetImageExtension(encoded, out string extension))
                     return null;
 
-                fileInfo.Refresh();
-                if (fileInfo.Length != size || fileInfo.LastWriteTimeUtc.Ticks != ticks
+                if (!MediaGalleryVideoThumbnailPolicy.SourceMatches(fileInfo, size, ticks)
                     || MediaGalleryPreviewPolicy.KindFor(item) != MediaGalleryPreviewKind.Video)
                     return null;
 
@@ -110,7 +110,8 @@ namespace PaRuX.Services
                 staging = Path.Combine(CacheDirectory, key + "-" + Guid.NewGuid().ToString("N") + ".tmp");
                 await File.WriteAllBytesAsync(staging, encoded, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
-                if (gamingActive()) return null;
+                if (gamingActive() || !MediaGalleryVideoThumbnailPolicy.SourceMatches(fileInfo, size, ticks))
+                    return null;
                 File.Move(staging, destination, overwrite: true);
                 staging = null;
 
@@ -118,6 +119,7 @@ namespace PaRuX.Services
                 // source output, and never claims a missing thumbnail exists.
                 await MaintainCacheIfDueAsync(gamingActive, cancellationToken);
                 return !gamingActive() && !cancellationToken.IsCancellationRequested
+                    && MediaGalleryVideoThumbnailPolicy.SourceMatches(fileInfo, size, ticks)
                     && IsUsableCachedThumbnail(destination) ? destination : null;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

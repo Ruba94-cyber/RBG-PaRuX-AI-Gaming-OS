@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-13: reobserve the Gallery video source before presenting a thumbnail
+
+Both cache-hit and newly extracted thumbnail paths now reobserve the source after awaited work. The managed policy refuses replaced/deleted metadata and does not claim cryptographic byte custody. Root replay of exact policy with disposable local files: 9/9 (8/9 comparable prior behavior). Native WinUI, Windows thumbnail provider and actual decoder NOT RUN.
+
+Base `bf68b6b88`.
+
 ## 2026-12-18 — Controller Live: use a baseline before announcing a new button press
 
 A pressed first sample or changed raw button count updates current held state but cannot create a last-touch event; valid same-layout transitions still do. Independent exact managed model and wiring replay: 77/77 vs 75/77 exact base. Native WinUI, physical controller, HID and Playnite NOT RUN.

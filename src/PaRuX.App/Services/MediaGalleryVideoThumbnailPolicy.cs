@@ -30,6 +30,12 @@ namespace PaRuX.Services
             return Convert.ToHexString(digest).ToLowerInvariant();
         }
 
+        internal static bool SourceMatches(FileInfo source, long length, long lastWriteTicks)
+        {
+            source.Refresh();
+            return source.Exists && source.Length == length && source.LastWriteTimeUtc.Ticks == lastWriteTicks;
+        }
+
         public static bool TryGetImageExtension(ReadOnlySpan<byte> bytes, out string extension)
         {
             extension = string.Empty;
