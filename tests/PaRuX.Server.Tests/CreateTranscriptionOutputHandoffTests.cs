@@ -32,6 +32,49 @@ public sealed class CreateTranscriptionOutputHandoffTests
     }
 
     [Fact]
+    public async Task Selection_captures_the_exact_multi_chunk_audio_without_retaining_its_bytes()
+    {
+        var root = Directory.CreateTempSubdirectory("parux-audio-review-");
+        try
+        {
+            string path = Path.Combine(root.FullName, "audio.wav");
+            byte[] selected = new byte[128 * 1024 + 17];
+            new Random(17).NextBytes(selected);
+            await File.WriteAllBytesAsync(path, selected);
+            var captured = await Capture(path);
+            Assert.True(captured.Matches(selected));
+            selected[64 * 1024] ^= 0x80;
+            await File.WriteAllBytesAsync(path, selected);
+            Assert.False(captured.Matches(await LocalTranscriptionUpload.ReadAsync(path, default)));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Capture(
+                Path.Combine(root.FullName, "missing.wav"), new(true)));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(LocalTranscriptionUpload.MaximumBytes + 1)]
+    public async Task Selection_hash_refuses_empty_or_oversized_files(int length)
+    {
+        var root = Directory.CreateTempSubdirectory("parux-audio-review-");
+        try
+        {
+            string path = Path.Combine(root.FullName, "audio.wav");
+            using (var stream = File.Create(path)) stream.SetLength(length);
+            await Assert.ThrowsAsync<InvalidDataException>(() => Capture(path));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    private static Task<LocalTranscriptionUpload.ReviewedOutput> Capture(string path, CancellationToken ct = default)
+    {
+        MethodInfo? capture = ReviewType().GetMethod("CaptureAsync");
+        Assert.NotNull(capture);
+        return (Task<LocalTranscriptionUpload.ReviewedOutput>)capture.Invoke(null, [path, ct])!;
+    }
+
+    [Fact]
     public void Stage_is_a_selection_only_and_exact_bytes_are_rechecked_before_local_transcribe()
     {
         string result = Source(".Result.cs");
@@ -41,8 +84,12 @@ public sealed class CreateTranscriptionOutputHandoffTests
         Assert.Contains("_resultVersion == resultVersion", stage);
         Assert.Contains("_createModeVisit == expectedModeVisit", stage);
         Assert.Contains("_sttVisit == visit && _sttPickerRequest == request", stage);
-        Assert.Contains("TryAdmitLocalAudioResult(source, out _)", stage);
-        Assert.Contains("SetTranscriptionSource(source, review)", stage);
+        int admitted = stage.IndexOf("TryAdmitLocalAudioResult(source, out _)", StringComparison.Ordinal);
+        int capture = stage.IndexOf("await LocalTranscriptionUpload.ReviewedOutput.CaptureAsync", StringComparison.Ordinal);
+        int owned = stage.IndexOf("if (!Current(modeVisit)) return;", StringComparison.Ordinal);
+        int adopt = stage.IndexOf("SetTranscriptionSource(source, review)", StringComparison.Ordinal);
+        Assert.True(admitted >= 0 && admitted < capture && capture < owned && owned < adopt);
+        Assert.DoesNotContain("LocalTranscriptionUpload.ReadAsync", stage);
         Assert.DoesNotContain("TranscribeAsync(", stage);
         Assert.DoesNotContain("SpeechClient", stage);
 

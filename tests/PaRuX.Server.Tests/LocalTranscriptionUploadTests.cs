@@ -64,7 +64,15 @@ public sealed class LocalTranscriptionUploadTests
         Assert.Contains("await ChooseTranscriptionSourceAsync();", create);
         Assert.Contains("++_sttVisit;", create.Split("Unloaded +=")[1].Split("public void OnShown")[0]);
         Assert.Contains("++_sttVisit;", create.Split("private void OnCreateWorkspaceVisibilityChanged")[1].Split("private void ObserveModelInventory")[0]);
-        Assert.Contains("if (_selectedMode == \"Speech\" && selected != \"Speech\") ++_sttVisit;", Read(".Tabs.cs"));
+        string tabs = Read(".Tabs.cs");
+        int speechExit = tabs.IndexOf("if (_selectedMode == \"Speech\" && selected != \"Speech\")", StringComparison.Ordinal);
+        int modePublish = tabs.IndexOf("_selectedMode = selected;", StringComparison.Ordinal);
+        Assert.True(speechExit >= 0 && speechExit < modePublish);
+        string leaving = tabs[speechExit..modePublish];
+        int retire = leaving.IndexOf("++_sttVisit;", StringComparison.Ordinal);
+        int clearTimeline = leaving.IndexOf("ClearSpeechTimeline();", StringComparison.Ordinal);
+        int changePanel = leaving.IndexOf("pair.Value.Visibility", StringComparison.Ordinal);
+        Assert.True(retire >= 0 && retire < clearTimeline && clearTimeline < changePanel);
         Assert.Contains("++_sttVisit;", Read(".Result.cs").Split("private void OnCreateGamingStateChanged")[1].Split("private void LaunchResult")[0]);
         string operation = create.Split("private async Task TranscribeAsync()")[1].Split("/// <summary>")[0];
         int read = operation.IndexOf("LocalTranscriptionUpload.ReadAsync", StringComparison.Ordinal);

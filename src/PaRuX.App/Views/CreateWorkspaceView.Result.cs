@@ -183,9 +183,8 @@ namespace PaRuX.Views
                     if (Current(modeVisit)) _status.Text = TranscriptionOutputChanged();
                     return;
                 }
-                byte[] bytes = await LocalTranscriptionUpload.ReadAsync(source, CancellationToken.None);
+                review = await LocalTranscriptionUpload.ReviewedOutput.CaptureAsync(source, CancellationToken.None);
                 if (!Current(modeVisit)) return;
-                review = new(bytes);
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
                 or ArgumentException or NotSupportedException or System.Security.SecurityException)

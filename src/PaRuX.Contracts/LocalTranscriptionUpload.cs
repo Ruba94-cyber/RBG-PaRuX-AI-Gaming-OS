@@ -25,6 +25,35 @@ public static class LocalTranscriptionUpload
             _digest = SHA256.HashData(bytes);
         }
 
+        private ReviewedOutput(int length, byte[] digest) => (_length, _digest) = (length, digest);
+
+        /// <summary>Review an exact ordinary output on the caller's already admitted local path.
+        /// The selection-only step never allocates or retains the whole audio payload.</summary>
+        public static async Task<ReviewedOutput> CaptureAsync(string path, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            long length = file.Length;
+            if (!IsAllowedSize(length))
+                throw new InvalidDataException("The selected audio must be non-empty and at most 45 MiB.");
+
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            byte[] staging = new byte[(int)Math.Min(length, 64 * 1024)];
+            for (long remaining = length; remaining > 0;)
+            {
+                ct.ThrowIfCancellationRequested();
+                int count = (int)Math.Min(staging.Length, remaining);
+                await file.ReadExactlyAsync(staging.AsMemory(0, count), ct).ConfigureAwait(false);
+                hash.AppendData(staging, 0, count);
+                remaining -= count;
+            }
+            if (await file.ReadAsync(staging.AsMemory(0, 1), ct).ConfigureAwait(false) != 0)
+                throw new InvalidDataException("The selected audio changed during the read.");
+            ct.ThrowIfCancellationRequested();
+            return new ReviewedOutput((int)length, hash.GetHashAndReset());
+        }
+
         public bool Matches(byte[] candidate) => candidate.Length == _length
             && CryptographicOperations.FixedTimeEquals(_digest, SHA256.HashData(candidate));
     }

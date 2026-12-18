@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-13: bound memory during selection-only transcription review
+
+Reviewing a Create result for Speech now hashes the same admitted held file in chunks of at most 64 KiB, rather than loading up to 45 MiB just to discard it. Existing byte/EOF/visit checks and explicit transcription authorization remain. Independent exact managed contract replay: 16/16 vs 12/16 exact base. Native WinUI, audio decoding, local ASR and real output NOT RUN.
+
+Base `8204517af`.
+
 ## 2026-12-18 — BIC-10: project named Java static imports to their owner type
 
 The existing unique same-language leaf resolver now receives the owner type for explicit named Java static imports. Wildcards, ambiguous owners and commented or malformed directives stay unresolved. The additive JVM topology epoch refreshes on unchanged sync without rebuilding or mutating saved identities/manual links. Independent exact managed SQLite-backed replay: 28/28 vs 26/28 exact base. Native WinUI, LSP and the 50,000-file benchmark NOT RUN.
