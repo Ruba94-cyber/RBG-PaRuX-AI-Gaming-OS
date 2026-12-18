@@ -91,13 +91,8 @@ public static class PlayniteImportEndpoints
                     ManualEntryKinds.Game, game.Platform, game.EmulatorId, game.GameFilePath));
                 string key = GameTitleCatalog.KeyFor(added.Name, GameTitleCatalog.InstallationId(
                     string.IsNullOrEmpty(added.EmulatorId) ? GameInstallationSources.Manual : GameInstallationSources.Emulator, added.Id));
-                if (game.Favorite) titles.SetFavorite(key, true);
-                if (game.Hidden) titles.SetHidden(key, true);
-                if (game.PlaySeconds > 0)
-                {
-                    TimeSpan span = TimeSpan.FromSeconds(Math.Min(game.PlaySeconds, (long)GameTitleStore.MaxSession.TotalSeconds));
-                    titles.AddSession(key, (game.LastPlayedUtc ?? DateTime.UtcNow) - span, span);
-                }
+                if (!titles.MergePlayniteMetadata(key, game.Favorite, game.Hidden, game.PlaySeconds, game.LastPlayedUtc))
+                    problems.Add(game.Name + ": The game was added, but its Playnite metadata could not be saved.");
                 done.Add(new PlayniteImportedGameDto(added.Id, added.Name, game.CoverPath, key));
                 imported++;
             }

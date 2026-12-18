@@ -1,3 +1,9 @@
+## 2026-12-18 — Playnite import: preserve cumulative play time and actual last activity
+
+Focused replay passed 31/31 versus 22/31, including exact reviewed dispatch with disposable title storage and the existing import-receipt regressions. Real Playnite/LiteDB, hosted endpoint, Windows and controller acceptance NOT RUN.
+
+Base `acaa260b1`.
+
 ## 2026-12-18 — BIC-08: keep OpenDocument heading citations on their slides
 
 Actual OpenDocument extraction from disposable ZIP fixtures passed 12/12 versus 10/12 on the baseline. Hidden-slide ordinals and in-slide nesting are preserved. Native Windows, a live index refresh and end-to-end RAG NOT RUN.

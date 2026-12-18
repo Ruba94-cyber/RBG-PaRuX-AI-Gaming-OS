@@ -212,6 +212,24 @@ public sealed class GameTitleStore
         return Mutate(titleKey, s => s.DefaultInstallationId = string.IsNullOrWhiteSpace(installationId) ? null : installationId);
     }
 
+    /// <summary>Merges a cumulative Playnite history snapshot, not an observed play session.</summary>
+    internal bool MergePlayniteMetadata(string titleKey, bool favorite, bool hidden, long playSeconds, DateTime? lastPlayedUtc)
+    {
+        long boundedSeconds = Math.Clamp(playSeconds, 0, GameLibraryRestoreParser.MaxPlaySeconds);
+        DateTime? observedLast = lastPlayedUtc is { Kind: DateTimeKind.Utc } last && last != DateTime.MinValue
+            ? last
+            : null;
+        if (!favorite && !hidden && boundedSeconds == 0 && observedLast is null) return true;
+        return Mutate(titleKey, state =>
+        {
+            state.Favorite |= favorite;
+            state.Hidden |= hidden;
+            state.PlaySeconds = Math.Max(state.PlaySeconds, boundedSeconds);
+            if (observedLast is { } time && (state.LastPlayedUtc is null || time > state.LastPlayedUtc))
+                state.LastPlayedUtc = time;
+        });
+    }
+
     /// <summary>Adds an observed session. Sessions of zero or negative length are ignored; very long ones are capped.</summary>
     public bool AddSession(string titleKey, DateTime startedUtc, TimeSpan duration)
     {
