@@ -20,9 +20,9 @@ function MetricsText($Spec) {
         'BENCH50K precision@5=25/25 precision@1=19/25 searchTotalMs=600',
         'BENCH50K managedBytesBefore=1024 afterInitialLive=3000 retainedAfterInitial=900 retainedAfterIncremental=950 peakWorkingSet=300000'
     )
-    if ($Spec.Name -cne 'legacy-mixed-v2') { $lines += 'BENCH50K verifiedJavaScriptPlants=4' }
-    if ($Spec.Name -cin @('ts-js-ast-mixed-v2', 'py-ts-js-ast-mixed-v2')) { $lines += 'BENCH50K verifiedTypeScriptPlants=4 workerStarts=2' }
-    if ($Spec.Name -ceq 'py-ts-js-ast-mixed-v2') { $lines += 'BENCH50K verifiedPythonPlants=5 pythonWorkerStarts=2' }
+    if ($Spec.Name -cne 'legacy-mixed-v3') { $lines += 'BENCH50K verifiedJavaScriptPlants=4' }
+    if ($Spec.Name -cin @('ts-js-ast-mixed-v3', 'py-ts-js-ast-mixed-v3')) { $lines += 'BENCH50K verifiedTypeScriptPlants=4 workerStarts=2' }
+    if ($Spec.Name -ceq 'py-ts-js-ast-mixed-v3') { $lines += 'BENCH50K verifiedPythonPlants=5 pythonWorkerStarts=2' }
     return $lines -join "`r`n"
 }
 
@@ -103,13 +103,13 @@ try {
         @{ Label = 'old receipt without cross-file probes'; Xml = TestXml $spec.Method (($text -split '\r?\n' |
             Where-Object { $_ -cnotlike '*verifiedCrossFileImports*' }) -join "`n") },
         @{ Label = 'wrong cross-file evidence count'; Xml = TestXml $spec.Method ($text.Replace('verifiedCrossFileImports=3', 'verifiedCrossFileImports=2')) },
-        @{ Label = 'prior corpus version'; Xml = TestXml $spec.Method ($text.Replace('js-ast-mixed-v2', 'js-ast-mixed-v1')) },
+        @{ Label = 'prior corpus version'; Xml = TestXml $spec.Method ($text.Replace('js-ast-mixed-v3', 'js-ast-mixed-v1')) },
         @{ Label = 'wrong churn count'; Xml = TestXml $spec.Method ($text.Replace('verifiedChurnSymbols=6', 'verifiedChurnSymbols=5')) },
         @{ Label = 'old receipt without membership verification'; Xml = TestXml $spec.Method (($text -split '\r?\n' |
             Where-Object { $_ -cnotlike '*verifiedAddedFiles*' }) -join "`n") },
         @{ Label = 'incorrect added membership count'; Xml = TestXml $spec.Method ($text.Replace('verifiedAddedFiles=50', 'verifiedAddedFiles=49')) },
         @{ Label = 'incorrect removed membership count'; Xml = TestXml $spec.Method ($text.Replace('verifiedRemovedFiles=50', 'verifiedRemovedFiles=49')) },
-        @{ Label = 'wrong cohort'; Xml = TestXml $spec.Method ($text.Replace('js-ast-mixed-v2', 'legacy-mixed-v2')) },
+        @{ Label = 'wrong cohort'; Xml = TestXml $spec.Method ($text.Replace('js-ast-mixed-v3', 'legacy-mixed-v3')) },
         @{ Label = 'wrong corpus count'; Xml = TestXml $spec.Method ($text.Replace('indexed=50000', 'indexed=50001')) },
         @{ Label = 'wrong no-op counter'; Xml = TestXml $spec.Method ($text.Replace('noopSyncMs=700 changed=0', 'noopSyncMs=700 changed=1')) },
         @{ Label = 'inconsistent precision'; Xml = TestXml $spec.Method ($text.Replace('precision@1=19/25', 'precision@1=26/25')) },
@@ -167,6 +167,9 @@ try {
 
     $mixed = Get-PaRuXSemanticBenchmarkSpec -Cohort MixedAst
     $mixedText = MetricsText $mixed
+    Set-Content -LiteralPath $trx -Encoding utf8 -Value (TestXml $mixed.Method ($mixedText.Replace('py-ts-js-ast-mixed-v3', 'py-ts-js-ast-mixed-v2')))
+    Check ($null -eq (Read-PaRuXSemanticBenchmarkProof -Path $trx -Spec $mixed)) 'older substring-scored cohort cannot certify current exact-rank precision'
+
     foreach ($wrong in @(
         $mixedText.Replace('verifiedJavaScriptPlants=4', 'verifiedJavaScriptPlants=3'),
         $mixedText.Replace('verifiedTypeScriptPlants=4', 'verifiedTypeScriptPlants=3'),

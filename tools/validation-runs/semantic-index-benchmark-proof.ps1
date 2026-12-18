@@ -4,16 +4,16 @@ function Get-PaRuXSemanticBenchmarkSpec {
     $prefix = 'PaRuX.Server.Tests.SemanticIndexV2MultiLanguage50kBenchmark.'
     $legacy = 'cs,py,ts,go,java'
     switch ($Cohort) {
-        Legacy { [pscustomobject]@{ Name = 'legacy-mixed-v2'; Environment = 'PARUX_BENCH_50K'; Languages = $legacy
+        Legacy { [pscustomobject]@{ Name = 'legacy-mixed-v3'; Environment = 'PARUX_BENCH_50K'; Languages = $legacy
             Method = $prefix + 'Fifty_thousand_file_multi_language_repository_index_sync_and_retrieval_numbers'
             JavaScriptPlants = 0; TypeScriptPlants = 0; PythonPlants = 0 }; break }
-        JavaScript { [pscustomobject]@{ Name = 'js-ast-mixed-v2'; Environment = 'PARUX_BENCH_50K_JS'; Languages = "$legacy,js"
+        JavaScript { [pscustomobject]@{ Name = 'js-ast-mixed-v3'; Environment = 'PARUX_BENCH_50K_JS'; Languages = "$legacy,js"
             Method = $prefix + 'Fifty_thousand_file_mixed_JavaScript_AST_index_sync_and_retrieval_numbers'
             JavaScriptPlants = 4; TypeScriptPlants = 0; PythonPlants = 0 }; break }
-        TypeScript { [pscustomobject]@{ Name = 'ts-js-ast-mixed-v2'; Environment = 'PARUX_BENCH_50K_TS'; Languages = "$legacy,js"
+        TypeScript { [pscustomobject]@{ Name = 'ts-js-ast-mixed-v3'; Environment = 'PARUX_BENCH_50K_TS'; Languages = "$legacy,js"
             Method = $prefix + 'Fifty_thousand_file_mixed_TypeScript_AST_index_sync_and_retrieval_numbers'
             JavaScriptPlants = 4; TypeScriptPlants = 4; PythonPlants = 0 }; break }
-        MixedAst { [pscustomobject]@{ Name = 'py-ts-js-ast-mixed-v2'; Environment = 'PARUX_BENCH_50K_MIXED_AST'; Languages = "$legacy,js"
+        MixedAst { [pscustomobject]@{ Name = 'py-ts-js-ast-mixed-v3'; Environment = 'PARUX_BENCH_50K_MIXED_AST'; Languages = "$legacy,js"
             Method = $prefix + 'Fifty_thousand_file_mixed_Python_and_TypeScript_AST_index_sync_and_retrieval_numbers'
             JavaScriptPlants = 4; TypeScriptPlants = 4; PythonPlants = 5 }; break }
     }

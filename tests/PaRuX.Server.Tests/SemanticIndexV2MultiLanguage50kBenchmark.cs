@@ -35,19 +35,19 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
 
     [BenchmarkOptInFact("PARUX_BENCH_50K")]
     public void Fifty_thousand_file_multi_language_repository_index_sync_and_retrieval_numbers()
-        => RunCohort(Extensions, "legacy-mixed-v2");
+        => RunCohort(Extensions, "legacy-mixed-v3");
 
     [BenchmarkOptInFact("PARUX_BENCH_50K_JS")]
     public void Fifty_thousand_file_mixed_JavaScript_AST_index_sync_and_retrieval_numbers()
-        => RunCohort(ExtensionsWithJavaScript, "js-ast-mixed-v2");
+        => RunCohort(ExtensionsWithJavaScript, "js-ast-mixed-v3");
 
     [BenchmarkOptInFact("PARUX_BENCH_50K_TS")]
     public void Fifty_thousand_file_mixed_TypeScript_AST_index_sync_and_retrieval_numbers()
-        => RunCohort(ExtensionsWithJavaScript, "ts-js-ast-mixed-v2", useTypeScript: true);
+        => RunCohort(ExtensionsWithJavaScript, "ts-js-ast-mixed-v3", useTypeScript: true);
 
     [BenchmarkOptInFact("PARUX_BENCH_50K_MIXED_AST")]
     public void Fifty_thousand_file_mixed_Python_and_TypeScript_AST_index_sync_and_retrieval_numbers()
-        => RunCohort(ExtensionsWithJavaScript, "py-ts-js-ast-mixed-v2", useTypeScript: true, usePython: true);
+        => RunCohort(ExtensionsWithJavaScript, "py-ts-js-ast-mixed-v3", useTypeScript: true, usePython: true);
 
     private void RunCohort(string[] extensions, string cohort, bool useTypeScript = false, bool usePython = false)
     {
@@ -203,9 +203,9 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
                     MaxFiles = TopK,
                     MaxSymbols = TopK
                 });
-                string[] ranked = response.RelevantSymbols.Take(TopK).Select(s => s.Replace('\\', '/')).ToArray();
-                if (ranked.Any(s => s.Contains(file, StringComparison.OrdinalIgnoreCase) && s.Contains(symbol, StringComparison.Ordinal))) hitsAtK++;
-                if (ranked.Length > 0 && ranked[0].Contains(file, StringComparison.OrdinalIgnoreCase) && ranked[0].Contains(symbol, StringComparison.Ordinal)) hitsAt1++;
+                var hits = SemanticIndexBenchmarkRetrieval.Score(response, "bench", file, symbol, TopK);
+                if (hits.AtK) hitsAtK++;
+                if (hits.At1) hitsAt1++;
             }
             search.Stop();
 

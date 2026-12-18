@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-10: qualify exact ranked hits in the 50k benchmark
+
+Benchmark precision now checks the same row's repository, path, rank, positive line and identifier boundary. Cohort receipt version three refuses historical substring-scored results. Independent managed scoring replay: 7/7, versus 1/7 for the exact prior score logic; PowerShell verifier: 82/82 synthetic receipt checks. The 50,000-file corpus, parser workers, performance and native Windows are NOT RUN.
+
+Base `f22b5759a`.
+
 ## 2026-12-18 — Corporate: audit Computer Use approval requests
 
 Corporate audit records the same fixed outcome for the two exact Approve once paths, pseudonymizes actors and does not read request data. Independent source-linked ASP.NET middleware and category replay: 26/26, versus 21/26 on the exact starting code. Full HTTP handler, paired transport, Windows and signed action receipts NOT RUN.
