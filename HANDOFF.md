@@ -1,3 +1,9 @@
+## 2026-12-18 — Make the opt-in Chat STL probe verify the exact emitted mesh
+
+The existing native UI test no longer trusts just the signed header count and length. It reads one bounded local sample, checks complete nonempty triangles and exact production topology, and saves the same validated bytes by exclusive creation. Eleven scoped synthetic/source cases passed vs three on base; whole C# syntax and exact UI/server Compile link inventory verified, and release-plan contracts passed 7/7. This does not certify design, target dimensions, base, printability, native inference or Windows; those were NOT RUN.
+
+Base `3531ce58f`.
+
 ## 2026-12-18 — Reconcile RAG scans against the exact indexed path spelling
 
 The two completed scan lanes reuse the same transactional prune and supply exact enumerated paths. Reconciliation follows SQLite ordinal row identity, retiring only the stale prior spelling and preserving unrelated sources and rollback. Seven scoped real SQLite cases passed vs six on base; four complete C# files parsed cleanly and release-plan contracts passed 7/7. No native Windows rename or full server suite ran. The same canonical plan records the separate discovered BIC-16 candidate digest-at-save gap; no candidate authorization or routing change was made.

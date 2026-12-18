@@ -17,6 +17,9 @@
     <PackageReference Include="System.Drawing.Common" Version="10.0.15" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\PaRuX.Server\PrintableStlTopology.cs" Link="Linked\PrintableStlTopology.cs" />
+  </ItemGroup>
   <Target Name="BuildDesktopUnderTest" BeforeTargets="VSTest" Condition="'$(PARUX_UI_APP_PATH)' == ''">
     <MSBuild Projects="$(MSBuildThisFileDirectory)..\..\src\PaRuX.App\PaRuX.App.csproj"
              Targets="Build" Properties="Configuration=$(Configuration);Platform=x64" />

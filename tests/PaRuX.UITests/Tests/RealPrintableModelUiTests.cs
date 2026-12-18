@@ -7,8 +7,8 @@ namespace PaRuX.UITests.Tests;
 
 /// <summary>
 /// Opt-in acceptance probe: a printable object is requested in the REAL Chat and designed by a real large local GGUF. Asserts
-/// only that a closed STL file appears; whether the shape is right is judged from the saved screenshot and STL, never
-/// auto-passed. Skipped unless PARUX_REAL_CODING_APP/ENV/ARTIFACTS are set.
+/// that the captured STL is a bounded closed solid by the emitted-mesh topology checks. Shape, dimensions and printer
+/// fitness still require independent review of the screenshot and STL; they are never auto-passed. Skipped unless PARUX_REAL_CODING_APP/ENV/ARTIFACTS are set.
 /// </summary>
 [Collection(UiTestCollection.Name)]
 public sealed class RealPrintableModelUiTests
@@ -44,9 +44,20 @@ public sealed class RealPrintableModelUiTests
             string[] files = Directory.GetFiles(product.DataRoot, "*.stl", SearchOption.AllDirectories)
                 .Where(f => File.GetLastWriteTimeUtc(f) >= started).ToArray();
             string stl = Assert.Single(files);
-            byte[] bytes = File.ReadAllBytes(stl);
-            Assert.Equal(84 + BitConverter.ToInt32(bytes, 80) * 50, bytes.Length);
-            File.Copy(stl, Path.Combine(artifacts, Path.GetFileName(stl)));
+            byte[] bytes;
+            using (var stream = File.OpenRead(stl))
+            {
+                long length = stream.Length;
+                Assert.InRange(length, 84L, PrintableStlAcceptance.MaximumBytes);
+                bytes = new byte[(int)length];
+                stream.ReadExactly(bytes);
+                Assert.Equal(-1, stream.ReadByte());
+            }
+            string? topologyError = PrintableStlAcceptance.CheckClosedSolid(bytes);
+            Assert.True(topologyError is null, topologyError);
+            using (var evidence = new FileStream(Path.Combine(artifacts, Path.GetFileName(stl)), FileMode.CreateNew,
+                FileAccess.Write, FileShare.None))
+                evidence.Write(bytes);
             File.Copy(Path.ChangeExtension(stl, ".png"), Path.Combine(artifacts, "preview.png"));
         }
         catch (Exception ex)

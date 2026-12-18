@@ -29,6 +29,7 @@
     <None Include="Fixtures\ltx-video-2b-v0.9.5-header.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\PaRuX.UITests\Infrastructure\PrintableStlAcceptance.cs" Link="Linked\PrintableStlAcceptance.cs" />
     <Compile Include="..\..\tools\PaRuX.VirtualPadSim\PadScript.cs" Link="Linked\PadScript.cs" />
     <!-- The portable launcher (root PaRuX.exe of the layered ZIPs): its logic is exercised here with a stand-in app. -->
     <Compile Include="..\..\src\PaRuX.Launcher\LauncherCore.cs" Link="Linked\LauncherCore.cs" />
