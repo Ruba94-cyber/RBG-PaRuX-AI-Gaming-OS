@@ -33,7 +33,10 @@ internal static class GoReceiverDeclarationIndex
         var memberCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         int groupedTypesAt = -1;
         int groupedConstantsAt = -1;
+        int groupedVariablesAt = -1;
         bool haveExplicitConstant = false;
+        var variables = new List<(string Name, string Signature, int LineNumber)>();
+        var variableCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var brackets = new Stack<string>();
         for (int i = 0; i < tokens.Count; i++)
@@ -70,6 +73,17 @@ internal static class GoReceiverDeclarationIndex
                 foreach (Token constant in constants) AddConstant(constant);
             }
 
+            if (brackets.Count == 0 && statementStart && current.Text == "var" && i + 1 < tokens.Count)
+            {
+                if (tokens[i + 1].Text == "(") groupedVariablesAt = i + 1;
+                else AddVariables(ReadVariableSpec(tokens, i + 1, ct, grouped: false));
+            }
+            else if (brackets.Count == 1 && groupedVariablesAt >= 0 && i > groupedVariablesAt
+                && (statementStart || i == groupedVariablesAt + 1))
+            {
+                AddVariables(ReadVariableSpec(tokens, i, ct, grouped: true));
+            }
+
             int typeOwner = -1;
             if (brackets.Count == 0 && statementStart && current.Text == "type" && i + 1 < tokens.Count)
             {
@@ -98,6 +112,7 @@ internal static class GoReceiverDeclarationIndex
                     {
                         groupedTypesAt = -1;
                         groupedConstantsAt = -1;
+                    groupedVariablesAt = -1;
                     }
                     break;
             }
@@ -105,7 +120,19 @@ internal static class GoReceiverDeclarationIndex
         if (brackets.Count != 0) return [];
         return rows.Where(row => counts[row.Name] == 1)
             .Concat(members.Where(row => memberCounts[row.Name] == 1 && !counts.ContainsKey(row.Name)))
+            .Concat(variables.Where(row => variableCounts[row.Name] == 1))
             .ToList();
+
+        void AddVariables(IReadOnlyList<Token> names)
+        {
+            foreach (Token variable in names)
+            {
+                string name = "var " + variable.Text;
+                if (name.Length > 240 || !SavedRepoSymbolSearchPolicy.IsSafeName(name)) continue;
+                variableCounts[name] = variableCounts.GetValueOrDefault(name) + 1;
+                variables.Add((name, name, variable.Line));
+            }
+        }
 
         void AddConstant(Token constant)
         {
@@ -123,19 +150,8 @@ internal static class GoReceiverDeclarationIndex
         bool haveExplicitConstant, out bool explicitValue)
     {
         explicitValue = false;
-        Token first = tokens[i++];
-        if (!IsMemberName(first) && first.Text != "_") return [];
-        var names = new List<Token> { first };
-        while (i + 1 < tokens.Count && tokens[i].Text == "," && tokens[i].Line == names[^1].Line)
-        {
-            ct.ThrowIfCancellationRequested();
-            if (names.Count >= 32) return [];
-            Token next = tokens[++i];
-            if (!IsMemberName(next) && next.Text != "_") return [];
-            names.Add(next);
-            i++;
-        }
-        if (i >= tokens.Count) return [];
+        var names = ReadSpecNames(tokens, ref i, ct);
+        if (names is null || i >= tokens.Count) return [];
         int line = names[^1].Line;
         if (tokens[i].Line > line || tokens[i].Text is ";" or ")")
             return haveExplicitConstant ? names.Where(IsMemberName).ToArray() : [];
@@ -156,6 +172,63 @@ internal static class GoReceiverDeclarationIndex
         if (!IsMemberName(value) && !IsDecimalToken(value) && value.Text is not ("<literal>" or "(" or "+" or "-" or "!" or "^"))
             return [];
         explicitValue = true;
+        return names.Where(IsMemberName).ToArray();
+    }
+
+    private static List<Token>? ReadSpecNames(List<Token> tokens, ref int i, CancellationToken ct)
+    {
+        Token first = tokens[i++];
+        if (!IsMemberName(first) && first.Text != "_") return null;
+        var names = new List<Token> { first };
+        while (i + 1 < tokens.Count && tokens[i].Text == "," && tokens[i].Line == names[^1].Line)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (names.Count >= 32) return null;
+            Token next = tokens[++i];
+            if (!IsMemberName(next) && next.Text != "_") return null;
+            names.Add(next);
+            i++;
+        }
+        return names;
+    }
+
+    // Only project direct declarations with a recognized initializer prefix or
+    // a simple written type (named, qualified, pointer or slice). No package,
+    // type or initializer is evaluated and a bare name is never a variable spec.
+    private static IReadOnlyList<Token> ReadVariableSpec(List<Token> tokens, int i, CancellationToken ct, bool grouped)
+    {
+        var names = ReadSpecNames(tokens, ref i, ct);
+        if (names is null || i >= tokens.Count || tokens[i].Line != names[^1].Line) return [];
+        int line = tokens[i].Line;
+        if (tokens[i].Text != "=")
+        {
+            for (int prefixes = 0; i < tokens.Count && tokens[i].Line == line; prefixes++)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (prefixes == 16) return [];
+                if (tokens[i].Text == "*") i++;
+                else if (i + 1 < tokens.Count && tokens[i].Text == "[" &&
+                    tokens[i + 1].Text == "]" && tokens[i + 1].Line == line) i += 2;
+                else break;
+            }
+            if (i >= tokens.Count || tokens[i].Line != line || !IsMemberName(tokens[i])) return [];
+            i++;
+            if (i < tokens.Count && tokens[i].Text == "." && tokens[i].Line == line)
+            {
+                if (i + 1 >= tokens.Count || tokens[i + 1].Line != line || !IsMemberName(tokens[i + 1])) return [];
+                i += 2;
+            }
+            if (i == tokens.Count || tokens[i].Line > line || tokens[i].Text == ";" ||
+                (grouped && tokens[i].Text == ")"))
+                return names.Where(IsMemberName).ToArray();
+        }
+
+        if (i + 1 >= tokens.Count || tokens[i].Line != line || tokens[i].Text != "=") return [];
+        Token value = tokens[++i];
+        bool startsExpression = IsMemberName(value) || IsDecimalToken(value) ||
+            value.Text is "<literal>" or "(" or "+" or "-" or "!" or "^" or "*" or "&" or "<-" or "[" ||
+            IsStorageElementStart(tokens, i);
+        if (!startsExpression || (i + 1 < tokens.Count && tokens[i + 1].Text == "=")) return [];
         return names.Where(IsMemberName).ToArray();
     }
 
@@ -448,6 +521,12 @@ internal static class GoReceiverDeclarationIndex
                     i++;
                 }
                 tokens.Add(new(source[start..i], line, false));
+                continue;
+            }
+            if (ch == '=' && i < source.Length && source[i] == '=')
+            {
+                i++;
+                tokens.Add(new("==", line, false));
                 continue;
             }
             if (ch == '<' && i < source.Length && source[i] == '-')

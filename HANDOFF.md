@@ -1,3 +1,9 @@
+## 2026-12-18 — Navigate to exact Go package variable declarations
+
+Extend the bounded Go projection to supported standalone and grouped package variables and each actual physical name, not local or blank names. This is a conservative syntactic projection, not Go type checking or LSP. Refreshing an unchanged file at the previous Go epoch appends new symbol rows without replacing older IDs or manual relations; editing the file withdraws the obsolete location. Actual saved-symbol reads over SQLite and exact source-linked matcher: 31/31, independently replayed, versus 29/31 on the starting sources. Native WinUI, real LSP and 50,000-file benchmark remain NOT RUN.
+
+Base `732b767d4`.
+
 ## 2026-12-18 — Exclude case-censored attempts from quality reliability wins
 
 A profile-matched saved evaluation with a per-case truncation flag or length finish can no longer raise General Chat reliability because the aggregate omitted truncation. It stays in the attempt denominator; an ordinary noncritical failure can still meet the preset threshold. Exact cohort methods, real temporary JSON ledger and current quality contracts: 3/3 focused cases versus 2/3 against the starting method body. No change to discovery, authority, launch or schema. Native Model Hub, real inference, promotion, speed and provider acceptance remain NOT RUN.
