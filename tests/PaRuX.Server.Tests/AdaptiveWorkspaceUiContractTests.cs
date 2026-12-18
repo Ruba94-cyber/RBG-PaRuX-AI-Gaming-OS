@@ -162,6 +162,23 @@ public sealed class AdaptiveWorkspaceUiContractTests
     }
 
     [Fact]
+    public void Admitted_manual_model_search_retires_first_model_hint_before_result_rendering()
+    {
+        string hub = File.ReadAllText(SourcePath("ModelHubView.cs"));
+        int start = hub.IndexOf("private async Task SearchAsync(int? expectedRefreshGeneration", StringComparison.Ordinal);
+        int end = hub.IndexOf("private List<ModelSearchResult> FilterSearch()", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string search = hub[start..end];
+        int busy = search.IndexOf("if (_refreshBusy && !expectedRefreshGeneration.HasValue) return;", StringComparison.Ordinal);
+        int manual = search.IndexOf("if (!expectedRefreshGeneration.HasValue && _firstModelHandoffRepoId is not null)", StringComparison.Ordinal);
+        int repo = search.IndexOf("_firstModelHandoffRepoId = null;", StringComparison.Ordinal);
+        int hint = search.IndexOf("_firstModelHandoffQuantHint = null;", StringComparison.Ordinal);
+        int redraw = search.IndexOf("RenderSearch(FilterSearch());", StringComparison.Ordinal);
+        int dispatch = search.IndexOf("await _searchRequest.RunAsync(", StringComparison.Ordinal);
+        Assert.True(busy >= 0 && busy < manual && manual < repo && repo < hint && hint < redraw && redraw < dispatch);
+    }
+
+    [Fact]
     public void Corporate_first_run_uses_preinstalled_cpu_and_hides_generic_auto_installer()
     {
         XDocument doc = XDocument.Load(SourcePath("OnboardingView.xaml"));

@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: retire first-run selection after a manual search
+
+An admitted manual Model Hub search clears the prior onboarding hint before showing results, even if the new query is empty or fails. The generation-bound automatic handoff and blocked searches retain their state. Exact search handler with inert UI/transport: 7/7 versus 4/7. Native WinUI, live publisher, actual download and AUTO NOT RUN.
+
+Base `ba936d198`.
+
 ## 2026-12-18 — BIC-16: preserve exact quantization intent in first-run handoff
 
 The Model Hub no longer substitutes a different quantization or an arbitrary equal-label set after an explicit first-run hint. A missing, incomplete or ambiguous match leaves the default unselected with manual review guidance. Actual split-set presentation and wiring regressions: 267/267 versus 263/267. Native WinUI, live publisher, actual download and AUTO NOT RUN.

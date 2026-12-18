@@ -5689,6 +5689,13 @@ namespace PaRuX.Views
             if (_refreshBusy && !expectedRefreshGeneration.HasValue) return;
 
             string query = (_search.Text ?? string.Empty).Trim();
+            // The first-run hint owns only its handed-off search, not a later manual query.
+            if (!expectedRefreshGeneration.HasValue && _firstModelHandoffRepoId is not null)
+            {
+                _firstModelHandoffRepoId = null;
+                _firstModelHandoffQuantHint = null;
+                if (query.Length != 0) RenderSearch(FilterSearch());
+            }
             if (query.Length == 0)
             {
                 InvalidatePendingSearch();
