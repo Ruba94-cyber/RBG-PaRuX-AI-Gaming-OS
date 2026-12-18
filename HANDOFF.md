@@ -1,3 +1,9 @@
+## 2026-12-18 — Incognito: block OkHttp replay of a private prompt
+
+The Android private request preserves its content type, size and body while forbidding post-send library replay. Exact production Kotlin plus OkHttp 4.12 on synthetic loopback: 16/16 versus 14/16; a private HTTP 503 with Retry-After zero transmitted once, ordinary positive control still retried. App-level connection routing is unchanged. Android device, paired PC and Windows native NOT RUN.
+
+Base `427d5c209`.
+
 ## 2026-12-18 — BIC-09: navigate directly to an exact saved diff match
 
 A one-based match number jumps within the bound saved search and retains its query, file, side, case and context. Invalid numbers do not act; the search does not open source files or apply changes. Actual saved snapshot and wiring tests: 93/93 versus 91/93. Native WinUI and live editor review NOT RUN.

@@ -47,6 +47,19 @@ class ChatIncognitoRequestTest {
     }
 
     @Test
+    fun onlyPrivatePromptBodiesAreMarkedNonReplayable() {
+        val request = ChatCompletionRequest(messages = messages)
+        val privateTurn = client.buildRequest(request, null, null, incognito = true)
+        val savedTurn = client.buildRequest(request, "saved", null, incognito = false)
+        val privateBody = requireNotNull(privateTurn.body)
+        val ordinaryBody = requireNotNull(savedTurn.body)
+        assertTrue(privateBody.isOneShot())
+        assertFalse(ordinaryBody.isOneShot())
+        assertEquals(ordinaryBody.contentType(), privateBody.contentType())
+        assertEquals(privateBody.contentLength(), Buffer().also(privateBody::writeTo).size)
+    }
+
+    @Test
     fun privateRequestRejectsAttachmentsAndExplicitProvidersWithoutFallback() {
         val withImage = ChatCompletionRequest(messages = listOf(ChatCompletionMessage("user", "Image",
             listOf(ChatImageContent("example.png", "image/png", "AA==")))))

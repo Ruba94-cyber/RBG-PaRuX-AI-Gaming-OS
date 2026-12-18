@@ -20,8 +20,10 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSink
 
 /** The reviewed request was refused before any call could be enqueued. */
 internal class ChatStreamNotEnqueuedException : Exception()
@@ -103,7 +105,15 @@ class ChatStreamClient(private val okHttp: Call.Factory, private val endpoint: S
         projectId?.takeUnless { incognito }?.trim()?.takeIf { it.isNotEmpty() }?.let {
             fields["skillParameters"] = JsonObject(mapOf(PROJECT_SCOPE_PARAMETER to JsonPrimitive(it)))
         }
-        val body = JsonObject(fields).toString().toRequestBody("application/json".toMediaType())
+        val jsonBody = JsonObject(fields).toString().toRequestBody("application/json".toMediaType())
+        // A private turn may already have reached local inference. Do not let
+        // OkHttp replay its text after an ambiguous failure or HTTP follow-up.
+        val body = if (incognito) object : RequestBody() {
+            override fun contentType() = jsonBody.contentType()
+            override fun contentLength() = jsonBody.contentLength()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) = jsonBody.writeTo(sink)
+        } else jsonBody
         val path = if (incognito) "/api/v1/chat/incognito/completions" else "/api/v1/chat/completions"
         return Request.Builder()
             .url(endpoint.trimEnd('/') + path)
