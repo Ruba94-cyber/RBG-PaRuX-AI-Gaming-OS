@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-16: distinguish observed duration from exact completion
+
+Actual status presenter and owner-view wiring passed 15/15 focused checks versus 14/15. Ranking, saved measurements and AUTO are unchanged; live Core, native WinUI and GPU NOT RUN.
+
+Base `d3f7cbba5`.
+
 ## 2026-12-18 — Playnite import: preserve cumulative play time and actual last activity
 
 Focused replay passed 31/31 versus 22/31, including exact reviewed dispatch with disposable title storage and the existing import-receipt regressions. Real Playnite/LiteDB, hosted endpoint, Windows and controller acceptance NOT RUN.

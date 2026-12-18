@@ -15,10 +15,17 @@ internal static class CandidateEvaluationStatusText
         if (status.DecodeTokensPerSecond is double decode && double.IsFinite(decode) && decode > 0)
             metrics.Add("measured decode " + decode.ToString("F1", CultureInfo.InvariantCulture) + " tok/s");
         if (status.CompletionMilliseconds is double completion && double.IsFinite(completion) && completion > 0)
-            metrics.Add(status.CompletionLatencyIsLowerBound == true
-                // A capped sample stopped at the answer-token bound: the true completion time is longer.
-                ? "completion ≥ " + completion.ToString("F0", CultureInfo.InvariantCulture) + " ms (capped answer, lower bound)"
-                : "completion " + completion.ToString("F0", CultureInfo.InvariantCulture) + " ms");
+        {
+            string milliseconds = completion.ToString("F0", CultureInfo.InvariantCulture) + " ms";
+            metrics.Add(status.CompletionLatencyIsLowerBound switch
+            {
+                true => "completion ≥ " + milliseconds + " (capped answer, lower bound)",
+                false => "completion " + milliseconds,
+                // Older evidence can contain timing without a recorded finish reason.
+                // Keep the observation visible without presenting it as exact completion.
+                null => "observed duration " + milliseconds + " (completion unconfirmed)"
+            });
+        }
         return metrics.Count == 0 ? string.Empty : " · " + string.Join(" · ", metrics);
     }
 

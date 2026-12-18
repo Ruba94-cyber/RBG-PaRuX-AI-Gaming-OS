@@ -13,10 +13,25 @@ public sealed class CandidateEvaluationStatusTextTests
         {
             TimeToFirstTokenMilliseconds = 48.25,
             DecodeTokensPerSecond = 83.26,
-            CompletionMilliseconds = 514.6
+            CompletionMilliseconds = 514.6,
+            CompletionLatencyIsLowerBound = false
         });
 
         Assert.Equal(" · TTFT 48 ms · measured decode 83.3 tok/s · completion 515 ms", text);
+    }
+
+    [Theory]
+    [InlineData(true, "completion ≥ 515 ms (capped answer, lower bound)")]
+    [InlineData(false, "completion 515 ms")]
+    [InlineData(null, "observed duration 515 ms (completion unconfirmed)")]
+    public void Only_explicit_uncapped_evidence_can_claim_exact_completion(bool? lowerBound, string expected)
+    {
+        var status = new CandidateEvaluationJobStatus
+        {
+            CompletionMilliseconds = 514.6,
+            CompletionLatencyIsLowerBound = lowerBound
+        };
+        Assert.Equal(" · " + expected, CandidateEvaluationStatusText.FormatMetrics(status));
     }
 
     [Fact]
@@ -91,6 +106,7 @@ public sealed class CandidateEvaluationStatusTextTests
         Assert.True(begin >= 0 && end > begin);
         var method = view[begin..end];
         Assert.Contains("CandidateEvaluationStatusText.FormatTrace(status, StartItalian)", method);
+        Assert.Contains("CandidateEvaluationStatusText.FormatMetrics(status)", method);
         Assert.DoesNotContain("ModelDownloadClient", method);
     }
 
