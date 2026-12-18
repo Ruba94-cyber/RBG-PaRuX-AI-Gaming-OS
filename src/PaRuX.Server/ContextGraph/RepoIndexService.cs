@@ -1379,7 +1379,7 @@ public sealed class RepoIndexService
         @"^\s*(?:pub\s+)?mod\s+([A-Za-z_]\w*)\s*;", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
     // A package or type wildcard cannot establish a leaf-file dependency.
     // Admit only an entire simple explicit import, not a matching prefix.
-    private const string JvmExplicitImportPrefix = @"^\s*import\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)";
+    private const string JvmExplicitImportPrefix = @"^\s*import\s+([A-Za-z_]\w*(?:[ \t]*\.[ \t]*[A-Za-z_]\w*)+)";
     private static readonly Regex JavaExplicitImport = new(
         JvmExplicitImportPrefix + @"\s*;\s*(?://.*)?$", RegexOptions.Compiled | RegexOptions.NonBacktracking);
     // A Java static import names an owner type, whether it selects one
@@ -1583,7 +1583,7 @@ public sealed class RepoIndexService
             catch (RegexMatchTimeoutException) { continue; }
             if (!match.Success || match.Groups.Count < 2) continue;
             string spec = (extension == ".rb" ? match.Groups["path"] : match.Groups[1]).Value.Trim();
-            if (extension == ".java" && spec.AsSpan().IndexOfAny(' ', '\t') >= 0)
+            if ((extension is ".java" or ".kt") && spec.AsSpan().IndexOfAny(' ', '\t') >= 0)
                 spec = spec.Replace(" ", string.Empty, StringComparison.Ordinal).Replace("\t", string.Empty, StringComparison.Ordinal);
             if (seen.Add(spec)) specs.Add(spec);
             if (specs.Count >= MaximumImportSpecsPerFile) break;

@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-10: index spaced Java and Kotlin explicit imports
+
+Exact qualified imports with horizontal dot spacing now resolve to the existing owner; Kotlin aliases, case, malformed syntax and excluded package wildcards retain existing behavior. Topology-only refresh preserves IDs and manual links. Actual index and isolated SQLite replay: 32/32 versus 30/32. Native editor, LSP, 50k benchmark and full build NOT RUN.
+
+Base `4e9646e0f`.
+
 ## 2026-12-18 — Authorized downloads: require whole managed artifact responses
 
 The shared whole-file pinned downloader rejects partial or nonfinal HTTP success before reading content. Exact size, SHA-256 and publication checks are unchanged. Actual downloader with inert HTTP and disposable file tests: 24/24 versus 21/24. Real network, Windows and runtime installation NOT RUN.

@@ -108,7 +108,7 @@ public sealed class JvmImportTopologyTests : IDisposable
         Assert.Contains(_graph.GetNeighborhood(caller.Id)!.OutgoingRelations, relation => relation.Id == owner.Id);
 
         sql.CommandText = "SELECT epoch FROM semantic_jvm_import_topology WHERE alias='fixture';";
-        Assert.Equal(6L, sql.ExecuteScalar());
+        Assert.Equal(7L, sql.ExecuteScalar());
         Assert.Equal(0, Assert.Single(reopened.Sync(_request).Repositories).ChangedFiles);
         Assert.Empty(projected);
     }
@@ -173,7 +173,7 @@ public sealed class JvmImportTopologyTests : IDisposable
         Assert.Contains(_graph.GetNeighborhood(caller.Id)!.OutgoingRelations, relation => relation.Id == owner.Id);
 
         sql.CommandText = "SELECT epoch FROM semantic_jvm_import_topology WHERE alias='fixture';";
-        Assert.Equal(6L, sql.ExecuteScalar());
+        Assert.Equal(7L, sql.ExecuteScalar());
     }
 
     [Theory]
@@ -387,6 +387,44 @@ public sealed class JvmImportTopologyTests : IDisposable
         Write("other/Utility.java", "class Utility {}");
         Assert.False(Assert.Single(reopened.Sync(_request).Repositories).FullRebuild);
         Assert.Empty(Imports(importer));
+        Assert.Contains(_graph.GetNeighborhood(caller.Id)!.OutgoingRelations, relation => relation.Id == owner.Id);
+    }
+
+    [Theory]
+    [InlineData(".java", "import demo . Wanted; // keep")]
+    [InlineData(".kt", "import demo \t. Wanted as Alias // keep")]
+    public void Spaced_explicit_import_backfills_without_replacing_entities(string extension, string statement)
+    {
+        string importer = "Caller" + extension, target = "Wanted" + extension;
+        Write(importer, statement + "\nimport demo . Wildcard . *;\nimport demo . Wrong Case;\nclass Caller {}");
+        Write(target, "class Wanted {}");
+        Write("Wildcard" + extension, "class Wildcard {}");
+        Write("WrongCase" + extension, "class WrongCase {}");
+        Sync();
+        var caller = File(importer);
+        var wanted = File(target);
+        var symbol = Declaration(importer, "Caller");
+        foreach (var edge in Imports(importer)) Assert.True(_graph.DeleteRelation(edge.Id));
+        var owner = AddOwnerLink(caller, wanted.Id);
+
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Path.Combine(_state, "semantic-index-v2.db"), Pooling = false }.ToString());
+        db.Open();
+        using var sql = db.CreateCommand();
+        sql.CommandText = "UPDATE semantic_jvm_import_topology SET epoch = 6 WHERE alias='fixture';";
+        Assert.Equal(1, sql.ExecuteNonQuery());
+
+        var projected = new List<string>();
+        _projector.AfterFileProjectedForTest = projected.Add;
+        var reopened = new SemanticIndexV2Service(_state, _projector);
+        var report = Assert.Single(reopened.Sync(_request).Repositories);
+        Assert.False(report.FullRebuild);
+        Assert.Equal(0, report.ChangedFiles);
+        Assert.Empty(projected);
+        Assert.Equal(caller.Id, File(importer).Id);
+        Assert.Equal(wanted.Id, File(target).Id);
+        Assert.Equal(symbol.Id, Declaration(importer, "Caller").Id);
+        Assert.Equal(wanted.Id, Assert.Single(Imports(importer)).ToEntityId);
         Assert.Contains(_graph.GetNeighborhood(caller.Id)!.OutgoingRelations, relation => relation.Id == owner.Id);
     }
 

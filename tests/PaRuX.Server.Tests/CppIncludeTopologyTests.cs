@@ -120,7 +120,7 @@ public sealed class CppIncludeTopologyTests : IDisposable
             ("semantic_javascript_topology", 6),
             ("semantic_typescript_topology", 1),
             ("semantic_python_topology", 3),
-            ("semantic_jvm_import_topology", 6),
+            ("semantic_jvm_import_topology", 7),
             ("semantic_rust_module_topology", 2),
         ];
         foreach ((string table, int epoch) in witnesses)
