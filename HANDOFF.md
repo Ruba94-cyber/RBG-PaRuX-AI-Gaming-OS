@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-11: refuse nonpositive exact input token counts
+
+The input-count API falls back to the existing estimate and basis when the runtime returns zero or a negative number. Independent exact endpoint extraction with in-memory ASP.NET response: 10/10 versus 8/10. Real tokenizer, provider and Windows NOT RUN.
+
+Base `ab246a3a0`.
+
 ## 2026-12-18 — BIC-16: isolate ambiguous optional publisher ranking fields
 
 Exact duplicate optional recency or popularity fields no longer discard independently verified file metadata. Identity, architecture and permission checks remain unchanged. Independent source-linked discovery replay: 43/43 versus 41/43 with inert HTTP. Live provider, Windows, exact Use and AUTO NOT RUN.

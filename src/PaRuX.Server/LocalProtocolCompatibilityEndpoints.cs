@@ -311,8 +311,8 @@ public static partial class LocalProtocolCompatibilityEndpoints
         ArgumentNullException.ThrowIfNull(tryCountRenderedPromptAsync);
 
         int? tokenizerCount = await tryCountRenderedPromptAsync(normalized, cancellationToken).ConfigureAwait(false);
-        int count = tokenizerCount ?? EstimateInputTokens(normalized);
-        bool exact = tokenizerCount.HasValue;
+        bool exact = tokenizerCount is > 0;
+        int count = exact ? tokenizerCount.GetValueOrDefault() : EstimateInputTokens(normalized);
         string basis = exact
             ? nameof(RuntimeTokenCounter.CountBasis.Tokenizer)
             : nameof(RuntimeTokenCounter.CountBasis.Estimated);

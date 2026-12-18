@@ -45,11 +45,14 @@ public sealed class ProtocolInputTokenCountTests
         Assert.Contains("lookup", tokenizer.LastPayload["tools"]!.ToJsonString(), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task Missing_runtime_count_returns_and_labels_the_existing_estimate()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task Missing_or_nonpositive_runtime_count_returns_and_labels_the_existing_estimate(int? count)
     {
         JsonObject normalized = CreateNormalizedRequest();
-        var tokenizer = new FakeRuntimeTokenizer(null);
+        var tokenizer = new FakeRuntimeTokenizer(count);
         var context = new DefaultHttpContext();
         using var responseStream = new MemoryStream();
         context.Response.Body = responseStream;
