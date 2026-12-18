@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-08: keep OpenDocument heading citations on their slides
+
+Actual OpenDocument extraction from disposable ZIP fixtures passed 12/12 versus 10/12 on the baseline. Hidden-slide ordinals and in-slide nesting are preserved. Native Windows, a live index refresh and end-to-end RAG NOT RUN.
+
+Base `879518b65`.
+
 ## 2026-12-18 — BIC-16: re-attest Simple Trending batch results after shortlist
 
 Actual client service focused replay passed 162/162 versus 159/162 before the change. Receipt re-observation is sequential; it does not create durable proof or new authority. Live Core, model evaluation and native WinUI/GPU NOT RUN.

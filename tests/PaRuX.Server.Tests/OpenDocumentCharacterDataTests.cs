@@ -70,6 +70,31 @@ public sealed class OpenDocumentCharacterDataTests : IDisposable
     }
 
     [Theory]
+    [InlineData(".odp")]
+    [InlineData(".otp")]
+    public void Heading_paths_never_inherit_hierarchy_from_a_previous_slide(string extension)
+    {
+        var document = Extract(extension, """
+            <office:presentation>
+              <draw:page><text:h text:outline-level="1">Prior title</text:h></draw:page>
+              <draw:page presentation:visibility="hidden"><text:h text:outline-level="1">Hidden title</text:h></draw:page>
+              <draw:page><text:h text:outline-level="2">Independent title</text:h>
+                <text:h text:outline-level="3">Nested detail</text:h>
+                <text:p>Visible detail.</text:p>
+              </draw:page>
+            </office:presentation>
+            """);
+
+        Assert.Equal(new[]
+        {
+            "slide 1, § Prior title",
+            "slide 3, § Independent title",
+            "slide 3, § Independent title > Nested detail"
+        }, document.Segments.Select(segment => segment.Position.Describe()));
+        Assert.Contains("Visible detail.", document.FullText);
+    }
+
+    [Theory]
     [InlineData(".odt", "content.xml", "content.xml")]
     [InlineData(".ods", "content.xml", "Content.xml")]
     [InlineData(".odp", "CONTENT.XML", "content.xml")]

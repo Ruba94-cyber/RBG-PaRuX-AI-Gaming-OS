@@ -486,6 +486,7 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
                             if (!empty) excludedSubtreeDepth = xr.Depth;
                             continue;
                         }
+                        if (presentation) stack = new HeadingStack();
                         sink.Section(null);
                         sink.Slide = slide;
                     }
