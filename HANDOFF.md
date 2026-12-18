@@ -1,3 +1,9 @@
+## 2026-12-18 — Preserve the Ollama thinking-to-answer stream transition
+
+An upstream event can carry the last visible reasoning fragment and the first answer fragment together. Keep the two separate native frames and emit them in the order expected by the official Ollama streaming examples (https://docs.ollama.com/capabilities/thinking#stream-the-reasoning-trace). Chat and Generate preserve enabled or suppressed thinking, answer text and probabilities, and terminal metadata. Actual managed translator and extracted production SSE pump: 79/79 independently replayed versus 75/79 on the starting translator. Live clients, inference, real provider transport, GPU and Windows remain NOT RUN.
+
+Base `9c917ab23`.
+
 ## 2026-12-18 — Reject an obsolete signed update before transfer
 
 The existing download action authenticates the reviewed envelope first, then admits only a canonical ProductVersion strictly newer than the running application before staging or HTTP. This is separate from the elevated helper's check of the installation. Actual managed AppUpdateClient and signed-update sources with inert host collaborators: 9/9 scoped cases, independently replayed; the prior entry lacks the action-level guard. No real transfer, signing, MSI execution, elevation or Windows acceptance was run.

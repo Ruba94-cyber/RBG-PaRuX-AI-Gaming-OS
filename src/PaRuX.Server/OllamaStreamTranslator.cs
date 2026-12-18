@@ -155,15 +155,18 @@ internal sealed class OllamaStreamTranslator : Stream
                 throw new IOException(OllamaLogprobs.Unavailable);
         }
 
-        if (parsed.Content is { Length: > 0 } || parsed.Logprobs is { Count: > 0 })
-        {
-            WroteAnyContent = true;
-            await WriteFrameAsync(parsed.Content ?? string.Empty, thinking: null, done: false, cancellationToken, parsed.Logprobs).ConfigureAwait(false);
-        }
+        // The provider can put the last reasoning fragment and the first
+        // answer fragment in one delta. Native clients switch on the first
+        // content frame, so emit the still-separate thinking frame first.
         if (_includeThinking && parsed.Thinking is { Length: > 0 })
         {
             WroteAnyContent = true;
             await WriteFrameAsync(string.Empty, parsed.Thinking, done: false, cancellationToken).ConfigureAwait(false);
+        }
+        if (parsed.Content is { Length: > 0 } || parsed.Logprobs is { Count: > 0 })
+        {
+            WroteAnyContent = true;
+            await WriteFrameAsync(parsed.Content ?? string.Empty, thinking: null, done: false, cancellationToken, parsed.Logprobs).ConfigureAwait(false);
         }
         return _toolProposals != null || parsed.DoneReason is null ? SseSignal.None : SseSignal.Finish;
     }

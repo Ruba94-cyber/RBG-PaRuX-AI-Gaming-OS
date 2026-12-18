@@ -72,14 +72,55 @@ public sealed class OllamaStreamAssistantDeltaTests
         using var first = JsonDocument.Parse(lines[0]);
         using var second = JsonDocument.Parse(lines[1]);
         using var last = JsonDocument.Parse(lines[2]);
-        Assert.Equal("caffè", generate ? first.RootElement.GetProperty("response").GetString()
-            : first.RootElement.GetProperty("message").GetProperty("content").GetString());
-        var thinking = generate ? second.RootElement : second.RootElement.GetProperty("message");
+        var thinking = generate ? first.RootElement : first.RootElement.GetProperty("message");
         Assert.Equal("ragionamento", thinking.GetProperty("thinking").GetString());
+        Assert.Equal("caffè", generate ? second.RootElement.GetProperty("response").GetString()
+            : second.RootElement.GetProperty("message").GetProperty("content").GetString());
         Assert.True(last.RootElement.GetProperty("done").GetBoolean());
         Assert.Equal("stop", last.RootElement.GetProperty("done_reason").GetString());
         Assert.Equal(12, last.RootElement.GetProperty("prompt_eval_count").GetInt32());
         Assert.Equal(3, last.RootElement.GetProperty("eval_count").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task Mixed_provider_delta_keeps_the_native_thinking_to_answer_transition(bool generate, bool includeThinking)
+    {
+        using var output = new MemoryStream();
+        using var translator = new OllamaStreamTranslator(output, "example-model", generate, includeThinking,
+            includeLogprobs: true, requestedTopLogprobs: null);
+        string events = Event("""{"delta":{"reasoning_content":"start"}}""")
+            + Event("""{"delta":{"content":"first","reasoning_content":"end"},"logprobs":{"content":[{"token":"first","logprob":-0.1}]}}""")
+            + Event("""{"delta":{"content":" second"},"logprobs":{"content":[{"token":" second","logprob":-0.2}]},"finish_reason":"stop"}""")
+            + "data: [DONE]\n\n";
+        await FeedAsync(events, translator);
+        await translator.WriteDoneAsync(CancellationToken.None);
+        string[] lines = Encoding.UTF8.GetString(output.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(includeThinking ? 5 : 3, lines.Length);
+        using var first = JsonDocument.Parse(lines[0]);
+        if (includeThinking)
+        {
+            using var lastThinking = JsonDocument.Parse(lines[1]);
+            Assert.Equal("start", NativeText(first.RootElement).GetProperty("thinking").GetString());
+            Assert.Equal("end", NativeText(lastThinking.RootElement).GetProperty("thinking").GetString());
+            Assert.False(lastThinking.RootElement.TryGetProperty("logprobs", out _));
+            Assert.Equal(string.Empty, NativeText(lastThinking.RootElement).GetProperty(generate ? "response" : "content").GetString());
+        }
+
+        using var firstAnswer = JsonDocument.Parse(lines[includeThinking ? 2 : 0]);
+        Assert.Equal("first", NativeText(firstAnswer.RootElement).GetProperty(generate ? "response" : "content").GetString());
+        Assert.False(NativeText(firstAnswer.RootElement).TryGetProperty("thinking", out _));
+        Assert.Equal("first", firstAnswer.RootElement.GetProperty("logprobs")[0].GetProperty("token").GetString());
+        using var lastAnswer = JsonDocument.Parse(lines[^2]);
+        Assert.Equal(" second", NativeText(lastAnswer.RootElement).GetProperty(generate ? "response" : "content").GetString());
+        using var terminal = JsonDocument.Parse(lines[^1]);
+        Assert.True(terminal.RootElement.GetProperty("done").GetBoolean());
+        Assert.Equal("stop", terminal.RootElement.GetProperty("done_reason").GetString());
+
+        JsonElement NativeText(JsonElement frame) => generate ? frame : frame.GetProperty("message");
     }
 
     private static string Event(string choice) => "data: {\"choices\":[" + choice + "]}\n\n";
