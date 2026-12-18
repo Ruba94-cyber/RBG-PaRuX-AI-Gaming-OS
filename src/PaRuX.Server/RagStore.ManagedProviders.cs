@@ -31,6 +31,23 @@ public sealed partial class RagStore
         if (embedding.BaselineFallback && reranker.BaselineFallback)
             return RetrieveBaseline();
 
+        return await RetrieveWithResolvedProvidersAsync(queryText, maxResults, embedding, reranker,
+            cancellationToken).ConfigureAwait(false);
+
+        List<RagChunkMatch> RetrieveBaseline()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            List<RagChunkMatch> results = RetrieveCore(queryText, maxResults, keywordOnly: false, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            return results;
+        }
+    }
+
+    internal async Task<List<RagChunkMatch>> RetrieveWithResolvedProvidersAsync(
+        string queryText, int maxResults, ResolvedRetrievalEmbeddingProvider embedding,
+        ResolvedRetrievalRerankerProvider reranker, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         string[] queryWords = Tokenize(queryText);
         float[]? queryEmbedding = null;
         if (embedding.IsAvailable)
@@ -45,7 +62,15 @@ public sealed partial class RagStore
             catch { queryEmbedding = null; }
         }
 
+        // An adapter may report an I/O fault after cancellation instead of
+        // throwing OperationCanceledException. Do not enter the fallback scan.
+        cancellationToken.ThrowIfCancellationRequested();
+        if (queryEmbedding == null && queryWords.Length == 0) return new();
+
         bool providerSpecific = !embedding.BaselineFallback;
+        List<Row> LoadQueryRows() => providerSpecific
+            ? LoadEnabledRowsForProvider(embedding.Identity, cancellationToken)
+            : LoadEnabledRows(includeEmbeddings: queryEmbedding != null, cancellationToken);
         List<Row> rows;
         if (queryEmbedding != null)
         {
@@ -54,23 +79,27 @@ public sealed partial class RagStore
                     queryEmbedding,
                     queryWords,
                     maxResults)
-                ?? (providerSpecific ? LoadEnabledRowsForProvider(embedding.Identity) : LoadEnabledRows());
+                ?? LoadQueryRows();
         }
         else
         {
-            rows = providerSpecific ? LoadEnabledRowsForProvider(embedding.Identity) : LoadEnabledRows();
+            rows = LoadQueryRows();
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         List<RagChunkMatch> candidates;
         if (queryEmbedding == null)
         {
-            if (queryWords.Length == 0) return new();
             candidates = rows
-                .Select(row => new RagChunkMatch
+                .Select(row =>
                 {
-                    Content = row.Content,
-                    FilePath = row.FilePath,
-                    Score = Overlap(queryWords, Tokenize(row.Content))
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return new RagChunkMatch
+                    {
+                        Content = row.Content,
+                        FilePath = row.FilePath,
+                        Score = Overlap(queryWords, Tokenize(row.Content))
+                    };
                 })
                 .Where(match => match.Score > 0)
                 .OrderByDescending(match => match.Score)
@@ -83,6 +112,7 @@ public sealed partial class RagStore
             var scored = new List<(RagChunkMatch Match, double Score)>();
             foreach (Row row in rows)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 int overlap = queryWords.Length > 0 ? Overlap(queryWords, Tokenize(row.Content)) : 0;
                 float? similarity = row.Embedding != null
                     && string.Equals(row.EmbeddingProviderKey, providerKey, StringComparison.Ordinal)
@@ -105,14 +135,6 @@ public sealed partial class RagStore
 
         return await ApplyResolvedRerankerAsync(
             queryText, candidates, maxResults, reranker, cancellationToken).ConfigureAwait(false);
-
-        List<RagChunkMatch> RetrieveBaseline()
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            List<RagChunkMatch> results = RetrieveCore(queryText, maxResults, keywordOnly: false, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            return results;
-        }
     }
 
     internal static async Task<List<RagChunkMatch>> ApplyResolvedRerankerAsync(

@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-08: honor cancellation before managed search fallback
+
+Managed search observes caller cancellation before fallback, between provider-specific rows and during scoring. A keyword-only fallback without searchable terms no longer opens the index. Exact extracted retrieval replay: 11/11 versus 8/11 against inert SQLite admission. Native-inference and ANN operations are not preempted; live RAG, Windows and full build NOT RUN.
+
+Base `ab071e52a`.
+
 ## 2026-12-18 — BIC-13: keep private launch details out of prewarm status
 
 Unexpected synchronous and asynchronous ComfyUI prewarm failures now expose a fixed outcome; known launch outcomes, cooldown and timing remain unchanged. Actual service/coordinator with inert launches: 24/24 versus 22/24. Live launch, Windows, physical GPU and 4B eviction NOT RUN.

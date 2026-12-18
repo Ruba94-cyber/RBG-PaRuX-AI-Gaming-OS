@@ -174,11 +174,13 @@ WHERE s.enabled = 1 AND {ReadableDocumentSql};";
         }
     }
 
-    private List<Row> LoadEnabledRowsForProvider(RetrievalEmbeddingIdentity identity)
+    private List<Row> LoadEnabledRowsForProvider(RetrievalEmbeddingIdentity identity, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var rows = new List<Row>();
         lock (Gate)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             using SqliteConnection connection = Open();
             EnsureEmbeddingSideTableSchema(connection);
             using SqliteCommand command = connection.CreateCommand();
@@ -197,7 +199,14 @@ WHERE s.enabled = 1 AND {ReadableDocumentSql};";
             command.Parameters.AddWithValue("$provider", identity.StableKey);
             command.Parameters.AddWithValue("$dimensions", identity.Dimensions);
             using SqliteDataReader reader = command.ExecuteReader();
-            while (reader.Read()) rows.Add(ReadProviderRow(reader, identity));
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                bool hasRow = reader.Read();
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!hasRow) break;
+                rows.Add(ReadProviderRow(reader, identity));
+            }
         }
         return rows;
     }
