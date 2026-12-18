@@ -3,7 +3,7 @@
 .SYNOPSIS
   Check encoded video size, average frame rate, decoded frame count and stream
   duration against an independently recorded render plan. -RequireAudio also
-  checks one AAC or ALAC audio stream, encoded bounds and gaps between decoded samples.
+  checks one AAC or ALAC audio stream, encoded bounds, decoded sample coverage and gaps.
   -RequireFrameCadence checks every decoded video presentation timestamp.
   -ExpectedSha256 also requires the independently recorded clip digest before decoding.
 .EXAMPLE
@@ -242,6 +242,7 @@ try {
             startMatches = $false
             endMatches = $false
             continuityMatches = $false
+            decodedCoverageMatches = $false
         }
         if ($audioStreams.Count -eq 1) {
             $audio = $audioStreams[0]
@@ -271,6 +272,11 @@ try {
             $continuity = Test-AudioContinuity $audioResult['frames'] $audioFrames $audioBase $sampleRate
             $audioEvidence.continuityMatches = $continuity.matches
             $audioEvidence.continuity = $continuity
+            # A container can give a short packet a long presentation duration.
+            # Require enough decoded samples for the plan, allowing the existing
+            # one-video-frame shortfall. Do not treat codec padding as overrun.
+            $audioEvidence.decodedCoverageMatches = (
+                [decimal]$continuity.decodedSamples * $Fps -ge [decimal]($Frames - 1) * $sampleRate)
             $audioEvidence.durationTicks = $audioTicks
             $audioEvidence.timeBaseNumerator = $audioBase.numerator
             $audioEvidence.timeBaseDenominator = $audioBase.denominator
@@ -320,6 +326,7 @@ try {
         $report.checks.audioStart = $audioEvidence.startMatches
         $report.checks.audioEnd = $audioEvidence.endMatches
         $report.checks.audioContinuity = $audioEvidence.continuityMatches
+        $report.checks.audioDecodedCoverage = $audioEvidence.decodedCoverageMatches
     }
     if ($RequireFrameCadence) {
         $report.observed.cadence = $cadenceEvidence

@@ -1,3 +1,9 @@
+## 2026-12-18 — Check decoded audio coverage in the existing video evidence tool
+
+An optional encoded-audio pass requires the existing bound/time/cadence checks and enough actual decoded samples. A one-second container duration over 0.1 seconds of decoded samples no longer passes; the exact one-video-frame lower allowance remains valid. The local synthetic FFmpeg/ffprobe suite passed 26/26, including the reproduced false positive; both scripts parsed and release-plan contracts passed 7/7. No native Windows/ComfyUI generation or perceptual sync was verified.
+
+Base `906a660f6`.
+
 ## 2026-12-18 — Make the opt-in Chat STL probe verify the exact emitted mesh
 
 The existing native UI test no longer trusts just the signed header count and length. It reads one bounded local sample, checks complete nonempty triangles and exact production topology, and saves the same validated bytes by exclusive creation. Eleven scoped synthetic/source cases passed vs three on base; whole C# syntax and exact UI/server Compile link inventory verified, and release-plan contracts passed 7/7. This does not certify design, target dimensions, base, printability, native inference or Windows; those were NOT RUN.
