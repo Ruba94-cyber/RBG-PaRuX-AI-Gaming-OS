@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-07: isolate concurrent MSI staging attempts and retain prior verified output
+
+Each attempt reserves one random sibling with CreateNew and cleans only its own pending file. The signed verifier and final name stay unchanged, and cancellation is rechecked after verification before replacement. Independent exact extracted staging and real portable-file/digest fixture replay: 5/5 vs 2/5 exact base behavior. Native Windows sharing, live HTTP, MSI elevation/install/signing and release NOT RUN.
+
+Base `4f7d2721a`.
+
 ## 2026-12-18 — BIC-16: do not certify ambiguous publisher identity or ranks
 
 The broad feed does not look up objects with ambiguous identifier fields. Exact candidate details refuse ambiguous identity and declared architecture; optional ranking ambiguity is displayed as unknown without invalidating independent file proof. Independent actual discovery replay with inert HTTP: 55/55 vs 47/55 exact base. Live publisher, download, hardware, SHA-at-Use and AUTO NOT RUN.

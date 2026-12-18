@@ -344,17 +344,16 @@ namespace PaRuX.Services
                 PaRuX.Contracts.PaRuXDataRoot.Path, "updates", "app");
             Directory.CreateDirectory(updateRoot);
             string finalPath = Path.Combine(updateRoot, fileName);
-            string pendingPath = Path.Combine(updateRoot, ".pending-" + fileName);
+            return await StageVerifiedMsiAsync(finalPath, WritePackageAsync,
+                (path, token) => MsiAppUpdatePackage.VerifyPackageAsync(path, manifest, token), ct).ConfigureAwait(false);
 
-            try
+            async Task WritePackageAsync(Stream target, CancellationToken token)
             {
-                if (File.Exists(pendingPath)) File.Delete(pendingPath);
-
                 string? githubToken = ReadGitHubUpdateToken();
                 using HttpRequestMessage request = CreateAssetDownloadRequest(
                     browserUrl, release.InstallerAssetApiUrl, githubToken);
                 using HttpResponseMessage response = await DownloadHttp.SendAsync(
-                    request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                    request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
                     throw new InvalidDataException(
                         "MSI download returned HTTP " + (int)response.StatusCode
@@ -366,40 +365,58 @@ namespace PaRuX.Services
                 if (contentLength.HasValue && contentLength.Value != manifest.PackageSizeBytes)
                     throw new InvalidDataException("GitHub MSI Content-Length does not match the signed manifest.");
 
-                await using Stream source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                await using Stream source = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+                byte[] buffer = new byte[1024 * 1024];
+                long downloaded = 0;
+                while (true)
+                {
+                    int read = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), token).ConfigureAwait(false);
+                    if (read == 0) break;
+                    downloaded += read;
+                    if (downloaded > manifest.PackageSizeBytes
+                        || downloaded > SignedAppUpdateVerifier.MaximumPackageBytes)
+                        throw new InvalidDataException("MSI download exceeded the signed size bound.");
+                    await target.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
+                    progress?.Report(new AppUpdateDownloadProgress
+                    {
+                        BytesDownloaded = downloaded,
+                        TotalBytes = manifest.PackageSizeBytes
+                    });
+                }
+                await target.FlushAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        // Separate desktop processes can stage the same version. Never clear a
+        // previous caller's pending file, and do not delete the verified final
+        // copy before moving a newly verified sibling into place.
+        internal static async Task<string> StageVerifiedMsiAsync(string finalPath,
+            Func<Stream, CancellationToken, Task> populate, Func<string, CancellationToken, Task> verify,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            string pendingPath = Path.Combine(Path.GetDirectoryName(finalPath)!,
+                ".pending-" + Guid.NewGuid().ToString("N") + "-" + Path.GetFileName(finalPath));
+            bool owned = false;
+            try
+            {
                 await using (var target = new FileStream(
                     pendingPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1024 * 1024,
                     FileOptions.Asynchronous | FileOptions.SequentialScan))
                 {
-                    byte[] buffer = new byte[1024 * 1024];
-                    long downloaded = 0;
-                    while (true)
-                    {
-                        int read = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
-                        if (read == 0) break;
-                        downloaded += read;
-                        if (downloaded > manifest.PackageSizeBytes
-                            || downloaded > SignedAppUpdateVerifier.MaximumPackageBytes)
-                            throw new InvalidDataException("MSI download exceeded the signed size bound.");
-                        await target.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-                        progress?.Report(new AppUpdateDownloadProgress
-                        {
-                            BytesDownloaded = downloaded,
-                            TotalBytes = manifest.PackageSizeBytes
-                        });
-                    }
-                    await target.FlushAsync(ct).ConfigureAwait(false);
+                    owned = true;
+                    await populate(target, ct).ConfigureAwait(false);
                 }
-
-                await MsiAppUpdatePackage.VerifyPackageAsync(pendingPath, manifest, ct).ConfigureAwait(false);
-                if (File.Exists(finalPath)) File.Delete(finalPath);
-                File.Move(pendingPath, finalPath);
+                await verify(pendingPath, ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                File.Move(pendingPath, finalPath, overwrite: true);
+                owned = false;
                 return finalPath;
             }
-            catch
+            finally
             {
-                try { if (File.Exists(pendingPath)) File.Delete(pendingPath); } catch { }
-                throw;
+                if (owned)
+                    try { File.Delete(pendingPath); } catch { }
             }
         }
 
