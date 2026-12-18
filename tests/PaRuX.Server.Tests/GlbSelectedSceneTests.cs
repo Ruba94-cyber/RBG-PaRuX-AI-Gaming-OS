@@ -134,11 +134,24 @@ public sealed class GlbSelectedSceneTests
         Assert.Equal(10f, GlbMeshConverter.ParseGlb(source).Positions.Min(v => v.X));
     }
 
-    private static byte[] MakeGlb(string scenes, string nodes)
+    [Theory]
+    [InlineData(""" "skin":0, """, "")]
+    [InlineData(""" "weights":[1], """, "")]
+    [InlineData(""" "extensions":{"EXT_mesh_gpu_instancing":{"attributes":{"TRANSLATION":0}}}, """, "")]
+    [InlineData("", """ ,"targets":[{"POSITION":0}] """)]
+    public void Selected_scene_does_not_present_unapplied_geometry_as_exact(string node, string primitive)
+    {
+        byte[] source = MakeGlb(""" "scenes":[{"nodes":[0]}], """,
+            $$""" "nodes":[{ {{node}} "mesh":0}], """, primitive);
+        Assert.Throws<InvalidDataException>(() => LocalGlbPreview.Read(source));
+        Assert.Throws<InvalidDataException>(() => GlbMeshConverter.ParseGlb(source));
+    }
+
+    private static byte[] MakeGlb(string scenes, string nodes, string primitive = "")
     {
         byte[] json = Encoding.UTF8.GetBytes($$"""
             {"asset":{"version":"2.0"},{{scenes}}{{nodes}}
-            "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],
+            "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1{{primitive}}}]}],
             "buffers":[{"byteLength":44}],"bufferViews":[{"buffer":0,"byteLength":36},
             {"buffer":0,"byteOffset":36,"byteLength":6}],
             "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},

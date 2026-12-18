@@ -183,6 +183,8 @@ public static class GlbMeshConverter
                     : ModeTriangles;
                 if (mode is not (ModeTriangles or ModeTriangleStrip or ModeTriangleFan))
                     continue;
+                if (root.TryGetProperty("scenes", out _) && prim.TryGetProperty("targets", out _))
+                    throw new InvalidDataException("A selected GLB mesh uses unsupported morph targets.");
 
                 if (!prim.TryGetProperty("attributes", out JsonElement attrs) || attrs.ValueKind != JsonValueKind.Object)
                     throw new InvalidDataException("Mesh primitive is missing 'attributes'.");
@@ -410,6 +412,10 @@ public static class GlbMeshConverter
             }
             JsonElement node = nodesEl[nodeIndex];
             if (hasScenes && node.ValueKind != JsonValueKind.Object) throw InvalidHierarchy();
+            if (hasScenes && (node.TryGetProperty("skin", out _) || node.TryGetProperty("weights", out _)
+                || (node.TryGetProperty("extensions", out JsonElement extensions)
+                    && extensions.ValueKind == JsonValueKind.Object && extensions.TryGetProperty("EXT_mesh_gpu_instancing", out _))))
+                throw new InvalidDataException("A selected GLB node uses unsupported deformation or instancing.");
             Matrix4x4 local = hasScenes ? ReadSelectedNodeTransform(node) : ReadNodeTransform(node);
             Matrix4x4 world = local * parentTransform;
             if (node.TryGetProperty("mesh", out JsonElement meshIdxEl))

@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-13: refuse unapplied deformation in exact GLB preview
+
+Selected-scene paths now refuse unsupported deformation and GPU instancing before returning exact dimensions. Independent source-linked preview and conversion fixtures: 53/53 versus 49/53. Native WinUI, actual renderer and saved copies NOT RUN.
+
+Base `57c224de3`.
+
 ## 2026-12-18 — Playnite: refuse incomplete hot-plug display rows
 
 The TV observation gate and final live check treat missing display information as unknown, not as an absence or a trigger. Independent managed gate replay: 127/127 versus 125/127 at the start. Native Windows display, TV hot-plug and Playnite launch NOT RUN.
