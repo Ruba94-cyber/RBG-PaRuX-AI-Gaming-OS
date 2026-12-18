@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: decline contradictory completion counts in candidate speed evidence
+
+The local candidate text measurement parser no longer certifies contradictory completion subsets. Missing/null detail fields and supported zero placeholders remain compatible. Independent exact parser and production reader replay of framing cases and saved captures: 142/142 vs 136/142 exact base. Native GPU/model performance, inference, promotion, SHA-at-Use and AUTO NOT RUN.
+
+Base `76b26d250`.
+
 ## 2026-12-18 — BIC-08: automate the portable archive portion of the paired Incognito checklist
 
 The opt-in offline helper checks only explicitly authorized synthetic archive markers in bounded in-memory logical SQLite rows. Missing controls never prove privacy, observed private markers fail, and output contains no paths, markers or history. Independent real synthetic SQLite/ZIP CLI tests 6/6; existing paired V3 assessor 12/12. Actual export, restore, Windows and physical pair NOT RUN.

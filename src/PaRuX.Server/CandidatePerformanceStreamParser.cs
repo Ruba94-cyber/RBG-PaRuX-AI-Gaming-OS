@@ -23,13 +23,14 @@ internal sealed class CandidatePerformanceStreamParser
 {
     private static readonly string[] FrameFields = ["error", "model", "object", "choices", "timings", "usage", "system_fingerprint"];
     private static readonly string[] ChoiceFields = ["index", "delta", "message", "text"];
-    private static readonly string[] UsageFields = ["prompt_tokens", "completion_tokens", "total_tokens", "prompt_tokens_details"];
+    private static readonly string[] UsageFields = ["prompt_tokens", "completion_tokens", "total_tokens", "prompt_tokens_details", "completion_tokens_details"];
+    private static readonly string[] CompletionDetailFields = ["reasoning_tokens", "audio_tokens", "rejected_prediction_tokens"];
     private static readonly string[] TimingFields = ["prompt_n", "prompt_ms", "predicted_n", "predicted_ms", "cache_n"];
 
     private readonly string _alias;
     private readonly int _maxTokens;
     private string _finishReason = "";
-    private int? _observedUsageCompletionTokens;
+    private int? _observedUsageCompletionTokens, _observedReasoningTokens;
     private int? _observedUsagePromptTokens, _observedUsageTotalTokens;
     private int? _observedUsageCachedTokens, _observedTimingCachedTokens;
     private bool _finishedUsagePromptCount, _finishedUsageTotalCount, _finishedCacheCount;
@@ -97,7 +98,8 @@ internal sealed class CandidatePerformanceStreamParser
             throw PerformanceStreamException.Create("stream_incomplete", "Incomplete local performance stream.");
         // "length" is a valid deterministic end only when generation stopped exactly at the workload's
         // max_tokens bound and the server's own usage and timings frames agree; anything else is untrusted.
-        if (_observedUsageCompletionTokens is int reported && reported != _generatedTokens)
+        if ((_observedUsageCompletionTokens is int reported && reported != _generatedTokens)
+            || (_observedReasoningTokens is int reasoning && reasoning >= _generatedTokens))
             throw UsageDisagrees();
         if (_finishReason == "length"
             && (!_sawTerminalUsageCompletionTokens || _generatedTokens != _maxTokens))
@@ -290,6 +292,21 @@ internal sealed class CandidatePerformanceStreamParser
                 if (HasCaseAlias(details, "cached_tokens")) throw AmbiguousMeasurement();
                 _finishedCacheCount |= ObserveUsageCount(details, "cached_tokens", 0, ref _observedUsageCachedTokens) && _finished;
             }
+            if (HasNonNull(usage, "completion_tokens_details", out JsonElement completionDetails))
+            {
+                if (completionDetails.ValueKind != JsonValueKind.Object
+                    || HasCaseAlias(completionDetails, CompletionDetailFields))
+                    throw AmbiguousMeasurement();
+                if (HasNonNull(completionDetails, "reasoning_tokens", out _))
+                    ObserveUsageCount(completionDetails, "reasoning_tokens", 0, ref _observedReasoningTokens);
+
+                // This benchmark witnesses one visible text answer, not audio
+                // or tokens from rejected speculative output. Absent/null/zero
+                // fields remain compatible with runtimes that omit details.
+                if (HasUnsupportedOutputCount(completionDetails, "audio_tokens")
+                    || HasUnsupportedOutputCount(completionDetails, "rejected_prediction_tokens"))
+                    throw UsageDisagrees();
+            }
             if (ObserveUsageCount(usage, "completion_tokens", 1, ref _observedUsageCompletionTokens))
                 _sawTerminalUsageCompletionTokens |= hasTerminalUsage;
         }
@@ -314,6 +331,10 @@ internal sealed class CandidatePerformanceStreamParser
                 (promptTokens, promptMilliseconds, generatedTokens, decodeMilliseconds);
         }
     }
+
+    private static bool HasUnsupportedOutputCount(JsonElement details, string field) =>
+        HasNonNull(details, field, out JsonElement count)
+        && (count.ValueKind != JsonValueKind.Number || !count.TryGetInt32(out int tokens) || tokens != 0);
 
     private static bool ObserveUsageCount(JsonElement usage, string name, int minimum, ref int? observed)
     {

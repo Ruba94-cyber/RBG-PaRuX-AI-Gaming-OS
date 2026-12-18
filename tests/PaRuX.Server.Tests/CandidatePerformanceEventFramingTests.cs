@@ -623,6 +623,38 @@ public sealed class CandidatePerformanceEventFramingTests
         return parser.Complete(50);
     }
 
+    [Theory]
+    [InlineData("\"reasoning_tokens\":50", "usage_timings_disagree")]
+    [InlineData("\"reasoning_tokens\":49", "usage_timings_disagree")]
+    [InlineData("\"audio_tokens\":1", "usage_timings_disagree")]
+    [InlineData("\"rejected_prediction_tokens\":1", "usage_timings_disagree")]
+    [InlineData("\"Reasoning_Tokens\":null", "stream_invalid")]
+    public void Contradictory_completion_subsets_cannot_certify_visible_text(string details, string code)
+    {
+        string captured = Capture(Stop);
+        const string anchor = "\"usage\":{";
+        int start = captured.LastIndexOf(anchor, StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string crossed = captured.Insert(start + anchor.Length, "\"completion_tokens_details\":{" + details + "},");
+        Assert.Equal(code, PerformanceStreamException.CodeOf(Assert.Throws<InvalidDataException>(() => Parse(crossed))));
+    }
+
+    [Fact]
+    public void Matching_reasoning_counts_and_empty_unrepresented_subsets_preserve_measurement()
+    {
+        const string details = "{\"reasoning_tokens\":3,\"audio_tokens\":0,\"rejected_prediction_tokens\":null}";
+        string captured = WithFinishUsage(Stop, "stop", "{\"completion_tokens_details\":" + details + "}");
+        int start = captured.LastIndexOf("\"usage\":{", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        captured = captured.Insert(start + "\"usage\":{".Length, "\"completion_tokens_details\":" + details + ",");
+        Assert.Equal(49, Parse(captured).GeneratedTokens);
+        string changed = captured.Replace(details, "{\"reasoning_tokens\":4}", StringComparison.Ordinal);
+        int last = changed.LastIndexOf("{\"reasoning_tokens\":4}", StringComparison.Ordinal);
+        changed = changed.Remove(last, "{\"reasoning_tokens\":4}".Length).Insert(last, details);
+        Assert.Equal("usage_timings_disagree", PerformanceStreamException.CodeOf(
+            Assert.Throws<InvalidDataException>(() => Parse(changed))));
+    }
+
     private static string WithFinishUsage(string file, string finishReason, string usage) =>
         Capture(file).Replace("data: {\"choices\":[{\"finish_reason\":\"" + finishReason + "\"",
             "data: {\"usage\":" + usage + ",\"choices\":[{\"finish_reason\":\"" + finishReason + "\"",
