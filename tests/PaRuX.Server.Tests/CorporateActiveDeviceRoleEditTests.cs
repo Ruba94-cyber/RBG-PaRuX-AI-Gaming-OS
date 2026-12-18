@@ -8,6 +8,7 @@ public sealed class CorporateActiveDeviceRoleEditTests
 {
     private const string Id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     private const string Other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    private static readonly string PairingRevision = new('c', 32);
     private const string Principal = "device:" + Id;
     private static readonly DateTime Created = new(2026, 1, 2, 12, 0, 0, DateTimeKind.Utc);
 
@@ -49,15 +50,18 @@ public sealed class CorporateActiveDeviceRoleEditTests
                 Assert.Equal(Id, review.PairingId);
                 Assert.Equal(Created, review.CreatedUtc);
                 Assert.True(review.IsValid());
-                return Task.FromResult(new CorporateDeviceAccessExplanation(review.ReviewId, false, reads.Count == 1 ? before : after));
+                return Task.FromResult(new CorporateDeviceAccessExplanation(review.ReviewId, false, reads.Count == 1 ? before : after)
+                { PairingRevision = PairingRevision, RoleRevision = reads.Count == 1 && previous is not null ? new string('a', 64) : null });
             },
-            (principal, role, expected, _) =>
+            (request, _) =>
             {
                 Assert.Single(reads);
                 Assert.Equal(0, writes++);
-                Assert.Equal(Principal, principal);
-                Assert.Equal(target, role);
-                Assert.Equal(previous ?? PrincipalRoles.Blocked, expected);
+                Assert.Equal(reads[0], request.Pairing);
+                Assert.Equal(PairingRevision, request.PairingRevision);
+                Assert.Equal(target, request.Role);
+                Assert.Equal(before, request.ExpectedDecision);
+                Assert.Equal(previous is not null ? new string('a', 64) : null, request.ExpectedRevision);
                 return Task.FromResult<List<PrincipalRoleEntry>>([Rule(target), Rule(target, "device:" + Other)]);
             }, () => true, default));
         Assert.Equal(1, writes);
@@ -77,7 +81,16 @@ public sealed class CorporateActiveDeviceRoleEditTests
         Assert.False(await Viewer().ApplyAsync(
             (review, _) => Task.FromResult(new CorporateDeviceAccessExplanation(
                 foreign ? Other : review.ReviewId, expired, observed)),
-            (_, _, _, _) => throw new InvalidOperationException("Stale review must not write."), () => true, default));
+            (_, _) => throw new InvalidOperationException("Stale review must not write."), () => true, default));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("unrecognized-review")]
+    public async Task Legacy_or_malformed_pairing_observations_never_use_an_unconditional_write(string? revision) =>
+        Assert.False(await Viewer().ApplyAsync(
+            (review, _) => Task.FromResult(new CorporateDeviceAccessExplanation(
+                review.ReviewId, false, CorporateDevicePolicyDecision.DefaultBlock) { PairingRevision = revision }),
+            (_, _) => throw new InvalidOperationException("No fallback write."), () => true, default));
 
     [Theory]
     [InlineData("foreign-put")]
@@ -97,13 +110,13 @@ public sealed class CorporateActiveDeviceRoleEditTests
                 if (++reads == 1)
                 {
                     oldNonce = review.ReviewId;
-                    return Task.FromResult(new CorporateDeviceAccessExplanation(review.ReviewId, false, CorporateDevicePolicyDecision.DefaultBlock));
+                    return Task.FromResult(new CorporateDeviceAccessExplanation(review.ReviewId, false, CorporateDevicePolicyDecision.DefaultBlock) { PairingRevision = PairingRevision });
                 }
                 return Task.FromResult(new CorporateDeviceAccessExplanation(damage switch { "foreign-post" => Other, "post-returned-before-nonce" => oldNonce!, _ => review.ReviewId },
                     damage == "expired-post", damage == "changed-role-post"
                         ? CorporateDevicePolicyDecision.ExplicitBlock : CorporateDevicePolicyDecision.ExplicitViewer));
             },
-            (_, _, _, _) =>
+            (_, _) =>
             {
                 writes++;
                 List<PrincipalRoleEntry> result = damage switch
@@ -134,9 +147,9 @@ public sealed class CorporateActiveDeviceRoleEditTests
             {
                 if (++reads == 1 && retireAt == 1 || reads == 2 && retireAt == 3) current = false;
                 return Task.FromResult(new CorporateDeviceAccessExplanation(review.ReviewId, false, reads == 1
-                    ? CorporateDevicePolicyDecision.DefaultBlock : CorporateDevicePolicyDecision.ExplicitViewer));
+                    ? CorporateDevicePolicyDecision.DefaultBlock : CorporateDevicePolicyDecision.ExplicitViewer) { PairingRevision = PairingRevision });
             },
-            (_, _, _, _) =>
+            (_, _) =>
             {
                 writes++;
                 if (retireAt == 2) current = false;

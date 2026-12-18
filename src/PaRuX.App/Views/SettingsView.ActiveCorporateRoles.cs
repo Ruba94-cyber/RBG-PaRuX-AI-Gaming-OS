@@ -55,10 +55,10 @@ public sealed partial class SettingsView
             {
                 if (edit is not null)
                     confirmed = await edit.ApplyAsync(OwnerRecordsClient.Current.ReviewCorporateDeviceAsync,
-                        (principal, target, previous, ct) =>
+                        (request, ct) =>
                         {
                             attemptedWrite = true;
-                            return OwnerRecordsClient.Current.SetRoleAsync(principal, target, previous, ct);
+                            return OwnerRecordsClient.Current.SetReviewedCorporateDeviceRoleAsync(request, ct);
                         }, Owns, lifetime.Token);
             }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }

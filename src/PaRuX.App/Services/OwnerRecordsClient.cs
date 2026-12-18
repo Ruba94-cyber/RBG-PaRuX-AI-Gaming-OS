@@ -131,6 +131,10 @@ namespace PaRuX.Services
             {
                 PrincipalId = principalId, Role = role, ExpectedCurrentRole = expectedCurrentRole
             }, ct);
+        public Task<List<PrincipalRoleEntry>> SetReviewedCorporateDeviceRoleAsync(
+            SetReviewedCorporateDeviceRoleRequest request, CancellationToken ct) =>
+            Send<List<PrincipalRoleEntry>>(HttpMethod.Put, SetReviewedCorporateDeviceRoleRequest.Route, request, ct);
+
         private static readonly System.Text.Json.JsonSerializerOptions DeviceReviewJson =
             new(System.Text.Json.JsonSerializerDefaults.Web) { AllowDuplicateProperties = false, MaxDepth = 4 };
 

@@ -203,24 +203,32 @@ public sealed class PrincipalRoleStore
         if (!_corporate || remote.ObserveReviewedDevice(review) is not { } before) return null;
         string principal = "device:" + review.PairingId;
         CorporateDevicePolicyDecision decision;
+        string? revision = null;
         lock (_gate)
         {
             if (!_healthy) decision = CorporateDevicePolicyDecision.UnreadablePolicy;
-            else decision = _items.FirstOrDefault(row => row.PrincipalId == principal)?.Role switch
+            else
             {
-                null => CorporateDevicePolicyDecision.DefaultBlock,
-                PrincipalRoles.Blocked => CorporateDevicePolicyDecision.ExplicitBlock,
-                PrincipalRoles.Viewer => CorporateDevicePolicyDecision.ExplicitViewer,
-                PrincipalRoles.Operator => CorporateDevicePolicyDecision.ExplicitOperator,
-                _ => CorporateDevicePolicyDecision.Unknown
-            };
+                var current = _items.FirstOrDefault(row => row.PrincipalId == principal);
+                decision = CorporateDecision(current);
+                if (current is not null) revision = RevisionOf(current);
+            }
         }
         // Do not nest store locks. The same recorded expiry and registry
         // revision must bracket the policy read; neither is a live connection.
         if (decision == CorporateDevicePolicyDecision.Unknown || remote.ObserveReviewedDevice(review) != before)
             return null;
-        return new(review.ReviewId, before.Expired, decision);
+        return new(review.ReviewId, before.Expired, decision) { RoleRevision = revision, PairingRevision = before.RegistryRevision };
     }
+
+    private static CorporateDevicePolicyDecision CorporateDecision(PrincipalRoleEntry? current) => current?.Role switch
+    {
+        null => CorporateDevicePolicyDecision.DefaultBlock,
+        PrincipalRoles.Blocked => CorporateDevicePolicyDecision.ExplicitBlock,
+        PrincipalRoles.Viewer => CorporateDevicePolicyDecision.ExplicitViewer,
+        PrincipalRoles.Operator => CorporateDevicePolicyDecision.ExplicitOperator,
+        _ => CorporateDevicePolicyDecision.Unknown
+    };
 
     internal CorporateUnpairedDeviceRules? ReviewUnpairedDeviceRules(RemoteAccessService remote) =>
         ReviewUnpairedDeviceRules(remote.CaptureRoleReviewPairings, remote.IsRoleReviewPairingRevisionCurrent);
@@ -370,7 +378,15 @@ public sealed class PrincipalRoleStore
     internal string? SetAsDesktopOwner(string principalId, string role, string? expectedCurrentRole = null) =>
         SetCore(principalId, role, desktopAuthorized: true, expectedCurrentRole: expectedCurrentRole);
 
-    private string? SetCore(string principalId, string role, bool desktopAuthorized, string? expectedCurrentRole = null)
+    internal string? SetReviewedCorporateDeviceRole(RemoteAccessService remote, SetReviewedCorporateDeviceRoleRequest request)
+    {
+        if (!_corporate || !request.IsValid()) return "Invalid reviewed Corporate device role.";
+        return SetCore("device:" + request.Pairing.PairingId, request.Role, desktopAuthorized: true,
+            reviewed: request, remote: remote);
+    }
+
+    private string? SetCore(string principalId, string role, bool desktopAuthorized, string? expectedCurrentRole = null,
+        SetReviewedCorporateDeviceRoleRequest? reviewed = null, RemoteAccessService? remote = null)
     {
         if (!ValidPrincipal(principalId)) return "Roles apply to a paired device or browser session.";
         if (!PrincipalRoles.IsValid(role)) return "Role must be operator, viewer or blocked.";
@@ -384,10 +400,17 @@ public sealed class PrincipalRoleStore
             if (!_healthy) return "Role policy is unreadable. Restore a valid policy file and restart Core before changing roles.";
             previous = RoleOfLocked(key);
             if (expectedCurrentRole is not null && expectedCurrentRole != previous) return StaleRole;
+            if (reviewed is not null)
+            {
+                var current = _items.FirstOrDefault(row => row.PrincipalId == key);
+                if (CorporateDecision(current) != reviewed.ExpectedDecision ||
+                    (current is null ? null : RevisionOf(current)) != reviewed.ExpectedRevision)
+                    return StaleRole;
+            }
             bool effectiveRoleChanged = previous != role;
             bool explicitOwnerBlock = desktopAuthorized && role == PrincipalRoles.Blocked
                 && !_items.Any(item => item.PrincipalId == key);
-            if (!effectiveRoleChanged && !explicitOwnerBlock) return null;
+            if (!effectiveRoleChanged && !explicitOwnerBlock) return reviewed is null ? null : StaleRole;
             var next = _items.Where(e => e.PrincipalId != key).ToList();
             // Always retain an explicit blocked role, including in Corporate,
             // so that moving the data root to Standard cannot remove a denial.
@@ -396,7 +419,14 @@ public sealed class PrincipalRoleStore
                 if (next.Count >= MaximumEntries) return "At most " + MaximumEntries + " role entries.";
                 next.Add(new PrincipalRoleEntry { PrincipalId = key, Role = role, GrantedUtc = DateTime.UtcNow });
             }
-            if (!Persist(next)) return "The role could not be saved.";
+            bool pairingChanged = false;
+            if (!Persist(next, publishWithMembership: reviewed is null ? null : publish =>
+            {
+                bool exact = remote!.ConfirmActiveRolePairing(reviewed.Pairing, reviewed.PairingRevision, publish);
+                pairingChanged = !exact;
+                return exact;
+            }))
+                return pairingChanged ? StaleRole : "The role could not be saved.";
             if (desktopAuthorized && effectiveRoleChanged)
                 _pendingRoleAudit.Enqueue(new(key, previous, role, InitiallyReady: true));
             else if (_corporate && explicitOwnerBlock)

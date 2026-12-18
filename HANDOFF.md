@@ -1,3 +1,9 @@
+## 2026-12-18 — Bind active Corporate role writes to the reviewed pairing and policy
+
+Reuse the staged role commit and its lock order. Under the role gate, compare the pre-write review's exact explicit/default decision and rule revision; around final publication only, check the exact healthy, unexpired pairing registry generation and creation identity. Detach and audit remain outside the pairing gate. The desktop uses a distinct owner-only route and never falls back to the legacy write; existing generic handling is unchanged. This covers the pre-write review, not the initial displayed list or crash durability. Exact role store, registry, managed edit and temporary fixture files: 56/56 independently replayed; baseline generic write passes only one of seven comparable concurrent-change cases. Real HTTP hosting, WinUI and physical Corporate pairing remain NOT RUN.
+
+Base `05aa86d54`.
+
 ## 2026-12-18 — Keep Playnite controller selection bound to its first image path
 
 The first fully qualified, lexically normalized image path binds the observed game PID and start generation under the tracked Playnite root. A contradictory or currently unreadable image path is not a controller candidate; no profile is selected through that observation. Previously unknown paths can bind on the first qualified read, and a distinct generation still owns separate evidence. Ordinary Gaming, restoration and the existing immediate controller receipt checks are unchanged. Source-linked tracker and inert process fixtures: 52/52 independently replayed versus 50/52 on the starting tracker. Native Windows, real process observations, Playnite and physical controller remain NOT RUN.

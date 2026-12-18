@@ -571,6 +571,21 @@ public sealed class RemoteAccessService
         }
     }
 
+    // Role gate precedes pairing gate; publish only the already-staged role file.
+    // No callbacks, in-flight detachment or audit run under the pairing gate.
+    internal bool ConfirmActiveRolePairing(CorporateDeviceAccessReview review, string? revision, Action publish)
+    {
+        lock (_gate)
+        {
+            if (!review.IsValid() || revision != _pairingReviewRevision || !CanReviewPairingRegistry()) return false;
+            PairedDevice? selected = _document.Devices.SingleOrDefault(row => row.Id == review.PairingId);
+            if (selected is null || selected.CreatedUtc.Kind != DateTimeKind.Utc ||
+                selected.CreatedUtc != review.CreatedUtc || IsExpired(selected, _utcNow())) return false;
+            publish();
+            return true;
+        }
+    }
+
     private bool CanReviewPairingRegistry()
     {
         if (_unreadableReason is not null || _document.Devices.Count > CorporateExpiredPairingInventory.MaxPairings)

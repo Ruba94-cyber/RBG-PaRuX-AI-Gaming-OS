@@ -12,7 +12,6 @@ internal sealed class CorporateActiveDeviceRoleEdit
 {
     private readonly string _id;
     private readonly DateTime _createdUtc;
-    private readonly string _expectedRole;
     private readonly CorporateDevicePolicyDecision _expectedDecision;
     private readonly string _requestedRole;
     private readonly CorporateDevicePolicyDecision _requestedDecision;
@@ -24,7 +23,6 @@ internal sealed class CorporateActiveDeviceRoleEdit
     {
         _id = device.Id;
         _createdUtc = device.CreatedUtc;
-        _expectedRole = savedRole ?? PrincipalRoles.Blocked;
         _expectedDecision = savedRole is null ? CorporateDevicePolicyDecision.DefaultBlock : Decision(savedRole);
         _requestedRole = requestedRole;
         _requestedDecision = Decision(requestedRole);
@@ -47,7 +45,7 @@ internal sealed class CorporateActiveDeviceRoleEdit
 
     internal async Task<bool> ApplyAsync(
         Func<CorporateDeviceAccessReview, CancellationToken, Task<CorporateDeviceAccessExplanation>> read,
-        Func<string, string, string, CancellationToken, Task<List<PrincipalRoleEntry>>> write,
+        Func<SetReviewedCorporateDeviceRoleRequest, CancellationToken, Task<List<PrincipalRoleEntry>>> write,
         Func<bool> isCurrent, CancellationToken ct)
     {
         bool Owns()
@@ -61,9 +59,12 @@ internal sealed class CorporateActiveDeviceRoleEdit
         CorporateDeviceAccessExplanation old = await read(before, ct);
         if (!Owns() || !Matches(old, before, _expectedDecision)) return false;
 
-        // Core's existing owner-only PUT compares the effective role. This preceding
-        // exact pairing review is a separate point-in-time check, not an atomic grant.
-        List<PrincipalRoleEntry> changed = await write(Principal, _requestedRole, _expectedRole, ct);
+        var request = new SetReviewedCorporateDeviceRoleRequest(before, old.PairingRevision, _expectedDecision, old.RoleRevision, _requestedRole);
+        if (!request.IsValid()) return false;
+
+        // Only the dedicated route can save against a reviewed pairing and exact role revision.
+        // An older Core never receives an unconditional fallback write.
+        List<PrincipalRoleEntry> changed = await write(request, ct);
         if (!Owns() || !LocalDeviceBlockPolicy.ConfirmsRoleChange(changed, Principal, _requestedRole)) return false;
 
         CorporateDeviceAccessReview after = Review();

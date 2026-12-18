@@ -237,6 +237,18 @@ public static class ProductV2Endpoints
         app.MapPut("/api/v2/roles", (SetPrincipalRoleRequest request, PrincipalRoleStore roles, HttpContext context) =>
             SetPrincipalRole(request, roles, context)).RequireDesktopOwner();
 
+        app.MapPut(SetReviewedCorporateDeviceRoleRequest.Route, (
+            SetReviewedCorporateDeviceRoleRequest request, PrincipalRoleStore roles, RemoteAccessService remote, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (!CorporateMode.IsActive || !DesktopOwnerRouteExtensions.IsDesktopOwner(context))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            string? error = roles.SetReviewedCorporateDeviceRole(remote, request);
+            if (error == PrincipalRoleStore.StaleRole)
+                return Results.Conflict(new { error, code = "review_changed" });
+            return error is null ? Results.Ok(roles.List()) : Results.BadRequest(new { error });
+        }).RequireDesktopOwner();
+
         app.MapGet("/api/v2/audit", (int? limit, HttpContext context) =>
         {
             context.Response.Headers.CacheControl = "no-store";

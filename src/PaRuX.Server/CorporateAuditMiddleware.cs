@@ -167,6 +167,7 @@ internal static class CorporateAuditMiddleware
         // Existing semantic events remain. These record the HTTP outcome even on refusal.
         ["POST /api/v2/roles/unpaired-grants/block"] = "role.unpaired_grant.block.request",
         ["PUT /api/v2/roles"] = "role.request",
+        ["PUT " + SetReviewedCorporateDeviceRoleRequest.Route] = "role.reviewed_active_device.request",
         ["POST /api/v1/internet"] = "internet.request",
         ["POST /api/v1/apikeys"] = "apikey.create.request",
         ["DELETE /api/v1/apikeys/{id}"] = "apikey.revoke.request"
