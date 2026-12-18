@@ -63,19 +63,24 @@ internal static class VideoStartImageHeader
                 position += 2;
                 continue;
             }
-            if (marker == 0xD9) return null; // end of image before any frame header
+            if (marker is 0xD9 or 0xDA) return null; // end of image or scan before any frame header
 
-            // Start-of-frame markers, excluding DHT (C4), JPG (C8) and DAC (CC).
+            int length = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(position + 2, 2));
+            if (length < 2 || length > data.Length - position - 2) return null;
+
+            // SOF dimensions are only evidence when the complete declared frame
+            // segment, including its component table, fits the observed header.
+            // Start-of-frame markers exclude DHT (C4), JPG (C8) and DAC (CC).
             if (marker is >= 0xC0 and <= 0xCF && marker is not (0xC4 or 0xC8 or 0xCC))
             {
-                if (position + 9 > data.Length) return null;
+                if (length < 11) return null;
+                int components = data[position + 9];
+                if (components == 0 || length != 8 + 3 * components) return null;
                 int height = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(position + 5, 2));
                 int width = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(position + 7, 2));
                 return new ImageInfo(width, height, "jpeg", ".jpg");
             }
 
-            int length = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(position + 2, 2));
-            if (length < 2) return null;
             position += 2 + length;
         }
         return null;

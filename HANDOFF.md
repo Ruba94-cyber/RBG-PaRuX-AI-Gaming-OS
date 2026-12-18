@@ -1,3 +1,9 @@
+## 2026-12-18 — Verify complete JPEG frame metadata before using its dimensions
+
+The existing shared JPEG reader refuses incomplete frame segments, contradictory component counts or a scan preceding the frame. Valid baseline/progressive header examples and PNG/WebP behavior are preserved. Fifteen scoped exact source-linked cases passed vs nine on base; both full C# files parsed cleanly and release-plan contracts passed 7/7. No actual user image, pixel decoding, device or native rendering ran.
+
+Base `a34779cf8`.
+
 ## 2026-12-18 — Bind Android release badging to the exact PaRuX package identity
 
 The existing release verifier checks a successful aapt2 exit and one canonical package row containing the release ID, version name and code. Repeated or aliased identity fields are refused and ordinary optional fields are preserved. Seventeen inert parser/wiring checks and three complete PowerShell syntax checks passed, as did 7/7 release-plan contracts. The existing native test shim now emits the stable ID. No Windows SDK, APK execution, install, signing or publication ran.
