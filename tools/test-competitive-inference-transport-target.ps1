@@ -185,6 +185,18 @@ public static class PaRuXCompetitiveTargetFixture
             : !result.Success && !result.VisibleTimingComplete && !result.Comparable && result.WinnerCompletionTokens == 0;
     }
 
+    public static bool RefusesNonWholeSuccess(int statusCode, bool contentRange)
+    {
+        var content = new ProbeContent();
+        if (contentRange)
+            content.Headers.TryAddWithoutValidation("Content-Range", "bytes 0-19/200");
+        var response = new HttpResponseMessage((System.Net.HttpStatusCode)statusCode) { Content = content };
+        var result = Invoke(response);
+        return content.Reads == 0 && !result.Success && !result.Comparable
+            && !result.VisibleTimingComplete && result.WinnerCompletionTokens == 0
+            && result.InconclusiveReason == "configured benchmark target did not return a whole HTTP 200 response";
+    }
+
     public static bool ContentStreamAcquisitionIsBounded()
     {
         var content = new PendingStreamContent();
@@ -250,6 +262,9 @@ $cases = [ordered]@{
     '400 cannot read or expose the failed response body' = [PaRuXCompetitiveTargetFixture]::RefusesErrorWithoutReadingBody(400)
     '429 cannot read or expose the failed response body' = [PaRuXCompetitiveTargetFixture]::RefusesErrorWithoutReadingBody(429)
     '503 cannot read or expose the failed response body' = [PaRuXCompetitiveTargetFixture]::RefusesErrorWithoutReadingBody(503)
+    '206 cannot supply a whole benchmark receipt' = [PaRuXCompetitiveTargetFixture]::RefusesNonWholeSuccess(206, $false)
+    '202 cannot supply a whole benchmark receipt' = [PaRuXCompetitiveTargetFixture]::RefusesNonWholeSuccess(202, $false)
+    '200 with Content-Range cannot supply a whole benchmark receipt' = [PaRuXCompetitiveTargetFixture]::RefusesNonWholeSuccess(200, $true)
     'success-body stream acquisition cannot outlive the benchmark deadline' = [PaRuXCompetitiveTargetFixture]::ContentStreamAcquisitionIsBounded()
     'a stalled success-body line cannot certify a win' = [PaRuXCompetitiveTargetFixture]::ContentLineReadIsBounded()
     'direct exact receipt remains comparable' = [PaRuXCompetitiveTargetFixture]::RetainsDirectReceipt()

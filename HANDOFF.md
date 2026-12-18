@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-03: reject incomplete successful benchmark responses
+
+Partial or nonfinal HTTP success cannot contribute a benchmark receipt, even when the response appears syntactically complete. The exact production transport compiled and executed in PowerShell with inert HTTP: 20/20 versus 17/20. Live provider, Windows and matched physical benchmark NOT RUN.
+
+Base `d07df9562`.
+
 ## 2026-12-18 — BIC-05: require explicit canonical buffered tool arguments
 
 The Ollama translator refuses missing arguments and case-ambiguous proposal fields. A valid explicit empty object, offered function names and exact IDs still round-trip. Actual buffered translator and managed streaming/format regressions: 225/225 versus 219/225. Full SSE pump, live callers/runtime, WinUI and Windows NOT RUN.

@@ -507,6 +507,17 @@ public static class PaRuXCompetitiveHttpBench
                             return result;
                         }
 
+                        if (response.StatusCode != System.Net.HttpStatusCode.OK
+                            || response.Content.Headers.Contains("Content-Range"))
+                        {
+                            // A syntactically complete receipt from a partial response does
+                            // not attest the complete result of the requested inference.
+                            result.InconclusiveReason = "configured benchmark target did not return a whole HTTP 200 response";
+                            result.Error = "HTTP " + statusCode + ": benchmark response was not a whole result";
+                            result.EndToEndMs = watch.Elapsed.TotalMilliseconds;
+                            return result;
+                        }
+
                         // Allow an optional UTF-8 preamble, but never switch encodings
                         // or repair invalid bytes that could corrupt benchmark evidence.
                         using (Stream stream = await response.Content.ReadAsStreamAsync(timeout.Token)
