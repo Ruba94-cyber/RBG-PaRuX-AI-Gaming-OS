@@ -471,9 +471,12 @@ public static class ModelDiscoverPolicy
             || entry.BackendStatus != "ready" || !IsRunnable(entry.Fit) || entry.LocalFile is not { } binding
             || candidates is null || ResolveBoundInstalledFile(binding, inventory) is not { SplitSet: null } local
             || local.Provenance is not { IntegrityStatus: "verified" } pin
+            || !SafeShortlistFileName(local.FileName) || !GgufFileNaming.IsSinglePrimaryTextWeight(local.FileName)
+            || string.IsNullOrEmpty(pin.RepoFilePath) || !GgufFileNaming.IsSinglePrimaryTextWeight(pin.RepoFilePath)
+            || !string.Equals(pin.RepoFilePath.Split('/')[^1], local.FileName, StringComparison.Ordinal)
             || pin.SizeBytes != local.SizeBytes || pin.FileLastWriteUtc != local.LastWriteTimeUtc
             || !IsCanonicalDigest(pin.ExpectedSha256) || pin.ComputedSha256 != pin.ExpectedSha256
-            || string.IsNullOrEmpty(pin.PinnedSourceUrl) || string.IsNullOrEmpty(pin.RepoFilePath)
+            || string.IsNullOrEmpty(pin.PinnedSourceUrl)
             || string.IsNullOrEmpty(pin.RepoId) || pin.RepoId != entry.RepoId
             || ModelRevisionIdentity.Normalize(pin.Revision) is not { } revision || revision != pin.Revision)
             return null;

@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: align individual speed eligibility with exact publisher identity
+
+Discover refuses auxiliary and split-looking files and local basenames that differ from the publisher leaf. Independent focused policy replay: 40/40 versus 34/40. Broader isolated policy replay: 289/292 versus 283/292, with three identical baseline assertion failures; not a full suite certificate. No provider, native profiling, exact Use or AUTO run.
+
+Base `eed91078d`.
+
 ## 2026-12-18 — Incognito: refuse hidden predecessors in desktop retained writes
 
 Desktop branch preservation now checks the existing row's privacy boundary before deserializing it. Ordinary retained predecessors and new conversations remain supported. Independent replay of the exact previous-load method and privacy parser against isolated SQLite: 11/11 versus 8/11 previously. Native history UI, portable backups and physical device pairing NOT RUN.

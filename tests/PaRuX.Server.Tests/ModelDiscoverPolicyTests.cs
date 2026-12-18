@@ -834,6 +834,26 @@ public sealed class ModelDiscoverPolicyTests
     }
 
     [Theory]
+    [InlineData("weights/model.gguf", "model.gguf", true)]
+    [InlineData("weights/drafting/model.gguf", "model.gguf", true)]
+    [InlineData("weights/draft/model.gguf", "model.gguf", false)]
+    [InlineData("weights/mtp/model.gguf", "model.gguf", false)]
+    [InlineData("weights/model-00001-of-00002.gguf", "model-00001-of-00002.gguf", false)]
+    [InlineData("weights/model-mmproj.gguf", "model-mmproj.gguf", false)]
+    [InlineData("weights/model.gguf", "another.gguf", false)]
+    [InlineData("weights/model.gguf", "MODEL.gguf", false)]
+    public void Individual_speed_requires_the_exact_publisher_primary_leaf(string path, string name, bool expected)
+    {
+        var (entry, model, candidate) = SpeedFixture();
+        candidate.RepoFilePath = model.Provenance!.RepoFilePath = path;
+        candidate.PinnedUrl = model.Provenance.PinnedSourceUrl = $"https://huggingface.co/{candidate.RepoId}/resolve/{candidate.Revision}/{path}";
+        model.FileName = name;
+        model.FilePath = "models/" + name;
+        var binding = new DiscoverLocalFile(name, model.FilePath, model.SizeBytes, model.LastWriteTimeUtc);
+        Assert.Equal(expected, ModelDiscoverPolicy.BindVerifiedSpeed(entry with { LocalFile = binding }, [model], [candidate]) is not null);
+    }
+
+    [Theory]
     [InlineData("individual-speed")]
     [InlineData("comparison")]
     [InlineData("general-chat-review")]
