@@ -483,15 +483,29 @@ public sealed partial class ChatView
                 overflow = false;
             }
 
+            bool RetireGestureForModeChange()
+            {
+                if (!pointerId.HasValue) return false;
+                // Retire before releasing capture; a queued release or synchronous
+                // capture-lost callback must not commit or restore this gesture.
+                pointerId = null;
+                rectangleAtPress = previousShape = null;
+                lassoBeforePress = null;
+                canvas.ReleasePointerCaptures();
+                return true;
+            }
+
             void SwitchOval(bool next)
             {
+                bool hadGesture = RetireGestureForModeChange();
                 previousShape = null;
                 if (next) moveSelection.IsChecked = false;
-                Select(selected);
+                Select(hadGesture ? ReadFields() : selected);
             }
 
             void SwitchLasso(bool next)
             {
+                RetireGestureForModeChange();
                 previousShape = null;
                 lassoBeforePress = null;
                 if (next)

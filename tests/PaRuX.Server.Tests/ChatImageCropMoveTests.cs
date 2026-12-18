@@ -125,4 +125,24 @@ public sealed class ChatImageCropMoveTests
         Assert.DoesNotContain("Save", interaction);
         Assert.DoesNotContain("await ", interaction);
     }
+    [Fact]
+    public void Shape_switch_retires_pointer_before_capture_loss_and_never_adopts_an_unreleased_preview()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.ImageCrop.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string controls = view.Split("bool RetireGestureForModeChange()", StringSplitOptions.None)[1]
+            .Split("void TraceLasso", StringSplitOptions.None)[0];
+        Assert.Contains("pointerId = null;", controls);
+        Assert.True(controls.IndexOf("pointerId = null;", StringComparison.Ordinal) <
+            controls.IndexOf("canvas.ReleasePointerCaptures();", StringComparison.Ordinal));
+        Assert.Contains("void SwitchOval(bool next)\n            {\n                bool hadGesture = RetireGestureForModeChange();", controls.ReplaceLineEndings("\n"));
+        Assert.Contains("Select(hadGesture ? ReadFields() : selected);", controls);
+        Assert.Contains("void SwitchLasso(bool next)\n            {\n                RetireGestureForModeChange();", controls.ReplaceLineEndings("\n"));
+        Assert.Contains("SetFields(null);", controls);
+        Assert.DoesNotContain("Save", controls);
+    }
+
 }

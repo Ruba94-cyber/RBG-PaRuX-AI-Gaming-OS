@@ -1,3 +1,9 @@
+## 2026-12-17 — Retire a pending image crop gesture before changing shape
+
+The existing rectangle/oval/lasso control invalidates an in-progress pointer gesture before invoking capture release. A late or synchronous callback cannot commit its discarded geometry after a change, including returning to the earlier mode. Existing settled fields and lasso reset behavior stay separate and no save/decoder behavior changes. Four inert exact method scenarios passed vs one on base, and 18/18 geometry/source cases vs 17/18; both C# files parsed cleanly and release-plan contracts passed 7/7. No physical WinUI pointer, media or actual save ran.
+
+Base `169c29682`.
+
 ## 2026-12-17 — Reject provably different cache conditions with a missing denominator
 
 The existing cache comparability check now uses the disjoint timed and cache counts to bound reuse when exactly one whole prompt count is missing. It rejects strictly disjoint conditions without inferring cold state or a difference from overlapping evidence. Nine exact source-linked cases passed vs six on base, each checking both orientations; both complete C# files parsed cleanly and release-plan contracts passed 7/7. No persisted end-to-end evaluation, provider, hardware, runtime, promotion or native benchmark ran.
