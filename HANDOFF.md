@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: isolate ancillary metadata during exact model discovery
+
+Exact discovery no longer drops a verified GGUF over unrelated README or non-runnable companion size/hash metadata; contradictory runnable file metadata still refuses the lookup. Exact source-linked discovery replay 46/46 versus 44/46 with inert HTTP. Live Hugging Face, Windows, model Use and AUTO NOT RUN.
+
+Base `fb7f9669f`.
+
 ## 2026-12-18 — PRX-AUTO: refuse malformed saved goals before preview and enqueue
 
 The normal saved workflow and draft paths now share goal encoding checks, including per-step previews. Independent exact editor and contracts replay: 28/28 versus 26/28 on the starting code. Native WinUI, live Core and workflow execution NOT RUN.

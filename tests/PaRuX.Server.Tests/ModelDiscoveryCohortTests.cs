@@ -66,6 +66,46 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
         Assert.Equal("invalid_repository_details", problem.Code);
     }
 
+    [Theory]
+    [InlineData("README.md", true)]
+    [InlineData("mmproj-model.gguf", true)]
+    [InlineData("second-model.gguf", false)]
+    public async Task Exact_lookup_only_interprets_lfs_evidence_for_runnable_files(
+        string siblingPath, bool shouldFindModel)
+    {
+        string digest = new('a', 64);
+        var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                id = "org/model", sha = Revision, gated = false, @private = false,
+                cardData = new { license = "apache-2.0" },
+                siblings = new object[]
+                {
+                    new { rfilename = "model.gguf", size = 1024, lfs = new { size = 1024, sha256 = digest } },
+                    new { rfilename = siblingPath, size = 10, lfs = new { size = 20 } }
+                }
+            }), Encoding.UTF8, "application/json")
+        });
+        using var http = new HttpClient(handler);
+        var provider = new HuggingFaceModelDiscoveryProvider(http);
+
+        if (!shouldFindModel)
+        {
+            ModelDiscoveryFetchException problem = await Assert.ThrowsAsync<ModelDiscoveryFetchException>(
+                () => provider.DiscoverExplicitAsync(["org/model"], CancellationToken.None));
+            Assert.Equal("invalid_repository_details", problem.Code);
+            return;
+        }
+
+        ModelDiscoveryCandidate file = Assert.Single(await provider.DiscoverExplicitAsync(
+            ["org/model"], CancellationToken.None));
+        Assert.Equal("model.gguf", file.RepoFilePath);
+        Assert.Equal(digest, file.DeclaredSha256);
+        Assert.Equal(1024L, file.DeclaredSizeBytes);
+        Assert.True(file.PublicUngatedVerified);
+    }
+
     [Fact]
     public async Task Cohorts_are_labelled_deduplicated_and_details_fetched_once_per_repository()
     {

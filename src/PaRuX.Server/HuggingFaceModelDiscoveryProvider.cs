@@ -311,14 +311,17 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             // parsing file metadata: an invalid duplicate must not leave the other row trusted.
             bool runnableGguf = path!.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
                 && !IsCompanionOrDraftGguf(path);
-            if (runnableGguf && !seenGgufPaths.Add(path))
+            // Optional metadata on assets outside this provider's runnable model lane
+            // cannot invalidate an independently pinned GGUF in an exact repository lookup.
+            if (!runnableGguf) continue;
+            if (!seenGgufPaths.Add(path))
                 throw new ModelDiscoveryFetchException("invalid_feed");
 
             JsonElement lfs = sibling.TryGetProperty("lfs", out JsonElement value) ? value : default;
-            if (runnableGguf && (ModelDiscoveryIdentity.RepeatsAnyMember(sibling, ["size", "lfs"])
+            if (ModelDiscoveryIdentity.RepeatsAnyMember(sibling, ["size", "lfs"])
                 || ModelDiscoveryIdentity.RepeatsAnyMember(lfs, ["sha256", "oid", "size"])
                 || HasNoncanonicalField(sibling, ["size", "lfs"])
-                || HasNoncanonicalField(lfs, ["sha256", "oid", "size"])))
+                || HasNoncanonicalField(lfs, ["sha256", "oid", "size"]))
                 throw new ModelDiscoveryFetchException("invalid_feed");
             string? sha256 = ModelDiscoveryIdentity.NormalizeSha256(ReadString(lfs, "sha256", 72));
             string? oid = ModelDiscoveryIdentity.NormalizeSha256(ReadString(lfs, "oid", 72));
@@ -334,7 +337,6 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 continue;
             }
 
-            if (!runnableGguf) continue;
             long? size = entrySize ?? lfsSize;
             candidates.Add(new ModelDiscoveryCandidate
             {
