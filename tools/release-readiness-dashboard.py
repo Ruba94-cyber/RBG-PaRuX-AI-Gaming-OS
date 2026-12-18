@@ -223,6 +223,7 @@ def linux_diagnostics(record):
 
 
 THROTTLED_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{7}Z")
+THROTTLED_INVOCATION = re.compile(r"[0-9a-f]{32}")
 THROTTLED_BATCH_NAME = re.compile(r"[A-Z]|other-namespaces", re.ASCII)
 
 
@@ -230,13 +231,19 @@ def throttled_diagnostic(report, candidate):
     """Show reported Windows managed-test evidence without advancing any gate."""
     fields = {"schemaVersion", "kind", "sourceCommit", "cleanSource", "startedUtc", "updatedUtc",
               "completedUtc", "status", "stage", "batches", "nativeHardwareAcceptance"}
-    if (not isinstance(report, dict) or set(report) != fields
+    if (not isinstance(report, dict) or not fields <= set(report) <= fields | {"invocationId"}
             or type(report["schemaVersion"]) is not int or report["schemaVersion"] != 1
             or report["kind"] != "server-throttled-diagnostic"
             or report["nativeHardwareAcceptance"] != "NOT RUN"
             or type(report["cleanSource"]) is not bool
             or not isinstance(report["sourceCommit"], str) or not SHA.fullmatch(report["sourceCommit"])):
         raise ValueError("invalid throttled server diagnostic header")
+    # The foreground wrapper passes an opaque invocation ID to the actual child.
+    # This display-only reader can validate its shape but cannot attest ownership
+    # or freshness; do not emit it or grant candidate/native release credit.
+    if "invocationId" in report and (not isinstance(report["invocationId"], str)
+                                     or not THROTTLED_INVOCATION.fullmatch(report["invocationId"])):
+        raise ValueError("invalid throttled server diagnostic invocation identity")
 
     def utc_stamp(value):
         if not isinstance(value, str) or not THROTTLED_TIMESTAMP.fullmatch(value):

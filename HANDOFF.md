@@ -1,3 +1,9 @@
+## 2026-12-18 — Release evidence: display valid throttled foreground diagnostics without gate credit
+
+Diagnostic display now accepts the optional canonical invocation ID emitted by the existing foreground wrapper. Malformed and alias fields are rejected, legacy summaries are compatible, and no private ID or additional release credit is emitted. Independent actual CLI suite: 36/36 vs 35/36 exact base. Full throttled Windows suite, native acceptance, packaging and signing NOT RUN.
+
+Base `befada215`.
+
 ## 2026-12-18 — BIC-16: bind Discover and onboarding headroom to a matching DXGI adapter
 
 The shared managed estimator now uses the existing runtime-advisor adapter matcher before consuming a fresh Vulkan observation. Missing, mismatched, duplicate or software inventory falls back instead of certifying live dedicated headroom. Independent exact estimator and mapper replay: 76/76 vs 69/76 exact base. Native GPU/DXGI/Vulkan, model inference, SHA-at-Use and AUTO NOT RUN.

@@ -145,6 +145,34 @@ class ReadinessDashboardTests(unittest.TestCase):
         old = TOOL["throttled_diagnostic"](report, "2" * 40)
         self.assertFalse(old["matchesCandidateCommit"])
 
+    def test_foreground_child_invocation_is_accepted_without_publishing_identity_or_receiving_credit(self):
+        ledger = {"scopeFrozen": False, "candidateCommit": SHA, "checks": []}
+        bare = self.throttled_example()
+        marker = "ab" * 16
+        wrapped = {**bare, "invocationId": marker}
+        with tempfile.TemporaryDirectory() as root:
+            ledger_path, report_path = Path(root) / "ledger.json", Path(root) / "summary.json"
+            ledger_path.write_text(json.dumps(ledger), encoding="utf-8")
+            report_path.write_text(json.dumps(wrapped), encoding="utf-8")
+            outcome = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "release-readiness-dashboard.py"), str(ledger_path),
+                 "--throttled-summary", str(report_path)], capture_output=True, text=True, check=False)
+        self.assertEqual(1, outcome.returncode, outcome.stderr)
+        self.assertNotIn(marker, outcome.stdout)
+        self.assertNotIn(marker, outcome.stderr)
+        dashboard = json.loads(outcome.stdout)
+        self.assertEqual("NOT READY", dashboard["releaseReadiness"])
+        self.assertEqual(TOOL["throttled_diagnostic"](bare, SHA), dashboard["windowsThrottledDiagnostic"])
+        self.assertEqual("NOT RUN", dashboard["windowsThrottledDiagnostic"]["nativeHardwareAcceptance"])
+
+    def test_throttled_invocation_rejects_noncanonical_values_and_spelling(self):
+        for name, value in (("invocationId", None), ("invocationId", 1),
+                            ("invocationId", "a" * 31), ("invocationId", "a" * 33),
+                            ("invocationId", "A" * 32), ("invocationId", "a" * 32 + "\n"),
+                            ("InvocationId", "a" * 32)):
+            with self.subTest(name=name, value=value), self.assertRaises(ValueError):
+                TOOL["throttled_diagnostic"]({**self.throttled_example(), name: value}, SHA)
+
     def test_throttled_diagnostic_refuses_fabricated_passing_and_hardware_claims(self):
         for corruption in ("terminal", "hardware", "chronology", "duplicate", "dirtyReuse", "unfinishedCounts"):
             with self.subTest(corruption=corruption):
