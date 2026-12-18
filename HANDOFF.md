@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-09: navigate directly to an exact saved diff match
+
+A one-based match number jumps within the bound saved search and retains its query, file, side, case and context. Invalid numbers do not act; the search does not open source files or apply changes. Actual saved snapshot and wiring tests: 93/93 versus 91/93. Native WinUI and live editor review NOT RUN.
+
+Base `59fbdcb87`.
+
 ## 2026-12-18 — BIC-16: recheck the completed job before showing the shortlist
 
 A Simple comparison displays its result only after reobserving the exact completed evaluation and ownership scope following the shortlist read. This adds one bounded read-only status check and no dispatch or authority change. Exact source-linked comparison and cohort regressions: 200/200 versus 196/200. Live Core, Windows and GPU measurements NOT RUN.

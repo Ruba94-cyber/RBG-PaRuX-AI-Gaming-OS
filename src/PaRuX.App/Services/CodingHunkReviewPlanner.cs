@@ -784,6 +784,23 @@ namespace PaRuX.Services
             internal bool HasEarlierPage => FirstOffset > 0;
             internal bool HasLaterPage => FirstOffset + Results.Count < Total;
 
+            internal bool CanGoToMatch(string text) => ParseMatchNumber(text) is not null;
+
+            internal (SavedDiffSearchResult Page, int Index)? GoToMatch(string text)
+            {
+                if (ParseMatchNumber(text) is not int ordinal) return null;
+                int offset = ordinal - 1;
+                int pageStart = offset - offset % SavedDiffSnapshot.MaximumSearchResults;
+                var page = pageStart == FirstOffset ? this : ReadBoundPage?.Invoke(pageStart);
+                int index = offset - pageStart;
+                return page is not null && index < page.Results.Count ? (page, index) : null;
+            }
+
+            private int? ParseMatchNumber(string text) =>
+                text.Length > 0 && text.All(c => c is >= '0' and <= '9')
+                && int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int ordinal)
+                && ordinal > 0 && ordinal <= Total ? ordinal : null;
+
             internal SavedDiffSearchResult? AdjacentPage(bool forward) => forward
                 ? (HasLaterPage ? ReadBoundPage?.Invoke(FirstOffset + Results.Count) : null)
                 : (HasEarlierPage ? ReadBoundPage?.Invoke(FirstOffset - SavedDiffSnapshot.MaximumSearchResults) : null);

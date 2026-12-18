@@ -5,6 +5,28 @@ namespace PaRuX.Server.Tests;
 public sealed class CodingSavedDiffSearchWiringTests
 {
     [Fact]
+    public void Direct_match_navigation_requires_the_current_expanded_search_and_clears_input_with_results()
+    {
+        const string path = "src/PaRuX.App/Views/ChatView.NativeCodingHandoff.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, path))) directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, path));
+        int start = view.IndexOf("private static Expander BuildSavedDiffChangedSearch(", StringComparison.Ordinal);
+        int end = view.IndexOf("private async Task ViewSavedCodingDiffAsync(", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string search = view[start..end];
+        int clear = search.IndexOf("matchNumber.Text = string.Empty;", StringComparison.Ordinal);
+        int click = search.IndexOf("jump.Click +=", StringComparison.Ordinal);
+        int navigate = search.IndexOf("found?.GoToMatch(matchNumber.Text)", StringComparison.Ordinal);
+        int render = search.IndexOf("RenderMatch();", Math.Max(navigate, 0), StringComparison.Ordinal);
+        Assert.True(clear >= 0 && click > clear && navigate > click && render > navigate);
+        Assert.Contains("!OwnsPanel() || !panel.IsExpanded || !jump.IsEnabled", search[click..navigate]);
+        Assert.Contains("found = target.Page;\n                selected = target.Index;", search[navigate..render]);
+        Assert.Contains("jumpControls.Visibility = found.Total > 1 ?", search);
+    }
+
+    [Fact]
     public void All_saved_lines_is_opt_in_and_scans_only_the_exact_current_file_scope()
     {
         const string path = "src/PaRuX.App/Views/ChatView.NativeCodingHandoff.cs";

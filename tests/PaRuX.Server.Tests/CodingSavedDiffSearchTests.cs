@@ -210,6 +210,34 @@ public sealed class CodingSavedDiffSearchTests
     }
 
     [Fact]
+    public void Direct_match_navigation_preserves_file_side_case_and_exact_context()
+    {
+        const int count = 258;
+        string diff = File("outside.cs", "@@ -1 +1 @@\n-NEEDLE outside\n+new\n")
+            + File("focus.cs", $"@@ -40,{count} +40 @@\n"
+                + string.Concat(Enumerable.Range(1, count).Select(i => "-NEEDLE " + i + "\n"))
+                + "+NEEDLE addition\n");
+        var snapshot = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(diff)!;
+        var first = snapshot.SearchChangedLines("needle", CodingHunkReviewPlanner.SavedDiffSearchSide.Removed,
+            fileScopeIndex: 2, ignoreCase: true)!;
+        var jump = first.GetType().GetMethod("GoToMatch",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(jump);
+        var go = Assert.IsType<(CodingHunkReviewPlanner.SavedDiffSearchResult Page, int Index)>(jump.Invoke(first, ["258"]));
+        Assert.Equal(256, go.Page.FirstOffset);
+        Assert.Equal(1, go.Index);
+        var match = go.Page.Results[go.Index];
+        Assert.Equal(new("focus.cs", 297, false, "-NEEDLE 258", false), match);
+        Assert.Equal(new(297, null, true, "-NEEDLE 258", false),
+            Assert.Single(snapshot.ReadMatchContext(match)!, item => item.IsMatch));
+        var back = Assert.IsType<(CodingHunkReviewPlanner.SavedDiffSearchResult Page, int Index)>(jump.Invoke(go.Page, ["1"]));
+        Assert.Equal(0, back.Index);
+        Assert.Equal(40, back.Page.Results[back.Index].Line);
+        foreach (string invalid in new[] { "", "0", "259", " 12", "1.0", "1,000", "+1", "١", "2147483648" })
+            Assert.Null(jump.Invoke(first, [invalid]));
+    }
+
+    [Fact]
     public void Matching_file_counts_respect_existing_side_and_empty_filters()
     {
         string diff = File("old.cs", "@@ -1 +1 @@\n-needle\n+new\n")

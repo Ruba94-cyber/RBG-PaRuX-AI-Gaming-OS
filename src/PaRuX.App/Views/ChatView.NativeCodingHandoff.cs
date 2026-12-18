@@ -946,6 +946,18 @@ namespace PaRuX.Views
                 "Chat_CodingTask_SavedDiff_PreviousChange");
             var next = AutoId(new Button { Content = T("Next match", "Risultato successivo"), IsEnabled = false },
                 "Chat_CodingTask_SavedDiff_NextChange");
+            var matchNumber = AutoId(new TextBox
+            {
+                Header = T("Match number", "Numero risultato"), MaxLength = 10
+            }, "Chat_CodingTask_SavedDiff_MatchNumber");
+            var jump = AutoId(new Button
+            {
+                Content = T("Go to match", "Vai al risultato"), IsEnabled = false
+            }, "Chat_CodingTask_SavedDiff_GoToMatch");
+            var jumpControls = new StackPanel
+            {
+                Spacing = 6, Visibility = Visibility.Collapsed, Children = { matchNumber, jump }
+            };
             var matchingFiles = AutoId(new ComboBox
             {
                 Header = T("Files with saved matches", "File con risultati salvati"),
@@ -983,7 +995,7 @@ namespace PaRuX.Views
                 Content = new StackPanel
                 {
                     Spacing = 6, Children =
-                        { query, side, ignoreCase, find, matchingFiles, narrow, navigation, status, row, contextButton, contextView }
+                        { query, side, ignoreCase, find, matchingFiles, narrow, navigation, jumpControls, status, row, contextButton, contextView }
                 }
             }, "Chat_CodingTask_SavedDiff_Search");
             CodingHunkReviewPlanner.SavedDiffSearchResult? found = null;
@@ -1005,6 +1017,9 @@ namespace PaRuX.Views
             {
                 found = null;
                 selected = 0;
+                jumpControls.Visibility = Visibility.Collapsed;
+                matchNumber.Text = string.Empty;
+                jump.IsEnabled = false;
                 status.Text = row.Text = string.Empty;
                 ClearMatchContext();
                 contextButton.IsEnabled = false;
@@ -1073,6 +1088,7 @@ namespace PaRuX.Views
                             matchingFiles.Items.Add($"{file.FileLabel} ({file.Total})");
                         matchingFiles.Visibility = narrow.Visibility = Visibility.Visible;
                     }
+                    jumpControls.Visibility = found.Total > 1 ? Visibility.Visible : Visibility.Collapsed;
                     RenderMatch();
                 }
             }
@@ -1116,6 +1132,19 @@ namespace PaRuX.Views
                 if (!OwnsPanel() || !panel.IsExpanded || found is null || selected >= found.Results.Count) return;
                 if (contextView.Visibility == Visibility.Visible) { ClearMatchContext(); return; }
                 RenderMatchContext(found.Results[selected]);
+            };
+            matchNumber.TextChanged += (_, _) =>
+            {
+                if (!OwnsPanel()) return;
+                jump.IsEnabled = panel.IsExpanded && found?.CanGoToMatch(matchNumber.Text) == true;
+            };
+            jump.Click += (_, _) =>
+            {
+                if (!OwnsPanel() || !panel.IsExpanded || !jump.IsEnabled
+                    || found?.GoToMatch(matchNumber.Text) is not { } target) return;
+                found = target.Page;
+                selected = target.Index;
+                RenderMatch();
             };
             void RenderMatchContext(CodingHunkReviewPlanner.SavedDiffChangedLine match)
             {
