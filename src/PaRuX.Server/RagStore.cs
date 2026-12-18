@@ -373,9 +373,8 @@ FROM rag_sources s ORDER BY s.added_utc DESC;"
 
         List<string> diskFiles = ScanIndexableFiles(folderPath, ct.ThrowIfCancellationRequested);
 
-        var diskFileSet = new HashSet<string>(diskFiles, StringComparer.OrdinalIgnoreCase);
         ct.ThrowIfCancellationRequested();
-        RemoveDeletedFiles(registration, diskFileSet, ct.ThrowIfCancellationRequested);
+        RemoveDeletedFiles(registration, diskFiles, ct.ThrowIfCancellationRequested);
 
         int processed = 0;
         int deferred = 0;
@@ -575,7 +574,7 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
     private static List<string> ScanIndexableFiles(string folderPath, Action requireAdmission) =>
         RagFolderScan.Scan(folderPath, requireAdmission, DocumentTextExtractor.CanExtract);
 
-    private void RemoveDeletedFiles(IndexingSource registration, HashSet<string> stillOnDisk, Action requireAdmission)
+    private void RemoveDeletedFiles(IndexingSource registration, IReadOnlyList<string> stillOnDisk, Action requireAdmission)
     {
         bool changed;
         lock (Gate)

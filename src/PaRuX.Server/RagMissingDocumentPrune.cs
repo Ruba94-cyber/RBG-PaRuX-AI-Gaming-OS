@@ -5,9 +5,13 @@ namespace PaRuX.Server;
 /// <summary>Reconcile a complete inventory without publishing a partial deletion sweep.</summary>
 internal static class RagMissingDocumentPrune
 {
-    internal static bool Apply(SqliteConnection connection, string sourceId, HashSet<string> stillOnDisk,
+    internal static bool Apply(SqliteConnection connection, string sourceId, IEnumerable<string> stillOnDisk,
         Action requireAdmission, Action<SqliteTransaction> requireRegistration)
     {
+        requireAdmission();
+        // The SQLite source/path key compares exact spelling. A case-only name
+        // change must not leave the old document and its chunks searchable.
+        var observed = new HashSet<string>(stillOnDisk, StringComparer.Ordinal);
         requireAdmission();
         using SqliteTransaction tx = connection.BeginTransaction();
         requireRegistration(tx);
@@ -23,7 +27,7 @@ internal static class RagMissingDocumentPrune
             {
                 requireAdmission();
                 if (!reader.Read()) break;
-                if (!stillOnDisk.Contains(reader.GetString(1))) missing.Add(reader.GetString(0));
+                if (!observed.Contains(reader.GetString(1))) missing.Add(reader.GetString(0));
             }
         }
 

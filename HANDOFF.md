@@ -1,3 +1,9 @@
+## 2026-12-18 — Reconcile RAG scans against the exact indexed path spelling
+
+The two completed scan lanes reuse the same transactional prune and supply exact enumerated paths. Reconciliation follows SQLite ordinal row identity, retiring only the stale prior spelling and preserving unrelated sources and rollback. Seven scoped real SQLite cases passed vs six on base; four complete C# files parsed cleanly and release-plan contracts passed 7/7. No native Windows rename or full server suite ran. The same canonical plan records the separate discovered BIC-16 candidate digest-at-save gap; no candidate authorization or routing change was made.
+
+Base `ddb8af237`.
+
 ## 2026-12-18 — Keep local workflow draft finder labels on their intended row
 
 The finder neutralizes single-line control characters and explicit Unicode display-order controls before existing bounded display truncation. Ordinary RTL text and emoji joins, literal query matching, exact selected step and draft content stay unchanged. Thirty-three scoped source-linked cases passed vs 27 on base, both C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI, edits, execution, permissions or external content were used.

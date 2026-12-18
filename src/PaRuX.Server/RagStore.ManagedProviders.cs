@@ -165,9 +165,8 @@ public sealed partial class RagStore
         List<string> diskFiles = ScanIndexableFiles(registration.FolderPath,
             () => RequireManagedIndexingIdle(cancellationToken, GamingActive));
 
-        var diskFileSet = new HashSet<string>(diskFiles, StringComparer.OrdinalIgnoreCase);
         RequireManagedIndexingIdle(cancellationToken, GamingActive);
-        RemoveDeletedFiles(registration, diskFileSet,
+        RemoveDeletedFiles(registration, diskFiles,
             () => RequireManagedIndexingIdle(cancellationToken, GamingActive));
 
         int processed = 0;

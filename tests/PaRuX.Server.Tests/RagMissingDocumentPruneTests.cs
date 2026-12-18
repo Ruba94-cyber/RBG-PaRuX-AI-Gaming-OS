@@ -72,12 +72,32 @@ public sealed class RagMissingDocumentPruneTests
     {
         using var db = Create();
         Assert.Throws<InvalidOperationException>(() => RagMissingDocumentPrune.Apply(db, "fixture-source",
-            new(StringComparer.OrdinalIgnoreCase), () => { }, _ => throw new InvalidOperationException("fixture stale registration")));
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase), () => { }, _ => throw new InvalidOperationException("fixture stale registration")));
         AssertIntact(db);
     }
 
+    [Fact]
+    public void Differently_cased_inventory_name_does_not_keep_stale_exact_path()
+    {
+        using var db = Create();
+        Exec(db, """
+            INSERT INTO rag_documents VALUES ('new-case', 'fixture-source', 'Keep.txt');
+            INSERT INTO rag_chunks VALUES ('new-case', 'new-case');
+            INSERT INTO rag_chunk_embeddings VALUES ('new-case');
+            """);
+
+        // Deliberately pass the former caller's case-insensitive collection to
+        // ensure reconciliation uses its persisted path semantics instead.
+        var observed = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Keep.txt" };
+        Assert.True(RagMissingDocumentPrune.Apply(db, "fixture-source", observed, () => { },
+            tx => Assert.Same(db, tx.Connection)));
+        foreach (string table in new[] { "rag_documents", "rag_chunks", "rag_chunk_embeddings" })
+            Assert.Equal("new-case,other", ReadIds(db, table));
+        Assert.False(RagMissingDocumentPrune.Apply(db, "fixture-source", observed, () => { }, _ => { }));
+    }
+
     private static bool Prune(SqliteConnection db, Action admission) =>
-        RagMissingDocumentPrune.Apply(db, "fixture-source", new(StringComparer.OrdinalIgnoreCase) { "Keep.txt" },
+        RagMissingDocumentPrune.Apply(db, "fixture-source", new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "keep.txt" },
             admission, tx => Assert.Same(db, tx.Connection));
 
     private static void AssertIntact(SqliteConnection db)
