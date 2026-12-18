@@ -414,6 +414,55 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Partial_detail_failure_preserves_only_that_repository_as_dated_history(bool aliasInFeed)
+    {
+        using var online = ModelNetworkPolicy.OverrideForTests(false);
+        var feeds = new Dictionary<string, string[]>
+        {
+            ["trendingScore"] = ["org/affected", "org/omitted", "org/healthy"]
+        };
+        bool fail = false;
+        var handler = new RecordingHandler(request =>
+        {
+            string path = request.RequestUri!.AbsolutePath;
+            if (path == "/api/models") return Reply(request, feeds);
+            if (fail && path.Equals("/api/models/org/affected", StringComparison.OrdinalIgnoreCase))
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            string id = path["/api/models/".Length..];
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new
+                {
+                    id, sha = Revision, @private = false, gated = false, cardData = new { license = "apache-2.0" },
+                    siblings = new[] { new { rfilename = "model.gguf", size = 1000, lfs = new { sha256 = new string('b', 64) } } }
+                }))
+            };
+        });
+        using var http = new HttpClient(handler);
+        DateTime first = new(2026, 12, 10, 10, 0, 0, DateTimeKind.Utc);
+        DateTime now = first;
+        var store = new ModelDiscoveryCatalogStore(_directory);
+        var service = new ModelDiscoveryService(new HuggingFaceModelDiscoveryProvider(http), store, () => now);
+        Assert.Equal("refreshed", (await service.RefreshAsync(CancellationToken.None)).Outcome);
+
+        fail = true;
+        feeds["trendingScore"] = [aliasInFeed ? "Org/Affected" : "org/affected", "org/healthy"];
+        now = now.AddMinutes(6);
+        Assert.Equal("refreshed", (await service.RefreshAsync(CancellationToken.None)).Outcome);
+
+        var rows = store.Load().Candidates.ToDictionary(row => row.RepoId);
+        Assert.Equal("stale", rows["org/affected"].Disposition);
+        Assert.Equal(first, rows["org/affected"].LastSeenUtc);
+        Assert.Equal(new[] { "trending" }, rows["org/affected"].UnavailableCohortHistory);
+        Assert.Equal("stale", rows["org/omitted"].Disposition);
+        Assert.Null(rows["org/omitted"].UnavailableCohortHistory);
+        Assert.Equal("active", rows["org/healthy"].Disposition);
+        Assert.Equal(now, rows["org/healthy"].LastSeenUtc);
+    }
+
+    [Theory]
     [InlineData("weights/model.gguf", "WEIGHTS/Model.GGUF", false, false)]
     [InlineData("weights/model.gguf", "weights/Model.gguf", true, false)]
     [InlineData("weights/model.gguf", "weights/model.gguf", false, false)]

@@ -214,6 +214,10 @@ internal sealed class ModelDiscoveryService
                 var unavailableCohorts = (bounded?.UnavailableCohorts ?? Array.Empty<string>())
                     .Where(ModelDiscoveryObservation.IsKnownBroadCohort).ToHashSet(StringComparer.Ordinal);
 
+                bool IsUnavailable(string repository, string cohort) => unavailableCohorts.Contains(cohort)
+                    || bounded?.UnavailableRepositoryDetails.Any(detail => detail.Cohort == cohort
+                        && string.Equals(detail.Repository, repository, StringComparison.OrdinalIgnoreCase)) == true;
+
                 // A newly confirmed file at this publisher path supersedes the prior
                 // historical display, even when its revision or feed differs.
                 static string Source(ModelDiscoveryCandidate item) => item.RepoId + "\n" + item.RepoFilePath;
@@ -251,7 +255,7 @@ internal sealed class ModelDiscoveryService
                         && retainedCandidate.Disposition != "ignored")
                     {
                         retainedCandidate.UnavailableCohortHistory = wasExplicitlyRefreshed || observedSources.Contains(Source(old))
-                            ? null : RetainUnavailableCohorts(current, old, unavailableCohorts, now);
+                            ? null : RetainUnavailableCohorts(current, old, cohort => IsUnavailable(old.RepoId, cohort), now);
                         retainedCandidate.Disposition = "stale";
                         retainedCandidate.NoticePending = false;
                         retainedCandidate.NoticeDeferredUntilUtc = null;
@@ -501,7 +505,7 @@ internal sealed class ModelDiscoveryService
     };
 
     internal static List<string>? RetainUnavailableCohorts(ModelDiscoveryCatalog stored,
-        ModelDiscoveryCandidate previous, IReadOnlySet<string> unavailable, DateTime now)
+        ModelDiscoveryCandidate previous, Func<string, bool> unavailable, DateTime now)
     {
         if (!ModelDiscoveryCatalogStore.HasHistoricalPublisherEvidence(previous, stored.LastSuccessUtc)
             || ModelDiscoveryObservation.CandidateMetadataUtc(stored, previous, now) is null)
@@ -509,7 +513,7 @@ internal sealed class ModelDiscoveryService
         IEnumerable<string>? priorLabels = previous.Disposition == "active" ? previous.DiscoveryCohorts
             : ModelDiscoveryObservation.HasUnavailableCohortHistory(previous) ? previous.UnavailableCohortHistory : null;
         if (priorLabels is null) return null;
-        var labels = priorLabels.Where(label => ModelDiscoveryObservation.IsKnownBroadCohort(label) && unavailable.Contains(label))
+        var labels = priorLabels.Where(label => ModelDiscoveryObservation.IsKnownBroadCohort(label) && unavailable(label))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         return labels.Count == 0 ? null : labels;
     }

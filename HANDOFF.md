@@ -1,3 +1,9 @@
+## 2026-12-18 — Retain dated evidence for a failed repository detail within an otherwise healthy feed
+
+The existing provider reports bounded repository/cohort detail failure witnesses to the catalogue reconciler. It keeps matching previously admitted history stale, while unaffected fresh rows and genuinely omitted repositories retain their separate behavior. Broad authority, public schema and explicit reviews are unchanged. Actual source-linked provider/store cases passed 64/64 vs 62/64 using fixture transport and temporary JSON, three complete C# files parsed cleanly and release-plan contracts passed 7/7. No live publisher, download, model, UI or hardware ran.
+
+Base `fc6f9490d`.
+
 ## 2026-12-18 — Keep conflicting queue rows out of Android Gallery
 
 One current client-owned projection filters out blank and duplicate job identities, including case aliases with contradictory status, before either existing grid keys or preview selection. The original order and nonblank legacy receipts remain valid. Five Kotlin source-linked checks passed at repository root and again using the Android app directory, all three full Kotlin files parsed and release-plan contracts passed 7/7. No APK, Compose, actual pairing, media or provider ran.

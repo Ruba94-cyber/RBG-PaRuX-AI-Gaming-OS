@@ -11,12 +11,16 @@ internal interface IModelDiscoveryProvider
 }
 
 internal sealed class BoundedModelDiscoveryBatch(List<ModelDiscoveryCandidate> candidates,
-    bool capacityLimited = true, IReadOnlyList<string>? unavailableCohorts = null)
+    bool capacityLimited = true, IReadOnlyList<string>? unavailableCohorts = null,
+    IReadOnlyList<(string Repository, string Cohort)>? unavailableRepositoryDetails = null)
     : System.Collections.ObjectModel.ReadOnlyCollection<ModelDiscoveryCandidate>(candidates)
 {
     internal bool CapacityLimited { get; } = capacityLimited;
     internal IReadOnlyList<string> UnavailableCohorts { get; } =
         Array.AsReadOnly(unavailableCohorts?.ToArray() ?? []);
+
+    internal IReadOnlyList<(string Repository, string Cohort)> UnavailableRepositoryDetails { get; } =
+        Array.AsReadOnly(unavailableRepositoryDetails?.ToArray() ?? []);
 }
 
 internal interface IExplicitModelDiscoveryProvider
@@ -92,6 +96,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         var cohortRepositories = new List<List<string>>(Cohorts.Length);
         ModelDiscoveryFetchException? firstFailure = null;
         var unavailableCohorts = new List<string>(Cohorts.Length);
+        var unavailableRepositoryDetails = new List<(string Repository, string Cohort)>();
         int succeededCohorts = 0;
         foreach ((string label, string sort, int limit) in Cohorts)
         {
@@ -139,7 +144,10 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                         detailsByRepo[repoId!] = repoCandidates;
                     }
                     if (failedDetailsByRepo.TryGetValue(repoId!, out ModelDiscoveryFetchException? failure))
+                    {
                         firstDetailFailure ??= failure;
+                        unavailableRepositoryDetails.Add((repoId!, label));
+                    }
                     if (repoCandidates.Count > 0) repositories.Add(repoId!);
                     foreach (ModelDiscoveryCandidate candidate in repoCandidates)
                     {
@@ -170,8 +178,8 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         if (byKey.Count == 0)
             throw new ModelDiscoveryFetchException("no_safe_gguf_candidate");
         if (byKey.Count <= ModelDiscoveryCatalogStore.MaximumCandidates)
-            return unavailableCohorts.Count == 0 ? byKey.Values.ToList()
-                : new BoundedModelDiscoveryBatch(byKey.Values.ToList(), capacityLimited: false, unavailableCohorts);
+            return unavailableCohorts.Count == 0 && unavailableRepositoryDetails.Count == 0 ? byKey.Values.ToList()
+                : new BoundedModelDiscoveryBatch(byKey.Values.ToList(), capacityLimited: false, unavailableCohorts, unavailableRepositoryDetails);
 
         // Take whole observed repositories in round-robin feed rank order. A full
         // downloads feed must not crowd out the first Trending/New/Updated offers,
@@ -187,7 +195,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             if (group.Count <= ModelDiscoveryCatalogStore.MaximumCandidates - candidates.Count)
                 candidates.AddRange(group);
         }
-        return new BoundedModelDiscoveryBatch(candidates, capacityLimited: true, unavailableCohorts);
+        return new BoundedModelDiscoveryBatch(candidates, capacityLimited: true, unavailableCohorts, unavailableRepositoryDetails);
     }
 
     private async Task AppendDetailsAsync(string repoId, bool required,
