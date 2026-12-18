@@ -139,7 +139,7 @@ internal sealed class OllamaStreamTranslator : Stream
             return SseSignal.Done;
         }
         StreamEvent? parsed = ExtractDispatchedPayload(message.Trim(), _includeLogprobs, _requestedTopLogprobs,
-            allowToolProposals: _toolProposals is not null);
+            allowToolProposals: _toolProposals is not null, validateRequestedThinking: _includeThinking);
         _toolProposals?.Observe(message);
         if (parsed == null) return SseSignal.None;
         ObserveDispatchedMessage(parsed);
@@ -357,7 +357,7 @@ internal sealed class OllamaStreamTranslator : Stream
     }
 
     private static StreamEvent? ExtractDispatchedPayload(string data, bool includeLogprobs, int? requestedTopLogprobs,
-        bool allowToolProposals = false)
+        bool allowToolProposals = false, bool validateRequestedThinking = false)
     {
         if (data.Length == 0 || data == "[DONE]") return null;
         try
@@ -428,15 +428,7 @@ internal sealed class OllamaStreamTranslator : Stream
                     if (contentElement.ValueKind == JsonValueKind.String)
                         content = contentElement.GetString();
 
-                    foreach (string key in new[] { "reasoning_content", "reasoning", "thinking" })
-                    {
-                        if (delta.TryGetProperty(key, out JsonElement reasoningElement)
-                            && reasoningElement.ValueKind == JsonValueKind.String)
-                        {
-                            thinking = reasoningElement.GetString();
-                            if (!string.IsNullOrEmpty(thinking)) break;
-                        }
-                    }
+                    thinking = ReadThinking(delta, validateRequestedThinking);
                 }
             }
 
@@ -452,6 +444,31 @@ internal sealed class OllamaStreamTranslator : Stream
         catch (JsonException) when (includeLogprobs) { throw new IOException(OllamaLogprobs.Unavailable); }
         catch (JsonException) { return null; }
         catch (InvalidOperationException) { throw new IOException(ProviderStreamError); }
+    }
+
+    private static string? ReadThinking(JsonElement delta, bool validateRequestedThinking)
+    {
+        string? thinking = null;
+        foreach (string key in new[] { "reasoning_content", "reasoning", "thinking" })
+        {
+            // Keep recognizing hidden provider output for usage accounting when the
+            // caller opted out. Otherwise match the buffered native alias policy.
+            JsonElement value = validateRequestedThinking ? ReadCanonicalProperty(delta, key)
+                : delta.TryGetProperty(key, out JsonElement field) ? field : default;
+            if (value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null) continue;
+            if (value.ValueKind != JsonValueKind.String)
+            {
+                if (validateRequestedThinking) throw new IOException(ProviderStreamError);
+                continue;
+            }
+            string? text = value.GetString();
+            if (string.IsNullOrEmpty(text)) continue;
+            if (!validateRequestedThinking) return text;
+            if (thinking is not null && !string.Equals(thinking, text, StringComparison.Ordinal))
+                throw new IOException(ProviderStreamError);
+            thinking = text;
+        }
+        return thinking;
     }
 
     // Native Chat/Generate only represent text, opt-in thinking and supported

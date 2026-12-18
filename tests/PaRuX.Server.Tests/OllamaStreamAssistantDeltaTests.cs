@@ -126,6 +126,53 @@ public sealed class OllamaStreamAssistantDeltaTests
         JsonElement NativeText(JsonElement frame) => generate ? frame : frame.GetProperty("message");
     }
 
+    [Theory]
+    [InlineData(false, """{"reasoning_content":"first","reasoning":"other"}""")]
+    [InlineData(true, """{"thinking":"first","reasoning_content":"other"}""")]
+    [InlineData(false, """{"reasoning_content":42,"reasoning":"plausible"}""")]
+    [InlineData(true, """{"Reasoning_content":"wrong case","thinking":"plausible"}""")]
+    public async Task Requested_ambiguous_thinking_refuses_the_entire_event_but_opt_out_keeps_the_answer(
+        bool generate, string reasoning)
+    {
+        string events = Event("{\"delta\":{\"content\":\"answer\"," + reasoning[1..] + ",\"finish_reason\":\"stop\"}")
+            + "data: [DONE]\n\n";
+        using var rejected = new MemoryStream();
+        using var strict = new OllamaStreamTranslator(rejected, "example-model", generate, includeThinking: true);
+        var failure = await Assert.ThrowsAsync<IOException>(() => FeedAsync(events, strict));
+        Assert.Equal("the model reported a streaming error", failure.Message);
+        Assert.Equal(0, rejected.Length);
+
+        using var accepted = new MemoryStream();
+        using var optOut = new OllamaStreamTranslator(accepted, "example-model", generate, includeThinking: false);
+        await FeedAsync(events, optOut);
+        await optOut.WriteDoneAsync(CancellationToken.None);
+        string[] lines = Encoding.UTF8.GetString(accepted.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        using var answer = JsonDocument.Parse(lines[0]);
+        var native = generate ? answer.RootElement : answer.RootElement.GetProperty("message");
+        Assert.Equal("answer", native.GetProperty(generate ? "response" : "content").GetString());
+        Assert.False(native.TryGetProperty("thinking", out _));
+        using var terminal = JsonDocument.Parse(lines[1]);
+        Assert.True(terminal.RootElement.GetProperty("done").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Equal_requested_thinking_aliases_emit_one_fragment(bool generate)
+    {
+        using var output = new MemoryStream();
+        using var translator = new OllamaStreamTranslator(output, "example-model", generate, includeThinking: true);
+        await FeedAsync(Event("""{"delta":{"reasoning_content":"same","reasoning":"same","thinking":null},"finish_reason":"stop"}""")
+            + "data: [DONE]\n\n", translator);
+        await translator.WriteDoneAsync(CancellationToken.None);
+        string[] lines = Encoding.UTF8.GetString(output.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        using var frame = JsonDocument.Parse(lines[0]);
+        var native = generate ? frame.RootElement : frame.RootElement.GetProperty("message");
+        Assert.Equal("same", native.GetProperty("thinking").GetString());
+    }
+
     private static string Event(string choice) => "data: {\"choices\":[" + choice + "]}\n\n";
 
     private static async Task FeedAsync(string data, OllamaStreamTranslator destination)

@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-05: reject ambiguous requested thinking in streamed events
+
+The production SSE pump and translator passed 88/88 focused checks with inert HTTP content versus 84/88 on the baseline. Real SDK clients, provider runtime, network and Windows NOT RUN.
+
+Base `ab5ad6d74`.
+
 ## 2026-12-19 — Goal workflows: insert combined outputs at their sources
 
 Focused local editor replay passed 99/99 and exact extracted UI handlers with inert controls passed 3/3 versus 2/3 on the baseline. Undo and stale/collapsed refusal are preserved. Native WinUI, save, dispatch and workflow execution NOT RUN.
