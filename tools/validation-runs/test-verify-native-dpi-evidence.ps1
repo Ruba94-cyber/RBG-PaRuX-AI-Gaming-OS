@@ -412,6 +412,23 @@ try {
         if (-not $refused) { $failures.Add($fault.Name) }
         $checked++
     }
+    Push-Location $temp
+    try {
+        $relative = (& $checker '100.trx' '125.trx' '150.trx') | ConvertFrom-Json
+        if ($relative.status -cne 'EVIDENCE_COMPLETE') { throw 'Ordinary relative TRX input was refused.' }
+        $checked++
+    } finally { Pop-Location }
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+        $link = Join-Path $temp 'linked-parent'
+        [IO.Directory]::CreateSymbolicLink($link, $temp) | Out-Null
+        try {
+            $refused = $false
+            try { $null = & $checker (Join-Path $link '100.trx') $b $c }
+            catch { $refused = $_.Exception.Message -like '*no DPI matrix result was issued*' }
+            if (-not $refused) { $failures.Add('linked-ancestor-input') }
+            $checked++
+        } finally { [IO.Directory]::Delete($link) }
+    }
     $tooLarge = Join-Path $temp 'too-large.trx'
     $stream = [IO.File]::Create($tooLarge)
     try { $stream.SetLength(2MB + 1) } finally { $stream.Dispose() }

@@ -1,3 +1,9 @@
+## 2026-12-18 — Check every local ancestor before opening a DPI receipt
+
+The native DPI evidence parser validates ordinary local input and each ancestor before reading its bounded TRX snapshot. A linked or deferred input cannot become physical evidence. The actual synthetic suite passed 111/111 vs 110/111 on base, including ordinary relative input and an inert linked ancestor; both scripts parsed and release-plan contracts passed 7/7. This is not a filesystem-identity lease or proof of native Windows, WinUI or DPI acceptance.
+
+Base `80cf25f77`.
+
 ## 2026-12-18 — Keep a newer identical composer draft after still comparison
 
 The existing read-only still comparison clears only the unchanged command from the exact composer visit. An edit followed by the same text, a changed composer or stale ownership preserves the newer draft. Seven exact scoped cases passed vs four on base, both C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI, rendered media, saved history or file writes ran.

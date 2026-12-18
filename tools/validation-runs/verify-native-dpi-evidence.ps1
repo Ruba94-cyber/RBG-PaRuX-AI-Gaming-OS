@@ -58,12 +58,46 @@ function Assert-DpiTimingFields([Xml.XmlElement]$Element, [string[]]$Names) {
     }
 }
 
+# Inspect attributes from the local volume root downward, before opening
+# any candidate bytes. A leaf-only check would follow a linked parent.
+function Get-PlainDpiEvidenceFile([string]$Path) {
+    $location = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation
+    $windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+    if ($Path -match '[\x00-\x1f]' -or $Path.StartsWith('\\') -or $Path.StartsWith('//') -or
+        ($windows -and $Path -match '^[A-Za-z]:(?![\\/])')) {
+        throw 'A plain local TRX path is required.'
+    }
+    $full = [IO.Path]::GetFullPath($Path, $location.ProviderPath)
+    if ($windows -and ($full -notmatch '^[A-Za-z]:[\\/]' -or $full.Substring(2).Contains(':'))) {
+        throw 'A plain local TRX path is required.'
+    }
+    $root = [IO.Path]::GetPathRoot($full)
+    if ($windows -and [IO.DriveInfo]::new($root).DriveType -ne [IO.DriveType]::Fixed) {
+        throw 'A plain local TRX path is required.'
+    }
+    $unavailable = [IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline -bor 0x00440000
+    $parents = [Collections.Generic.Stack[string]]::new()
+    for ($parent = [IO.DirectoryInfo]::new($full).Parent; $null -ne $parent; $parent = $parent.Parent) {
+        $parents.Push($parent.FullName)
+    }
+    while ($parents.Count -gt 0) {
+        $item = Get-Item -LiteralPath ($parents.Pop()) -Force -ErrorAction Stop
+        if ($item -isnot [IO.DirectoryInfo] -or ($item.Attributes -band $unavailable)) {
+            throw 'Linked, unavailable or non-directory TRX input ancestor.'
+        }
+    }
+    $item = Get-Item -LiteralPath $full -Force -ErrorAction Stop
+    if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band $unavailable)) {
+        throw 'Linked, unavailable or non-file TRX input.'
+    }
+    return $item
+}
+
 function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
     [Collections.Generic.HashSet[Guid]]$SeenRuns,
     [Collections.Generic.HashSet[Guid]]$SeenExecutions) {
-    $file = Get-Item -LiteralPath $Path
-    if ($file.PSProvider.Name -cne 'FileSystem' -or $file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-        $file.Length -lt 1 -or $file.Length -gt $boundedTrxBytes) { throw 'Invalid bounded TRX input.' }
+    $file = Get-PlainDpiEvidenceFile $Path
+    if ($file.Length -lt 1 -or $file.Length -gt $boundedTrxBytes) { throw 'Invalid bounded TRX input.' }
     # Take one byte-bounded snapshot under a read lease. The result
     # counters, phase observations and digest all refer to these bytes.
     $stream = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
