@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace PaRuX.Contracts;
@@ -368,9 +369,9 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
         if (narrative.Length < 4 || narrative[^1] is not ('.' or '!' or '?')) return -1;
         for (int i = narrative.Length - 2; i >= 1; i--)
         {
-            if (narrative[i] is not ('.' or '!' or '?') || narrative[i + 1] != ' ') continue;
+            if (narrative[i] is not ('.' or '!' or '?') || !IsSentenceSpace(narrative[i + 1])) continue;
             int start = i + 2;
-            while (start < narrative.Length && narrative[start] == ' ') start++;
+            while (start < narrative.Length && IsSentenceSpace(narrative[start])) start++;
             if (start == narrative.Length || !char.IsUpper(narrative[start]) || narrative[i - 1] is '.' or '!' or '?')
                 return -1;
             if (narrative[i] == '.')
@@ -385,6 +386,9 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
         }
         return -1;
     }
+
+    private static bool IsSentenceSpace(char value) =>
+        char.GetUnicodeCategory(value) == UnicodeCategory.SpaceSeparator;
 
     public static bool ValidReplacementEnding(string? value) =>
         IsSingleSentence(value) && value!.IndexOfAny(['\u2028', '\u2029']) < 0;

@@ -1,3 +1,9 @@
+## 2026-12-18 — Same-chat comics: preserve typographic spacing in literal ending edits
+
+Literal ending edits accept horizontal Unicode spaces without rewriting the preceding narrative or panels. Ambiguous punctuation and vertical separators are still refused. Independent exact source-linked replay: 23/23, versus 20/23 on the starting code. Native Chat and live rendering NOT RUN.
+
+Base `7aefd5dfc`.
+
 ## 2026-12-18 — BIC-16: isolate ancillary metadata during exact model discovery
 
 Exact discovery no longer drops a verified GGUF over unrelated README or non-runnable companion size/hash metadata; contradictory runnable file metadata still refuses the lookup. Exact source-linked discovery replay 46/46 versus 44/46 with inert HTTP. Live Hugging Face, Windows, model Use and AUTO NOT RUN.

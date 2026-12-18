@@ -48,6 +48,27 @@ public sealed class ComicLiteralEndingTests
     }
 
     [Theory]
+    [InlineData("The tide falls.", "\u00a0")]
+    [InlineData("The tide falls!", " \u202f ")]
+    [InlineData("The tide falls?", "\u2009")]
+    public void Literal_edit_preserves_exact_horizontal_spacing_before_the_final_sentence(string prefix, string spacing)
+    {
+        var original = Draft() with { Narrative = prefix + spacing + "The harbor falls quiet." };
+        var changed = Assert.IsType<ComicStoryDraft>(ComicEndingReplacement.Prepare(original, Ending));
+        Assert.Equal(prefix + spacing + Ending, changed.Narrative);
+        Assert.Equal(prefix + spacing + "The harbor falls quiet.", original.Narrative);
+        Assert.Equal(original.Panels, changed.Panels);
+    }
+
+    [Theory]
+    [InlineData("The keeper calls Dr.\u00a0Reed.")]
+    [InlineData("It rains...\u202fThen the clouds clear.")]
+    [InlineData("The tide falls.\u2028The harbor falls quiet.")]
+    [InlineData("The tide falls.\u2029The harbor falls quiet.")]
+    public void Literal_edit_still_refuses_ambiguous_boundaries_and_vertical_separators(string narrative) =>
+        Assert.Null(ComicEndingReplacement.Prepare(Draft() with { Narrative = narrative }, Ending));
+
+    [Theory]
     [InlineData("exact", true)]
     [InlineData("wrong request", false)]
     [InlineData("changed panel", false)]
