@@ -28,15 +28,15 @@ public sealed class PrintableStlVolumeClearanceTests
         var review = scene.ReviewBuildVolume("12", "10", "4")!.Value;
         Assert.Equal(PrintableBuildVolumeFit.ExceedsVolume, review.Fit);
         Assert.Equal(review.Current.Z, review.QuarterTurn.Z);
-        Assert.Equal("−(<0.1)", PrintableStlViewport.AxisClearance.Describe(review.Current.Z, false));
-        Assert.Equal("+(<0,1)", PrintableStlViewport.AxisClearance.Describe(-review.Current.Z, true));
+        Assert.Equal("−0.02", PrintableStlViewport.AxisClearance.Describe(review.Current.Z, false));
+        Assert.Equal("+0,02", PrintableStlViewport.AxisClearance.Describe(-review.Current.Z, true));
     }
 
     [Fact]
     public void Invalid_volume_cannot_publish_partial_clearances()
     {
         var scene = PrintableStlViewport.Read(Mesh());
-        Assert.Null(scene.ReviewBuildVolume("12", "10,0", "4,00"));
+        Assert.Null(scene.ReviewBuildVolume("12", "10,0", "4,000"));
         Assert.Equal("+2,5", PrintableStlViewport.AxisClearance.Describe(2.5, true));
         Assert.Equal("0 (exact)", PrintableStlViewport.AxisClearance.Describe(0, false));
     }

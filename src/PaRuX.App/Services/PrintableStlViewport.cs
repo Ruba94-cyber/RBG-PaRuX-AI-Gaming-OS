@@ -75,8 +75,8 @@ internal sealed class PrintableStlViewport
             if (margin == 0) return italian ? "0 (a filo)" : "0 (exact)";
             string sign = margin > 0 ? "+" : "−";
             double magnitude = Math.Abs(margin);
-            if (magnitude < 0.1) return sign + (italian ? "(<0,1)" : "(<0.1)");
-            return sign + magnitude.ToString("0.#", CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US"));
+            if (magnitude < 0.01) return sign + (italian ? "(<0,01)" : "(<0.01)");
+            return sign + magnitude.ToString("0.##", CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US"));
         }
     }
 
@@ -110,7 +110,7 @@ internal sealed class PrintableStlViewport
             || text.Any(c => c is not (>= '0' and <= '9' or '.' or ',')))
             return false;
         int separator = text.IndexOfAny(['.', ',']);
-        if (separator >= 0 && text.Length - separator != 2) return false;
+        if (separator >= 0 && text.Length - separator is not (2 or 3)) return false;
         return double.TryParse(text.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value)
             && value is > 0 and <= 10000;
     }

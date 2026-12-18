@@ -1,3 +1,9 @@
+## 2026-12-18 — STL from Chat: accept hundredths in build-volume inspection
+
+The local fit check accepts two decimal places with dot or comma, remains strict about grouping, preserves unrounded decisions for the two orientations and displays signed per-axis clearance. Source-linked comparison and real synthetic geometry: 27/27; the three new positive fit cases fail on the starting code. Native WinUI, slicer and printing NOT RUN.
+
+Base `6b6e4cb94`.
+
 ## 2026-12-18 — Media catalogue: isolate ancillary publisher-tree metadata
 
 Across paged repository listings, ancillary files keep inventory names but do not supply a checkpoint pin or invalidate an unrelated one. Runnable safetensors, GGUF and ONNX remain under exact path/size/hash rules. Exact provider and inert paged HTTP replay: 24/24 versus 21/24 at the starting code. Live publisher, download, Windows and rendering NOT RUN.

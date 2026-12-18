@@ -87,6 +87,10 @@ public sealed class PrintableStlBedProjectionTests
     [InlineData("0", "12", "4", "InvalidVolume")]
     [InlineData("10e0", "12", "4", "InvalidVolume")]
     [InlineData("10,000", "12", "4", "InvalidVolume")]
+    [InlineData("10.01", "12,02", "4", "CurrentAxes")]
+    [InlineData("10", "12", "3,99", "ExceedsVolume")]
+    [InlineData("12.01", "10,02", "4", "QuarterTurnOnBed")]
+    [InlineData("10.0,1", "12", "4", "InvalidVolume")]
     [InlineData("10000.1", "12", "4", "InvalidVolume")]
     public void Build_volume_checks_current_axes_and_a_quarter_turn_without_editing(string x, string y, string z, string fit)
     {

@@ -866,8 +866,8 @@ public sealed partial class ChatView
                     "Tra i due orientamenti verificati, le dimensioni rientrano solo ruotando di 90° attorno a Z. Non è stata applicata alcuna rotazione."),
                 PrintableBuildVolumeFit.ExceedsVolume => T("The mesh dimensions exceed the entered volume in both orientations checked.",
                     "Le dimensioni della mesh superano il volume indicato in entrambi gli orientamenti verificati."),
-                _ => T("Enter three positive dimensions up to 10,000 mm, with at most one decimal digit.",
-                    "Inserisci tre dimensioni positive fino a 10.000 mm, con al massimo una cifra decimale.")
+                _ => T("Enter three positive dimensions up to 10,000 mm, with at most two decimal digits.",
+                    "Inserisci tre dimensioni positive fino a 10.000 mm, con al massimo due cifre decimali.")
             };
             if (review is { } margins)
             {
