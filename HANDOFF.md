@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-13: require valid transforms for selected-scene GLB dimensions
+
+Preview and conversion reject malformed transform component counts, nonfinite values, invalid unit rotations, nonaffine matrices and simultaneous matrix/TRS before presenting exact bounds for the selected scene. Independent source-linked preview and conversion replay: 49/49 versus 42/49 at the start. Native WinUI, renderer and save NOT RUN.
+
+Base `6b06025cd`.
+
 ## 2026-12-18 — BIC-16: reject ambiguous passive revalidation fields
 
 Passive revalidation rejects case aliases of a previously present field before deserializing and validating the stored request. Independent exact-store replay using temporary files: 4/4 versus 1/4 at the starting code. Live provider, Windows file custody, activation and promotion NOT RUN.

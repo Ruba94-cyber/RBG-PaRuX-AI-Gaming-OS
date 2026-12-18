@@ -410,7 +410,7 @@ public static class GlbMeshConverter
             }
             JsonElement node = nodesEl[nodeIndex];
             if (hasScenes && node.ValueKind != JsonValueKind.Object) throw InvalidHierarchy();
-            Matrix4x4 local = ReadNodeTransform(node);
+            Matrix4x4 local = hasScenes ? ReadSelectedNodeTransform(node) : ReadNodeTransform(node);
             Matrix4x4 world = local * parentTransform;
             if (node.TryGetProperty("mesh", out JsonElement meshIdxEl))
             {
@@ -462,6 +462,63 @@ public static class GlbMeshConverter
         }
 
         return instances;
+    }
+
+    private static Matrix4x4 ReadSelectedNodeTransform(JsonElement node)
+    {
+        bool hasMatrix = node.TryGetProperty("matrix", out JsonElement matrix);
+        bool hasScale = node.TryGetProperty("scale", out JsonElement scale);
+        bool hasRotation = node.TryGetProperty("rotation", out JsonElement rotation);
+        bool hasTranslation = node.TryGetProperty("translation", out JsonElement translation);
+        if (hasMatrix)
+        {
+            if (hasScale || hasRotation || hasTranslation) throw InvalidTransform();
+            Span<float> m = stackalloc float[16];
+            ReadTransformComponents(matrix, m);
+            // Flattening and measuring use affine transforms, never a projective divide.
+            if (m[3] != 0 || m[7] != 0 || m[11] != 0 || m[15] != 1) throw InvalidTransform();
+            return new Matrix4x4(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7],
+                m[8], m[9], m[10], m[11], m[12], m[13], m[14], m[15]);
+        }
+
+        Span<float> components = stackalloc float[4];
+        Vector3 s = Vector3.One, t = Vector3.Zero;
+        Quaternion r = Quaternion.Identity;
+        if (hasScale)
+        {
+            ReadTransformComponents(scale, components[..3]);
+            s = new(components[0], components[1], components[2]);
+        }
+        if (hasRotation)
+        {
+            ReadTransformComponents(rotation, components);
+            r = new(components[0], components[1], components[2], components[3]);
+            // Allow serialized rounding of unit quaternions, not an arbitrary rotation fallback.
+            if (MathF.Abs(r.LengthSquared() - 1) > 0.001f) throw InvalidTransform();
+            r = Quaternion.Normalize(r);
+        }
+        if (hasTranslation)
+        {
+            ReadTransformComponents(translation, components[..3]);
+            t = new(components[0], components[1], components[2]);
+        }
+
+        return Matrix4x4.CreateScale(s) * Matrix4x4.CreateFromQuaternion(r) * Matrix4x4.CreateTranslation(t);
+
+        static void ReadTransformComponents(JsonElement source, Span<float> target)
+        {
+            if (source.ValueKind != JsonValueKind.Array || source.GetArrayLength() != target.Length)
+                throw InvalidTransform();
+            int i = 0;
+            foreach (JsonElement component in source.EnumerateArray())
+            {
+                if (component.ValueKind != JsonValueKind.Number || !component.TryGetSingle(out float value)
+                    || !float.IsFinite(value)) throw InvalidTransform();
+                target[i++] = value;
+            }
+        }
+
+        static InvalidDataException InvalidTransform() => new("The selected GLB node has an invalid or unsupported transform.");
     }
 
     private static Matrix4x4 ReadNodeTransform(JsonElement node)

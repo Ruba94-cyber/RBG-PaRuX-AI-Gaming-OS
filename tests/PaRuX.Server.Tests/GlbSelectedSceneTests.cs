@@ -103,6 +103,37 @@ public sealed class GlbSelectedSceneTests
         Assert.Equal(1, GlbMeshConverter.ParseGlb(source).TriangleCount);
     }
 
+    [Theory]
+    [InlineData(""" "matrix":[1,2], """)]
+    [InlineData(""" "translation":[10,0], """)]
+    [InlineData(""" "scale":null, """)]
+    [InlineData(""" "rotation":[0,0,1e30,1e30], """)]
+    [InlineData(""" "rotation":[0,0,0,0], """)]
+    [InlineData(""" "translation":[0,"10",0], """)]
+    [InlineData(""" "scale":[1,1e80,1], """)]
+    [InlineData(""" "matrix":[1,0,0,1,0,1,0,0,0,0,1,0,0,0,0,1], """)]
+    [InlineData(""" "matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],"translation":[1,0,0], """)]
+    public void Selected_scene_rejects_malformed_transforms_instead_of_guessing_bounds(string transform)
+    {
+        byte[] source = MakeGlb(""" "scenes":[{"nodes":[0]}], """,
+            $$""" "nodes":[{ {{transform}} "mesh":0}], """);
+        byte[] unchanged = source.ToArray();
+        Assert.Throws<InvalidDataException>(() => LocalGlbPreview.Read(source));
+        Assert.Throws<InvalidDataException>(() => GlbMeshConverter.ParseGlb(source));
+        Assert.Equal(unchanged, source);
+    }
+
+    [Theory]
+    [InlineData(""" "matrix":[2,0,0,0,0,1,0,0,0,0,1,0,10,0,0,1], """)]
+    [InlineData(""" "translation":[10,0,0],"rotation":[0,0,0,1],"scale":[2,1,1], """)]
+    public void Selected_scene_keeps_valid_matrix_and_trs_dimensions(string transform)
+    {
+        byte[] source = MakeGlb(""" "scene":0,"scenes":[{"nodes":[0]},{"nodes":[1]}], """,
+            $$""" "nodes":[{ {{transform}} "mesh":0},{"mesh":0,"translation":null}], """);
+        Assert.Equal(2f, LocalGlbPreview.ModelBoundsMetres(LocalGlbPreview.Read(source)).X);
+        Assert.Equal(10f, GlbMeshConverter.ParseGlb(source).Positions.Min(v => v.X));
+    }
+
     private static byte[] MakeGlb(string scenes, string nodes)
     {
         byte[] json = Encoding.UTF8.GetBytes($$"""
