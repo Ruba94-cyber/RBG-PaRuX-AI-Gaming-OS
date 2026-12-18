@@ -54,6 +54,21 @@ public sealed class RagManagedRerankerCancellationTests
             unavailable, CancellationToken.None)).Content);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    public async Task Incomplete_scores_preserve_the_original_retrieval_order(float? unavailableScore)
+    {
+        var provider = Provider(true, (_, _, _) =>
+            Task.FromResult<IReadOnlyList<float?>>(new float?[] { unavailableScore, .9f }));
+
+        var result = await RagStore.ApplyResolvedRerankerAsync("question", Chunks(), 2, provider,
+            CancellationToken.None);
+
+        Assert.Equal(new[] { "first", "second" }, result.Select(item => item.Content));
+    }
+
     private static ResolvedRetrievalRerankerProvider Provider(bool available,
         Func<string, IReadOnlyList<string>, CancellationToken, Task<IReadOnlyList<float?>>> score) =>
         new(LegacyMiniLmRerankerProvider.DefaultIdentity, available, BaselineFallback: false, score);

@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-08: preserve documents when managed reranking is incomplete
+
+A managed reranker with missing or nonfinite scores no longer silently drops documents. The original bounded retrieval order, complete rankings and cancellation semantics are preserved. Exact source-linked reranker and retrieval regressions: 14/14 versus 11/14. Native provider, live RAG and Windows NOT RUN.
+
+Base `332382558`.
+
 ## 2026-12-18 — BIC-16: do not overwrite a manual draft during first-run refresh
 
 The guided callback captures both current draft text and edit revision before refreshing. A changed or reverted manual edit blocks the delayed query and preserves the draft. Actual extracted handoff with inert UI/refresh: 5/5 versus 2/5. Native WinUI, live publisher, download and AUTO NOT RUN.

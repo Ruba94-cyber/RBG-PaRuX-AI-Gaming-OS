@@ -154,16 +154,26 @@ public sealed partial class RagStore
             IReadOnlyList<float?> scores = await reranker.ScoreBatchAsync(
                 query, texts, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
+            // Partial or invalid batches cannot compare all candidates. Preserve
+            // the prior order instead of silently dropping unscored documents.
             if (scores.Count != candidates.Count) return candidates.Take(maxResults).ToList();
-            List<RagChunkMatch> result = candidates
-                .Select((candidate, index) => new { Candidate = candidate, Score = scores[index] })
-                .Where(item => item.Score.HasValue && float.IsFinite(item.Score.Value))
-                .OrderByDescending(item => item.Score!.Value)
+            var ranked = new (RagChunkMatch Candidate, float Score)[candidates.Count];
+            for (int i = 0; i < ranked.Length; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                float? observed = scores[i];
+                cancellationToken.ThrowIfCancellationRequested();
+                if (observed is not float score || !float.IsFinite(score))
+                    return candidates.Take(maxResults).ToList();
+                ranked[i] = (candidates[i], score);
+            }
+            List<RagChunkMatch> result = ranked
+                .OrderByDescending(item => item.Score)
                 .Take(maxResults)
                 .Select(item => item.Candidate)
                 .ToList();
             cancellationToken.ThrowIfCancellationRequested();
-            return result.Count > 0 ? result : candidates.Take(maxResults).ToList();
+            return result;
         }
         catch (OperationCanceledException) { throw; }
         catch
