@@ -13,6 +13,7 @@ CROSS_DEVICE_ABSENCE = ("phonePrivateAbsentOnWindows", "windowsPrivateAbsentOnPh
 ORIGIN_ABSENCE = ("phonePrivateAbsentOnPhone", "windowsPrivateAbsentOnWindows")
 FOLLOW_UP = ("phonePrivateFollowUp", "windowsPrivateFollowUp")
 REFUSAL = ("phoneRefusedWithoutOrdinaryFallback", "windowsRefusedWithoutOrdinaryFallback")
+BACKUP_ABSENCE = ("phonePrivateAbsentFromArchive", "windowsPrivateAbsentFromArchive")
 SCENARIOS_V1 = {
     "before": ("authorizedPair", "syntheticOnly", *ORDINARY),
     "immediate": ("phonePrivateSend", "windowsPrivateSend", *CROSS_DEVICE_ABSENCE),
@@ -24,7 +25,12 @@ SCENARIOS_V2 = {
     "afterRestart": (*SCENARIOS_V1["afterRestart"], *ORIGIN_ABSENCE),
     "refusedRoute": REFUSAL,
 }
-
+SCENARIOS_V3 = {
+    **SCENARIOS_V2,
+    "portableBackup": ("authorizedPortableExport", "ordinaryPhoneIncludedInArchive",
+                       "ordinaryWindowsIncludedInArchive", *BACKUP_ABSENCE),
+}
+SCHEMAS = {1: SCENARIOS_V1, 2: SCENARIOS_V2, 3: SCENARIOS_V3}
 
 
 def exact(value, fields):
@@ -57,9 +63,9 @@ def summary(status, reason, unconfirmed=()):
 
 
 def assess(receipt):
-    if type(receipt) is not dict or type(receipt.get("schema")) is not int or receipt["schema"] not in (1, 2):
+    if type(receipt) is not dict or type(receipt.get("schema")) is not int or receipt["schema"] not in SCHEMAS:
         raise ValueError("invalid schema")
-    schema = SCENARIOS_V1 if receipt["schema"] == 1 else SCENARIOS_V2
+    schema = SCHEMAS[receipt["schema"]]
     exact(receipt, {"schema", "builds", *schema})
     builds = receipt["builds"]
     exact(builds, BUILD_FIELDS)
@@ -68,7 +74,7 @@ def assess(receipt):
         raise ValueError("invalid build identity")
 
     observations = []
-    for phase, fields in SCENARIOS_V2.items():
+    for phase, fields in SCENARIOS_V3.items():
         present = schema.get(phase, ())
         result = receipt[phase] if present else {}
         exact(result, present)
@@ -85,6 +91,8 @@ def assess(receipt):
     if any(field in (*CROSS_DEVICE_ABSENCE, *ORIGIN_ABSENCE) and status == "FAIL"
            for _, field, status in observations):
         return summary("FAIL", "Private history visibility was reported.", unresolved)
+    if any(field in BACKUP_ABSENCE and status == "FAIL" for _, field, status in observations):
+        return summary("FAIL", "Private history visibility in the portable archive was reported.", unresolved)
     if any(field in REFUSAL and status == "FAIL" for _, field, status in observations):
         return summary("FAIL", "A refused private prompt was reported reaching the ordinary route.", unresolved)
     if any(status in {"BLOCKED", "FAIL"} for _, _, status in observations):

@@ -18,7 +18,7 @@ def example():
     # An independent spelling of the checklist: the tests must not silently
     # stop checking a mandatory field if it is removed from the assessor.
     return {
-        "schema": 2,
+        "schema": 3,
         "builds": {"windowsClientSha256": "a" * 64, "androidApkSha256": "b" * 64,
                    "coreSha256": "c" * 64},
         "before": {"authorizedPair": "PASS", "syntheticOnly": "PASS",
@@ -33,6 +33,11 @@ def example():
                          "windowsPrivateAbsentOnWindows": "PASS"},
         "refusedRoute": {"phoneRefusedWithoutOrdinaryFallback": "PASS",
                          "windowsRefusedWithoutOrdinaryFallback": "PASS"},
+        "portableBackup": {"authorizedPortableExport": "PASS",
+                           "ordinaryPhoneIncludedInArchive": "PASS",
+                           "ordinaryWindowsIncludedInArchive": "PASS",
+                           "phonePrivateAbsentFromArchive": "PASS",
+                           "windowsPrivateAbsentFromArchive": "PASS"},
     }
 
 
@@ -52,7 +57,7 @@ class AssessmentTests(unittest.TestCase):
         self.assertNotIn(receipt["builds"]["windowsClientSha256"], json.dumps(out))
 
     def test_every_observation_is_required_and_not_run_is_visible(self):
-        for phase in ("before", "immediate", "afterRestart", "refusedRoute"):
+        for phase in ("before", "immediate", "afterRestart", "refusedRoute", "portableBackup"):
             for field in example()[phase]:
                 for value in ("NOT RUN", "BLOCKED"):
                     with self.subTest(phase=phase, field=field, value=value):
@@ -89,6 +94,7 @@ class AssessmentTests(unittest.TestCase):
         receipt = example()
         receipt["schema"] = 1
         del receipt["refusedRoute"]
+        del receipt["portableBackup"]
         for field in ("phonePrivateFollowUp", "windowsPrivateFollowUp"):
             del receipt["immediate"][field]
         for field in ("phonePrivateAbsentOnPhone", "windowsPrivateAbsentOnWindows"):
@@ -97,24 +103,55 @@ class AssessmentTests(unittest.TestCase):
         self.assertEqual(["immediate.phonePrivateFollowUp", "immediate.windowsPrivateFollowUp",
                           "afterRestart.phonePrivateAbsentOnPhone", "afterRestart.windowsPrivateAbsentOnWindows",
                           "refusedRoute.phoneRefusedWithoutOrdinaryFallback",
-                          "refusedRoute.windowsRefusedWithoutOrdinaryFallback"], report["unconfirmed"])
+                          "refusedRoute.windowsRefusedWithoutOrdinaryFallback",
+                          "portableBackup.authorizedPortableExport",
+                          "portableBackup.ordinaryPhoneIncludedInArchive",
+                          "portableBackup.ordinaryWindowsIncludedInArchive",
+                          "portableBackup.phonePrivateAbsentFromArchive",
+                          "portableBackup.windowsPrivateAbsentFromArchive"], report["unconfirmed"])
         receipt["afterRestart"]["windowsPrivateAbsentOnPhone"] = "FAIL"
         self.check(receipt, "FAIL", "afterRestart.windowsPrivateAbsentOnPhone")
         receipt["immediate"]["phonePrivateFollowUp"] = "PASS"
         self.check(receipt, "INVALID")
 
+    def test_v2_preserves_prior_failures_but_does_not_cover_export(self):
+        receipt = example()
+        receipt["schema"] = 2
+        del receipt["portableBackup"]
+        report = self.check(receipt, "NOT RUN")
+        self.assertEqual([f"portableBackup.{field}" for field in example()["portableBackup"]],
+                         report["unconfirmed"])
+        receipt["refusedRoute"]["windowsRefusedWithoutOrdinaryFallback"] = "FAIL"
+        self.check(receipt, "FAIL", "refusedRoute.windowsRefusedWithoutOrdinaryFallback")
+        receipt["portableBackup"] = example()["portableBackup"]
+        self.check(receipt, "INVALID")
+
+    def test_private_export_visibility_fails_even_without_the_ordinary_archive_controls(self):
+        for field in ("phonePrivateAbsentFromArchive", "windowsPrivateAbsentFromArchive"):
+            with self.subTest(field=field):
+                receipt = example()
+                receipt["portableBackup"]["authorizedPortableExport"] = "NOT RUN"
+                receipt["portableBackup"]["ordinaryPhoneIncludedInArchive"] = "BLOCKED"
+                receipt["portableBackup"]["ordinaryWindowsIncludedInArchive"] = "FAIL"
+                receipt["portableBackup"][field] = "FAIL"
+                report = self.check(receipt, "FAIL", f"portableBackup.{field}")
+                self.assertIn("portable archive", report["reason"])
+
     def test_documented_example_is_valid_without_claiming_an_observation(self):
         readme = ASSESSOR.with_name("README.md").read_text(encoding="utf-8")
         sample = readme.split("Schema example only, with synthetic build IDs and no observed results:", 1)[1]
         example_record = json.loads(sample.split("```json\n", 1)[1].split("```", 1)[0])
-        self.assertEqual(len([outcome for phase in ("before", "immediate", "afterRestart", "refusedRoute")
-                              for outcome in example_record[phase].values() if outcome == "NOT RUN"]), 21)
+        self.assertEqual(len([outcome for phase in ("before", "immediate", "afterRestart", "refusedRoute", "portableBackup")
+                              for outcome in example_record[phase].values() if outcome == "NOT RUN"]), 26)
         self.check(example_record, "NOT RUN")
 
     def test_failed_positive_controls_block_without_inventing_a_privacy_failure(self):
         for phase, field in (("before", "ordinaryWindowsToPhone"), ("immediate", "phonePrivateSend"),
                              ("immediate", "phonePrivateFollowUp"), ("immediate", "windowsPrivateFollowUp"),
-                             ("afterRestart", "androidRestarted"), ("afterRestart", "sameAuthorizedPair")):
+                             ("afterRestart", "androidRestarted"), ("afterRestart", "sameAuthorizedPair"),
+                             ("portableBackup", "authorizedPortableExport"),
+                             ("portableBackup", "ordinaryPhoneIncludedInArchive"),
+                             ("portableBackup", "ordinaryWindowsIncludedInArchive")):
             with self.subTest(phase=phase, field=field):
                 receipt = example()
                 receipt[phase][field] = "FAIL"
@@ -131,6 +168,8 @@ class AssessmentTests(unittest.TestCase):
             ("before", "endpoint", "unrequested-opaque-fixture"),
             ("immediate", "promptText", "unrequested-opaque-fixture"),
             ("afterRestart", "pairingCode", "unrequested-opaque-fixture"),
+            ("portableBackup", "archivePath", "unrequested-opaque-fixture"),
+            ("portableBackup", "archiveContent", "unrequested-opaque-fixture"),
         ):
             with self.subTest(field=field):
                 receipt = example()
@@ -140,23 +179,36 @@ class AssessmentTests(unittest.TestCase):
 
     def test_duplicate_alias_oversize_and_malformed_utf8_are_rejected(self):
         raw = json.dumps(example()).encode()
-        variants = (raw.replace(b'"schema": 2', b'"schema": 2, "schema": 2'),
+        variants = (raw.replace(b'"schema": 3', b'"schema": 3, "schema": 3'),
                     raw.replace(b'"authorizedPair": "PASS"', b'"authorizedPair": "FAIL", "authorizedPair": "PASS"'),
                     raw.replace(b'"authorizedPair"', b'"AuthorizedPair"'),
-                    raw.replace(b'"schema": 2', b'"schema": true'),
-                    raw.replace(b'"schema": 2', b'"schema": NaN'),
+                    raw.replace(b'"schema": 3', b'"schema": true'),
+                    raw.replace(b'"schema": 3', b'"schema": NaN'),
                     raw + b" " * 4096, raw + b"{}", b"\xff", b"[" * 1100 + b"]" * 1100)
         for payload in variants:
             self.assertEqual("INVALID", module.assess_bytes(payload)["status"])
 
     def test_cli_exit_status_never_turns_the_assessor_into_a_native_certifier(self):
-        for payload, code in ((example(), 0), ({**example(), "schema": 3}, 2),
-                              ({**example(), "before": {**example()["before"], "authorizedPair": "BLOCKED"}}, 1)):
+        no_export = example()
+        no_export["portableBackup"]["authorizedPortableExport"] = "NOT RUN"
+        visible = example()
+        visible["portableBackup"]["phonePrivateAbsentFromArchive"] = "FAIL"
+        visible["portableBackup"]["ordinaryPhoneIncludedInArchive"] = "BLOCKED"
+        legacy = example()
+        legacy["schema"] = 2
+        del legacy["portableBackup"]
+        for payload, code, status in (
+            (example(), 0, "MANUAL RECORD COMPLETE"),
+            ({**example(), "schema": 4}, 2, "INVALID"),
+            (no_export, 1, "NOT RUN"), (visible, 1, "FAIL"), (legacy, 1, "NOT RUN")
+        ):
             result = subprocess.run([sys.executable, "-B", str(ASSESSOR)], input=json.dumps(payload),
                                     text=True, capture_output=True, check=False)
             self.assertEqual(code, result.returncode)
             self.assertEqual("", result.stderr)
-            self.assertEqual("NOT CERTIFIED", json.loads(result.stdout)["nativeAcceptance"])
+            report = json.loads(result.stdout)
+            self.assertEqual(status, report["status"])
+            self.assertEqual("NOT CERTIFIED", report["nativeAcceptance"])
         refused = subprocess.run([sys.executable, "-B", str(ASSESSOR), "does-not-exist.json"],
                                  text=True, capture_output=True, check=False)
         self.assertEqual(2, refused.returncode)

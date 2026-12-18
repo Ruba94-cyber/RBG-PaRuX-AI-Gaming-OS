@@ -1,3 +1,9 @@
+## 2026-12-18 — Record paired Incognito exclusion from portable backups
+
+The V3 metadata-only operator checklist adds the actual Windows portable export pathway in an isolated synthetic profile after ordinary phone and Windows turns reach the desktop. Both ordinary controls must appear in the same test archive; observing a private turn from either origin fails even when a control is unavailable. Old records keep their findings but do not cover the added phase. Python CLI and fixtures: 12/12, independently replayed. The assessor neither opens an archive nor authenticates any observations. Real pairing, Windows export, archive inspection and restore remain NOT RUN.
+
+Base `f1b1b6de9`.
+
 ## 2026-12-18 — Navigate to exact Go package variable declarations
 
 Extend the bounded Go projection to supported standalone and grouped package variables and each actual physical name, not local or blank names. This is a conservative syntactic projection, not Go type checking or LSP. Refreshing an unchanged file at the previous Go epoch appends new symbol rows without replacing older IDs or manual relations; editing the file withdraws the obsolete location. Actual saved-symbol reads over SQLite and exact source-linked matcher: 31/31, independently replayed, versus 29/31 on the starting sources. Native WinUI, real LSP and 50,000-file benchmark remain NOT RUN.

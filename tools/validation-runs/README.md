@@ -77,14 +77,28 @@ record only outcomes, exact build identifiers and any missing steps.
    refuses private sending when its managed private route is unavailable and
    does not send the prompt through the ordinary route. If this condition or
    the absence of fallback cannot be observed, record `BLOCKED` or `NOT RUN`.
-5. Mark any observed private history visibility or ordinary fallback on refusal
-   as `FAIL` in the matching item. If ordinary sync is unavailable, pairing is
-   unconfirmed or any step was not exercised, record `BLOCKED` or `NOT RUN`, not
-   a pass. Do not copy private message text, pairing codes, endpoints,
-   screenshots or raw history into the report.
+5. Only if the owner separately authorizes export, use Windows **Settings →
+   Data → Backup & Restore → Export backup…** in the isolated synthetic test
+   profile on the same pair. This is the portable ZIP, not the Markdown chat
+   export, an automatic rollback snapshot, or an import. First confirm that
+   ordinary synthetic turns from both origins have synced into Windows history;
+   the desktop export can use that local copy. Save a separate local test
+   archive, and verify in its retained history (the `conversations.db` entry)
+   that both ordinary controls are included and every synthetic private turn
+   and follow-up from each origin is absent. Inspect only the test archive,
+   locally and read-only; there is no need to restore it or share it. A missing
+   ordinary control cannot prove absence. If export or inspection is not
+   authorized or available, record `BLOCKED` or `NOT RUN`.
+6. Mark any observed private history visibility (including in that archive) or
+   ordinary fallback on refusal as `FAIL`, even if a positive control is
+   missing. If ordinary sync is unavailable, pairing is unconfirmed or any step
+   was not exercised, record `BLOCKED` or `NOT RUN`, not a pass. Do not copy
+   private message text, pairing codes, endpoints, screenshots, archive paths,
+   archives or raw history into the report.
 
 Assess a manually recorded outcome file offline; the checker does not connect
-to a client, read history, authenticate the observations, or change the
+to a client, create or inspect a backup, read history, authenticate the
+observations, or change the
 combined runner's `NOT RUN` result. Enter SHA-256 identifiers of the exact
 reviewed Windows client, Android APK and Core artifacts. Use only the fields
 below and outcomes `PASS`, `FAIL`, `BLOCKED` or `NOT RUN`. A private-send
@@ -92,8 +106,10 @@ pass requires observing that send in the originating private chat, not merely
 its absence on the other client. Post-restart ordinary controls and absence
 checks must be from the same authorized pair. A private absence item is `FAIL`
 if the named client displayed that private history; inspect title, preview,
-history and search together. A schema 1 record preserves reported failures
-but cannot complete the expanded check.
+history and search together. Each archive absence item is `FAIL` if any named
+origin's private turn appears in the inspected archive; mark it `PASS` only with
+both ordinary controls present in that same archive. Schema 1 and 2 records
+preserve reported outcomes but cannot complete the expanded check.
 
 ```powershell
 Get-Content -Raw -LiteralPath 'paired-incognito-summary.json' | python tools/validation-runs/assess-paired-incognito.py
@@ -103,7 +119,7 @@ Schema example only, with synthetic build IDs and no observed results:
 
 ```json
 {
-  "schema": 2,
+  "schema": 3,
   "builds": {
     "windowsClientSha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     "androidApkSha256": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
@@ -112,7 +128,8 @@ Schema example only, with synthetic build IDs and no observed results:
   "before": {"authorizedPair":"NOT RUN","syntheticOnly":"NOT RUN","ordinaryPhoneToWindows":"NOT RUN","ordinaryWindowsToPhone":"NOT RUN"},
   "immediate": {"phonePrivateSend":"NOT RUN","windowsPrivateSend":"NOT RUN","phonePrivateAbsentOnWindows":"NOT RUN","windowsPrivateAbsentOnPhone":"NOT RUN","phonePrivateFollowUp":"NOT RUN","windowsPrivateFollowUp":"NOT RUN"},
   "afterRestart": {"windowsRestarted":"NOT RUN","androidRestarted":"NOT RUN","sameAuthorizedPair":"NOT RUN","ordinaryPhoneToWindows":"NOT RUN","ordinaryWindowsToPhone":"NOT RUN","phonePrivateAbsentOnWindows":"NOT RUN","windowsPrivateAbsentOnPhone":"NOT RUN","phonePrivateAbsentOnPhone":"NOT RUN","windowsPrivateAbsentOnWindows":"NOT RUN"},
-  "refusedRoute": {"phoneRefusedWithoutOrdinaryFallback":"NOT RUN","windowsRefusedWithoutOrdinaryFallback":"NOT RUN"}
+  "refusedRoute": {"phoneRefusedWithoutOrdinaryFallback":"NOT RUN","windowsRefusedWithoutOrdinaryFallback":"NOT RUN"},
+  "portableBackup": {"authorizedPortableExport":"NOT RUN","ordinaryPhoneIncludedInArchive":"NOT RUN","ordinaryWindowsIncludedInArchive":"NOT RUN","phonePrivateAbsentFromArchive":"NOT RUN","windowsPrivateAbsentFromArchive":"NOT RUN"}
 }
 ```
 
