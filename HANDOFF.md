@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-05: do not certify replies with unrepresentable assistant output
+
+Buffered and SSE native Ollama translation now declares unsupported assistant refusal/audio as an error without exposing provider content; omission, null and empty refusal remain compatible. Independently replayed exact managed endpoint, translator and production pump paths: 201/201 buffered and 82/82 streamed, versus 196/201 and 79/82 on exact base. Native SDK, actual providers/runtime, inference and Windows NOT RUN.
+
+Base `8bce41742`.
+
 ## 2026-12-18 — BIC-08: fence pre-restore folder scans against an identical restored registration
 
 After registry replacement commits, the existing singleton RagStore refuses stale scan writes even when a backup restores identical source ID, folder and registration time. An unrelated registration mutation does not advance this restore generation. Independent exact managed/classic RagStore plus real SQLite replay: 6/6 vs 4/6 exact base. Native Windows, real embeddings, Office and backup archive import NOT RUN.

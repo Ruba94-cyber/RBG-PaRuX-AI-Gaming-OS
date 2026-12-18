@@ -1262,6 +1262,11 @@ public static class OllamaCompatibilityEndpoints
             || text.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.String))
             throw new OllamaCompatibilityException("local model returned a malformed buffered assistant message");
 
+        if (OllamaStreamTranslator.HasUnrelayedAssistantOutput(
+            ReadResponseProperty(message, "refusal", canonicalOnly: true),
+            ReadResponseProperty(message, "audio", canonicalOnly: true)))
+            throw new OllamaCompatibilityException("local model returned assistant output that cannot be represented by the native Ollama response");
+
         string content;
         string? thinking;
         try

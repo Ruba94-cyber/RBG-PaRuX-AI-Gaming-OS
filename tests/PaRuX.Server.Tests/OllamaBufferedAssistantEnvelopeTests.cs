@@ -7,8 +7,33 @@ namespace PaRuX.Server.Tests;
 
 public sealed class OllamaBufferedAssistantEnvelopeTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Empty_refusal_and_null_audio_preserve_a_real_reply(bool generate)
+    {
+        using var wire = JsonDocument.Parse(Render(
+            """{"choices":[{"message":{"content":"reply","refusal":"","audio":null}}]}""", generate));
+        Assert.True(wire.RootElement.GetProperty("done").GetBoolean());
+    }
+
     private static readonly MethodInfo Frame = typeof(OllamaCompatibilityEndpoints)
         .GetMethod("FrameFromOpenAi", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    [Theory]
+    [InlineData(false, """ "refusal":"provider-only explanation" """)]
+    [InlineData(true, """ "refusal":false """)]
+    [InlineData(false, """ "audio":{"transcript":"provider-only transcript"} """)]
+    [InlineData(true, """ "audio":{"data":"AA=="} """)]
+    [InlineData(false, """ "Refusal":null """)]
+    public void Separate_unrepresentable_assistant_output_cannot_look_done(bool generate, string field)
+    {
+        string body = "{\"choices\":[{\"message\":{\"content\":\"partial\"," + field + "}}],"
+            + "\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":4,\"total_tokens\":9}}";
+        var wrapped = Assert.Throws<TargetInvocationException>(() => Render(body, generate));
+        var error = Assert.IsType<OllamaCompatibilityEndpoints.OllamaCompatibilityException>(wrapped.InnerException);
+        Assert.DoesNotContain("provider-only", error.Message);
+    }
 
     [Theory]
     [InlineData(false, """{"Error":{"message":"private backend detail"},"choices":[{"message":{"content":"unverified"}}]}""")]

@@ -413,7 +413,9 @@ internal sealed class OllamaStreamTranslator : Stream
                     // Chat without offered tools and Generate have no native
                     // proposal lane. Dropping a substantive call would turn an
                     // unrepresentable result into an apparently successful reply.
-                    if (!allowToolProposals && HasUnrelayedToolOutput(delta))
+                    if (HasUnrelayedAssistantOutput(ReadCanonicalProperty(delta, "refusal"),
+                            ReadCanonicalProperty(delta, "audio"))
+                        || (!allowToolProposals && HasUnrelayedToolOutput(delta)))
                         throw new IOException(ProviderStreamError);
                     JsonElement role = ReadCanonicalProperty(delta, "role");
                     JsonElement contentElement = ReadCanonicalProperty(delta, "content");
@@ -451,6 +453,13 @@ internal sealed class OllamaStreamTranslator : Stream
         catch (JsonException) { return null; }
         catch (InvalidOperationException) { throw new IOException(ProviderStreamError); }
     }
+
+    // Native Chat/Generate only represent text, opt-in thinking and supported
+    // Chat tool proposals. Do not silently drop separate refusal/audio output.
+    internal static bool HasUnrelayedAssistantOutput(JsonElement refusal, JsonElement audio) =>
+        (refusal.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)
+            && !(refusal.ValueKind == JsonValueKind.String && refusal.GetString() == string.Empty))
+        || audio.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null);
 
     private static bool HasUnrelayedToolOutput(JsonElement delta)
     {

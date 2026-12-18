@@ -24,6 +24,9 @@ public sealed class OllamaStreamAssistantDeltaTests
     [InlineData(false, """{"delta":{"Role":"user","content":"unexpected role"},"finish_reason":"stop"}""")]
     [InlineData(true, """{"delta":{"content":"value","Content":null},"finish_reason":"stop"}""")]
     [InlineData(false, """{"Delta":{"role":"user","content":"unexpected container"},"finish_reason":"stop"}""")]
+    [InlineData(true, """{"delta":{"content":"partial","refusal":"provider-only explanation"},"finish_reason":"stop"}""")]
+    [InlineData(false, """{"delta":{"content":"","audio":{"data":"AA=="}},"finish_reason":"stop"}""")]
+    [InlineData(false, """{"delta":{"content":"partial","Refusal":null},"finish_reason":"stop"}""")]
     public async Task Malformed_selected_delta_cannot_become_visible_or_certify_a_native_completion(bool generate, string choice)
     {
         using var output = new MemoryStream();
@@ -58,7 +61,7 @@ public sealed class OllamaStreamAssistantDeltaTests
         using var output = new MemoryStream();
         using var translator = new OllamaStreamTranslator(output, "example-model", generate, includeThinking: true);
         string events = Event("""{"delta":{"role":"assistant"}}""")
-            + Event("""{"delta":{"content":null,"role":null}}""")
+            + Event("""{"delta":{"content":null,"role":null,"refusal":"","audio":null}}""")
             + Event("""{"delta":{"content":"","provider_extra":"ignored"}}""")
             + Event("""{"delta":null}""")
             + Event("""{"delta":{}}""")
