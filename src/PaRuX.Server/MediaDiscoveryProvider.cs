@@ -132,7 +132,7 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
             EnsureSuccess(response);
             foreach (MediaRepoFile file in ParseTree(await ReadBoundedStringAsync(response, MaxJsonBytes, ct).ConfigureAwait(false)))
             {
-                if (files.TryGetValue(file.Path, out MediaRepoFile? prior) && prior != file)
+                if (IsCheckpointPath(file.Path) && files.TryGetValue(file.Path, out MediaRepoFile? prior) && prior != file)
                     throw new MediaDiscoveryFetchException("conflicting_tree_file", "The publisher returned different metadata for the same file.");
                 files[file.Path] = file;
             }
@@ -434,6 +434,11 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
         return true;
     }
 
+    private static bool IsCheckpointPath(string path) =>
+        path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".onnx", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Pure parser for a tree page: only files, with the LFS oid when present.</summary>
     internal static List<MediaRepoFile> ParseTree(string json)
     {
@@ -447,11 +452,21 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
             foreach (JsonElement e in doc.RootElement.EnumerateArray())
             {
                 if (e.ValueKind != JsonValueKind.Object) continue;
-                if (HasCaseAlias(e, "type") || HasCaseAlias(e, "path") || HasCaseAlias(e, "size") || HasCaseAlias(e, "lfs"))
+                if (HasCaseAlias(e, "type") || HasCaseAlias(e, "path"))
                     throw BadTreeIdentity();
                 if (Text(e, "type") != "file" || Text(e, "path") is not { } path
                     || !ModelDiscoveryIdentity.IsSafeRepoFilePath(path)) continue;
                 long size = Num(e, "size");
+                // Only checkpoint formats can enter this discovery pipeline.
+                // Keep ancillary inventory names, but never let their LFS metadata
+                // become evidence for a candidate or invalidate an unrelated pin.
+                if (!IsCheckpointPath(path))
+                {
+                    if (size > 0) list.Add(new MediaRepoFile(path, size, null));
+                    continue;
+                }
+                if (HasCaseAlias(e, "size") || HasCaseAlias(e, "lfs"))
+                    throw BadTreeIdentity();
                 string? sha = null;
                 if (e.TryGetProperty("lfs", out JsonElement lfs) && lfs.ValueKind != JsonValueKind.Null)
                 {

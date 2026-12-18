@@ -61,6 +61,63 @@ public sealed class MediaDiscoveryPublisherTreeIdentityTests
         Assert.Equal(2, handler.Requests);
     }
 
+    [Theory]
+    [InlineData("weights.safetensors")]
+    [InlineData("video.gguf")]
+    [InlineData("onnx/model.onnx")]
+    public async Task Ancillary_document_metadata_does_not_hide_an_exact_checkpoint(string path)
+    {
+        const string ancillary = """{"type":"file","path":"README.md","size":10,"Lfs":[],"lfs":{"size":9}}""";
+        using var handler = new AncillaryTreeHandler(path, ancillary);
+        using var client = new HttpClient(handler);
+        var provider = new HuggingFaceMediaDiscoveryProvider(client, "https://huggingface.co");
+        var files = await provider.ListFilesAsync("fixture/video", new string('a', 40), default);
+        var file = Assert.Single(files, f => f.Path == path);
+        Assert.Equal(1000, file.SizeBytes);
+        Assert.Equal(Digest, file.Sha256);
+        Assert.Null(Assert.Single(files, f => f.Path == "README.md").Sha256);
+        Assert.Equal(2, handler.Requests);
+    }
+
+    [Theory]
+    [InlineData("video.GGUF")]
+    [InlineData("onnx/model.onnx")]
+    public void Alternate_discovery_model_formats_keep_strict_pin_validation(string path)
+    {
+        string json = FileJson(""" "size":1000,"lfs":{"oid":"@sha","size":1001} """)
+            .Replace("weights.safetensors", path, StringComparison.Ordinal);
+        Assert.Equal("conflicting_tree_file", Assert.Throws<MediaDiscoveryFetchException>(() =>
+            HuggingFaceMediaDiscoveryProvider.ParseTree(json)).Code);
+    }
+
+    [Fact]
+    public void Ancillary_classification_requires_unambiguous_path_and_type()
+    {
+        const string json = """[{"type":"file","path":"README.md","Path":"video.safetensors","lfs":[]}]""";
+        Assert.Equal("conflicting_tree_file", Assert.Throws<MediaDiscoveryFetchException>(() =>
+            HuggingFaceMediaDiscoveryProvider.ParseTree(json)).Code);
+    }
+
+    private sealed class AncillaryTreeHandler(string path, string ancillary) : HttpMessageHandler
+    {
+        internal int Requests { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Requests++;
+            string body = Requests == 1
+                ? FileJson(""" "size":1000,"lfs":{"oid":"@sha","size":1000} """)
+                    .Replace("weights.safetensors", path, StringComparison.Ordinal)
+                    .Replace("}]", """},{"type":"file","path":"README.md","size":20}]""", StringComparison.Ordinal)
+                : "[" + ancillary + "]";
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) };
+            if (Requests == 1)
+                response.Headers.TryAddWithoutValidation("Link", "<" + request.RequestUri!.AbsolutePath
+                    + "?recursive=true&cursor=next>; rel=\"next\"");
+            return Task.FromResult(response);
+        }
+    }
+
     private sealed class PagedTreeHandler : HttpMessageHandler
     {
         internal int Requests { get; private set; }

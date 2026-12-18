@@ -1,3 +1,9 @@
+## 2026-12-18 — Media catalogue: isolate ancillary publisher-tree metadata
+
+Across paged repository listings, ancillary files keep inventory names but do not supply a checkpoint pin or invalidate an unrelated one. Runnable safetensors, GGUF and ONNX remain under exact path/size/hash rules. Exact provider and inert paged HTTP replay: 24/24 versus 21/24 at the starting code. Live publisher, download, Windows and rendering NOT RUN.
+
+Base `3d3b8b5ce`.
+
 ## 2026-12-18 — BIC-16: preserve unconfirmed Simple evaluation dispatch
 
 The Simple evaluation entrypoint requires a nonzero exact job GUID without refusal for acceptance. Mixed replies and refusals for a retired review stay unconfirmed without a repeat dispatch. Exact production entrypoint replay: 45/45, versus 41/45 at the starting code. Live Core, Windows, GPU and AUTO NOT RUN.
