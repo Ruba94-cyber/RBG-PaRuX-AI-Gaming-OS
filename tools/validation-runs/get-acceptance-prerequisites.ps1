@@ -10,9 +10,13 @@
     local file metadata only; the acceptance runner still validates actual SDK resolution.
     Use -NativeDpiPreflight to check the current BIC-06 scale input and adjacent desktop
     artifact metadata without launching PaRuX or reading/changing Windows display scaling.
+    Use -HardwareProfilePreflight to record installed and Windows-visible RAM separately.
+    -ReportedEgpuLink is an operator report, never a topology detection or test result.
 #>
 [CmdletBinding()]
-param([AllowEmptyString()][string]$PlayniteFolder, [switch]$NativeDpiPreflight)
+param([AllowEmptyString()][string]$PlayniteFolder, [switch]$NativeDpiPreflight,
+    [switch]$HardwareProfilePreflight,
+    [ValidateSet('Unknown', 'USB4', 'OCuLink', 'Thunderbolt', 'None')][string]$ReportedEgpuLink = 'Unknown')
 
 $ErrorActionPreference = 'Stop'
 $isWindowsHost = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
@@ -40,6 +44,43 @@ if ($NativeDpiPreflight) {
         nativeDpiCases = if ($isWindowsHost) { 'NOT RUN' } else { 'BLOCKED' }
     }
 }
+if ($HardwareProfilePreflight -or $PSBoundParameters.ContainsKey('ReportedEgpuLink')) {
+    $hardwareProfile = [ordered]@{
+        reportedEgpuLink = $ReportedEgpuLink
+        egpuLinkEvidence = if ($ReportedEgpuLink -eq 'Unknown') { 'NOT REPORTED' } else { 'OPERATOR REPORTED ONLY' }
+        installedMemoryBytes = $null
+        windowsVisibleMemoryBytes = $null
+        testedBuild = 'NOT OBSERVED'
+        inferenceRuntime = 'NOT OBSERVED'
+        adapterDriver = 'NOT OBSERVED'
+        dedicatedVram = 'NOT OBSERVED'
+    }
+    # The OS-visible counter is not the sum of DIMM capacities. Do not copy
+    # either counter into the other when one CIM class is unavailable.
+    if ($isWindowsHost) {
+        try {
+            $modules = @(Get-CimInstance -ClassName Win32_PhysicalMemory -Property Capacity -ErrorAction Stop)
+            if ($modules.Count -ge 1 -and $modules.Count -le 128) {
+                [decimal]$bytes = 0
+                foreach ($module in $modules) {
+                    if ($module.Capacity -isnot [uint64] -or $module.Capacity -eq 0) { $bytes = 0; break }
+                    $bytes += $module.Capacity
+                }
+                if ($bytes -gt 0 -and $bytes -le [long]::MaxValue) { $hardwareProfile.installedMemoryBytes = [long]$bytes }
+            }
+        } catch { }
+        try {
+            $systems = @(Get-CimInstance -ClassName Win32_OperatingSystem -Property TotalVisibleMemorySize -ErrorAction Stop)
+            if ($systems.Count -eq 1 -and $systems[0].TotalVisibleMemorySize -is [uint64] -and
+                $systems[0].TotalVisibleMemorySize -gt 0) {
+                [decimal]$bytes = [decimal]$systems[0].TotalVisibleMemorySize * 1024
+                if ($bytes -le [long]::MaxValue) { $hardwareProfile.windowsVisibleMemoryBytes = [long]$bytes }
+            }
+        } catch { }
+    }
+    $record.hardwareProfile = $hardwareProfile
+}
+
 if (-not $isWindowsHost) {
     $record | ConvertTo-Json -Depth 5
     return

@@ -1,3 +1,9 @@
+## 2026-12-18 — Windows preflight: distinguish installed RAM and reported interconnect
+
+Opt-in inventory separates installed and Windows-visible memory, and records the cable type only as an operator report. Build, dedicated VRAM, driver and runtime remain unobserved by this helper. Ten PowerShell checks cover inert inventory and the actual non-Windows entry. Native host and acceptance NOT RUN.
+
+Base `7cc565f1a`.
+
 ## 2026-12-18 — BIC-16: require a usable local model observation
 
 Discover speed and shortlist share the local observation check before accepting a managed model pin. Independent source-linked Model Discover policy replay: 296/296 versus 292/296 at the start. No provider, native profiling, exact Use or AUTO run.

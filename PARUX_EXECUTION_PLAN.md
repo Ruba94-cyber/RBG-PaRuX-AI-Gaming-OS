@@ -34,7 +34,7 @@ is never DONE. GitHub Actions remains disabled: validation is local (`tools\vali
   repaired provider stream fixtures and also covers recent media, Ollama, model advice, Playnite and document paths.
   This is not a full release gate or native Windows run.
 
-- **Reference PC:** Windows 11 Home, RTX 5080 16 GB (USB4 eGPU) + Radeon 780M, 26 GB RAM, Stadia pad, Playnite.
+- **Reference PC:** Windows 11 Home, RTX 5080 16 GB (USB4 eGPU) + Radeon 780M, 26 GB RAM, Stadia pad, Playnite. The optional hardware preflight reports installed and Windows-visible RAM separately and labels an eGPU connection as operator-reported only. This historical USB4 profile is not interchangeable with another reported OCuLink configuration; collect exact build, adapter, dedicated VRAM, driver and runtime in the same native run.
   No Hyper-V/Sandbox, no Android phone or emulator attached.
 
 The work is split into four lists. Each item appears in exactly one of them.
