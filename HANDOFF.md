@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-04: distinguish a telemetry abort from transition cancellation
+
+The Gaming VRAM verifier treats provider-local cancellation as unavailable unless the actual sampling token was cancelled. Independent managed verification replay: 16/16 versus 14/16 on the exact starting code. Native Windows, VRAM and Playnite NOT RUN.
+
+Base `581ea875f`.
+
 ## 2026-12-18 — BIC-13: refuse unapplied deformation in exact GLB preview
 
 Selected-scene paths now refuse unsupported deformation and GPU instancing before returning exact dimensions. Independent source-linked preview and conversion fixtures: 53/53 versus 49/53. Native WinUI, actual renderer and saved copies NOT RUN.

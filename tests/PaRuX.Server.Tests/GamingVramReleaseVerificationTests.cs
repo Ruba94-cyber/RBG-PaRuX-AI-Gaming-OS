@@ -45,6 +45,24 @@ public sealed class GamingVramReleaseVerificationTests
         Assert.True(report.Waited >= TimeSpan.FromMilliseconds(50));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Provider_cancellation_does_not_cancel_gaming_release(bool synchronous)
+    {
+        using var provider = new CancellationTokenSource();
+        provider.Cancel();
+        var report = await GamingVramReleaseVerifier.VerifyAsync(100,
+            _ => synchronous
+                ? throw new OperationCanceledException(provider.Token)
+                : Task.FromCanceled<int?>(provider.Token),
+            () => Array.Empty<int>(), CancellationToken.None);
+
+        Assert.Equal(GamingVramReleaseOutcome.Unverified, report.Outcome);
+        Assert.Null(report.AfterUsedMib);
+        Assert.Empty(report.OwnedProcessesStillAlive);
+    }
+
     [Fact]
     public async Task Verifier_Unverified_WhenTelemetryUnavailable_NeverClaimsVerified()
     {

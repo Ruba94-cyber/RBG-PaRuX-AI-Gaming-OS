@@ -133,7 +133,8 @@ internal static class GamingVramReleaseVerifier
     private static async Task<int?> SafeSampleAsync(Func<CancellationToken, Task<int?>> sample, CancellationToken ct)
     {
         try { return await sample(ct).ConfigureAwait(false); }
-        catch (OperationCanceledException) { throw; }
+        // Distinguish cancellation of our measurement from a provider-local abort.
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch { return null; }
     }
 }
