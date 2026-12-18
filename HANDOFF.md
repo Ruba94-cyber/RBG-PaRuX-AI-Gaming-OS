@@ -1,3 +1,9 @@
+## 2026-12-18 — Keep comic panel edits bound to their visible story button
+
+The existing modal requires the same visible attached story button, composer visit, XamlRoot and conversation revision. Hidden or detached origin, conversation replacement or Gaming retires and clears its local review before primary confirmation can save through the existing route. Twelve inert and source-wiring cases passed vs one on base, three complete C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI, actual media, model, history write or full suite ran.
+
+Base `e5bf56ab2`.
+
 ## 2026-12-18 — Check decoded audio coverage in the existing video evidence tool
 
 An optional encoded-audio pass requires the existing bound/time/cadence checks and enough actual decoded samples. A one-second container duration over 0.1 seconds of decoded samples no longer passes; the exact one-video-frame lower allowance remains valid. The local synthetic FFmpeg/ffprobe suite passed 26/26, including the reproduced false positive; both scripts parsed and release-plan contracts passed 7/7. No native Windows/ComfyUI generation or perceptual sync was verified.

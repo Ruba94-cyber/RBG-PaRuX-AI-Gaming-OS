@@ -13,11 +13,17 @@ namespace PaRuX.Views;
 
 public sealed partial class ChatView
 {
-    private async Task ShowComicPanelEditorAsync(ChatMessage message)
+    private async Task ShowComicPanelEditorAsync(ChatMessage message, Button trigger)
     {
         ChatSession session = ChatSession.Current;
-        if (session.PrepareComicPanelEdit(message) is not { } selection || message.ComicStory is not { } draft
-            || XamlRoot is not { } root)
+        Conversation owner = session.Conversation;
+        var visit = _boundAttachmentVisit;
+        var gaming = GamingManager.Current;
+        long revision = session.ConversationRevision;
+        if (XamlRoot is not { } root || !IsLoaded || !trigger.IsLoaded || trigger.XamlRoot != root
+            || Visibility != Visibility.Visible || trigger.Visibility != Visibility.Visible || gaming.IsActive
+            || !OwnsComposerVisit(owner, visit)
+            || session.PrepareComicPanelEdit(message) is not { } selection || message.ComicStory is not { } draft)
         {
             ShowTransientStatus(T("Choose the current story in this chat to edit a panel.",
                 "Scegli la storia corrente di questa chat per modificare una vignetta."));
@@ -201,9 +207,29 @@ public sealed partial class ChatView
         panel.SelectedIndex = 0;
         field.SelectedIndex = 0;
         int retired = 0;
-        void Retire() => Interlocked.Exchange(ref retired, 1);
+        bool OwnsEditor() => Volatile.Read(ref retired) == 0 && IsLoaded && trigger.IsLoaded
+            && XamlRoot == root && trigger.XamlRoot == root && Visibility == Visibility.Visible
+            && trigger.Visibility == Visibility.Visible && !gaming.IsActive
+            && session.ConversationRevision == revision && OwnsComposerVisit(owner, visit);
+        void Retire()
+        {
+            if (Interlocked.Exchange(ref retired, 1) != 0) return;
+            void HideRetired()
+            {
+                try
+                {
+                    dialog.IsPrimaryButtonEnabled = false;
+                    dialog.Content = null;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+                try { dialog.Hide(); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            }
+            if (DispatcherQueue.HasThreadAccess) HideRetired();
+            else DispatcherQueue.TryEnqueue(HideRetired);
+        }
         void OnUnloaded(object? sender, RoutedEventArgs args) => Retire();
-        bool OwnsEditor() => Volatile.Read(ref retired) == 0 && IsLoaded;
+        void RetireOnGaming(object? sender, EventArgs args) { if (gaming.IsActive) Retire(); }
         bool confirmedAsSwap = false;
         ComicPanelImageSwapReview? confirmedSwap = null;
         long confirmedVersion = -1;
@@ -212,22 +238,34 @@ public sealed partial class ChatView
             confirmedAsSwap = SwappingVisuals();
             confirmedSwap = confirmedAsSwap ? displayedSwap : null;
             confirmedVersion = swapReviewVersion;
-            if (!OwnsEditor() || XamlRoot != root || (confirmedAsSwap && confirmedSwap is null)) args.Cancel = true;
+            if (!OwnsEditor() || (confirmedAsSwap && confirmedSwap is null)) args.Cancel = true;
         };
 
+        long? viewVisibility = null, triggerVisibility = null;
         session.ConversationChanged += Retire;
         Unloaded += OnUnloaded;
+        trigger.Unloaded += OnUnloaded;
+        gaming.StateChanged += RetireOnGaming;
         try
         {
+            viewVisibility = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible) Retire();
+            });
+            triggerVisibility = trigger.RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                if (trigger.Visibility != Visibility.Visible) Retire();
+            });
+            if (!OwnsEditor()) return;
             ContentDialogResult result;
             try { result = await dialog.ShowAsync(); }
             catch (Exception)
             {
-                if (OwnsEditor() && XamlRoot == root)
+                if (OwnsEditor())
                     ShowTransientStatus(T("The panel editor could not open.", "Non è stato possibile aprire l’editor della vignetta."));
                 return;
             }
-            if (result == ContentDialogResult.Primary && XamlRoot == root && OwnsEditor())
+            if (result == ContentDialogResult.Primary && OwnsEditor())
             {
                 if (confirmedAsSwap || SwappingVisuals())
                 {
@@ -258,7 +296,12 @@ public sealed partial class ChatView
         }
         finally
         {
+            Interlocked.Exchange(ref retired, 1);
+            if (viewVisibility is long viewCallback) UnregisterPropertyChangedCallback(VisibilityProperty, viewCallback);
+            if (triggerVisibility is long triggerCallback) trigger.UnregisterPropertyChangedCallback(VisibilityProperty, triggerCallback);
             Unloaded -= OnUnloaded;
+            trigger.Unloaded -= OnUnloaded;
+            gaming.StateChanged -= RetireOnGaming;
             session.ConversationChanged -= Retire;
         }
     }
