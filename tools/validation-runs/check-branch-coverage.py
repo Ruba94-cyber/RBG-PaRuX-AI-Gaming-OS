@@ -24,7 +24,16 @@ def verify_method_branch_counts(report, covered, total):
     for package in report.iterfind("packages/package"):
         for cls in package.iterfind("classes/class"):
             class_total = 0
+            branch_methods = set()
             for method in cls.iterfind("methods/method"):
+                # The Coverlet reporter supplies the method name and signature.
+                # A repeated named branch-bearing row cannot count as another
+                # overload even if copied run totals also agree. Keep the
+                # numeric-only behavior of older unnamed diagnostic fragments.
+                identity = (method.get("name"), method.get("signature"))
+                if identity in branch_methods:
+                    raise ValueError("duplicate Cobertura branch method identity")
+                has_branches = False
                 # Coverlet emits a method-local dictionary of source lines.
                 # A line shared by different methods is legitimate.
                 positions = set()
@@ -43,11 +52,14 @@ def verify_method_branch_counts(report, covered, total):
                     hit, count = map(int, match.groups())
                     if not 0 <= hit <= count or not 0 < count:
                         raise ValueError("invalid Cobertura method-level branch counts")
+                    has_branches = True
                     class_total += count
                     current_covered += hit
                     current_total += count
                     if current_covered > covered or current_total > total:
                         raise ValueError("Cobertura method-level branch counts do not match report totals")
+                if has_branches and all(identity):
+                    branch_methods.add(identity)
             if class_total:
                 inventory.append({"package": package.get("name", ""), "class": cls.get("name", ""),
                                   "file": cls.get("filename", ""), "branches": class_total})

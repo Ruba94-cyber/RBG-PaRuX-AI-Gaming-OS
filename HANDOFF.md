@@ -1,3 +1,9 @@
+## 2026-12-18 — Reject duplicate named methods in strict coverage recount
+
+The existing branch evidence checker rejects duplicate branch-bearing method name/signature pairs within one class. Genuine overloads, legitimate shared source lines and legacy unnamed diagnostic rows retain their existing handling. The actual Python fixture suite passed 14/14 vs 13/14 on base; both files compiled with Python and release-plan contracts passed 7/7. No instrumentation, actual coverage run, package or physical Windows validation ran.
+
+Base `a1c634c50`.
+
 ## 2026-12-17 — Retire a pending image crop gesture before changing shape
 
 The existing rectangle/oval/lasso control invalidates an in-progress pointer gesture before invoking capture release. A late or synchronous callback cannot commit its discarded geometry after a change, including returning to the earlier mode. Existing settled fields and lasso reset behavior stay separate and no save/decoder behavior changes. Four inert exact method scenarios passed vs one on base, and 18/18 geometry/source cases vs 17/18; both C# files parsed cleanly and release-plan contracts passed 7/7. No physical WinUI pointer, media or actual save ran.

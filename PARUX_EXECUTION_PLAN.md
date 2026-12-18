@@ -58,7 +58,7 @@ Real evidence through the real app (Windows UI Automation or FlaUI) unless state
 | Playnite | Read-only probe of a library copy: detection, Fullscreen, theme, 19 importable games |
 | Corporate Lite | Offline chat/RAG, Unicode path, read-only data root, low-memory notice, hard-kill recovery; bound to the exact ZIP SHA-256 and source commit (5.0.0) |
 | GPU benchmark | Cold load 6.2 s, warm 0.25 s, 66/66 layers, 51.5 tok/s, Game Mode hard-off |
-| Gates (per commit, see HANDOFF) | Server xUnit ~20,000 tests, FlaUI ~335 tests, critical branch coverage ≥ 90 %, AppContainer smoke, audits, SBOM, Android tests/lint/16 KiB |
+| Gates (per commit, see HANDOFF) | Strict Cobertura detail recount refuses repeated complete named branch-method identities rather than counting a duplicate as an overload. No actual coverage measurement was run. Server xUnit ~20,000 tests, FlaUI ~335 tests, critical branch coverage ≥ 90 %, AppContainer smoke, audits, SBOM, Android tests/lint/16 KiB |
 
 ## 2. Implemented, only real testing is missing (NOT RUN)
 

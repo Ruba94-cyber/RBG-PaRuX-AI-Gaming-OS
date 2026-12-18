@@ -68,6 +68,26 @@ class BranchCoverageEvidenceTests(unittest.TestCase):
         ).encode()
         self.assertEqual('PASS', CHECKER.evaluate(fixture, require_branch_details=True)['status'])
 
+    def test_duplicate_named_method_cannot_inflate_a_green_count(self):
+        def measured(*signatures):
+            rows = (
+                f'<method name="Execute" signature="{signature}"><lines>'
+                '<line number="41" branch="True" condition-coverage="90% (9/10)"/>'
+                '</lines></method>'
+                for signature in signatures
+            )
+            return (
+                '<coverage branches-covered="18" branches-valid="20">'
+                '<packages><package><classes><class><methods>'
+                + ''.join(rows) + '</methods></class></classes></package></packages></coverage>'
+            ).encode()
+
+        with self.assertRaisesRegex(ValueError, "duplicate Cobertura branch method identity"):
+            CHECKER.evaluate(measured("()(System.Int32)", "()(System.Int32)"), require_branch_details=True)
+        proof = CHECKER.evaluate(measured("()(System.Int32)", "()(System.String)"), include_inventory=True)
+        self.assertEqual('PASS', proof['status'])
+        self.assertEqual(20, proof['branchInventory'][0]['branches'])
+
     def test_unrecounted_summary_remains_an_explicit_diagnostic_only(self):
         data = report(9, 10)
         self.assertEqual("NOT CHECKED", CHECKER.evaluate(data)["branchDetails"])
