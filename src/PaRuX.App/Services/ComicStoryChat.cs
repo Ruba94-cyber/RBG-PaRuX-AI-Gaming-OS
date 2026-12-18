@@ -158,6 +158,26 @@ internal static class ComicStoryChat
         }
     }
 
+    private static readonly Regex CompareCurrentPanels = new(
+        @"\A(?:compare comic panels (?<first>[0-9]+) and (?<second>[0-9]+)|confronta le vignette (?<first>[0-9]+) e (?<second>[0-9]+) del fumetto)[.!?]?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    // Non-numeric or continued questions stay in general Chat; numbered but
+    // invalid selections are consumed locally and cannot reach a model.
+    internal static (int First, int Second)? CurrentPanelPair(string? text)
+    {
+        if (text is null || text.Length > 120 || text.Any(char.IsControl)) return null;
+        Match match = CompareCurrentPanels.Match(text.Trim());
+        if (!match.Success) return null;
+        int first = Ordinal(match.Groups["first"].ValueSpan);
+        int second = Ordinal(match.Groups["second"].ValueSpan);
+        return first == second || first == 0 || second == 0 ? (0, 0) : (first, second);
+
+        static int Ordinal(ReadOnlySpan<char> value) =>
+            value[0] != '0' && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int number)
+            && number <= ComicStoryDraft.MaximumPanels ? number : 0;
+    }
+
     // A draft's panel array is mutable even though the records and their text are not.
     // Send an independent request copy and fence the exact reviewed text until publication.
     internal static ComicStoryDraft? CaptureRequestDraft(ComicStoryDraft? draft) =>

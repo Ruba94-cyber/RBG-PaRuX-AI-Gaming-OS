@@ -27,6 +27,20 @@ public sealed class ComicCurrentPanelTextTests
         Assert.Equal(expected, ComicStoryChat.CurrentPanelNumber(text));
 
     [Theory]
+    [InlineData("Compare comic panels 2 and 1.", 2, 1)]
+    [InlineData("Confronta le vignette 1 e 2 del fumetto?", 1, 2)]
+    [InlineData("Compare comic panels 2 and 2", 0, 0)]
+    [InlineData("Compare comic panels 001 and 2", 0, 0)]
+    [InlineData("Compare comic panels 999999999999 and 2", 0, 0)]
+    [InlineData("Compare comic panels 1 and 2 and tell me why", null, null)]
+    public void Whole_message_panel_comparison_is_local_only_for_exact_numeric_en_it_commands(
+        string text, int? first, int? second)
+    {
+        Assert.Equal(first.HasValue ? (first.Value, second!.Value) : ((int, int)?)null,
+            ComicStoryChat.CurrentPanelPair(text));
+    }
+
+    [Theory]
     [InlineData("exact", true)]
     [InlineData("outside selection", false)]
     [InlineData("later saved revision", false)]
@@ -81,6 +95,57 @@ public sealed class ComicCurrentPanelTextTests
             Role = "assistant", MessageId = Guid.NewGuid().ToString("N"),
             CharacterReferenceAction = StoryComicDraft, CharacterReferenceOwnerId = live.Id, ComicStory = value
         };
+    }
+
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("private", false)]
+    [InlineData("changed second", false)]
+    [InlineData("outside second", false)]
+    [InlineData("duplicate ordinal", false)]
+    public void Panel_comparison_returns_both_in_requested_order_or_nothing(string scenario, bool expected)
+    {
+        var live = new Conversation();
+        ComicStoryDraft draft = new("Lighthouse", "A quiet bay.", "A red scarf.",
+            [new(1, "First caption.", "A lighthouse."), new(2, "Second caption.", "A small fishing boat.")]);
+        var marker = new ChatMessage
+        {
+            Role = "assistant", MessageId = Guid.NewGuid().ToString("N"),
+            CharacterReferenceAction = StoryComicDraft, CharacterReferenceOwnerId = live.Id, ComicStory = draft
+        };
+        live.Messages.Add(marker);
+        var saved = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(live))!;
+        if (scenario == "private") saved.IsIncognito = true;
+        if (scenario == "changed second")
+            saved.Messages[0].ComicStory = draft with { Panels = [draft.Panels[0], new(2, "Changed caption.", "A small fishing boat.")] };
+        string before = JsonSerializer.Serialize(live), savedBefore = JsonSerializer.Serialize(saved);
+        var pair = ComicSavedPanelReview.ReadPair(live, saved, marker, 2,
+            scenario == "outside second" ? 3 : scenario == "duplicate ordinal" ? 2 : 1);
+        Assert.Equal(expected ? (draft.Panels[1], draft.Panels[0]) : ((ComicStoryPanel, ComicStoryPanel)?)null, pair);
+        Assert.Equal(before, JsonSerializer.Serialize(live));
+        Assert.Equal(savedBefore, JsonSerializer.Serialize(saved));
+    }
+
+    [Fact]
+    public void Normal_composer_compares_one_exact_saved_snapshot_without_sending()
+    {
+        string view = Read("Views", "ChatView.xaml.cs");
+        int recognized = view.IndexOf("if (ComicStoryChat.CurrentPanelPair(slash.stripped)", StringComparison.Ordinal);
+        int send = view.IndexOf("var attachments = new List<ChatAttachment>(_pendingAttachments);", StringComparison.Ordinal);
+        Assert.True(recognized >= 0 && send > recognized);
+        string branch = view[recognized..view.IndexOf("if (CharacterReferenceFileReview", recognized, StringComparison.Ordinal)];
+        Assert.Contains("owner.IsIncognito || _pendingAttachments.Count != 0 || !string.IsNullOrEmpty(slash.skillId)", branch);
+        Assert.Contains("ShowCurrentComicPanelTextAsync(owner, currentComicPair.First, text, currentComicPair.Second)", branch);
+        Assert.Contains("return;", branch);
+        Assert.Contains("ComicStoryChat.CurrentPanelPair(text) is not null", Read("Services", "ChatSession.cs"));
+        string review = Read("Services", "ChatSession.ComicDiscussionMode.cs");
+        int start = review.IndexOf("ReadCurrentSavedComicPanels", StringComparison.Ordinal);
+        string pair = review[start..review.IndexOf("internal ComicDraftRouteReview?", start, StringComparison.Ordinal)];
+        Assert.Equal(1, pair.Split("CaptureNamedStoryboardCheckpoint", StringSplitOptions.None).Length - 1);
+        Assert.Contains("readOnly: true", pair);
+        Assert.Contains("ComicSavedPanelReview.ReadPair(owner, checkpoint.Conversation, target, first, second)", pair);
+        Assert.Contains("Current() && CaptureComicDraft(target, selection) is not null", pair);
+        Assert.DoesNotContain("HistoryStore.Save", pair);
     }
 
     [Fact]

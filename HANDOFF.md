@@ -1,3 +1,9 @@
+## 2026-12-19 — Normal Chat: compare two saved comic panels
+
+Focused parser, saved snapshot and composer wiring cases passed 39/39 versus 32/39 on the unchanged baseline. No model or media starts, draft writes or new permanent control. Native WinUI and live rendering NOT RUN.
+
+Base `20b91c096`.
+
 ## 2026-12-19 — BIC-07: bind package evidence collection to the reviewed candidate commit
 
 Actual collector CLI and isolated file-read instrumentation passed 73/73 versus 69/73 on the baseline. Matching the declaration is not build authentication. Real artifacts, signing, MSI lifecycle and Windows NOT RUN.

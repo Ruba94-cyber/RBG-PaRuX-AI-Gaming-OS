@@ -83,6 +83,25 @@ public sealed partial class ChatSession
         }
     }
 
+    internal (ComicStoryPanel First, ComicStoryPanel Second)? ReadCurrentSavedComicPanels(Conversation owner, int first, int second)
+    {
+        string ownerId = owner.Id;
+        long revision = ConversationRevision;
+        bool Current() => ReferenceEquals(owner, Conversation) && owner.Id == ownerId && !owner.IsIncognito
+            && ConversationRevision == revision && !GamingManager.Current.IsActive && !IsBusy && !_characterIntake;
+        lock (_persistGate)
+        {
+            if (!Current() || first == second || first is < 1 or > ComicStoryDraft.MaximumPanels
+                || second is < 1 or > ComicStoryDraft.MaximumPanels
+                || LatestComicDraft(owner) is not { } target || CaptureComicDraft(target) is not { } selection
+                || HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true) is not { } checkpoint
+                || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint))
+                return null;
+            var pair = ComicSavedPanelReview.ReadPair(owner, checkpoint.Conversation, target, first, second);
+            return Current() && CaptureComicDraft(target, selection) is not null ? pair : null;
+        }
+    }
+
     internal ComicDraftRouteReview? ReadSavedComicDraftRouting(Conversation owner)
     {
         string ownerId = owner.Id;

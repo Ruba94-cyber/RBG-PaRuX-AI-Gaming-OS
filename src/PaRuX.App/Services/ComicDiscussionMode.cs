@@ -69,10 +69,19 @@ internal sealed class ComicDiscussionMode(Conversation owner, ChatMessage draftM
 
 internal static class ComicSavedPanelReview
 {
-    internal static ComicStoryPanel? ReadCurrent(Conversation live, Conversation durable, ChatMessage liveMarker, int number)
+    internal static ComicStoryPanel? ReadCurrent(Conversation live, Conversation durable, ChatMessage liveMarker, int number) =>
+        ReadExact(live, durable, liveMarker, number, null)?.First;
+
+    internal static (ComicStoryPanel First, ComicStoryPanel Second)? ReadPair(Conversation live, Conversation durable,
+        ChatMessage liveMarker, int first, int second) =>
+        ReadExact(live, durable, liveMarker, first, second) is { Second: { } panel } result ? (result.First, panel) : null;
+
+    private static (ComicStoryPanel First, ComicStoryPanel? Second)? ReadExact(Conversation live,
+        Conversation durable, ChatMessage liveMarker, int number, int? second)
     {
         if (live.IsIncognito || durable.IsIncognito || live.Id != durable.Id
             || number < 1 || number > ComicStoryDraft.MaximumPanels
+            || (second.HasValue && (second == number || second < 1 || second > ComicStoryDraft.MaximumPanels))
             || !ReferenceEquals(liveMarker, Latest(live)) || Latest(durable) is not { } saved
             || !LocalStoryboardRenderArchive.IsCanonicalId(liveMarker.MessageId) || saved.MessageId != liveMarker.MessageId
             || !Unique(live, liveMarker.MessageId!) || !Unique(durable, saved.MessageId!)
@@ -81,10 +90,12 @@ internal static class ComicSavedPanelReview
             || saved.CharacterReferenceDigest != liveMarker.CharacterReferenceDigest
             || saved.ComicStory is not { Panels: { } panels } draft || !draft.IsValid(panels.Length)
             || liveMarker.ComicStory is not { Panels: { } livePanels } liveDraft || !liveDraft.IsValid(livePanels.Length)
-            || number > panels.Length || !ComicStoryChat.MatchesRequestDraft(liveDraft, draft))
+            || number > panels.Length || second > panels.Length || !ComicStoryChat.MatchesRequestDraft(liveDraft, draft))
             return null;
 
-        return panels[number - 1] is { } panel && panel.Number == number ? panel : null;
+        var firstPanel = panels[number - 1];
+        var secondPanel = second.HasValue ? panels[second.Value - 1] : null;
+        return (firstPanel, secondPanel);
 
         static ChatMessage? Latest(Conversation owner) => owner.Messages.LastOrDefault(row =>
             row.Role == "assistant" && row.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft

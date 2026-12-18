@@ -3983,6 +3983,15 @@ namespace PaRuX.Views
                         "Indica un numero di vignetta valido nella chat del fumetto salvato, senza nuovi allegati."));
                 return;
             }
+            if (ComicStoryChat.CurrentPanelPair(text) is { } pair)
+            {
+                bool local = pair.First > 0 && !ChatSession.Current.Conversation.IsIncognito && _pendingAttachments.Count == 0;
+                SetRoutePreview(local ? T("Saved panel comparison · local", "Confronto vignette salvate · locale")
+                    : T("Panel comparison unavailable", "Confronto vignette non disponibile"));
+                ToolTipService.SetToolTip(RoutePill, T("Compare two saved captions and image descriptions without generating media.",
+                    "Confronta due didascalie e descrizioni salvate senza generare contenuti multimediali."));
+                return;
+            }
             var chat = ChatSession.Current.Conversation;
             bool hasTextStoryboard = ChatCharacterReferencePolicy.ReadTextStoryboard(chat).Active is not null;
             var character = ChatCharacterReferencePolicy.Parse(text, RouterService.Classify(text),
@@ -4092,6 +4101,17 @@ namespace PaRuX.Views
                     ShowTransientStatus(T("Use a comic panel number from 1 to 12.", "Indica un numero di vignetta da 1 a 12."));
                 else
                     _ = ShowPreviousComicPanelComparisonAsync(owner, comicPanelNumber, text);
+                return;
+            }
+            if (ComicStoryChat.CurrentPanelPair(slash.stripped) is { } currentComicPair)
+            {
+                if (owner.IsIncognito || _pendingAttachments.Count != 0 || !string.IsNullOrEmpty(slash.skillId))
+                    ShowTransientStatus(T("Compare panels in their saved comic chat, without new attachments or a one-time skill.",
+                        "Confronta le vignette nella chat del fumetto salvato, senza nuovi allegati o skill per il singolo invio."));
+                else if (currentComicPair.First == 0)
+                    ShowTransientStatus(T("Use two distinct comic panel numbers from 1 to 12.", "Indica due numeri distinti da 1 a 12."));
+                else
+                    _ = ShowCurrentComicPanelTextAsync(owner, currentComicPair.First, text, currentComicPair.Second);
                 return;
             }
             if (CharacterReferenceFileReview.CheckReferenceNumber(text) is { } referenceNumber)
