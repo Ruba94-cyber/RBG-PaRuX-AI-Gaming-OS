@@ -1105,19 +1105,28 @@ WHERE s.enabled = 1 AND {ReadableDocumentSql};";
         _annSidecar.Invalidate();
     }
 
-    private static List<string> Chunk(string text)
+    internal static List<string> Chunk(string text)
     {
         var chunks = new List<string>();
         if (string.IsNullOrWhiteSpace(text)) return chunks;
         int position = 0;
         while (position < text.Length)
         {
-            int length = Math.Min(ChunkSize, text.Length - position);
-            chunks.Add(text.Substring(position, length));
-            if (position + length >= text.Length) break;
+            int start = position;
+            int end = position + Math.Min(ChunkSize, text.Length - position);
+            // Keep the nominal window and its overlap, but never send a partial
+            // Unicode scalar to the embedding provider or SQLite encoder. Each
+            // adjusted boundary falls inside the neighboring chunk's overlap.
+            if (SplitsSurrogatePair(start)) start++;
+            if (SplitsSurrogatePair(end)) end--;
+            chunks.Add(text.Substring(start, end - start));
+            if (end == text.Length) break;
             position += ChunkSize - ChunkOverlap;
         }
         return chunks;
+
+        bool SplitsSurrogatePair(int index) =>
+            index > 0 && index < text.Length && char.IsSurrogatePair(text, index - 1);
     }
 
     private static string ComputeChecksum(string filePath)
