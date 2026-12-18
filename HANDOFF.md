@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: prepare disposable file custody fixtures
+
+Trusted local validation can prepare a known reviewed digest, a one-byte mismatch with identical metadata, and a synthetic file held by a local writer. Independent PowerShell replay passed eight local filesystem and cleanup checks. The production route, actual GGUF, Windows filesystem behavior and AUTO were not exercised.
+
+Base `08f776307`.
+
 ## 2026-12-18 — Normal Chat: replace only the comic ending
 
 The ordinary saved conversation accepts a bilingual literal final-sentence edit without adding a Story control or requiring inference. Local checkpoint validation binds the exact prior draft and permits only the new request and text revision, preserving previous material. Independent source-linked parser and suffix tests: 16/16; the six comparable parser cases were all red before. Native WinUI, actual UI checkpoint integration and rendering NOT RUN.
