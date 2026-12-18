@@ -47,8 +47,10 @@ internal sealed class Bm25Scorer
     /// store keeps its own policy.</param>
     /// <param name="documents">The candidate set being ranked, in the caller's order. Indexes into
     /// this list are what <see cref="Score"/> takes.</param>
-    internal Bm25Scorer(string[] queryWords, IReadOnlyList<string?> documents)
+    internal Bm25Scorer(string[] queryWords, IReadOnlyList<string?> documents,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         _queryWords = queryWords ?? Array.Empty<string>();
         _documentCount = documents?.Count ?? 0;
         int termCount = _queryWords.Length;
@@ -63,7 +65,9 @@ internal sealed class Bm25Scorer
 
         for (int document = 0; document < _documentCount; document++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             string? content = documents![document];
+            cancellationToken.ThrowIfCancellationRequested();
             if (string.IsNullOrEmpty(content)) continue;
 
             int offset = document * termCount;
@@ -80,11 +84,13 @@ internal sealed class Bm25Scorer
 
         for (int document = 0; document < _documentCount; document++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             int offset = document * termCount;
             for (int term = 0; term < termCount; term++)
                 if (_termFrequencies[offset + term] > 0) documentFrequency[term]++;
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         _averageDocumentLength = totalLength == 0 ? 1 : (double)totalLength / _documentCount;
 
         for (int term = 0; term < termCount; term++)

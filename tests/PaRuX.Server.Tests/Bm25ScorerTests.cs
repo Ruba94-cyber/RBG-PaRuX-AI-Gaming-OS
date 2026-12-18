@@ -17,6 +17,40 @@ public sealed class Bm25ScorerTests
 {
     private static readonly string[] CudaRuntimeQuery = { "configure", "cuda", "runtime" };
 
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    public void Cancellation_stops_reading_candidates(bool beforeStart, int expectedReads)
+    {
+        using var stop = new CancellationTokenSource();
+        var documents = new CancellingDocuments(stop);
+        if (beforeStart) stop.Cancel();
+
+        var error = Assert.Throws<OperationCanceledException>(() => new Bm25Scorer(
+            CudaRuntimeQuery, documents, stop.Token));
+        Assert.Equal(stop.Token, error.CancellationToken);
+        Assert.Equal(expectedReads, documents.Reads);
+    }
+
+    private sealed class CancellingDocuments(CancellationTokenSource stop) : IReadOnlyList<string?>
+    {
+        public int Count => 100;
+        public int Reads { get; private set; }
+
+        public string? this[int index]
+        {
+            get
+            {
+                Reads++;
+                stop.Cancel();
+                return "synthetic CUDA runtime";
+            }
+        }
+
+        public IEnumerator<string?> GetEnumerator() => throw new NotSupportedException();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     [Fact]
     public void A_rare_term_outweighs_two_common_ones()
     {

@@ -674,9 +674,13 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
         List<Row> rows;
 
         if (queryEmbedding != null)
-            rows = TryLoadAcceleratedCandidates(queryEmbedding, queryWords, maxResults) ?? LoadEnabledRows();
+            rows = TryLoadAcceleratedCandidates(queryEmbedding, queryWords, maxResults)
+                ?? LoadEnabledRows(includeEmbeddings: true, cancellationToken);
         else
-            rows = LoadEnabledRows(includeEmbeddings: false);
+        {
+            if (queryWords.Length == 0) return new List<RagChunkMatch>();
+            rows = LoadEnabledRows(includeEmbeddings: false, cancellationToken);
+        }
 
         cancellationToken.ThrowIfCancellationRequested();
         // BM25 over the candidate set that is actually being ranked, replacing the "how many
@@ -685,12 +689,15 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
         // "runtime" beat one containing only "CUDA" - the term that decides which chunk answers
         // the question. See Bm25Scorer for the three properties the count lacked.
         var contents = new List<string?>(rows.Count);
-        foreach (Row row in rows) contents.Add(row.Content);
-        var lexical = new Bm25Scorer(queryWords, contents);
+        foreach (Row row in rows)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            contents.Add(row.Content);
+        }
+        var lexical = new Bm25Scorer(queryWords, contents, cancellationToken);
 
         if (queryEmbedding == null)
         {
-            if (queryWords.Length == 0) return new List<RagChunkMatch>();
             // Score first and materialize only the chunks that actually matched. The previous
             // Select-then-Where allocated one RagChunkMatch for every chunk in the corpus and
             // discarded the (usually large) majority immediately. OrderByDescending is a stable
@@ -733,6 +740,7 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
         double bestLexical = 0;
         for (int index = 0; index < rows.Count; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             lexicalScores[index] = lexical.Score(index);
             if (lexicalScores[index] > bestLexical) bestLexical = lexicalScores[index];
         }
@@ -741,6 +749,7 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
         string providerKey = _embeddingProvider.Identity.StableKey;
         for (int index = 0; index < rows.Count; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Row row = rows[index];
             double relevance = lexicalScores[index];
             float? similarity = row.Embedding != null
@@ -767,6 +776,7 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
             .Take(maxResults * RerankOverfetchFactor)
             .Select(item => item.Match)
             .ToList();
+        cancellationToken.ThrowIfCancellationRequested();
         return ApplyRerankIfAvailable(queryText, initialRanked, maxResults);
     }
 
@@ -917,11 +927,13 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
     /// result was then discarded - a measurable share of every keyword query's latency on a
     /// few-thousand-chunk corpus, for zero benefit.
     /// </summary>
-    private List<Row> LoadEnabledRows(bool includeEmbeddings)
+    private List<Row> LoadEnabledRows(bool includeEmbeddings, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var rows = new List<Row>();
         lock (Gate)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = includeEmbeddings
@@ -938,14 +950,15 @@ JOIN rag_documents d ON d.id = c.document_id
 JOIN rag_sources s ON s.id = d.source_id
 WHERE s.enabled = 1 AND {ReadableDocumentSql};";
             using SqliteDataReader reader = command.ExecuteReader();
-            if (includeEmbeddings)
+            while (true)
             {
-                while (reader.Read()) rows.Add(ReadRow(reader));
-            }
-            else
-            {
-                while (reader.Read())
-                    rows.Add(new Row(reader.GetString(0), reader.GetString(1), reader.GetString(2), null, null));
+                cancellationToken.ThrowIfCancellationRequested();
+                bool hasRow = reader.Read();
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!hasRow) break;
+                rows.Add(includeEmbeddings
+                    ? ReadRow(reader)
+                    : new Row(reader.GetString(0), reader.GetString(1), reader.GetString(2), null, null));
             }
         }
         return rows;

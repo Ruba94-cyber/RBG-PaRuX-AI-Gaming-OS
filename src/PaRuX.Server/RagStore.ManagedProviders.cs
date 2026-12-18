@@ -109,7 +109,7 @@ public sealed partial class RagStore
         List<RagChunkMatch> RetrieveBaseline()
         {
             cancellationToken.ThrowIfCancellationRequested();
-            List<RagChunkMatch> results = Retrieve(queryText, maxResults);
+            List<RagChunkMatch> results = RetrieveCore(queryText, maxResults, keywordOnly: false, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             return results;
         }

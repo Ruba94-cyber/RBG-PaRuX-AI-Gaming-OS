@@ -1,3 +1,9 @@
+## 2026-12-18 — Keep RAG Stop responsive during baseline retrieval
+
+The ordinary keyword path and managed baseline preserve cancellation through SQLite row observation, BM25 construction and scoring; already in-progress native work can settle. Stopword-only lexical queries return before corpus loading. Exact scoped source/SQLite and ranking checks passed 27/27 vs 18/27 on base with unchanged active scores. Whole C# files parsed cleanly and release-plan contracts passed 7/7. No actual provider, full Core or Windows-native acceptance ran.
+
+Base `4d50f90dd`.
+
 ## 2026-12-18 — Retain dated evidence for a failed repository detail within an otherwise healthy feed
 
 The existing provider reports bounded repository/cohort detail failure witnesses to the catalogue reconciler. It keeps matching previously admitted history stale, while unaffected fresh rows and genuinely omitted repositories retain their separate behavior. Broad authority, public schema and explicit reviews are unchanged. Actual source-linked provider/store cases passed 64/64 vs 62/64 using fixture transport and temporary JSON, three complete C# files parsed cleanly and release-plan contracts passed 7/7. No live publisher, download, model, UI or hardware ran.
