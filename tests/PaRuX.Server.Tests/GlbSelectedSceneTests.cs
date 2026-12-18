@@ -56,6 +56,53 @@ public sealed class GlbSelectedSceneTests
         Assert.Equal(1, LocalGlbPreview.Read(source).TriangleCount);
     }
 
+    [Theory]
+    [InlineData("""{"mesh":0,"children":[9]}""")]
+    [InlineData("""{"mesh":0,"children":[0]}""")]
+    [InlineData("""{"mesh":0,"children":[1,1]},{"mesh":0}""")]
+    [InlineData("""{"mesh":0,"children":["1"]},{"mesh":0}""")]
+    [InlineData("""{"mesh":0,"children":null}""")]
+    [InlineData("""{"mesh":0,"children":[1]},{"mesh":9}""")]
+    [InlineData("""{"mesh":0,"children":[1]},{"mesh":"0"}""")]
+    [InlineData("""{"mesh":0,"children":[1]},{"children":[2,3]},{"children":[3]},{"mesh":0}""")]
+    public void Invalid_selected_descendants_cannot_produce_a_partial_preview_or_conversion(string nodes)
+    {
+        byte[] source = MakeGlb(""" "scene":0,"scenes":[{"nodes":[0]}], """, $""" "nodes":[{nodes}], """);
+        byte[] unchanged = source.ToArray();
+        Assert.Throws<InvalidDataException>(() => LocalGlbPreview.Read(source));
+        Assert.Throws<InvalidDataException>(() => GlbMeshConverter.ParseGlb(source));
+        Assert.Equal(unchanged, source);
+    }
+
+    [Theory]
+    [InlineData("""{"mesh":0},{"mesh":2147483648}""")]
+    [InlineData("""{"mesh":0,"children":[2147483648]}""")]
+    public void Scene_less_out_of_range_numeric_references_preserve_the_existing_failure(string nodes)
+    {
+        byte[] source = MakeGlb("", $""" "nodes":[{nodes}], """);
+        Assert.Throws<FormatException>(() => LocalGlbPreview.Read(source));
+        Assert.Throws<FormatException>(() => GlbMeshConverter.ParseGlb(source));
+    }
+
+    [Fact]
+    public void Reaching_the_selected_hierarchy_depth_limit_does_not_hide_a_deeper_branch()
+    {
+        string nodes = string.Join(",", Enumerable.Range(0, 65)
+            .Select(i => $$"""{"mesh":0,"children":[{{i + 1}}]}""")) + ",{}";
+        byte[] source = MakeGlb(""" "scenes":[{"nodes":[0]}], """, $""" "nodes":[{nodes}], """);
+        Assert.Throws<InvalidDataException>(() => LocalGlbPreview.Read(source));
+        Assert.Throws<InvalidDataException>(() => GlbMeshConverter.ParseGlb(source));
+    }
+
+    [Fact]
+    public void Invalid_inactive_subtree_does_not_change_the_selected_preview()
+    {
+        byte[] source = MakeGlb(""" "scene":1,"scenes":[{"nodes":[0]},{"nodes":[1]}], """,
+            """ "nodes":[{"mesh":0,"children":[0]},{"mesh":0}], """);
+        Assert.Equal(1, LocalGlbPreview.Read(source).TriangleCount);
+        Assert.Equal(1, GlbMeshConverter.ParseGlb(source).TriangleCount);
+    }
+
     private static byte[] MakeGlb(string scenes, string nodes)
     {
         byte[] json = Encoding.UTF8.GetBytes($$"""

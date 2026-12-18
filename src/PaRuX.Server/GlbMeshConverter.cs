@@ -401,22 +401,57 @@ public static class GlbMeshConverter
         var visited = new HashSet<int>();
         void Walk(int nodeIndex, Matrix4x4 parentTransform, int depth)
         {
-            if (depth > 64 || nodeIndex < 0 || nodeIndex >= nodeCount || !visited.Add(nodeIndex)) return;
+            // A selected glTF scene is a forest. Never present a shortened
+            // hierarchy, ambiguous transform, or over-depth branch as exact.
+            if (depth > 64 || (uint)nodeIndex >= (uint)nodeCount || !visited.Add(nodeIndex))
+            {
+                if (hasScenes) throw InvalidHierarchy();
+                return;
+            }
             JsonElement node = nodesEl[nodeIndex];
+            if (hasScenes && node.ValueKind != JsonValueKind.Object) throw InvalidHierarchy();
             Matrix4x4 local = ReadNodeTransform(node);
             Matrix4x4 world = local * parentTransform;
-            if (node.TryGetProperty("mesh", out JsonElement meshIdxEl) && meshIdxEl.ValueKind == JsonValueKind.Number)
+            if (node.TryGetProperty("mesh", out JsonElement meshIdxEl))
             {
-                int meshIdx = meshIdxEl.GetInt32();
-                if (meshIdx >= 0 && meshIdx < meshCount) instances.Add((nodeIndex, meshIdx, world));
+                if (meshIdxEl.ValueKind == JsonValueKind.Number)
+                {
+                    if (!hasScenes)
+                    {
+                        int legacyMeshIndex = meshIdxEl.GetInt32();
+                        if ((uint)legacyMeshIndex < (uint)meshCount)
+                            instances.Add((nodeIndex, legacyMeshIndex, world));
+                    }
+                    else if (meshIdxEl.TryGetInt32(out int meshIndex) && (uint)meshIndex < (uint)meshCount)
+                        instances.Add((nodeIndex, meshIndex, world));
+                    else
+                        throw InvalidHierarchy();
+                }
+                else if (hasScenes)
+                    throw InvalidHierarchy();
             }
-            if (node.TryGetProperty("children", out JsonElement childrenEl) && childrenEl.ValueKind == JsonValueKind.Array)
+            if (node.TryGetProperty("children", out JsonElement childrenEl))
             {
+                if (childrenEl.ValueKind != JsonValueKind.Array)
+                {
+                    if (hasScenes) throw InvalidHierarchy();
+                    return;
+                }
                 foreach (JsonElement childEl in childrenEl.EnumerateArray())
                 {
-                    if (childEl.ValueKind == JsonValueKind.Number) Walk(childEl.GetInt32(), world, depth + 1);
+                    if (childEl.ValueKind == JsonValueKind.Number)
+                    {
+                        if (!hasScenes) Walk(childEl.GetInt32(), world, depth + 1);
+                        else if (childEl.TryGetInt32(out int childIndex)) Walk(childIndex, world, depth + 1);
+                        else throw InvalidHierarchy();
+                    }
+                    else if (hasScenes)
+                        throw InvalidHierarchy();
                 }
             }
+
+            static InvalidDataException InvalidHierarchy() =>
+                new("The selected GLB scene hierarchy is invalid or exceeds the supported depth.");
         }
 
         foreach (int r in rootNodeIndices) Walk(r, Matrix4x4.Identity, 0);

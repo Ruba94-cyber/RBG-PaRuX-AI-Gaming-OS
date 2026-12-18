@@ -1,3 +1,9 @@
+## 2026-12-18 — Chat GLB: refuse incomplete geometry from invalid selected hierarchies
+
+Selected explicit scene preview and conversion now fail closed on invalid hierarchy paths instead of silently omitting their geometry. Scene-less malformed numeric behavior and inactive scene isolation remain unchanged. Independent exact converter and preview replay: 38/38 vs 29/38 exact base. Native Windows preview, renderer, actual export and printing NOT RUN.
+
+Base `7cc494489`.
+
 ## 2026-12-18 — Corporate: reject ambiguous CPU runtime directory aliases
 
 Offline startup and readiness reject case-equivalent entries at the selected CPU bundle position before probing their metadata or leaves. A higher unambiguous bundle and Standard discovery are unchanged. Independent exact managed selection/readiness replay with ordinary local files: 11/11 vs 10/11 exact base. Native Windows, real runtime, archive assembly and managed corporate acceptance NOT RUN.
