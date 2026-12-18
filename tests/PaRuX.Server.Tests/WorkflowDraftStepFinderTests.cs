@@ -134,6 +134,40 @@ public sealed class WorkflowDraftStepFinderTests
         Assert.Equal(new string('x', 99) + "…", match.DisplayTitle);
     }
 
+    [Theory]
+    [InlineData("\u0085")]
+    [InlineData("\u2028")]
+    [InlineData("\u2029")]
+    [InlineData("\u202e")]
+    [InlineData("\u2067")]
+    [InlineData("\u061c")]
+    public void Finder_label_keeps_the_ordinal_and_role_on_one_row_without_changing_the_title(string control)
+    {
+        var draft = Saved().Steps;
+        string original = "Note" + control + "Step #2";
+        draft[0].Name = original;
+
+        var byOrdinal = Assert.Single(WorkflowStepEditor.FindDraftSteps(draft, "#1"));
+        var byRole = Assert.Single(WorkflowStepEditor.FindDraftSteps(draft, "review", searchRoles: true));
+
+        Assert.Equal("Note Step #2", byOrdinal.DisplayTitle);
+        Assert.Equal(byOrdinal.DisplayTitle, byRole.DisplayTitle);
+        Assert.Equal(0, byRole.Index);
+        Assert.Equal("review", byRole.RequestedRole);
+        Assert.True(byOrdinal.IsCurrent(draft));
+        Assert.True(byRole.IsCurrent(draft));
+        Assert.Equal(original, draft[0].Name);
+    }
+
+    [Fact]
+    public void Finder_preserves_ordinary_rtl_and_joining_characters_in_titles()
+    {
+        var draft = Saved().Steps;
+        draft[0].Name = "مراجعة 👩‍💻";
+        var match = Assert.Single(WorkflowStepEditor.FindDraftSteps(draft, "#1"));
+        Assert.Equal(draft[0].Name, match.DisplayTitle);
+    }
+
     [Fact]
     public void Jump_targets_the_existing_name_box_without_rendering_or_submitting_the_draft()
     {

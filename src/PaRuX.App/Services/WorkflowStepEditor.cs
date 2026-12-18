@@ -442,7 +442,18 @@ internal static class WorkflowStepEditor
             get
             {
                 const int limit = 100;
-                string display = Title.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ').Trim();
+                // The finder prefixes this label with the trusted step ordinal and may
+                // append a role. Keep literal titles from introducing another visual row
+                // or changing the direction of those adjacent fields.
+                string display = string.Create(Title.Length, Title, static (target, title) =>
+                {
+                    for (int i = 0; i < title.Length; i++)
+                    {
+                        char c = title[i];
+                        target[i] = char.IsControl(c) || c is '\u061c' or '\u200e' or '\u200f'
+                            or >= '\u2028' and <= '\u202e' or >= '\u2066' and <= '\u2069' ? ' ' : c;
+                    }
+                }).Trim();
                 if (display.Length <= limit) return display;
                 int cut = char.IsHighSurrogate(display[limit - 1]) ? limit - 1 : limit;
                 return display[..cut] + "…";

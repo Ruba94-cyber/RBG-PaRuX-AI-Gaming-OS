@@ -1,3 +1,9 @@
+## 2026-12-18 — Keep local workflow draft finder labels on their intended row
+
+The finder neutralizes single-line control characters and explicit Unicode display-order controls before existing bounded display truncation. Ordinary RTL text and emoji joins, literal query matching, exact selected step and draft content stay unchanged. Thirty-three scoped source-linked cases passed vs 27 on base, both C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI, edits, execution, permissions or external content were used.
+
+Base `d7e4e5e11`.
+
 ## 2026-12-18 — Keep explicit provider token subsets coherent with relayed output
 
 The existing external stream independently records relayed text and reasoning. Explicit counts claiming no reasoning when relayed, or all completion tokens as reasoning despite visible text, cannot certify exact usage. Empty/omitted details, reasoning-only and stream content behavior are preserved. Source-linked selected accounting, SSE and source contracts passed 207/207 vs 205/207 on base; three complete C# files parsed cleanly and release-plan contracts passed 7/7. No actual endpoint/provider, runtime, native UI or full build ran.
