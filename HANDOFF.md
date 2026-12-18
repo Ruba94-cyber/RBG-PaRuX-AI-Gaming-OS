@@ -1,3 +1,9 @@
+## 2026-12-18 — PRX-AUTO: keep saved workflow inspection headers literal
+
+Saved step and role labels escape exceptional line and formatting controls rather than drawing extra metadata rows. Ill-formed text refuses inspection. Valid multiline goals and saved data are unchanged. Exact source-linked editor and saved-version regressions: 73/73 versus 67/73. Native WinUI and live workflow NOT RUN.
+
+Base `5dd1b60de`.
+
 ## 2026-12-18 — BIC-16: bind NoWinner to the current measured pair
 
 The Simple manual adoption review accepts a measured negative only with the exact challenger pin and matching negative interpretation, after reobserving unchanged recommendation state on the same Core. Positive promotion, confirmation and AUTO are unchanged. Exact source-linked review replay: 54/54 versus 49/54. Live Core, WinUI, GPU and actual pair measurement NOT RUN.

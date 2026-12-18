@@ -33,6 +33,43 @@ public sealed class WorkflowSavedVersionInspectionTests
     }
 
     [Theory]
+    [InlineData("\n", "\\n")]
+    [InlineData("\u2028", "\\u2028")]
+    [InlineData("\u202e", "\\u202E")]
+    public void Exceptional_header_characters_remain_recoverable_without_adding_apparent_metadata_rows(
+        string control, string escaped)
+    {
+        var step = new WorkflowStepTemplate
+        {
+            Name = "Collect" + control + "Step 2: Fake",
+            Goal = "Keep a real\nmultiline goal.",
+            Role = "review" + control + "Agent role: False",
+        };
+        string snapshot = Assert.IsType<string>(WorkflowStepEditor.InspectSavedSteps([step], false));
+        Assert.Contains("Step 1: \"Collect" + escaped + "Step 2: Fake\"", snapshot);
+        Assert.Contains("Agent role: \"review" + escaped + "Agent role: False\"", snapshot);
+        Assert.Contains(step.Goal, snapshot);
+        Assert.DoesNotContain(step.Name, snapshot);
+        Assert.DoesNotContain(step.Role, snapshot);
+    }
+
+    [Theory]
+    [InlineData("name")]
+    [InlineData("goal")]
+    [InlineData("role")]
+    public void Ill_formed_saved_text_is_not_presented_as_a_literal_snapshot(string field)
+    {
+        string invalid = new((char)0xd800, 1);
+        var step = new WorkflowStepTemplate
+        {
+            Name = field == "name" ? invalid : "Collect",
+            Goal = field == "goal" ? invalid : "Collect work",
+            Role = field == "role" ? invalid : "review",
+        };
+        Assert.Null(WorkflowStepEditor.InspectSavedSteps([step], false));
+    }
+
+    [Theory]
     [InlineData(-1, 0)]
     [InlineData(3, 0)]
     public void Invalid_predecessors_refuse_the_whole_snapshot(int first, int second)
