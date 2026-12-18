@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-05: require explicit canonical buffered tool arguments
+
+The Ollama translator refuses missing arguments and case-ambiguous proposal fields. A valid explicit empty object, offered function names and exact IDs still round-trip. Actual buffered translator and managed streaming/format regressions: 225/225 versus 219/225. Full SSE pump, live callers/runtime, WinUI and Windows NOT RUN.
+
+Base `e20fa666c`.
+
 ## 2026-12-18 — Corporate: audit media workflow registry changes
 
 The exact media and ComfyUI registry import, save and delete routes now report fixed HTTP outcomes without graph bodies, IDs or execution claims. Preview and read-only routes stay outside this audit category. Actual middleware with synthetic ASP.NET contexts and regressions: 22/22 versus 18/22. Live API, native WinUI, ComfyUI and audit anchoring NOT RUN.

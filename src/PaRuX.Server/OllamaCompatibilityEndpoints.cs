@@ -1362,8 +1362,8 @@ public static class OllamaCompatibilityEndpoints
         {
             foreach (JsonElement call in calls.EnumerateArray())
             {
-                JsonElement function = ReadResponseProperty(call, "function");
-                JsonElement type = ReadResponseProperty(call, "type");
+                JsonElement function = ReadResponseProperty(call, "function", canonicalOnly: true);
+                JsonElement type = ReadResponseProperty(call, "type", canonicalOnly: true);
                 string? name = ReadResponseString(function, "name");
                 if (function.ValueKind != JsonValueKind.Object || string.IsNullOrWhiteSpace(name)
                     || (type.ValueKind != JsonValueKind.Undefined &&
@@ -1381,10 +1381,10 @@ public static class OllamaCompatibilityEndpoints
                     id = text;
                 }
 
-                JsonElement reported = ReadResponseProperty(function, "arguments");
-                if (reported.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.String))
+                JsonElement reported = ReadResponseProperty(function, "arguments", canonicalOnly: true);
+                if (reported.ValueKind != JsonValueKind.String)
                     throw new OllamaCompatibilityException("local model returned malformed tool-call arguments");
-                string argumentText = reported.ValueKind == JsonValueKind.String ? reported.GetString()! : "{}";
+                string argumentText = reported.GetString()!;
                 using JsonDocument argumentDocument = JsonDocument.Parse(argumentText,
                     new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
                 if (argumentDocument.RootElement.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array))
@@ -1476,7 +1476,7 @@ public static class OllamaCompatibilityEndpoints
     }
 
     private static string? ReadResponseString(JsonElement obj, string name) =>
-        ReadResponseProperty(obj, name) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
+        ReadResponseProperty(obj, name, canonicalOnly: true) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
 
     private static string? ReadReasoning(JsonElement message)
     {

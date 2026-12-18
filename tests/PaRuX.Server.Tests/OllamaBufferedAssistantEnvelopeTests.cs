@@ -237,6 +237,21 @@ public sealed class OllamaBufferedAssistantEnvelopeTests
     }
 
     [Theory]
+    [InlineData("""{"function":{"name":"hint"}}""")]
+    [InlineData("""{"function":{"name":"hint","Arguments":"{\"fixture\":true}"}}""")]
+    [InlineData("""{"function":{"name":"hint","arguments":"{}","Arguments":null}}""")]
+    [InlineData("""{"Type":"not-a-function","function":{"name":"hint","arguments":"{}"}}""")]
+    [InlineData("""{"function":{"name":"hint","Name":"different","arguments":"{}"}}""")]
+    [InlineData("""{"function":{"name":"hint","arguments":"{}"},"Function":null}""")]
+    public void Buffered_tool_proposals_cannot_default_or_discard_ambiguous_provider_fields(string call)
+    {
+        string body = "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"content\":null,\"tool_calls\":[" + call + "]}}]}";
+        var wrapped = Assert.Throws<TargetInvocationException>(() =>
+            Render(body, generate: false, offeredTools: new HashSet<string>(StringComparer.Ordinal) { "hint" }));
+        Assert.IsType<OllamaCompatibilityEndpoints.OllamaCompatibilityException>(wrapped.InnerException);
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("hint")]
