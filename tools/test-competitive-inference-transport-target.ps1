@@ -38,6 +38,48 @@ public static class PaRuXCompetitiveTargetFixture
         }
     }
 
+    private sealed class PendingStreamContent : HttpContent
+    {
+        private readonly TaskCompletionSource<Stream> source = new TaskCompletionSource<Stream>();
+        public int Requests { get; private set; }
+
+        protected override Task<Stream> CreateContentReadStreamAsync()
+        {
+            Requests++;
+            return source.Task;
+        }
+
+        protected override Task<Stream> CreateContentReadStreamAsync(CancellationToken token) =>
+            CreateContentReadStreamAsync();
+
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext context) =>
+            throw new InvalidOperationException("The response stream must not be materialized.");
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    private sealed class PendingReadStream : MemoryStream
+    {
+        private readonly TaskCompletionSource<int> source = new TaskCompletionSource<int>();
+        public int Reads { get; private set; }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken token)
+        {
+            Reads++;
+            return source.Task;
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token)
+        {
+            Reads++;
+            return new ValueTask<int>(source.Task);
+        }
+    }
+
     private sealed class FixtureHandler : HttpMessageHandler
     {
         private readonly HttpResponseMessage response;
@@ -143,7 +185,38 @@ public static class PaRuXCompetitiveTargetFixture
             : !result.Success && !result.VisibleTimingComplete && !result.Comparable && result.WinnerCompletionTokens == 0;
     }
 
-    private static PaRuXBenchResult Invoke(HttpResponseMessage response)
+    public static bool ContentStreamAcquisitionIsBounded()
+    {
+        var content = new PendingStreamContent();
+        var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content };
+        return DeadlineRefuses(response) && content.Requests == 1;
+    }
+
+    public static bool ContentLineReadIsBounded()
+    {
+        var stream = new PendingReadStream();
+        var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(stream) };
+        return DeadlineRefuses(response) && stream.Reads == 1;
+    }
+
+    private static bool DeadlineRefuses(HttpResponseMessage response)
+    {
+        Task<PaRuXBenchResult> run = InvokeAsync(response, 1);
+        // Keep the broken baseline replay bounded even when content never completes.
+        if (Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(4))).GetAwaiter().GetResult() != run)
+        {
+            response.Dispose();
+            return false;
+        }
+        var result = run.GetAwaiter().GetResult();
+        return !result.Success && !result.Comparable && !result.VisibleTimingComplete
+            && result.WinnerCompletionTokens == 0 && result.Error == "Timed out/cancelled after 1 seconds.";
+    }
+
+    private static PaRuXBenchResult Invoke(HttpResponseMessage response) =>
+        InvokeAsync(response, 30).GetAwaiter().GetResult();
+
+    private static async Task<PaRuXBenchResult> InvokeAsync(HttpResponseMessage response, int timeoutSeconds)
     {
         const string target = "https://fixture.invalid/v1/chat/completions";
         var fixture = new FixtureHandler(response);
@@ -152,9 +225,9 @@ public static class PaRuXCompetitiveTargetFixture
             var method = typeof(PaRuXCompetitiveHttpBench).GetMethod("RunOne",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
             var task = (Task<PaRuXBenchResult>)method.Invoke(null, new object[] {
-                client, target, "{}", 30, 40, "fixture", "1,2"
+                client, target, "{}", timeoutSeconds, 40, "fixture", "1,2"
             });
-            var result = task.GetAwaiter().GetResult();
+            var result = await task.ConfigureAwait(false);
             if (fixture.Requests != 1 || fixture.RequestedUri != target)
                 throw new InvalidOperationException("The benchmark did not use the single exact requested target.");
             return result;
@@ -177,6 +250,8 @@ $cases = [ordered]@{
     '400 cannot read or expose the failed response body' = [PaRuXCompetitiveTargetFixture]::RefusesErrorWithoutReadingBody(400)
     '429 cannot read or expose the failed response body' = [PaRuXCompetitiveTargetFixture]::RefusesErrorWithoutReadingBody(429)
     '503 cannot read or expose the failed response body' = [PaRuXCompetitiveTargetFixture]::RefusesErrorWithoutReadingBody(503)
+    'success-body stream acquisition cannot outlive the benchmark deadline' = [PaRuXCompetitiveTargetFixture]::ContentStreamAcquisitionIsBounded()
+    'a stalled success-body line cannot certify a win' = [PaRuXCompetitiveTargetFixture]::ContentLineReadIsBounded()
     'direct exact receipt remains comparable' = [PaRuXCompetitiveTargetFixture]::RetainsDirectReceipt()
     'canonical UTF-8 body remains comparable' = [PaRuXCompetitiveTargetFixture]::ChecksBodyEncoding('utf8', $true)
     'UTF-8 preamble stays compatible' = [PaRuXCompetitiveTargetFixture]::ChecksBodyEncoding('utf8-bom', $true)

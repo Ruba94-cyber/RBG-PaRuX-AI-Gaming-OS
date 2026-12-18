@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-03: bound successful response stream acquisition by its existing benchmark deadline
+
+Successful stream acquisition and line reads reuse the existing budget, with prompt return even when a transport neglects cancellation. Non-redirect error and redirect handling are unchanged. Independent exact production transport with inert handlers: 17/17 vs 16/17 exact base; existing scoped comparison/evidence fixture suite 267/267 reported separately. Real provider, GPU and native Windows campaigns NOT RUN.
+
+Base `bfda40b5c`.
+
 ## 2026-12-18 — BIC-06: admit only a current plain Enter in Documents Search
 
 Search now marks an admitted plain Enter handled without stealing modified, repeated, stale or already busy input. Existing Click remains independent. Independent actual extracted handler replay: 20/20 vs 1/20 exact base; exact xUnit source-wiring 4/4 vs 3/4. Native WinUI, keyboard/IME, DPI and actual search transport NOT RUN.

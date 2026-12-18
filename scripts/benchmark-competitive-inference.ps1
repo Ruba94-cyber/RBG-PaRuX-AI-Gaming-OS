@@ -509,7 +509,8 @@ public static class PaRuXCompetitiveHttpBench
 
                         // Allow an optional UTF-8 preamble, but never switch encodings
                         // or repair invalid bytes that could corrupt benchmark evidence.
-                        using (Stream stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                        using (Stream stream = await response.Content.ReadAsStreamAsync(timeout.Token)
+                            .WaitAsync(timeout.Token).ConfigureAwait(false))
                         using (var reader = new StreamReader(stream,
                             new UTF8Encoding(encoderShouldEmitUTF8Identifier: true, throwOnInvalidBytes: true),
                             detectEncodingFromByteOrderMarks: false))
@@ -517,11 +518,11 @@ public static class PaRuXCompetitiveHttpBench
                             while (true)
                             {
                                 timeout.Token.ThrowIfCancellationRequested();
-                                Task<string> read = reader.ReadLineAsync();
-                                Task completed = await Task.WhenAny(read, Task.Delay(Timeout.Infinite, timeout.Token)).ConfigureAwait(false);
+                                // A provider can stall before the next newline; use the same
+                                // deadline without retaining one delay task for every frame.
+                                string line = await reader.ReadLineAsync(timeout.Token).AsTask()
+                                    .WaitAsync(timeout.Token).ConfigureAwait(false);
                                 timeout.Token.ThrowIfCancellationRequested();
-                                if (completed != read) throw new OperationCanceledException(timeout.Token);
-                                string line = await read.ConfigureAwait(false);
                                 if (line == null) break;
                                 visibleFrames.ObserveLine(line, watch.ElapsedTicks);
                                 if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
