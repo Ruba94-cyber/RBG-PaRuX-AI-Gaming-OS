@@ -31,7 +31,7 @@ internal static class GpuMemoryTopology
     internal const long IntegratedDedicatedMemoryCeilingBytes = 2L * 1024 * 1024 * 1024;
 
     private static readonly System.Text.RegularExpressions.Regex KnownAmdIntegratedName = new(
-        @"\bRadeon(?:\s*\((?:TM|R)\)|\s*[™®])?\s+(?:Graphics\s+)?(?:(?:6[0-9]{2}|7[0-9]{2}|8[0-9]{2})M|8[0-9]{2}S)\b",
+        @"\bRadeon(?:\s*\((?:TM|R)\)|\s*[™®])?\s+(?:Graphics\s+)?(?:(?:6[0-9]{2}|7[0-9]{2}|8[0-9]{2})M|8[0-9]{2}S|8050S|8060S|8065S)\b",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     // Limit these witnesses to explicit integrated driver labels. Iris Xe MAX
