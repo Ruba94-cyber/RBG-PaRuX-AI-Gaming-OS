@@ -191,10 +191,18 @@ internal static class ChatCharacterReferencePolicy
     {
         foreach (string prefix in new[] { AnimatePinnedEnglish, AnimatePinnedItalian })
         {
-            if (text.Equals(prefix, StringComparison.OrdinalIgnoreCase)) return string.Empty;
-            if (text.Length <= prefix.Length || text[prefix.Length] != ':' ||
-                !text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
-            string motion = text[(prefix.Length + 1)..].Trim();
+            if (!text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            if (text.Length == prefix.Length) return string.Empty;
+            if (text[prefix.Length] != ':')
+                return char.IsWhiteSpace(text[prefix.Length]) || char.IsPunctuation(text[prefix.Length])
+                    ? string.Empty : null;
+
+            // A malformed explicit pin animation needs local usage guidance, not a
+            // generic video route. Don't trim away a newline before validating.
+            ReadOnlySpan<char> raw = text.AsSpan(prefix.Length + 1);
+            foreach (char character in raw)
+                if (character is '\r' or '\n' or '\0' or '\u0085' or '\u2028' or '\u2029') return string.Empty;
+            string motion = raw.Trim().ToString();
             return IsBoundedLine(motion, 1600) ? motion : string.Empty;
         }
         return null;

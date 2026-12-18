@@ -25,6 +25,32 @@ public sealed class ChatPinnedReferenceVideoTests : IDisposable
         Assert.Equal(("animate-pinned-reference", expected),
             ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, hasPin: false));
 
+    [Theory]
+    [InlineData("Animate the pinned character reference slow pan left")]
+    [InlineData("Anima il riferimento fissato del personaggio con una panoramica")]
+    [InlineData("Animate the pinned character reference; dolly left")]
+    [InlineData("Anima il riferimento fissato del personaggio： carrellata")]
+    [InlineData("Animate the pinned character reference:\r\nSlow pan left")]
+    [InlineData("Anima il riferimento fissato del personaggio:\u2028Carrellata")]
+    [InlineData("Anima il riferimento fissato del personaggio: prima\u2029dopo")]
+    public void Malformed_explicit_pin_animation_is_consumed_without_a_motion_prompt(string text)
+    {
+        foreach (bool hasPin in new[] { false, true })
+        {
+            Assert.Equal((ChatCharacterReferencePolicy.AnimatePinnedReference, string.Empty),
+                ChatCharacterReferencePolicy.Parse(text, RouterService.Classify(text), hasPin));
+            Assert.Equal((ChatCharacterReferencePolicy.AnimatePinnedReference, string.Empty),
+                ChatCharacterReferencePolicy.Parse(text, RouteKind.Video, hasPin));
+        }
+    }
+
+    [Theory]
+    [InlineData("Animate the pinned character references for the labels")]
+    [InlineData("Anima il riferimento fissato del personaggioscopio")]
+    [InlineData("“Animate the pinned character reference” is a command example")]
+    public void Pin_animation_does_not_consume_partial_words_or_quoted_examples(string text) =>
+        Assert.Null(ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, hasPin: true).Action);
+
     [Fact]
     public void Talking_about_a_pin_is_not_permission_to_use_it()
     {
@@ -215,7 +241,9 @@ public sealed class ChatPinnedReferenceVideoTests : IDisposable
         Assert.Contains("storyLifecycleParentId: pinId", chat);
         Assert.Contains("reply.CharacterStoryLifecycleParentId = turnUser?.CharacterStoryLifecycleParentId;", chat);
         Assert.Contains("SourceImageBase64 = videoSourceBase64", chat);
-        Assert.Contains("pinsVideo ? RequireCurrentPinnedVideo : explicitVideoImage ? RequireExplicitVideoScope : null", chat);
+        Assert.Matches(
+            @"pinsVideo \? RequireCurrentPinnedVideo : explicitVideoImage \? RequireExplicitVideoScope\s+: requiresStoryboardTail \? RequireTrackedStoryboardDispatch : null,",
+            chat);
         Assert.Contains("SaveMediaAsset(video, true, reply, RequireCurrentPinnedVideo)", chat);
         Assert.Contains("firstPinnedVideoAttempt: pinsVideo", chat);
         Assert.Contains("saved = HistoryStore.Save(owner, localCheckpoint: true);", recovery);

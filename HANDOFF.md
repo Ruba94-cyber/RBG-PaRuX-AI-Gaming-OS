@@ -1,3 +1,9 @@
+## 2026-12-18 — Chat media: keep invalid pinned animation requests on the local guidance path
+
+Explicit pinned-reference animation stems with a malformed delimiter or a line break now return local usage guidance and no admitted motion. Correct single-line motions, ordinary plural text and quoted examples retain their routes. Independently replayed exact managed route and policy: 47/47 (40/47 exact base with the same tests). Native WinUI, Android, GPU, actual media dispatch and renderer acceptance NOT RUN.
+
+Base `6499ce6f8`.
+
 ## 2026-12-18 — BIC-16: bound reviewed Trending cohort comparison rereads
 
 Reviewed completed cohorts use the same exact receipt validation as continuation. An unconfirmed receipt does not admit comparison or start any evaluation; a bounded explicitly requested retry can recover, while contradictory exact terminal evidence retires the batch. Independent source-linked managed replay: 142/142 (138/142 comparable baseline). Windows UI, live Core/HTTP, inference, SHA-at-Use, promotion and AUTO acceptance NOT RUN.
