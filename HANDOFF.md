@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: reject ambiguous passive revalidation fields
+
+Passive revalidation rejects case aliases of a previously present field before deserializing and validating the stored request. Independent exact-store replay using temporary files: 4/4 versus 1/4 at the starting code. Live provider, Windows file custody, activation and promotion NOT RUN.
+
+Base `5096fd7f0`.
+
 ## 2026-12-18 — BIC-10: qualify exact ranked hits in the 50k benchmark
 
 Benchmark precision now checks the same row's repository, path, rank, positive line and identifier boundary. Cohort receipt version three refuses historical substring-scored results. Independent managed scoring replay: 7/7, versus 1/7 for the exact prior score logic; PowerShell verifier: 82/82 synthetic receipt checks. The 50,000-file corpus, parser workers, performance and native Windows are NOT RUN.

@@ -22,6 +22,28 @@ public sealed class CandidateIdentityRevalidationTests : IDisposable
     }
 
     [Theory]
+    [InlineData("candidateKey", "CandidateKey", "ignored")]
+    [InlineData("state", "STATE", "ignored")]
+    [InlineData("managedFileName", "ManagedFileName", "ignored.gguf")]
+    public void Passive_request_rejects_case_aliases_even_when_the_canonical_last_value_matches(
+        string canonical, string alias, string firstValue)
+    {
+        CandidateUtilityComparisonProof proof = Proof();
+        var previous = CandidateRecommendationEvaluationIdentity.From(proof.QualityEnvironment);
+        var current = previous with { HardwareFingerprint = Fingerprint(EvaluationHardwareFingerprint.CurrentPrefix, 'e') };
+        var store = new CandidateIdentityRevalidationRequestStore(_state);
+        CandidateIdentityRevalidationRequest request = CandidateIdentityRevalidationRequestStore.Create(
+            proof.Challenger.Identity, previous, current);
+        Assert.True(store.TryCreate(request));
+        Assert.Equal(request, store.Load(request.RequestId));
+
+        string path = store.PathFor(request.RequestId);
+        File.WriteAllText(path, File.ReadAllText(path).Replace(
+            $"\"{canonical}\":", $"\"{alias}\":\"{firstValue}\",\"{canonical}\":", StringComparison.Ordinal));
+        Assert.Throws<InvalidDataException>(() => store.Load(request.RequestId));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Identity_change_bypasses_active_and_creates_one_passive_request(bool hardwareChanged)
