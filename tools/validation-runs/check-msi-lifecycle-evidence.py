@@ -264,7 +264,7 @@ def evaluate_report_files(current, previous, clean_path, upgrade_path, not_befor
 
     result = evaluate(current, previous, reports["clean"], reports["upgrade"],
                       not_before=not_before, baseline=baseline, candidate_product_version=candidate_product_version)
-    repair_drift = False
+    changed = set()
     for label, path, digest, stamp in observations:
         try:
             _, final_digest, final_stamp, _ = reader["measure"](path, reader["MAX_JSON"])
@@ -272,18 +272,27 @@ def evaluate_report_files(current, previous, clean_path, upgrade_path, not_befor
         except (OSError, ValueError, RuntimeError):
             unchanged = False
         if not unchanged:
-            if label == "repair":
-                repair_drift = True
-            else:
-                result["status"] = "FAIL"
-                result["failures"].append(f"{label}: report changed before evidence validation completed")
+            changed.add(label)
+    # A later report read can outlive an earlier one. Observe metadata
+    # after the final content read too, without claiming an atomic snapshot.
+    for label, path, _, stamp in observations:
+        if label not in changed:
+            try:
+                unchanged = reader["_same_regular_file"](path, stamp)
+            except (OSError, ValueError, RuntimeError):
+                unchanged = False
+            if not unchanged:
+                changed.add(label)
+        if label != "repair" and label in changed:
+            result["status"] = "FAIL"
+            result["failures"].append(f"{label}: report changed before evidence validation completed")
     if repair_path is not None:
         if result["status"] != "PASS":
             problems = ["passing lifecycle evidence is required for repair consistency"]
         else:
             problems = repair_observation_failures(reports["repair"], current, reports[repair_lane]["runId"],
                                                    identities[repair_lane], reports[repair_lane])
-        if repair_drift:
+        if "repair" in changed:
             problems.append("repair report changed before evidence validation completed")
         repair = {"scope": "missing installed CLI observation consistency only", "lane": repair_lane,
                   "status": "FAIL" if problems else "PASS", "failures": problems}

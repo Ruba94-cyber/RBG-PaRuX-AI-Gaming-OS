@@ -541,6 +541,31 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
                     self.assertEqual(["passing lifecycle evidence is required for repair consistency"],
                                      result["repairObservation"]["failures"])
 
+    def test_later_report_read_cannot_leave_an_earlier_replaced_summary_credited(self):
+        for changed, later in (("clean", "upgrade"), ("upgrade", "repair")):
+            with self.subTest(changed=changed, later=later), tempfile.TemporaryDirectory() as root:
+                clean, upgrade, repair, _ = self.repair_files(root)
+                reports = {"clean": clean, "upgrade": upgrade, "repair": repair}
+                target = reports[changed]
+                replacement = target.with_name("replacement.json")
+                replacement.write_bytes(target.read_bytes())
+                reader = runpy.run_path(str(SCRIPT.with_name("inventory-pre-signing-candidate.py")))
+                measure = reader["measure"]
+
+                def read(path, bound, collect=False):
+                    result = measure(path, bound, collect)
+                    if path == reports[later] and not collect:
+                        replacement.replace(target)
+                    return result
+
+                with patch.object(CHECKER.runpy, "run_path", return_value=reader | {"measure": read}):
+                    result = CHECKER.evaluate_report_files(self.current, self.previous, clean, upgrade,
+                                                           repair_path=repair, repair_lane="clean")
+                self.assertEqual("FAIL", result["status"])
+                self.assertIn(f"{changed}: report changed before evidence validation completed", result["failures"])
+                self.assertEqual("FAIL", result["repairObservation"]["status"])
+                self.assertNotIn("reportSha256", result["repairObservation"])
+
     def test_second_read_refuses_byte_drift_in_summary_and_sidecar_even_with_same_metadata(self):
         for changed in ("clean", "repair"):
             with self.subTest(changed=changed), tempfile.TemporaryDirectory() as root:

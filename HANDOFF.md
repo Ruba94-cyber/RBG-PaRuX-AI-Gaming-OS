@@ -1,3 +1,9 @@
+## 2026-12-18 — Do not credit a lifecycle report replaced during a subsequent read
+
+The existing standalone reader makes a final metadata sweep after the last admitted content read. An observed replacement of a previously checked summary invalidates the applicable lifecycle result and dependent repair credit. Synthetic standalone and package collector tests passed 110/110; exact base wrongly passed both late replacement scenarios. Both Python files compiled and release-plan contracts passed 7/7. No native Windows, MSI lifecycle, repair, package or signing ran.
+
+Base `b773378b5`.
+
 ## 2026-12-18 — Keep Android media dialog actions inside the exact ordinary visit
 
 Create Media list and submit callbacks now require the same bound ordinary route, composer, conversation and paired client. A retired view or private-mode round trip cannot rebind the dialog. An already authorized result can settle only on its original route. Kotlin exact scope and view checks passed 11/11 vs 10/11 with prior view/model; four whole files parsed and release-plan contracts passed 7/7. No APK, physical devices, actual media jobs, providers or files were used.
