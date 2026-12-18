@@ -736,6 +736,14 @@ namespace PaRuX.Services
         internal sealed record SavedDiffSearchResult(int Total, IReadOnlyList<SavedDiffChangedLine> Results)
         {
             internal IReadOnlyList<SavedDiffMatchingFile> MatchingFiles { get; init; } = [];
+            internal int FirstOffset { get; init; }
+            internal Func<int, SavedDiffSearchResult?>? ReadBoundPage { private get; init; }
+            internal bool HasEarlierPage => FirstOffset > 0;
+            internal bool HasLaterPage => FirstOffset + Results.Count < Total;
+
+            internal SavedDiffSearchResult? AdjacentPage(bool forward) => forward
+                ? (HasLaterPage ? ReadBoundPage?.Invoke(FirstOffset + Results.Count) : null)
+                : (HasEarlierPage ? ReadBoundPage?.Invoke(FirstOffset - SavedDiffSnapshot.MaximumSearchResults) : null);
         }
 
         internal sealed class SavedDiffSnapshot
@@ -769,9 +777,10 @@ namespace PaRuX.Services
             private enum SavedRecordScope { Changed, Context, All }
 
             private SavedDiffSearchResult? SearchLines(string query, SavedDiffSearchSide side, int fileScopeIndex,
-                SavedRecordScope scope)
+                SavedRecordScope scope, int firstOffset = 0)
             {
-                if (!IsLiteralQuery(query) || side is not (SavedDiffSearchSide.Both or SavedDiffSearchSide.Added
+                if (firstOffset < 0 || firstOffset % MaximumSearchResults != 0
+                    || !IsLiteralQuery(query) || side is not (SavedDiffSearchSide.Both or SavedDiffSearchSide.Added
                     or SavedDiffSearchSide.Removed) || fileScopeIndex < 0
                     || (fileScopeIndex > 0 && (NavigationFiles is null || fileScopeIndex > NavigationFiles.Count))) return null;
                 // The picker and this filter share the same admitted, ordinal file identities.
@@ -812,7 +821,7 @@ namespace PaRuX.Services
                         // matching file is never hidden by a busy earlier one.
                         if (matchesByFile is not null)
                             matchesByFile[hunk.RelativePath] = matchesByFile.GetValueOrDefault(hunk.RelativePath) + 1;
-                        if (results.Count >= MaximumSearchResults) continue;
+                        if (total <= firstOffset || results.Count >= MaximumSearchResults) continue;
                         var match = new SavedDiffChangedLine(_fileLabels[hunk.RelativePath], newLine ?? oldLine.GetValueOrDefault(),
                             marker == '+', EscapeRecord(record), NextIsNoFinalNewline(rest))
                             { OldContextLine = context ? oldLine : null };
@@ -825,7 +834,15 @@ namespace PaRuX.Services
                     for (int i = 0; i < files.Count; i++)
                         if (matchesByFile.TryGetValue(files[i].Path, out int count))
                             matchingFiles.Add(new(i + 1, files[i].Label, count));
-                return new(total, results.AsReadOnly()) { MatchingFiles = matchingFiles.AsReadOnly() };
+                if (firstOffset != 0 && results.Count == 0) return null;
+                // Keep only this page's escaped records. An adjacent page is
+                // reconstructed from the same immutable snapshot and search terms.
+                return new(total, results.AsReadOnly())
+                {
+                    MatchingFiles = matchingFiles.AsReadOnly(),
+                    FirstOffset = firstOffset,
+                    ReadBoundPage = offset => SearchLines(query, side, fileScopeIndex, scope, offset)
+                };
             }
 
             // Only a result instance emitted by this snapshot locates a row. A

@@ -1022,16 +1022,14 @@ namespace PaRuX.Views
                     ? T($"unchanged saved context · old line {oldContext}, new line {match.Line}",
                         $"contesto salvato invariato · vecchia riga {oldContext}, nuova riga {match.Line}")
                     : (match.IsAddition ? T("new line", "nuova riga") : T("old line", "vecchia riga")) + " " + match.Line;
-                status.Text = T($"Match {selected + 1} of {found.Total}", $"Risultato {selected + 1} di {found.Total}")
+                int ordinal = found.FirstOffset + selected + 1;
+                status.Text = T($"Match {ordinal} of {found.Total}", $"Risultato {ordinal} di {found.Total}")
                     + " · " + match.FileLabel + " · " + location;
-                if (found.Results.Count < found.Total)
-                    status.Text += " · " + T($"Only the first {found.Results.Count} are shown.",
-                        $"Sono visibili solo i primi {found.Results.Count}.");
                 row.Text = match.EscapedRecord ?? T("This record cannot be displayed in full.", "Questa riga non può essere mostrata per intero.");
                 if (match.HasNoFinalNewline)
                     row.Text += "\n" + T("No final newline in the saved record.", "Nessun fine riga finale nel record salvato.");
-                previous.IsEnabled = selected > 0;
-                next.IsEnabled = selected + 1 < found.Results.Count;
+                previous.IsEnabled = selected > 0 || found.HasEarlierPage;
+                next.IsEnabled = selected + 1 < found.Results.Count || found.HasLaterPage;
             }
             query.TextChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };
             side.SelectionChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };
@@ -1094,18 +1092,21 @@ namespace PaRuX.Views
                 fileScope.SelectedIndex = exactScope;
                 if (fileScope.SelectedIndex == exactScope) FindMatches();
             };
-            previous.Click += (_, _) =>
+            void MoveMatch(bool forward)
             {
-                if (!OwnsPanel() || !panel.IsExpanded || found is null || selected == 0) return;
-                selected--;
+                if (!OwnsPanel() || !panel.IsExpanded || found is null || found.Results.Count == 0) return;
+                int nextIndex = selected + (forward ? 1 : -1);
+                if (nextIndex >= 0 && nextIndex < found.Results.Count) selected = nextIndex;
+                else
+                {
+                    if (found.AdjacentPage(forward) is not { Results.Count: > 0 } page) return;
+                    found = page;
+                    selected = forward ? 0 : page.Results.Count - 1;
+                }
                 RenderMatch();
-            };
-            next.Click += (_, _) =>
-            {
-                if (!OwnsPanel() || !panel.IsExpanded || found is null || selected + 1 >= found.Results.Count) return;
-                selected++;
-                RenderMatch();
-            };
+            }
+            previous.Click += (_, _) => MoveMatch(forward: false);
+            next.Click += (_, _) => MoveMatch(forward: true);
             contextButton.Click += (_, _) =>
             {
                 if (!OwnsPanel() || !panel.IsExpanded || found is null || selected >= found.Results.Count) return;

@@ -1,3 +1,9 @@
+## 2026-12-18 — Reach saved diff matches beyond the first 128
+
+The existing Previous and Next buttons can navigate every admitted literal match including #129 and later in the same file. Each 128-result page uses the same immutable snapshot, exact side and scope; the ordinal, old/new line and context belong to the selected record. No Git operation, workspace file read or Apply. Source-linked managed checks: 80/80 plus one exact dialog-handler replay with inert controls, independently replayed. That handler previously stopped at #128. Actual WinUI, project review and keyboard acceptance remain NOT RUN.
+
+Base `81ad48e04`.
+
 ## 2026-12-18 — Keep tokens unknown when a stream reports ambiguous usage aliases
 
 Distinguish a missing usage object from an alias-only or conflicting report. A contradictory usage envelope or count field neither hides the answer nor becomes trustworthy after a later canonical envelope in the same route. A different route retains its own accounting eligibility. Exact shared reader and bounded SSE replay: 55/55 cases, independently replayed, versus 50/55 on the starting sources. Native provider behavior, full build and Windows remain NOT RUN.

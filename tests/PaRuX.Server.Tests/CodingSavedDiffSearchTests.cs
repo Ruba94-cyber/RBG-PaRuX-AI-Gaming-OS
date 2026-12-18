@@ -94,6 +94,58 @@ public sealed class CodingSavedDiffSearchTests
     }
 
     [Fact]
+    public void A_busy_single_file_can_reach_late_matches_and_return_with_exact_context()
+    {
+        const int count = 258;
+        string diff = File("single.cs", $"@@ -0,0 +1,{count} @@\n" +
+            string.Concat(Enumerable.Range(1, count).Select(i => "+needle " + i + "\n"))
+            + CodingHunkReviewPlanner.NoFinalNewline + "\n");
+        var snapshot = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(diff)!;
+        Assert.Null(snapshot.NavigationFiles);
+        var first = snapshot.SearchAllLines("needle")!;
+        Assert.Empty(first.MatchingFiles);
+        Assert.Equal(count, first.Total);
+        Assert.Equal(0, first.FirstOffset);
+        Assert.Equal(128, first.Results.Count);
+        Assert.Null(first.AdjacentPage(forward: false));
+
+        var second = first.AdjacentPage(forward: true)!;
+        Assert.Equal(count, second.Total);
+        Assert.Equal(128, second.FirstOffset);
+        Assert.Equal(Enumerable.Range(129, 128), second.Results.Select(item => item.Line));
+        var last = second.AdjacentPage(forward: true)!;
+        Assert.Equal(256, last.FirstOffset);
+        Assert.Equal(new[] { 257, 258 }, last.Results.Select(item => item.Line));
+        Assert.False(last.HasLaterPage);
+        Assert.Null(last.AdjacentPage(forward: true));
+        Assert.True(last.Results[1].HasNoFinalNewline);
+        var context = snapshot.ReadMatchContext(last.Results[1])!;
+        var target = Assert.Single(context, item => item.IsMatch);
+        Assert.Equal(new(null, 258, true, "+needle 258", true), target);
+        Assert.Null(snapshot.ReadMatchContext(last.Results[1] with { }));
+        Assert.Equal(256, last.AdjacentPage(forward: false)!.Results[^1].Line);
+        Assert.Equal(128, second.AdjacentPage(forward: false)!.Results[^1].Line);
+    }
+
+    [Fact]
+    public void Later_pages_keep_the_exact_numbered_file_scope_and_removed_side()
+    {
+        string diff = File("before.cs", "@@ -1 +1 @@\n-needle outside\n+new\n")
+            + File("focus.cs", "@@ -40,129 +40 @@\n"
+                + string.Concat(Enumerable.Repeat("-needle exact\n", 129)) + "+needle added\n");
+        var snapshot = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(diff)!;
+        var first = snapshot.SearchChangedLines("needle", CodingHunkReviewPlanner.SavedDiffSearchSide.Removed, 2)!;
+        Assert.Equal(129, first.Total);
+        Assert.Empty(first.MatchingFiles);
+        var last = first.AdjacentPage(forward: true)!;
+        Assert.Equal(129, last.Total);
+        Assert.Equal(new("focus.cs", 168, false, "-needle exact", false), Assert.Single(last.Results));
+        Assert.True(last.HasEarlierPage);
+        Assert.Empty(last.MatchingFiles);
+        Assert.Empty(snapshot.SearchContextLines("needle", fileScopeIndex: 2)!.Results);
+    }
+
+    [Fact]
     public void Matching_file_counts_respect_existing_side_and_empty_filters()
     {
         string diff = File("old.cs", "@@ -1 +1 @@\n-needle\n+new\n")

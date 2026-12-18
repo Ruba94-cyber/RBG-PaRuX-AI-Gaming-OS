@@ -25,6 +25,31 @@ public sealed class CodingSavedDiffSearchWiringTests
     }
 
     [Fact]
+    public void Existing_match_navigation_can_cross_a_page_without_changing_query_or_retiring_context()
+    {
+        const string path = "src/PaRuX.App/Views/ChatView.NativeCodingHandoff.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, path))) directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, path));
+        int move = view.IndexOf("void MoveMatch(bool forward)", StringComparison.Ordinal);
+        Assert.True(move >= 0);
+        int surrounding = view.IndexOf("contextButton.Click", move, StringComparison.Ordinal);
+        Assert.True(move >= 0 && surrounding > move);
+        string navigation = view[move..surrounding];
+        int guard = navigation.IndexOf("if (!OwnsPanel() || !panel.IsExpanded", StringComparison.Ordinal);
+        int page = navigation.IndexOf("found.AdjacentPage(forward)", StringComparison.Ordinal);
+        int display = navigation.IndexOf("RenderMatch();", StringComparison.Ordinal);
+        Assert.True(guard >= 0 && page > guard && display > page);
+        Assert.Contains("selected = forward ? 0 : page.Results.Count - 1;", navigation);
+        Assert.Contains("MoveMatch(forward: true);", navigation);
+        Assert.Contains("MoveMatch(forward: false);", navigation);
+        Assert.DoesNotContain("FindMatches()", navigation);
+        Assert.DoesNotContain("ClearMatchContext()", navigation);
+        Assert.Contains("int ordinal = found.FirstOffset + selected + 1;", view);
+    }
+
+    [Fact]
     public void Saved_search_is_only_a_current_local_projection_of_the_verified_original()
     {
         const string path = "src/PaRuX.App/Views/ChatView.NativeCodingHandoff.cs";
