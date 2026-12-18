@@ -16,7 +16,10 @@ namespace PaRuX.Services
         {
             if (advice == null || string.IsNullOrWhiteSpace(advice.RecommendedId)) return null;
             var rows = advice.Candidates.Where(item => item?.Model?.Id == advice.RecommendedId).Take(2).ToArray();
-            return rows.Length == 1 && FirstModelStarterEligibility.CanRecommend(rows[0]) ? rows[0] : null;
+            // A saved public candidate may still be browsed when offline, but
+            // the Core's hardware-fit ranking cannot make it a usable local starter.
+            return rows.Length == 1 && (!advice.OfflineMode || !advice.DiscoveryFirst || rows[0].IsInstalled)
+                && FirstModelStarterEligibility.CanRecommend(rows[0]) ? rows[0] : null;
         }
 
         /// <summary>Keep a manual choice if it is still listed, with current evidence. Otherwise
@@ -222,6 +225,8 @@ namespace PaRuX.Services
         /// <summary>Label for the single empty-chat button when no model is installed.</summary>
         public static string GetModelButtonText(FirstModelAdvice? advice, bool italian)
         {
+            if (advice is { DiscoveryFirst: true, OfflineMode: true })
+                return italian ? "Apri il Model Hub" : "Open Model Hub";
             FirstModelCandidate? pick = PickRecommended(advice);
             if (pick == null) return italian ? "Scarica un modello" : "Get a model";
             return (italian ? "Scarica un modello — consigliato: " : "Get a model — recommended: ") + pick.Model.Title;

@@ -166,6 +166,7 @@ public sealed class FirstModelRecommendationPresenterTests
         FirstModelAdvice ready = Advice("FitsOnGpu");
         ready.DiscoveryFirst = true;
         ready.OfflineMode = true;
+        ready.Candidates[0].IsInstalled = true;
         Assert.NotNull(FirstModelRecommendationPresenter.PickRecommended(ready));
         Assert.Null(FirstModelRecommendationPresenter.NoRecommendationReason(ready, italian: true));
 
@@ -329,6 +330,58 @@ public sealed class FirstModelRecommendationPresenterTests
         Assert.Same(cached, Assert.Single(FirstModelRecommendationPresenter.PickDiscoveryHints(advice, HintNow)));
         advice.DiscoveryLastSuccessUtc = HintNow.AddDays(1);
         Assert.Empty(FirstModelRecommendationPresenter.PickDiscoveryHints(advice, HintNow));
+    }
+
+    [Theory]
+    [InlineData(false, "Open Model Hub", "Saved model discovery updated on ")]
+    [InlineData(true, "Apri il Model Hub", "Ricerca modelli salvata, aggiornata il ")]
+    public void Offline_cached_best_fit_remains_browsable_but_is_not_selected_or_offered_as_a_download(
+        bool italian, string action, string dated)
+    {
+        FirstModelCandidate cached = Hint("fixture/cached", "discovered");
+        cached.Model.Id = "cached";
+        cached.Model.Title = "Saved Candidate";
+        cached.Model.ProviderObservedUtc = HintNow.AddDays(-2);
+        var advice = new FirstModelAdvice
+        {
+            DiscoveryFirst = true, OfflineMode = true, CatalogFreshness = "cached",
+            DiscoveryLastSuccessUtc = cached.Model.ProviderObservedUtc,
+            RecommendedId = cached.Model.Id, Candidates = [cached]
+        };
+
+        Assert.Null(FirstModelRecommendationPresenter.PickRecommended(advice));
+        Assert.Equal((null, false), FirstModelRecommendationPresenter.ResolveSelection(advice, explicitlySelectedId: null));
+        Assert.Equal((null, false), FirstModelRecommendationPresenter.ResolveReviewedSelection(advice, reviewed: null));
+        var handoff = new FirstModelRecommendationPresenter.DisplayedHandoff(advice, null, corporate: false, HintNow);
+        Assert.Equal(FirstModelRecommendationPresenter.FirstModelHandoff.LocalPicker, handoff.Action);
+        Assert.Equal(action, FirstModelRecommendationPresenter.GetModelButtonText(advice, italian));
+        Assert.DoesNotContain(cached.Model.Title, FirstModelRecommendationPresenter.NoModelDescription(advice, italian, HintNow));
+        Assert.Contains(dated, FirstModelRecommendationPresenter.OfflineDiscoveryDate(advice, italian, HintNow));
+        Assert.Same(cached, Assert.Single(FirstModelRecommendationPresenter.PickDiscoveryHints(advice, HintNow)));
+        Assert.Equal(StartChatOfferPresentation.SavedDiscovery,
+            FirstModelRecommendationPresenter.ClassifyStartChatOffer(advice, cached.Model, HintNow));
+        Assert.Equal((cached, true), FirstModelRecommendationPresenter.ResolveSelection(advice, cached.Model.Id));
+
+        cached.IsInstalled = true;
+        Assert.Same(cached, FirstModelRecommendationPresenter.PickRecommended(advice));
+        Assert.Equal((cached, false), FirstModelRecommendationPresenter.ResolveSelection(advice, explicitlySelectedId: null));
+    }
+
+    [Fact]
+    public void Empty_chat_and_onboarding_consume_the_same_presented_default_and_existing_browse_actions()
+    {
+        const string chat = "src/PaRuX.App/Views/ChatView.SimpleMode.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, chat))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, chat));
+        Assert.Contains("FirstModelRecommendationPresenter.GetModelButtonText(advice, ChatItalian)", view);
+        Assert.Contains("FirstModelRecommendationPresenter.NoModelDescription(advice, ChatItalian)", view);
+        Assert.Contains("HomeSetup_Click(object sender, RoutedEventArgs e) => App.MainWin?.ShowModelHub()", view);
+
+        string onboarding = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/OnboardingView.FirstModel.cs"));
+        Assert.Contains("FirstModelRecommendationPresenter.ResolveReviewedSelection(advice, _explicitlySelectedFirstModel)", onboarding);
+        Assert.Contains("new FirstModelRecommendationPresenter.DisplayedHandoff(advice, selected,", onboarding);
     }
 
     [Fact]

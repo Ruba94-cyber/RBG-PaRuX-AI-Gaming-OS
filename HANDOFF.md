@@ -1,3 +1,9 @@
+## 2026-12-18 — Keep offline saved discoveries from becoming automatic first-model choices
+
+The Core may retain a hardware-fit recommendation ID for cached discovery, but Chat and onboarding now distinguish that hint from an admitted local default when offline. Cached rows retain their date and explicit inspection while empty Chat opens Model Hub and onboarding keeps its local picker. No transfer or promotion authority changes. Full presenter, exact scoped selection dependencies and startup source wiring: 69/69 independently replayed versus 67/69 on the starting presenter. Native WinUI, actual offline startup and exact SHA custody at Candidate Use remain NOT RUN.
+
+Base `0b7479a69`.
+
 ## 2026-12-18 — Retire Android private composer callbacks with their screen visit
 
 The private edit/send/scroll admission requires the continuous mounted composition and exact composer token in addition to the prior private chat ID, display and current device identity. A former callback cannot borrow a reopened or replaced private composer. No changes to ordinary saved drafts, already accepted sends, history, backup or transport. 16/16 Kotlin/JUnit (4 exact extracted callback cases, 12 visit/wiring cases) independently replayed; exact prior predicate passes 2/4. Three whole Kotlin files parse with PSI. Android app runtime, paired phone and Windows remain NOT RUN.
