@@ -207,7 +207,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         JsonElement root = details.RootElement;
         if (ModelDiscoveryIdentity.RepeatsAnyMember(root,
                 ["id", "sha", "siblings", "private", "gated", "disabled", "cardData",
-                 "tags", "pipeline_tag", "lastModified", "downloads", "gguf"])
+                 "tags", "pipeline_tag", "gguf"])
             || root.ValueKind == JsonValueKind.Object
                 && (root.TryGetProperty("cardData", out JsonElement licenseData)
                         && ModelDiscoveryIdentity.RepeatsAnyMember(licenseData, ["license"])
@@ -274,6 +274,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         // a case-alias of an identity or architecture member, they do not
         // invalidate the independently reviewed file identity.
         string? publishedDate = HasNoncanonicalField(root, ["lastModified"])
+            || ModelDiscoveryIdentity.RepeatsAnyMember(root, ["lastModified"])
             ? null : ReadString(root, "lastModified", 64);
         DateTime? publisherUpdated = publishedDate is not null
             && (publishedDate.EndsWith("Z", StringComparison.Ordinal) || publishedDate.EndsWith("+00:00", StringComparison.Ordinal))
@@ -281,6 +282,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             && timestamp.Offset == TimeSpan.Zero && timestamp.UtcDateTime <= DateTime.UtcNow.AddMinutes(5)
             && timestamp.Year >= 2000 ? timestamp.UtcDateTime : null;
         long? publisherDownloads = !HasNoncanonicalField(root, ["downloads"])
+            && !ModelDiscoveryIdentity.RepeatsAnyMember(root, ["downloads"])
             && root.TryGetProperty("downloads", out JsonElement downloads)
             && downloads.ValueKind == JsonValueKind.Number && downloads.TryGetInt64(out long downloadCount)
             && downloadCount >= 0 ? downloadCount : null;

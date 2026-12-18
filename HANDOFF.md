@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: isolate ambiguous optional publisher ranking fields
+
+Exact duplicate optional recency or popularity fields no longer discard independently verified file metadata. Identity, architecture and permission checks remain unchanged. Independent source-linked discovery replay: 43/43 versus 41/43 with inert HTTP. Live provider, Windows, exact Use and AUTO NOT RUN.
+
+Base `08713ebf3`.
+
 ## 2026-12-18 — BIC-13: preserve independently valid Gallery metadata
 
 Invalid-type, negative or nonfinite artifact measurements no longer discard unrelated valid metadata or display an invalid number. Independent source-linked Gallery mapper replay: 5/5 versus 0/5 at the starting code. Native WinUI, file inspection and rendering NOT RUN.

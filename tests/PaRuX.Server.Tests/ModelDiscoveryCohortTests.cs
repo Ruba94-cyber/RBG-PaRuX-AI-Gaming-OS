@@ -506,6 +506,30 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
     }
 
     [Theory]
+    [InlineData(""" "downloads":1,"downloads":2,"lastModified":"2020-01-01T00:00:00Z" """, false, true)]
+    [InlineData(""" "downloads":5,"lastModified":"2020-01-01T00:00:00Z","lastModified":"2021-01-01T00:00:00Z" """, true, false)]
+    public async Task Repeated_optional_rank_does_not_invalidate_independent_publisher_pin(
+        string ranks, bool hasDownloads, bool hasDate)
+    {
+        const string header = """
+            {"id":"org/target","sha":"{revision}","private":false,"gated":false,
+             "cardData":{"license":"apache-2.0"},
+             "siblings":[{"rfilename":"model.gguf","size":1024,"lfs":{"sha256":"{digest}"}}],
+            """;
+        var body = header.Replace("{revision}", Revision, StringComparison.Ordinal)
+            .Replace("{digest}", new string('b', 64), StringComparison.Ordinal) + ranks + "}";
+        using var http = new HttpClient(new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(body)
+        }));
+        var candidate = Assert.Single(await new HuggingFaceModelDiscoveryProvider(http)
+            .DiscoverExplicitAsync(["org/target"], CancellationToken.None));
+        Assert.Equal(hasDownloads ? 5L : null, candidate.PublisherDownloads);
+        Assert.Equal(hasDate ? new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc) : null, candidate.PublisherUpdatedUtc);
+        Assert.Equal(new string('b', 64), candidate.DeclaredSha256);
+    }
+
+    [Theory]
     [InlineData("llama", "llama")]
     [InlineData("llama\n", null)]
     public async Task Publisher_architecture_must_match_the_entire_value(string architecture, string? expected)
