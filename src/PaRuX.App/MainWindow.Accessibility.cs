@@ -16,6 +16,7 @@ namespace PaRuX
     {
         private string? _workspaceNavigationFocusedAutomationId;
         private string? _workspaceNavigationSelectedAutomationIdAtFocus;
+        private bool _keyboardShortcutsDialogOpen;
 
         private void InitializeAccessibilityKeyboardHandling()
         {
@@ -103,6 +104,7 @@ namespace PaRuX
 
         private async void RootGrid_AccessibilityKeyDown(object sender, KeyRoutedEventArgs e)
         {
+            if (e.Handled) return;
             if (e.Key == VirtualKey.Escape)
             {
                 var result = OverlayEscapeManager.Instance.HandleEscape();
@@ -125,35 +127,37 @@ namespace PaRuX
                 return;
             }
 
-            if (e.Key == VirtualKey.F1)
+            static bool KeyDown(VirtualKey key) =>
+                (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down) != 0;
+            bool ctrlDown = KeyDown(VirtualKey.Control);
+            bool exactModifiers = !KeyDown(VirtualKey.Shift) && !KeyDown(VirtualKey.Menu)
+                && !KeyDown(VirtualKey.LeftWindows) && !KeyDown(VirtualKey.RightWindows);
+
+            if (e.Key == VirtualKey.F1 && !ctrlDown && exactModifiers && CanOpenKeyboardShortcuts())
             {
                 e.Handled = true;
                 await ShowKeyboardShortcutsDialogAsync();
                 return;
             }
 
-            // Check if Ctrl is held down
-            CoreVirtualKeyStates ctrlState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control);
-            bool ctrlDown = (ctrlState & CoreVirtualKeyStates.Down) == CoreVirtualKeyStates.Down;
-
-            if (ctrlDown && e.Key == VirtualKey.M)
+            bool canRunShellShortcut = !App.IsShuttingDown && !FirstRunSetupScreenOpen
+                && OverlayEscapeManager.Instance.ActiveCount == 0;
+            if (ctrlDown && exactModifiers && canRunShellShortcut)
             {
-                e.Handled = true;
-                if (StudioModeToggle != null && !PaRuX.Contracts.CorporateMode.IsActive
-                    && SetupProfilePolicy.Parse(SettingsStore.Current.Data.SetupProfileId) != SetupProfile.GamingOnly
-                    && !IsGamingModeTab)
+                if (e.Key == VirtualKey.M && StudioModeToggle is { IsEnabled: true, Visibility: Visibility.Visible }
+                    && !PaRuX.Contracts.CorporateMode.IsActive && !IsGamingModeTab
+                    && SetupProfilePolicy.Parse(SettingsStore.Current.Data.SetupProfileId) != SetupProfile.GamingOnly)
                 {
                     StudioModeToggle.IsOn = !StudioModeToggle.IsOn;
+                    e.Handled = true;
+                    return;
                 }
-                return;
-            }
-
-            if (ctrlDown && e.Key == VirtualKey.N)
-            {
-                e.Handled = true;
-                if (CurrentSetupPlan.ShowAiWorkspaces)
+                if (e.Key == VirtualKey.N && CurrentSetupPlan.ShowAiWorkspaces)
+                {
                     NewChat_Click(NewChatButton, new RoutedEventArgs());
-                return;
+                    e.Handled = true;
+                    return;
+                }
             }
 
             if (!e.Handled && !ctrlDown && (e.Key == VirtualKey.Up || e.Key == VirtualKey.Down))
@@ -307,20 +311,24 @@ namespace PaRuX
             _ => null
         };
 
+        private bool CanOpenKeyboardShortcuts() => !_keyboardShortcutsDialogOpen && !App.IsShuttingDown
+            && !FirstRunSetupScreenOpen && OverlayEscapeManager.Instance.ActiveCount == 0
+            && Content?.XamlRoot is not null;
+
         public async Task ShowKeyboardShortcutsDialogAsync()
         {
-            if (Content == null || Content.XamlRoot == null) return;
+            if (!CanOpenKeyboardShortcuts() || Content?.XamlRoot is not { } root) return;
 
             const string overlayId = "KeyboardShortcutsDialog";
-            OverlayEscapeManager.Instance.Push(new OverlayDescriptor(
-                overlayId,
-                OverlayKind.Dialog,
-                isDismissibleOnEscape: true,
-                triggeringControlAutomationId: "MainWindow_Shortcuts_Button",
-                accessibleLabel: "Keyboard Shortcuts"));
-
+            _keyboardShortcutsDialogOpen = true;
             try
             {
+                OverlayEscapeManager.Instance.Push(new OverlayDescriptor(
+                    overlayId,
+                    OverlayKind.Dialog,
+                    isDismissibleOnEscape: true,
+                    triggeringControlAutomationId: "MainWindow_Shortcuts_Button",
+                    accessibleLabel: "Keyboard Shortcuts"));
                 string markdown = AccessibleKeyboardRegistry.Default.GenerateCheatSheetMarkdown();
                 var dialog = new ContentDialog
                 {
@@ -332,14 +340,19 @@ namespace PaRuX
                     },
                     CloseButtonText = T("Close", "Chiudi"),
                     DefaultButton = ContentDialogButton.Close,
-                    XamlRoot = Content.XamlRoot
+                    XamlRoot = root
                 };
 
                 await dialog.ShowAsync();
             }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+            {
+                Log.Write("Keyboard shortcuts dialog could not open: " + ex.GetType().Name);
+            }
             finally
             {
                 OverlayEscapeManager.Instance.Pop(overlayId);
+                _keyboardShortcutsDialogOpen = false;
             }
         }
     }

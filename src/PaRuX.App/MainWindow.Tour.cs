@@ -202,6 +202,7 @@ namespace PaRuX
                 triggeringControlAutomationId: AutomationProperties.GetAutomationId(invoker),
                 accessibleLabel: "PaRuX In-App Help & Guided Tour"));
 
+            bool showKeyboardShortcuts = false;
             try
             {
                 string markdown = InAppHelpCatalog.ForLanguage(UiText.IsItalian).GenerateHelpSummaryMarkdown();
@@ -229,7 +230,7 @@ namespace PaRuX
                 }
                 else if (result == ContentDialogResult.Secondary)
                 {
-                    _ = ShowKeyboardShortcutsDialogAsync();
+                    showKeyboardShortcuts = true;
                 }
                 else if (Content?.XamlRoot == root && invoker.XamlRoot == root
                     && invoker.Visibility == Visibility.Visible && invoker.IsEnabled)
@@ -243,6 +244,12 @@ namespace PaRuX
             {
                 OverlayEscapeManager.Instance.Pop(overlayId);
             }
+
+            // The first dialog has closed and no longer owns Escape. Apply
+            // the normal shortcut-dialog gate, never a modal bypass.
+            if (showKeyboardShortcuts && Content?.XamlRoot == root && invoker.XamlRoot == root
+                && CanOpenKeyboardShortcuts())
+                await ShowKeyboardShortcutsDialogAsync();
         }
     }
 }

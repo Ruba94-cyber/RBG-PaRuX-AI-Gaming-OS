@@ -1,3 +1,9 @@
+## 2026-12-18 — Keep keyboard shortcuts and Help handoff on their exact paths
+
+Only exact admitted Ctrl+N, Ctrl+M and F1 shell commands are claimed. Ctrl+M keeps the Gaming-only guard even if toggle visibility is stale. F1 cannot disturb an already-owned modal; the existing Help secondary action releases its own overlay first, then rechecks the original root and normal modal gate. Plain Close keeps its existing focus path. Source-linked handlers with inert controls and actual source wiring: 20/20, independently replayed; stale visible Gaming and failed-show retry reproduced against the earlier intermediate, and the old Help ordering fails two targeted checks with the new gate. Native keyboard, WinUI/FlaUI and 100/125/150 percent DPI acceptance remain NOT RUN.
+
+Base `4d450d8ba`.
+
 ## 2026-12-18 — Reach saved diff matches beyond the first 128
 
 The existing Previous and Next buttons can navigate every admitted literal match including #129 and later in the same file. Each 128-result page uses the same immutable snapshot, exact side and scope; the ordinal, old/new line and context belong to the selected record. No Git operation, workspace file read or Apply. Source-linked managed checks: 80/80 plus one exact dialog-handler replay with inert controls, independently replayed. That handler previously stopped at #128. Actual WinUI, project review and keyboard acceptance remain NOT RUN.
