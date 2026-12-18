@@ -18,6 +18,7 @@ internal const val MAX_CHAT_SSE_LINE_CHARS = 512 * 1024 // Same decoded line lim
 internal fun readChatSse(
     input: InputStream,
     canceled: () -> Boolean,
+    incognito: Boolean = false,
     acceptData: (JsonObject) -> Boolean,
 ): ChatSseCompletion {
     val utf8 = Charsets.UTF_8.newDecoder()
@@ -41,6 +42,10 @@ internal fun readChatSse(
             // non-null error payload, even when the next line would be a terminal [DONE].
             val error = frame["error"]
             if (error != null && error != JsonNull) return ChatSseCompletion.Failed
+            // Core's dedicated private route pumps raw local-runtime frames.
+            // A shared routing/context event contradicts that receipt; never
+            // deliver it or accept a later [DONE] as private success.
+            if (incognito && frame.containsKey("parux_event")) return ChatSseCompletion.Failed
             if (!acceptData(frame)) return ChatSseCompletion.ConsumerClosed
         }
     } catch (_: SseLineTooLong) {

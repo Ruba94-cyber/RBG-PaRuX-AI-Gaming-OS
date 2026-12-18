@@ -164,7 +164,7 @@ class ChatStreamClient(private val okHttp: Call.Factory, private val endpoint: S
                         return
                     }
                     try {
-                        val completion = readChatSse(source, call::isCanceled) { frame ->
+                        val completion = readChatSse(source, call::isCanceled, incognito = incognito) { frame ->
                             val modelRouted = extractModelRouted(frame)
                             val ragSources = extractRagSources(frame)
                             val skillSelected = extractSkillSelected(frame)

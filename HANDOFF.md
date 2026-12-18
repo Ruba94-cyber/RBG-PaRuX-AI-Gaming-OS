@@ -1,3 +1,9 @@
+## 2026-12-18 — Android Incognito: refuse shared route metadata in the private stream
+
+The dedicated private parser rejects any shared routing/context event before consumer delivery or [DONE] acceptance. The ordinary parser and supported raw local frames are unchanged. Independently replayed exact managed Kotlin/JUnit: 10/10 vs 9/10 comparable base. Live Core, physical Android/Windows pairing, private records and backup NOT RUN.
+
+Base `a51c88ca3`.
+
 ## 2026-12-18 — BIC-16: pause discovery result publication when Gaming becomes active
 
 Gaming is reobserved after provider completion and immediately before successful publication; refused/failure/cancellation branches do not touch cooldown while Gaming is observed active. This does not recall an already-admitted request. Independent actual discovery service and JSON store replay: 9/9 vs 4/9 exact base. Native Gaming, actual publisher/HTTP, SHA-at-Use and AUTO NOT RUN.

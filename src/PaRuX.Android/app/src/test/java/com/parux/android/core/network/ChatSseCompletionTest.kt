@@ -95,6 +95,36 @@ class ChatSseCompletionTest {
         }
     }
 
+    @Test fun private_turn_refuses_shared_events_before_delivering_them_or_receiving_done() {
+        for (marker in listOf("\"cloud_fallback\"", "\"rag_sources\"", "\"skill_selected\"",
+            "\"model_routed\"", "\"switched_uncensored\"", "null", "{}")) {
+            val payloads = mutableListOf<JsonObject>()
+            val wire = "data: {\"choices\":[{\"delta\":{\"content\":\"already visible\"}}]}\n" +
+                "data: {\"parux_event\":$marker,\"choices\":[{\"delta\":{\"content\":\"not private\"}}]}\n" +
+                "data: [DONE]\n"
+            val completion = wire.byteInputStream().use { source ->
+                readChatSse(source, { false }, incognito = true) { payloads.add(it) }
+            }
+            assertEquals(ChatSseCompletion.Failed, completion)
+            assertEquals(1, payloads.size)
+            assertFalse(payloads.single().toString().contains("not private"))
+        }
+    }
+
+    @Test fun private_raw_local_frames_and_ordinary_router_frames_keep_their_terminals() {
+        val privateFrames = "data: {\"choices\":[{\"delta\":{\"content\":\"local text\"}}]}\n" +
+            "data: {\"choices\":[],\"usage\":{\"completion_tokens\":1}}\ndata: [DONE]\n"
+        val ordinaryFrames = "data: {\"parux_event\":\"model_routed\"}\n" + privateFrames
+        for ((wire, privateMode, count) in listOf(Triple(privateFrames, true, 2), Triple(ordinaryFrames, false, 3))) {
+            var received = 0
+            val completion = wire.byteInputStream().use { source ->
+                readChatSse(source, { false }, incognito = privateMode) { ++received; true }
+            }
+            assertEquals(ChatSseCompletion.Done, completion)
+            assertEquals(count, received)
+        }
+    }
+
     private class CountingInput(bytes: ByteArray) : ByteArrayInputStream(bytes) {
         var bytesRead = 0
             private set
