@@ -6,6 +6,17 @@ namespace PaRuX.Server.Tests;
 
 public sealed class GpuMemoryReleaseWaiterTests
 {
+    [Theory]
+    [InlineData(" 4096\r\n", 4096)]
+    [InlineData("0\n", 0)]
+    [InlineData("4096\n2048\n", null)]
+    [InlineData("4096\n4096\n", null)]
+    [InlineData("[N/A]\n4096\n", null)]
+    [InlineData("4096\n-1\n", null)]
+    [InlineData("", null)]
+    public void Unbound_used_memory_requires_one_valid_device_row(string stdout, int? usedMib) =>
+        Assert.Equal(usedMib, GpuMemoryReleaseWaiter.ReadSingleUsedMemoryMib(stdout));
+
     private static Func<CancellationToken, Task<int?>> Sequence(params int?[] values)
     {
         int index = 0;

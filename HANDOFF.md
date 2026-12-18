@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-04: do not infer VRAM release from unbound multi-GPU maxima
+
+The shared used-memory sample accepts one nonnegative observation only. Multiple or partially unreadable device rows cannot attest release, and free-memory fit estimates and owned-process checks are unchanged. Actual verifier with inert CLI output: 21/21, including seven new parser cases; parent 9/14 on comparable entrypoint cases. Windows, actual GPU and hot-plug NOT RUN.
+
+Base `390ede265`.
+
 ## 2026-12-18 — BIC-16: show verified publisher order in Trending
 
 Advanced Model Hub Trending ranks exact current observations by publisher feed position. Stale, failed, unranked and legacy rows never acquire a fabricated rank. Other views, Simple decisions and authorities remain unchanged. Exact pager and cohort replay: 44/44 versus 43/44. Live publisher, WinUI and AUTO NOT RUN.

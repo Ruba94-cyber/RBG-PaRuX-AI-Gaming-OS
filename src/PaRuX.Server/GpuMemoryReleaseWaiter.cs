@@ -54,6 +54,16 @@ internal static class GpuMemoryReleaseWaiter
 
     internal static Task<int?> SampleUsedMibAsync(CancellationToken ct) => SampleAsync(NvidiaSmiProbe.UsedMemoryArguments, ct);
 
+    // A number alone has no adapter identity. Do not compare maximum values
+    // selected independently from different cards, or trust a partial list.
+    internal static int? ReadSingleUsedMemoryMib(string stdout)
+    {
+        string[] rows = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return rows.Length == 1
+            && int.TryParse(rows[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int usedMib)
+            && usedMib >= 0 ? usedMib : null;
+    }
+
     private static async Task<int?> SampleAsync(string arguments, CancellationToken ct)
     {
         try
@@ -61,6 +71,8 @@ internal static class GpuMemoryReleaseWaiter
             NvidiaSmiProbe.NvidiaSmiQuery query = await NvidiaSmiProbe.QueryAsync(
                 NvidiaSmiProbe.RunProcessAsync, NvidiaSmiProbe.Candidates, arguments, NvidiaSmiProbe.Timeout, ct).ConfigureAwait(false);
             if (query.Stdout is null) return null;
+            if (arguments == NvidiaSmiProbe.UsedMemoryArguments)
+                return ReadSingleUsedMemoryMib(query.Stdout);
             int? best = null;
             foreach (string line in query.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 if (int.TryParse(line, NumberStyles.Integer, CultureInfo.InvariantCulture, out int mib) && mib >= 0 && (best is null || mib > best))
