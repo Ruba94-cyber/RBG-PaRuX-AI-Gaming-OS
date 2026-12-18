@@ -1,3 +1,9 @@
+## 2026-12-18 — Extract fetched Corporate CPU runtime from the checked opened archive
+
+The fetched packaging path does not trust a prior tag-named expansion. It holds one read stream for the existing recognized digest and exact extraction into a fresh verified scope, then observes the selected source and cleans only the owned temporary folder subject to local metadata checks. Inert exact builder/source checks passed 27/27, including a neutral held-path replacement and changed digest refusal; full PowerShell/C# syntax and release-plan contracts passed 7/7. This is not a Windows sharing or atomic identity proof. No native package, download, install, runtime, signing or publishing ran.
+
+Base `904321edc`.
+
 ## 2026-12-18 — Bound Vulkan reuse by elapsed time as well as UTC evidence
 
 The ordinary listing and DXGI inventory retain existing UTC guards and have an additional monotonic upper bound. An in-window wall-clock value cannot resurrect elapsed expiry, while exact populated and empty lifetime boundaries remain admitted. Seven scoped real selector fixtures passed; the prior policy with only test-specific wall clock injection passed four. Complete C# syntax and release-plan contracts passed 7/7. No native Windows/Vulkan/eGPU, hardware control or full build ran.

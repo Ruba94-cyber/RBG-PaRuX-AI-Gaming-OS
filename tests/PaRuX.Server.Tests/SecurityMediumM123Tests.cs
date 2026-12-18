@@ -40,13 +40,19 @@ public sealed class SecurityMediumM123Tests : IDisposable
         Assert.Contains("No reviewed SHA-256 pin", pin, StringComparison.Ordinal);
         Assert.Contains("does not match the reviewed pin", pin, StringComparison.Ordinal);
         Assert.Contains("Upstream release digest differs from the reviewed pin", pin, StringComparison.Ordinal);
-        foreach (string script in new[] { "build-corporate-lite.ps1" })
-        {
-            string text = Read("scripts", script);
-            Assert.Contains("Get-PaRuXLlamaCpuPin", text, StringComparison.Ordinal);
-            Assert.Contains("AllowUnpinnedLlamaCpuRuntime", text, StringComparison.Ordinal);
-            Assert.Contains("Assert-PaRuXLlamaCpuArchivePin", text, StringComparison.Ordinal);
-        }
+        string builder = Read("scripts", "build-corporate-lite.ps1");
+        Assert.Contains("Get-PaRuXLlamaCpuPin", builder, StringComparison.Ordinal);
+        Assert.Contains("AllowUnpinnedLlamaCpuRuntime", builder, StringComparison.Ordinal);
+        Assert.Contains("Get-PaRuXLlamaCpuArchiveVerificationHash -PinnedSha256 $pinnedZipSha -UpstreamDigest $assetDigest",
+            builder, StringComparison.Ordinal);
+        Assert.Contains("Expand-PaRuXFreshLlamaCpuArchive -ArchivePath $zip -CacheRoot $assets -ExpectedSha256 $trustedZipSha",
+            builder, StringComparison.Ordinal);
+
+        int held = pin.IndexOf("[IO.FileShare]::Read)", StringComparison.Ordinal);
+        int hashed = pin.IndexOf("$algorithm.ComputeHash($stream)", StringComparison.Ordinal);
+        int rewind = pin.IndexOf("$stream.Position = 0", StringComparison.Ordinal);
+        int extract = pin.IndexOf("[IO.Compression.ZipArchive]::new($stream", StringComparison.Ordinal);
+        Assert.True(held >= 0 && hashed > held && rewind > hashed && extract > rewind);
     }
 
     // ---- SEC-M2 -------------------------------------------------------------------------------

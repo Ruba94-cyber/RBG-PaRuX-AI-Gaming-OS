@@ -89,6 +89,7 @@ if ($Fetch -and (-not [string]::IsNullOrWhiteSpace($ModelOrigin) -or
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $unsignedCandidate = $PSBoundParameters.ContainsKey('UnsignedCandidateSourceCommit')
 $candidateBuildMutex = $null
+$fetchedRuntimeScratch = $null
 try {
 if ($unsignedCandidate) {
     if ($SkipPublish -or $NoModel -or $WithoutSmallAlternateModel -or $WithoutMultilingualSearch -or $AllowUnpinnedLlamaCpuRuntime) {
@@ -243,19 +244,14 @@ if ($Fetch) {
     # The archive must also match the reviewed pin (packaging/llama-cpu-archive.lock.json), not only the digest
     # delivered by the same GitHub API response as the download. Unpinned tags need an explicit switch.
     $pinnedZipSha = Get-PaRuXLlamaCpuPin -Tag $RuntimeTag -ArchiveName $asset.name -AllowUnpinned:$AllowUnpinnedLlamaCpuRuntime
-    if ($pinnedZipSha) {
-        Assert-PaRuXLlamaCpuArchivePin -File $zip -PinnedSha256 $pinnedZipSha -UpstreamDigest $assetDigest
-    } elseif ($assetDigest -match '^sha256:([a-fA-F0-9]{64})$') {
-        $runtimeZipSha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($runtimeZipSha -ne $Matches[1].ToLowerInvariant()) {
-            throw "CPU llama.cpp release archive digest does not match the upstream release metadata: $zip"
-        }
-    } else {
+    $trustedZipSha = Get-PaRuXLlamaCpuArchiveVerificationHash -PinnedSha256 $pinnedZipSha -UpstreamDigest $assetDigest
+    if (-not $trustedZipSha) {
         Write-Warning "llama.cpp release metadata has no SHA-256 digest. Archive origin needs manual release review before redistribution."
     }
-    # A cached CPU folder must never be relabelled as a newer release.
-    $RuntimeDir = Join-Path $assets ("llama-cpu-" + $RuntimeTag)
-    if (-not (Test-Path $RuntimeDir)) { Expand-Archive -LiteralPath $zip -DestinationPath $RuntimeDir }
+    # Reuse the downloaded ZIP, never a previously expanded tree whose bytes
+    # are not covered by the archive hash.
+    $fetchedRuntimeScratch = Expand-PaRuXFreshLlamaCpuArchive -ArchivePath $zip -CacheRoot $assets -ExpectedSha256 $trustedZipSha
+    $RuntimeDir = $fetchedRuntimeScratch
     # Qwen3-4B Q4_K_M, Apache-2.0 (official Qwen repository): clearly better answers than 1.7B for technical questions,
     # still CPU-usable on 16 GB. Q4_K_M is the quality floor PaRuX uses for technical work.
     if (-not $NoModel) {
@@ -369,23 +365,38 @@ if (-not [string]::IsNullOrWhiteSpace($RerankerDir)) {
 }
 if ($ModelPath -match '(?i)(personal|company|private)') { throw "Refusing a model path that looks private." }
 if ($RuntimeTag -and $RuntimeTag -notmatch '^[A-Za-z0-9._-]+$') { throw "RuntimeTag contains unsafe characters." }
+if ($null -ne $fetchedRuntimeScratch) {
+    Assert-PaRuXPlainLlamaCpuTree -Path $fetchedRuntimeScratch -IncludeContents
+}
 # Official CPU ZIPs sometimes contain a wrapper folder. Stage the native exe's actual parent.
 $native = Join-Path $RuntimeDir "llama-server.exe"
-if (-not (Test-Path $native)) {
-    $nested = @(Get-ChildItem $RuntimeDir -Filter "llama-server.exe" -Recurse -File)
+if (-not (Test-Path -LiteralPath $native -PathType Leaf)) {
+    $nested = @(Get-ChildItem -LiteralPath $RuntimeDir -Filter "llama-server.exe" -Recurse -File)
     if ($nested.Count -ne 1) { throw "CPU runtime must contain exactly one llama-server.exe. Got $($nested.Count)." }
     $RuntimeDir = $nested[0].DirectoryName
     $native = Join-Path $RuntimeDir "llama-server.exe"
 }
-if (-not (Test-Path $native)) { throw "CPU runtime executable missing." }
-if ((Get-Item $native).Length -lt 4096) { throw "CPU runtime exe is unexpectedly small." }
+if (-not (Test-Path -LiteralPath $native -PathType Leaf)) { throw "CPU runtime executable missing." }
+if ((Get-Item -LiteralPath $native).Length -lt 4096) { throw "CPU runtime exe is unexpectedly small." }
 
 # --- 3. Contained, pre-seeded data root + offline configuration -------------------------------------------------------------
 $data = Join-Path $stage "PaRuXData"
+if ($null -ne $fetchedRuntimeScratch) {
+    Assert-PaRuXPlainLlamaCpuTree -Path $stage
+    if (Get-Item -LiteralPath $data -Force -ErrorAction SilentlyContinue) {
+        throw "The fetched CPU runtime requires a fresh Corporate data staging folder."
+    }
+}
 $tag = if ($RuntimeTag) { $RuntimeTag } else { "bundled" }
 $runtimeDest = Join-Path $data "LocalAI\runtime\llama.cpp-$tag-cpu"
 New-Item -ItemType Directory -Force $runtimeDest, (Join-Path $data "models"), (Join-Path $data "ai-runtimes\embeddings") | Out-Null
-Copy-Item (Join-Path $RuntimeDir "*") $runtimeDest -Recurse -Force
+if ($null -ne $fetchedRuntimeScratch) {
+    foreach ($entry in Get-ChildItem -LiteralPath $RuntimeDir -ErrorAction Stop) {
+        Copy-Item -LiteralPath $entry.FullName -Destination $runtimeDest -Recurse -Force -ErrorAction Stop
+    }
+} else {
+    Copy-Item (Join-Path $RuntimeDir "*") $runtimeDest -Recurse -Force
+}
 if (-not $NoModel) { Copy-Item $ModelPath (Join-Path $data "models") -Force }
 if ($includeSmallAlternate) { Copy-Item $AlternateModelPath (Join-Path $data "models") -Force }
 # Extra models must not silently change the starter fallback.
@@ -805,8 +816,14 @@ if ($unsignedCandidate) {
 }
 Write-Host "Done."
 } finally {
-    if ($null -ne $candidateBuildMutex) {
-        try { $candidateBuildMutex.ReleaseMutex() }
-        finally { $candidateBuildMutex.Dispose() }
+    try {
+        if ($null -ne $fetchedRuntimeScratch) {
+            Remove-PaRuXFreshLlamaCpuArchiveDirectory -Path $fetchedRuntimeScratch -CacheRoot $assets
+        }
+    } finally {
+        if ($null -ne $candidateBuildMutex) {
+            try { $candidateBuildMutex.ReleaseMutex() }
+            finally { $candidateBuildMutex.Dispose() }
+        }
     }
 }
