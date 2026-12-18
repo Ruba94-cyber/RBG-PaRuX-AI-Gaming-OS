@@ -36,6 +36,33 @@ public sealed class ChatPromptBudgetTests
         Assert.True(ChatPromptBudget.CountFixedTokens(fragments, text => text.Length) > 0);
     }
 
+    [Theory]
+    [InlineData("""{"type":"object","properties":{"permitted":true,"denied":false,"label":{"type":"string","description":"An ordinary field"}}}""")]
+    [InlineData("true")]
+    [InlineData("false")]
+    public void Fixed_prompt_pricing_keeps_boolean_schema_evidence_without_indexing_scalar_nodes(string schema)
+    {
+        var tools = new JsonArray(new JsonObject
+        {
+            ["type"] = "function",
+            ["function"] = new JsonObject
+            {
+                ["name"] = "schema_guard",
+                ["parameters"] = JsonNode.Parse(schema)
+            }
+        });
+
+        string fragment = Assert.Single(ChatPromptBudget.BuildFixedFragments(tools, null));
+        Assert.Contains(ChatPromptBudget.SpaceJsonSeparators(tools[0]!.ToJsonString()), fragment, StringComparison.Ordinal);
+        Assert.Contains("<name>schema_guard</name>", fragment, StringComparison.Ordinal);
+        if (schema[0] == '{')
+        {
+            Assert.Contains("<name>permitted</name>", fragment, StringComparison.Ordinal);
+            Assert.Contains("<name>denied</name>", fragment, StringComparison.Ordinal);
+            Assert.Contains("<type>string</type>", fragment, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public void Fixed_prompt_tokens_reduce_the_message_context_before_reply_reserve_is_applied()
     {

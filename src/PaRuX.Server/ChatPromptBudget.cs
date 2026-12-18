@@ -54,17 +54,19 @@ internal static class ChatPromptBudget
     /// </summary>
     internal static string RenderXmlStyleTool(JsonNode? tool)
     {
-        JsonNode? function = tool?["function"] ?? tool;
+        if (tool is not JsonObject toolObject) return string.Empty;
+        if ((toolObject["function"] ?? toolObject) is not JsonObject function) return string.Empty;
         var builder = new StringBuilder("<function>\n<name>")
-            .Append(function?["name"]?.ToString()).Append("</name>\n<description>")
-            .Append(function?["description"]?.ToString()).Append("</description>\n<parameters>\n");
-        if (function?["parameters"]?["properties"] is JsonObject properties)
+            .Append(function["name"]?.ToString()).Append("</name>\n<description>")
+            .Append(function["description"]?.ToString()).Append("</description>\n<parameters>\n");
+        if (function["parameters"] is JsonObject parameters && parameters["properties"] is JsonObject properties)
         {
             foreach (KeyValuePair<string, JsonNode?> property in properties)
             {
+                var schema = property.Value as JsonObject; // JSON Schema also allows booleans.
                 builder.Append("<parameter>\n<name>").Append(property.Key).Append("</name>\n<type>")
-                    .Append(property.Value?["type"]?.ToString()).Append("</type>\n<description>")
-                    .Append(property.Value?["description"]?.ToString()).Append("</description>\n</parameter>\n");
+                    .Append(schema?["type"]?.ToString()).Append("</type>\n<description>")
+                    .Append(schema?["description"]?.ToString()).Append("</description>\n</parameter>\n");
             }
         }
         return builder.Append("</parameters>\n</function>").ToString();

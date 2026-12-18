@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-11: price boolean tool schemas without indexing scalar nodes
+
+The XML-style estimate and intact compact tool schema now coexist for boolean schemas rather than failing before dispatch. Independent source-linked estimator and planner replay: 10/10 versus 7/10 at the starting code. Live provider, full project build and Windows NOT RUN.
+
+Base `f8938635b`.
+
 ## 2026-12-18 — PRX-AUTO: highlight changed indirect prerequisites in saved review
 
 The bounded saved comparison reports indirect-only prerequisites whose stored text or wiring changed, alongside existing direct notices and without exposing values by default. Independent source-linked saved-version comparison: 26/26 versus 21/26 at the start. Native WinUI, actual Core workflow and execution NOT RUN.
