@@ -1,3 +1,9 @@
+## 2026-12-18 — Bind aggregate measured phases to their exact TRX case window
+
+The existing semantic index evidence rejects measured phase totals longer than the exact admitted case duration, without rounding away a submillisecond contradiction or overflowing large counters. Zero and exact equality remain valid. The full isolated PowerShell fixture suite passed 81/81 including five new checks; exact base accepted the contradicted duration. Both scripts parsed and release-plan contracts passed 7/7. No actual 50k benchmark, native LSP, VSTest, UI or hardware ran.
+
+Base `d0f9ec583`.
+
 ## 2026-12-18 — Preserve unrelated offline catalogue entries during a targeted lookup
 
 The exact repository refresh reserves existing rows outside its scope before applying the catalogue cap. It may replace entries in the requested repository or refuse publication if the full result cannot fit, keeping the previous valid catalogue. Broad discovery, opt-ins and provider behavior are unchanged. Actual source-linked catalogue/service tests passed 62/62 vs 60/62 on base, including two synthetic disk cases; release-plan contracts passed 7/7. No live publisher, download, model, hardware or WinUI ran.

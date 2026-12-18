@@ -76,6 +76,21 @@ try {
     }
     $text = MetricsText $spec
     $original = TestXml $spec.Method $text
+    # The fixture case spans 296,000 ms; the other four phases consume 8,350 ms.
+    foreach ($case in @(
+        @{ First = '287650'; Finish = '2026-01-01T10:04:58Z'; Expected = $true },
+        @{ First = '287651'; Finish = '2026-01-01T10:04:58Z'; Expected = $false },
+        @{ First = '287650'; Finish = '2026-01-01T10:04:57.9999999Z'; Expected = $false },
+        @{ First = '9223372036854775807'; Finish = '2026-01-01T10:04:58Z'; Expected = $false },
+        @{ First = '0'; Finish = '2026-01-01T10:04:58Z'; Expected = $true })) {
+        $scenario = (TestXml $spec.Method ($text.Replace('generationMs=1300', "generationMs=$($case.First)"))).
+            Replace('endTime="2026-01-01T10:04:58Z"', ('endTime="' + $case.Finish + '"'))
+        [IO.File]::WriteAllText($trx, $scenario)
+        $timingDiagnostic = ''
+        $timedProof = Read-PaRuXSemanticBenchmarkProof -Path $trx -Spec $spec -Diagnostic ([ref]$timingDiagnostic)
+        Check (($null -ne $timedProof) -eq $case.Expected -and
+            ($case.Expected -or $timingDiagnostic -ceq 'BENCHMARK_PHASE_TIME_EXCEEDS_CASE')) 'exact disjoint phase duration fits case window'
+    }
     $fixtures = @(
         @{ Label = 'wrong method'; Xml = TestXml 'Other.Fixture' $text },
         @{ Label = 'skipped despite green counters'; Xml = TestXml $spec.Method $text 'NotExecuted' },

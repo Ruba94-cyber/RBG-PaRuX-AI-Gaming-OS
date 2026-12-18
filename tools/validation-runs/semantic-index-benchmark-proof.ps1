@@ -200,6 +200,14 @@ function Read-PaRuXSemanticBenchmarkProof {
         $reason = 'BENCHMARK_METRICS_REJECTED'
         $metrics = Read-PaRuXSemanticBenchmarkMetrics -Text $output[0].InnerText -Spec $Spec
         if ($null -eq $metrics) { return $null }
+        # The producer times five disjoint phases inside this exact test case.
+        # Decimal keeps even five Int64 counters and their tick conversion exact.
+        $reason = 'BENCHMARK_PHASE_TIME_EXCEEDS_CASE'
+        [decimal]$phaseTicks = 0
+        foreach ($phase in @('generationMs', 'initialIndexMs', 'incrementalSyncMs', 'noopSyncMs', 'searchTotalMs')) {
+            $phaseTicks += [decimal]$metrics.$phase * [TimeSpan]::TicksPerMillisecond
+        }
+        if ($phaseTicks -gt ($caseFinish - $caseStart).Ticks) { return $null }
         $reason = 'TRX_DIGEST_UNAVAILABLE'
         $hashInput = [IO.MemoryStream]::new($bytes, 0, $count, $false)
         try { $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($hashInput)) }
