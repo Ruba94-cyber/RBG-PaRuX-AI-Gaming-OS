@@ -1,3 +1,9 @@
+## 2026-12-18 — Bound Vulkan reuse by elapsed time as well as UTC evidence
+
+The ordinary listing and DXGI inventory retain existing UTC guards and have an additional monotonic upper bound. An in-window wall-clock value cannot resurrect elapsed expiry, while exact populated and empty lifetime boundaries remain admitted. Seven scoped real selector fixtures passed; the prior policy with only test-specific wall clock injection passed four. Complete C# syntax and release-plan contracts passed 7/7. No native Windows/Vulkan/eGPU, hardware control or full build ran.
+
+Base `c4f613b8e`.
+
 ## 2026-12-18 — Do not reuse a Vulkan cache observation from the future
 
 The ordinary listing and DXGI inventory share a nonnegative UTC-age check. A clock rollback behind the observation no longer reuses an obsolete populated or empty listing. Existing lifetimes, cooldowns and separate native evidence are unchanged; this is not a full monotonic time refactor. Four exact selector/cache cases passed vs two on base, both C# files parsed cleanly and release-plan contracts passed 7/7. No physical Windows, Vulkan runtime, eGPU or full suite ran.

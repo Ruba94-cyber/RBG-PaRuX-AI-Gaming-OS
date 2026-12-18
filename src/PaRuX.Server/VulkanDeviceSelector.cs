@@ -295,11 +295,13 @@ internal static partial class VulkanDeviceSelector
     // The listing (names, indices and the free memory the driver reports) is trusted for a short time only: free memory changes with every
     // game or app, and a removed eGPU or an upgraded runtime must not leave a stale --device VulkanN. The key includes the runtime file's
     // timestamp. An empty listing (timeout, antivirus scan) is retried after two minutes.
-    private static readonly Dictionary<string, (List<VulkanDevice> Devices, DateTime FetchedUtc)> Cache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, (List<VulkanDevice> Devices, CacheObservation Observed)> Cache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, DateTime> FailedUntilUtc = new(StringComparer.OrdinalIgnoreCase);
     private static readonly object CacheLock = new();
-    private static (GpuInventoryStatus Inventory, DateTime FetchedUtc)? _inventoryCache;
+    private static (GpuInventoryStatus Inventory, CacheObservation Observed)? _inventoryCache;
     internal static Func<string, CancellationToken, Task<string>>? ListDevicesOverrideForTests;
+    internal static TimeProvider CacheClock { get; set; } = TimeProvider.System;
+    private readonly record struct CacheObservation(DateTime Utc, long Timestamp);
 
     /// <summary>Records that a launch failed fast on this device (load error or out of memory), so it is skipped for ten minutes.
     /// Never call it for a timeout, a stop, a cancellation or a model that is simply too large.</summary>
@@ -332,6 +334,7 @@ internal static partial class VulkanDeviceSelector
         ListingFreshness = TimeSpan.FromSeconds(20);
         InventoryOverrideForTests = null;
         ListDevicesOverrideForTests = null;
+        CacheClock = TimeProvider.System;
     }
 
     private static bool IsMarkedFailed(VulkanDevice d)
@@ -347,10 +350,18 @@ internal static partial class VulkanDeviceSelector
     internal static async Task<string> ResolveAsync(GpuInventoryStatus? inventory, CancellationToken ct) =>
         (await ChooseAsync(inventory, 0, null, ct).ConfigureAwait(false)).Device ?? DefaultDevice;
 
-    // A clock correction can make a cached ordinal, memory listing or
-    // adapter observation appear to be from the future. Do not reuse it.
-    private static bool IsFreshCacheObservation(DateTime fetchedUtc, DateTime nowUtc, TimeSpan lifetime) =>
-        fetchedUtc <= nowUtc && nowUtc - fetchedUtc <= lifetime;
+    private static CacheObservation ObserveCacheClock() =>
+        new(CacheClock.GetUtcNow().UtcDateTime, CacheClock.GetTimestamp());
+
+    // Wall clocks can reject a future observation; only elapsed monotonic
+    // time can prove that a tolerated correction did not extend its lifetime.
+    private static bool IsFreshCacheObservation(CacheObservation fetched, CacheObservation now, TimeSpan lifetime)
+    {
+        if (fetched.Utc > now.Utc || now.Utc - fetched.Utc > lifetime || now.Timestamp < fetched.Timestamp)
+            return false;
+        TimeSpan elapsed = CacheClock.GetElapsedTime(fetched.Timestamp, now.Timestamp);
+        return elapsed >= TimeSpan.Zero && elapsed <= lifetime;
+    }
 
     private static string RuntimeKey(string exe)
     {
@@ -377,7 +388,7 @@ internal static partial class VulkanDeviceSelector
             DateTime freshStarted = default;
             lock (CacheLock)
                 if (plannedAdapter is null && Cache.TryGetValue(key, out var cached)
-                    && IsFreshCacheObservation(cached.FetchedUtc, DateTime.UtcNow,
+                    && IsFreshCacheObservation(cached.Observed, ObserveCacheClock(),
                         cached.Devices.Count > 0 ? ListingFreshness : TimeSpan.FromMinutes(2)))
                     devices = cached.Devices;
             if (devices == null)
@@ -402,7 +413,7 @@ internal static partial class VulkanDeviceSelector
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested) { devices = []; }
                 catch (Exception) when (!ct.IsCancellationRequested) { devices = []; }
                 if (plannedAdapter is null)
-                    lock (CacheLock) { Cache.Clear(); Cache[key] = (devices, DateTime.UtcNow); }
+                    lock (CacheLock) { Cache.Clear(); Cache[key] = (devices, ObserveCacheClock()); }
             }
             ct.ThrowIfCancellationRequested();
             // A Vulkan ordinal belongs to this listing, not to a physical
@@ -440,13 +451,13 @@ internal static partial class VulkanDeviceSelector
                 else if (InventoryOverrideForTests != null) inv = InventoryOverrideForTests();
                 else
                 {
-                    (GpuInventoryStatus Inventory, DateTime FetchedUtc)? cached;
+                    (GpuInventoryStatus Inventory, CacheObservation Observed)? cached;
                     lock (CacheLock) cached = _inventoryCache;
-                    if (cached is { } c && IsFreshCacheObservation(c.FetchedUtc, DateTime.UtcNow, ListingFreshness)) inv = c.Inventory;
+                    if (cached is { } c && IsFreshCacheObservation(c.Observed, ObserveCacheClock(), ListingFreshness)) inv = c.Inventory;
                     else
                     {
                         inv = new GpuInventoryService().GetStatus();
-                        lock (CacheLock) _inventoryCache = (inv, DateTime.UtcNow);
+                        lock (CacheLock) _inventoryCache = (inv, ObserveCacheClock());
                     }
                 }
                 return await ChooseAsync(inv, 0, null, CancellationToken.None).ConfigureAwait(false);

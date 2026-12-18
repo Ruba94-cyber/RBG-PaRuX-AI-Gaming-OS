@@ -1,4 +1,3 @@
-using System.Reflection;
 using PaRuX.Contracts;
 using Xunit;
 
@@ -11,15 +10,18 @@ public sealed class VulkanListingRollbackTests : IDisposable
     public void Dispose() => VulkanDeviceSelector.ResetForTests();
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    public async Task Cached_listing_from_the_future_never_selects_an_old_ordinal(bool populated, bool rolledBack)
+    [InlineData(true, "at-boundary", false)]
+    [InlineData(false, "at-boundary", false)]
+    [InlineData(true, "future", true)]
+    [InlineData(false, "future", true)]
+    [InlineData(true, "expired-with-rollback", true)]
+    [InlineData(false, "expired-with-rollback", true)]
+    [InlineData(true, "elapsed-backwards", true)]
+    public async Task Cached_listing_respects_both_future_refusal_and_hard_elapsed_expiry(
+        bool populated, string clockChange, bool reprobe)
     {
-        // Exercise the real cache path and provide output only through the existing inert listing seam.
-        var cache = Assert.IsType<Dictionary<string, (List<VulkanDeviceSelector.VulkanDevice> Devices, DateTime FetchedUtc)>>(
-            typeof(VulkanDeviceSelector).GetField("Cache", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null));
+        var clock = new SyntheticClock();
+        VulkanDeviceSelector.CacheClock = clock;
         int listings = 0;
         VulkanDeviceSelector.ListDevicesOverrideForTests = (_, _) =>
         {
@@ -31,13 +33,34 @@ public sealed class VulkanListingRollbackTests : IDisposable
         var inventory = new GpuInventoryStatus { Available = true };
         var first = await VulkanDeviceSelector.ChooseAsync(inventory, 0, null, CancellationToken.None);
         Assert.Equal(populated ? "Vulkan2" : "Vulkan0", first.Device);
-        string key = Assert.Single(cache).Key;
-        if (rolledBack)
-            cache[key] = (cache[key].Devices, DateTime.UtcNow.AddMinutes(1));
+
+        int lifetimeSeconds = populated ? 20 : 120;
+        switch (clockChange)
+        {
+            case "at-boundary": clock.Advance(lifetimeSeconds, lifetimeSeconds); break;
+            case "future": clock.Advance(-1, 1); break;
+            case "expired-with-rollback": clock.Advance(1, lifetimeSeconds + 1); break;
+            case "elapsed-backwards": clock.Advance(1, -1); break;
+        }
 
         var next = await VulkanDeviceSelector.ChooseAsync(inventory, 0, null, CancellationToken.None);
 
-        Assert.Equal(rolledBack ? 2 : 1, listings);
-        Assert.Equal(rolledBack ? "Vulkan4" : first.Device, next.Device);
+        Assert.Equal(reprobe ? 2 : 1, listings);
+        Assert.Equal(reprobe ? "Vulkan4" : first.Device, next.Device);
+    }
+
+    private sealed class SyntheticClock : TimeProvider
+    {
+        private DateTimeOffset _wall = new(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        private long _timestamp = 1_000;
+        public override long TimestampFrequency => 1;
+        public override DateTimeOffset GetUtcNow() => _wall;
+        public override long GetTimestamp() => _timestamp;
+
+        internal void Advance(int wallSeconds, int elapsedSeconds)
+        {
+            _wall = _wall.AddSeconds(wallSeconds);
+            _timestamp += elapsedSeconds;
+        }
     }
 }
