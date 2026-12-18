@@ -25,7 +25,7 @@ namespace PaRuX.Services
             // Keep the automatic headline aligned with the guided review. A
             // stale or incomplete publisher pin may still be browsed manually.
             return rows[0].IsInstalled || !advice.DiscoveryFirst
-                || (nowUtc.Kind == DateTimeKind.Utc
+                || (nowUtc.Kind == DateTimeKind.Utc && HasDownloadCapacity(rows[0])
                     && AutoSetupModelPicker.CanUseDiscoveryEvidence(advice, rows[0], new DateTimeOffset(nowUtc)))
                 ? rows[0] : null;
         }
@@ -142,16 +142,20 @@ namespace PaRuX.Services
             return !corporate && nowUtc.Kind == DateTimeKind.Utc
                 && advice is { OfflineMode: false, CatalogFreshness: "live" }
                 && candidate is { IsInstalled: false, LicenseStatus: "permissive",
-                    Suitability: "FitsOnGpu" or "SplitWithRam" or "CpuOnly",
-                    BackendAvailability: "ready" or "installable" }
+                    Suitability: "FitsOnGpu" or "SplitWithRam" or "CpuOnly" }
                 && candidate.RuntimeRequirementState is not ("NeedsRuntimeUpdate" or "NeedsUserAction")
-                && candidate.DiskStatus is not ("not_enough_space" or "quota_exceeded")
+                && HasDownloadCapacity(candidate)
                 && candidate.Model is { ContentProfileId: ModelContentProfileIds.Standard, RequiredBackend: "text" } model
                 && model.CapabilityIds?.Contains(ModelCapabilityIds.GeneralChat, StringComparer.Ordinal) == true
                 && !string.IsNullOrWhiteSpace(model.HuggingFaceRepoId)
                 && AutoSetupModelPicker.HasCurrentPublisherOffer(model, advice.DiscoveryLastSuccessUtc, new DateTimeOffset(nowUtc))
                 ? FirstModelHandoff.ReviewedCatalogueFile : FirstModelHandoff.Browse;
         }
+
+        // A publisher pin describes the file, not the current ability to install it.
+        private static bool HasDownloadCapacity(FirstModelCandidate candidate) =>
+            candidate.BackendAvailability is "ready" or "installable"
+            && candidate.DiskStatus is not ("not_enough_space" or "quota_exceeded");
 
         /// <summary>Pick download hints from the Core's existing on-device fit ranking.
         /// Seeds are only examples for a first offline visit, never a replacement for a discovery result.</summary>

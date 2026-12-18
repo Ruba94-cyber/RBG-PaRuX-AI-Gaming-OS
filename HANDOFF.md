@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: check destination and backend readiness before recommending a starter
+
+Onboarding and empty Chat no longer recommend a fresh exact noninstalled discovery row with an explicit disk, quota or backend refusal. Installed, legacy and manual browse remain available. Exact source-linked presenter/picker regressions: 106/106 versus 103/106. Native WinUI, actual storage/runtime, live download and AUTO NOT RUN.
+
+Base `33c38fe74`.
+
 ## 2026-12-18 — BIC-08: preserve documents when managed reranking is incomplete
 
 A managed reranker with missing or nonfinite scores no longer silently drops documents. The original bounded retrieval order, complete rankings and cancellation semantics are preserved. Exact source-linked reranker and retrieval regressions: 14/14 versus 11/14. Native provider, live RAG and Windows NOT RUN.

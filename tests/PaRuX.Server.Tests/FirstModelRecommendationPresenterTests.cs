@@ -445,6 +445,10 @@ public sealed class FirstModelRecommendationPresenterTests
     [InlineData("cached", false)]
     [InlineData("no-pin", false)]
     [InlineData("unverified-access", false)]
+    [InlineData("missing-backend", false)]
+    [InlineData("disk-full", false)]
+    [InlineData("quota-exceeded", false)]
+    [InlineData("installable-backend", true)]
     public void Empty_chat_recommends_only_an_eligible_live_discovery_or_local_candidate(string scenario, bool recommended)
     {
         FirstModelCandidate candidate = Hint("fixture/starter", "discovered");
@@ -471,6 +475,18 @@ public sealed class FirstModelRecommendationPresenterTests
                 break;
             case "unverified-access":
                 candidate.Model.PublicUngatedVerified = false;
+                break;
+            case "missing-backend":
+                candidate.BackendAvailability = "unavailable";
+                break;
+            case "disk-full":
+                candidate.DiskStatus = "not_enough_space";
+                break;
+            case "quota-exceeded":
+                candidate.DiskStatus = "quota_exceeded";
+                break;
+            case "installable-backend":
+                candidate.BackendAvailability = "installable";
                 break;
         }
 
