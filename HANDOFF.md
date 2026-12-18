@@ -1,3 +1,9 @@
+## 2026-12-18 — Incognito: refuse hidden predecessors in desktop retained writes
+
+Desktop branch preservation now checks the existing row's privacy boundary before deserializing it. Ordinary retained predecessors and new conversations remain supported. Independent replay of the exact previous-load method and privacy parser against isolated SQLite: 11/11 versus 8/11 previously. Native history UI, portable backups and physical device pairing NOT RUN.
+
+Base `65bfce1b6`.
+
 ## 2026-12-18 — BIC-11: price boolean tool schemas without indexing scalar nodes
 
 The XML-style estimate and intact compact tool schema now coexist for boolean schemas rather than failing before dispatch. Independent source-linked estimator and planner replay: 10/10 versus 7/10 at the starting code. Live provider, full project build and Windows NOT RUN.

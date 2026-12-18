@@ -987,7 +987,11 @@ ON CONFLICT(id) DO UPDATE SET
             command.Parameters.AddWithValue("$id", id);
             object? value = command.ExecuteScalar();
             if (value == null) return null;
-            try { return JsonSerializer.Deserialize<Conversation>((string)value, JsonOpts); }
+            // Do not turn a hidden legacy row into a branch of a retained chat.
+            // Refuse the write before branch preservation or paired publication.
+            if (value is not string json || !DesktopChatWireHistory.HasShareablePrivacyMarker(json))
+                throw new InvalidDataException("A previous conversation is not eligible for shared history.");
+            try { return JsonSerializer.Deserialize<Conversation>(json, JsonOpts); }
             catch (Exception ex)
             {
                 Log.Write("HistoryStore: previous document could not be read for branch retention: " + ex.Message);
