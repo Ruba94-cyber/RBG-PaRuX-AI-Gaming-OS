@@ -271,7 +271,7 @@ internal static class ChatVideoRangePolicy
     // A blank mark follows the playhead for export, but has no explicit seek target.
     // Unlike the clip's end mark, a frame cannot be requested at the exact end.
     internal static TimeSpan? ResolveFramePreviewPosition(TimeSpan duration, string? mark) =>
-        SupportsDuration(duration) && ParseMark(mark) is { } position && position < duration ? position : null;
+        SupportsDuration(duration) && ParseTimelineMark(mark) is { } position && position < duration ? position : null;
 
     internal static string? FrameMarkAtPlayhead(TimeSpan duration, TimeSpan playhead) =>
         SupportsDuration(duration) && playhead >= TimeSpan.Zero && playhead < duration
@@ -466,9 +466,31 @@ internal static class ChatVideoRangePolicy
         return total <= 7_200_000 ? TimeSpan.FromTicks(total * TimeSpan.TicksPerMillisecond) : null;
     }
 
+    // Absolute positions additionally accept minutes:seconds (with optional milliseconds).
+    // Durations and signed shifts continue to use seconds only.
+    internal static TimeSpan? ParseTimelineMark(string? text)
+    {
+        if (text is null) return null;
+        int colon = text.IndexOf(':');
+        if (colon < 0) return ParseMark(text);
+        if (colon is < 1 or > 3 || text.Length - colon is < 3 or > 7) return null;
+        ReadOnlySpan<char> seconds = text.AsSpan(colon + 1);
+        if (seconds[0] is not (>= '0' and <= '5') || seconds[1] is not (>= '0' and <= '9')
+            || (seconds.Length > 2 && seconds[2] is not ('.' or ','))) return null;
+        int minutes = 0;
+        foreach (char digit in text.AsSpan(0, colon))
+        {
+            if (digit is not (>= '0' and <= '9')) return null;
+            minutes = minutes * 10 + digit - '0';
+        }
+        if (minutes > 120 || ParseMark(text[(colon + 1)..]) is not { } remainder) return null;
+        TimeSpan position = TimeSpan.FromMinutes(minutes) + remainder;
+        return position <= TimeSpan.FromHours(2) ? position : null;
+    }
+
     internal static TimeSpan? ResolvePreviewPosition(TimeSpan duration, string? editedMark)
     {
-        if (!SupportsDuration(duration) || ParseMark(editedMark) is not { } target || target > duration)
+        if (!SupportsDuration(duration) || ParseTimelineMark(editedMark) is not { } target || target > duration)
             return null;
         // The end boundary is valid for a clip, but not a playable frame.
         // Keep the reviewed bound; seek just inside it for preview only.
@@ -497,7 +519,7 @@ internal static class ChatVideoRangePolicy
 
     internal static ChatVideoRange? ResolveFromStartAndLength(TimeSpan duration, string? start, string? length)
     {
-        if (ParseMark(start) is not { } from || ParseMark(length) is not { } span) return null;
+        if (ParseTimelineMark(start) is not { } from || ParseMark(length) is not { } span) return null;
         // ParseMark bounds both operands to two hours. An exact length that would
         // exceed the source is refused, not silently shortened.
         return Resolve(duration, from, from + span);
@@ -505,7 +527,7 @@ internal static class ChatVideoRangePolicy
 
     internal static ChatVideoRange? ResolveFromEndAndLength(TimeSpan duration, string? end, string? length)
     {
-        if (ParseMark(end) is not { } to || ParseMark(length) is not { } span) return null;
+        if (ParseTimelineMark(end) is not { } to || ParseMark(length) is not { } span) return null;
         // A clip that starts before zero is refused without shifting the reviewed end.
         return Resolve(duration, to - span, to);
     }
@@ -603,7 +625,7 @@ internal static class ChatVideoRangePolicy
     }
 
     internal static ChatVideoRange? ResolveEdits(TimeSpan duration, string? from, string? to) =>
-        Resolve(duration, ParseMark(from), ParseMark(to));
+        Resolve(duration, ParseTimelineMark(from), ParseTimelineMark(to));
 
     internal static ChatVideoRange? Resolve(TimeSpan duration, TimeSpan? start, TimeSpan? end)
     {

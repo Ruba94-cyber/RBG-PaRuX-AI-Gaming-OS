@@ -1,3 +1,9 @@
+## 2026-12-18 — Interactive Chat: accept clock positions in video review
+
+Start, End and Frame position accept minutes and seconds with optional dot or comma milliseconds. End-boundary, unmodified original, text undo, duration grammar and signed shift remain unchanged. Exact production video policy and regressions: 200/200 versus 198/200. Native WinUI, decoder and export NOT RUN.
+
+Base `8f0cdeafd`.
+
 ## 2026-12-18 — BIC-16: align first-model recommendation with guided publisher review
 
 Onboarding and empty Chat no longer preselect a discovered noninstalled candidate when cached, expired, unpinned or unverified. Installed and legacy choices and explicit browsing retain existing behavior. Actual presenter and guided selection regressions: 102/102 versus 97/102. Native WinUI, live discovery, actual application/download and AUTO NOT RUN.

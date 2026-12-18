@@ -5,6 +5,43 @@ namespace PaRuX.Server.Tests;
 
 public sealed class ChatVideoRangePolicyTests
 {
+    [Fact]
+    public void Absolute_clock_marks_drive_the_same_trim_and_preview_paths_as_seconds()
+    {
+        var duration = TimeSpan.FromSeconds(125);
+        var edit = ChatVideoRangePolicy.ResolveEdits(duration, "1:03.250", "02:05,000");
+        Assert.Equal(new ChatVideoRange(TimeSpan.FromMilliseconds(63250), duration), edit);
+        Assert.Equal(duration - TimeSpan.FromTicks(1), ChatVideoRangePolicy.ResolvePreviewPosition(duration, "2:05"));
+        Assert.Null(ChatVideoRangePolicy.ResolveFramePreviewPosition(duration, "2:05"));
+        Assert.Equal(TimeSpan.FromMilliseconds(124999),
+            ChatVideoRangePolicy.ResolveFramePreviewPosition(duration, "2:04.999"));
+        Assert.Equal(edit, ChatVideoRangePolicy.ResolveFromStartAndLength(duration, "1:03.25", "61.75"));
+        Assert.Equal(edit, ChatVideoRangePolicy.ResolveFromEndAndLength(duration, "2:05", "61.75"));
+        Assert.Null(ChatVideoRangePolicy.ResolveFromStartAndLength(duration, "1:03.25", "1:01.750"));
+        Assert.Null(ChatVideoRangePolicy.ShiftSelection(duration, edit, "-0:01"));
+    }
+
+    [Theory]
+    [InlineData("1:2")]
+    [InlineData("1:60")]
+    [InlineData("1:02.")]
+    [InlineData("1:02.0001")]
+    [InlineData("1:02,2.1")]
+    [InlineData("1:00:00")]
+    [InlineData("١:02")]
+    [InlineData(" 1:02")]
+    [InlineData("120:00.001")]
+    public void Invalid_clock_marks_do_not_resolve_on_the_timeline(string input) =>
+        Assert.Null(ChatVideoRangePolicy.ResolvePreviewPosition(TimeSpan.FromHours(2), input));
+
+    [Fact]
+    public void Exact_two_hour_clock_mark_is_a_trim_end_but_not_a_frame()
+    {
+        var duration = TimeSpan.FromHours(2);
+        Assert.Equal(duration, ChatVideoRangePolicy.ResolveEdits(duration, "119:59.899", "120:00")!.Value.End);
+        Assert.Null(ChatVideoRangePolicy.ResolveFramePreviewPosition(duration, "120:00"));
+    }
+
     [Theory]
     [InlineData(0, true, 10_000_000L)]
     [InlineData(0, false, null)]

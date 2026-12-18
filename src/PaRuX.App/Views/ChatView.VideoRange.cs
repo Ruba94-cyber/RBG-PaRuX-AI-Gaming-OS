@@ -377,8 +377,8 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(play, "Chat_VideoRange_Play");
             var toolbar = new AdaptiveVideoReviewPanel();
             toolbar.Children.Add(first); toolbar.Children.Add(last); toolbar.Children.Add(play);
-            var startField = new TextBox { Header = T("Start (seconds)", "Inizio (secondi)"), IsEnabled = false };
-            var endField = new TextBox { Header = T("End (seconds)", "Fine (secondi)"), IsEnabled = false };
+            var startField = new TextBox { Header = T("Start (seconds or m:ss)", "Inizio (secondi o m:ss)"), IsEnabled = false };
+            var endField = new TextBox { Header = T("End (seconds or m:ss)", "Fine (secondi o m:ss)"), IsEnabled = false };
             AutomationProperties.SetAutomationId(startField, "Chat_VideoRange_StartSeconds");
             AutomationProperties.SetAutomationId(endField, "Chat_VideoRange_EndSeconds");
             var marks = new AdaptiveVideoReviewPanel();
@@ -465,10 +465,10 @@ public sealed partial class ChatView
                 "Sposta l’intera selezione solo se rientra nel video. La durata non cambia e non viene salvata alcuna copia."));
             var frameField = new TextBox
             {
-                Header = T("Frame position (seconds, optional)", "Posizione del fotogramma (secondi, facoltativa)"),
+                Header = T("Frame position (seconds or m:ss, optional)", "Posizione fotogramma (secondi o m:ss, facoltativa)"),
                 PlaceholderText = canExportSource
                     ? T("Empty uses the current position", "Vuoto usa la posizione corrente")
-                    : T("Type seconds to preview", "Digita i secondi per l’anteprima"),
+                    : T("Type seconds or m:ss", "Digita secondi o m:ss"),
                 IsEnabled = false
             };
             AutomationProperties.SetAutomationId(frameField, "Chat_VideoRange_FrameSeconds");
@@ -615,8 +615,8 @@ public sealed partial class ChatView
                 if (frameToSave is null)
                 {
                     args.Cancel = true;
-                    status.Text = T("Choose a position before the end, or type valid seconds in the frame field.",
-                        "Scegli una posizione prima della fine oppure inserisci secondi validi nel campo fotogramma.");
+                    status.Text = T("Choose a position before the end, or type seconds or m:ss in the frame field.",
+                        "Scegli una posizione prima della fine oppure inserisci secondi o m:ss nel campo fotogramma.");
                 }
             };
             ContentDialogResult choice;
@@ -989,8 +989,8 @@ public sealed partial class ChatView
                 RefreshFrameButton();
                 RefreshSeekButtons();
                 status.Text = supported
-                    ? T("Mark the start and end in the player or type seconds (up to three decimals). The file is not changed.",
-                        "Segna l’inizio e la fine nel video, oppure digita i secondi (fino a tre decimali). Il file non cambia.")
+                    ? T("Mark the start and end in the player or type seconds or m:ss (up to three decimals). The file is not changed.",
+                        "Segna l’inizio e la fine nel video, oppure digita i secondi o m:ss (fino a tre decimali). Il file non cambia.")
                         + (story is not null ? T(" Preview only: the recorded storyboard clip was checked locally.",
                             " Solo anteprima: la clip registrata dello storyboard è stata controllata in locale.")
                             : canExportSource ? "" : T(" Preview only: the source exceeds the export limit.",
@@ -1174,8 +1174,8 @@ public sealed partial class ChatView
                     return;
                 }
                 string nextStart = start ? mark : previousStart, nextEnd = start ? previousEnd : mark;
-                if (!Current() || ChatVideoRangePolicy.ParseMark(start ? previousStart : previousEnd)
-                    == ChatVideoRangePolicy.ParseMark(mark)) return;
+                if (!Current() || ChatVideoRangePolicy.ParseTimelineMark(start ? previousStart : previousEnd)
+                    == ChatVideoRangePolicy.ParseTimelineMark(mark)) return;
                 // Retain the exact earlier text (including a local decimal
                 // separator) if this replaces a valid reviewed selection.
                 calculatedUndo = ChatVideoCalculatedMarksUndo.Capture(reviewedDuration,
