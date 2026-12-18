@@ -1382,10 +1382,10 @@ public sealed class RepoIndexService
     private const string JvmExplicitImportPrefix = @"^\s*import\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)";
     private static readonly Regex JavaExplicitImport = new(
         JvmExplicitImportPrefix + @"\s*;\s*(?://.*)?$", RegexOptions.Compiled | RegexOptions.NonBacktracking);
-    // A named Java static import is a dependency on its owner type, not
-    // on a same-named source file for the member. Keep wildcard imports out.
+    // A Java static import names an owner type, whether it selects one
+    // member or all static members. Ordinary package wildcards stay out.
     private static readonly Regex JavaExplicitStaticImportOwner = new(
-        @"^\s*import\s+static\s+([A-Za-z_]\w*(?:[ \t]*\.[ \t]*[A-Za-z_]\w*)+)[ \t]*\.[ \t]*[A-Za-z_]\w*\s*;\s*(?://.*)?$",
+        @"^\s*import\s+static\s+([A-Za-z_]\w*(?:[ \t]*\.[ \t]*[A-Za-z_]\w*)+)[ \t]*\.[ \t]*(?:[A-Za-z_]\w*|\*)\s*;\s*(?://.*)?$",
         RegexOptions.Compiled | RegexOptions.NonBacktracking);
     private static readonly Regex KotlinExplicitImport = new(
         JvmExplicitImportPrefix + @"(?:\s+as\s+[A-Za-z_]\w*)?\s*;?\s*(?://.*)?$",

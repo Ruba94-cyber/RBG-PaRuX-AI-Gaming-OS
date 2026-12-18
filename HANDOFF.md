@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-10: resolve Java static wildcard imports to the unique owner
+
+Java static on-demand imports now track their exact unambiguous owner type rather than member names; package wildcards remain excluded. An incremental topology-only refresh preserves entity IDs and manual links. Actual index and disposable SQLite test replay: 30/30 versus 29/30. Native editor, Java LSP, 50k benchmark and full build NOT RUN.
+
+Base `25799f76d`.
+
 ## 2026-12-18 — PRX-AUTO: keep saved workflow inspection headers literal
 
 Saved step and role labels escape exceptional line and formatting controls rather than drawing extra metadata rows. Ill-formed text refuses inspection. Valid multiline goals and saved data are unchanged. Exact source-linked editor and saved-version regressions: 73/73 versus 67/73. Native WinUI and live workflow NOT RUN.
