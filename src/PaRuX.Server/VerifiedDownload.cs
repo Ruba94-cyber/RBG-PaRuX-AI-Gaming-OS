@@ -41,6 +41,11 @@ internal static class VerifiedDownload
         {
             using HttpResponseMessage response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
+            // This request does not ask for a byte range. Even matching bytes
+            // cannot turn a partial or nonfinal HTTP response into a whole download.
+            if (response.StatusCode != System.Net.HttpStatusCode.OK
+                || response.Content.Headers.Contains("Content-Range"))
+                throw new InvalidDataException("The repository did not return a whole HTTP 200 response.");
             if (response.Content.Headers.ContentLength is long declared && declared != expectedBytes)
                 throw new InvalidDataException("The download size does not match the pinned size.");
 
