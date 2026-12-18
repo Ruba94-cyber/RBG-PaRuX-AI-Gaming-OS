@@ -185,6 +185,25 @@ public sealed partial class ChatView
                 lineInput.Text = "";
             }
 
+            bool TryClaimSavedSearchEnter(Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e, TextBox field, Button action)
+            {
+                if (e.Handled || e.Key != Windows.System.VirtualKey.Enter || e.KeyStatus.WasKeyDown
+                    || !IsCurrent() || currentRead is not null || !action.IsEnabled
+                    || !field.IsLoaded || !field.IsEnabled || !ReferenceEquals(field.XamlRoot, root)
+                    || !ReferenceEquals(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root), field))
+                    return false;
+
+                static bool Down(Windows.System.VirtualKey key) =>
+                    (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+                        & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
+                if (Down(Windows.System.VirtualKey.Control) || Down(Windows.System.VirtualKey.Shift)
+                    || Down(Windows.System.VirtualKey.Menu) || Down(Windows.System.VirtualKey.LeftWindows)
+                    || Down(Windows.System.VirtualKey.RightWindows)) return false;
+
+                e.Handled = true;
+                return true;
+            }
+
             input.TextChanged += (_, _) =>
             {
                 currentRead?.Cancel();
@@ -200,9 +219,7 @@ public sealed partial class ChatView
             search.Click += async (_, _) => await SubmitSavedMatchesAsync();
             input.KeyDown += async (_, e) =>
             {
-                if (e.Handled || e.Key != Windows.System.VirtualKey.Enter) return;
-                e.Handled = true;
-                if (!e.KeyStatus.WasKeyDown) await SubmitSavedMatchesAsync();
+                if (TryClaimSavedSearchEnter(e, input, search)) await SubmitSavedMatchesAsync();
             };
 
             async Task SubmitSavedMatchesAsync()
@@ -236,9 +253,7 @@ public sealed partial class ChatView
             fileSearch.Click += async (_, _) => await SubmitSavedFileSearchAsync();
             fileInput.KeyDown += async (_, e) =>
             {
-                if (e.Handled || e.Key != Windows.System.VirtualKey.Enter) return;
-                e.Handled = true;
-                if (!e.KeyStatus.WasKeyDown) await SubmitSavedFileSearchAsync();
+                if (TryClaimSavedSearchEnter(e, fileInput, fileSearch)) await SubmitSavedFileSearchAsync();
             };
 
             async Task SubmitSavedFileSearchAsync()
@@ -264,9 +279,7 @@ public sealed partial class ChatView
             lineSearch.Click += async (_, _) => await SubmitSavedLineWindowAsync();
             lineInput.KeyDown += async (_, e) =>
             {
-                if (e.Handled || e.Key != Windows.System.VirtualKey.Enter) return;
-                e.Handled = true;
-                if (!e.KeyStatus.WasKeyDown) await SubmitSavedLineWindowAsync();
+                if (TryClaimSavedSearchEnter(e, lineInput, lineSearch)) await SubmitSavedLineWindowAsync();
             };
 
             void PresentSavedLineMove(SavedRepoSymbolSearchResult response, string? exactPath, bool forward)

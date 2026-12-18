@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-06: keep Saved Symbols search Enter bound to focused scope
+
+The three Saved Symbols fields leave modified, repeated and unavailable Enter events alone instead of claiming them. The exact focused field, current dialog and idle action are required; clicks retain existing guards. Actual extracted handlers with inert controls: 48/48 versus 9/48 plus exact wiring PASS. Native WinUI, keyboard and DPI NOT RUN.
+
+Base `7fd1f60dc`.
+
 ## 2026-12-18 — Interactive Chat: accept clock positions in video review
 
 Start, End and Frame position accept minutes and seconds with optional dot or comma milliseconds. End-boundary, unmodified original, text undo, duration grammar and signed shift remain unchanged. Exact production video policy and regressions: 200/200 versus 198/200. Native WinUI, decoder and export NOT RUN.

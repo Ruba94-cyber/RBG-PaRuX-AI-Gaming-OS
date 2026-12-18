@@ -232,6 +232,20 @@ public sealed class SavedRepoSymbolLocationCopyTests
         Assert.NotNull(directory);
         string view = File.ReadAllText(Path.Combine(directory.FullName, file));
 
+        int gateStart = view.IndexOf("bool TryClaimSavedSearchEnter(", StringComparison.Ordinal);
+        int gateEnd = view.IndexOf("input.TextChanged +=", StringComparison.Ordinal);
+        Assert.True(gateStart >= 0 && gateEnd > gateStart);
+        string gate = view[gateStart..gateEnd];
+        Assert.Contains("e.KeyStatus.WasKeyDown", gate);
+        Assert.Contains("!IsCurrent() || currentRead is not null || !action.IsEnabled", gate);
+        Assert.Contains("ReferenceEquals(FocusManager.GetFocusedElement(root), field)",
+            gate.Replace("Microsoft.UI.Xaml.Input.", ""));
+        foreach (string modifier in new[] { "Control", "Shift", "Menu", "LeftWindows", "RightWindows" })
+            Assert.Contains("Down(Windows.System.VirtualKey." + modifier + ")", gate);
+        Assert.True(gate.IndexOf("e.Handled = true;", StringComparison.Ordinal)
+            > gate.IndexOf("VirtualKey.RightWindows", StringComparison.Ordinal));
+        Assert.Contains("TryClaimSavedSearchEnter(e, lineInput, lineSearch)) await SubmitSavedLineWindowAsync();", view);
+
         AssertScopedSubmit("search", "input", "SubmitSavedMatchesAsync",
             "SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text)", "ReadSavedAsync(query, null)");
         string fileSubmit = AssertScopedSubmit("fileSearch", "fileInput", "SubmitSavedFileSearchAsync",
@@ -248,9 +262,8 @@ public sealed class SavedRepoSymbolLocationCopyTests
             Assert.True(submit > start);
             int scopeEnd = view.IndexOf("\n            }", submit, StringComparison.Ordinal);
             Assert.True(scopeEnd > submit);
-            Assert.Contains("e.Handled || e.Key != Windows.System.VirtualKey.Enter", view[start..submit]);
-            Assert.Contains("e.Handled = true;", view[start..submit]);
-            Assert.Contains("if (!e.KeyStatus.WasKeyDown) await " + method + "();", view[start..submit]);
+            Assert.Contains("if (TryClaimSavedSearchEnter(e, " + input + ", " + button + ")) await "
+                + method + "();", view[start..submit]);
             string scope = view[submit..scopeEnd];
             Assert.Contains(button + ".IsEnabled && IsCurrent() && currentRead is null", scope);
             Assert.Contains(query, scope);
