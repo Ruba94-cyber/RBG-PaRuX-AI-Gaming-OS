@@ -1,3 +1,9 @@
+## 2026-12-18 — Stage only pinned offline retrieval engines in Corporate Lite
+
+The builder uses a fresh engine destination, permits only exact configured ONNX, tokenizer, config and vocabulary files, and checks the digest on the same exclusive staged stream before continuing. Rejects linked or deferred source evidence at preflight, occupied engine output and length/digest mismatches. Pin inventory matches the four Core manifests and existing license packaging is unchanged. Actual builder slice with inert fixture assets: 12/12 independently replayed; starting wildcard copy includes unrelated entries. The fresh Corporate CPU regression also passed. This is not a native payload/archive identity proof. Real package, native Windows, ONNX, signing and installation remain NOT RUN.
+
+Base `2f5a8a209`.
+
 ## 2026-12-18 — Keep offline saved discoveries from becoming automatic first-model choices
 
 The Core may retain a hardware-fit recommendation ID for cached discovery, but Chat and onboarding now distinguish that hint from an admitted local default when offline. Cached rows retain their date and explicit inspection while empty Chat opens Model Hub and onboarding keeps its local picker. No transfer or promotion authority changes. Full presenter, exact scoped selection dependencies and startup source wiring: 69/69 independently replayed versus 67/69 on the starting presenter. Native WinUI, actual offline startup and exact SHA custody at Candidate Use remain NOT RUN.

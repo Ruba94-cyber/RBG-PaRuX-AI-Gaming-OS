@@ -181,28 +181,81 @@ function Get-File($url, $dest) {
 # SHA-256 / Git blob digests. Corporate packaging must honor the SAME bytes so a
 # fresh offline user never discovers that the bundled RAG engines are incompatible.
 # For Git-backed small files the digest is SHA1("blob " + length + NUL + bytes).
+function Get-PaRuXPinnedAssetDigest {
+    param([IO.Stream]$Stream, [string]$DigestKind)
+    $Stream.Position = 0
+    if ($DigestKind -eq "sha256") {
+        return (Get-FileHash -InputStream $Stream -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    if ($DigestKind -ne "git-sha1") { throw "Unsupported pinned asset digest kind." }
+    if ($Stream.Length -gt 1MB) { throw "Refusing to hash a large Git blob in memory." }
+    $prefix = [Text.Encoding]::ASCII.GetBytes("blob $($Stream.Length)" + [char]0)
+    $buffer = [IO.MemoryStream]::new()
+    $sha1 = [Security.Cryptography.SHA1]::Create()
+    try {
+        $buffer.Write($prefix, 0, $prefix.Length)
+        $Stream.CopyTo($buffer)
+        $buffer.Position = 0
+        return [BitConverter]::ToString($sha1.ComputeHash($buffer)).Replace('-', '').ToLowerInvariant()
+    } finally { $sha1.Dispose(); $buffer.Dispose() }
+}
+
 function Assert-PinnedAsset {
     param([string]$File, [long]$Size, [string]$DigestKind, [string]$Digest)
     if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { throw "Required pinned asset missing: $File" }
-    $item = Get-Item -LiteralPath $File
-    if ($Size -gt 0 -and $item.Length -ne $Size) {
-        throw "Pinned asset size mismatch: $File (expected $Size, found $($item.Length))"
-    }
-    if ($DigestKind -eq "sha256") {
-        $actual = (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLowerInvariant()
-    } elseif ($DigestKind -eq "git-sha1") {
-        if ($Size -gt 1048576) { throw "Refusing to load a large Git blob into memory: $File" }
-        $raw = [IO.File]::ReadAllBytes($File)
-        $prefix = [Text.Encoding]::ASCII.GetBytes("blob $($raw.Length)" + [char]0)
-        $blob = New-Object byte[] ($prefix.Length + $raw.Length)
-        [Buffer]::BlockCopy($prefix, 0, $blob, 0, $prefix.Length)
-        [Buffer]::BlockCopy($raw, 0, $blob, $prefix.Length, $raw.Length)
-        $sha1 = [Security.Cryptography.SHA1]::Create()
-        try { $actual = [BitConverter]::ToString($sha1.ComputeHash($blob)).Replace('-', '').ToLowerInvariant() }
-        finally { $sha1.Dispose() }
-    } else { throw "Unsupported digest kind: $DigestKind" }
-    if ($actual -ne $Digest) { throw "Pinned asset digest mismatch: $File (expected $Digest, got $actual)" }
+    $source = [IO.File]::Open($File, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        if ($Size -gt 0 -and $source.Length -ne $Size) { throw "Pinned asset size mismatch: $File" }
+        if ((Get-PaRuXPinnedAssetDigest $source $DigestKind) -cne $Digest) { throw "Pinned asset digest mismatch: $File" }
+    } finally { $source.Dispose() }
 }
+
+# The distributable stage is fresh, not a mirror of the fetch/offline cache.
+# Hash the exact staged bytes, not a different prior read from a mutable source.
+function Copy-PaRuXPinnedRetrievalEngine {
+    param([string]$SourceDirectory, [string]$DestinationDirectory, [object[]]$Inventory)
+    $sourceRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SourceDirectory)
+    $destinationRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DestinationDirectory)
+    try {
+        Assert-PaRuXPlainLlamaCpuTree -Path $sourceRoot
+        Assert-PaRuXPlainLlamaCpuTree -Path ([IO.Path]::GetDirectoryName($destinationRoot))
+    } catch { throw "Pinned retrieval staging requires ordinary local source and destination ancestors." }
+    if (Get-Item -LiteralPath $destinationRoot -Force -ErrorAction SilentlyContinue) {
+        throw "Pinned retrieval staging must not reuse an occupied engine folder."
+    }
+    $null = New-Item -ItemType Directory -Path $destinationRoot -ErrorAction Stop
+    Assert-PaRuXPlainLlamaCpuTree -Path $destinationRoot
+
+    $buffer = New-Object byte[] 65536
+    $unavailable = [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint -bor
+        [IO.FileAttributes]::Offline -bor [IO.FileAttributes]::Device -bor 0x00440000
+    foreach ($entry in $Inventory) {
+        $name, [long]$size, $kind, $digest = $entry
+        if ($name -cnotmatch '^[a-z0-9_]+\.(onnx|json|txt)$' -or $size -le 0) { throw "Invalid pinned retrieval inventory." }
+        $inputPath = [IO.Path]::Combine($sourceRoot, $name)
+        if ([IO.File]::GetAttributes($inputPath) -band $unavailable) {
+            throw "Pinned retrieval asset must be an ordinary local file: $name"
+        }
+        $source = [IO.File]::Open($inputPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        try {
+            if ($source.Length -ne $size) { throw "Pinned retrieval asset size mismatch: $name" }
+            $outputPath = [IO.Path]::Combine($destinationRoot, $name)
+            $target = [IO.File]::Open($outputPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            try {
+                while ($target.Position -lt $size) {
+                    $count = $source.Read($buffer, 0, [int][Math]::Min($buffer.Length, $size - $target.Position))
+                    if ($count -eq 0) { throw "Pinned retrieval asset changed during copy: $name" }
+                    $target.Write($buffer, 0, $count)
+                }
+                if ($source.ReadByte() -ne -1) { throw "Pinned retrieval asset grew during copy: $name" }
+                if ((Get-PaRuXPinnedAssetDigest $target $kind) -cne $digest) {
+                    throw "Staged retrieval asset digest mismatch: $name"
+                }
+            } finally { $target.Dispose() }
+        } finally { $source.Dispose() }
+    }
+}
+
 function Get-PinnedAsset {
     param([string]$Repo, [string]$Revision, [string]$RemotePath,
           [string]$Dest, [long]$Size, [string]$DigestKind, [string]$Digest)
@@ -314,28 +367,6 @@ if (-not $NoModel) { $requiredInputs = @(,@("ModelPath", $ModelPath)) + $require
 foreach ($pair in $requiredInputs) {
     if ([string]::IsNullOrWhiteSpace($pair[1]) -or -not (Test-Path $pair[1])) { throw "$($pair[0]) is required (or use -Fetch). Not found: '$($pair[1])'" }
 }
-# Avoid creating a "standalone" archive that silently drops from semantic RAG to lexical-only
-# because the model directory existed but the actual files were missing.
-foreach ($required in "model.onnx", "vocab.txt", "tokenizer_config.json", "config.json") {
-    $file = Join-Path $EmbeddingDir $required
-    if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -eq 0) {
-        throw "Corporate Lite requires a complete local embedding engine: $file"
-    }
-}
-# Even if the build uses offline pre-fetched assets, the shipped ONNX weights and
-# tokenizer must match the Core's exact pinned baseline. No unreviewed substitutes.
-Assert-PinnedAsset (Join-Path $EmbeddingDir "model.onnx") 90405214 "sha256" "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452"
-Assert-PinnedAsset (Join-Path $EmbeddingDir "vocab.txt") 231508 "git-sha1" "fb140275c155a9c7c5a3b3e0e77a9e839594a938"
-Assert-PinnedAsset (Join-Path $EmbeddingDir "tokenizer_config.json") 350 "git-sha1" "c79f2b6a0cea6f4b564fed1938984bace9d30ff0"
-Assert-PinnedAsset (Join-Path $EmbeddingDir "config.json") 612 "git-sha1" "72b987fd805cfa2b58c4c8c952b274a11bfd5a00"
-if (-not [string]::IsNullOrWhiteSpace($MultilingualEmbeddingDir)) {
-    Assert-PinnedAsset (Join-Path $MultilingualEmbeddingDir "model.onnx") 118054593 "sha256" "4d24e2bc01a447951524466ef533e52944bf48509e6552810bcee1a2711cb02c"
-    Assert-PinnedAsset (Join-Path $MultilingualEmbeddingDir "tokenizer.json") 17082730 "sha256" "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39"
-}
-if (-not [string]::IsNullOrWhiteSpace($MultilingualRerankerDir)) {
-    Assert-PinnedAsset (Join-Path $MultilingualRerankerDir "model.onnx") 118620017 "sha256" "1825907d6c1a9001ff78124780bbde20a614a8c3df3b63409cf3c72c6fe5c8b4"
-    Assert-PinnedAsset (Join-Path $MultilingualRerankerDir "tokenizer.json") 17082660 "sha256" "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
-}
 if (-not $WithoutMultilingualSearch -and
     ([string]::IsNullOrWhiteSpace($MultilingualEmbeddingDir) -or [string]::IsNullOrWhiteSpace($MultilingualRerankerDir))) {
     throw "The Corporate package must ship the multilingual semantic search engine (default for Italian/English document search). Pass -MultilingualEmbeddingDir and -MultilingualRerankerDir (pinned ONNX folders) or -Fetch; use -WithoutMultilingualSearch only for a deliberate diagnostic build."
@@ -352,16 +383,6 @@ if ($includeSmallAlternate) {
 }
 if ($RequireReranker -and [string]::IsNullOrWhiteSpace($RerankerDir)) {
     throw "Complete local RAG requires -RerankerDir or -Fetch. No cloud or later runtime download is permitted."
-}
-if (-not [string]::IsNullOrWhiteSpace($RerankerDir)) {
-    foreach ($required in "model.onnx", "vocab.txt") {
-        $file = Join-Path $RerankerDir $required
-        if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -eq 0) {
-            throw "Incomplete local reranker engine: $file"
-        }
-    }
-    Assert-PinnedAsset (Join-Path $RerankerDir "model.onnx") 90992115 "sha256" "c623d0bcb99f4622beb413eaef00cfbe5db20df9f1dd982da4b4f26022881870"
-    Assert-PinnedAsset (Join-Path $RerankerDir "vocab.txt") 231508 "git-sha1" "fb140275c155a9c7c5a3b3e0e77a9e839594a938"
 }
 if ($ModelPath -match '(?i)(personal|company|private)') { throw "Refusing a model path that looks private." }
 if ($RuntimeTag -and $RuntimeTag -notmatch '^[A-Za-z0-9._-]+$') { throw "RuntimeTag contains unsafe characters." }
@@ -389,7 +410,7 @@ if ($null -ne $fetchedRuntimeScratch) {
 }
 $tag = if ($RuntimeTag) { $RuntimeTag } else { "bundled" }
 $runtimeDest = Join-Path $data "LocalAI\runtime\llama.cpp-$tag-cpu"
-New-Item -ItemType Directory -Force $runtimeDest, (Join-Path $data "models"), (Join-Path $data "ai-runtimes\embeddings") | Out-Null
+New-Item -ItemType Directory -Force $runtimeDest, (Join-Path $data "models"), (Join-Path $data "ai-runtimes") | Out-Null
 if ($null -ne $fetchedRuntimeScratch) {
     foreach ($entry in Get-ChildItem -LiteralPath $RuntimeDir -ErrorAction Stop) {
         Copy-Item -LiteralPath $entry.FullName -Destination $runtimeDest -Recurse -Force -ErrorAction Stop
@@ -404,6 +425,31 @@ if (-not $NoModel) { Set-Content (Join-Path (Join-Path $data "models") ".corpora
 if (-not (Test-Path (Join-Path $runtimeDest "llama-server.exe"))) { throw "Bundled CPU runtime was not staged." }
 # llama.cpp is MIT: ship its license text beside the engine.
 Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) "llama-cpp-conversion\LICENSE-llama.cpp") -Destination (Join-Path $runtimeDest "LICENSE-llama.cpp.txt") -Force
+# Only the same pinned runtime files consumed by the offline engines are staged.
+Copy-PaRuXPinnedRetrievalEngine $EmbeddingDir (Join-Path $data "ai-runtimes\embeddings") @(
+    @("model.onnx", 90405214, "sha256", "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452"),
+    @("vocab.txt", 231508, "git-sha1", "fb140275c155a9c7c5a3b3e0e77a9e839594a938"),
+    @("tokenizer_config.json", 350, "git-sha1", "c79f2b6a0cea6f4b564fed1938984bace9d30ff0"),
+    @("config.json", 612, "git-sha1", "72b987fd805cfa2b58c4c8c952b274a11bfd5a00")
+)
+if (-not [string]::IsNullOrWhiteSpace($MultilingualEmbeddingDir)) {
+    Copy-PaRuXPinnedRetrievalEngine $MultilingualEmbeddingDir (Join-Path $data "ai-runtimes\embeddings-e5") @(
+        @("model.onnx", 118054593, "sha256", "4d24e2bc01a447951524466ef533e52944bf48509e6552810bcee1a2711cb02c"),
+        @("tokenizer.json", 17082730, "sha256", "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39")
+    )
+}
+if (-not [string]::IsNullOrWhiteSpace($MultilingualRerankerDir)) {
+    Copy-PaRuXPinnedRetrievalEngine $MultilingualRerankerDir (Join-Path $data "ai-runtimes\rerank-mmarco") @(
+        @("model.onnx", 118620017, "sha256", "1825907d6c1a9001ff78124780bbde20a614a8c3df3b63409cf3c72c6fe5c8b4"),
+        @("tokenizer.json", 17082660, "sha256", "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626")
+    )
+}
+if (-not [string]::IsNullOrWhiteSpace($RerankerDir)) {
+    Copy-PaRuXPinnedRetrievalEngine $RerankerDir (Join-Path $data "ai-runtimes\reranker") @(
+        @("model.onnx", 90992115, "sha256", "c623d0bcb99f4622beb413eaef00cfbe5db20df9f1dd982da4b4f26022881870"),
+        @("vocab.txt", 231508, "git-sha1", "fb140275c155a9c7c5a3b3e0e77a9e839594a938")
+    )
+}
 # --- 3b. The pinned Vulkan runtime (lock entry, archive hash and staging code shared with the MSI) --------------------------
 # No download at run time and no unpinned asset: stage-msi-runtime.ps1 verifies the archive size and SHA-256 from the lock, expands it
 # into a throw-away publish folder and writes a per-file SHA-256 inventory; the verified payload is then copied into the data root
@@ -459,22 +505,6 @@ foreach ($vcDir in @($runtimeDest, $vulkanDest, (Join-Path $appStage "PaRuX.Serv
     foreach ($vcFile in "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll") {
         if (-not (Test-Path -LiteralPath (Join-Path $vcDir $vcFile) -PathType Leaf)) { throw "Visual C++ runtime not staged: $vcDir\$vcFile" }
     }
-}
-Copy-Item (Join-Path $EmbeddingDir "*") (Join-Path $data "ai-runtimes\embeddings") -Recurse -Force
-if (-not [string]::IsNullOrWhiteSpace($MultilingualEmbeddingDir)) {
-    $e5Dest = Join-Path $data "ai-runtimes\embeddings-e5"
-    New-Item -ItemType Directory -Force $e5Dest | Out-Null
-    Copy-Item (Join-Path $MultilingualEmbeddingDir "*") $e5Dest -Recurse -Force
-}
-if (-not [string]::IsNullOrWhiteSpace($MultilingualRerankerDir)) {
-    $mmDest = Join-Path $data "ai-runtimes\rerank-mmarco"
-    New-Item -ItemType Directory -Force $mmDest | Out-Null
-    Copy-Item (Join-Path $MultilingualRerankerDir "*") $mmDest -Recurse -Force
-}
-if (-not [string]::IsNullOrWhiteSpace($RerankerDir)) {
-    $rerankerDest = Join-Path $data "ai-runtimes\reranker"
-    New-Item -ItemType Directory -Force $rerankerDest | Out-Null
-    Copy-Item (Join-Path $RerankerDir "*") $rerankerDest -Recurse -Force
 }
 # The marker lives in app\ (no loose file at the package root); PaRuXDataRoot finds PaRuXData beside app\.
 Set-Content (Join-Path $appStage "parux.corporate") "PaRuX Corporate Lite Offline: AI + documents only, no cloud." -Encoding ASCII
