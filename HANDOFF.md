@@ -1,3 +1,9 @@
+## 2026-12-18 — Retire a GLB copy review when exact angle input changes
+
+Any unapplied exact angle changes the review visit before a previous copy can be saved. Both geometry and color review wait for a valid applied or cleared input, with the existing explicit review and save requirements. Eight scoped exact and adjacent cases passed, with six new behavior/wiring cases failing on base. Both C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI, GLB files, renderer, actual Save or full suite ran.
+
+Base `4ee8efcba`.
+
 ## 2026-12-18 — Do not credit a lifecycle report replaced during a subsequent read
 
 The existing standalone reader makes a final metadata sweep after the last admitted content read. An observed replacement of a previously checked summary invalidates the applicable lifecycle result and dependent repair credit. Synthetic standalone and package collector tests passed 110/110; exact base wrongly passed both late replacement scenarios. Both Python files compiled and release-plan contracts passed 7/7. No native Windows, MSI lifecycle, repair, package or signing ran.

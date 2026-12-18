@@ -394,11 +394,7 @@ public sealed partial class ChatView
             content.Children.Add(status); content.Children.Add(yaw); content.Children.Add(pitch);
             content.Children.Add(halfTurnX); content.Children.Add(roll);
             content.Children.Add(exactAngles); content.Children.Add(applyAngles); content.Children.Add(angleFeedback);
-            exactAngles.TextChanged += (_, _) =>
-            {
-                angleFeedback.Text = "";
-                resetModel.IsEnabled = !busy && HasPendingModelEdits();
-            };
+            exactAngles.TextChanged += (_, _) => Invalidate();
             applyAngles.Click += (_, _) => ApplyExactAngles();
             content.Children.Add(targetMode); content.Children.Add(targetAxis); content.Children.Add(targetMm); content.Children.Add(separateAxes);
             content.Children.Add(scale); content.Children.Add(axes);
@@ -566,7 +562,8 @@ public sealed partial class ChatView
             {
                 bool eligible = SelectedColorPart() is not null;
                 colorChoice.Visibility = colorReview.Visibility = eligible ? Visibility.Visible : Visibility.Collapsed;
-                colorReview.IsEnabled = eligible && !busy && LocalGlbMaterialCopy.Color.TryPreset(colorChoice.SelectedIndex, out _);
+                colorReview.IsEnabled = eligible && !busy && !HasUnappliedAngles()
+                    && LocalGlbMaterialCopy.Color.TryPreset(colorChoice.SelectedIndex, out _);
             }
 
             void ColorInputsChanged()
@@ -580,7 +577,7 @@ public sealed partial class ChatView
             colorChoice.SelectionChanged += (_, _) => ColorInputsChanged();
             colorReview.Click += async (_, _) =>
             {
-                if (closed || busy || !StillHere() || !session.CanSaveGlbCopy(owner)
+                if (closed || busy || HasUnappliedAngles() || !StillHere() || !session.CanSaveGlbCopy(owner)
                     || SelectedColorPart() is not { } part
                     || !LocalGlbMaterialCopy.Color.TryPreset(colorChoice.SelectedIndex, out var color)) return;
                 Invalidate();
@@ -726,7 +723,7 @@ public sealed partial class ChatView
             {
                 if (partChoice is not null) partChoice.IsEnabled = enabled;
                 colorChoice.IsEnabled = enabled;
-                colorReview.IsEnabled = enabled && SelectedColorPart() is not null
+                colorReview.IsEnabled = enabled && !HasUnappliedAngles() && SelectedColorPart() is not null
                     && LocalGlbMaterialCopy.Color.TryPreset(colorChoice.SelectedIndex, out _);
                 resetModel.IsEnabled = enabled && HasPendingModelEdits();
                 restoreDraft.IsEnabled = enabled && CanRestoreDraft();
@@ -740,11 +737,13 @@ public sealed partial class ChatView
                 UpdateExactAxisControlAvailability(enabled);
             }
 
-            bool HasChanges() => TryOffset(out LocalGlbOffset offset) && TryTarget(out LocalGlbTargetSize? target)
+            bool HasUnappliedAngles() => exactAngles.Text.Length != 0;
+
+            bool HasChanges() => !HasUnappliedAngles() && TryOffset(out LocalGlbOffset offset) && TryTarget(out LocalGlbTargetSize? target)
                 && TryExactAxisSizes(out LocalGlbAxisSizes? exactSizes)
                 && (target.HasValue || exactSizes.HasValue || (int)yaw.Value != 0 || (int)pitch.Value != 0 || (int)roll.Value != 0
                     || !ReadScale().IsIdentity || ground.IsChecked == true || CentersXZ() || !offset.IsIdentity);
-            bool HasPendingModelEdits() => revised != null || lastReviewedDraft is not null || exactAngles.Text.Length != 0 || targetMode.IsChecked == true || targetMm.Text.Length != 0 || targetAxis.SelectedIndex != 0
+            bool HasPendingModelEdits() => revised != null || lastReviewedDraft is not null || HasUnappliedAngles() || targetMode.IsChecked == true || targetMm.Text.Length != 0 || targetAxis.SelectedIndex != 0
                 || exactAxisMode.IsChecked == true || exactAxisMm.Text.Length != 0
                 || separateAxes.IsChecked == true || yaw.Value != 0 || pitch.Value != 0 || roll.Value != 0
                 || scale.Value != 100 || xScale.Value != 100 || yScale.Value != 100 || zScale.Value != 100
@@ -757,7 +756,8 @@ public sealed partial class ChatView
                 ground.IsChecked == true, keepGroundXZ.IsChecked == true,
                 boundsPivot.IsChecked == true, centerXZ.IsChecked == true, xOffset.Text, yOffset.Text, zOffset.Text);
 
-            bool CanRestoreDraft() => lastReviewedDraft is { } reviewed && reviewed != CaptureDraft();
+            bool CanRestoreDraft() => lastReviewedDraft is { } reviewed
+                && (HasUnappliedAngles() || reviewed != CaptureDraft());
 
             void ApplyExactAngles()
             {
@@ -768,7 +768,6 @@ public sealed partial class ChatView
                         "Inserisci X; Y; Z in gradi interi da -180 a 180. Nessun angolo è stato modificato.");
                     return;
                 }
-                bool changed = pitch.Value != angles.X || yaw.Value != angles.Y || roll.Value != angles.Z;
                 resettingModel = true;
                 try
                 {
@@ -778,7 +777,7 @@ public sealed partial class ChatView
                     exactAngles.Text = "";
                 }
                 finally { resettingModel = false; }
-                if (changed) Invalidate();
+                Invalidate();
                 angleFeedback.Text = T($"Model angles: X {angles.X}°, Y {angles.Y}°, Z {angles.Z}°.",
                     $"Angoli modello: X {angles.X}°, Y {angles.Y}°, Z {angles.Z}°.");
             }
@@ -786,7 +785,7 @@ public sealed partial class ChatView
             void RestoreReviewedSettings()
             {
                 if (closed || busy || resettingModel || !StillHere() || !session.CanSaveGlbCopy(owner)
-                    || lastReviewedDraft is not { } settings || settings == CaptureDraft()) return;
+                    || lastReviewedDraft is not { } settings || !CanRestoreDraft()) return;
                 resettingModel = true;
                 try
                 {
@@ -861,6 +860,13 @@ public sealed partial class ChatView
                 review.IsEnabled = !busy && HasChanges();
                 resetModel.IsEnabled = !busy && HasPendingModelEdits();
                 restoreDraft.IsEnabled = !busy && CanRestoreDraft();
+                UpdateColorControls();
+                if (HasUnappliedAngles())
+                {
+                    status.Text = T("Apply or clear the entered angles before reviewing a copy.",
+                        "Applica o cancella gli angoli inseriti prima di verificare una copia.");
+                    return;
+                }
                 status.Text = !TryOffset(out _)
                     ? T("Enter a valid offset for all three axes before previewing.",
                         "Inserisci uno spostamento valido per tutti e tre gli assi prima di visualizzare l’anteprima.")
