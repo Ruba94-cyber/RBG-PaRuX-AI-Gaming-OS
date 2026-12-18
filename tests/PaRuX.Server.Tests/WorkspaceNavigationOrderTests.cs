@@ -243,8 +243,10 @@ namespace PaRuX.Server.Tests
 
             const string call = "HandleWorkspaceArrowNavigation(e.Key)";
             Assert.Contains(call, source[preview..root], StringComparison.Ordinal);
+            foreach (string modifier in new[] { "Control", "Shift", "Menu", "LeftWindows", "RightWindows" })
+                Assert.Contains("KeyDown(VirtualKey." + modifier + ")", source[preview..root], StringComparison.Ordinal);
             Assert.Contains(call, source[root..handler], StringComparison.Ordinal);
-            Assert.Contains("!e.Handled && !ctrlDown", source[root..handler], StringComparison.Ordinal);
+            Assert.Contains("!e.Handled && !ctrlDown && exactModifiers", source[root..handler], StringComparison.Ordinal);
             string gate = source[handler..lookup];
             int focusRead = gate.IndexOf("FocusManager.GetFocusedElement(RootGrid.XamlRoot)", StringComparison.Ordinal);
             int focusedNonNull = gate.IndexOf("focusedAutomationId == null", StringComparison.Ordinal);

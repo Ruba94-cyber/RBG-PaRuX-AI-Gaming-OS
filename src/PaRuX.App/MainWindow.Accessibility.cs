@@ -90,11 +90,14 @@ namespace PaRuX
                 return;
             }
 
-            CoreVirtualKeyStates ctrlState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control);
-            if ((ctrlState & CoreVirtualKeyStates.Down) == CoreVirtualKeyStates.Down)
+            if (KeyDown(VirtualKey.Control) || KeyDown(VirtualKey.Shift) || KeyDown(VirtualKey.Menu)
+                || KeyDown(VirtualKey.LeftWindows) || KeyDown(VirtualKey.RightWindows))
             {
                 return;
             }
+
+            static bool KeyDown(VirtualKey key) =>
+                (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down) == CoreVirtualKeyStates.Down;
 
             if (HandleWorkspaceArrowNavigation(e.Key))
             {
@@ -160,7 +163,7 @@ namespace PaRuX
                 }
             }
 
-            if (!e.Handled && !ctrlDown && (e.Key == VirtualKey.Up || e.Key == VirtualKey.Down))
+            if (!e.Handled && !ctrlDown && exactModifiers && (e.Key == VirtualKey.Up || e.Key == VirtualKey.Down))
             {
                 if (HandleWorkspaceArrowNavigation(e.Key))
                 {

@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-06: do not claim modified workspace navigation arrows
+
+Both window routing paths now reserve sidebar navigation for unmodified arrows. Independent exact extracted handlers with inert focus checks: 12/12 versus 6/12. Physical keyboard, WinUI and DPI NOT RUN.
+
+Base `110bbca7a`.
+
 ## 2026-12-18 — BIC-16: require a whole publisher architecture value
 
 Discovery no longer accepts a terminal line break as valid architecture evidence. Independently verified file metadata stays separate. Independent source-linked discovery replay: 41/41 versus 40/41 with inert HTTP. Live publisher, native profiling, exact Use and AUTO NOT RUN.
