@@ -1,3 +1,9 @@
+## 2026-12-18 — Keep a known exhausted VRAM pool distinct from unknown capacity
+
+Optional preloads now respect a zero usable byte budget when the original pool is known positive. A reservation equal to or above that pool cannot admit optional warm models or a manual warm pin. The required model and prior raw-zero unknown fallback keep their existing behavior. Real managed planner and HotModelPoolCatalog build/preset cases with bounded temporary marker files: 12/12 independently replayed versus 9/12 on the starting planner. No GPU, loaded model, Windows or coordinated physical resource acceptance was run.
+
+Base `ae1471b53`.
+
 ## 2026-12-18 — Keep a delayed workflow discard tied to its original visit
 
 A continuously visible, loaded workspace and originating button, exact root and same draft slot are required for an explicit discard. Hiding or unloading the origin permanently retires the pending prompt, even on return; reentrant clicks are refused while the prompt owns the button. The kept draft remains available for a fresh explicit review, and no saved workflow, Core request or dispatch changes. Actual extracted desktop handler with inert delayed confirmation: 8/8 versus 4/8 on the starting handler, plus 1/1 actual wiring test; independently replayed. Native WinUI and full build remain NOT RUN.

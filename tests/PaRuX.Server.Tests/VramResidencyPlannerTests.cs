@@ -73,6 +73,33 @@ public sealed class VramResidencyPlannerTests : IDisposable
         Assert.Contains(plan.Evicted, item => item.Id == "old" && item.Reason.Contains("idle TTL", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Theory]
+    [InlineData(0L, 0L, true)]
+    [InlineData(16L, 16L, false)]
+    [InlineData(16L, 20L, false)]
+    public void Unknown_capacity_and_a_known_exhausted_pool_are_distinct(
+        long physicalGiB, long reservedGiB, bool optionalAllowed)
+    {
+        DateTime now = new(2026, 8, 31, 18, 0, 0, DateTimeKind.Utc);
+        VramResidencyPlanner.Plan plan = VramResidencyPlanner.Build(
+            new[]
+            {
+                new VramResidencyPlanner.Candidate("target", GiB, true, false, now, 0, "chat"),
+                new VramResidencyPlanner.Candidate("optional-pin", GiB, false, true, now, 1, "chat"),
+                new VramResidencyPlanner.Candidate("optional-hot", GiB, false, false, now, 10, "chat")
+            },
+            physicalBytes: physicalGiB * GiB,
+            reservedBytes: reservedGiB * GiB,
+            activeWorkload: "chat",
+            nowUtc: now,
+            idleTtl: TimeSpan.FromMinutes(45));
+
+        Assert.Equal(0L, plan.UsableBytes);
+        Assert.Contains(plan.Selected, item => item.Id == "target");
+        Assert.Equal(optionalAllowed ? 3 : 1, plan.Selected.Count);
+        Assert.Equal(optionalAllowed ? 3 * GiB : GiB, plan.SelectedBytes);
+    }
+
     [Fact]
     public void Reservation_ledger_is_bounded_replaceable_and_releasable()
     {

@@ -65,6 +65,24 @@ public sealed class HotModelPoolCatalogTests : IDisposable
     }
 
     [Fact]
+    public void Build_FullReservationCannotPreloadOptionalModels()
+    {
+        const long GiB = 1024L * 1024 * 1024;
+        string target = CreateGguf("target.gguf", 1024);
+        string optional = CreateGguf("optional.gguf", 1024);
+        HotModelPoolCatalog.Plan plan = HotModelPoolCatalog.Build(
+            target, 16 * GiB, new[] { optional }, "chat", 16 * GiB, optional,
+            DateTime.UtcNow, new Dictionary<string, (DateTime?, int, string)>());
+
+        Assert.Equal(0L, plan.VramBudgetBytes);
+        Assert.False(plan.IsUsefulPool);
+        Assert.Equal(target, Assert.Single(plan.Entries).ModelPath);
+        Assert.Contains(plan.SchedulerDecisions, decision =>
+            decision.Id == optional && !decision.KeepResident);
+        Assert.DoesNotContain(HotModelPoolCatalog.AliasForPath(optional), HotModelPoolCatalog.RenderPreset(plan));
+    }
+
+    [Fact]
     public void RenderPreset_UsesStableAliases_AndConvertsRuntimeArguments()
     {
         string target = CreateGguf("target.gguf", 1024);

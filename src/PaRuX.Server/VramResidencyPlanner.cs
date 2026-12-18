@@ -93,7 +93,9 @@ public static class VramResidencyPlanner
             if (selected.Count >= maxResidents) break;
             if (item.Expired && !item.Candidate.ManualPinned) continue;
             long proposed = SaturatingAdd(used, item.Candidate.ResidentBytes);
-            if (usable > 0 && proposed > usable) continue;
+            // Zero physical input is the existing unknown-capacity sentinel.
+            // A known pool with no bytes left after reservations is not unknown.
+            if (physicalBytes > 0 && proposed > usable) continue;
             selected.Add(item.Candidate.Id);
             used = proposed;
         }
