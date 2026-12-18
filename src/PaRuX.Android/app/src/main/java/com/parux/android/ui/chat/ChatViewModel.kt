@@ -214,22 +214,24 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     fun clearMediaError() { _state.value = _state.value.copy(mediaError = null) }
 
-    suspend fun listMediaModels(type: String): List<MediaJobModelOption> {
+    internal suspend fun listMediaModels(type: String, scope: ChatMediaDialogScope): List<MediaJobModelOption> {
         val client = currentPairedRoutingClient() ?: throw IllegalStateException("Core disconnected")
-        if (_state.value.incognito) throw IllegalStateException("Media jobs are not private")
+        if (!scope.isCurrent(_state.value, client))
+            throw IllegalStateException("Media context changed")
         val models = client.api.listMediaJobModels(type)
-        if (currentPairedRoutingClient() !== client || _state.value.incognito)
+        if (!scope.isCurrent(_state.value, currentPairedRoutingClient()))
             throw IllegalStateException("Media context changed")
         return models
     }
 
     /** Explicit media submission, not a chat completion. The original draft
      * is not persisted as a chat message or included in the LLM context. */
-    fun submitMedia(type: String, prompt: String, sourceImage: String?, options: MediaAdvancedOptions,
-                    expectedConnection: Any?, expectedConversation: String, onAccepted: () -> Unit) {
-        val client = currentPairedRoutingClient()
-        if (!canCreateMedia() || client == null || client !== expectedConnection ||
-            _state.value.current.id != expectedConversation) {
+    internal fun submitMedia(type: String, prompt: String, sourceImage: String?, options: MediaAdvancedOptions,
+                             scope: ChatMediaDialogScope, onAccepted: () -> Unit) {
+        val client = currentPairedRoutingClient() ?: return
+        if (!scope.isCurrent(_state.value, client)) return
+        val expectedConversation = scope.conversationId
+        if (!canCreateMedia()) {
             _state.value = _state.value.copy(mediaError = container.appContext.getString(R.string.chat_media_context_changed))
             return
         }
@@ -244,8 +246,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
         val submission = Any()
         mediaSubmissionVisit = submission
+        // An explicitly admitted submission remains separate from the dialog.
+        // Its receipt still belongs only to the same composer and paired route.
         fun ownsSubmission() = mediaSubmissionVisit === submission && currentPairedRoutingClient() === client &&
-            _state.value.current.id == expectedConversation && !_state.value.incognito
+            scope.matchesRoute(_state.value, client)
         _state.value = _state.value.copy(mediaSubmitting = true, mediaError = null)
         viewModelScope.launch {
             try {

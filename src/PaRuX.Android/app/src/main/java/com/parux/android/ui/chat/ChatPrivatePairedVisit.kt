@@ -73,3 +73,28 @@ internal class ChatStopScope private constructor(
         }
     }
 }
+
+/** One ordinary media dialog; never use its callbacks for a later composer or pairing. */
+internal class ChatMediaDialogScope private constructor(
+    private val client: Any,
+    val conversationId: String,
+    private val route: Any,
+    private val composer: Any,
+) {
+    private var active = true
+    fun retire() { active = false }
+    fun matchesRoute(state: ChatUiState, currentClient: Any?): Boolean =
+        !state.incognito && currentClient === client && state.ordinaryDisplayClient?.get() === client &&
+            state.sharedRoutingVisit === route && state.attachmentComposerVisit === composer &&
+            state.current.id == conversationId
+
+    fun isCurrent(state: ChatUiState, currentClient: Any?): Boolean = active && matchesRoute(state, currentClient)
+
+    companion object {
+        fun capture(state: ChatUiState, client: Any?): ChatMediaDialogScope? {
+            val route = state.sharedRoutingVisit ?: return null
+            return ChatMediaDialogScope(client ?: return null, state.current.id, route, state.attachmentComposerVisit)
+                .takeIf { it.isCurrent(state, client) }
+        }
+    }
+}

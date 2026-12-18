@@ -118,7 +118,9 @@ fun ChatScreen(viewModel: ChatViewModel) {
     }
     // A changed chat/privacy mode or paired PC invalidates the media dialog.
     // The ordinary composer remains untouched even if submission is uncertain.
-    var showMediaDialog by remember(state.current.id, state.incognito, state.attachmentComposerVisit, localCore) { mutableStateOf(false) }
+    var mediaDialog by remember(state.current.id, state.incognito, state.sharedRoutingVisit, state.attachmentComposerVisit, localCore) {
+        mutableStateOf<ChatMediaDialogScope?>(null)
+    }
     val context = LocalContext.current
     val ordinaryListState = rememberLazyListState()
     // Scroll position is transcript metadata too. Never pass a private viewport
@@ -350,16 +352,19 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 }
                 TextButton(
                     onClick = {
-                        if (viewModel.canCreateMedia()) {
+                        val exact = ChatMediaDialogScope.capture(state, localCore)
+                        if (exact?.isCurrent(viewModel.state.value, viewModel.localCoreConnection.value) == true &&
+                            mediaDialog?.isCurrent(viewModel.state.value, viewModel.localCoreConnection.value) != true && viewModel.canCreateMedia()) {
                             viewModel.clearMediaError()
-                            showMediaDialog = true
+                            mediaDialog?.retire()
+                            mediaDialog = exact
                         }
                     },
                     enabled = localCore != null && !state.gamingMode && !state.isStreaming &&
                         !state.voiceModeEnabled && !state.mediaSubmitting && !state.isMutatingHistory,
                     modifier = Modifier.padding(horizontal = 8.dp)
                 ) { Text(stringResource(if (state.mediaSubmitting) R.string.jobs_submitting else R.string.chat_media_create)) }
-                if (!showMediaDialog) state.mediaError?.let { problem ->
+                if (mediaDialog?.isCurrent(state, localCore) != true) state.mediaError?.let { problem ->
                     Text(problem, modifier = Modifier.padding(horizontal = 12.dp),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
@@ -413,24 +418,34 @@ fun ChatScreen(viewModel: ChatViewModel) {
         }
     }
 
-    if (showMediaDialog && !state.incognito) {
-        val expectedConnection = localCore
-        val expectedConversation = state.current.id
-        val openingImage = remember(state.attachmentComposerVisit, expectedConnection) {
+    val mediaScope = mediaDialog
+    if (mediaScope != null && mediaScope.isCurrent(state, localCore)) {
+        DisposableEffect(mediaScope) { onDispose { mediaScope.retire() } }
+        val openingImage = remember(mediaScope) {
             pendingImage?.takeIf { viewModel.ownsAttachmentPickerScope(it.scope) }
         }
         CreateJobDialog(
-            onDismiss = { if (!state.mediaSubmitting) showMediaDialog = false },
+            onDismiss = {
+                if (mediaDialog === mediaScope && !viewModel.state.value.mediaSubmitting) {
+                    mediaScope.retire()
+                    mediaDialog = null
+                }
+            },
             onCreate = { type, prompt, sourceImage, options ->
-                if (openingImage == null || viewModel.ownsAttachmentPickerScope(openingImage.scope)) {
-                    viewModel.submitMedia(type, prompt, sourceImage, options,
-                        expectedConnection, expectedConversation, onAccepted = { showMediaDialog = false })
+                if (mediaDialog === mediaScope && (openingImage == null || viewModel.ownsAttachmentPickerScope(openingImage.scope))) {
+                    viewModel.submitMedia(type, prompt, sourceImage, options, mediaScope, onAccepted = {
+                        if (mediaDialog === mediaScope &&
+                            mediaScope.isCurrent(viewModel.state.value, viewModel.localCoreConnection.value)) {
+                            mediaScope.retire()
+                            mediaDialog = null
+                        }
+                    })
                 }
             },
             isSubmitting = state.mediaSubmitting,
             submissionError = state.mediaError,
-            connectionKey = expectedConnection,
-            loadModels = viewModel::listMediaModels,
+            connectionKey = mediaScope,
+            loadModels = { type -> viewModel.listMediaModels(type, mediaScope) },
             initialPrompt = composerText,
             initialImageBase64 = openingImage?.value?.base64Data,
             submissionHint = stringResource(R.string.chat_media_separate_job)

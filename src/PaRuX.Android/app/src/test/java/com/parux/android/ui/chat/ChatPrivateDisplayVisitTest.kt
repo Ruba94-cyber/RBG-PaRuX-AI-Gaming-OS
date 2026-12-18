@@ -2,6 +2,7 @@ package com.parux.android.ui.chat
 
 import java.io.File
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -143,5 +144,60 @@ class ChatStopScopeTest {
             .substringBefore("    fun stopGeneration()")
         assertTrue(gate.contains("!container.ownsCurrentClient(client) || !scope.isCurrent(_state.value, client)"))
         assertTrue(gate.indexOf("scope.isCurrent") < gate.indexOf("stopGeneration()"))
+    }
+}
+
+class ChatMediaDialogScopeTest {
+    private val client = Any()
+    private val state = ChatUiState(ordinaryDisplayClient = java.lang.ref.WeakReference(client))
+
+    @Test
+    fun dialog_cannot_rebind_after_same_conversation_or_pairing_changes() {
+        val review = ChatMediaDialogScope.capture(state, client)!!
+        assertTrue(review.isCurrent(state, client))
+        assertFalse(review.isCurrent(state.copy(attachmentComposerVisit = Any()), client))
+        assertFalse(review.isCurrent(state.copy(sharedRoutingVisit = Any()), client))
+        assertFalse(review.isCurrent(state.copy(incognito = true), client))
+        assertFalse(review.isCurrent(state, Any()))
+        assertFalse(review.isCurrent(state.copy(ordinaryDisplayClient = null), client))
+        assertNull(ChatMediaDialogScope.capture(state, null))
+        assertNull(ChatMediaDialogScope.capture(state.copy(incognito = true), client))
+    }
+
+    @Test
+    fun retired_dialog_cannot_admit_new_work_but_an_exact_admitted_submission_can_settle() {
+        val review = ChatMediaDialogScope.capture(state, client)!!
+        review.retire()
+        assertFalse(review.isCurrent(state, client))
+        assertTrue(review.matchesRoute(state, client))
+        assertFalse(review.matchesRoute(state.copy(attachmentComposerVisit = Any()), client))
+    }
+
+    @Test
+    fun preview_callbacks_and_model_read_use_the_exact_dialog_scope_not_the_latest_pairing() {
+        val path = "src/PaRuX.Android/app/src/main/java/com/parux/android/ui/chat/"
+        fun read(name: String): String {
+            var root: java.io.File? = java.io.File(System.getProperty("user.dir") ?: error("No working directory"))
+            while (root != null) {
+                val file = java.io.File(root, path + name)
+                if (file.isFile) return file.readText()
+                root = root.parentFile
+            }
+            error("Missing source")
+        }
+        val view = read("ChatScreen.kt")
+        assertTrue(view.contains("DisposableEffect(mediaScope) { onDispose { mediaScope.retire() } }"))
+        assertTrue(view.contains("val exact = ChatMediaDialogScope.capture(state, localCore)"))
+        assertTrue(view.contains("if (mediaDialog === mediaScope"))
+        assertTrue(view.contains("loadModels = { type -> viewModel.listMediaModels(type, mediaScope) }"))
+        val model = read("ChatViewModel.kt")
+        val list = model.substringAfter("internal suspend fun listMediaModels").substringBefore("fun submitMedia")
+        val request = list.indexOf("client.api.listMediaJobModels(type)")
+        assertTrue(request > list.indexOf("!scope.isCurrent(_state.value, client)"))
+        assertTrue(list.indexOf("!scope.isCurrent(_state.value, currentPairedRoutingClient())") > request)
+        val submit = model.substringAfter("internal fun submitMedia").substringBefore("fun receiptMatchesConnection")
+        assertTrue(submit.indexOf("if (!scope.isCurrent(_state.value, client)) return") in
+            0 until submit.indexOf("val request = try"))
+        assertTrue(submit.contains("scope.matchesRoute(_state.value, client)"))
     }
 }

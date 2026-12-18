@@ -1,3 +1,9 @@
+## 2026-12-18 — Keep Android media dialog actions inside the exact ordinary visit
+
+Create Media list and submit callbacks now require the same bound ordinary route, composer, conversation and paired client. A retired view or private-mode round trip cannot rebind the dialog. An already authorized result can settle only on its original route. Kotlin exact scope and view checks passed 11/11 vs 10/11 with prior view/model; four whole files parsed and release-plan contracts passed 7/7. No APK, physical devices, actual media jobs, providers or files were used.
+
+Base `bb9de4776`.
+
 ## 2026-12-18 — Bind aggregate measured phases to their exact TRX case window
 
 The existing semantic index evidence rejects measured phase totals longer than the exact admitted case duration, without rounding away a submillisecond contradiction or overflowing large counters. Zero and exact equality remain valid. The full isolated PowerShell fixture suite passed 81/81 including five new checks; exact base accepted the contradicted duration. Both scripts parsed and release-plan contracts passed 7/7. No actual 50k benchmark, native LSP, VSTest, UI or hardware ran.
