@@ -3544,6 +3544,7 @@ namespace PaRuX.Views
                     return;
                 }
 
+                string? reviewedCapability = _candidateUtilityPolicy.Policy.Capability;
                 var request = new CandidateUtilityComparisonRequest(candidateKey, reviewedPairTarget!.LocalFile.FileName)
                 {
                     ReviewedPublisherSha256 = reviewedPairTarget.Sha256,
@@ -3567,7 +3568,14 @@ namespace PaRuX.Views
                         : "No comparison winner: Core did not confirm the reviewed file. No speed is available.";
                     return;
                 }
-                bool marginMet = exactReply && string.Equals(response.Disposition, "CandidateMeetsReferenceMargin", StringComparison.Ordinal);
+                bool marginMet = ModelDiscoverPolicy.IsPositivePairEvidence(response, request, reviewedCapability);
+                if (!noWinner && !marginMet)
+                {
+                    _candidateUtilityResultMessages[candidateKey] = StartItalian
+                        ? "Confronto non disponibile: Core non ha confermato i criteri esaminati. Nessuna azione sui modelli."
+                        : "Comparison unavailable: Core did not confirm the reviewed policy result. No model action occurred.";
+                    return;
+                }
                 DateTimeOffset checkedUtc = DateTimeOffset.UtcNow;
                 string? latencyExplanation = exactReply && noWinner
                     ? ModelDiscoverPolicy.VerifiedPairLatencyExplanation(response.ReasonCode, response.DecodeSpeed, checkedUtc, StartItalian)

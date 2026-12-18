@@ -825,6 +825,17 @@ public static class ModelDiscoverPolicy
         };
     }
 
+    // A pin confirms the file, not the policy result. These declarations must
+    // all describe the same positive pair before displaying or reviewing it.
+    internal static bool IsPositivePairEvidence(CandidateUtilityComparisonResponse response,
+        CandidateUtilityComparisonRequest request, string? reviewedCapability) =>
+        !string.IsNullOrEmpty(reviewedCapability) && response.Capability == reviewedCapability
+        && response is { Disposition: "CandidateMeetsReferenceMargin", ReasonCode: "candidate_meets_reference_margin",
+            Interpretation: "configured_policy_margin_met_requires_human_review", RequiresHumanReview: true,
+            IsRecommendation: false, PromotionPerformed: false, RoutingChanged: false, EvidenceRecovery: null }
+        && response.ReviewedPublisherPin is { } reviewed
+        && reviewed == CandidateUtilityReviewedPublisherPin.FromRequest(request);
+
     /// <summary>Shows only a complete Core-scoped pair. The speed order never determines a policy winner.</summary>
     public static string? VerifiedPairSpeedText(CandidateDecodeSpeedComparison? speed,
         DateTimeOffset checkedUtc, bool italian)

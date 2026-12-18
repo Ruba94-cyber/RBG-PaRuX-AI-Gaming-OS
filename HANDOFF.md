@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: reject contradictory Advanced comparison receipts
+
+A reviewed file pin alone is insufficient to render a positive policy margin or fetch review evidence. Capability and canonical result, reason, interpretation and authority must agree; ordinary NoWinner remains available. Independent exact managed presentation policy: 9/9 vs 4/9 comparable prior guard. Live Core, native UI, candidate custody, promotion and AUTO NOT RUN.
+
+Base `5597a8db9`.
+
 ## 2026-12-18 — BIC-13: reobserve the Gallery video source before presenting a thumbnail
 
 Both cache-hit and newly extracted thumbnail paths now reobserve the source after awaited work. The managed policy refuses replaced/deleted metadata and does not claim cryptographic byte custody. Root replay of exact policy with disposable local files: 9/9 (8/9 comparable prior behavior). Native WinUI, Windows thumbnail provider and actual decoder NOT RUN.

@@ -1298,6 +1298,45 @@ public sealed class ModelDiscoverPolicyTests
         Assert.Contains("esito della valutazione", italian);
     }
 
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("other capability", false)]
+    [InlineData("missing capability", false)]
+    [InlineData("other reason", false)]
+    [InlineData("other interpretation", false)]
+    [InlineData("different pin", false)]
+    [InlineData("different disposition", false)]
+    [InlineData("unexpected recovery", false)]
+    [InlineData("action authority", false)]
+    public void A_positive_pair_requires_one_consistent_reviewed_policy_result(string variant, bool expected)
+    {
+        const string capability = "general_chat";
+        var request = new CandidateUtilityComparisonRequest(new string('f', 64), "reviewed.gguf")
+        {
+            ReviewedPublisherSha256 = new string('a', 64), ReviewedPublisherSizeBytes = 1024
+        };
+        var exact = new CandidateUtilityComparisonResponse("CandidateMeetsReferenceMargin",
+            "candidate_meets_reference_margin", capability, true, false, false, false,
+            "configured_policy_margin_met_requires_human_review")
+        {
+            ReviewedPublisherPin = CandidateUtilityReviewedPublisherPin.FromRequest(request)
+        };
+        Assert.NotNull(exact.ReviewedPublisherPin);
+        var received = variant switch
+        {
+            "other capability" => exact with { Capability = "coding" },
+            "missing capability" => exact with { Capability = null },
+            "other reason" => exact with { ReasonCode = "quality_insufficient_runs" },
+            "other interpretation" => exact with { Interpretation = "no_candidate_recommendation" },
+            "different pin" => exact with { ReviewedPublisherPin = new(new string('b', 64), 1024) },
+            "different disposition" => exact with { Disposition = "NoWinner" },
+            "unexpected recovery" => exact with { EvidenceRecovery = new("challenger", "fresh_quality_runs") },
+            "action authority" => exact with { RoutingChanged = true },
+            _ => exact
+        };
+        Assert.Equal(expected, ModelDiscoverPolicy.IsPositivePairEvidence(received, request, capability));
+    }
+
     [Fact]
     public void Verified_pair_speed_is_not_shown_without_complete_consistent_evidence()
     {
