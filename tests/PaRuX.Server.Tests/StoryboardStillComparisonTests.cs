@@ -131,6 +131,25 @@ public sealed class StoryboardStillComparisonTests
         Assert.DoesNotContain("HistoryStore.Save", comparison);
     }
 
+    [Fact]
+    public void The_read_only_comparison_does_not_consume_a_retyped_draft()
+    {
+        string view = ReadFile("Views", "ChatView.StoryboardStillComparison.cs");
+        int capture = view.IndexOf("var composerVisit = _boundAttachmentVisit;", StringComparison.Ordinal);
+        int subscribe = view.IndexOf("InputBox.TextChanged += ObserveDraftChange;", StringComparison.Ordinal);
+        int imageRead = view.IndexOf("await StoryboardStillComparison.ReadVerifiedAsync(accepted.First", StringComparison.Ordinal);
+        int show = view.IndexOf("await dialog.ShowAsync();", StringComparison.Ordinal);
+        int clear = view.IndexOf("ChatDraftCoordinator.Current.ClearDraft(owner.Id);", StringComparison.Ordinal);
+        int cleanup = view.IndexOf("InputBox.TextChanged -= ObserveDraftChange;", StringComparison.Ordinal);
+        Assert.True(capture >= 0 && capture < subscribe && subscribe < imageRead
+            && imageRead < show && show < clear && clear < cleanup);
+        Assert.Contains("=> draftChanged = true;", view[capture..subscribe]);
+        Assert.Contains("!draftChanged && Current() && OwnsComposerVisit(owner, composerVisit)", view[capture..subscribe]);
+        Assert.Contains("InputBox.Text == command && _pendingAttachments.Count == 0", view[capture..subscribe]);
+        Assert.Contains("if (OwnsUnchangedDraft())", view[show..clear]);
+        Assert.Contains("finally", view[clear..cleanup]);
+    }
+
     [Theory]
     [InlineData("Compare the pinned character reference with storyboard scene 2.", 2)]
     [InlineData("Confronta il riferimento fissato del personaggio con la scena 2 dello storyboard", 2)]

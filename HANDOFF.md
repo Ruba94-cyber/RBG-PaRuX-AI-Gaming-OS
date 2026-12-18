@@ -1,3 +1,9 @@
+## 2026-12-18 — Keep a newer identical composer draft after still comparison
+
+The existing read-only still comparison clears only the unchanged command from the exact composer visit. An edit followed by the same text, a changed composer or stale ownership preserves the newer draft. Seven exact scoped cases passed vs four on base, both C# files parsed cleanly and release-plan contracts passed 7/7. No native WinUI, rendered media, saved history or file writes ran.
+
+Base `5a6ed0ffe`.
+
 ## 2026-12-18 — Refuse contradictory saved historical quality evidence
 
 The exact prepared-evidence view will not accept an empty or entirely passing counted cohort if its latest same-scope quality attempt did not pass. Missing accounting and coherent records remain readable. The source-linked presenter, DTOs and assertions passed 36/36 vs 33/36 on base; complete changed C# compiled in the scoped harness and release-plan contracts passed 7/7. No full build, runtime, native UI or hardware evaluation ran.

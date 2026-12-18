@@ -25,6 +25,7 @@ public sealed partial class ChatView
         var session = ChatSession.Current;
         long limit = ChatSession.CharacterImageLimit;
         if (visit is null || !visit.IsCurrent || XamlRoot is not { } root) return;
+        var composerVisit = _boundAttachmentVisit;
         var accepted = StoryboardStillComparison.Capture(owner, selection, limit);
         if (accepted is null)
         {
@@ -72,7 +73,15 @@ public sealed partial class ChatView
             else DispatcherQueue.TryEnqueue(Check);
         }
 
+        // The comparison may outlive edits to the composer. Matching text
+        // alone cannot identify the original draft after an A-to-B-to-A edit.
+        bool draftChanged = false;
+        void ObserveDraftChange(object sender, TextChangedEventArgs args) => draftChanged = true;
+        bool OwnsUnchangedDraft() => !draftChanged && Current() && OwnsComposerVisit(owner, composerVisit)
+            && InputBox.Text == command && _pendingAttachments.Count == 0;
+
         _storyStillComparisonActive = true;
+        InputBox.TextChanged += ObserveDraftChange;
         visit.ReleaseOnRetire(RetireView);
         session.MessageAdded += StoryChanged;
         session.MessageUpdated += StoryChanged;
@@ -122,7 +131,7 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(dialog, "Chat_StoryboardStillComparison");
             if (!Current()) return;
             await dialog.ShowAsync();
-            if (Current() && InputBox.Text == command && _pendingAttachments.Count == 0)
+            if (OwnsUnchangedDraft())
             {
                 ChatDraftCoordinator.Current.ClearDraft(owner.Id);
                 InputBox.Text = string.Empty;
@@ -139,6 +148,7 @@ public sealed partial class ChatView
         }
         finally
         {
+            InputBox.TextChanged -= ObserveDraftChange;
             session.MessageUpdated -= StoryChanged;
             session.MessageAdded -= StoryChanged;
             _storyStillComparisonActive = false;
