@@ -1,3 +1,9 @@
+## 2026-12-18 — PRX-AUTO: refuse malformed saved goals before preview and enqueue
+
+The normal saved workflow and draft paths now share goal encoding checks, including per-step previews. Independent exact editor and contracts replay: 28/28 versus 26/28 on the starting code. Native WinUI, live Core and workflow execution NOT RUN.
+
+Base `e098f2a06`.
+
 ## 2026-12-18 — BIC-11: refuse nonpositive exact input token counts
 
 The input-count API falls back to the existing estimate and basis when the runtime returns zero or a negative number. Independent exact endpoint extraction with in-memory ASP.NET response: 10/10 versus 8/10. Real tokenizer, provider and Windows NOT RUN.

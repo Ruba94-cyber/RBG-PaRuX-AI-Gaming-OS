@@ -551,7 +551,7 @@ internal static class WorkflowStepEditor
         {
             var step = steps[index];
             string input = WorkflowRunExpansion.NormalizeInput(runInput);
-            if (!CanEncodeLiteralText(input)) return null;
+            if (!CanEncodeLiteralText(input) || !CanEncodeLiteralText(step.Goal)) return null;
             string expanded = WorkflowRunExpansion.ExpandGoal(step.Goal, input, out int substitutions).Trim();
             return expanded.Length == 0 ? null
                 : new(step.Name, expanded, step.Role, Array.AsReadOnly(step.DependsOnStepIndexes.Distinct().ToArray()), substitutions);
@@ -738,7 +738,7 @@ internal static class WorkflowStepEditor
         for (int i = 0; i < steps.Count; i++)
         {
             if (steps[i] is not { Goal: { Length: <= MaximumGoalCharacters } goal } ||
-                string.IsNullOrWhiteSpace(goal) || (draft && !CanEncodeLiteralText(goal)))
+                string.IsNullOrWhiteSpace(goal) || !CanEncodeLiteralText(goal))
                 return draft ? (italian ? $"Controlla l’obiettivo del passaggio {i + 1}." : $"Check the goal for step {i + 1}.")
                     : (italian ? $"L’obiettivo salvato del passaggio {i + 1} non è valido."
                         : $"Step {i + 1} has an invalid saved goal.");

@@ -234,6 +234,24 @@ public sealed class WorkflowRunInputPreflightTests
             WorkflowStepEditor.ReviewRunInputIssue(workflow, input, italian));
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void Saved_goal_with_unmatched_surrogate_is_not_reviewable(bool high, bool italian)
+    {
+        var workflow = new WorkflowDto
+        {
+            Steps = [new() { Goal = "Review {{input}}." },
+                new() { Goal = "Invalid " + (char)(high ? 0xD800 : 0xDC00) }]
+        };
+        Assert.NotNull(WorkflowStepEditor.PreviewRunStep(workflow, 0, "ordinary input"));
+        Assert.Null(WorkflowStepEditor.PreviewRunStep(workflow, 1, "ordinary input"));
+        string expected = italian ? "L’obiettivo salvato del passaggio 2 non è valido."
+            : "Step 2 has an invalid saved goal.";
+        Assert.Equal(expected, WorkflowStepEditor.ReviewRunInputIssue(workflow, "ordinary input", italian));
+        Assert.Equal(expected, WorkflowStepEditor.ReviewRunInputOverview(workflow, "ordinary input", italian));
+    }
+
     [Fact]
     public void Preserves_exact_supplementary_characters_and_literal_replacement_character()
     {
