@@ -834,6 +834,29 @@ public sealed class ModelDiscoverPolicyTests
     }
 
     [Theory]
+    [InlineData("length")]
+    [InlineData("unknown time zone")]
+    [InlineData("epoch time")]
+    [InlineData("path")]
+    public void Speed_and_shortlist_refuse_unusable_local_file_observations(string missing)
+    {
+        var (entry, model, candidate) = SpeedFixture();
+        Assert.NotNull(ModelDiscoverPolicy.BindVerifiedSpeed(entry, [model], [candidate]));
+        Assert.NotNull(ModelDiscoverPolicy.BindShortlistChallenger(candidate, model.FileName, [model]));
+        if (missing == "length")
+            candidate.DeclaredSizeBytes = model.Provenance!.SizeBytes = model.SizeBytes = 0;
+        if (missing == "unknown time zone")
+            model.Provenance!.FileLastWriteUtc = model.LastWriteTimeUtc =
+                DateTime.SpecifyKind(model.LastWriteTimeUtc, DateTimeKind.Unspecified);
+        if (missing == "epoch time")
+            model.Provenance!.FileLastWriteUtc = model.LastWriteTimeUtc = DateTime.UnixEpoch;
+        if (missing == "path") model.FilePath = " ";
+        var binding = new DiscoverLocalFile(model.FileName, model.FilePath, model.SizeBytes, model.LastWriteTimeUtc);
+        Assert.Null(ModelDiscoverPolicy.BindVerifiedSpeed(entry with { LocalFile = binding }, [model], [candidate]));
+        Assert.Null(ModelDiscoverPolicy.BindShortlistChallenger(candidate, model.FileName, [model]));
+    }
+
+    [Theory]
     [InlineData("weights/model.gguf", "model.gguf", true)]
     [InlineData("weights/drafting/model.gguf", "model.gguf", true)]
     [InlineData("weights/draft/model.gguf", "model.gguf", false)]

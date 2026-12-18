@@ -470,7 +470,7 @@ public static class ModelDiscoverPolicy
         if (!entry.Installed || entry.SourceKind != "installed" || entry.Task != DiscoverTask.Chat
             || entry.BackendStatus != "ready" || !IsRunnable(entry.Fit) || entry.LocalFile is not { } binding
             || candidates is null || ResolveBoundInstalledFile(binding, inventory) is not { SplitSet: null } local
-            || local.Provenance is not { IntegrityStatus: "verified" } pin
+            || !HasObservedManagedWeight(local) || local.Provenance is not { IntegrityStatus: "verified" } pin
             || !SafeShortlistFileName(local.FileName) || !GgufFileNaming.IsSinglePrimaryTextWeight(local.FileName)
             || string.IsNullOrEmpty(pin.RepoFilePath) || !GgufFileNaming.IsSinglePrimaryTextWeight(pin.RepoFilePath)
             || !string.Equals(pin.RepoFilePath.Split('/')[^1], local.FileName, StringComparison.Ordinal)
@@ -536,6 +536,10 @@ public static class ModelDiscoverPolicy
                 && status.PerformanceWorkloadVersion == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion);
     }
 
+    private static bool HasObservedManagedWeight(ManagedModelInfo local) =>
+        local.SizeBytes > 0 && !string.IsNullOrWhiteSpace(local.FilePath)
+        && local.LastWriteTimeUtc.Kind == DateTimeKind.Utc && local.LastWriteTimeUtc > DateTime.UnixEpoch;
+
     private static bool SafeShortlistFileName(string name) =>
         name is { Length: > 5 and <= 240 } && name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
         && !name.Any(c => c is '/' or '\\' or ':' || char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format);
@@ -554,7 +558,7 @@ public static class ModelDiscoverPolicy
         var matches = inventory.Where(file => string.Equals(file.FileName, fileName, StringComparison.OrdinalIgnoreCase))
             .Take(2).ToArray();
         if (matches.Length != 1 || matches[0] is not { SplitSet: null, Provenance: { IntegrityStatus: "verified" } pin } local
-            || local.FileName != fileName || local.SizeBytes <= 0 || string.IsNullOrWhiteSpace(local.FilePath)
+            || local.FileName != fileName || !HasObservedManagedWeight(local)
             || pin.SizeBytes != local.SizeBytes || pin.FileLastWriteUtc != local.LastWriteTimeUtc
             || candidate.DeclaredSizeBytes != local.SizeBytes || candidate.DeclaredSha256 != pin.ExpectedSha256
             || pin.ExpectedSha256 != pin.ComputedSha256 || candidate.PinnedUrl != pin.PinnedSourceUrl

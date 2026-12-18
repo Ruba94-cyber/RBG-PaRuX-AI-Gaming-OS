@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: require a usable local model observation
+
+Discover speed and shortlist share the local observation check before accepting a managed model pin. Independent source-linked Model Discover policy replay: 296/296 versus 292/296 at the start. No provider, native profiling, exact Use or AUTO run.
+
+Base `f2faf7f0b`.
+
 ## 2026-12-18 — BIC-09: opt-in case-insensitive saved diff search
 
 The saved diff viewer adds a local Ignore case option that clears old results and preserves selected file, side, page binding and original lines. Independent source-linked replay: 91/91; prior exact parser with compatible inert UI fixture: 90/91. Native WinUI, project files and Apply NOT RUN.
