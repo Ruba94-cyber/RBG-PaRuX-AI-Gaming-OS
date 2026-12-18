@@ -118,10 +118,10 @@ internal sealed class ModelDiscoveryService
             ModelDiscoveryCatalog current = _store.Load();
             if (internetSwitchOffToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
                 return CancelledByInternet(current);
-            if (_isGamingActive?.Invoke() == true)
-                return explicitRepositoryIds is null
-                    ? Result("skipped", current, "gaming_active")
-                    : Result("refused", current, "gaming_active", GamingPausedMessage);
+            ModelDiscoveryRefreshResult PausedByGaming() => explicitRepositoryIds is null
+                ? Result("skipped", current, "gaming_active")
+                : Result("refused", current, "gaming_active", GamingPausedMessage);
+            if (_isGamingActive?.Invoke() == true) return PausedByGaming();
             if (ModelNetworkPolicy.IsOffline())
                 return Result("offline", current, "offline_mode", "Offline mode is active; using cached catalog.");
 
@@ -143,6 +143,7 @@ internal sealed class ModelDiscoveryService
                 if (internetSwitchOffToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
                     return CancelledByInternet(current);
                 cancellationToken.ThrowIfCancellationRequested();
+                if (_isGamingActive?.Invoke() == true) return PausedByGaming();
                 if (timeout.IsCancellationRequested) throw new ModelDiscoveryFetchException("timeout");
                 var previous = current.Candidates.ToDictionary(candidate => candidate.Key, StringComparer.Ordinal);
                 var nextCandidates = new Dictionary<string, ModelDiscoveryCandidate>(StringComparer.Ordinal);
@@ -291,6 +292,9 @@ internal sealed class ModelDiscoveryService
                 // A response is not a fresh catalogue observation if its clock
                 // can no longer attest the start of this exact request.
                 if (!CompletionClockConfirms(now)) return UnconfirmedClock(current);
+                // An in-flight provider may finish after Gaming starts. Do not
+                // publish its results or consume the next refresh window.
+                if (_isGamingActive?.Invoke() == true) return PausedByGaming();
                 _store.Save(updated);
                 if (bounded is { UnavailableCohorts.Count: > 0 })
                 {
@@ -307,7 +311,7 @@ internal sealed class ModelDiscoveryService
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                if (CompletionClockConfirms(now))
+                if (CompletionClockConfirms(now) && _isGamingActive?.Invoke() != true)
                 {
                     current.LastAttemptUtc = now;
                     current.LastErrorCode = "cancelled";
@@ -329,6 +333,7 @@ internal sealed class ModelDiscoveryService
                 if (internetSwitchOffToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
                     return CancelledByInternet(current);
                 if (!CompletionClockConfirms(now)) return UnconfirmedClock(current);
+                if (_isGamingActive?.Invoke() == true) return PausedByGaming();
                 string code = ex is ModelDiscoveryFetchException failure ? failure.Code
                     : ex is OperationCanceledException ? "timeout" : ex is HttpRequestException ? "network_unavailable"
                     : "invalid_feed";

@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: pause discovery result publication when Gaming becomes active
+
+Gaming is reobserved after provider completion and immediately before successful publication; refused/failure/cancellation branches do not touch cooldown while Gaming is observed active. This does not recall an already-admitted request. Independent actual discovery service and JSON store replay: 9/9 vs 4/9 exact base. Native Gaming, actual publisher/HTTP, SHA-at-Use and AUTO NOT RUN.
+
+Base `8f7e71a9f`.
+
 ## 2026-12-18 — BIC-07: isolate concurrent MSI staging attempts and retain prior verified output
 
 Each attempt reserves one random sibling with CreateNew and cleans only its own pending file. The signed verifier and final name stay unchanged, and cancellation is rechecked after verification before replacement. Independent exact extracted staging and real portable-file/digest fixture replay: 5/5 vs 2/5 exact base behavior. Native Windows sharing, live HTTP, MSI elevation/install/signing and release NOT RUN.

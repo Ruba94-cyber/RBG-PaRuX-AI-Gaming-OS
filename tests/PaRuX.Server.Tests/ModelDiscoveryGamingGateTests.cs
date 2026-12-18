@@ -86,6 +86,73 @@ public sealed class ModelDiscoveryGamingGateTests : IDisposable
         Assert.Equal(due, store.Load().LastSuccessUtc);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Refresh_completed_during_gaming_preserves_catalog_and_retry_window(bool explicitLookup, bool failed)
+    {
+        var store = new ModelDiscoveryCatalogStore(_directory);
+        ModelDiscoveryCatalog before = SeedCatalog(store);
+        var provider = new PendingProvider();
+        Action afterProvider = () => _gamingActive = true;
+        provider.BeforeCompletion = afterProvider;
+        provider.Failed = failed;
+        var service = new ModelDiscoveryService(provider, store, () => _now, () => _gamingActive) { GroupNoticeRoot = _directory };
+
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Task<ModelDiscoveryRefreshResult> pending = explicitLookup
+            ? service.RefreshExplicitAsync(new() { RepositoryIds = ["alice/model-2"] }, limit.Token)
+            : service.RefreshAsync(limit.Token);
+        Assert.Equal(1, provider.Calls);
+        Assert.False(pending.IsCompleted);
+        provider.Complete.TrySetResult([Candidate(2)]);
+
+        var result = await pending.WaitAsync(limit.Token);
+        Assert.Equal(explicitLookup ? "refused" : "skipped", result.Outcome);
+        Assert.Equal("gaming_active", result.ReasonCode);
+        AssertCatalogUnchanged(before, store.Load());
+    }
+
+    [Fact]
+    public async Task Refresh_reobserves_gaming_at_publication_after_clock_admission()
+    {
+        var store = new ModelDiscoveryCatalogStore(_directory);
+        ModelDiscoveryCatalog before = SeedCatalog(store);
+        var provider = new CountingProvider(Candidate(2));
+        int clockReads = 0;
+        var service = new ModelDiscoveryService(provider, store,
+            () => { if (++clockReads == 2) _gamingActive = true; return _now; },
+            () => _gamingActive) { GroupNoticeRoot = _directory };
+
+        var result = await service.RefreshAsync(CancellationToken.None);
+        Assert.Equal(2, clockReads);
+        Assert.Equal("gaming_active", result.ReasonCode);
+        AssertCatalogUnchanged(before, store.Load());
+    }
+
+    private sealed class PendingProvider : IModelDiscoveryProvider, IExplicitModelDiscoveryProvider
+    {
+        internal TaskCompletionSource<IReadOnlyList<ModelDiscoveryCandidate>> Complete { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int Calls { get; private set; }
+        internal bool Failed { get; set; }
+        internal Action? BeforeCompletion { get; set; }
+
+        public async Task<IReadOnlyList<ModelDiscoveryCandidate>> DiscoverAsync(CancellationToken cancellationToken)
+        {
+            Calls++;
+            var rows = await Complete.Task.WaitAsync(cancellationToken);
+            BeforeCompletion?.Invoke();
+            if (Failed) throw new HttpRequestException("inert fixture");
+            return rows;
+        }
+
+        public Task<IReadOnlyList<ModelDiscoveryCandidate>> DiscoverExplicitAsync(
+            IReadOnlyList<string> repositoryIds, CancellationToken cancellationToken) => DiscoverAsync(cancellationToken);
+    }
+
     [Fact]
     public async Task Discovery_refresh_does_not_dispatch_evaluation_or_download_work()
     {
@@ -106,7 +173,7 @@ public sealed class ModelDiscoveryGamingGateTests : IDisposable
     }
 
     private ModelDiscoveryService CreateService(CountingProvider provider, ModelDiscoveryCatalogStore store) =>
-        new(provider, store, () => _now, () => _gamingActive);
+        new(provider, store, () => _now, () => _gamingActive) { GroupNoticeRoot = _directory };
 
     private ModelDiscoveryCatalog SeedCatalog(ModelDiscoveryCatalogStore store)
     {
