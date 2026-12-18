@@ -1,3 +1,9 @@
+## 2026-12-18 — Corporate audit: record project mutation outcomes
+
+Exact Corporate middleware and ASP.NET route contexts verified 28/28 focused checks versus 23/28 on the base, including existing Chat and media decisions. Only fixed outcome details are logged. Full Core host, real audit storage, project execution and Windows NOT RUN.
+
+Base `5005200eb`.
+
 ## 2026-12-18 — BIC-10: index spaced Java and Kotlin explicit imports
 
 Exact qualified imports with horizontal dot spacing now resolve to the existing owner; Kotlin aliases, case, malformed syntax and excluded package wildcards retain existing behavior. Topology-only refresh preserves IDs and manual links. Actual index and isolated SQLite replay: 32/32 versus 30/32. Native editor, LSP, 50k benchmark and full build NOT RUN.

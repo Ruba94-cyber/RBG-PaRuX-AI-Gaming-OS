@@ -116,6 +116,10 @@ internal static class CorporateAuditMiddleware
         ["POST /api/v1/automations/{id}/enabled"] = "automation.policy.request",
         ["DELETE /api/v1/automations/{id}"] = "automation.delete.request",
         ["POST /api/v1/automations/tick"] = "automation.tick.request",
+        // Project orchestration mutations, never goals, repository roots or task contents.
+        ["POST /api/v1/projects"] = "automation.project.create.request",
+        ["POST /api/v1/projects/desktop"] = "automation.project.create_desktop.request",
+        ["POST /api/v1/projects/{projectId}/tasks"] = "automation.project.attach_task.request",
         // User-owned media workflow registry changes, never graph contents or execution.
         ["POST /api/v1/media/workflows"] = "workflow.media.import.request",
         ["DELETE /api/v1/media/workflows/{id}"] = "workflow.media.delete.request",
