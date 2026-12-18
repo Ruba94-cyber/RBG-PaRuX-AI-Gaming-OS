@@ -34,13 +34,7 @@ internal sealed class SimpleTrendingReview
 
     internal static DateTime? CurrentObservation(ModelDiscoveryCatalog? catalog, DateTime nowUtc)
     {
-        // Simple accepts only the explicit broad-observation stamp. An exact lookup
-        // or a failed broad refresh cannot validate current Trending membership.
-        return catalog is { BroadRefreshFailed: false, LastErrorCode: null,
-                LastBroadSuccessUtc: { Kind: DateTimeKind.Utc } observation }
-            && nowUtc.Kind == DateTimeKind.Utc && observation > DateTime.UnixEpoch
-            && observation <= nowUtc && nowUtc - observation <= TimeSpan.FromHours(24)
-            ? observation : null;
+        return ModelDiscoveryObservation.CurrentBroadObservation(catalog, nowUtc);
     }
 
     internal static SimpleTrendingReview? Capture(ModelDiscoveryCatalog? catalog, DateTime nowUtc,

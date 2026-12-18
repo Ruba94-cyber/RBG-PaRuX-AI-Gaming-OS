@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: show verified publisher order in Trending
+
+Advanced Model Hub Trending ranks exact current observations by publisher feed position. Stale, failed, unranked and legacy rows never acquire a fabricated rank. Other views, Simple decisions and authorities remain unchanged. Exact pager and cohort replay: 44/44 versus 43/44. Live publisher, WinUI and AUTO NOT RUN.
+
+Base `ff92ca1e0`.
+
 ## 2026-12-18 — Incognito: block OkHttp replay of a private prompt
 
 The Android private request preserves its content type, size and body while forbidding post-send library replay. Exact production Kotlin plus OkHttp 4.12 on synthetic loopback: 16/16 versus 14/16; a private HTTP 503 with Retry-After zero transmitted once, ordinary positive control still retried. App-level connection routing is unchanged. Android device, paired PC and Windows native NOT RUN.

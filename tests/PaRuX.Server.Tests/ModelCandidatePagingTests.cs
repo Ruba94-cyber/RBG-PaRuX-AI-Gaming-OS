@@ -52,6 +52,49 @@ public sealed class ModelCandidatePagingTests
         Assert.Equal((0, 0, false, false), (empty.First, empty.Last, empty.CanGoBack, empty.CanGoNext));
     }
 
+    [Theory]
+    [InlineData("fresh", true)]
+    [InlineData("expired", false)]
+    [InlineData("failed", false)]
+    [InlineData("exact-only", false)]
+    [InlineData("display-stale", false)]
+    public void Trending_pages_use_only_current_publisher_positions(string scenario, bool ranked)
+    {
+        var rows = Rows(54);
+        DateTime observed = new(2026, 12, 12, 12, 0, 0, DateTimeKind.Utc);
+        foreach (var row in rows)
+        {
+            row.DiscoveryCohorts = ["trending"];
+            row.LastSeenUtc = observed;
+        }
+        rows[52].TrendingFeedPosition = 1;
+        rows[53].TrendingFeedPosition = 2;
+        rows[51].TrendingFeedPosition = 1; // Different files may share a publisher rank.
+        rows[50].TrendingFeedPosition = 1;
+        rows[50].LastSeenUtc = observed.AddMinutes(-1);
+        rows[49].TrendingFeedPosition = 1;
+        rows[49].Provider = "other";
+        rows[48].TrendingFeedPosition = ModelDiscoveryCandidate.MaximumTrendingFeedPosition + 1;
+        var catalog = new ModelDiscoveryCatalog
+        {
+            Candidates = rows.ToList(), LastSuccessUtc = observed,
+            LastBroadSuccessUtc = scenario == "exact-only" ? null : observed,
+            BroadRefreshFailed = scenario == "failed"
+        };
+        DateTime now = observed.AddHours(scenario == "expired" ? 25 : 1);
+        var paging = new ModelCandidatePaging();
+        ModelCandidatePaging.Page Read(ModelCohortFilter filter) =>
+            paging.Build(rows.Reverse(), "", filter, scenario == "display-stale" ? null : catalog, now);
+
+        var first = Read(ModelCohortFilter.Trending);
+        Assert.Equal(ranked ? new[] { rows[51], rows[52], rows[53], rows[0] } : rows[..4], first.Items[..4]);
+        Assert.Equal(rows, first.AllActive);
+        paging.Move(1);
+        var second = Read(ModelCohortFilter.Trending);
+        Assert.Equal(rows.Length, first.Items.Concat(second.Items).Distinct().Count());
+        Assert.Equal(rows[..4], Read(ModelCohortFilter.All).Items[..4]);
+    }
+
     [Fact]
     public void Same_repository_and_file_rows_use_the_pinned_identity_to_break_page_boundary_ties()
     {

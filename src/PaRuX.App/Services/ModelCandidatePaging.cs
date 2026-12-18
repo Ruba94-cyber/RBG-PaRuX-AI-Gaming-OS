@@ -61,7 +61,8 @@ internal sealed class ModelCandidatePaging
         if (direction == 1 && _pageIndex < int.MaxValue) _pageIndex++;
     }
 
-    internal Page Build(IEnumerable<ModelDiscoveryCandidate> candidates, string filter, ModelCohortFilter cohort)
+    internal Page Build(IEnumerable<ModelDiscoveryCandidate> candidates, string filter, ModelCohortFilter cohort,
+        ModelDiscoveryCatalog? currentCatalog = null, DateTime nowUtc = default)
     {
         filter = filter.Trim();
         if (cohort != _cohort || !string.Equals(filter, _filter, StringComparison.OrdinalIgnoreCase))
@@ -86,6 +87,17 @@ internal sealed class ModelCandidatePaging
                 || candidate.RepoId.Contains(filter, StringComparison.OrdinalIgnoreCase)
                 || candidate.RepoFilePath.Contains(filter, StringComparison.OrdinalIgnoreCase))
             .ToArray();
+        if (cohort == ModelCohortFilter.Trending
+            && ModelDiscoveryObservation.CurrentBroadObservation(currentCatalog, nowUtc) is { } observation)
+        {
+            // OrderBy is stable: legacy, stale and equal-rank rows retain the
+            // existing deterministic order and never gain a fabricated rank.
+            matches = matches.OrderBy(candidate =>
+                candidate is { Provider: "huggingface", ProviderAdapterVersion: 1,
+                    TrendingFeedPosition: >= 1 and <= ModelDiscoveryCandidate.MaximumTrendingFeedPosition }
+                && ModelDiscoveryObservation.CandidateMetadataUtc(currentCatalog, candidate, nowUtc) == observation
+                    ? candidate.TrendingFeedPosition!.Value : int.MaxValue).ToArray();
+        }
         _pageIndex = Math.Min(_pageIndex, matches.Length == 0 ? 0 : (matches.Length - 1) / PageSize);
         return new Page(allActive, matches.Skip(_pageIndex * PageSize).Take(PageSize).ToArray(),
             matches, _pageIndex);

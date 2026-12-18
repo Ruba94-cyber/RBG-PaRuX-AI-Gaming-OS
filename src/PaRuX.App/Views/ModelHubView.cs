@@ -2298,7 +2298,8 @@ namespace PaRuX.Views
             }
 
             string filter = _candidateFilter.Text.Trim();
-            ModelCandidatePaging.Page page = _candidatePaging.Build(_discoveryCatalog.Candidates, filter, _cohortFilter);
+            ModelCandidatePaging.Page page = _candidatePaging.Build(_discoveryCatalog.Candidates, filter, _cohortFilter,
+                _catalogStale ? null : _discoveryCatalog, DateTime.UtcNow);
             ModelDiscoveryCandidate[] allActiveCandidates = page.AllActive;
             ModelDiscoveryCandidate[] activeCandidates = page.Items;
             string[] visibleCandidateKeys = activeCandidates.Select(item => item.Key).ToArray();

@@ -14,6 +14,17 @@ public static class ModelDiscoveryObservation
         && labels.Distinct(StringComparer.Ordinal).Count() == labels.Count
         && labels.All(label => IsKnownBroadCohort(label) && original.Contains(label, StringComparer.Ordinal));
 
+    public static DateTime? CurrentBroadObservation(ModelDiscoveryCatalog? catalog, DateTime nowUtc)
+    {
+        // Rank and membership accept only the explicit broad-observation stamp. An exact lookup
+        // or a failed broad refresh cannot validate current Trending membership.
+        return catalog is { BroadRefreshFailed: false, LastErrorCode: null,
+                LastBroadSuccessUtc: { Kind: DateTimeKind.Utc } observation }
+            && nowUtc.Kind == DateTimeKind.Utc && observation > DateTime.UnixEpoch
+            && observation <= nowUtc && nowUtc - observation <= TimeSpan.FromHours(24)
+            ? observation : null;
+    }
+
     public static DateTime? CandidateMetadataUtc(ModelDiscoveryCatalog? catalog, ModelDiscoveryCandidate candidate, DateTime nowUtc)
     {
         DateTime observed = candidate.LastSeenUtc;
