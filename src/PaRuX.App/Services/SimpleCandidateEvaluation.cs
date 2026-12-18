@@ -95,13 +95,16 @@ internal sealed class SimpleCandidateEvaluation(GeneralChatCandidateReview candi
         if (reply.ConfirmedServiceRefusal && reply.JobId is null && stillCurrent()
             && (reply.Error is "evaluation_history_unavailable" or "server_stopping"))
             return new(null, reply.Error);
-        if (reply.Error is "candidate_evaluation_on_battery" or "candidate_evaluation_power_unknown"
+        // The Core's refusal and acceptance envelopes are disjoint. A reply
+        // carrying both is not evidence that dispatch failed.
+        if (reply.JobId is null && stillCurrent()
+            && (reply.Error is "candidate_evaluation_on_battery" or "candidate_evaluation_power_unknown"
             or "AI paused by Gaming — Return to AI." or "evaluation_busy" or "candidate_license_evidence_missing"
             or "candidate_license_metadata_changed" or "candidate_license_review_required"
             or "candidate_evaluation_reviewed_pin_changed" or "candidate_provenance_unavailable"
-            or GeneralChatPublisherPipeline.EvaluationRefusal)
+            or GeneralChatPublisherPipeline.EvaluationRefusal))
             return new(null, reply.Error);
-        return reply.Error is null && Guid.TryParseExact(reply.JobId, "N", out _)
+        return reply.Error is null && Guid.TryParseExact(reply.JobId, "N", out Guid jobId) && jobId != Guid.Empty
             ? new(new Receipt(reply.JobId!, file.CandidateKey, Peer) { ReviewedCandidate = Candidate }, null)
             : new(null, null);
     }

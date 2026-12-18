@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: preserve unconfirmed Simple evaluation dispatch
+
+The Simple evaluation entrypoint requires a nonzero exact job GUID without refusal for acceptance. Mixed replies and refusals for a retired review stay unconfirmed without a repeat dispatch. Exact production entrypoint replay: 45/45, versus 41/45 at the starting code. Live Core, Windows, GPU and AUTO NOT RUN.
+
+Base `aa90d4ffb`.
+
 ## 2026-12-18 — Playnite: align Switch visibility and controller focus with review
 
 Launcher Switch now uses the same exact session review for visibility, enablement and existing focus rescue. Older Core and invalid exact session identity do not offer an action guaranteed to refuse. Exact entrypoint extraction and focus wiring replay: 10/10 versus 6/10 with inert controls. Native WinUI, Playnite, Core and physical controller/TV NOT RUN.

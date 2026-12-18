@@ -91,10 +91,32 @@ public sealed class SimpleCandidateEvaluationTests
     {
         var operation = new SimpleCandidateEvaluation(Candidate(), Peer);
         var reply = await operation.StartAsync(true, () => true, () => Peer, Supported,
-            (_, _, _, _) => Task.FromResult(new SimpleCandidateEvaluation.StartReply("bad-id", error)), default);
+            (_, _, _, _) => Task.FromResult(new SimpleCandidateEvaluation.StartReply(null, error)), default);
         Assert.NotNull(reply);
         Assert.Null(reply.Accepted);
         Assert.Equal(known ? error : null, reply.KnownRefusal);
+    }
+
+    [Theory]
+    [InlineData("bad-id", "evaluation_busy", false)]
+    [InlineData("dddddddddddddddddddddddddddddddd", "candidate_evaluation_on_battery", false)]
+    [InlineData("00000000000000000000000000000000", null, false)]
+    [InlineData(null, "evaluation_busy", true)]
+    public async Task Ambiguous_or_retired_start_reply_cannot_clear_unconfirmed_dispatch(
+        string? jobId, string? error, bool retireReview)
+    {
+        var operation = new SimpleCandidateEvaluation(Candidate(), Peer);
+        bool current = true;
+        var reply = await operation.StartAsync(true, () => current, () => Peer, Supported, (_, _, _, _) =>
+        {
+            current = !retireReview;
+            return Task.FromResult(new SimpleCandidateEvaluation.StartReply(jobId, error));
+        }, default);
+        Assert.NotNull(reply);
+        Assert.Null(reply.Accepted);
+        Assert.Null(reply.KnownRefusal);
+        Assert.Null(await operation.StartAsync(true, () => true, () => Peer, Supported,
+            (_, _, _, _) => throw new InvalidOperationException("unexpected repeat dispatch"), default));
     }
 
     [Theory]
