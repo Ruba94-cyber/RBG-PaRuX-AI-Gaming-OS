@@ -130,6 +130,61 @@ public sealed class PlayniteGameSessionTrackerTests
         Assert.Equal(started.ControllerCandidate, afterGap.ControllerCandidate);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_game_cannot_admit_a_different_image_path_for_the_same_generation(bool originallyUnknown)
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "fixture-installed-playnite");
+        string game = Path.Combine(folder, "game.exe");
+        string alternate = Path.Combine(Path.GetTempPath(), "fixture-other-game", "game.exe");
+        var world = new FakeProcessWorld()
+            .Add(100, 1, "Playnite.FullscreenApp.exe", -60, path: Path.Combine(folder, "Playnite.FullscreenApp.exe"))
+            .Add(200, 100, "game.exe", 10, path: game);
+        var tracker = Tracker();
+        var owner = (100, FakeProcessWorld.T0.AddSeconds(-60));
+        bool pathUnavailable = originallyUnknown;
+        PlayniteTrackerResult Sample(double elapsed) => tracker.Sample(world.CapturePresent(),
+            FakeProcessWorld.T0.AddSeconds(elapsed), TimeSpan.FromSeconds(elapsed),
+            pid =>
+            {
+                ProcDetail? detail = world.Identify(pid);
+                return detail is not null && pid == 200 && pathUnavailable ? detail with { Path = null } : detail;
+            },
+            folder, owner);
+
+        Assert.Equal(PlayniteTrackerEvent.None, Sample(10).Event);
+        if (originallyUnknown)
+        {
+            var unconfirmed = Sample(14);
+            Assert.Equal(PlayniteTrackerEvent.Start, unconfirmed.Event);
+            Assert.Null(unconfirmed.ControllerCandidate);
+            pathUnavailable = false;
+            Assert.Equal(game, Sample(15).ControllerCandidate?.Path);
+        }
+        else
+        {
+            world.Add(200, 100, "game.exe", 10, path: alternate);
+            var unconfirmed = Sample(14);
+            Assert.Equal(PlayniteTrackerEvent.Start, unconfirmed.Event);
+            Assert.Null(unconfirmed.ControllerCandidate);
+        }
+
+        world.Add(200, 100, "game.exe", 10, path: alternate);
+        var conflicting = Sample(16);
+        Assert.True(conflicting.GameActive);
+        Assert.Single(conflicting.Game);
+        Assert.Null(conflicting.ControllerCandidate);
+
+        string equivalent = Path.Combine(folder, "subfolder", "..", "game.exe");
+        world.Add(200, 100, "game.exe", 10, path: equivalent);
+        Assert.Equal(equivalent, Sample(17).ControllerCandidate?.Path);
+
+        // A confirmed new generation owns its own first observed path.
+        world.Add(200, 100, "game.exe", 18, path: alternate);
+        Assert.Equal(alternate, Sample(18).ControllerCandidate?.Path);
+    }
+
     [Fact]
     public void A_regressed_observation_clock_does_not_immediately_skip_a_fresh_debounce()
     {

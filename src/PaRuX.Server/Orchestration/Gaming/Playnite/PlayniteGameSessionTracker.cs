@@ -15,6 +15,7 @@ internal sealed record TrackedProcess(int Pid, DateTime StartUtc, string Name, s
 {
     internal (int Pid, DateTime StartUtc)? OwnedRoot { get; init; }
     internal string? ObservedControllerRootPath { get; init; }
+    internal string? FirstControllerImagePath { get; init; }
 }
 
 internal sealed record PlayniteTrackerResult(
@@ -88,6 +89,18 @@ internal sealed class PlayniteGameSessionTracker
 
     internal static bool IsHelper(string name) => HelperName.IsMatch(BaseName(name));
 
+    private static string? ReadControllerImagePath(string? path)
+    {
+        if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path)) return null;
+        try { return Path.GetFullPath(path); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        { return null; }
+    }
+
+    private static bool SameControllerImagePath(string? pinned, string? observed) =>
+        pinned is not null && observed is not null &&
+        string.Equals(pinned, observed, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
     /// <param name="observationTime">Elapsed time from a single monotonic clock for this tracker.</param>
     /// <param name="installFolder">When known, only Playnite executables from this folder count as Playnite.</param>
     public PlayniteTrackerResult Sample(IReadOnlyList<ProcEntry> table, DateTime nowUtc, TimeSpan observationTime, Func<int, ProcDetail?> identify,
@@ -136,6 +149,11 @@ internal sealed class PlayniteGameSessionTracker
                 _tracked.Remove(pid);
                 continue;
             }
+            // The first qualified observation belongs to this generation. A
+            // later unreadable or contradictory value cannot replace it.
+            if (old.OwnedRoot is not null && old.FirstControllerImagePath is null &&
+                ReadControllerImagePath(detail.Path) is { } firstPath)
+                _tracked[pid] = old with { FirstControllerImagePath = firstPath };
             confirmed.Add(pid);
         }
 
@@ -218,7 +236,11 @@ internal sealed class PlayniteGameSessionTracker
                 // A store's child can hold the ordinary Gaming signal, but cannot select an
                 // owner-armed pad profile without proven ancestry under our actual Playnite instance.
                 if (d.StartUtc < knownParentStart) ownedRoot = null;
-                _tracked[e.Pid] = new TrackedProcess(e.Pid, d.StartUtc, name, d.Path) { OwnedRoot = ownedRoot };
+                _tracked[e.Pid] = new TrackedProcess(e.Pid, d.StartUtc, name, d.Path)
+                {
+                    OwnedRoot = ownedRoot,
+                    FirstControllerImagePath = ownedRoot is not null ? ReadControllerImagePath(d.Path) : null
+                };
                 confirmed.Add(e.Pid);
                 grew = true;
                 if (_tracked.Count >= MaxTracked) break;
@@ -288,7 +310,8 @@ internal sealed class PlayniteGameSessionTracker
                     break;
                 }
                 if (!detail.HasWindow) continue;
-                if (controllerCandidate is not null || detail.Path is not { Length: > 0 } path)
+                if (controllerCandidate is not null || detail.Path is not { Length: > 0 } path ||
+                    !SameControllerImagePath(process.FirstControllerImagePath, ReadControllerImagePath(path)))
                 {
                     controllerCandidate = null;
                     break;

@@ -1,3 +1,9 @@
+## 2026-12-18 — Keep Playnite controller selection bound to its first image path
+
+The first fully qualified, lexically normalized image path binds the observed game PID and start generation under the tracked Playnite root. A contradictory or currently unreadable image path is not a controller candidate; no profile is selected through that observation. Previously unknown paths can bind on the first qualified read, and a distinct generation still owns separate evidence. Ordinary Gaming, restoration and the existing immediate controller receipt checks are unchanged. Source-linked tracker and inert process fixtures: 52/52 independently replayed versus 50/52 on the starting tracker. Native Windows, real process observations, Playnite and physical controller remain NOT RUN.
+
+Base `2134364df`.
+
 ## 2026-12-18 — Preserve the Ollama thinking-to-answer stream transition
 
 An upstream event can carry the last visible reasoning fragment and the first answer fragment together. Keep the two separate native frames and emit them in the order expected by the official Ollama streaming examples (https://docs.ollama.com/capabilities/thinking#stream-the-reasoning-trace). Chat and Generate preserve enabled or suppressed thinking, answer text and probabilities, and terminal metadata. Actual managed translator and extracted production SSE pump: 79/79 independently replayed versus 75/79 on the starting translator. Live clients, inference, real provider transport, GPU and Windows remain NOT RUN.
