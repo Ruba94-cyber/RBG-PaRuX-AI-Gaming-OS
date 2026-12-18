@@ -1,3 +1,9 @@
+## 2026-12-18 — Corporate: reject ambiguous CPU runtime directory aliases
+
+Offline startup and readiness reject case-equivalent entries at the selected CPU bundle position before probing their metadata or leaves. A higher unambiguous bundle and Standard discovery are unchanged. Independent exact managed selection/readiness replay with ordinary local files: 11/11 vs 10/11 exact base. Native Windows, real runtime, archive assembly and managed corporate acceptance NOT RUN.
+
+Base `0d3216e2d`.
+
 ## 2026-12-18 — BIC-16: decline contradictory completion counts in candidate speed evidence
 
 The local candidate text measurement parser no longer certifies contradictory completion subsets. Missing/null detail fields and supported zero placeholders remain compatible. Independent exact parser and production reader replay of framing cases and saved captures: 142/142 vs 136/142 exact base. Native GPU/model performance, inference, promotion, SHA-at-Use and AUTO NOT RUN.

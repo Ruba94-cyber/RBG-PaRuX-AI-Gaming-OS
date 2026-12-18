@@ -57,11 +57,16 @@ public static class BundledCpuRuntimeSelection
             if (root == DirectoryObservation.Missing) return new(CorporateCpuBundleState.Missing);
             if (root != DirectoryObservation.Ordinary) return new(CorporateCpuBundleState.Unconfirmed);
 
-            foreach (string candidate in Directory.EnumerateFileSystemEntries(runtimeRoot, "llama.cpp-*-cpu")
-                .OrderByDescending(dir => ParseBuildNumber(Path.GetFileName(dir)) ?? -1)
-                .ThenByDescending(dir => dir, StringComparer.OrdinalIgnoreCase)
-                .ThenByDescending(dir => dir, StringComparer.Ordinal))
+            foreach (var group in Directory.EnumerateFileSystemEntries(runtimeRoot, "llama.cpp-*-cpu")
+                .GroupBy(path => path, StringComparer.OrdinalIgnoreCase)
+                .OrderByDescending(group => group.Max(entry => ParseBuildNumber(Path.GetFileName(entry)) ?? -1))
+                .ThenByDescending(group => group.Key, StringComparer.OrdinalIgnoreCase))
             {
+                // Distinct entries can have Windows-equivalent directory names on
+                // case-sensitive storage. Ordering cannot resolve package identity.
+                if (group.Skip(1).Any())
+                    return new(CorporateCpuBundleState.Unconfirmed);
+                string candidate = group.Single();
                 FileAttributes folder = readAttributes(candidate);
                 if ((folder & CorporatePackagePathObservation.UnavailableLocalPath) != 0
                     || (folder & FileAttributes.Directory) == 0)

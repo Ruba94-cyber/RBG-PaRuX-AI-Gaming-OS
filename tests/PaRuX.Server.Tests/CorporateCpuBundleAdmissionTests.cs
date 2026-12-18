@@ -49,6 +49,35 @@ public sealed class CorporateCpuBundleAdmissionTests : IDisposable
     }
 
     [UnixFixtureFact]
+    public void Windows_equivalent_runtime_candidates_do_not_select_duplicate_or_fall_back()
+    {
+        _ = CreateBundle("b9000", 4096);
+        string first = CreateBundle("b10000", 4096);
+        string alias = CreateBundle("B10000", 4097);
+        if (Directory.GetFileSystemEntries(Runtime).Length != 3) return; // Fixture requires case-sensitive storage.
+
+        var probed = new List<string>();
+        var observation = BundledCpuRuntimeSelection.ObserveCorporate(Runtime, Executable, path =>
+        {
+            probed.Add(path);
+            return File.GetAttributes(path);
+        });
+        Assert.Equal(CorporateCpuBundleState.Unconfirmed, observation.State);
+        Assert.DoesNotContain(first, probed);
+        Assert.DoesNotContain(alias, probed);
+        Assert.Null(Readiness(CorporateCpuBundleState.Unconfirmed).Directory);
+    }
+
+    [UnixFixtureFact]
+    public void A_higher_unambiguous_runtime_does_not_depend_on_older_case_aliases()
+    {
+        _ = CreateBundle("b9000", 4096);
+        _ = CreateBundle("B9000", 4097);
+        string current = CreateBundle("b10000", 4096);
+        Assert.Equal(current, Readiness(CorporateCpuBundleState.Present).Directory);
+    }
+
+    [UnixFixtureFact]
     public void Redirected_selected_executable_does_not_open_foreign_bytes_or_select_an_older_build()
     {
         _ = CreateBundle("b9000", 4096);
