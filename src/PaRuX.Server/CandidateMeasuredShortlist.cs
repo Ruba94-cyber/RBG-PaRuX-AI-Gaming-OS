@@ -251,7 +251,8 @@ internal sealed partial class CandidateEvidenceService
                     ct.ThrowIfCancellationRequested();
                     if (CandidateUtilityProofDigest.Ledger(_ledger.Load()) != ledgerDigest
                         || routingRevision != _readRoutingRevision()
-                        || !ReferenceEquals(launch, exactFence.ReadVerifiedLaunch()))
+                        || !ReferenceEquals(launch, exactFence.ReadVerifiedLaunch())
+                        || !IsExactActiveReferenceMapping(incumbent))
                         return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
                     DateTimeOffset verified = verifiedUtc;
                     CandidateMeasuredShortlistItem[] ordered = rows.OrderByDescending(row => row.DecodeTokensPerSecond)

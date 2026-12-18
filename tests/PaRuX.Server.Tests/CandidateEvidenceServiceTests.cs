@@ -1830,16 +1830,18 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         Assert.Equal("active_candidate_mapping_missing", (await CompareActive(absent)).ReasonCode);
     }
 
-    [Fact]
-    public async Task ActiveReferenceRejectsAmbiguousMappingAndRuntimeChangeAfterComparison()
+    [Theory]
+    [InlineData("weights/active.gguf")]
+    [InlineData("weights/ACTIVE.GGUF")]
+    public async Task ActiveReferenceRejectsAmbiguousMappingAndRuntimeChangeAfterComparison(string conflictingFile)
     {
         ModelDiscoveryCandidate activeCandidate = AddComparisonCandidate("org/active", "active.gguf");
         ModelDiscoveryCandidate duplicate = new()
         {
             Provider = activeCandidate.Provider, ProviderAdapterVersion = activeCandidate.ProviderAdapterVersion,
-            RepoId = "org/other", Revision = new string('c', 40), RepoFilePath = activeCandidate.RepoFilePath,
-            Key = ModelDiscoveryIdentity.Key("org/other", new string('c', 40), activeCandidate.RepoFilePath),
-            PinnedUrl = ModelDiscoveryIdentity.PinnedUrl("org/other", new string('c', 40), activeCandidate.RepoFilePath),
+            RepoId = "org/other", Revision = new string('c', 40), RepoFilePath = conflictingFile,
+            Key = ModelDiscoveryIdentity.Key("org/other", new string('c', 40), conflictingFile),
+            PinnedUrl = ModelDiscoveryIdentity.PinnedUrl("org/other", new string('c', 40), conflictingFile),
             FirstSeenUtc = Now, LastSeenUtc = Now
         };
         ModelDiscoveryCatalog catalog = _catalog.Load();
@@ -1847,6 +1849,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         _catalog.Save(catalog);
         var ambiguous = new FakeActiveTextModelIdentitySource(Path.Combine(_models, "active.gguf"));
         Assert.Equal("active_candidate_mapping_ambiguous", (await CompareActive(ambiguous)).ReasonCode);
+        Assert.Null(_service.TryCaptureDecodeReferenceIdentity(Path.Combine(_models, "active.gguf")));
 
         // Restore a single exact active mapping and mutate runtime identity after the evidence comparison.
         catalog.Candidates.Remove(duplicate);

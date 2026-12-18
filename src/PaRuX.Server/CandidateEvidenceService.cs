@@ -603,15 +603,31 @@ internal sealed partial class CandidateEvidenceService
             null, cancellationToken).ConfigureAwait(false);
     }
 
+    // The Windows managed model directory cannot distinguish case aliases. Count
+    // both spellings as a collision, but only adopt an exact ordinal basename.
+    private ModelDiscoveryCandidate[] ReadActiveReferenceRows(string file) =>
+        _catalog.Load().Candidates.Where(item => item.Lifecycle == "Candidate"
+            && item.Disposition == "active"
+            && string.Equals(item.RepoFilePath.Split('/')[^1], file, StringComparison.OrdinalIgnoreCase))
+            .Take(2).ToArray();
+
+    private static bool HasExactActiveReferenceRow(ModelDiscoveryCandidate[] rows, string file) =>
+        rows.Length == 1 && string.Equals(rows[0].RepoFilePath.Split('/')[^1], file, StringComparison.Ordinal);
+
+    private bool IsExactActiveReferenceMapping(CandidateEvidenceIdentity incumbent)
+    {
+        ModelDiscoveryCandidate[] rows = ReadActiveReferenceRows(incumbent.ManagedFileName);
+        return HasExactActiveReferenceRow(rows, incumbent.ManagedFileName) && rows[0].Key == incumbent.CandidateKey;
+    }
+
     internal CandidateEvidenceIdentity? TryCaptureDecodeReferenceIdentity(string? path)
     {
         if (!IsManagedActivePath(path)) return null;
         string file = Path.GetFileName(path!);
         try
         {
-            ModelDiscoveryCandidate[] matches = _catalog.Load().Candidates.Where(item => item.Lifecycle == "Candidate"
-                && item.Disposition == "active" && item.RepoFilePath.Split('/')[^1] == file).ToArray();
-            return matches.Length == 1 ? TryCaptureProvenanceSnapshot(matches[0].Key, file) : null;
+            ModelDiscoveryCandidate[] matches = ReadActiveReferenceRows(file);
+            return HasExactActiveReferenceRow(matches, file) ? TryCaptureProvenanceSnapshot(matches[0].Key, file) : null;
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
         { return null; }
@@ -674,17 +690,17 @@ internal sealed partial class CandidateEvidenceService
         ModelDiscoveryCandidate[] candidates;
         try
         {
-            candidates = _catalog.Load().Candidates.Where(item => item.Lifecycle == "Candidate"
-                && item.Disposition == "active" && item.RepoFilePath.Split('/')[^1] == activeFile).ToArray();
+            candidates = ReadActiveReferenceRows(activeFile);
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
         {
             return NoUtilityWinner("active_candidate_catalog_unavailable");
         }
-        if (candidates.Length == 0) return NoUtilityWinner("active_candidate_mapping_missing");
         // A filename collision among active Candidates is ambiguous even if current provenance
         // happens to validate only one row; do not let basename-based resolution choose it.
-        if (candidates.Length != 1) return NoUtilityWinner("active_candidate_mapping_ambiguous");
+        if (candidates.Length > 1) return NoUtilityWinner("active_candidate_mapping_ambiguous");
+        if (!HasExactActiveReferenceRow(candidates, activeFile))
+            return NoUtilityWinner("active_candidate_mapping_missing");
 
         CandidateEvidenceIdentity[] mapped = candidates.Select(item => TryCaptureProvenanceSnapshot(item.Key, activeFile))
             .Where(item => item is not null).Cast<CandidateEvidenceIdentity>().ToArray();
@@ -721,7 +737,8 @@ internal sealed partial class CandidateEvidenceService
         (bool finalHealthy, string? finalPath) = await activeSource.ReadAsync(cancellationToken).ConfigureAwait(false);
         if (!finalHealthy || !PathsEqual(activePath!, finalPath)
             || !activeSource.IsSameLiveModel(activePath!, digest, finalHealthy)
-            || !IsProvenanceSnapshotCurrent(active))
+            || TryCaptureDecodeReferenceIdentity(activePath) is not { } currentActive
+            || !SameIdentity(active, currentActive) || !IsProvenanceSnapshotCurrent(active))
             return NoUtilityWinner("active_runtime_changed_during_comparison");
         if (reviewedPublisherPin is not null
             && !IsReviewedComparisonPublisherPinCurrent(candidateKey, candidateManagedFileName, reviewedPublisherPin))
@@ -836,12 +853,11 @@ internal sealed partial class CandidateEvidenceService
         ModelDiscoveryCandidate[] mapped;
         try
         {
-            mapped = _catalog.Load().Candidates.Where(item => item.Lifecycle == "Candidate"
-                && item.Disposition == "active" && item.RepoFilePath.Split('/')[^1] == activeFile).ToArray();
+            mapped = ReadActiveReferenceRows(activeFile);
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
         { return NoProof("active_candidate_catalog_unavailable"); }
-        if (mapped.Length != 1) return NoProof("active_candidate_mapping_changed");
+        if (!HasExactActiveReferenceRow(mapped, activeFile)) return NoProof("active_candidate_mapping_changed");
 
         using CandidateEvidenceIdentityReadLease? challengerLease = await TryCaptureSnapshotReadLeaseAsync(
             candidateKey, candidateManagedFileName, cancellationToken).ConfigureAwait(false);
@@ -950,11 +966,8 @@ internal sealed partial class CandidateEvidenceService
                 // own store gate. A later promotion still needs its own transactional CAS.
                 if (!RecordsExistBy(_utcNow())) return NoProof("proof_evidence_time_inconsistent");
                 CandidateEvidenceLedger finalLedger = _ledger.Load();
-                ModelDiscoveryCandidate[] finalActiveRows = _catalog.Load().Candidates.Where(item =>
-                    item.Lifecycle == "Candidate" && item.Disposition == "active"
-                    && item.RepoFilePath.Split('/')[^1] == activeFile).Take(2).ToArray();
                 evidenceAndProvenanceUnchanged = CandidateUtilityProofDigest.Ledger(finalLedger) == ledgerSha
-                    && finalActiveRows.Length == 1 && finalActiveRows[0].Key == incumbent.CandidateKey
+                    && IsExactActiveReferenceMapping(incumbent)
                     && TryCaptureProofProvenanceDigest(challenger) == challengerSourceSha
                     && TryCaptureProofProvenanceDigest(incumbent) == incumbentSourceSha
                     && IsProvenanceSnapshotCurrent(challenger) && IsProvenanceSnapshotCurrent(incumbent);

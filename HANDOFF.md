@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-16: refuse case-ambiguous active reference mappings
+
+Exact decode-reference entry replay passed 8/8 versus 5/8 on the baseline, including a late alias. The pair-comparison service regression also covers both alias spellings in source. Hosted suite, actual model runtime, native Windows and GPU NOT RUN; AUTO unchanged.
+
+Base `b32925f43`.
+
 ## 2026-12-19 — BIC-05: reject ambiguous requested thinking in streamed events
 
 The production SSE pump and translator passed 88/88 focused checks with inert HTTP content versus 84/88 on the baseline. Real SDK clients, provider runtime, network and Windows NOT RUN.
