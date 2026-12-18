@@ -354,16 +354,7 @@ namespace PaRuX.Services
                     browserUrl, release.InstallerAssetApiUrl, githubToken);
                 using HttpResponseMessage response = await DownloadHttp.SendAsync(
                     request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode)
-                    throw new InvalidDataException(
-                        "MSI download returned HTTP " + (int)response.StatusCode
-                        + (response.StatusCode == HttpStatusCode.NotFound
-                            ? "; for a private release, provide an authorized " + GitHubUpdateTokenEnvironmentVariable + " credential"
-                            : string.Empty) + ".");
-
-                long? contentLength = response.Content.Headers.ContentLength;
-                if (contentLength.HasValue && contentLength.Value != manifest.PackageSizeBytes)
-                    throw new InvalidDataException("GitHub MSI Content-Length does not match the signed manifest.");
+                RequireWholeMsiResponse(response, manifest.PackageSizeBytes);
 
                 await using Stream source = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
                 byte[] buffer = new byte[1024 * 1024];
@@ -385,6 +376,23 @@ namespace PaRuX.Services
                 }
                 await target.FlushAsync(token).ConfigureAwait(false);
             }
+        }
+
+        internal static void RequireWholeMsiResponse(HttpResponseMessage response, long signedSizeBytes)
+        {
+            if (!response.IsSuccessStatusCode)
+                throw new InvalidDataException(
+                    "MSI download returned HTTP " + (int)response.StatusCode
+                    + (response.StatusCode == HttpStatusCode.NotFound
+                        ? "; for a private release, provide an authorized " + GitHubUpdateTokenEnvironmentVariable + " credential"
+                        : string.Empty) + ".");
+
+            if ((response.StatusCode != HttpStatusCode.OK) || response.Content.Headers.Contains("Content-Range"))
+                throw new InvalidDataException("GitHub MSI download did not return a whole HTTP 200 response.");
+
+            long? contentLength = response.Content.Headers.ContentLength;
+            if (contentLength.HasValue && contentLength.Value != signedSizeBytes)
+                throw new InvalidDataException("GitHub MSI Content-Length does not match the signed manifest.");
         }
 
         // Separate desktop processes can stage the same version. Never clear a

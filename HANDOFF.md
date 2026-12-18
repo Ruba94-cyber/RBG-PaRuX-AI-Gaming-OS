@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-07: require a whole MSI response before staging
+
+The signed MSI download path checks the response envelope before opening its body. Existing signed size/digest checks and staged promotion are unchanged. Independent extracted production policy replay: 9/9 versus 4/9, using inert HTTP responses. Live download, cert, installer and Windows NOT RUN.
+
+Base `b39c11dd7`.
+
 ## 2026-12-18 — BIC-16: align individual speed eligibility with exact publisher identity
 
 Discover refuses auxiliary and split-looking files and local basenames that differ from the publisher leaf. Independent focused policy replay: 40/40 versus 34/40. Broader isolated policy replay: 289/292 versus 283/292, with three identical baseline assertion failures; not a full suite certificate. No provider, native profiling, exact Use or AUTO run.
