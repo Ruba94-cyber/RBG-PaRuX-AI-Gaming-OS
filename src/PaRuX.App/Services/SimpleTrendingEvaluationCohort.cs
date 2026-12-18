@@ -19,7 +19,7 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
     private readonly List<SimpleEvaluationComparison> _completed = [];
     private SimpleCandidateEvaluation.Receipt? _pending, _stopDispatched;
     private const int MaximumComparisonReads = 2;
-    private static readonly TimeSpan ContinuationReadBudget = TimeSpan.FromSeconds(12);
+    private static readonly TimeSpan ReceiptReadBudget = TimeSpan.FromSeconds(12);
     private bool _blocked, _comparisonDelivered;
     private int _comparisonReads;
     private int _busy;
@@ -68,7 +68,7 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
         try
         {
             if (_completed.Count > 0
-                && await RecheckBeforeContinuationAsync(ports, owns, ct) is { } priorRefusal)
+                && await RecheckCompletedReceiptsAsync(ports, owns, ct) is { } priorRefusal)
                 return priorRefusal;
             var evaluation = new SimpleCandidateEvaluation(displayed, Review.Peer);
             var response = await evaluation.StartAsync(true, () => Current(ports, owns, ct) && Next == displayed,
@@ -213,17 +213,8 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
         try
         {
             _comparisonReads++;
-            foreach (var job in _completed)
-            {
-                var status = await ReadJobAsync(job.Receipt, ports, owns, ct);
-                if (status is null) return null;
-                if (SimpleEvaluationComparison.Capture(job.Receipt, status, ports.NowUtc()) != job)
-                {
-                    // Do not substitute a later job or repair the batch by starting another evaluation.
-                    _blocked = true;
-                    return null;
-                }
-            }
+            if (await RecheckCompletedReceiptsAsync(ports, owns, ct) is not null)
+                return null;
 
             // Every new click needs its own consent and gets one read of the same frozen files.
             // This cannot restart a job, replace a row, or reuse a retired Core.
@@ -258,13 +249,13 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
     private Task<CandidateEvaluationJobStatus?> ReadJobAsync(SimpleCandidateEvaluation.Receipt receipt,
         Ports ports, Func<bool> owns, CancellationToken ct) =>
         CandidateUtilityReadFence.ReadAsync(token => ports.Check(receipt, token), ct, () => Current(ports, owns, ct));
-    private async Task<string?> RecheckBeforeContinuationAsync(Ports ports, Func<bool> owns, CancellationToken ct)
+    private async Task<string?> RecheckCompletedReceiptsAsync(Ports ports, Func<bool> owns, CancellationToken ct)
     {
-        // At most nine earlier exact completions (two files, five runs per
-        // file). A common deadline bounds the whole read phase, not each read.
-        // Never start another run from only the most recent receipt.
+        // At most ten exact completions (two files, five runs per file). A
+        // common deadline bounds the whole receipt-read phase, not each read.
+        // Never start another run or compare from only the most recent receipt.
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        budget.CancelAfter(ContinuationReadBudget);
+        budget.CancelAfter(ReceiptReadBudget);
         foreach (var job in _completed)
         {
             CandidateEvaluationJobStatus? status;

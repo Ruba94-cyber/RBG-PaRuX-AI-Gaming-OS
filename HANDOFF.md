@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: bound reviewed Trending cohort comparison rereads
+
+Reviewed completed cohorts use the same exact receipt validation as continuation. An unconfirmed receipt does not admit comparison or start any evaluation; a bounded explicitly requested retry can recover, while contradictory exact terminal evidence retires the batch. Independent source-linked managed replay: 142/142 (138/142 comparable baseline). Windows UI, live Core/HTTP, inference, SHA-at-Use, promotion and AUTO acceptance NOT RUN.
+
+Base `e7a6a98ba`.
+
 ## 2026-12-18 — Stage only pinned offline retrieval engines in Corporate Lite
 
 The builder uses a fresh engine destination, permits only exact configured ONNX, tokenizer, config and vocabulary files, and checks the digest on the same exclusive staged stream before continuing. Rejects linked or deferred source evidence at preflight, occupied engine output and length/digest mismatches. Pin inventory matches the four Core manifests and existing license packaging is unchanged. Actual builder slice with inert fixture assets: 12/12 independently replayed; starting wildcard copy includes unrelated entries. The fresh Corporate CPU regression also passed. This is not a native payload/archive identity proof. Real package, native Windows, ONNX, signing and installation remain NOT RUN.

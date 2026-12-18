@@ -533,7 +533,7 @@ public sealed class SimpleTrendingEvaluationCohortTests
             f.Terminal("Completed");
             _ = await f.Check();
         }
-        f.Jobs.Values.First().JobId = new string('8', 32);
+        f.Jobs.Values.First().PerformanceWorkloadVersion--;
         Assert.Null(await f.Compare());
         Assert.False(f.Batch.CanCompare);
         Assert.Equal(0, f.CompareCount);
@@ -701,18 +701,88 @@ public sealed class SimpleTrendingEvaluationCohortTests
     }
 
     [Fact]
-    public async Task ReplacedCompletionPreventsReadOnlyComparisonOfCompletedBatch()
+    public async Task ContradictoryExactTerminalEvidenceRetiresTheComparisonWithoutRetry()
     {
         var f = new Fixture(0);
         Assert.Equal("accepted", await f.Start());
         f.Terminal("Completed");
         Assert.Equal("batch_complete", await f.Check());
-        f.ReplacePrevious = true;
+        f.Jobs.Values.Single().PerformanceWorkloadVersion--;
         Assert.Null(await f.Compare());
+        Assert.False(f.Batch.CanCompare);
         Assert.Null(await f.Compare());
         Assert.Equal(0, f.CompareCount);
         Assert.Single(f.Starts);
     }
+    [Theory]
+    [InlineData("foreign receipt")]
+    [InlineData("uncertain clock")]
+    [InlineData("nonterminal observation")]
+    public async Task UnconfirmedPrecomparisonObservationAllowsOneExplicitRetry(string observation)
+    {
+        var f = new Fixture(0);
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("batch_complete", await f.Check());
+        var job = f.Jobs.Values.Single();
+        string jobId = job.JobId;
+        DateTime? completedUtc = job.CompletedUtc;
+        var ports = f.Ports;
+        switch (observation)
+        {
+            case "foreign receipt": job.JobId = new('9', 32); break;
+            case "uncertain clock": ports = ports with { NowUtc = () => Now.AddSeconds(1) }; break;
+            case "nonterminal observation": job.Status = "Running"; job.CompletedUtc = null; break;
+        }
+
+        Assert.Null(await f.Batch.ReadMeasurementsAsync(true, ports, () => f.Owned, false, default));
+        Assert.Equal(0, f.CompareCount);
+        Assert.True(f.Batch.CanCompare);
+        job.JobId = jobId;
+        job.Status = "Completed";
+        job.CompletedUtc = completedUtc;
+        Assert.Contains("No winner", await f.Compare());
+        Assert.False(f.Batch.CanCompare);
+        Assert.Equal(1, f.CompareCount);
+        Assert.Single(f.Starts);
+    }
+
+    [Fact]
+    public async Task PrecomparisonReceiptReadSharesOneCancellableBudgetDistinctFromCoreComparison()
+    {
+        var f = new Fixture(0, 1);
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("next_ready", await f.Check());
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("batch_complete", await f.Check());
+
+        var tokens = new List<CancellationToken>();
+        using var owner = new CancellationTokenSource();
+        var original = f.Ports;
+        var ports = original with
+        {
+            Check = (receipt, token) =>
+            {
+                tokens.Add(token);
+                return original.Check(receipt, token);
+            },
+            Compare = (peer, requests, token) =>
+            {
+                Assert.Equal(owner.Token, token);
+                return original.Compare(peer, requests, token);
+            }
+        };
+
+        Assert.Contains("No winner", await f.Batch.ReadMeasurementsAsync(true, ports, () => f.Owned, false, owner.Token));
+        Assert.Equal(2, tokens.Count);
+        Assert.True(tokens[0].CanBeCanceled);
+        Assert.Equal(tokens[0], tokens[1]);
+        Assert.NotEqual(owner.Token, tokens[0]);
+        Assert.Equal(1, f.CompareCount);
+    }
+
     [Theory]
     [InlineData("evaluation_history_unavailable")]
     [InlineData("server_stopping")]
