@@ -24,6 +24,9 @@ public static class ChatModelPickerPolicy
     public sealed record Page(IReadOnlyList<ManagedModelInfo> Visible, int TotalMatches,
         int PageIndex, int TotalPages);
 
+    private static string LabelOf(ManagedModelInfo model) =>
+        string.IsNullOrWhiteSpace(model.Alias) ? model.FileName : model.Alias;
+
     public static Page Browse(IEnumerable<ManagedModelInfo>? catalogue, string? query, int requestedPage,
         ChatModelBrowseSort sort = ChatModelBrowseSort.Name)
     {
@@ -38,8 +41,6 @@ public static class ChatModelPickerPolicy
                 (m.Quantization?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false))
             .ToList();
 
-        static string LabelOf(ManagedModelInfo model) =>
-            string.IsNullOrWhiteSpace(model.Alias) ? model.FileName : model.Alias;
         // Missing sizes and absent local benchmarks sort last. Unknown speed
         // must not be presented as zero or as an unmeasured promise.
         IOrderedEnumerable<ManagedModelInfo> ordered = sort switch
@@ -133,24 +134,38 @@ public static class ChatModelPickerPolicy
         IEnumerable<ManagedModelInfo>? catalogue, string? currentManualFile,
         IEnumerable<string>? favourites, IEnumerable<string>? recents)
     {
-        List<ManagedModelInfo> installed = Browse(catalogue, null, 0, ChatModelBrowseSort.Name).Visible.ToList();
-        List<ManagedModelInfo> all = (catalogue ?? Enumerable.Empty<ManagedModelInfo>())
+        var installed = (catalogue ?? Enumerable.Empty<ManagedModelInfo>())
             .Where(m => m != null && !string.IsNullOrWhiteSpace(m.FileName))
-            .GroupBy(m => m.FileName, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
-        ManagedModelInfo? Find(string? file) => all.FirstOrDefault(m =>
-            string.Equals(m.FileName, file, StringComparison.OrdinalIgnoreCase));
+            .GroupBy(m => m.FileName, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        ManagedModelInfo? Find(string? file) => file is not null && installed.TryGetValue(file, out var model)
+            ? model : null;
 
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var fav = new List<ManagedModelInfo>();
         foreach (string f in favourites ?? Enumerable.Empty<string>())
-            if (Find(f) is { } m && used.Add(m.FileName) && fav.Count < MaxFavourites) fav.Add(m);
-        var rec = new List<ManagedModelInfo>();
-        foreach (string f in recents ?? Enumerable.Empty<string>())
-            if (Find(f) is { } m && used.Add(m.FileName) && rec.Count < MaxRecents) rec.Add(m);
-        if (Find(currentManualFile) is { } current && used.Add(current.FileName)) rec.Insert(0, current);
+        {
+            if (fav.Count == MaxFavourites) break;
+            if (Find(f) is { } m && used.Add(m.FileName)) fav.Add(m);
+        }
 
-        int room = Math.Max(0, QuickChoices - fav.Count - rec.Count);
-        var others = installed.Where(m => !used.Contains(m.FileName)).Take(room).ToList();
+        // A non-favourite active pin owns one of the visible recent slots.
+        // Do not count unrendered entries as used or let them hide the pin.
+        int recentLimit = Math.Min(MaxRecents, QuickChoices - fav.Count);
+        var rec = new List<ManagedModelInfo>();
+        if (recentLimit > 0 && Find(currentManualFile) is { } current && used.Add(current.FileName))
+            rec.Add(current);
+        foreach (string f in recents ?? Enumerable.Empty<string>())
+        {
+            if (rec.Count == recentLimit) break;
+            if (Find(f) is { } m && used.Add(m.FileName)) rec.Add(m);
+        }
+
+        int room = QuickChoices - fav.Count - rec.Count;
+        var others = installed.Values.Where(m => !used.Contains(m.FileName))
+            .OrderBy(LabelOf, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(m => m.FileName, StringComparer.OrdinalIgnoreCase)
+            .Take(room).ToList();
         return new QuickLayoutResult(fav, rec, others);
     }
 }

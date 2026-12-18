@@ -55,6 +55,57 @@ public sealed class ChatModelPickerPreferencesTests
         Assert.Contains("m39.gguf", all);
     }
 
+    [Theory]
+    [InlineData(null, 8, 4)]
+    [InlineData("M00.GGUF", 8, 4)]
+    [InlineData("m07.gguf", 8, 4)]
+    [InlineData("m08.gguf", 8, 4)]
+    [InlineData("m13.gguf", 8, 4)]
+    [InlineData("m39.gguf", 8, 4)]
+    public void Quick_layout_limits_combined_preferences_without_losing_the_active_pin(
+        string? pin, int favourites, int recents)
+    {
+        var catalogue = Enumerable.Range(0, 40).Select(i => M($"m{i:00}.gguf")).ToList();
+        string[] favouriteFiles = catalogue.Take(8).Select(m => m.FileName).ToArray();
+        string[] recentFiles = catalogue.Skip(8).Take(6).Select(m => m.FileName).ToArray();
+        var layout = ChatModelPickerPolicy.QuickLayout(catalogue, pin, favouriteFiles, recentFiles);
+        Assert.Equal(favourites, layout.Favourites.Count);
+        Assert.Equal(recents, layout.Recent.Count);
+        var visible = layout.Favourites.Concat(layout.Recent).Concat(layout.Others).Select(m => m.FileName).ToList();
+        Assert.Equal(ChatModelPickerPolicy.QuickChoices, visible.Count);
+        Assert.Equal(visible.Count, visible.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        if (pin != null)
+            Assert.Contains(visible, file => string.Equals(file, pin, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void Overflow_recents_remain_available_as_ordinary_choices_and_cannot_hide_the_pin()
+    {
+        var catalogue = Enumerable.Range(0, 15).Select(i => M($"m{i:00}.gguf")).ToList();
+        var layout = ChatModelPickerPolicy.QuickLayout(catalogue, "m05.gguf", null,
+            catalogue.Take(10).Select(m => m.FileName));
+        Assert.Equal(new[] { "m05.gguf", "m00.gguf", "m01.gguf", "m02.gguf", "m03.gguf" },
+            layout.Recent.Select(m => m.FileName));
+        Assert.Equal(new[] { "m04.gguf", "m06.gguf", "m07.gguf", "m08.gguf", "m09.gguf", "m10.gguf", "m11.gguf" },
+            layout.Others.Select(m => m.FileName));
+    }
+
+    [Fact]
+    public void Quick_layout_observes_one_inventory_snapshot()
+    {
+        int enumerations = 0;
+        var layout = ChatModelPickerPolicy.QuickLayout(OneObservation(), "m33.gguf", null, null);
+        Assert.Equal(1, enumerations);
+        Assert.Equal("m33.gguf", Assert.Single(layout.Recent).FileName);
+        Assert.Equal(ChatModelPickerPolicy.QuickChoices - 1, layout.Others.Count);
+
+        System.Collections.Generic.IEnumerable<ManagedModelInfo> OneObservation()
+        {
+            if (++enumerations != 1) throw new InvalidOperationException("The inventory observation was already consumed.");
+            foreach (int i in Enumerable.Range(0, 40)) yield return M($"m{i:00}.gguf");
+        }
+    }
+
     [Fact]
     public void Quick_layout_with_no_catalogue_is_empty()
     {

@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: keep the current manual model visible within the quick picker limit
+
+The compact Chat list takes one inventory snapshot, preserves favourite priority, reserves a visible position for the installed active manual model, and uses no more than twelve entries. Overflow preferences do not suppress available choices. Exact picker policy and preference regressions: 21/21 versus 13/21. Native WinUI, active Core, real inference and AUTO NOT RUN.
+
+Base `4e4b42cc8`.
+
 ## 2026-12-18 — BIC-13: use monotonic time for voice recording duration
 
 Changing the system clock no longer changes the minimum duration decision, elapsed display or Chat recording limit. Recorder ownership and transcription behavior remain unchanged. Actual recording policy and ChatVoice regressions: 45/45 versus 44/45. Native microphone, WinUI and suspend/resume NOT RUN.
