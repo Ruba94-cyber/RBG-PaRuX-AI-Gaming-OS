@@ -1,3 +1,9 @@
+## 2026-12-18 — Playnite: align Switch visibility and controller focus with review
+
+Launcher Switch now uses the same exact session review for visibility, enablement and existing focus rescue. Older Core and invalid exact session identity do not offer an action guaranteed to refuse. Exact entrypoint extraction and focus wiring replay: 10/10 versus 6/10 with inert controls. Native WinUI, Playnite, Core and physical controller/TV NOT RUN.
+
+Base `7038999c8`.
+
 ## 2026-12-18 — Same-chat comics: preserve typographic spacing in literal ending edits
 
 Literal ending edits accept horizontal Unicode spaces without rewriting the preceding narrative or panels. Ambiguous punctuation and vertical separators are still refused. Independent exact source-linked replay: 23/23, versus 20/23 on the starting code. Native Chat and live rendering NOT RUN.

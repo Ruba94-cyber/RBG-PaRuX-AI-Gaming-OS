@@ -447,7 +447,7 @@ namespace PaRuX.Views
             var available = PlayniteLauncherAvailability.FromStatus(_status);
             if (ReferenceEquals(b, _console)) return available.FullscreenDetected;
             if (ReferenceEquals(b, _desktop)) return available.DesktopDetected;
-            if (ReferenceEquals(b, _switch)) return available.CanSwitch;
+            if (ReferenceEquals(b, _switch)) return PlayniteLauncherAvailability.ReviewSwitch(_status) is not null;
             return true;
         }
 
@@ -617,12 +617,13 @@ namespace PaRuX.Views
 
             // Record the focused control while it is still visible. WinUI can
             // discard it synchronously when a status refresh hides or disables it.
+            bool canSwitch = PlayniteLauncherAvailability.ReviewSwitch(st) is not null;
             bool lostFocus = LosesHomeFocus(available.ShowSetup, available.FullscreenDetected,
-                available.DesktopDetected, available.CanSwitch, streamOn);
+                available.DesktopDetected, canSwitch, streamOn);
             UpdateSetupCopy(available.IsPartial);
             _setup.Visibility = available.ShowSetup ? Visibility.Visible : Visibility.Collapsed;
             _skip.Content = available.Skipped ? T("Use Playnite again", "Usa di nuovo Playnite") : T("Skip Playnite", "Salta Playnite");
-            _switch.Visibility = available.CanSwitch ? Visibility.Visible : Visibility.Collapsed;
+            _switch.Visibility = canSwitch ? Visibility.Visible : Visibility.Collapsed;
             _stopStreaming.Visibility = streamOn ? Visibility.Visible : Visibility.Collapsed;
             if (_message.Text.StartsWith(T("Looking at", "Controllo"), StringComparison.Ordinal))
                 SetMessage(!anyMode

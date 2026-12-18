@@ -41,6 +41,10 @@ public sealed class PlayniteLauncherFocusRescueTests
 
         int render = view.IndexOf("private void Render()", StringComparison.Ordinal);
         int readsFocus = view.IndexOf("bool lostFocus = LosesHomeFocus(", render, StringComparison.Ordinal);
+        int switchReview = view.IndexOf("bool canSwitch = PlayniteLauncherAvailability.ReviewSwitch(st) is not null;", render, StringComparison.Ordinal);
+        int hidesSwitch = view.IndexOf("_switch.Visibility = canSwitch ?", render, StringComparison.Ordinal);
+        Assert.True(switchReview > render && readsFocus > switchReview && hidesSwitch > readsFocus);
+        Assert.Contains("available.DesktopDetected, canSwitch, streamOn", view[readsFocus..hidesSwitch]);
         int hidesStop = view.IndexOf("_stopStreaming.Visibility = streamOn", render, StringComparison.Ordinal);
         int rescue = view.IndexOf("QueueFocus(PlayniteLauncherFocusAnchor.FirstFocusable, rescueOnly: true);", hidesStop,
             StringComparison.Ordinal);
