@@ -203,6 +203,38 @@ public sealed class PlayniteTvConnectionGateTests
         Assert.Equal(new PlayniteConnectedTvLaunchRequest("tv", Tv), gate.Observe(true, selected, connected, true));
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("weak-identity", true)]
+    public void Losing_an_unidentified_endpoint_cannot_prove_a_selected_tv_just_connected(
+        string? unidentified, bool interrupted)
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var recovered = Snapshot(Display("new-endpoint", Tv));
+        Assert.Null(gate.Observe(true, selected, Snapshot(Display("prior-endpoint", unidentified)), false));
+        if (interrupted) Assert.Null(gate.Observe(true, selected, null, true));
+        Assert.Null(gate.Observe(true, selected, recovered, true));
+        Assert.False(gate.HasPendingFirstAppearance);
+        Assert.Null(gate.Observe(true, selected, recovered, true));
+
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, recovered, true));
+        Assert.Equal(new PlayniteConnectedTvLaunchRequest("new-endpoint", Tv), gate.Observe(true, selected, recovered, true));
+    }
+
+    [Fact]
+    public void A_connection_is_allowed_when_an_unidentified_companion_resolves_to_an_unrelated_identity()
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var connected = Snapshot(Display("companion", Other), Display("tv", Tv));
+        Assert.Null(gate.Observe(true, selected, Snapshot(Display("COMPANION", null)), false));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        Assert.Equal(new PlayniteConnectedTvLaunchRequest("tv", Tv), gate.Observe(true, selected, connected, true));
+    }
+
     [Fact]
     public void Starts_once_only_after_two_matching_new_observations_and_rearms_after_disconnect()
     {

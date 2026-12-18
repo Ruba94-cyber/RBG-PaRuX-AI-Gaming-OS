@@ -179,7 +179,8 @@ public sealed class PlayniteTvConnectionGate
         }
         GamingDisplayModeDto[] active = positiveSize.Where(m =>
             ConsoleDisplaySelectionPolicy.ValidDisplayId(m.DisplayId)).ToArray();
-        if (active.Length == 0 || active.GroupBy(m => m.DisplayId, _ids).Any(g => g.Count() != 1))
+        var activeEndpoints = active.Select(m => m.DisplayId).ToHashSet(_ids);
+        if (activeEndpoints.Count == 0 || activeEndpoints.Count != active.Length)
         {
             ClearPending();
             return null;
@@ -257,9 +258,12 @@ public sealed class PlayniteTvConnectionGate
                 return _lastConfirmation = candidate;
             return null;
         }
-        // A newly readable identity on a continuously observed endpoint is not
-        // evidence of physical connection. Still consume it as present.
-        if (canLaunch && newDisplays.Length == 1 && !previousUnidentified.Contains(newDisplays[0].DisplayId))
+        // A newly readable identity at the same endpoint, or a strong identity
+        // appearing as a prior unidentified endpoint disappears, may be the
+        // same screen re-enumerating. Consume the ambiguous arrival as present.
+        if (canLaunch && newDisplays.Length == 1
+            && !previousUnidentified.Contains(newDisplays[0].DisplayId)
+            && previousUnidentified.IsSubsetOf(activeEndpoints))
         {
             _candidate = new(newDisplays[0].DisplayId, newDisplays[0].StableId);
             _appearanceAt = now;

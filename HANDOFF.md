@@ -1,3 +1,9 @@
+## 2026-12-18 — Playnite: do not auto-launch for ambiguous unidentified TV relocation
+
+The chosen-TV connection gate consumes an ambiguous arrival if a previously unidentified active endpoint disappears as the selected identity arrives. Unchanged companions and a verified detach and reattach retain the usual behavior. Independent exact gate and binding replay: 125/125 vs 123/125 exact base. Native Windows, hot-plug, Playnite and actual display/controller acceptance NOT RUN.
+
+Base `7cd02538c`.
+
 ## 2026-12-18 — BIC-05: do not certify replies with unrepresentable assistant output
 
 Buffered and SSE native Ollama translation now declares unsupported assistant refusal/audio as an error without exposing provider content; omission, null and empty refusal remain compatible. Independently replayed exact managed endpoint, translator and production pump paths: 201/201 buffered and 82/82 streamed, versus 196/201 and 79/82 on exact base. Native SDK, actual providers/runtime, inference and Windows NOT RUN.
