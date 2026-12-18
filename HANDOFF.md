@@ -1,3 +1,9 @@
+## 2026-12-18 — Chat media: preserve local intent for incomplete storyboard comparisons
+
+Plain or malformed exact comparison stems keep the guidance route without admission. Valid comparisons, unrelated general questions, longer words and quoted examples are unchanged. Independent complete managed comparison test class: 42/42 vs 34/42 on the exact base. Native WinUI, actual media bytes, renderer and live provider NOT RUN.
+
+Base `88f1e5093`.
+
 ## 2026-12-18 — BIC-03: bound successful response stream acquisition by its existing benchmark deadline
 
 Successful stream acquisition and line reads reuse the existing budget, with prompt return even when a transport neglects cancellation. Non-redirect error and redirect handling are unchanged. Independent exact production transport with inert handlers: 17/17 vs 16/17 exact base; existing scoped comparison/evidence fixture suite 267/267 reported separately. Real provider, GPU and native Windows campaigns NOT RUN.

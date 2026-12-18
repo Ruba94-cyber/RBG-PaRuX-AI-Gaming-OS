@@ -33,21 +33,28 @@ internal static class StoryboardStillComparison
     {
         string text = input?.Trim() ?? string.Empty;
         if (text.EndsWith('?')) return null;
-        if (text.StartsWith("compare the pinned character reference with storyboard scene ", StringComparison.OrdinalIgnoreCase)
-            || text.StartsWith("confronta il riferimento fissato del personaggio con la scena ", StringComparison.OrdinalIgnoreCase))
+        if (StartsCommand(text, "compare the pinned character reference with storyboard scene")
+            || StartsCommand(text, "confronta il riferimento fissato del personaggio con la scena"))
         {
             Match reference = text.Length <= 130 ? ReferenceCommand.Match(text) : Match.Empty;
             return reference.Success && Number(reference.Groups["scene"].Value, out int scene)
                 ? new(0, scene, WithPinnedReference: true) : new(0, 0, WithPinnedReference: true);
         }
-        if (!(text.StartsWith("compare storyboard stills ", StringComparison.OrdinalIgnoreCase)
-            || (text.StartsWith("confronta le immagini delle scene ", StringComparison.OrdinalIgnoreCase)
+        if (!(StartsCommand(text, "compare storyboard stills")
+            || (StartsCommand(text, "confronta le immagini delle scene")
                 && text.Contains(" dello storyboard", StringComparison.OrdinalIgnoreCase)))) return null;
         if (text.Length > 100) return default(Selection);
         Match match = Command.Match(text);
         if (!match.Success || !Number(match.Groups["first"].Value, out int first)
             || !Number(match.Groups["second"].Value, out int second) || first == second) return default(Selection);
         return new(first, second);
+
+        // A bare stem or a malformed separator still belongs to the local
+        // guidance branch. A longer word (scenes, stillsheets) does not.
+        static bool StartsCommand(string value, string stem) =>
+            value.StartsWith(stem, StringComparison.OrdinalIgnoreCase)
+            && (value.Length == stem.Length || char.IsWhiteSpace(value[stem.Length])
+                || char.IsPunctuation(value[stem.Length]));
 
         static bool Number(string digits, out int value) => int.TryParse(digits, out value)
             && digits[0] != '0' && value is >= 1 and <= MaximumScenes;
