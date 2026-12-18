@@ -286,7 +286,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             && downloadCount >= 0 ? downloadCount : null;
         string? architecture = root.TryGetProperty("gguf", out JsonElement ggufMeta) && ggufMeta.ValueKind == JsonValueKind.Object
             ? ReadString(ggufMeta, "architecture", 64) : null;
-        if (architecture is not null && !System.Text.RegularExpressions.Regex.IsMatch(architecture, "^[a-z0-9][a-z0-9._-]{1,63}$")) architecture = null;
+        if (architecture is not null && !System.Text.RegularExpressions.Regex.IsMatch(architecture, @"\A[a-z0-9][a-z0-9._-]{1,63}\z")) architecture = null;
         int before = candidates.Count;
         // Candidate download re-attestation already refuses case-ambiguous paths
         // before selecting the exact publisher spelling. Do not list otherwise

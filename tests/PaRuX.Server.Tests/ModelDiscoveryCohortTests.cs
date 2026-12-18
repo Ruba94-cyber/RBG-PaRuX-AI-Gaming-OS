@@ -506,6 +506,28 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
     }
 
     [Theory]
+    [InlineData("llama", "llama")]
+    [InlineData("llama\n", null)]
+    public async Task Publisher_architecture_must_match_the_entire_value(string architecture, string? expected)
+    {
+        var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                id = "org/target", sha = Revision, @private = false, gated = false,
+                gguf = new { architecture },
+                cardData = new { license = "apache-2.0" },
+                siblings = new[] { new { rfilename = "model.gguf", size = 1024, lfs = new { sha256 = new string('b', 64) } } }
+            }))
+        });
+        using var http = new HttpClient(handler);
+        var candidate = Assert.Single(await new HuggingFaceModelDiscoveryProvider(http)
+            .DiscoverExplicitAsync(["org/target"], CancellationToken.None));
+        Assert.Equal(expected, candidate.DeclaredArchitecture);
+        Assert.Equal(new string('b', 64), candidate.DeclaredSha256);
+    }
+
+    [Theory]
     [InlineData("partial-status")]
     [InlineData("range-header")]
     [InlineData("wrong-length")]

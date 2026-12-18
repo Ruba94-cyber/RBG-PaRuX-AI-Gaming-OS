@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: require a whole publisher architecture value
+
+Discovery no longer accepts a terminal line break as valid architecture evidence. Independently verified file metadata stays separate. Independent source-linked discovery replay: 41/41 versus 40/41 with inert HTTP. Live publisher, native profiling, exact Use and AUTO NOT RUN.
+
+Base `a881a1ae9`.
+
 ## 2026-12-18 — BIC-08: revalidate pinned-document source admission after reading
 
 Project pin resolution now uses the existing enabled-document registry generation before and after the bounded index read. Independent replay with actual SQLite registry and controlled index callback: 3/3 versus 2/3 previously. The checked-in integration regression, native UI and live retrieval were not run here.
