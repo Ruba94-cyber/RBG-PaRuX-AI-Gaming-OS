@@ -310,6 +310,13 @@ namespace PaRuX.Views
                 if (!_disposed && _page == Page.Settings && visit == _focusEpoch)
                     _controllerObservation.Text = text;
             }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // A failed native observation is unknown, not absent. Publish
+                // only to the same settings visit, without provider details.
+                if (!_disposed && _page == Page.Settings && visit == _focusEpoch)
+                    _controllerObservation.Text = PlayniteLauncherControllerObservation.DescribeBoth(null, null, T);
+            }
             finally { _controllerObservationBusy = false; }
         }
 

@@ -1,3 +1,9 @@
+## 2026-12-18 — Playnite: recover from controller inventory faults
+
+An unexpected local controller inventory error is shown as unknown, not absent. The exact current Settings visit is required and retry remains available. Actual handler with inert probe: 6/6 versus 2/6; controller observation regressions 11/11. Native WinUI, Playnite and physical controller NOT RUN.
+
+Base `c8bb0b7a3`.
+
 ## 2026-12-18 — BIC-03: reject incomplete successful benchmark responses
 
 Partial or nonfinal HTTP success cannot contribute a benchmark receipt, even when the response appears syntactically complete. The exact production transport compiled and executed in PowerShell with inert HTTP: 20/20 versus 17/20. Live provider, Windows and matched physical benchmark NOT RUN.

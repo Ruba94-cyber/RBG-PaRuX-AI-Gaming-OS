@@ -87,6 +87,12 @@ public sealed class PlayniteLauncherControllerObservationTests
         Assert.Contains("!_disposed && _page == Page.Settings && visit == _focusEpoch", action);
         Assert.Contains("Task.Run(() => ConsoleRawPadNavigator.ObserveControllerConnections(T))", action);
         Assert.Contains("_controllerObservationBusy", action);
+        int failure = action.IndexOf("catch (Exception ex) when (ex is not OutOfMemoryException)", StringComparison.Ordinal);
+        int release = action.IndexOf("finally", StringComparison.Ordinal);
+        Assert.True(failure >= 0 && release > failure);
+        Assert.Contains("!_disposed && _page == Page.Settings && visit == _focusEpoch", action[failure..release]);
+        Assert.Contains("PlayniteLauncherControllerObservation.DescribeBoth(null, null, T)", action[failure..release]);
+        Assert.DoesNotContain("ex.Message", action[failure..release]);
         Assert.DoesNotContain("PlayniteClient", action);
         Assert.DoesNotContain("SettingsStore", action);
         Assert.Contains("Plain(\"CheckXInput\", T(\"Check controller connections\", \"Verifica controller collegati\"), CheckXInputAsync)", launcher);
