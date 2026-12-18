@@ -11,6 +11,11 @@ public sealed class ComicLiteralEndingTests
 {
     [Theory]
     [InlineData("Replace the comic ending: The keeper returns.", true)]
+    [InlineData("Replace the comic ending : The keeper returns.", true)]
+    [InlineData("Sostituisci il finale del fumetto\u202f: Il custode torna.", true)]
+    [InlineData("Replace the comic ending： The keeper returns.", true)]
+    [InlineData("Replace the comic ending\n: The keeper returns.", false)]
+    [InlineData("Replace the comic ending         : The keeper returns.", false)]
     [InlineData("Sostituisci il finale del fumetto: Il custode torna.", true)]
     [InlineData("Replace the comic ending", false)]
     [InlineData("Replace the comic ending: ", false)]
@@ -19,6 +24,7 @@ public sealed class ComicLiteralEndingTests
     public void Literal_command_does_not_admit_a_model_request(string text, bool valid)
     {
         var command = Assert.IsType<ComicStoryCommand>(ComicStoryChat.Parse(text));
+        Assert.Equal(command, ComicStoryChat.ParseLiteralEnding(text));
         Assert.Equal(valid, command.Valid);
         Assert.True(command.RevisesSavedDraft);
         Assert.False(command.RevisesText);

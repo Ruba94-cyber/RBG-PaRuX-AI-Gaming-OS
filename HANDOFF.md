@@ -1,3 +1,9 @@
+## 2026-12-18 — Same-chat comics: recognize common separators in literal ending commands
+
+A horizontal space before the colon or a full-width colon still enters the local literal ending editor in normal Chat. Explicit malformed multiline or over-spaced separators are refused locally and cannot fall into a model route. Existing exact saved predecessor and panel preservation remain. Source-linked parser and saved-suffix regressions: 28/28 versus 23/28. Native Chat and rendering NOT RUN.
+
+Base `4f47e3932`.
+
 ## 2026-12-18 — BIC-16: offer distinct repositories in the Simple Trending picker
 
 The explicit batch picker retains existing publisher priority and exact file proof, offering one eligible file per repository before spare variants. The default comparison and manual selection limits are unchanged. Exact picker and cohort replay: 45/45 versus 44/45. Live publisher/Core, WinUI, GPU and AUTO NOT RUN.

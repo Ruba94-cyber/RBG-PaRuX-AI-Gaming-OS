@@ -347,10 +347,20 @@ internal static class ComicStoryChat
             if (text.Equals(prefix, StringComparison.OrdinalIgnoreCase)
                 || text.Equals(prefix + ".", StringComparison.OrdinalIgnoreCase))
                 return new(string.Empty, 0, false, false, ReplaceEnding: true);
-            if (!text.StartsWith(prefix + ":", StringComparison.OrdinalIgnoreCase)) continue;
-            if (text.Length > prefix.Length + ComicStoryDraft.MaximumEndingLength + 2)
+            if (!text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            int separator = prefix.Length;
+            bool vertical = false;
+            while (separator < text.Length && char.IsWhiteSpace(text[separator]))
+            {
+                char c = text[separator++];
+                vertical |= c != '\t' && char.GetUnicodeCategory(c) != UnicodeCategory.SpaceSeparator;
+            }
+            if (separator == text.Length || text[separator] is not (':' or '：')) continue;
+            // Keep a malformed explicit local command out of ordinary model routing.
+            if (vertical || separator - prefix.Length > 8
+                || text.Length > separator + ComicStoryDraft.MaximumEndingLength + 2)
                 return new(string.Empty, 0, false, false, ReplaceEnding: true);
-            string ending = text[(prefix.Length + 1)..].Trim();
+            string ending = text[(separator + 1)..].Trim();
             return new(ending, 0, false, ComicStoryDraft.ValidReplacementEnding(ending), ReplaceEnding: true);
         }
         return null;
