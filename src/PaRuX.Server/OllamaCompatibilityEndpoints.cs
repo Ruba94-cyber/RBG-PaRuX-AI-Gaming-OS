@@ -1480,11 +1480,22 @@ public static class OllamaCompatibilityEndpoints
 
     private static string? ReadReasoning(JsonElement message)
     {
+        // A native client has one thinking field. Treat alternate provider spellings
+        // as aliases, not as permission to discard a conflicting requested trace.
+        string? thinking = null;
         foreach (string key in new[] { "reasoning_content", "reasoning", "thinking" })
         {
-            if (ReadResponseString(message, key) is { Length: > 0 } text) return text;
+            JsonElement value = ReadResponseProperty(message, key, canonicalOnly: true);
+            if (value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null) continue;
+            if (value.ValueKind != JsonValueKind.String)
+                throw new OllamaCompatibilityException("local model returned malformed buffered thinking");
+            string? text = value.GetString();
+            if (string.IsNullOrEmpty(text)) continue;
+            if (thinking is not null && !string.Equals(thinking, text, StringComparison.Ordinal))
+                throw new OllamaCompatibilityException("local model returned conflicting buffered thinking");
+            thinking = text;
         }
-        return null;
+        return thinking;
     }
 
     private static void CopyUsage(JsonElement root, JsonObject payload, JsonElement message, bool observedOutput)

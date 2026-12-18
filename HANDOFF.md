@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-05: refuse contradictory buffered thinking
+
+Requested buffered thinking must have canonical typed provider fields without conflicting trace values. Errors expose no trace text; opt-out, equal aliases and streaming are unchanged. Independent source-linked endpoint replay: 207/207 versus 203/207 at the starting code. Native clients, live provider, inference and Windows NOT RUN.
+
+Base `0b49f8995`.
+
 ## 2026-12-18 — BIC-16: prepare disposable file custody fixtures
 
 Trusted local validation can prepare a known reviewed digest, a one-byte mismatch with identical metadata, and a synthetic file held by a local writer. Independent PowerShell replay passed eight local filesystem and cleanup checks. The production route, actual GGUF, Windows filesystem behavior and AUTO were not exercised.

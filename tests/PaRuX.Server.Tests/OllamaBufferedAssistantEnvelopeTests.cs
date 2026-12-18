@@ -203,6 +203,40 @@ public sealed class OllamaBufferedAssistantEnvelopeTests
     }
 
     [Theory]
+    [InlineData(""" "reasoning_content":"private trace","reasoning":"different trace" """)]
+    [InlineData(""" "reasoning_content":"private trace","thinking":{"content":"different trace"} """)]
+    [InlineData(""" "reasoning_content":"private trace","Thinking":"different trace" """)]
+    [InlineData(""" "reasoning_content":"private trace","thinking":"same","thinking":"same" """)]
+    public void Requested_buffered_thinking_cannot_hide_ambiguous_provider_output(string fields)
+    {
+        string body = "{\"choices\":[{\"message\":{\"content\":\"answer\"," + fields + "}}]}";
+        foreach (bool generate in new[] { false, true })
+        {
+            var wrapped = Assert.Throws<TargetInvocationException>(() => Render(body, generate, includeThinking: true));
+            var error = Assert.IsType<OllamaCompatibilityEndpoints.OllamaCompatibilityException>(wrapped.InnerException);
+            Assert.DoesNotContain("private trace", error.Message);
+            Assert.DoesNotContain("different trace", error.Message);
+            using JsonDocument payload = JsonDocument.Parse(Render(body, generate, includeThinking: false));
+            var message = generate ? payload.RootElement : payload.RootElement.GetProperty("message");
+            Assert.Equal("answer", message.GetProperty(generate ? "response" : "content").GetString());
+            Assert.False(message.TryGetProperty("thinking", out _));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Equal_buffered_thinking_aliases_remain_compatible(bool generate)
+    {
+        const string body = """
+            {"choices":[{"message":{"content":"answer","reasoning_content":"trace","reasoning":null,"thinking":"trace"}}]}
+            """;
+        using JsonDocument payload = JsonDocument.Parse(Render(body, generate, includeThinking: true));
+        var message = generate ? payload.RootElement : payload.RootElement.GetProperty("message");
+        Assert.Equal("trace", message.GetProperty("thinking").GetString());
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("hint")]
