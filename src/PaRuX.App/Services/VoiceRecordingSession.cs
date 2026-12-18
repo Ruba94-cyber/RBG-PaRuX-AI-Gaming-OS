@@ -16,7 +16,7 @@ namespace PaRuX.Services
 
     /// <summary>
     /// Pure state machine for the Chat microphone: Idle -> Recording -> Transcribing -> Idle.
-    /// Time is injected so the 120 s limit, elapsed display and minimum length are testable.
+    /// A monotonic clock keeps minimum, elapsed display and limit independent of wall-clock changes.
     /// The WinRT recorder only reacts to the transitions; it holds no policy.
     /// </summary>
     public sealed class VoiceRecordingSession
@@ -24,36 +24,41 @@ namespace PaRuX.Services
         public static readonly TimeSpan MaxDuration = TimeSpan.FromSeconds(120);
         public static readonly TimeSpan MinDuration = TimeSpan.FromMilliseconds(600);
 
-        private DateTime _startedUtc;
+        private readonly TimeProvider _clock;
+        private long _started;
+
+        public VoiceRecordingSession() : this(TimeProvider.System) { }
+
+        internal VoiceRecordingSession(TimeProvider clock) => _clock = clock;
 
         public VoiceRecordingPhase Phase { get; private set; } = VoiceRecordingPhase.Idle;
 
         /// <summary>Begins recording. False when a recording or transcription is already in progress.</summary>
-        public bool TryStart(DateTime nowUtc)
+        public bool TryStart()
         {
             if (Phase != VoiceRecordingPhase.Idle) return false;
-            _startedUtc = nowUtc;
+            _started = _clock.GetTimestamp();
             Phase = VoiceRecordingPhase.Recording;
             return true;
         }
 
-        public TimeSpan Elapsed(DateTime nowUtc)
+        public TimeSpan Elapsed()
         {
             if (Phase != VoiceRecordingPhase.Recording) return TimeSpan.Zero;
-            TimeSpan e = nowUtc - _startedUtc;
+            TimeSpan e = _clock.GetElapsedTime(_started);
             if (e < TimeSpan.Zero) return TimeSpan.Zero;
             return e > MaxDuration ? MaxDuration : e;
         }
 
         /// <summary>True once the maximum duration has been reached; the caller should then call Stop.</summary>
-        public bool IsLimitReached(DateTime nowUtc) =>
-            Phase == VoiceRecordingPhase.Recording && nowUtc - _startedUtc >= MaxDuration;
+        public bool IsLimitReached() =>
+            Phase == VoiceRecordingPhase.Recording && _clock.GetElapsedTime(_started) >= MaxDuration;
 
         /// <summary>Stops recording. Accepted moves to Transcribing; TooShort returns to Idle.</summary>
-        public VoiceStopOutcome Stop(DateTime nowUtc)
+        public VoiceStopOutcome Stop()
         {
             if (Phase != VoiceRecordingPhase.Recording) return VoiceStopOutcome.NotRecording;
-            if (nowUtc - _startedUtc < MinDuration)
+            if (_clock.GetElapsedTime(_started) < MinDuration)
             {
                 Phase = VoiceRecordingPhase.Idle;
                 return VoiceStopOutcome.TooShort;

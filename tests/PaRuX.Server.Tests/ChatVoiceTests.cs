@@ -223,47 +223,62 @@ public class ChatVoiceTests
 
     // ---- VoiceRecordingSession ----
 
-    private static readonly DateTime T0 = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+    private sealed class RecordingClock : TimeProvider
+    {
+        public long Ticks { get; set; }
+        public DateTimeOffset WallTime { get; set; } = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Ticks;
+        public override DateTimeOffset GetUtcNow() => WallTime;
+    }
 
     [Fact]
     public void Start_then_stop_after_min_is_accepted_and_transcribing()
     {
-        var s = new VoiceRecordingSession();
-        Assert.True(s.TryStart(T0));
+        var clock = new RecordingClock();
+        var s = new VoiceRecordingSession(clock);
+        Assert.True(s.TryStart());
         Assert.Equal(VoiceRecordingPhase.Recording, s.Phase);
-        Assert.Equal(VoiceStopOutcome.Accepted, s.Stop(T0.AddSeconds(3)));
+        clock.Ticks = TimeSpan.FromSeconds(3).Ticks;
+        Assert.Equal(VoiceStopOutcome.Accepted, s.Stop());
         Assert.Equal(VoiceRecordingPhase.Transcribing, s.Phase);
-        Assert.False(s.TryStart(T0.AddSeconds(4)));
+        clock.Ticks = TimeSpan.FromSeconds(4).Ticks;
+        Assert.False(s.TryStart());
         s.Finish();
         Assert.Equal(VoiceRecordingPhase.Idle, s.Phase);
-        Assert.True(s.TryStart(T0.AddSeconds(5)));
+        clock.Ticks = TimeSpan.FromSeconds(5).Ticks;
+        Assert.True(s.TryStart());
     }
 
     [Fact]
     public void Stop_too_early_is_too_short_and_returns_to_idle()
     {
-        var s = new VoiceRecordingSession();
-        s.TryStart(T0);
-        Assert.Equal(VoiceStopOutcome.TooShort, s.Stop(T0.AddMilliseconds(300)));
+        var clock = new RecordingClock();
+        var s = new VoiceRecordingSession(clock);
+        s.TryStart();
+        clock.Ticks = TimeSpan.FromMilliseconds(300).Ticks;
+        Assert.Equal(VoiceStopOutcome.TooShort, s.Stop());
         Assert.Equal(VoiceRecordingPhase.Idle, s.Phase);
     }
 
     [Fact]
     public void Stop_when_idle_is_not_recording()
     {
-        Assert.Equal(VoiceStopOutcome.NotRecording, new VoiceRecordingSession().Stop(T0));
+        Assert.Equal(VoiceStopOutcome.NotRecording, new VoiceRecordingSession().Stop());
     }
 
     [Fact]
     public void Cancel_discards_only_while_recording()
     {
-        var s = new VoiceRecordingSession();
+        var clock = new RecordingClock();
+        var s = new VoiceRecordingSession(clock);
         Assert.False(s.Cancel());
-        s.TryStart(T0);
+        s.TryStart();
         Assert.True(s.Cancel());
         Assert.Equal(VoiceRecordingPhase.Idle, s.Phase);
-        s.TryStart(T0);
-        s.Stop(T0.AddSeconds(2));
+        s.TryStart();
+        clock.Ticks = TimeSpan.FromSeconds(2).Ticks;
+        s.Stop();
         Assert.False(s.Cancel()); // transcribing cannot be cancelled as a recording
         Assert.Equal(VoiceRecordingPhase.Transcribing, s.Phase);
     }
@@ -271,28 +286,55 @@ public class ChatVoiceTests
     [Fact]
     public void Limit_is_reached_at_120_seconds_and_elapsed_is_clamped()
     {
-        var s = new VoiceRecordingSession();
-        s.TryStart(T0);
-        Assert.False(s.IsLimitReached(T0.AddSeconds(119.9)));
-        Assert.True(s.IsLimitReached(T0.AddSeconds(120)));
-        Assert.Equal(TimeSpan.FromSeconds(120), s.Elapsed(T0.AddMinutes(10)));
-        Assert.Equal(TimeSpan.Zero, s.Elapsed(T0.AddSeconds(-5)));
+        var clock = new RecordingClock();
+        var s = new VoiceRecordingSession(clock);
+        s.TryStart();
+        clock.Ticks = TimeSpan.FromSeconds(119.9).Ticks;
+        Assert.False(s.IsLimitReached());
+        clock.Ticks = TimeSpan.FromSeconds(120).Ticks;
+        Assert.True(s.IsLimitReached());
+        clock.Ticks = TimeSpan.FromMinutes(10).Ticks;
+        Assert.Equal(TimeSpan.FromSeconds(120), s.Elapsed());
+        clock.Ticks = TimeSpan.FromSeconds(-5).Ticks;
+        Assert.Equal(TimeSpan.Zero, s.Elapsed());
     }
 
     [Fact]
     public void Elapsed_and_limit_are_inactive_when_not_recording()
     {
-        var s = new VoiceRecordingSession();
-        Assert.Equal(TimeSpan.Zero, s.Elapsed(T0));
-        Assert.False(s.IsLimitReached(T0.AddHours(1)));
+        var clock = new RecordingClock();
+        var s = new VoiceRecordingSession(clock);
+        Assert.Equal(TimeSpan.Zero, s.Elapsed());
+        clock.Ticks = TimeSpan.FromHours(1).Ticks;
+        Assert.False(s.IsLimitReached());
     }
 
     [Fact]
     public void Double_start_is_refused()
     {
-        var s = new VoiceRecordingSession();
-        Assert.True(s.TryStart(T0));
-        Assert.False(s.TryStart(T0.AddSeconds(1)));
+        var clock = new RecordingClock();
+        var s = new VoiceRecordingSession(clock);
+        Assert.True(s.TryStart());
+        clock.Ticks = TimeSpan.FromSeconds(1).Ticks;
+        Assert.False(s.TryStart());
+    }
+
+    [Fact]
+    public void Wall_clock_jumps_do_not_shorten_or_extend_a_recording()
+    {
+        var clock = new RecordingClock();
+        var session = new VoiceRecordingSession(clock);
+        Assert.True(session.TryStart());
+        clock.WallTime = clock.WallTime.AddHours(2);
+        Assert.False(session.IsLimitReached());
+        Assert.Equal(VoiceStopOutcome.TooShort, session.Stop());
+
+        Assert.True(session.TryStart());
+        clock.WallTime = clock.WallTime.AddHours(-4);
+        clock.Ticks = TimeSpan.FromSeconds(120).Ticks;
+        Assert.True(session.IsLimitReached());
+        Assert.Equal(TimeSpan.FromSeconds(120), session.Elapsed());
+        Assert.Equal(VoiceStopOutcome.Accepted, session.Stop());
     }
 
     [Theory]

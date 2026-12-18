@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-13: use monotonic time for voice recording duration
+
+Changing the system clock no longer changes the minimum duration decision, elapsed display or Chat recording limit. Recorder ownership and transcription behavior remain unchanged. Actual recording policy and ChatVoice regressions: 45/45 versus 44/45. Native microphone, WinUI and suspend/resume NOT RUN.
+
+Base `95f1da7e2`.
+
 ## 2026-12-18 — PRX-AUTO: compare gained and lost indirect prerequisite positions
 
 Saved-version comparison now lists indirect prerequisites reached or lost across two saved versions, excluding inputs used directly in either snapshot. It compares positions only, does not reveal goals, edit or run. Exact editor and focused regressions: 75/75 versus 73/75. Native WinUI and live workflow NOT RUN.

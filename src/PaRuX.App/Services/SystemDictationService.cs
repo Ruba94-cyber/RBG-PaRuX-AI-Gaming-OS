@@ -86,7 +86,7 @@ namespace PaRuX.Services
                 fg == _ownWindow || targetProcess == (uint)Environment.ProcessId,
                 _session.Phase != VoiceRecordingPhase.Idle, fg != IntPtr.Zero && targetProcess != 0);
             if (refusal != DictationRefusal.None) { Notice(attempt, SystemDictationPolicy.Describe(refusal), 5); return; }
-            if (!_session.TryStart(DateTime.UtcNow)) return;
+            if (!_session.TryStart()) return;
             _target = fg;
             _targetProcess = targetProcess;
             var owner = new CancellationTokenSource();
@@ -132,7 +132,7 @@ namespace PaRuX.Services
         {
             if (!_presentation.IsCurrent(attempt)) return;
             _limit?.Dispose(); _limit = null;
-            if (_session.Stop(DateTime.UtcNow) != VoiceStopOutcome.Accepted)
+            if (_session.Stop() != VoiceStopOutcome.Accepted)
             {
                 await DiscardRecorderAsync();
                 Notice(attempt, UiText.Pick("Too short, nothing was typed.", "Troppo breve, non è stato scritto nulla."), 3);

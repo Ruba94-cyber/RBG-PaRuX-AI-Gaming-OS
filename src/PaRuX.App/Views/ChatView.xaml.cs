@@ -3127,7 +3127,7 @@ namespace PaRuX.Views
                 await pendingRecorder.StartAsync();
                 // Native startup is not cancellable. Never adopt a recorder that
                 // finished opening for a retired visit, and always release it.
-                if (!OwnsDictation(attempt) || !_voice.TryStart(DateTime.UtcNow)) return;
+                if (!OwnsDictation(attempt) || !_voice.TryStart()) return;
                 _recorder = pendingRecorder;
                 pendingRecorder = null;
                 if (!OwnsDictation(attempt)) return;
@@ -3189,9 +3189,8 @@ namespace PaRuX.Views
             timer.Tick += async (s, e) =>
             {
                 if (_voice.Phase != VoiceRecordingPhase.Recording) { timer.Stop(); return; }
-                DateTime now = DateTime.UtcNow;
-                VoiceIndicator.Text = "● " + VoiceRecordingSession.FormatElapsed(_voice.Elapsed(now));
-                if (_voice.IsLimitReached(now))
+                VoiceIndicator.Text = "● " + VoiceRecordingSession.FormatElapsed(_voice.Elapsed());
+                if (_voice.IsLimitReached())
                 {
                     timer.Stop();
                     await StopVoiceAndTranscribeAsync(limitReached: true);
@@ -3222,7 +3221,7 @@ namespace PaRuX.Views
                 await CancelDictationAttemptAsync(attempt, showNotice: false);
                 return;
             }
-            VoiceStopOutcome outcome = _voice.Stop(DateTime.UtcNow);
+            VoiceStopOutcome outcome = _voice.Stop();
             _voiceTimer?.Stop();
             MicrophoneRecorder? recorder = _recorder;
             _recorder = null;
