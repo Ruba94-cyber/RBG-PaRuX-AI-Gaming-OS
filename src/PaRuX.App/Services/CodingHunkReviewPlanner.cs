@@ -38,6 +38,11 @@ namespace PaRuX.Services
         private static readonly Regex OrdinaryIndex = new(
             @"\Aindex [a-f0-9]{4,64}\.\.[a-f0-9]{4,64} (?:100644|100755)\z",
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        private static readonly Regex LifecycleIndex = new(
+            @"\Aindex ([a-f0-9]{4,64})\.\.([a-f0-9]{4,64})\z",
+            RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        private enum SavedFileLifecycle { Existing, Added, Removed }
+
         private const int MaximumReviewHunks = 500;
         private const int MaximumPreviewCharacters = 32_000;
 
@@ -53,7 +58,8 @@ namespace PaRuX.Services
             return ParseCore(unifiedDiff, path);
         }
 
-        private static IReadOnlyList<CodingReviewHunk> ParseCore(string? unifiedDiff, string? exactSpacedPath)
+        private static IReadOnlyList<CodingReviewHunk> ParseCore(string? unifiedDiff, string? exactSpacedPath,
+            bool allowSavedLifecycle = false)
         {
             if (string.IsNullOrWhiteSpace(unifiedDiff)) return Array.Empty<CodingReviewHunk>();
             if (unifiedDiff.Length > 2_000_000)
@@ -75,6 +81,7 @@ namespace PaRuX.Services
             bool insideDiff = false;
             bool priorDiffHasHunk = false;
             bool indexSeen = false, fileHasLf = false, fileHasCrLf = false;
+            SavedFileLifecycle lifecycle = SavedFileLifecycle.Existing;
             long oldEnd = 0, newEnd = 0;
             bool oldEof = false, newEof = false;
             for (int i = 0; i < lines.Length; i++)
@@ -88,6 +95,7 @@ namespace PaRuX.Services
                         throw new FormatException("A changed file has no reviewable text hunks.");
                     priorDiffHasHunk = false;
                     indexSeen = false;
+                    lifecycle = SavedFileLifecycle.Existing;
                     fileHasLf = fileHasCrLf = false;
                     oldEnd = newEnd = 0;
                     oldEof = newEof = false;
@@ -118,21 +126,37 @@ namespace PaRuX.Services
                     insideDiff = true;
                     continue;
                 }
-                if (line.StartsWith("--- a/", StringComparison.Ordinal))
+                if (allowSavedLifecycle && line is "new file mode 100644" or "new file mode 100755"
+                    or "deleted file mode 100644" or "deleted file mode 100755")
                 {
-                    string candidate = ReadFileMarker(line, exactSpacedPath);
+                    if (!insideDiff || indexSeen || oldPath.Length > 0 || path.Length > 0
+                        || lifecycle != SavedFileLifecycle.Existing)
+                        throw new FormatException("Unexpected file lifecycle record.");
+                    lifecycle = line.StartsWith("new ", StringComparison.Ordinal)
+                        ? SavedFileLifecycle.Added : SavedFileLifecycle.Removed;
+                    continue;
+                }
+                if (line.StartsWith("--- a/", StringComparison.Ordinal)
+                    || (lifecycle == SavedFileLifecycle.Added && line == "--- /dev/null"))
+                {
+                    bool absent = line == "--- /dev/null";
+                    string candidate = absent ? expectedPath : ReadFileMarker(line, exactSpacedPath);
                     if (!insideDiff || !string.Equals(candidate, expectedPath, StringComparison.Ordinal)
-                        || oldPath.Length > 0 || path.Length > 0)
+                        || oldPath.Length > 0 || path.Length > 0
+                        || absent != (lifecycle == SavedFileLifecycle.Added)
+                        || (lifecycle != SavedFileLifecycle.Existing && !indexSeen))
                         throw new FormatException("Unexpected or mismatched original Git file header.");
                     oldPath = candidate;
                     continue;
                 }
-                if (line.StartsWith("+++ b/", StringComparison.Ordinal))
+                if (line.StartsWith("+++ b/", StringComparison.Ordinal)
+                    || (lifecycle == SavedFileLifecycle.Removed && line == "+++ /dev/null"))
                 {
-                    string candidate = ReadFileMarker(line, exactSpacedPath);
+                    bool absent = line == "+++ /dev/null";
+                    string candidate = absent ? expectedPath : ReadFileMarker(line, exactSpacedPath);
                     if (!insideDiff || !string.Equals(candidate, expectedPath, StringComparison.Ordinal)
                         || !string.Equals(candidate, oldPath, StringComparison.Ordinal)
-                        || path.Length > 0)
+                        || path.Length > 0 || absent != (lifecycle == SavedFileLifecycle.Removed))
                         throw new FormatException("Unexpected or mismatched destination Git file header.");
                     path = candidate;
                     continue;
@@ -154,7 +178,8 @@ namespace PaRuX.Services
                 if (line.StartsWith("index ", StringComparison.Ordinal))
                 {
                     if (!insideDiff || indexSeen || oldPath.Length > 0 || path.Length > 0
-                        || !OrdinaryIndex.IsMatch(line))
+                        || !(lifecycle == SavedFileLifecycle.Existing ? OrdinaryIndex.IsMatch(line)
+                            : IsSavedLifecycleIndex(line, lifecycle)))
                         throw new FormatException("Only a single ordinary-file Git index record is supported.");
                     indexSeen = true;
                     continue;
@@ -177,6 +202,14 @@ namespace PaRuX.Services
                     || !IsRepresentableHunkRange(oldStart, oldCount)
                     || !IsRepresentableHunkRange(newStart, newCount))
                     throw new FormatException("Diff hunk line number is out of range.");
+
+                // A saved new/deleted ordinary text file has exactly one
+                // complete hunk. The absent side has no rows, not line zero.
+                if (lifecycle != SavedFileLifecycle.Existing && (priorDiffHasHunk
+                    || (lifecycle == SavedFileLifecycle.Added
+                        ? oldStart != 0 || oldCount != 0 || newStart != 1 || newCount == 0
+                        : newStart != 0 || newCount != 0 || oldStart != 1 || oldCount == 0)))
+                    throw new FormatException("Saved file lifecycle ranges do not describe the complete file.");
 
                 // Each unlisted gap consists of unchanged lines, so its length must
                 // agree on both sides. A zero-count range anchors after the named
@@ -259,6 +292,16 @@ namespace PaRuX.Services
             if (insideDiff && !priorDiffHasHunk)
                 throw new FormatException("The final changed file has no reviewable text hunks.");
             return result;
+        }
+
+        private static bool IsSavedLifecycleIndex(string line, SavedFileLifecycle lifecycle)
+        {
+            var match = LifecycleIndex.Match(line);
+            if (!match.Success) return false;
+            bool oldAbsent = match.Groups[1].ValueSpan.IndexOfAnyExcept('0') < 0;
+            bool newAbsent = match.Groups[2].ValueSpan.IndexOfAnyExcept('0') < 0;
+            return oldAbsent == (lifecycle == SavedFileLifecycle.Added)
+                && newAbsent == (lifecycle == SavedFileLifecycle.Removed);
         }
 
         // For zero lines Git names the preceding line, which can be zero.
@@ -943,7 +986,7 @@ namespace PaRuX.Services
             // The ordinary parser must first account for every file header,
             // marker and hunk; a header-like line inside a hunk is not a file.
             IReadOnlyList<CodingReviewHunk> hunks;
-            try { hunks = Parse(exact); }
+            try { hunks = ParseCore(exact, null, allowSavedLifecycle: true); }
             catch (FormatException) { return ReadSavedDiffWithSpacedSections(exact, Prefix, MaximumFiles); }
             catch (ArgumentException) { return null; }
             var paths = hunks.Select(hunk => hunk.RelativePath).Distinct(StringComparer.Ordinal).ToArray();
@@ -1026,7 +1069,7 @@ namespace PaRuX.Services
                     // Each section is separately proved by its existing parser.
                     // Keep the original aggregate budget and never reuse bytes
                     // from an unsupported section, even if all others passed.
-                    var parsed = spaced ? ParseExactSpacedFileForReadOnlyReview(section, path) : Parse(section);
+                    var parsed = ParseCore(section, spaced ? path : null, allowSavedLifecycle: true);
                     if (parsed.Count == 0 || parsed.Count > MaximumReviewHunks - hunks.Count
                         || parsed.Any(hunk => !string.Equals(hunk.RelativePath, path, StringComparison.Ordinal)))
                         return null;

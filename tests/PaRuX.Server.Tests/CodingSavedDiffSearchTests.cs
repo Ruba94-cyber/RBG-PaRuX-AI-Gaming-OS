@@ -9,6 +9,53 @@ public sealed class CodingSavedDiffSearchTests
         $"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n" + body;
 
     [Fact]
+    public void Saved_lifecycle_files_are_searchable_in_order_without_becoming_applicable_hunks()
+    {
+        const string added = "diff --git a/new.cs b/new.cs\nnew file mode 100644\nindex 0000000..1ab2cd3\n"
+            + "--- /dev/null\n+++ b/new.cs\n@@ -0,0 +1,2 @@\n+needle start\n+needle tail\n"
+            + CodingHunkReviewPlanner.NoFinalNewline + "\n";
+        const string gone = "diff --git a/old file.cs b/old file.cs\ndeleted file mode 100755\nindex 1ab2cd3..0000000\n"
+            + "--- a/old file.cs\t\n+++ /dev/null\n@@ -1 +0,0 @@\n-needle before\n";
+        string diff = added + File("edited.cs", "@@ -8 +8 @@\n-needle edit\n+other\n") + gone;
+        var snapshot = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(diff)!;
+        Assert.Equal(new[] { "new.cs", "edited.cs", "old file.cs" },
+            snapshot.NavigationFiles!.Select(file => file.Label));
+        Assert.Collection(snapshot.SearchAllLines("needle")!.Results,
+            row => Assert.Equal(new("new.cs", 1, true, "+needle start", false), row),
+            row => Assert.Equal(new("new.cs", 2, true, "+needle tail", true), row),
+            row => Assert.Equal(new("edited.cs", 8, false, "-needle edit", false), row),
+            row => Assert.Equal(new("old file.cs", 1, false, "-needle before", false), row));
+        var match = Assert.Single(snapshot.SearchChangedLines("needle",
+            CodingHunkReviewPlanner.SavedDiffSearchSide.Removed, 3)!.Results);
+        Assert.Equal(new(1, null, true, "-needle before", false), Assert.Single(snapshot.ReadMatchContext(match)!));
+        var firstFile = snapshot.NavigationFiles![0];
+        Assert.Equal(added, diff.Substring(firstFile.Offset, firstFile.Length));
+        var lastFile = snapshot.NavigationFiles![2];
+        Assert.Equal(gone, diff.Substring(lastFile.Offset, lastFile.Length));
+        Assert.Empty(snapshot.SearchContextLines("needle", 1)!.Results);
+        Assert.NotNull(CodingHunkReviewPlanner.ReadSavedDiffSnapshot(added));
+        Assert.Throws<FormatException>(() => CodingHunkReviewPlanner.Parse(added));
+        Assert.Throws<FormatException>(() => CodingHunkReviewPlanner.ParseExactSpacedFileForReadOnlyReview(gone, "old file.cs"));
+    }
+
+    [Theory]
+    [InlineData("new file mode 120000\nindex 0000000..1ab2cd3\n", "--- /dev/null\n+++ b/new.cs\n", "@@ -0,0 +1 @@\n+needle\n")]
+    [InlineData("new file mode 100644\nindex 1ab2cd3..0000000\n", "--- /dev/null\n+++ b/new.cs\n", "@@ -0,0 +1 @@\n+needle\n")]
+    [InlineData("new file mode 100644\nindex 0000000..0000000\n", "--- /dev/null\n+++ b/new.cs\n", "@@ -0,0 +1 @@\n+needle\n")]
+    [InlineData("new file mode 100644\nindex 0000000..1ab2cd3\n", "--- /dev/null\n+++ b/not-new.cs\n", "@@ -0,0 +1 @@\n+needle\n")]
+    [InlineData("new file mode 100644\nindex 0000000..1ab2cd3\n", "--- a/new.cs\n+++ b/new.cs\n", "@@ -0,0 +1 @@\n+needle\n")]
+    [InlineData("new file mode 100644\nindex 0000000..1ab2cd3\n", "--- /dev/null\n+++ b/new.cs\n", "@@ -1 +1 @@\n-old\n+needle\n")]
+    [InlineData("new file mode 100644\nindex 0000000..1ab2cd3\n", "--- /dev/null\n+++ b/new.cs\n", "@@ -0,0 +1 @@\n+needle\n@@ -0,0 +2 @@\n+tail\n")]
+    [InlineData("deleted file mode 100644\nindex 1ab2cd3..0000000\n", "--- a/new.cs\n+++ /dev/null\n", "@@ -1 +1 @@\n-old\n+needle\n")]
+    public void Inconsistent_lifecycle_section_leaves_whole_snapshot_unprojected(
+        string metadata, string markers, string hunk)
+    {
+        string diff = File("early.cs", "@@ -1 +1 @@\n-old\n+needle\n")
+            + "diff --git a/new.cs b/new.cs\n" + metadata + markers + hunk;
+        Assert.Null(CodingHunkReviewPlanner.ReadSavedDiffSnapshot(diff));
+    }
+
+    [Fact]
     public void All_saved_lines_come_from_one_snapshot_in_original_order_with_exact_coordinates()
     {
         string diff = File("one/same.cs", "@@ -10,2 +10,2 @@ needle header\n needle before\n-needle old\n+needle new\n")

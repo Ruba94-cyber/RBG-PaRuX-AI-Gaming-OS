@@ -68,6 +68,29 @@ public sealed class CodingHunkReviewDiffReaderGitTests : IDisposable
         Assert.Equal("baseline", RunGit(Source, "log", "-1", "--pretty=%s").Trim());
     }
 
+    [Fact]
+    public void Searches_real_git_lifecycle_snapshot_without_touching_original_or_apply_lane()
+    {
+        File.Delete(Path.Combine(Worktree, "sample.txt"));
+        const string added = "spaced new.txt";
+        File.WriteAllText(Path.Combine(Worktree, added), "new fixture line\nlast line without newline");
+        RunGit(Worktree, "add", "-A");
+        string exact = RunGit(Worktree, "diff", "--cached", "--no-ext-diff", "--no-textconv",
+            "--no-renames", "--no-color", "--");
+        var snapshot = Assert.IsType<CodingHunkReviewPlanner.SavedDiffSnapshot>(
+            CodingHunkReviewPlanner.ReadSavedDiffSnapshot(exact));
+        Assert.Equal(new[] { "sample.txt", added }, snapshot.NavigationFiles!.Select(file => file.Label));
+        var deletion = Assert.Single(snapshot.SearchChangedLines("line 24",
+            CodingHunkReviewPlanner.SavedDiffSearchSide.Removed, 1)!.Results);
+        Assert.Equal(new("sample.txt", 24, false, "-line 24", false), deletion);
+        var addition = Assert.Single(snapshot.SearchChangedLines("without newline",
+            CodingHunkReviewPlanner.SavedDiffSearchSide.Added, 2)!.Results);
+        Assert.Equal(new(added, 2, true, "+last line without newline", true), addition);
+        Assert.Throws<FormatException>(() => CodingHunkReviewPlanner.Parse(exact));
+        Assert.True(File.Exists(Path.Combine(Source, "sample.txt")));
+        Assert.False(File.Exists(Path.Combine(Source, added)));
+    }
+
     private static string RunGit(string directory, params string[] arguments)
     {
         var info = new ProcessStartInfo("git")

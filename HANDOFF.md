@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-09: navigate saved additions and deletions in diff search
+
+Saved snapshot search and navigation now recognize canonical ordinary additions and deletions, with matched absent-side markers, index values and exact complete ranges. Selective Apply and unsupported whole-view fallback stay unchanged. Independently replayed exact managed parser with real isolated Git fixtures: 90/90, versus 88/90 on the exact base parser. Apply integration, native WinUI and full build NOT RUN.
+
+Base `58a134681`.
+
 ## 2026-12-18 — Chat media: keep invalid pinned animation requests on the local guidance path
 
 Explicit pinned-reference animation stems with a malformed delimiter or a line break now return local usage guidance and no admitted motion. Correct single-line motions, ordinary plural text and quoted examples retain their routes. Independently replayed exact managed route and policy: 47/47 (40/47 exact base with the same tests). Native WinUI, Android, GPU, actual media dispatch and renderer acceptance NOT RUN.
