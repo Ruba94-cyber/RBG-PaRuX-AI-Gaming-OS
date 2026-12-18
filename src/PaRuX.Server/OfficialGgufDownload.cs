@@ -6,6 +6,8 @@ using PaRuX.Intelligence;
 namespace PaRuX.Server;
 
 internal sealed class ModelDownloadReviewRequiredException(string message) : InvalidOperationException(message);
+internal sealed class OfficialGgufInternetUnavailableException()
+    : InvalidOperationException("Internet access changed or is off. Enable Internet in PaRuX and review this exact file again.");
 
 public sealed partial class ModelDownloadService
 {
@@ -25,7 +27,7 @@ public sealed partial class ModelDownloadService
     /// <summary>Desktop's reviewed single-GGUF lane. Client URL/size/digest are selections
     /// and consistency checks, never authority to access or publish arbitrary bytes.</summary>
     internal async Task<ModelDownloadStatus> StartOfficialGgufDownloadAsync(ModelDownloadRequest raw,
-        CancellationToken ct, Func<bool>? denyGaming = null)
+        CancellationToken ct, InternetSettingsService internet, Func<bool>? denyGaming = null)
     {
         ArgumentNullException.ThrowIfNull(raw);
         if (!ModelRevisionIdentity.IsValid(raw.Revision) || raw.LicenseEvidence is null)
@@ -38,9 +40,8 @@ public sealed partial class ModelDownloadService
             || GgufFileNaming.TryParseSplitPart(request.FileName, out _)
             || request.MediaCheckpointType is not null)
             throw new InvalidDataException("Use the reviewed model plan for split sets and projectors, or the appropriate media setup.");
-        RequireOnlineReview();
-        bool IsGaming() => (denyGaming ?? GamingActive)();
-        if (IsGaming()) throw new InvalidOperationException("AI paused by Gaming. Return to AI before downloading.");
+        var admission = new OfficialGgufAdmission(internet, denyGaming ?? GamingActive);
+        admission.Check();
 
         string repoId = request.RepoId;
         string revision = request.Revision!;
@@ -65,29 +66,82 @@ public sealed partial class ModelDownloadService
             || (review.ReviewAcknowledgedUtc is { } ack && (ack < reviewed || ack > now)))
             throw new ModelDownloadReviewRequiredException("Refresh the repository terms and review the exact file again.");
 
-        (long size, string digest, string? license) = await ResolveOfficialGgufMetadataAsync(
-            repoId, revision, repoFilePath, ct).ConfigureAwait(false);
-        if ((request.SizeBytes > 0 && request.SizeBytes != size) || (request.ExpectedSha256 is { } asserted && asserted != digest))
-            throw new InvalidDataException("The selected file's size or checksum no longer agrees with the publisher metadata.");
-        bool requiresReview = ModelLicenseReviewRules.RequiresReview(license, metadataRetrieved: true);
-        if (review.MetadataStatus != ModelLicenseReviewRules.GetMetadataStatus(license, metadataRetrieved: true)
-            || !string.Equals(review.PublisherDeclaredLicense, license, StringComparison.Ordinal)
-            || review.ReviewRequired != requiresReview || review.ReviewAcknowledged != requiresReview)
-            throw new ModelDownloadReviewRequiredException("The review does not match the licence of this exact repository revision.");
-
-        ct.ThrowIfCancellationRequested();
-        RequireOnlineReview();
-        if (IsGaming()) throw new InvalidOperationException("AI paused by Gaming. Return to AI before downloading.");
-        // Reuse the normal verified Candidate transfer engine without adding anything to
-        // the discovery catalogue or giving this selection any recommendation authority.
-        var pinned = new ModelDiscoveryCandidate
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct, admission.Epoch);
+        try
         {
-            RepoId = repoId, Revision = revision, RepoFilePath = repoFilePath, PinnedUrl = pinnedUrl,
-            Key = ModelDiscoveryIdentity.Key(repoId, revision, repoFilePath),
-            DeclaredSha256 = digest, DeclaredSizeBytes = size, DeclaredLicense = license,
-            FirstSeenUtc = reviewed, LastSeenUtc = reviewed
-        };
-        return await CreateCandidateDownloadAsync(pinned, review, reviewed, ct).ConfigureAwait(false);
+            (long size, string digest, string? license) = await ResolveOfficialGgufMetadataAsync(
+                repoId, revision, repoFilePath, operation.Token, officialAdmission: admission).ConfigureAwait(false);
+            if ((request.SizeBytes > 0 && request.SizeBytes != size) || (request.ExpectedSha256 is { } asserted && asserted != digest))
+                throw new InvalidDataException("The selected file's size or checksum no longer agrees with the publisher metadata.");
+            bool requiresReview = ModelLicenseReviewRules.RequiresReview(license, metadataRetrieved: true);
+            if (review.MetadataStatus != ModelLicenseReviewRules.GetMetadataStatus(license, metadataRetrieved: true)
+                || !string.Equals(review.PublisherDeclaredLicense, license, StringComparison.Ordinal)
+                || review.ReviewRequired != requiresReview || review.ReviewAcknowledged != requiresReview)
+                throw new ModelDownloadReviewRequiredException("The review does not match the licence of this exact repository revision.");
+
+            operation.Token.ThrowIfCancellationRequested();
+            admission.Check();
+            // Reuse the normal verified Candidate transfer engine without adding anything to
+            // the discovery catalogue or giving this selection any recommendation authority.
+            var pinned = new ModelDiscoveryCandidate
+            {
+                RepoId = repoId, Revision = revision, RepoFilePath = repoFilePath, PinnedUrl = pinnedUrl,
+                Key = ModelDiscoveryIdentity.Key(repoId, revision, repoFilePath),
+                DeclaredSha256 = digest, DeclaredSizeBytes = size, DeclaredLicense = license,
+                FirstSeenUtc = reviewed, LastSeenUtc = reviewed
+            };
+            return await CreateCandidateDownloadAsync(pinned, review, reviewed, operation.Token, officialAdmission: admission).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && admission.Epoch.IsCancellationRequested)
+        {
+            throw new OfficialGgufInternetUnavailableException();
+        }
+    }
+
+    internal sealed class OfficialGgufAdmission
+    {
+        private readonly InternetSettingsService _internet;
+        private readonly Func<bool> _gaming;
+        private readonly bool _corporate;
+
+        internal OfficialGgufAdmission(InternetSettingsService internet, Func<bool> gaming)
+        {
+            _internet = internet;
+            _gaming = gaming;
+            _corporate = CorporateMode.ModelDownloadsAllowed;
+            Epoch = _corporate ? CancellationToken.None : internet.SwitchOffToken;
+        }
+
+        internal CancellationToken Epoch { get; }
+
+        private bool InternetCurrent() => _corporate ? CorporateMode.ModelDownloadsAllowed
+            : !Epoch.IsCancellationRequested && _internet.SwitchOffToken == Epoch;
+
+        internal void Check()
+        {
+            RequireOnlineReview();
+            if (!InternetCurrent()) throw new OfficialGgufInternetUnavailableException();
+            if (_gaming()) throw new InvalidOperationException("AI paused by Gaming. Return to AI before downloading.");
+        }
+
+        internal T Start<T>(Func<T> dispatch)
+        {
+            Check();
+            if (_corporate) return dispatch();
+            try
+            {
+                return _internet.UseEnabledEpoch(Epoch, () =>
+                {
+                    Check();
+                    return dispatch();
+                });
+            }
+            catch (InvalidOperationException) when (!InternetCurrent())
+            {
+                throw new OfficialGgufInternetUnavailableException();
+            }
+        }
+
     }
 
     private static void RequireOnlineReview()
@@ -151,7 +205,8 @@ public sealed partial class ModelDownloadService
     }
 
     private async Task<(long Size, string Digest, string? License)> ResolveOfficialGgufMetadataAsync(
-        string repoId, string revision, string repoFilePath, CancellationToken ct, bool pairedPublic = false)
+        string repoId, string revision, string repoFilePath, CancellationToken ct, bool pairedPublic = false,
+        OfficialGgufAdmission? officialAdmission = null)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromSeconds(15));
@@ -161,8 +216,10 @@ public sealed partial class ModelDownloadService
                 "https://huggingface.co/api/models/" + repoId + "/revision/" + revision + "?blobs=true");
             request.Headers.UserAgent.ParseAdd("PaRuX/1.0");
             if (!pairedPublic) AttachHubAuthorization(request, ResolveHubToken());
-            using HttpResponseMessage response = await _metadataProbe.SendAsync(request,
-                HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
+            Task<HttpResponseMessage> Send() => _metadataProbe.SendAsync(request,
+                HttpCompletionOption.ResponseHeadersRead, limit.Token);
+            using HttpResponseMessage response = await (officialAdmission is null ? Send() : officialAdmission.Start(Send))
+                .ConfigureAwait(false);
             if (response.StatusCode != HttpStatusCode.OK)
                 throw new InvalidDataException("The publisher metadata for this exact revision is unavailable. Nothing was downloaded.");
             if (response.Content.Headers.ContentLength > OfficialModelMetadataLimit)

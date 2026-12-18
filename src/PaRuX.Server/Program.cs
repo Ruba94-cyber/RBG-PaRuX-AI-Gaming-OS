@@ -3888,10 +3888,12 @@ app.MapPost("/api/v1/models/downloads", async (ModelDownloadRequest request, Mod
 }).RequireDesktopOwnerForDestructiveModelDownload();
 
 app.MapPost("/api/v1/models/downloads/verified-gguf", async (ModelDownloadRequest request,
-    ModelDownloadService models, LocalRuntimeService runtime, CancellationToken ct) =>
+    ModelDownloadService models, LocalRuntimeService runtime, InternetSettingsService internet, CancellationToken ct) =>
 {
     if (runtime.GamingMode) return Results.Conflict(new { error = "AI paused by Gaming — Return to AI." });
-    try { return Results.Ok(await models.StartOfficialGgufDownloadAsync(request, ct, () => runtime.GamingMode)); }
+    try { return Results.Ok(await models.StartOfficialGgufDownloadAsync(request, ct, internet, () => runtime.GamingMode)); }
+    catch (OfficialGgufInternetUnavailableException ex)
+    { return Results.Conflict(new { error = ex.Message, code = "official_gguf_internet_unavailable" }); }
     catch (ModelDownloadReviewRequiredException ex)
     { return Results.Conflict(new { error = "model_download_review_required", message = ex.Message }); }
     catch (InvalidDataException ex)

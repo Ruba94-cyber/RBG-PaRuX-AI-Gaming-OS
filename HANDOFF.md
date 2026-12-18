@@ -1,3 +1,9 @@
+## 2026-12-18 — Bind the official GGUF review to current Internet and Gaming admission
+
+The official owner-only exact publisher file path now honors default-off Internet and binds one captured enabled period through publisher metadata, the initial and redirected HEAD checks, and final new job insertion. Reopening Internet after revocation cannot revive that review. New admission reobserves Gaming; already queued lifecycle and separate Corporate model-download authority are unchanged. Settings displays localized typed denial with a safe generic fallback, no raw error text. Exact extracted service/transfer methods with inert HTTP and peripheral fixtures: 25/25 independently replayed versus 17/25 exact starting behavior; nine additional typed-desktop parser checks. No external HTTP, real download, hardware, native Windows or AUTO changes. Exact SHA custody at Candidate Use remains held.
+
+Base `b0f9da75b`.
+
 ## 2026-12-18 — Bind active Corporate role writes to the reviewed pairing and policy
 
 Reuse the staged role commit and its lock order. Under the role gate, compare the pre-write review's exact explicit/default decision and rule revision; around final publication only, check the exact healthy, unexpired pairing registry generation and creation identity. Detach and audit remain outside the pairing gate. The desktop uses a distinct owner-only route and never falls back to the legacy write; existing generic handling is unchanged. This covers the pre-write review, not the initial displayed list or crash durability. Exact role store, registry, managed edit and temporary fixture files: 56/56 independently replayed; baseline generic write passes only one of seven comparable concurrent-change cases. Real HTTP hosting, WinUI and physical Corporate pairing remain NOT RUN.

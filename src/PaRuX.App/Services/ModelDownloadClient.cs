@@ -686,7 +686,28 @@ namespace PaRuX.Services
         // A missing route means this Core cannot verify the selected publisher file. Never
         // fall back to the legacy URL endpoint or its client-side synthetic resume catalog.
         public Task<ModelDownloadStatus> StartOfficialGgufDownloadAsync(ModelDownloadRequest request, CancellationToken ct) =>
-            SendAsync<ModelDownloadStatus>(HttpMethod.Post, "/api/v1/models/downloads/verified-gguf", request, ct);
+            SendAsync<ModelDownloadStatus>(HttpMethod.Post, "/api/v1/models/downloads/verified-gguf", request, ct,
+                verifiedGgufReview: true);
+
+        internal sealed class VerifiedGgufInternetUnavailableException()
+            : LocalAiException(UiText.Pick(
+                "Internet is off or changed. Enable Internet in PaRuX and review this file again.",
+                "Internet è disattivato o l’autorizzazione è cambiata. Attiva Internet in PaRuX e riesamina il file."));
+
+        internal static bool IsVerifiedGgufInternetUnavailable(int status, string body)
+        {
+            if (status != 409 || body.Length is 0 or > 2048) return false;
+            try
+            {
+                using var doc = JsonDocument.Parse(body, new JsonDocumentOptions
+                { MaxDepth = 4, AllowDuplicateProperties = false });
+                return doc.RootElement.ValueKind == JsonValueKind.Object
+                    && doc.RootElement.TryGetProperty("code", out JsonElement code)
+                    && code.ValueKind == JsonValueKind.String
+                    && code.GetString() == "official_gguf_internet_unavailable";
+            }
+            catch (JsonException) { return false; }
+        }
 
         public async Task<ModelDownloadStatus> StartDownloadAsync(ModelDownloadRequest request, CancellationToken ct)
         {
@@ -829,7 +850,8 @@ namespace PaRuX.Services
             }
         }
 
-        private static async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct)
+        private static async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct,
+            bool verifiedGgufReview = false)
         {
             ServerBootstrap server = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
             using var request = new HttpRequestMessage(method, server.Endpoint.TrimEnd('/') + path);
@@ -839,6 +861,8 @@ namespace PaRuX.Services
             if (!response.IsSuccessStatusCode)
             {
                 string detail = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                if (verifiedGgufReview && IsVerifiedGgufInternetUnavailable((int)response.StatusCode, detail))
+                    throw new VerifiedGgufInternetUnavailableException();
                 throw new LocalAiException("Model Hub request failed (" + (int)response.StatusCode + "): " + detail);
             }
             T? value = await response.Content.ReadFromJsonAsync<T>(cancellationToken: ct).ConfigureAwait(false);

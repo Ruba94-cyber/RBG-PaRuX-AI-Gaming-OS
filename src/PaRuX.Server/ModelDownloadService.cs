@@ -1672,7 +1672,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         DateTime metadataObservedUtc,
         CancellationToken ct,
         Func<CancellationToken, Task>? verifyNewDiscoveredTransfer = null,
-        CancellationToken discoveryInternetEpoch = default)
+        CancellationToken discoveryInternetEpoch = default,
+        OfficialGgufAdmission? officialAdmission = null)
     {
         if (candidate is null || candidate.Disposition != "active"
             || metadataObservedUtc.Kind != DateTimeKind.Utc)
@@ -1698,6 +1699,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         await gate.WaitAsync(ct);
         try
         {
+            officialAdmission?.Check();
             if (_candidateDownloadJobs.TryGetValue(key, out string? existingId)
                 && _jobs.TryGetValue(existingId, out Entry? existing))
             {
@@ -1775,7 +1777,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             Task<ModelDownloadStatus> BeginNewTransferAsync(CancellationToken token, CancellationToken? discoveryEpoch) =>
                 CreateDownloadCoreAsync(request, token, triggerCompletionHandler: false,
                     candidateKey: key, exactSizeBytes: publisherSize, requireAuthoritativeSize: true,
-                    createOnlyPublication: true, discoveredCandidateAdmissionEpoch: discoveryEpoch);
+                    createOnlyPublication: true, discoveredCandidateAdmissionEpoch: discoveryEpoch,
+                    officialAdmission: officialAdmission);
             _candidateDownloadJobs[key] = started.Id;
             return started;
         }
@@ -1798,7 +1801,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         bool plannedHeadPreflight = false, Func<bool>? pairedPermit = null, Func<bool>? pairedContinue = null,
         CancellationToken pairedNetworkCancellation = default,
         CancellationToken? discoveredCandidateAdmissionEpoch = null,
-        RuntimeDependencyInternetAdmission? planInternet = null, string? scopedPlanKey = null, ManualReview? manualReview = null)
+        RuntimeDependencyInternetAdmission? planInternet = null, string? scopedPlanKey = null, ManualReview? manualReview = null,
+        OfficialGgufAdmission? officialAdmission = null)
     {
         CheckPlanInternet(planInternet, ct);
         discoveredCandidateAdmissionEpoch?.ThrowIfCancellationRequested();
@@ -1844,7 +1848,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             AttachHubAuthorization(head, hubToken);
             CheckPairedPermit(pairedPermit);
             discoveredCandidateAdmissionEpoch?.ThrowIfCancellationRequested();
-            using HttpResponseMessage headResponse = await _metadataProbe.SendAsync(head, ct);
+            Task<HttpResponseMessage> SendHead() => _metadataProbe.SendAsync(head, ct);
+            using HttpResponseMessage headResponse = await (officialAdmission is null ? SendHead() : officialAdmission.Start(SendHead));
+            officialAdmission?.Check();
             discoveredCandidateAdmissionEpoch?.ThrowIfCancellationRequested();
             if (requireAuthoritativeSize && (int)headResponse.StatusCode >= 400)
                 throw new InvalidOperationException(headResponse.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
@@ -1871,7 +1877,10 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     AttachHubAuthorization(followHead, hubToken);
                     CheckPairedPermit(pairedPermit);
                     discoveredCandidateAdmissionEpoch?.ThrowIfCancellationRequested();
-                    using HttpResponseMessage followed = await _metadataProbe.SendAsync(followHead, ct);
+                    Task<HttpResponseMessage> SendFollowHead() => _metadataProbe.SendAsync(followHead, ct);
+                    using HttpResponseMessage followed = await (officialAdmission is null
+                        ? SendFollowHead() : officialAdmission.Start(SendFollowHead));
+                    officialAdmission?.Check();
                     discoveredCandidateAdmissionEpoch?.ThrowIfCancellationRequested();
                     if (requireAuthoritativeSize && !followed.IsSuccessStatusCode)
                         throw new InvalidOperationException("The repository did not return metadata for the pinned Candidate file.");
@@ -1978,9 +1987,18 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         }
         else
         {
-            _jobs[status.Id] = entry;
-            if (candidateKey != null) _candidateDownloadJobs[candidateKey] = status.Id;
-            _ = Task.Run(() => DispatchDownloadAsync(entry, request));
+            bool Enqueue()
+            {
+                if (officialAdmission is not null) ct.ThrowIfCancellationRequested();
+                _jobs[status.Id] = entry;
+                if (candidateKey != null) _candidateDownloadJobs[candidateKey] = status.Id;
+                _ = Task.Run(() => DispatchDownloadAsync(entry, request));
+                return true;
+            }
+
+            // The official epoch governs this new admission, not an already
+            // queued Candidate transfer's existing independent lifecycle.
+            _ = officialAdmission is null ? Enqueue() : officialAdmission.Start(Enqueue);
         }
         return Snapshot(entry);
     }

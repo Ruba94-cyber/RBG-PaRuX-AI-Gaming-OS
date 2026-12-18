@@ -5105,9 +5105,13 @@ namespace PaRuX.Views
                         Grid.SetColumn(label, 0);
                         row.Children.Add(label);
                         var download = new Button { Content = T("Download", "Download") };
+                        var downloadStatus = new TextBlock { Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap };
+                        ApplyCaptionStyle(downloadStatus);
+                        AutomationProperties.SetLiveSetting(downloadStatus, AutomationLiveSetting.Polite);
                         download.Click += async (s, e2) =>
                         {
                             download.IsEnabled = false;
+                            downloadStatus.Visibility = Visibility.Collapsed;
                             try
                             {
                                 ModelDownloadStatus? started = null;
@@ -5132,13 +5136,19 @@ namespace PaRuX.Views
                             }
                             catch (Exception ex)
                             {
-                                Log.Write("Model download start failed: " + ex.Message);
+                                Log.Write("Model download start failed: " + ex.GetType().Name);
+                                downloadStatus.Text = ex is ModelDownloadClient.VerifiedGgufInternetUnavailableException
+                                    ? ex.Message
+                                    : T("Download could not start. Review this exact file and try again.",
+                                        "Impossibile iniziare il download. Riesamina questo file e riprova.");
+                                downloadStatus.Visibility = Visibility.Visible;
                                 download.IsEnabled = true;
                             }
                         };
                         Grid.SetColumn(download, 1);
                         row.Children.Add(download);
                         repoStack.Children.Add(row);
+                        repoStack.Children.Add(downloadStatus);
                     }
                     ModelSearchResults.Children.Add(repoStack);
                 }
