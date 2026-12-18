@@ -129,6 +129,11 @@ public sealed class SimpleManualAdoptionReviewTests
     [InlineData("other-core", "review_changed", 0)]
     [InlineData("retired", "unavailable", 1)]
     [InlineData("no-winner", "no_winner", 1)]
+    [InlineData("no-winner-other-pin", "unavailable", 1)]
+    [InlineData("no-winner-unbound", "unavailable", 1)]
+    [InlineData("no-winner-changed-reference", "review_changed", 1)]
+    [InlineData("no-winner-other-interpretation", "unavailable", 1)]
+    [InlineData("no-winner-new-manual-pin", "unavailable", 1)]
     [InlineData("comparison-unavailable", "unavailable", 1)]
     [InlineData("not-a-proof", "unavailable", 1)]
     [InlineData("no-speed", "unavailable", 1)]
@@ -150,8 +155,26 @@ public sealed class SimpleManualAdoptionReviewTests
             case "no-performance-stage": f.Status.PerformanceStatus = null; break;
             case "other-core": f.Observed = Peer with { ProcessId = 77 }; break;
             case "retired": f.DuringRead = () => f.Owns = false; break;
-            case "no-winner": f.Comparison = Pair() with { Disposition = "NoWinner",
-                ReasonCode = "candidate_does_not_meet_reference_margin" }; break;
+            case "no-winner":
+            case "no-winner-other-pin":
+            case "no-winner-unbound":
+            case "no-winner-changed-reference":
+            case "no-winner-other-interpretation":
+            case "no-winner-new-manual-pin":
+                f.Comparison = Pair() with { Disposition = "NoWinner",
+                    ReasonCode = "candidate_does_not_meet_reference_margin",
+                    Interpretation = "no_candidate_recommendation",
+                    RecommendationProofStatus = null, RecommendationProofWitness = null };
+                if (mode == "no-winner-other-pin")
+                    f.Comparison = f.Comparison with { ReviewedPublisherPin = new(new string('3', 64), 1024) };
+                if (mode == "no-winner-unbound") f.Comparison = f.Comparison with { ReviewedPublisherPin = null };
+                if (mode == "no-winner-changed-reference")
+                    f.DuringRead = () => f.Recommendation = Ready() with { Generation = 20 };
+                if (mode == "no-winner-other-interpretation")
+                    f.Comparison = f.Comparison with { Interpretation = "configured_policy_margin_met_requires_human_review" };
+                if (mode == "no-winner-new-manual-pin")
+                    f.Comparison = f.Comparison with { ManualPinReason = "manual_pin_scoped" };
+                break;
             case "comparison-unavailable": f.Comparison = Pair() with { Disposition = "NoWinner",
                 ReasonCode = "policy_not_configured" }; break;
             case "not-a-proof": f.Comparison = Pair() with { RecommendationProofStatus = "unavailable" }; break;

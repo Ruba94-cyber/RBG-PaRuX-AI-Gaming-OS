@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: bind NoWinner to the current measured pair
+
+The Simple manual adoption review accepts a measured negative only with the exact challenger pin and matching negative interpretation, after reobserving unchanged recommendation state on the same Core. Positive promotion, confirmation and AUTO are unchanged. Exact source-linked review replay: 54/54 versus 49/54. Live Core, WinUI, GPU and actual pair measurement NOT RUN.
+
+Base `1e22cfa1f`.
+
 ## 2026-12-18 — BIC-08: honor cancellation before managed search fallback
 
 Managed search observes caller cancellation before fallback, between provider-specific rows and during scoring. A keyword-only fallback without searchable terms no longer opens the index. Exact extracted retrieval replay: 11/11 versus 8/11 against inert SQLite admission. Native-inference and ANN operations are not preempted; live RAG, Windows and full build NOT RUN.

@@ -53,8 +53,18 @@ internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison comp
             || pair.Capability != CandidateEvaluationScope.GeneralChatCapability)
             return new(null, "unavailable");
         if (pair.Disposition == "NoWinner")
-            return new(null, pair.ReasonCode is "candidate_does_not_meet_reference_margin" or "candidate_quality_below_incumbent"
-                or "quality_below_reliability_floor" ? "no_winner" : "unavailable");
+        {
+            // A negative comparison is still evidence about an exact pair.
+            // Do not label the current candidate defeated by a stale incumbent.
+            if (pair is not { Interpretation: "no_candidate_recommendation", ManualPinReason: null }
+                || pair.ReviewedPublisherPin != CandidateUtilityReviewedPublisherPin.FromRequest(request)
+                || pair.ReasonCode is not ("candidate_does_not_meet_reference_margin"
+                    or "candidate_quality_below_incumbent" or "quality_below_reliability_floor"))
+                return new(null, "unavailable");
+            var unchanged = await CandidateUtilityReadFence.ReadAsync(
+                token => ports.ReadRecommendation(Peer, token), ct, Current);
+            return new(null, unchanged == state ? "no_winner" : "review_changed");
+        }
         if (pair is not { Disposition: "CandidateMeetsReferenceMargin", ReasonCode: "candidate_meets_reference_margin",
                 Interpretation: "configured_policy_margin_met_requires_human_review", ManualPinReason: null,
                 RecommendationProofStatus: "available", RecommendationProofWitness: { } witness, DecodeSpeed: { } speed }
