@@ -96,6 +96,30 @@ record only outcomes, exact build identifiers and any missing steps.
    private message text, pairing codes, endpoints, screenshots, archive paths,
    archives or raw history into the report.
 
+For the optional export step, an offline helper can check the four portable
+archive outcomes without opening SQLite manually. In the isolated test profile,
+put a different synthetic marker of the form `PARUX-TEST-` followed by 32
+uppercase hexadecimal digits in each of the two ordinary control turns and the
+two private turns plus their follow-ups. Use random distinct markers and put only
+those six markers in a separate local JSON object with fields `ordinaryPhone`,
+`ordinaryWindows`, `privatePhone`, `privatePhoneFollowUp`, `privateWindows`,
+and `privateWindowsFollowUp`. Do not reuse those markers while editing titles or
+sending other turns, and do not point the command at a real history backup.
+
+```powershell
+Get-Content -Raw -LiteralPath 'synthetic-incognito-markers.json' | python tools/validation-runs/inspect-synthetic-incognito-archive.py --authorized-synthetic-archive 'synthetic-backup.zip'
+```
+
+The helper needs Python with SQLite deserialize support (Python 3.11 or later),
+bounds the ZIP at 128 MiB and its root `conversations.db` at 32 MiB, and
+reads only the logical title and document rows of that database in memory without
+extracting or modifying the archive. Its four fixed fields can be copied into
+`portableBackup`; the operator must still record `authorizedPortableExport`.
+It prints no markers, paths, or history and does not inspect deleted pages,
+file-system remnants, or the live clients. Unsupported archives and missing
+ordinary controls do not establish absence; an observed private marker still
+fails its origin's absence check even without those controls.
+
 Assess a manually recorded outcome file offline; the checker does not connect
 to a client, create or inspect a backup, read history, authenticate the
 observations, or change the

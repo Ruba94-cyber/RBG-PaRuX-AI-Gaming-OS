@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-08: automate the portable archive portion of the paired Incognito checklist
+
+The opt-in offline helper checks only explicitly authorized synthetic archive markers in bounded in-memory logical SQLite rows. Missing controls never prove privacy, observed private markers fail, and output contains no paths, markers or history. Independent real synthetic SQLite/ZIP CLI tests 6/6; existing paired V3 assessor 12/12. Actual export, restore, Windows and physical pair NOT RUN.
+
+Base `872d88a25`.
+
 ## 2026-12-18 — Playnite: do not auto-launch for ambiguous unidentified TV relocation
 
 The chosen-TV connection gate consumes an ambiguous arrival if a previously unidentified active endpoint disappears as the selected identity arrives. Unchanged companions and a verified detach and reattach retain the usual behavior. Independent exact gate and binding replay: 125/125 vs 123/125 exact base. Native Windows, hot-plug, Playnite and actual display/controller acceptance NOT RUN.
