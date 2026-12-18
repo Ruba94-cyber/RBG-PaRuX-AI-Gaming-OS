@@ -89,6 +89,35 @@ public sealed class JsonLocationCitationTests
         }
     }
 
+    [Theory]
+    [InlineData(".json", false)]
+    [InlineData(".jsonl", true)]
+    [InlineData(".ndjson", true)]
+    public void Cancellation_observed_after_a_read_refuses_even_an_empty_projection(string extension, bool cancelAtEof)
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var stream = new CancellingJsonStream(Encoding.UTF8.GetBytes("""{"field":[]}"""),
+            cancellation, cancelAtEof);
+        var sink = new ExtractionSink(ExtractionLimits.Default, cancellation.Token);
+        var extractor = new JsonExtractor();
+        Assert.Throws<OperationCanceledException>(() => extractor.Read(stream, "fixture" + extension, sink));
+        Assert.Empty(sink.Build("fixture" + extension, extractor.Name).Segments);
+    }
+
+    private sealed class CancellingJsonStream(byte[] bytes, CancellationTokenSource cancellation, bool cancelAtEof)
+        : MemoryStream(bytes)
+    {
+        private int _reads;
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int read = base.Read(buffer, offset, count);
+            // The first read observes encoding only. A JSON Lines EOF can release a final record.
+            if (++_reads > 1 && (cancelAtEof ? read == 0 : read > 0)) cancellation.Cancel();
+            return read;
+        }
+    }
+
     private static ExtractedDocument Read(string name, string body)
     {
         var extractor = new JsonExtractor();

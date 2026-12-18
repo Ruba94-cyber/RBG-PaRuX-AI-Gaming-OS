@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-08: honor cancellation while extracting JSON documents
+
+The JSON extractor checks cancellation after encoding detection and stream reads and while parsing lines and tokens. Independent production extractor and sink replay: 7/7 versus 5/7; both last-read JSONL/NDJSON cases failed before. Live indexing, native Windows and full build NOT RUN.
+
+Base `afc1072d6`.
+
 ## 2026-12-18 — Windows preflight: distinguish installed RAM and reported interconnect
 
 Opt-in inventory separates installed and Windows-visible memory, and records the cable type only as an operator report. Build, dedicated VRAM, driver and runtime remain unobserved by this helper. Ten PowerShell checks cover inert inventory and the actual non-Windows entry. Native host and acceptance NOT RUN.

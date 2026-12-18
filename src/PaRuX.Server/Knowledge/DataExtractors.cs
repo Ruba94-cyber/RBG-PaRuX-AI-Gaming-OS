@@ -22,7 +22,9 @@ internal sealed class JsonExtractor : StreamExtractor
 
     public override void Read(Stream stream, string fileName, ExtractionSink sink)
     {
+        sink.Ct.ThrowIfCancellationRequested();
         Stream? input = sink.OpenUtf8(stream);
+        sink.Ct.ThrowIfCancellationRequested();
         if (input == null) return;
         bool lines = fileName.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".ndjson", StringComparison.OrdinalIgnoreCase);
         var options = new JsonReaderOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true, MaxDepth = 256 };
@@ -36,6 +38,7 @@ internal sealed class JsonExtractor : StreamExtractor
         {
             sink.Ct.ThrowIfCancellationRequested();
             int n = input.Read(buffer, leftover, buffer.Length - leftover);
+            sink.Ct.ThrowIfCancellationRequested();
             int total = leftover + n;
             bool final = n == 0;
             int consumed = 0;
@@ -44,6 +47,7 @@ internal sealed class JsonExtractor : StreamExtractor
                 // JSON Lines: one document per line, parsed independently.
                 while (true)
                 {
+                    sink.Ct.ThrowIfCancellationRequested();
                     int nl = buffer.AsSpan(consumed, total - consumed).IndexOf((byte)'\n');
                     if (nl < 0 && !(final && total > consumed)) break;
                     int len = nl < 0 ? total - consumed : nl;
@@ -92,6 +96,7 @@ internal sealed class JsonExtractor : StreamExtractor
 
     private static void Token(ref Utf8JsonReader r, List<Frame> frames, ExtractionSink sink, long? physicalLine = null)
     {
+        sink.Ct.ThrowIfCancellationRequested();
         switch (r.TokenType)
         {
             case JsonTokenType.StartObject: Begin(frames); frames.Add(new Frame()); break;
