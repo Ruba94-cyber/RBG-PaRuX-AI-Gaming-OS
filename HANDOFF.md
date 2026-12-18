@@ -1,3 +1,9 @@
+## 2026-12-18 — Corporate: audit Computer Use approval requests
+
+Corporate audit records the same fixed outcome for the two exact Approve once paths, pseudonymizes actors and does not read request data. Independent source-linked ASP.NET middleware and category replay: 26/26, versus 21/26 on the exact starting code. Full HTTP handler, paired transport, Windows and signed action receipts NOT RUN.
+
+Base `81471556e`.
+
 ## 2026-12-18 — BIC-16: require a complete publisher metadata response
 
 The exact and cohort publisher metadata reader rejects unsolicited partial or contradictory byte envelopes before accepting a file pin. Independent source-linked discovery replay with inert HTTP responses: 39/39, versus 35/39 on the exact starting provider. No network request, model download, Windows custody, promotion or AUTO acceptance was run.

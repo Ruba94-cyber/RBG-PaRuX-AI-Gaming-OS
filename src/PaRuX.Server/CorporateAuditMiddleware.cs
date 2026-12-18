@@ -9,6 +9,9 @@ namespace PaRuX.Server;
 /// Never serializes request/response data, route values, query strings, tokens or exception messages.</summary>
 internal static class CorporateAuditMiddleware
 {
+    private const string ComputerUseApprovalAction = "computer_use.approval.approve_once.request";
+    private const string LegacyTaskStatusTemplate = "/api/v1/orchestrator/tasks/{id}/status";
+
     private static readonly Dictionary<string, string> Actions = new(StringComparer.OrdinalIgnoreCase)
     {
         ["GET /api/v1/backup/export"] = "backup.export",
@@ -105,6 +108,7 @@ internal static class CorporateAuditMiddleware
         // Owner decisions only: no code, approvals read, or evidence that code ran.
         ["POST /api/v1/chat/code/approvals/{id}/approve"] = "chat_code.approval.approve.request",
         ["POST /api/v1/chat/code/approvals/{id}/deny"] = "chat_code.approval.deny.request",
+        ["POST /api/v1/orchestrator/tasks/{taskId}/computer-use/approve-once"] = ComputerUseApprovalAction,
         // A successful HTTP control request does not certify a background run.
         ["POST /api/v1/automations"] = "automation.create.request",
         ["POST /api/v1/automations/{id}/enabled"] = "automation.policy.request",
@@ -197,9 +201,21 @@ internal static class CorporateAuditMiddleware
     internal static async Task InvokeAsync(HttpContext context, RequestDelegate next,
         Action<string, string, string> record)
     {
-        string? action = ActionFor(context.Request.Method,
-            (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText);
-        if (action == null || context.Items["PaRuXOwner"] is not string principal)
+        if (context.Items["PaRuXOwner"] is not string principal)
+        {
+            await next(context);
+            return;
+        }
+
+        string? template = (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText;
+        string? action = ActionFor(context.Request.Method, template);
+        // Only paired-device traffic is interpreted as Approve once by the
+        // compatibility middleware; desktop task status updates are unrelated.
+        if (action is null && string.Equals(template, LegacyTaskStatusTemplate, StringComparison.OrdinalIgnoreCase)
+            && principal.StartsWith("device:", StringComparison.Ordinal) && principal.Length > "device:".Length
+            && PairedDeviceEndpointPolicy.IsLegacyComputerUseApprovalPath(context.Request.Method, context.Request.Path))
+            action = ComputerUseApprovalAction;
+        if (action is null)
         {
             await next(context);
             return;
