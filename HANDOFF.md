@@ -1,3 +1,9 @@
+## 2026-12-18 — Retire Android private composer callbacks with their screen visit
+
+The private edit/send/scroll admission requires the continuous mounted composition and exact composer token in addition to the prior private chat ID, display and current device identity. A former callback cannot borrow a reopened or replaced private composer. No changes to ordinary saved drafts, already accepted sends, history, backup or transport. 16/16 Kotlin/JUnit (4 exact extracted callback cases, 12 visit/wiring cases) independently replayed; exact prior predicate passes 2/4. Three whole Kotlin files parse with PSI. Android app runtime, paired phone and Windows remain NOT RUN.
+
+Base `754464a89`.
+
 ## 2026-12-18 — Read current Word DOCM content in local folder RAG
 
 Only the classic folder and existing managed-provider indexing path opt into reading the current Word projection of DOCM. Direct extraction and recipe allowlists do not broaden. Legacy raw rows are withheld from retrieval and evaluation until reindex; current visible text becomes searchable, removed/hidden content and an inert VBA part do not, and input bytes are unchanged. Actual linked RagStore and partials with SQLite and the Open XML SDK: 5/5 independently replayed versus 4/5 on the exact starting implementation. No real user files, macro execution, Office, native Windows, managed-model inference or complete build were run.

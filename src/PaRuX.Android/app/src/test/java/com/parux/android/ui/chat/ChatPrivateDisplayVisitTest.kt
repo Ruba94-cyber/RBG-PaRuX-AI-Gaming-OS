@@ -43,6 +43,16 @@ class ChatPrivateDisplayVisitTest {
     }
 
     @Test
+    fun old_private_composer_visit_stays_retired_when_chat_is_reopened() {
+        val old = ChatPrivateComposerVisit()
+        assertTrue(old.admits())
+        old.retire()
+        val reopened = ChatPrivateComposerVisit()
+        assertTrue(reopened.admits())
+        assertFalse(old.admits())
+    }
+
+    @Test
     fun privateTranscriptScrollingNeverUsesTheSavedOrdinaryViewport() {
         val view = generateSequence(File(".").absoluteFile) { it.parentFile }
             .map { File(it, "src/PaRuX.Android/app/src/main/java/com/parux/android/ui/chat/ChatScreen.kt") }
@@ -71,7 +81,13 @@ class ChatPrivateDisplayVisitTest {
         assertTrue(view.contains("savedComposer = rememberSaveable"))
         assertTrue(view.contains("privateComposer = remember(composerChatId, privateDisplayVisit, privateChatVisible)"))
         assertTrue(view.contains("if (!composerIncognito || privateChatVisible) Composer("))
-        assertTrue(view.contains("latest.privateDisplayVisit === privateDisplayVisit"))
+        assertTrue(view.contains("val privateComposerVisit = remember(viewModel) { ChatPrivateComposerVisit() }"))
+        assertTrue(view.contains("onDispose(privateComposerVisit::retire)"))
+        val gate = view.substringAfter("fun isPrivateComposerCurrent(): Boolean {").substringBefore("\n    }")
+        assertTrue(gate.contains("privateComposerVisit.admits() && latest.incognito"))
+        assertTrue(gate.contains("latest.attachmentComposerVisit === composerVisit"))
+        assertTrue(gate.contains("latest.privateDisplayVisit === privateDisplayVisit"))
+        assertTrue(view.contains("onTextChange = { if (!composerIncognito || isPrivateComposerCurrent()) composerText = it }"))
         assertTrue(view.contains("privateDisplayVisit?.allows(viewModel.localCoreConnection.value) == true"))
         assertTrue(view.contains("if (composerIncognito && !isPrivateComposerCurrent()) return@send"))
         assertFalse(view.contains("if (state.incognito || ordinaryChatVisible) state.current.messages"))

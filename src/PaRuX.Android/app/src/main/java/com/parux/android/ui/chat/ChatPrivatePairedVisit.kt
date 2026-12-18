@@ -27,6 +27,13 @@ class ChatPrivateDisplayVisit internal constructor(client: Any?) {
     }
 }
 
+/** A private field callback may only act during the composition that displayed it. */
+internal class ChatPrivateComposerVisit {
+    private var active = true
+    fun retire() { active = false }
+    fun admits() = active
+}
+
 /** A Stop control from a retired screen or an earlier turn cannot cancel its successor. */
 internal class ChatStopVisit {
     private var active = true

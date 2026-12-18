@@ -97,15 +97,18 @@ fun ChatScreen(viewModel: ChatViewModel) {
     }
     var showHistory by remember(localCore, state.sharedRoutingVisit) { mutableStateOf(false) }
     // A private draft is kept in memory only, separately from saved composer state.
+    val privateComposerVisit = remember(viewModel) { ChatPrivateComposerVisit() }
+    DisposableEffect(privateComposerVisit) { onDispose(privateComposerVisit::retire) }
     val composerChatId = state.current.id
+    val composerVisit = state.attachmentComposerVisit
     val composerIncognito = state.incognito
     val savedComposer = rememberSaveable { mutableStateOf("") }
     val privateComposer = remember(composerChatId, privateDisplayVisit, privateChatVisible) { mutableStateOf("") }
     var composerText by (if (composerIncognito) privateComposer else savedComposer)
     fun isPrivateComposerCurrent(): Boolean {
         val latest = viewModel.state.value
-        return latest.incognito && latest.current.id == composerChatId &&
-            latest.privateDisplayVisit === privateDisplayVisit &&
+        return privateComposerVisit.admits() && latest.incognito && latest.current.id == composerChatId &&
+            latest.attachmentComposerVisit === composerVisit && latest.privateDisplayVisit === privateDisplayVisit &&
             privateDisplayVisit?.allows(viewModel.localCoreConnection.value) == true
     }
     val attachmentPicker = remember(viewModel) { ChatAttachmentPickerVisit() }
