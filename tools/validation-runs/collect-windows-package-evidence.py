@@ -204,14 +204,15 @@ def corporate_prerequisites_match(wrapper, report, digest, size):
 
 def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previous=None, cutoff=None,
             corporate_wrapper_name=None, msi_cutoff=None, *, rehash_candidate_artifacts=False, msi_baseline=None,
-            repair_name=None, repair_lane=None, candidate_product_version=None, corporate_prerequisites_name=None):
+            repair_name=None, repair_lane=None, candidate_product_version=None, corporate_prerequisites_name=None,
+            expected_source_commit=None):
     if (repair_name is None) != (repair_lane is None) or repair_lane not in (None, "clean", "upgrade"):
         raise ValueError("specify both the MSI repair observation and the clean or upgrade lifecycle lane")
     if corporate_prerequisites_name is not None and (corporate_name is None or corporate_wrapper_name is None):
         raise ValueError("Corporate prerequisite inventory requires its summary and wrapper receipt")
     MSI["require_product_version"](candidate_product_version)
     previous = MSI["resolve_previous_identity"](previous, msi_baseline)
-    inventory, witness = INVENTORY["_inventory_with_observations"](plan)
+    inventory, witness = INVENTORY["_inventory_with_observations"](plan, expected_source_commit=expected_source_commit)
     root = witness.canonical_plan.parent
     eligible = {entry["distribution"]: checked_input(entry) for entry in inventory["artifacts"]}
     current = eligible["windows-msi"]
@@ -485,12 +486,16 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
             "releaseReadiness": "NOT EVALUATED",
         },
     } | ({"requestedCandidateMsiProductVersion": candidate_product_version}
-         if candidate_product_version is not None else {}) | ({"requestedPreviousMsiBaseline": msi_baseline} if msi_baseline is not None else {})
+         if candidate_product_version is not None else {}) | (
+             {"requestedPreviousMsiBaseline": msi_baseline} if msi_baseline is not None else {}) | (
+             {"expectedSourceCommit": expected_source_commit} if expected_source_commit is not None else {})
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate_plan", type=Path)
+    parser.add_argument("--expected-source-commit",
+                        help="require the independently reviewed lowercase 40-hex source commit before reading artifacts")
     parser.add_argument("--msi-clean", help="JSON summary relative to the candidate plan's directory")
     parser.add_argument("--msi-upgrade", help="separate upgrade JSON summary relative to candidate plan")
     parser.add_argument("--msi-repair-report", help="optional repair sidecar relative to the candidate plan")
@@ -512,6 +517,8 @@ def main():
                         help="opt into a scoped exit code: msi-clean, msi-upgrade, or corporate (repeatable); "
                              "all supplied reports still count, and full collectionStatus does not change")
     args = parser.parse_args()
+    if args.expected_source_commit is not None and not INVENTORY["HEX40"].fullmatch(args.expected_source_commit):
+        parser.error("--expected-source-commit must be a lowercase 40-hex commit")
     if args.require_lane and len(args.require_lane) != len(set(args.require_lane)):
         parser.error("--require-lane cannot repeat the same lane")
     if args.require_lane and args.corporate_lane_receipt is not None and args.corporate is None:
@@ -547,7 +554,13 @@ def main():
                          rehash_candidate_artifacts=args.rehash_candidate_artifacts, msi_baseline=args.msi_baseline,
                          repair_name=args.msi_repair_report, repair_lane=args.msi_repair_lane,
                          candidate_product_version=args.candidate_msi_product_version,
-                         corporate_prerequisites_name=args.corporate_prerequisites)
+                         corporate_prerequisites_name=args.corporate_prerequisites,
+                         expected_source_commit=args.expected_source_commit)
+    except INVENTORY["SourceCommitMismatch"]:
+        print(json.dumps({"schemaVersion": 1, "collectionStatus": "BLOCKED",
+                          "reason": "candidate plan source commit does not match the reviewed commit",
+                          "expectedSourceCommit": args.expected_source_commit}))
+        return 2
     except (OSError, ValueError, RuntimeError):
         print(json.dumps({"schemaVersion": 1, "collectionStatus": "BLOCKED",
                           "reason": "candidate plan is missing, unreadable, or invalid"}))

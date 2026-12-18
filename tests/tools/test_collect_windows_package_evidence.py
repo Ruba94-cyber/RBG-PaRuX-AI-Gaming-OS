@@ -89,6 +89,8 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
             arguments.extend(["--msi-repair-lane", changes["repair_lane"]])
         if "product_version" in changes:
             arguments.extend(["--candidate-msi-product-version", changes["product_version"]])
+        if "expected_source_commit" in changes:
+            arguments.extend(["--expected-source-commit", changes["expected_source_commit"]])
         if changes.get("rehash_candidate_artifacts"):
             arguments.append("--rehash-candidate-artifacts")
         result = subprocess.run(arguments, capture_output=True, check=False, text=True, timeout=10)
@@ -105,6 +107,49 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.assertEqual("DECLARED; NO CUTOFF REQUESTED", report["lanes"]["msiClean"]["timestampEvidence"])
         self.assertEqual("NOT VERIFIED", report["outsideScope"]["cleanOfflineCorporateHost"])
         self.assertEqual("NOT EVALUATED", report["outsideScope"]["releaseReadiness"])
+
+    def test_reviewed_source_commit_is_reported_with_pass_without_certifying_release(self):
+        code, report = self.run_collector(expected_source_commit=COMMIT)
+        self.assertEqual(0, code)
+        self.assertEqual(COMMIT, report["expectedSourceCommit"])
+        self.assertEqual(COMMIT, report["sourceCommit"])
+        self.assertEqual("NOT EVALUATED", report["outsideScope"]["releaseReadiness"])
+
+    def test_scoped_success_cannot_credit_a_different_source_commit(self):
+        expected = "bc" * 20
+        code, report = self.run_collector(names=False, baseline=False, require_lanes=["msi-clean"],
+                                          expected_source_commit=expected, **{"msi-clean": "clean.json"})
+        self.assertEqual(2, code)
+        self.assertEqual({"schemaVersion": 1, "collectionStatus": "BLOCKED",
+                          "reason": "candidate plan source commit does not match the reviewed commit",
+                          "expectedSourceCommit": expected}, report)
+
+    def test_source_mismatch_reads_the_plan_but_no_candidate_artifact_or_report(self):
+        module = runpy.run_path(str(SCRIPT))
+        inventory = module["INVENTORY"]
+        internal = inventory["_inventory_with_observations"].__globals__
+        measure = internal["measure"]
+        measured = []
+
+        def observe_measures(path, *args, **kwargs):
+            measured.append(path.name)
+            return measure(path, *args, **kwargs)
+
+        with patch.dict(internal, measure=observe_measures), patch.dict(inventory, measure=observe_measures):
+            with self.assertRaises(inventory["SourceCommitMismatch"]):
+                module["collect"](self.root / "candidate.json", "clean.json", "upgrade.json", "corp.json",
+                                  self.previous, expected_source_commit="bc" * 20)
+        self.assertEqual(["candidate.json"], measured)
+
+    def test_invalid_expected_revision_is_refused_without_echoing_input(self):
+        supplied = "must-not-echo"
+        result = subprocess.run([sys.executable, str(SCRIPT), str(self.root / "candidate.json"),
+                                 "--expected-source-commit", supplied], capture_output=True, check=False,
+                                text=True, timeout=10)
+        self.assertEqual(2, result.returncode)
+        self.assertIn("must be a lowercase 40-hex commit", result.stderr)
+        self.assertNotIn(supplied, result.stderr)
+        self.assertEqual("", result.stdout)
 
     def test_requested_clean_report_can_gate_its_own_scope_without_completing_collection(self):
         selected = {"msi-clean": "clean.json"}

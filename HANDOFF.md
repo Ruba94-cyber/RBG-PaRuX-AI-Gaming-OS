@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-07: bind package evidence collection to the reviewed candidate commit
+
+Actual collector CLI and isolated file-read instrumentation passed 73/73 versus 69/73 on the baseline. Matching the declaration is not build authentication. Real artifacts, signing, MSI lifecycle and Windows NOT RUN.
+
+Base `55c14449e`.
+
 ## 2026-12-19 — BIC-16: refuse case-ambiguous active reference mappings
 
 Exact decode-reference entry replay passed 8/8 versus 5/8 on the baseline, including a late alias. The pair-comparison service regression also covers both alias spellings in source. Hosted suite, actual model runtime, native Windows and GPU NOT RUN; AUTO unchanged.

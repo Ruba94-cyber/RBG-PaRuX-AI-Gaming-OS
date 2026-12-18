@@ -15,8 +15,14 @@ directory beside the [pre-signing candidate plan](PRE-SIGNING-INVENTORY.md).
 Keep raw logs local. From any machine with Python 3:
 
 ```text
-python tools/validation-runs/collect-windows-package-evidence.py candidate.json --msi-clean reports/clean.json --msi-upgrade reports/upgrade.json --corporate reports/corporate.json --previous-msi-sha256 <trusted-previous-hash> --previous-msi-size-bytes <trusted-previous-byte-count>
+python tools/validation-runs/collect-windows-package-evidence.py candidate.json --expected-source-commit <reviewed-source-sha> --msi-clean reports/clean.json --msi-upgrade reports/upgrade.json --corporate reports/corporate.json --previous-msi-sha256 <trusted-previous-hash> --previous-msi-size-bytes <trusted-previous-byte-count>
 ```
+
+Supply the independently reviewed full lowercase source commit with
+`--expected-source-commit` when freezing a candidate. A different declared
+commit blocks collection before reading artifacts or reports, including in
+scoped mode. The check binds the supplied declaration; it does not authenticate
+the commit, the build environment, or the artifacts.
 
 The collector reads the exact Windows candidate packages and their producer
 receipts referenced by the plan. It checks the two MSI lifecycle summaries
