@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: keep offline catalogue entries browse-only
+
+Actual Core advisor and Desktop recommendation presenter with disposable catalogues passed 120/120 versus 113/120 on the slice baseline. Live Hugging Face, HTTP endpoint, inference, native WinUI and Windows NOT RUN. AUTO unchanged.
+
+Base `e3635bb2a`.
+
 ## 2026-12-18 — Corporate audit: record project mutation outcomes
 
 Exact Corporate middleware and ASP.NET route contexts verified 28/28 focused checks versus 23/28 on the base, including existing Chat and media decisions. Only fixed outcome details are logged. Full Core host, real audit storage, project execution and Windows NOT RUN.

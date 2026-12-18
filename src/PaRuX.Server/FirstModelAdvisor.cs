@@ -12,8 +12,8 @@ internal sealed class FirstModelAdvisorContext
     public InstalledRuntime? Runtime { get; init; }
     public IReadOnlyList<RecommendedModel>? Catalog { get; init; }
     public ModelDiscoveryCatalog? DiscoveryCatalog { get; init; }
-    /// <summary>Desktop setup only recommends publisher-pinned current or cached text files.
-    /// The historic catalogue may serve as a first-offline example, never an online choice.</summary>
+    /// <summary>Desktop setup recommends installed models or current publisher-pinned text files.
+    /// Cached files and first-offline examples remain available for browsing only.</summary>
     public bool DiscoveryFirst { get; init; }
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
     public MediaCatalogue? MediaCatalogue { get; init; }
@@ -375,14 +375,14 @@ public static class FirstModelAdvisor
         (string freshness, string? catalogWarning) = ResolveCatalogFreshness(context, utcNow);
 
         bool CanRecommendDownload(FirstModelCandidate candidate) =>
-            candidate.Model.SourceKind == "discovered" && candidate.LicenseStatus == "permissive"
+            !offline && candidate.Model.SourceKind == "discovered" && candidate.LicenseStatus == "permissive"
             && candidate.BackendAvailability is "ready" or "installable"
             && candidate.DiskStatus is not ("not_enough_space" or "quota_exceeded")
-            && (offline || freshness == "live" && candidate.Model is { PublicUngatedVerified: true, ProviderObservedUtc: { } observed,
+            && freshness == "live" && candidate.Model is { PublicUngatedVerified: true, ProviderObservedUtc: { } observed,
                 ProviderRevision: not null, ProviderFiles.Count: > 0 }
-                && observed <= utcNow && utcNow - observed <= ProviderObservationTtl);
+            && observed <= utcNow && utcNow - observed <= ProviderObservationTtl;
 
-        ApplyInstalledPreference(candidates, discoveryFirst && !offline ? CanRecommendDownload : null);
+        ApplyInstalledPreference(candidates, discoveryFirst ? CanRecommendDownload : null);
 
         List<FirstModelCandidate> ordered = candidates
             .OrderByDescending(c => c.Rank)
@@ -400,8 +400,7 @@ public static class FirstModelAdvisor
             FirstModelStarterEligibility.CanRecommend(candidate)
             && (!discoveryFirst || candidate.IsInstalled || CanRecommendDownload(candidate)));
         List<FirstModelCapabilityGroup> groups = BuildCapabilityGroups(ordered, context,
-            discoveryFirst && !offline ? candidate => candidate.Model.SourceKind != "discovered"
-                || CanRecommendDownload(candidate) : null);
+            discoveryFirst ? candidate => candidate.IsInstalled || CanRecommendDownload(candidate) : null);
         List<FirstModelTierAlternative> generalAlternatives = groups
             .FirstOrDefault(g => g.CapabilityId == ModelCapabilityIds.GeneralChat && g.ContentProfileId == ModelContentProfileIds.Standard)
             ?.Alternatives ?? new List<FirstModelTierAlternative>();
@@ -416,8 +415,10 @@ public static class FirstModelAdvisor
             RamBytes = ram,
             RecommendedId = best?.Model.Id,
             Headline = best == null
-                ? "PaRuX could not estimate a comfortable general-chat starter from this shortlist. "
-                  + "You can still compare task-specific candidates in Model Hub."
+                ? discoveryFirst && offline
+                    ? "PaRuX is offline and has no installed general-chat starter to recommend. You can browse saved options in Model Hub."
+                    : "PaRuX could not estimate a comfortable general-chat starter from this shortlist. "
+                      + "You can still compare task-specific candidates in Model Hub."
                 : best.Model.Id.StartsWith("local:", StringComparison.Ordinal)
                     ? "Locally available model ready to use: " + best.Model.Title + ". " + best.Reason
                       + " This model is already present on this PC and ready to run immediately without downloading."

@@ -202,6 +202,42 @@ public sealed class FirstModelAdvisorTests
         Assert.True(advice.DiscoveryFirst);
         Assert.Equal(exampleCount, advice.Candidates.Count);
         Assert.Null(advice.RecommendedId);
+        Assert.Empty(advice.Alternatives);
+    }
+
+    [Theory]
+    [InlineData(0L, false)]
+    [InlineData(2L, true)]
+    [InlineData(64L, false)]
+    public void Offline_discovery_remains_browsable_without_recommending_noninstalled_rows(
+        long installedSizeGib, bool canRecommendLocal)
+    {
+        ModelDiscoveryCandidate file = PublishedRow("fixture/llama-8b", 'a');
+        ManagedModelInfo[] local = installedSizeGib == 0 ? [] : [new()
+        {
+            FileName = "local-4b.gguf", FilePath = "local-4b.gguf", SizeBytes = installedSizeGib * Gb
+        }];
+        FirstModelAdvice advice = DiscoveryFirstAdvice(true, PublishedCatalog(file), local);
+
+        FirstModelCandidate saved = Assert.Single(advice.Candidates, c => !c.IsInstalled);
+        Assert.Equal("cached", advice.CatalogFreshness);
+        Assert.Equal(PublishedDate, advice.DiscoveryLastSuccessUtc);
+        Assert.Empty(saved.Model.ProviderFiles);
+        Assert.Same(saved, Assert.Single(
+            PaRuX.Services.FirstModelRecommendationPresenter.PickDiscoveryHints(advice, PublishedDate)));
+        Assert.Null(saved.RecommendedTier);
+        Assert.All(advice.Alternatives, row => Assert.True(row.IsInstalled));
+        if (canRecommendLocal)
+        {
+            Assert.Equal(Assert.Single(advice.Candidates, c => c.IsInstalled).Model.Id, advice.RecommendedId);
+            Assert.Single(advice.Alternatives);
+        }
+        else
+        {
+            Assert.Null(advice.RecommendedId);
+            Assert.Empty(advice.Alternatives);
+            Assert.Contains("offline", advice.Headline, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -776,7 +812,10 @@ public sealed class FirstModelAdvisorTests
             Assert.Equal(selected.DeclaredSha256, pin.Sha256);
             Assert.Equal(selected.DeclaredSizeBytes, pin.SizeBytes);
         }
-        Assert.NotNull(DiscoveryFirstAdvice(true, catalog).RecommendedId);
+        FirstModelAdvice cached = DiscoveryFirstAdvice(true, catalog);
+        Assert.Null(cached.RecommendedId);
+        Assert.Empty(cached.Alternatives);
+        Assert.Equal(2, Assert.Single(cached.Candidates).Model.QuantVariants.Count);
     }
 
     [Fact]
