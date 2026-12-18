@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-08: preserve UTF-8 at the bounded text sample boundary
+
+The standard fast UTF-8 validator checks the complete sample, with a bounded incomplete-scalar proof only on invalid partial samples. BOM, binary and legacy fallback stay intact. Independent exact managed extractor with real isolated files: 6/6 vs 2/6 exact base. This does not migrate cached rows or claim native Office, full RAG or Windows performance.
+
+Base `4b63c2b95`.
+
 ## 2026-12-18 — BIC-16: reject contradictory Advanced comparison receipts
 
 A reviewed file pin alone is insufficient to render a positive policy margin or fetch review evidence. Capability and canonical result, reason, interpretation and authority must agree; ordinary NoWinner remains available. Independent exact managed presentation policy: 9/9 vs 4/9 comparable prior guard. Live Core, native UI, candidate custody, promotion and AUTO NOT RUN.

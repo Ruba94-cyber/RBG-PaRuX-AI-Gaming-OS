@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.Collections.Immutable;
 using System.Text;
+using System.Text.Unicode;
 using System.Xml;
 using System.Xml.Linq;
 using DocumentFormat.OpenXml;
@@ -977,12 +979,22 @@ internal sealed class TextFileExtractor : IDocumentExtractor
             if (b < 9 || (b > 13 && b < 32)) control++;
         }
         if (sample.Length > 0 && control * 100 / sample.Length > 2) return null;
-        try
+        if (Utf8.IsValid(sample)) return new UTF8Encoding(false);
+
+        // A sample may end in an incomplete scalar, but every preceding byte
+        // still needs validation. Dropping a fixed suffix can split a complete
+        // scalar and mistakenly reclassify the whole document as Windows-1252.
+        if (sampleIsPartial)
         {
-            // A multi-byte sequence cut at the end of the sample is not an error.
-            new UTF8Encoding(false, true).GetString(sampleIsPartial ? sample[..Math.Max(0, sample.Length - 3)] : sample);
-            return new UTF8Encoding(false);
+            for (int tailLength = 1; tailLength <= Math.Min(3, sample.Length); tailLength++)
+            {
+                int tail = sample.Length - tailLength;
+                if (Rune.DecodeFromUtf8(sample[tail..], out _, out _) == OperationStatus.NeedMoreData
+                    && Utf8.IsValid(sample[..tail]))
+                    return new UTF8Encoding(false);
+            }
         }
-        catch (DecoderFallbackException) { Encoding.RegisterProvider(CodePagesEncodingProvider.Instance); return Encoding.GetEncoding(1252); }
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        return Encoding.GetEncoding(1252);
     }
 }
