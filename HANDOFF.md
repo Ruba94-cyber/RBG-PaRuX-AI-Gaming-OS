@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-09: opt-in case-insensitive saved diff search
+
+The saved diff viewer adds a local Ignore case option that clears old results and preserves selected file, side, page binding and original lines. Independent source-linked replay: 91/91; prior exact parser with compatible inert UI fixture: 90/91. Native WinUI, project files and Apply NOT RUN.
+
+Base `e18ca9b33`.
+
 ## 2026-12-18 — BIC-07: require a whole MSI response before staging
 
 The signed MSI download path checks the response envelope before opening its body. Existing signed size/digest checks and staged promotion are unchanged. Independent extracted production policy replay: 9/9 versus 4/9, using inert HTTP responses. Live download, cert, installer and Windows NOT RUN.

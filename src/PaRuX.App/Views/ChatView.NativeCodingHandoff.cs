@@ -938,6 +938,8 @@ namespace PaRuX.Views
             side.Items.Add(T("Saved context only", "Solo contesto salvato"));
             side.Items.Add(T("All saved lines", "Tutte le righe salvate"));
             side.SelectedIndex = 0;
+            var ignoreCase = AutoId(new CheckBox { Content = T("Ignore case", "Ignora maiuscole e minuscole") },
+                "Chat_CodingTask_SavedDiff_IgnoreCase");
             var find = AutoId(new Button { Content = T("Find saved lines", "Trova righe salvate"), IsEnabled = false },
                 "Chat_CodingTask_SavedDiff_FindChanges");
             var previous = AutoId(new Button { Content = T("Previous match", "Risultato precedente"), IsEnabled = false },
@@ -981,7 +983,7 @@ namespace PaRuX.Views
                 Content = new StackPanel
                 {
                     Spacing = 6, Children =
-                        { query, side, find, matchingFiles, narrow, navigation, status, row, contextButton, contextView }
+                        { query, side, ignoreCase, find, matchingFiles, narrow, navigation, status, row, contextButton, contextView }
                 }
             }, "Chat_CodingTask_SavedDiff_Search");
             CodingHunkReviewPlanner.SavedDiffSearchResult? found = null;
@@ -1033,6 +1035,8 @@ namespace PaRuX.Views
             }
             query.TextChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };
             side.SelectionChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };
+            ignoreCase.Checked += (_, _) => { if (OwnsPanel()) ClearResults(); };
+            ignoreCase.Unchecked += (_, _) => { if (OwnsPanel()) ClearResults(); };
             fileScope.SelectionChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };
             panel.Collapsed += (_, _) => { if (OwnsPanel()) ClearResults(); };
             void FindMatches()
@@ -1048,10 +1052,10 @@ namespace PaRuX.Views
                 };
                 bool contextOnly = side.SelectedIndex == 3;
                 bool allLines = side.SelectedIndex == 4;
-                if (contextOnly) found = snapshot.SearchContextLines(query.Text, fileScope.SelectedIndex);
-                else if (allLines) found = snapshot.SearchAllLines(query.Text, fileScope.SelectedIndex);
+                if (contextOnly) found = snapshot.SearchContextLines(query.Text, fileScope.SelectedIndex, ignoreCase.IsChecked == true);
+                else if (allLines) found = snapshot.SearchAllLines(query.Text, fileScope.SelectedIndex, ignoreCase.IsChecked == true);
                 else if (selectedSide is not null)
-                    found = snapshot.SearchChangedLines(query.Text, selectedSide.Value, fileScope.SelectedIndex);
+                    found = snapshot.SearchChangedLines(query.Text, selectedSide.Value, fileScope.SelectedIndex, ignoreCase.IsChecked == true);
                 else return;
                 if (found is null)
                     status.Text = T("Enter valid literal text from one source line.", "Inserisci testo letterale valido di una sola riga sorgente.");

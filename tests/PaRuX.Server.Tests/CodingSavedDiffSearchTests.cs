@@ -9,6 +9,23 @@ public sealed class CodingSavedDiffSearchTests
         $"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n" + body;
 
     [Fact]
+    public void Opt_in_case_insensitive_search_preserves_scope_paging_and_exact_rows()
+    {
+        string many = string.Concat(Enumerable.Repeat("+Needle\n", 129));
+        var snapshot = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(
+            File("one.cs", "@@ -1 +1,130 @@\n Needle context\n" + many)
+            + File("two.cs", "@@ -1 +1 @@\n-Needle old\n+other\n"))!;
+        Assert.Empty(snapshot.SearchChangedLines("needle")!.Results);
+        var page = snapshot.SearchChangedLines("needle", CodingHunkReviewPlanner.SavedDiffSearchSide.Added, 1, ignoreCase: true)!;
+        Assert.Equal(129, page.Total);
+        var later = page.AdjacentPage(forward: true)!;
+        Assert.Equal("+Needle", Assert.Single(later.Results).EscapedRecord);
+        Assert.Equal(130, Assert.Single(later.Results).Line);
+        Assert.Single(snapshot.SearchContextLines("needle", 1, ignoreCase: true)!.Results);
+        Assert.Single(snapshot.SearchAllLines("needle", 2, ignoreCase: true)!.Results);
+    }
+
+    [Fact]
     public void Saved_lifecycle_files_are_searchable_in_order_without_becoming_applicable_hunks()
     {
         const string added = "diff --git a/new.cs b/new.cs\nnew file mode 100644\nindex 0000000..1ab2cd3\n"

@@ -808,19 +808,19 @@ namespace PaRuX.Services
             }
 
             internal SavedDiffSearchResult? SearchChangedLines(string query,
-                SavedDiffSearchSide side = SavedDiffSearchSide.Both, int fileScopeIndex = 0) =>
-                SearchLines(query, side, fileScopeIndex, SavedRecordScope.Changed);
+                SavedDiffSearchSide side = SavedDiffSearchSide.Both, int fileScopeIndex = 0, bool ignoreCase = false) =>
+                SearchLines(query, side, fileScopeIndex, SavedRecordScope.Changed, ignoreCase);
 
-            internal SavedDiffSearchResult? SearchContextLines(string query, int fileScopeIndex = 0) =>
-                SearchLines(query, SavedDiffSearchSide.Both, fileScopeIndex, SavedRecordScope.Context);
+            internal SavedDiffSearchResult? SearchContextLines(string query, int fileScopeIndex = 0, bool ignoreCase = false) =>
+                SearchLines(query, SavedDiffSearchSide.Both, fileScopeIndex, SavedRecordScope.Context, ignoreCase);
 
-            internal SavedDiffSearchResult? SearchAllLines(string query, int fileScopeIndex = 0) =>
-                SearchLines(query, SavedDiffSearchSide.Both, fileScopeIndex, SavedRecordScope.All);
+            internal SavedDiffSearchResult? SearchAllLines(string query, int fileScopeIndex = 0, bool ignoreCase = false) =>
+                SearchLines(query, SavedDiffSearchSide.Both, fileScopeIndex, SavedRecordScope.All, ignoreCase);
 
             private enum SavedRecordScope { Changed, Context, All }
 
             private SavedDiffSearchResult? SearchLines(string query, SavedDiffSearchSide side, int fileScopeIndex,
-                SavedRecordScope scope, int firstOffset = 0)
+                SavedRecordScope scope, bool ignoreCase, int firstOffset = 0)
             {
                 if (firstOffset < 0 || firstOffset % MaximumSearchResults != 0
                     || !IsLiteralQuery(query) || side is not (SavedDiffSearchSide.Both or SavedDiffSearchSide.Added
@@ -857,7 +857,7 @@ namespace PaRuX.Services
                             || (scope == SavedRecordScope.Context && !context)
                             || (side == SavedDiffSearchSide.Added && marker != '+')
                             || (side == SavedDiffSearchSide.Removed && marker != '-')
-                            || !record[1..].Contains(query.AsSpan(), StringComparison.Ordinal)) continue;
+                            || !record[1..].Contains(query.AsSpan(), ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) continue;
 
                         total++;
                         // Keep file counts beyond the display cap so a later
@@ -884,7 +884,7 @@ namespace PaRuX.Services
                 {
                     MatchingFiles = matchingFiles.AsReadOnly(),
                     FirstOffset = firstOffset,
-                    ReadBoundPage = offset => SearchLines(query, side, fileScopeIndex, scope, offset)
+                    ReadBoundPage = offset => SearchLines(query, side, fileScopeIndex, scope, ignoreCase, offset)
                 };
             }
 

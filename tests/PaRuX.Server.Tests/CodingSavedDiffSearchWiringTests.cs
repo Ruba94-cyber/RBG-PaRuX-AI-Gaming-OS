@@ -18,7 +18,7 @@ public sealed class CodingSavedDiffSearchWiringTests
         int option = search.IndexOf("side.Items.Add(T(\"All saved lines", StringComparison.Ordinal);
         int changedDefault = search.IndexOf("side.SelectedIndex = 0;", StringComparison.Ordinal);
         int owned = search.IndexOf("if (!OwnsPanel() || !panel.IsExpanded || !find.IsEnabled) return;", StringComparison.Ordinal);
-        int match = search.IndexOf("else if (allLines) found = snapshot.SearchAllLines(query.Text, fileScope.SelectedIndex);", StringComparison.Ordinal);
+        int match = search.IndexOf("else if (allLines) found = snapshot.SearchAllLines(query.Text, fileScope.SelectedIndex, ignoreCase.IsChecked == true);", StringComparison.Ordinal);
         Assert.True(option >= 0 && changedDefault > option && owned > changedDefault && match > owned);
         Assert.Contains("bool allLines = side.SelectedIndex == 4;", search);
         Assert.Contains("No saved line matches this text.", search);
@@ -62,12 +62,14 @@ public sealed class CodingSavedDiffSearchWiringTests
         Assert.True(picker >= 0 && saved > picker);
         string search = view[picker..saved];
         int guard = search.IndexOf("if (!OwnsPanel() || !panel.IsExpanded", StringComparison.Ordinal);
-        int match = search.IndexOf("snapshot.SearchChangedLines(query.Text, selectedSide.Value, fileScope.SelectedIndex)", StringComparison.Ordinal);
+        int match = search.IndexOf("snapshot.SearchChangedLines(query.Text, selectedSide.Value, fileScope.SelectedIndex, ignoreCase.IsChecked == true)", StringComparison.Ordinal);
         Assert.True(guard >= 0 && match > guard);
         Assert.Contains("query.TextChanged", search);
+        Assert.Contains("ignoreCase.Checked += (_, _) => { if (OwnsPanel()) ClearResults(); };", search);
+        Assert.Contains("ignoreCase.Unchecked += (_, _) => { if (OwnsPanel()) ClearResults(); };", search);
         Assert.Contains("side.SelectedIndex = 0;", search);
         Assert.Contains("side.Items.Add(T(\"Saved context only", search);
-        Assert.Contains("if (contextOnly) found = snapshot.SearchContextLines(query.Text, fileScope.SelectedIndex)", search);
+        Assert.Contains("if (contextOnly) found = snapshot.SearchContextLines(query.Text, fileScope.SelectedIndex, ignoreCase.IsChecked == true)", search);
         Assert.Contains("match.OldContextLine is int oldContext", search);
         Assert.Contains("old line {oldContext}, new line {match.Line}", search);
         Assert.Contains("side.SelectionChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };", search);
