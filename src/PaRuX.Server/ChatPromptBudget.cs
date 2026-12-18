@@ -200,7 +200,7 @@ internal static class ChatPromptBudget
     // tool results, not just the original chat messages or the first-round estimate.
     internal static int EstimateMcpRoundTokens(JsonObject body)
     {
-        int estimate = LocalProtocolCompatibilityEndpoints.EstimateInputTokens(body);
+        int estimate = LocalProtocolCompatibilityEndpoints.EstimateInputTokens(body, includeToolTemplateAllowance: true);
         return (int)Math.Min(int.MaxValue, (long)estimate + CountFixedTokens(
             new[] { body["response_format"]?.ToJsonString() ?? "", body["chat_template_kwargs"]?.ToJsonString() ?? "" },
             PaRuX.Intelligence.ConversationWindowPlanner.EstimateTokens));

@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-11: price tool-template overhead in unverified MCP rounds
+
+When rendered counting is unavailable, the final MCP admission uses at least the existing fixed template/tool-wrapper allowance before dispatch. Ordinary estimated input-token API and exact counts are unchanged. Exact extracted admission and in-memory protocol writer replay: 31/31 versus 30/31. Native tokenizer, live tools and full MCP loop/Windows NOT RUN.
+
+Base `a5fde41ae`.
+
 ## 2026-12-18 — Same-chat comics: recognize common separators in literal ending commands
 
 A horizontal space before the colon or a full-width colon still enters the local literal ending editor in normal Chat. Explicit malformed multiline or over-spaced separators are refused locally and cannot fall into a model route. Existing exact saved predecessor and panel preservation remain. Source-linked parser and saved-suffix regressions: 28/28 versus 23/28. Native Chat and rendering NOT RUN.

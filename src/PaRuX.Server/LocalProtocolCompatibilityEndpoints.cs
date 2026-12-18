@@ -288,7 +288,7 @@ public static partial class LocalProtocolCompatibilityEndpoints
     /// bodies, a per-message template overhead and the tool block (which renders larger than its raw
     /// schema, so it is priced at twice its length like the chat budget). Never presented as exact.
     /// </summary>
-    internal static int EstimateInputTokens(JsonObject normalized)
+    internal static int EstimateInputTokens(JsonObject normalized, bool includeToolTemplateAllowance = false)
     {
         int messageCount = (normalized["messages"] as JsonArray)?.Count ?? 0;
         int messages = PaRuX.Intelligence.ConversationWindowPlanner.EstimateTokens(
@@ -296,7 +296,16 @@ public static partial class LocalProtocolCompatibilityEndpoints
         int tools = normalized["tools"] is JsonNode toolNode
             ? 2 * PaRuX.Intelligence.ConversationWindowPlanner.EstimateTokens(toolNode.ToJsonString())
             : 0;
-        return messages + tools + (messageCount * RuntimeTokenCounter.PerMessageTemplateOverheadTokens);
+        if (includeToolTemplateAllowance && normalized["tools"] is JsonArray { Count: > 0 } schemas)
+        {
+            // The final MCP round must not forget the fixed wrapper priced by
+            // initial Chat planning. Keep the existing compact cost as a floor.
+            tools = Math.Max(tools, ChatPromptBudget.CountFixedTokens(
+                ChatPromptBudget.BuildFixedFragments(schemas, structuredOutput: null),
+                PaRuX.Intelligence.ConversationWindowPlanner.EstimateTokens));
+        }
+        return (int)Math.Min(int.MaxValue,
+            (long)messages + tools + (long)messageCount * RuntimeTokenCounter.PerMessageTemplateOverheadTokens);
     }
 
     internal static async Task WriteInputTokenCountResponseAsync(

@@ -160,6 +160,49 @@ public sealed class McpRoundPromptBudgetTests
         Assert.Equal(256, payload["max_tokens"]!.GetValue<int>());
     }
 
+    [Fact]
+    public async Task Unverified_mcp_round_prices_tool_wrappers_before_dispatch()
+    {
+        var tools = new JsonArray();
+        for (int i = 0; i < 6; i++)
+            tools.Add(new JsonObject
+            {
+                ["type"] = "function",
+                ["function"] = new JsonObject
+                {
+                    ["name"] = "status_" + i,
+                    ["parameters"] = new JsonObject { ["type"] = "object" }
+                }
+            });
+        var body = new JsonObject
+        {
+            ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = new string('q', 1500) }),
+            ["tools"] = tools
+        };
+        int compact = LocalProtocolCompatibilityEndpoints.EstimateInputTokens(body);
+        int maximum = compact + Math.Max(64, compact / 8) + 10;
+        Assert.True(compact + ChatPromptBudget.UnverifiedSafetyMarginTokens(maximum) <= maximum);
+
+        int sent = 0;
+        Task<HttpResponseMessage> Open(int? exact) => ChatProxyService.OpenMcpRoundWithinBudgetAsync(
+            body, 1024 + maximum,
+            (_, _) => Task.FromResult(exact),
+            (_, _) => { sent++; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)); }, default);
+
+        var refusal = await Assert.ThrowsAsync<PromptExceedsContextException>(() => Open(null));
+        Assert.Contains("is not exact", refusal.Message, StringComparison.Ordinal);
+        Assert.Equal(0, sent);
+
+        using HttpResponseMessage admitted = await Open(maximum);
+        Assert.Equal(HttpStatusCode.OK, admitted.StatusCode);
+        Assert.Equal(1, sent);
+
+        body.Remove("tools");
+        using HttpResponseMessage toolFree = await Open(null);
+        Assert.Equal(HttpStatusCode.OK, toolFree.StatusCode);
+        Assert.Equal(2, sent);
+    }
+
     [Theory]
     [InlineData("-1")]
     [InlineData("0")]
