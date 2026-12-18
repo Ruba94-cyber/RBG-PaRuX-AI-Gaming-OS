@@ -9,6 +9,45 @@ public sealed class WorkflowSavedVersionComparisonTests
     private const string Prior = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     private const string Next = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void Saved_review_reports_indirect_prerequisite_edits_once_without_goal_text(bool italian, bool rerouted)
+    {
+        WorkflowDto Graph(string id, string? parent, int version)
+        {
+            WorkflowDto workflow = Snapshot(id, parent, version);
+            workflow.Steps =
+            [
+                new() { Goal = "Source" },
+                new() { Goal = "Unrelated" },
+                new() { Goal = "First transform", DependsOnStepIndexes = [0] },
+                new() { Goal = "Second transform", DependsOnStepIndexes = [0] },
+                new() { Goal = "Combine", DependsOnStepIndexes = [2, 3] },
+                new() { Goal = "Use combined result", DependsOnStepIndexes = [4, 0] },
+                new() { Goal = "Independent", DependsOnStepIndexes = [1] }
+            ];
+            return workflow;
+        }
+
+        WorkflowDto previous = Graph(Prior, null, 1), newer = Graph(Next, Prior, 2);
+        newer.Steps[0].Goal = "Private changed saved text";
+        if (rerouted) newer.Steps[2].DependsOnStepIndexes = [1];
+        string diff = Assert.IsType<string>(WorkflowStepEditor.CompareSavedVersions(newer, previous, italian));
+        string marker = italian ? "prerequisiti indiretti: " : "indirect prerequisites: ";
+        string[] lines = diff.Split(Environment.NewLine);
+        string combine = Assert.Single(lines.Where(line => line.StartsWith(italian ? "Passaggio 5:" : "Step 5:", StringComparison.Ordinal)
+            && line.Contains(marker, StringComparison.Ordinal)));
+        Assert.EndsWith(marker + "1.", combine);
+        Assert.DoesNotContain("Private changed saved text", diff);
+        Assert.DoesNotContain(lines, line => line.StartsWith(italian ? "Passaggio 7:" : "Step 7:", StringComparison.Ordinal));
+        var displayedUsingCombine = lines.Where(line => line.StartsWith(italian ? "Passaggio 6:" : "Step 6:", StringComparison.Ordinal)
+            && line.Contains(marker, StringComparison.Ordinal));
+        if (rerouted) Assert.EndsWith(marker + "3.", Assert.Single(displayedUsingCombine));
+        else Assert.Empty(displayedUsingCombine);
+    }
+
     [Fact]
     public void Reports_exact_changed_fields_by_position_and_no_goal_text()
     {
@@ -183,7 +222,7 @@ public sealed class WorkflowSavedVersionComparisonTests
     [Theory]
     [InlineData(false, "Step 4: dependency positions and order unchanged; input steps changed their own dependency positions or order: 3.")]
     [InlineData(true, "Passaggio 4: posizioni e ordine delle dipendenze invariati; i passaggi di input hanno cambiato le proprie posizioni o il proprio ordine delle dipendenze: 3.")]
-    public void An_ancestor_comparison_identifies_changed_direct_input_wiring_without_guessing_transitive_outputs(
+    public void An_ancestor_comparison_identifies_direct_and_indirect_saved_wiring_without_guessing_outputs(
         bool italian, string expected)
     {
         var previous = Snapshot(Prior, null, 1);
@@ -200,7 +239,10 @@ public sealed class WorkflowSavedVersionComparisonTests
         string summary = Assert.IsType<string>(
             WorkflowStepEditor.CompareSavedAncestorVersions(history, newer, previous, italian));
         Assert.Contains(expected, summary);
-        Assert.DoesNotContain(italian ? "Passaggio 5:" : "Step 5:", summary);
+        Assert.Contains(italian
+            ? "Passaggio 5: posizioni e ordine degli input diretti invariati; testo salvato o dipendenze modificati nei prerequisiti indiretti: 3."
+            : "Step 5: direct input positions and order unchanged; saved text or wiring changed at indirect prerequisites: 3.",
+            summary);
         Assert.DoesNotContain("Consumer", summary);
         Assert.Contains(expected,
             WorkflowStepEditor.CompareSavedAncestorVersions(history, newer, previous, italian, showValues: true));

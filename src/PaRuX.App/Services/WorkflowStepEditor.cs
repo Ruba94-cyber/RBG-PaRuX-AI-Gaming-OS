@@ -237,6 +237,14 @@ internal static class WorkflowStepEditor
             AddValue(T("Description", "Descrizione"), previous.Description, newer.Description);
         }
 
+        ulong[] previousPrerequisites = SavedPrerequisiteMasks(before);
+        ulong[] newerPrerequisites = SavedPrerequisiteMasks(after);
+        ulong changedSteps = 0;
+        for (int i = 0; i < Math.Min(before.Count, after.Count); i++)
+            if (!SameSavedText(before[i], after[i])
+                || !before[i].DependsOnStepIndexes.SequenceEqual(after[i].DependsOnStepIndexes))
+                changedSteps |= 1UL << i;
+
         int reported = text.Length;
         for (int i = 0; i < Math.Max(before.Count, after.Count); i++)
         {
@@ -244,6 +252,7 @@ internal static class WorkflowStepEditor
             string? summary = null;
             string? unchangedReferenceNotice = null;
             string? unchangedWiringNotice = null;
+            string? indirectPrerequisiteNotice = null;
             if (i >= before.Count || i >= after.Count)
             {
                 bool newStepExists = i < after.Count;
@@ -286,8 +295,7 @@ internal static class WorkflowStepEditor
                 }
                 else
                 {
-                    // The same positional inputs can point to changed saved text or
-                    // changed wiring. Only compare direct inputs, not runtime outputs
+                    // Compare saved positional structure, not runtime outputs
                     // or persistent step identity.
                     unchangedReferenceNotice = DescribeChangedInputTargets(after[i].DependsOnStepIndexes,
                         target => !SameSavedText(before[target], after[target]), T(
@@ -297,6 +305,14 @@ internal static class WorkflowStepEditor
                         target => !before[target].DependsOnStepIndexes.SequenceEqual(after[target].DependsOnStepIndexes), T(
                             "dependency positions and order unchanged; input steps changed their own dependency positions or order: ",
                             "posizioni e ordine delle dipendenze invariati; i passaggi di input hanno cambiato le proprie posizioni o il proprio ordine delle dipendenze: "));
+                    ulong indirectChanges = (previousPrerequisites[i] | newerPrerequisites[i]) & changedSteps;
+                    foreach (int direct in after[i].DependsOnStepIndexes)
+                        indirectChanges &= ~(1UL << direct);
+                    if (indirectChanges != 0)
+                        indirectPrerequisiteNotice = DescribeChangedInputTargets(Enumerable.Range(0, i),
+                            target => (indirectChanges & (1UL << target)) != 0, T(
+                                "direct input positions and order unchanged; saved text or wiring changed at indirect prerequisites: ",
+                                "posizioni e ordine degli input diretti invariati; testo salvato o dipendenze modificati nei prerequisiti indiretti: "));
                 }
                 if (fields.Count > 0) summary = string.Join(", ", fields);
             }
@@ -318,6 +334,8 @@ internal static class WorkflowStepEditor
                 text.AppendLine().Append(position).Append(": ").Append(unchangedReferenceNotice);
             if (unchangedWiringNotice != null)
                 text.AppendLine().Append(position).Append(": ").Append(unchangedWiringNotice);
+            if (indirectPrerequisiteNotice != null)
+                text.AppendLine().Append(position).Append(": ").Append(indirectPrerequisiteNotice);
         }
         if (text.Length == reported)
             text.AppendLine().Append(T("No step fields changed.", "Nessun campo dei passaggi è cambiato."));
@@ -341,6 +359,17 @@ internal static class WorkflowStepEditor
             if (changedTargets.Length > shownTargets)
                 numbers += T(" and ", " e ") + (changedTargets.Length - shownTargets) + T(" more", " altri");
             return prefix + numbers + ".";
+        }
+
+        // A validated workflow has at most 64 positions, all inputs point
+        // backward, and a shared prerequisite must appear only once.
+        static ulong[] SavedPrerequisiteMasks(IReadOnlyList<WorkflowStepTemplate> steps)
+        {
+            var masks = new ulong[steps.Count];
+            for (int i = 0; i < steps.Count; i++)
+                foreach (int direct in steps[i].DependsOnStepIndexes)
+                    masks[i] |= (1UL << direct) | masks[direct];
+            return masks;
         }
 
         static bool SameSavedText(WorkflowStepTemplate first, WorkflowStepTemplate second) =>

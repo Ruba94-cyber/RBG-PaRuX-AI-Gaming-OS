@@ -1,3 +1,9 @@
+## 2026-12-18 — PRX-AUTO: highlight changed indirect prerequisites in saved review
+
+The bounded saved comparison reports indirect-only prerequisites whose stored text or wiring changed, alongside existing direct notices and without exposing values by default. Independent source-linked saved-version comparison: 26/26 versus 21/26 at the start. Native WinUI, actual Core workflow and execution NOT RUN.
+
+Base `03210bc12`.
+
 ## 2026-12-18 — BIC-05: refuse contradictory buffered thinking
 
 Requested buffered thinking must have canonical typed provider fields without conflicting trace values. Errors expose no trace text; opt-out, equal aliases and streaming are unchanged. Independent source-linked endpoint replay: 207/207 versus 203/207 at the starting code. Native clients, live provider, inference and Windows NOT RUN.
