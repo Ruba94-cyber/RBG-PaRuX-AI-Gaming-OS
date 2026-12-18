@@ -7,7 +7,7 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-/// <summary>Validates exact bounded Core response bytes and complete MP4 framing, not the codec or tracks.
+/// <summary>Validates exact bounded Core response bytes and complete MP4 framing, optionally checking the declared narration tracks, not decoding them.
 /// A false result leaves only caller-owned staging content; it must not be attached or retained.</summary>
 internal static class StoryExportBody
 {
@@ -15,7 +15,7 @@ internal static class StoryExportBody
     internal const long MaximumBytes = 128L * 1024 * 1024;
 
     internal static async Task<bool> TryCopyAsync(Stream input, Stream staging, long length, byte[] expectedSha256,
-        CancellationToken ct)
+        CancellationToken ct, bool requireNarration = false)
     {
         ct.ThrowIfCancellationRequested();
         if (length is < MinimumBytes or > MaximumBytes || expectedSha256.Length != 32 ||
@@ -48,7 +48,7 @@ internal static class StoryExportBody
 
         // A matching digest binds the received bytes but does not prove that the encoder
         // emitted a complete container. Check the same exclusive staging handle before publication.
-        try { await CompleteMp4Envelope.RequireCompleteAsync(staging, ct).ConfigureAwait(false); }
+        try { await CompleteMp4Envelope.RequireCompleteAsync(staging, ct, requireNarration).ConfigureAwait(false); }
         catch (InvalidDataException) { return false; }
         ct.ThrowIfCancellationRequested();
         return staging.Length == length;

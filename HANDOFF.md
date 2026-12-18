@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-13: require declared narration tracks before attaching a story export
+
+The source-linked framing and desktop entry replay passed 31/31 focused checks. The exact desktop entry passed 3/3 versus 2/3 on the unchanged baseline: a digest-matching silent MP4 is now rejected on the narrated route. Decoding, actual encoding, full solution build and Windows NOT RUN.
+
+Base `010af766b`.
+
 ## 2026-12-18 — BIC-16: keep offline catalogue entries browse-only
 
 Actual Core advisor and Desktop recommendation presenter with disposable catalogues passed 120/120 versus 113/120 on the slice baseline. Live Hugging Face, HTTP endpoint, inference, native WinUI and Windows NOT RUN. AUTO unchanged.

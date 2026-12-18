@@ -80,15 +80,15 @@ internal static class StoryMediaClient
     }
 
     internal static Task<ChatAttachment> AssembleAsync(StoryClipCheckRequest selection, CancellationToken ct) =>
-        AssembleCoreAsync("assemble", selection, requireLocal: false, ct);
+        AssembleCoreAsync("assemble", selection, requireNarration: false, ct);
 
     internal static Task<ChatAttachment> AssembleNarratedAsync(StoryNarratedExportRequest request, CancellationToken ct) =>
-        AssembleCoreAsync("assemble-narrated", request, requireLocal: true, ct);
+        AssembleCoreAsync("assemble-narrated", request, requireNarration: true, ct);
 
-    private static async Task<ChatAttachment> AssembleCoreAsync<T>(string route, T payload, bool requireLocal, CancellationToken ct)
+    private static async Task<ChatAttachment> AssembleCoreAsync<T>(string route, T payload, bool requireNarration, CancellationToken ct)
     {
         using var request = Post(route);
-        if (requireLocal && (request.RequestUri is not { IsAbsoluteUri: true, UserInfo.Length: 0 } endpoint
+        if (requireNarration && (request.RequestUri is not { IsAbsoluteUri: true, UserInfo.Length: 0 } endpoint
             || endpoint.Scheme is not ("http" or "https")
             || !System.Net.IPAddress.TryParse(endpoint.Host.Trim('[', ']'), out var address)
             || !System.Net.IPAddress.IsLoopback(address)))
@@ -123,7 +123,7 @@ internal static class StoryMediaClient
                 64 * 1024, FileOptions.Asynchronous | FileOptions.RandomAccess))
             {
                 created = true;
-                if (!await StoryExportBody.TryCopyAsync(input, output, length, Convert.FromHexString(digest!), ct).ConfigureAwait(false))
+                if (!await StoryExportBody.TryCopyAsync(input, output, length, Convert.FromHexString(digest!), ct, requireNarration).ConfigureAwait(false))
                     throw new StoryMediaException("invalid_story_output");
                 output.Flush(flushToDisk: true);
             }

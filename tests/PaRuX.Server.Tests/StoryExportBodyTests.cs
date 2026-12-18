@@ -104,6 +104,78 @@ public sealed class StoryExportBodyTests
         Assert.Equal(bytes, actual);
     }
 
+    [Theory]
+    [InlineData("declared-tracks", true)]
+    [InlineData("extended-audio", true)]
+    [InlineData("missing-audio", false)]
+    [InlineData("missing-video", false)]
+    [InlineData("wrong-level-handler", false)]
+    [InlineData("malformed-sibling-boundary", false)]
+    [InlineData("short-handler", false)]
+    [InlineData("duplicate-handler", false)]
+    [InlineData("duplicate-audio-track", false)]
+    [InlineData("too-many-movie-children", false)]
+    public async Task Narrated_export_attests_declared_tracks_in_the_exact_staged_bytes(string variant, bool expected)
+    {
+        byte[] audio = Handler("soun"u8, extended: variant == "extended-audio");
+        byte[] video = Track(Handler("vide"u8));
+        byte[] sound = Track(audio);
+        byte[] children = variant switch
+        {
+            "missing-audio" => video,
+            "missing-video" => sound,
+            "wrong-level-handler" => [.. video, .. audio],
+            "malformed-sibling-boundary" => [.. video, .. Overrun(sound)],
+            "short-handler" => [.. video, .. Track(Box("hdlr"u8, audio[8..20]))],
+            "duplicate-handler" => [.. video, .. Track([.. audio, .. audio])],
+            "duplicate-audio-track" => [.. video, .. sound, .. sound],
+            _ => [.. video, .. sound]
+        };
+        if (variant == "too-many-movie-children")
+        {
+            using var parts = new MemoryStream();
+            parts.Write(children);
+            byte[] emptyBox = Box("free"u8, []);
+            for (int i = 0; i < 4096; i++) parts.Write(emptyBox);
+            children = parts.ToArray();
+        }
+        byte[] bytes = [.. Envelope(false)[..24], .. Box("moov"u8, children), .. Envelope(false)[40..]];
+        byte[] digest = SHA256.HashData(bytes);
+        using var output = new MemoryStream();
+        Assert.Equal(expected, await StoryExportBody.TryCopyAsync(new MemoryStream(bytes), output, bytes.Length,
+            digest, default, requireNarration: true));
+        using var silent = new MemoryStream();
+        Assert.True(await StoryExportBody.TryCopyAsync(new MemoryStream(bytes), silent, bytes.Length, digest, default));
+        Assert.Equal(bytes, silent.ToArray());
+
+        static byte[] Overrun(byte[] track)
+        {
+            // The hdlr box must not cross its mdia end, even if the file has bytes after moov.
+            BinaryPrimitives.WriteUInt32BigEndian(track.AsSpan(16), 33u);
+            return track;
+        }
+    }
+
+    private static byte[] Track(byte[] mediaChildren) => Box("trak"u8, Box("mdia"u8, mediaChildren));
+
+    private static byte[] Handler(ReadOnlySpan<byte> type, bool extended = false)
+    {
+        byte[] payload = new byte[24];
+        type.CopyTo(payload.AsSpan(8));
+        return Box("hdlr"u8, payload, extended);
+    }
+
+    private static byte[] Box(ReadOnlySpan<byte> type, byte[] payload, bool extended = false)
+    {
+        int headerSize = extended ? 16 : 8;
+        byte[] bytes = new byte[headerSize + payload.Length];
+        BinaryPrimitives.WriteUInt32BigEndian(bytes, extended ? 1u : (uint)bytes.Length);
+        type.CopyTo(bytes.AsSpan(4, 4));
+        if (extended) BinaryPrimitives.WriteUInt64BigEndian(bytes.AsSpan(8), (ulong)bytes.Length);
+        payload.CopyTo(bytes, headerSize);
+        return bytes;
+    }
+
     private sealed class TemporaryFolder : IDisposable
     {
         private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("parux-story-envelope-");

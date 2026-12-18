@@ -2,16 +2,17 @@ using System.Buffers.Binary;
 
 namespace PaRuX.Contracts;
 
-/// <summary>Checks bounded top-level MP4 framing on one seekable handle, without decoding tracks.</summary>
+/// <summary>Checks bounded MP4 framing on one seekable handle, optionally requiring declared narration tracks without decoding.</summary>
 internal static class CompleteMp4Envelope
 {
-    internal static async Task RequireCompleteAsync(Stream stream, CancellationToken ct)
+    internal static async Task RequireCompleteAsync(Stream stream, CancellationToken ct, bool requireNarration = false)
     {
         ct.ThrowIfCancellationRequested();
         if (!stream.CanRead || !stream.CanSeek) throw InvalidOutput();
         long openedLength = stream.Length;
         const int maxBoxes = 1024;
         bool sawMovie = false, sawMedia = false;
+        long movieStart = 0, movieEnd = 0;
         var header = new byte[16];
         long offset = 0;
         for (int box = 0; offset < openedLength; box++)
@@ -44,6 +45,8 @@ internal static class CompleteMp4Envelope
             {
                 if (sawMovie || payload < 8) throw InvalidOutput();
                 sawMovie = true;
+                movieStart = offset + headerSize;
+                movieEnd = offset + (long)declaredLength;
             }
             if (type == mdat)
             {
@@ -52,8 +55,80 @@ internal static class CompleteMp4Envelope
             }
             offset += (long)declaredLength;
         }
+        if (!sawMovie || !sawMedia) throw InvalidOutput();
+        if (requireNarration) await RequireNarrationAsync(stream, movieStart, movieEnd, header, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        if (!sawMovie || !sawMedia || stream.Length != openedLength) throw InvalidOutput();
+        if (stream.Length != openedLength) throw InvalidOutput();
+    }
+
+    /// <summary>Inspect only moov/trak/mdia/hdlr; sample data and unknown children are never buffered or scanned.</summary>
+    private static async Task RequireNarrationAsync(Stream stream, long movieStart, long movieEnd, byte[] header,
+        CancellationToken ct)
+    {
+        const uint trak = 0x7472616b, mdia = 0x6d646961, hdlr = 0x68646c72;
+        const uint video = 0x76696465, audio = 0x736f756e;
+        int boxesRemaining = 4096;
+        int videoTracks = 0, audioTracks = 0;
+        for (long offset = movieStart; offset < movieEnd;)
+        {
+            var child = await ReadChildAsync(offset, movieEnd).ConfigureAwait(false);
+            offset = child.End;
+            if (child.Type != trak) continue;
+
+            bool sawMedia = false;
+            uint? handler = null;
+            for (long part = child.Start; part < child.End;)
+            {
+                var trackChild = await ReadChildAsync(part, child.End).ConfigureAwait(false);
+                part = trackChild.End;
+                if (trackChild.Type != mdia) continue;
+                if (sawMedia) throw InvalidOutput();
+                sawMedia = true;
+
+                for (long field = trackChild.Start; field < trackChild.End;)
+                {
+                    var mediaChild = await ReadChildAsync(field, trackChild.End).ConfigureAwait(false);
+                    field = mediaChild.End;
+                    if (mediaChild.Type != hdlr) continue;
+                    // FullBox version/flags, pre_defined, handler type and three reserved words.
+                    if (handler.HasValue || mediaChild.End - mediaChild.Start < 24) throw InvalidOutput();
+                    stream.Position = mediaChild.Start;
+                    await ReadHeaderAsync(stream, header.AsMemory(0, 12), ct).ConfigureAwait(false);
+                    if (BinaryPrimitives.ReadUInt32BigEndian(header) != 0
+                        || BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(4, 4)) != 0) throw InvalidOutput();
+                    handler = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(8, 4));
+                }
+            }
+
+            if (!handler.HasValue) throw InvalidOutput();
+            if (handler == video) videoTracks++;
+            if (handler == audio) audioTracks++;
+        }
+
+        // The narrated assembler explicitly maps one video and one audio input.
+        if (videoTracks != 1 || audioTracks != 1)
+            throw new InvalidDataException("The generated story does not declare exactly one video and one narration track.");
+
+        async Task<(uint Type, long Start, long End)> ReadChildAsync(long offset, long end)
+        {
+            ct.ThrowIfCancellationRequested();
+            long remaining = end - offset;
+            if (--boxesRemaining < 0 || remaining < 8) throw InvalidOutput();
+            stream.Position = offset;
+            await ReadHeaderAsync(stream, header.AsMemory(0, 8), ct).ConfigureAwait(false);
+            uint size = BinaryPrimitives.ReadUInt32BigEndian(header);
+            uint type = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(4, 4));
+            int headerSize = size == 1 ? 16 : 8;
+            if (size == 0 || remaining < headerSize) throw InvalidOutput();
+            ulong length = size;
+            if (size == 1)
+            {
+                await ReadHeaderAsync(stream, header.AsMemory(8, 8), ct).ConfigureAwait(false);
+                length = BinaryPrimitives.ReadUInt64BigEndian(header.AsSpan(8, 8));
+            }
+            if (length < (ulong)headerSize || length > (ulong)remaining) throw InvalidOutput();
+            return (type, offset + headerSize, offset + (long)length);
+        }
     }
 
     private static async Task ReadHeaderAsync(Stream stream, Memory<byte> header, CancellationToken ct)
