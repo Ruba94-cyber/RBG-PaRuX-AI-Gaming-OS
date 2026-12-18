@@ -108,7 +108,7 @@ public sealed class JvmImportTopologyTests : IDisposable
         Assert.Contains(_graph.GetNeighborhood(caller.Id)!.OutgoingRelations, relation => relation.Id == owner.Id);
 
         sql.CommandText = "SELECT epoch FROM semantic_jvm_import_topology WHERE alias='fixture';";
-        Assert.Equal(3L, sql.ExecuteScalar());
+        Assert.Equal(4L, sql.ExecuteScalar());
         Assert.Equal(0, Assert.Single(reopened.Sync(_request).Repositories).ChangedFiles);
         Assert.Empty(projected);
     }
@@ -173,7 +173,7 @@ public sealed class JvmImportTopologyTests : IDisposable
         Assert.Contains(_graph.GetNeighborhood(caller.Id)!.OutgoingRelations, relation => relation.Id == owner.Id);
 
         sql.CommandText = "SELECT epoch FROM semantic_jvm_import_topology WHERE alias='fixture';";
-        Assert.Equal(3L, sql.ExecuteScalar());
+        Assert.Equal(4L, sql.ExecuteScalar());
     }
 
     [Theory]
@@ -256,6 +256,63 @@ public sealed class JvmImportTopologyTests : IDisposable
         Assert.Equal(1, Assert.Single(reopened.Sync(_request).Repositories).ChangedFiles);
         Assert.Equal(new[] { importer }, projected);
         Assert.Contains(Imports(importer), relation => relation.ToEntityId == exampleId);
+    }
+
+    [Fact]
+    public void Named_static_import_uses_the_owner_not_the_member_and_refuses_wildcards()
+    {
+        const string importer = "Caller.java";
+        Write(importer, "import static demo.Utility.compute; // exact named owner\n"
+            + "import static demo.Utility.again;\n"
+            + "import static demo.Wildcard.*;\n"
+            + "import static demo.Malformed.compute + nonsense;\n"
+            + "/*\nimport static demo.Comment.compute;\n*/\nclass Caller {}\n");
+        foreach (string type in new[] { "Utility", "compute", "Wildcard", "Malformed", "Comment" })
+            Write(type + ".java", "class " + type + " {}");
+        Write("Utility.kt", "class Utility {}");
+        Sync();
+        Assert.Equal(File("Utility.java").Id, Assert.Single(Imports(importer)).ToEntityId);
+
+        Write("other/Utility.java", "class Utility {}");
+        Assert.False(Sync().FullRebuild);
+        Assert.Empty(Imports(importer));
+        System.IO.File.Delete(Path.Combine(_root, "other", "Utility.java"));
+        Assert.False(Sync().FullRebuild);
+        Assert.Equal(File("Utility.java").Id, Assert.Single(Imports(importer)).ToEntityId);
+    }
+
+    [Fact]
+    public void Static_import_epoch_adds_owned_edge_without_rebuilding_or_changing_saved_entities()
+    {
+        const string importer = "Caller.java", target = "Utility.java";
+        Write(importer, "import static demo.Utility.compute;\nclass Caller {}\n");
+        Write(target, "class Utility {}");
+        Sync();
+        var caller = File(importer);
+        var utility = File(target);
+        var symbol = Declaration(importer, "Caller");
+        foreach (var edge in Imports(importer)) Assert.True(_graph.DeleteRelation(edge.Id));
+        var owner = AddOwnerLink(caller, utility.Id);
+
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Path.Combine(_state, "semantic-index-v2.db"), Pooling = false }.ToString());
+        db.Open();
+        using var sql = db.CreateCommand();
+        sql.CommandText = "UPDATE semantic_jvm_import_topology SET epoch = 3 WHERE alias='fixture';";
+        Assert.Equal(1, sql.ExecuteNonQuery());
+
+        var projected = new List<string>();
+        _projector.AfterFileProjectedForTest = projected.Add;
+        var reopened = new SemanticIndexV2Service(_state, _projector);
+        var report = Assert.Single(reopened.Sync(_request).Repositories);
+        Assert.False(report.FullRebuild);
+        Assert.Equal(0, report.ChangedFiles);
+        Assert.Empty(projected);
+        Assert.Equal(caller.Id, File(importer).Id);
+        Assert.Equal(utility.Id, File(target).Id);
+        Assert.Equal(symbol.Id, Declaration(importer, "Caller").Id);
+        Assert.Equal(utility.Id, Assert.Single(Imports(importer)).ToEntityId);
+        Assert.Contains(_graph.GetNeighborhood(caller.Id)!.OutgoingRelations, relation => relation.Id == owner.Id);
     }
 
     private SemanticRepositorySyncResult Sync() => Assert.Single(_service.Sync(_request).Repositories);

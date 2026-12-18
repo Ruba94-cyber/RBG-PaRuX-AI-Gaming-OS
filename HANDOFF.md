@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-10: project named Java static imports to their owner type
+
+The existing unique same-language leaf resolver now receives the owner type for explicit named Java static imports. Wildcards, ambiguous owners and commented or malformed directives stay unresolved. The additive JVM topology epoch refreshes on unchanged sync without rebuilding or mutating saved identities/manual links. Independent exact managed SQLite-backed replay: 28/28 vs 26/28 exact base. Native WinUI, LSP and the 50,000-file benchmark NOT RUN.
+
+Base `6dc95991d`.
+
 ## 2026-12-18 — Workflows: remove an exact selected output before drafting a combined step
 
 Combine retains the chosen order, lets the removed input be re-added, and requires the same expanded editor visit for add, remove, move and final local draft mutation. No dispatch or saved changes. Independent managed editor and actual extracted handler replay: 95/95 vs 94/95, and two handler scenarios passed versus both failing exact base. Native WinUI, saved/run workflows and external actions NOT RUN.

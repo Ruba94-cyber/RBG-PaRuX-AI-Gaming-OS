@@ -64,7 +64,7 @@ public sealed partial class SemanticIndexV2Service
     private const int TypeScriptProjectionEpoch = 3;
     private const int TypeScriptTopologyEpoch = 1;
     private const int PythonTopologyEpoch = 3;
-    private const int JvmImportTopologyEpoch = 3;
+    private const int JvmImportTopologyEpoch = 4;
     private const int RustModuleTopologyEpoch = 2;
     private const int CppIncludeTopologyEpoch = 1;
     private const int RubyImportTopologyEpoch = 2;
