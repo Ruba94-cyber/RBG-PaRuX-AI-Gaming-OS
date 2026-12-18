@@ -229,15 +229,17 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
                     timedOut = response.ReasonCode == "shortlist_time_budget_exceeded";
                     return response;
                 }, italian, ct, key => candidateKey = key);
-            if (timedOut || !Current(ports, owns, ct)) return null;
-            if (summary is not null)
-            {
-                _comparisonDelivered = true;
-                // This receipt only opens the existing independent manual proof
-                // review. It does not choose, schedule or promote anything.
-                if (candidateKey is not null)
-                    RecommendationReview = _completed.FindLast(job => job.File.File.CandidateKey == candidateKey);
-            }
+            if (timedOut || summary is null || !Current(ports, owns, ct)) return null;
+            // The comparison attests saved evidence, not the exact jobs credited
+            // to this batch. Re-observe every receipt before showing the result
+            // or handing a job to the independent manual review.
+            if (await RecheckCompletedReceiptsAsync(ports, owns, ct) is not null) return null;
+
+            _comparisonDelivered = true;
+            // This receipt only opens the existing independent manual proof
+            // review. It does not choose, schedule or promote anything.
+            if (candidateKey is not null)
+                RecommendationReview = _completed.FindLast(job => job.File.File.CandidateKey == candidateKey);
             return summary;
         }
         catch (Exception) { return null; }

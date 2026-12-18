@@ -23,7 +23,7 @@ public sealed class SimpleTrendingEvaluationCohortTests
         internal IReadOnlyList<CandidateUtilityComparisonRequest>? Compared;
         internal int Checks, CompareCount;
         internal CandidateMeasuredShortlistRead? Comparison;
-        internal bool RetireDuringComparison, ReuseJobId;
+        internal bool RetireDuringComparison, ReuseJobId, ChangeFirstReceiptDuringComparison, LosePostComparisonReceipt;
 
         internal Fixture(params int[] selected) : this(selected, false) { }
 
@@ -92,6 +92,8 @@ public sealed class SimpleTrendingEvaluationCohortTests
                 Compared = requests;
                 if (DropComparison) throw new InvalidOperationException("inert lost comparison response");
                 if (RetireDuringComparison) Owned = false;
+                if (ChangeFirstReceiptDuringComparison) Jobs.Values.First().PerformanceWorkloadVersion--;
+                if (LosePostComparisonReceipt) DropStatus = true;
                 if (Comparison is not null) return Task.FromResult(Comparison);
                 return Task.FromResult(new CandidateMeasuredShortlistRead("NoWinner",
                     TimeBudget ? "shortlist_time_budget_exceeded" : "quality_insufficient_runs",
@@ -338,6 +340,7 @@ public sealed class SimpleTrendingEvaluationCohortTests
     [InlineData("changed digest")]
     [InlineData("malformed")]
     [InlineData("receipt changed")]
+    [InlineData("first receipt changed during comparison")]
     [InlineData("retired")]
     public async Task Only_a_valid_same_batch_review_leader_can_open_existing_manual_review(string outcome)
     {
@@ -368,9 +371,16 @@ public sealed class SimpleTrendingEvaluationCohortTests
             CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion,
             outcome == "tie" ? null : outcome == "outside" ? new string('e', 64) : second);
         f.ReplacePrevious = outcome == "receipt changed";
+        f.ChangeFirstReceiptDuringComparison = outcome == "first receipt changed during comparison";
         f.RetireDuringComparison = outcome == "retired";
 
-        _ = await f.Compare();
+        var summary = await f.Compare();
+        if (f.ChangeFirstReceiptDuringComparison)
+        {
+            Assert.Null(summary);
+            Assert.False(f.Batch.CanCompare);
+            Assert.Equal(1, f.CompareCount);
+        }
         if (outcome == "qualified")
         {
             var review = Assert.IsType<SimpleEvaluationComparison>(f.Batch.RecommendationReview);
@@ -664,6 +674,7 @@ public sealed class SimpleTrendingEvaluationCohortTests
     [InlineData("status")]
     [InlineData("transport")]
     [InlineData("budget")]
+    [InlineData("lost postcomparison receipt")]
     public async Task OneExplicitRetryOfAComparisonWithoutAResultReusesTheExactCompletedReceipt(string failure)
     {
         var f = new Fixture(1);
@@ -673,10 +684,11 @@ public sealed class SimpleTrendingEvaluationCohortTests
         f.DropStatus = failure == "status";
         f.DropComparison = failure == "transport";
         f.TimeBudget = failure == "budget";
+        f.LosePostComparisonReceipt = failure == "lost postcomparison receipt";
         Assert.Null(await f.Compare());
         Assert.True(f.Batch.CanCompare);
         Assert.Null(await f.Compare(false));
-        f.DropStatus = f.DropComparison = f.TimeBudget = false;
+        f.DropStatus = f.DropComparison = f.TimeBudget = f.LosePostComparisonReceipt = false;
         Assert.Contains("No winner", await f.Compare());
         Assert.False(f.Batch.CanCompare);
         Assert.Single(f.Starts);
@@ -748,7 +760,7 @@ public sealed class SimpleTrendingEvaluationCohortTests
     }
 
     [Fact]
-    public async Task PrecomparisonReceiptReadSharesOneCancellableBudgetDistinctFromCoreComparison()
+    public async Task EachReceiptReadPhaseSharesOneCancellableBudgetDistinctFromCoreComparison()
     {
         var f = new Fixture(0, 1);
         Assert.Equal("accepted", await f.Start());
@@ -776,10 +788,14 @@ public sealed class SimpleTrendingEvaluationCohortTests
         };
 
         Assert.Contains("No winner", await f.Batch.ReadMeasurementsAsync(true, ports, () => f.Owned, false, owner.Token));
-        Assert.Equal(2, tokens.Count);
+        Assert.Equal(4, tokens.Count);
         Assert.True(tokens[0].CanBeCanceled);
+        Assert.True(tokens[2].CanBeCanceled);
         Assert.Equal(tokens[0], tokens[1]);
+        Assert.Equal(tokens[2], tokens[3]);
+        Assert.NotEqual(tokens[0], tokens[2]);
         Assert.NotEqual(owner.Token, tokens[0]);
+        Assert.NotEqual(owner.Token, tokens[2]);
         Assert.Equal(1, f.CompareCount);
     }
 

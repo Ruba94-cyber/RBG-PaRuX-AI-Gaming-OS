@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: re-attest Simple Trending batch results after shortlist
+
+Actual client service focused replay passed 162/162 versus 159/162 before the change. Receipt re-observation is sequential; it does not create durable proof or new authority. Live Core, model evaluation and native WinUI/GPU NOT RUN.
+
+Base `7ce4da68e`.
+
 ## 2026-12-18 — BIC-13: require declared narration tracks before attaching a story export
 
 The source-linked framing and desktop entry replay passed 31/31 focused checks. The exact desktop entry passed 3/3 versus 2/3 on the unchanged baseline: a digest-matching silent MP4 is now rejected on the narrated route. Decoding, actual encoding, full solution build and Windows NOT RUN.
