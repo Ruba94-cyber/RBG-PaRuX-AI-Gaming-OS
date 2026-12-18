@@ -2781,6 +2781,9 @@ namespace PaRuX.Views
                     AutomationProperties.SetAutomationId(later, "Workflows_JoinOutputs_MoveLater");
                     var join = new Button { Content = T("Add blank step using the selected outputs",
                         "Aggiungi passaggio vuoto con gli output selezionati"), IsEnabled = false };
+                    var insertJoin = new Button { Content = T("Insert blank step after the last selected source",
+                        "Inserisci un passaggio vuoto dopo l’ultima sorgente selezionata"), IsEnabled = false };
+                    AutomationProperties.SetAutomationId(insertJoin, "Workflows_JoinOutputs_InsertAfterSources");
                     AutomationProperties.SetAutomationId(next, "Workflows_JoinOutputs_Next");
                     AutomationProperties.SetAutomationId(append, "Workflows_JoinOutputs_AddInput");
                     AutomationProperties.SetAutomationId(removeSelected, "Workflows_JoinOutputs_RemoveSelected");
@@ -2826,6 +2829,7 @@ namespace PaRuX.Views
                         }
                         append.IsEnabled = next.SelectedItem is ComboBoxItem;
                         join.IsEnabled = ordered.Count >= 2;
+                        insertJoin.IsEnabled = ordered.Count >= 2 && ordered.Max(source => source.Index) < steps.Count - 1;
                         selectedInput.Items.Clear();
                         for (int i = 0; i < ordered.Count; i++)
                         {
@@ -2894,6 +2898,20 @@ namespace PaRuX.Views
                             "Aggiunto un passaggio vuoto nell’ordine degli input selezionato. Nulla è stato salvato o eseguito.");
                         RenderSteps(joined.Added.Position, focusGoal: true);
                     };
+                    insertJoin.Click += (_, _) =>
+                    {
+                        if (!CanChangeJoinSelection() || ordered.Count < 2) return;
+                        if (WorkflowStepEditor.InsertJoinAfterLastSourceWithUndo(steps, ordered) is not { } inserted)
+                        {
+                            error.Text = T("This insertion is no longer available. Nothing was changed.",
+                                "Questo inserimento non è più disponibile. Nessuna modifica effettuata.");
+                            return;
+                        }
+                        lastFollowUp = inserted;
+                        error.Text = T("Inserted a blank step in the selected input order. Nothing was saved or run.",
+                            "Inserito un passaggio vuoto nell’ordine degli input selezionato. Nulla è stato salvato o eseguito.");
+                        RenderSteps(inserted.Added.Position, focusGoal: true);
+                    };
                     joinEditor.Content = new StackPanel
                     {
                         Spacing = 6,
@@ -2901,11 +2919,11 @@ namespace PaRuX.Views
                         {
                             new TextBlock
                             {
-                                Text = T("Choose at least two inputs for a new final step. You can reorder or remove selected inputs before adding it. Existing steps and inputs stay unchanged.",
-                                    "Scegli almeno due input per un nuovo passaggio finale. Puoi riordinare o rimuovere gli input selezionati prima di aggiungerlo. I passaggi e gli input esistenti non cambiano."),
+                                Text = T("Choose at least two inputs in the order you want. Add a blank final step, or insert it after the last source if other steps follow. Existing steps keep their input sources.",
+                                    "Scegli almeno due input nell’ordine desiderato. Aggiungi un passaggio vuoto in fondo oppure inseriscilo dopo l’ultima sorgente se seguono altri passaggi. I passaggi esistenti mantengono le stesse sorgenti."),
                                 TextWrapping = TextWrapping.Wrap
                             },
-                            next, append, order, selectedInput, earlier, later, removeSelected, join
+                            next, append, order, selectedInput, earlier, later, removeSelected, join, insertJoin
                         }
                     };
                     joinEditor.Expanding += (_, _) => refreshJoinLabels?.Invoke();

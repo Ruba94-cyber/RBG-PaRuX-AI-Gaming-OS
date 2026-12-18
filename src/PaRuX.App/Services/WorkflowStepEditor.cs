@@ -1524,6 +1524,17 @@ internal static class WorkflowStepEditor
         return new(ordered[0], new AddedDraftStep(steps, position));
     }
 
+    internal static FollowUpInsertion? InsertJoinAfterLastSourceWithUndo(List<WorkflowStepTemplate> steps,
+        IReadOnlyList<(int Index, WorkflowStepTemplate Card)> sources)
+    {
+        if (ReadJoinOrder(steps, sources) is not { } ordered) return null;
+        int position = ordered.Max() + 1;
+        // The separate append action covers this position already.
+        if (position == steps.Count || !TryInsertBlank(steps, position)) return null;
+        steps[position].DependsOnStepIndexes = ordered;
+        return new(ordered[0], new AddedDraftStep(steps, position));
+    }
+
     // Reorder only the unsent selection; the draft and its dependency lists
     // are untouched until the user separately confirms adding a blank card.
     internal static bool TryMoveJoinOutput(IReadOnlyList<WorkflowStepTemplate> steps,

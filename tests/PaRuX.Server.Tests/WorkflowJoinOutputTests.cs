@@ -55,6 +55,48 @@ public sealed class WorkflowJoinOutputTests
         Assert.Equal(new[] { 0 }, draft[1].DependsOnStepIndexes);
     }
 
+    [Fact]
+    public void Insert_join_after_last_source_preserves_existing_edges_and_supports_scoped_undo()
+    {
+        var draft = WorkflowStepEditor.Copy(SavedWorkflow().Steps);
+        var original = draft.ToArray();
+        draft.Add(new() { Name = "Later consumer", DependsOnStepIndexes = [2, 0] });
+        var consumer = draft[^1];
+        var inserted = Assert.IsType<WorkflowStepEditor.FollowUpInsertion>(
+            WorkflowStepEditor.InsertJoinAfterLastSourceWithUndo(draft, [(1, draft[1]), (0, draft[0])]));
+
+        Assert.Equal(2, inserted.Added.Position);
+        Assert.Equal(new[] { 1, 0 }, draft[2].DependsOnStepIndexes);
+        Assert.Empty(draft[2].Goal);
+        Assert.Null(draft[2].Role);
+        Assert.Equal(original, draft.Where((_, i) => i is not (2 or 4)));
+        Assert.Same(consumer, draft[4]);
+        Assert.Equal(new[] { 3, 0 }, consumer.DependsOnStepIndexes);
+        Assert.Equal(new[] { 0 }, draft[1].DependsOnStepIndexes);
+        consumer.Goal = "Keep this later edit";
+        Assert.True(inserted.Added.TryUndo(draft));
+        Assert.Equal(new[] { 2, 0 }, consumer.DependsOnStepIndexes);
+        Assert.Equal("Keep this later edit", consumer.Goal);
+    }
+
+    [Theory]
+    [InlineData("last")]
+    [InlineData("replaced")]
+    [InlineData("invalid-edge")]
+    public void Insert_join_refuses_duplicate_append_and_stale_or_invalid_sources(string reason)
+    {
+        var draft = WorkflowStepEditor.Copy(SavedWorkflow().Steps);
+        var ordered = new[] { (1, draft[1]), (0, draft[0]) };
+        if (reason == "last") ordered[0] = (2, draft[2]);
+        if (reason == "replaced") draft[1] = new();
+        if (reason == "invalid-edge") draft[1].DependsOnStepIndexes = [2];
+        var original = draft.ToArray();
+        var edges = draft.Select(card => card.DependsOnStepIndexes).ToArray();
+        Assert.Null(WorkflowStepEditor.InsertJoinAfterLastSourceWithUndo(draft, ordered));
+        Assert.Equal(original, draft);
+        for (int i = 0; i < edges.Length; i++) Assert.Same(edges[i], draft[i].DependsOnStepIndexes);
+    }
+
     [Theory]
     [InlineData("duplicate")]
     [InlineData("out-of-range")]

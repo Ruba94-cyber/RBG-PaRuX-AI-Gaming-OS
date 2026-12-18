@@ -1,3 +1,9 @@
+## 2026-12-19 — Goal workflows: insert combined outputs at their sources
+
+Focused local editor replay passed 99/99 and exact extracted UI handlers with inert controls passed 3/3 versus 2/3 on the baseline. Undo and stale/collapsed refusal are preserved. Native WinUI, save, dispatch and workflow execution NOT RUN.
+
+Base `0b340701c`.
+
 ## 2026-12-19 — BIC-16: distinguish observed duration from exact completion
 
 Actual status presenter and owner-view wiring passed 15/15 focused checks versus 14/15. Ranking, saved measurements and AUTO are unchanged; live Core, native WinUI and GPU NOT RUN.
