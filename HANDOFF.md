@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-08: fence pre-restore folder scans against an identical restored registration
+
+After registry replacement commits, the existing singleton RagStore refuses stale scan writes even when a backup restores identical source ID, folder and registration time. An unrelated registration mutation does not advance this restore generation. Independent exact managed/classic RagStore plus real SQLite replay: 6/6 vs 4/6 exact base. Native Windows, real embeddings, Office and backup archive import NOT RUN.
+
+Base `1dd034afc`.
+
 ## 2026-12-18 — BIC-16: reject duplicate quality invocation identities before retention
 
 V3 quality proof uses case-insensitive GUID identity for duplicate detection and rejects the empty GUID. A replay is refused before retention can discard its original record. Independently replayed exact managed store and real local JSON: 6/6 vs 1/6 exact base. Native Windows, runtime inference, promotion, candidate file custody and AUTO NOT RUN.

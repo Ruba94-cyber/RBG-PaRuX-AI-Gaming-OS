@@ -407,7 +407,10 @@ FROM rag_sources s ORDER BY s.added_utc DESC;"
         return CreateReindexReport(registration, deferred);
     }
 
-    private sealed record IndexingSource(string Id, string FolderPath, string AddedUtc);
+    // Restoring the registry can reinsert an identical persisted registration but
+    // deliberately clears its index. Retire scans admitted before that reset.
+    private long _indexSourceResetGeneration;
+    private sealed record IndexingSource(string Id, string FolderPath, string AddedUtc, long ResetGeneration);
 
     private IndexingSource CaptureIndexingSource(string sourceId, string folderPath)
     {
@@ -419,12 +422,13 @@ FROM rag_sources s ORDER BY s.added_utc DESC;"
             command.Parameters.AddWithValue("$id", sourceId);
             command.Parameters.AddWithValue("$folder", folderPath);
             return command.ExecuteScalar() is string stamp
-                ? new(sourceId, folderPath, stamp) : throw StaleIndexingSource();
+                ? new(sourceId, folderPath, stamp, _indexSourceResetGeneration) : throw StaleIndexingSource();
         }
     }
 
-    private static void RequireIndexingSource(SqliteConnection connection, IndexingSource source, SqliteTransaction? tx = null)
+    private void RequireIndexingSource(SqliteConnection connection, IndexingSource source, SqliteTransaction? tx = null)
     {
+        if (source.ResetGeneration != _indexSourceResetGeneration) throw StaleIndexingSource();
         using SqliteCommand command = connection.CreateCommand();
         command.Transaction = tx;
         command.CommandText = "SELECT 1 FROM rag_sources WHERE id = $id AND folder_path = $folder AND added_utc = $added LIMIT 1;";
@@ -626,6 +630,7 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
             }
 
             tx.Commit();
+            _indexSourceResetGeneration++;
             _enabledDocumentSourceGeneration++;
         }
         InvalidateVectorAcceleration();
