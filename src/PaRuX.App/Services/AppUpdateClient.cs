@@ -491,14 +491,18 @@ namespace PaRuX.Services
             using HttpRequestMessage request = CreateAssetDownloadRequest(browserUrl, apiUrl, githubToken);
             using HttpResponseMessage response = await DownloadHttp.SendAsync(
                 request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-                throw new InvalidDataException("Signed manifest download returned HTTP " + (int)response.StatusCode + ".");
-            return await ReadPublishedEnvelopeAsync(response.Content, envelope, ct).ConfigureAwait(false);
+            return await ReadPublishedEnvelopeAsync(response, envelope, ct).ConfigureAwait(false);
         }
 
         internal static async Task<string> ReadPublishedEnvelopeAsync(
-            HttpContent content, ReleaseAsset envelope, CancellationToken ct)
+            HttpResponseMessage response, ReleaseAsset envelope, CancellationToken ct)
         {
+            if (!response.IsSuccessStatusCode)
+                throw new InvalidDataException("Signed manifest download returned HTTP " + (int)response.StatusCode + ".");
+            if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.Contains("Content-Range"))
+                throw new InvalidDataException("Signed manifest download did not return a whole HTTP 200 response.");
+
+            HttpContent content = response.Content;
             if (envelope.Size <= 0 || envelope.Size > SignedAppUpdateVerifier.MaximumEnvelopeBytes
                 || !HasCanonicalOptionalAssetDigest(envelope.Digest)
                 || content.Headers.ContentLength is long length && length != envelope.Size)

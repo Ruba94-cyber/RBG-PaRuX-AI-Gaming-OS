@@ -6,6 +6,44 @@ namespace PaRuX.Server.Tests;
 public sealed class AppUpdateEnvelopeAvailabilityTests
 {
     [Theory]
+    [InlineData(206, false)]
+    [InlineData(202, false)]
+    [InlineData(200, true)]
+    [InlineData(404, false)]
+    public async Task Published_envelope_requires_a_whole_200_response_before_reading(int statusCode, bool contentRange)
+    {
+        byte[] bytes = "{}"u8.ToArray();
+        using var source = new TrackingStream(bytes);
+        using var content = new StreamContent(source);
+        content.Headers.ContentLength = bytes.Length;
+        if (contentRange)
+            content.Headers.TryAddWithoutValidation("Content-Range", "bytes 0-1/4");
+        using var response = new HttpResponseMessage((System.Net.HttpStatusCode)statusCode) { Content = content };
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            AppUpdateClient.ReadPublishedEnvelopeAsync(response, PublishedAsset(bytes, true), CancellationToken.None));
+        Assert.Equal(0, source.ReadCalls);
+    }
+
+    private sealed class TrackingStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        public int ReadCalls { get; private set; }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            ReadCalls++;
+            return base.ReadAsync(buffer, cancellationToken);
+        }
+    }
+
+    private static async Task<string> ReadContent(
+        HttpContent content, AppUpdateClient.ReleaseAsset asset, CancellationToken ct)
+    {
+        using var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content };
+        return await AppUpdateClient.ReadPublishedEnvelopeAsync(response, asset, ct);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Published_envelope_preserves_exact_utf8_with_or_without_independent_digest(bool hasDigest)
@@ -14,7 +52,7 @@ public sealed class AppUpdateEnvelopeAvailabilityTests
         using var content = new ByteArrayContent(bytes);
         var release = PublishedAsset(bytes, hasDigest);
 
-        string text = await AppUpdateClient.ReadPublishedEnvelopeAsync(content, release, CancellationToken.None);
+        string text = await ReadContent(content, release, CancellationToken.None);
 
         Assert.Equal(System.Text.Encoding.UTF8.GetString(bytes), text);
     }
@@ -44,7 +82,7 @@ public sealed class AppUpdateEnvelopeAvailabilityTests
         if (conflict == "malformed-digest") release.Digest = "sha256:" + new string('0', 63);
 
         await Assert.ThrowsAsync<InvalidDataException>(() =>
-            AppUpdateClient.ReadPublishedEnvelopeAsync(content, release, CancellationToken.None));
+            ReadContent(content, release, CancellationToken.None));
     }
 
     [Fact]
@@ -56,7 +94,7 @@ public sealed class AppUpdateEnvelopeAvailabilityTests
         cancel.Cancel();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            AppUpdateClient.ReadPublishedEnvelopeAsync(content, PublishedAsset(bytes, true), cancel.Token));
+            ReadContent(content, PublishedAsset(bytes, true), cancel.Token));
     }
 
     [Fact]
@@ -68,7 +106,7 @@ public sealed class AppUpdateEnvelopeAvailabilityTests
         release.Digest = "sha256:" + new string('0', 64);
         AppReleaseStatus status = Published();
 
-        await Observe(status, ct => AppUpdateClient.ReadPublishedEnvelopeAsync(content, release, ct));
+        await Observe(status, ct => ReadContent(content, release, ct));
 
         AssertPublishedWithoutInstaller(status);
         Assert.DoesNotContain("manifest rejected", status.SecureInstallerMessage, StringComparison.OrdinalIgnoreCase);
@@ -155,7 +193,7 @@ public sealed class AppUpdateEnvelopeAvailabilityTests
         Assert.True(trust >= 0 && trust < helper && helper < envelope && envelope < discoveryFailure);
         string path = source[envelope..discoveryFailure];
         Assert.Contains("envelope, githubToken, envelopeCt", path);
-        int acquire = source.IndexOf("return await ReadPublishedEnvelopeAsync(response.Content, envelope, ct)", StringComparison.Ordinal);
+        int acquire = source.IndexOf("return await ReadPublishedEnvelopeAsync(response, envelope, ct)", StringComparison.Ordinal);
         int bounded = source.IndexOf("envelope.Size > SignedAppUpdateVerifier.MaximumEnvelopeBytes", StringComparison.Ordinal);
         int assetSelection = source.IndexOf("internal static (ReleaseAsset Msi, ReleaseAsset Envelope)? SelectInstallerAssets", StringComparison.Ordinal);
         Assert.True(acquire >= 0 && acquire < bounded && bounded < assetSelection);
