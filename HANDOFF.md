@@ -1,3 +1,9 @@
+## 2026-12-18 — PRX-AUTO: compare gained and lost indirect prerequisite positions
+
+Saved-version comparison now lists indirect prerequisites reached or lost across two saved versions, excluding inputs used directly in either snapshot. It compares positions only, does not reveal goals, edit or run. Exact editor and focused regressions: 75/75 versus 73/75. Native WinUI and live workflow NOT RUN.
+
+Base `6bf369bcc`.
+
 ## 2026-12-18 — BIC-16: check destination and backend readiness before recommending a starter
 
 Onboarding and empty Chat no longer recommend a fresh exact noninstalled discovery row with an explicit disk, quota or backend refusal. Installed, legacy and manual browse remain available. Exact source-linked presenter/picker regressions: 106/106 versus 103/106. Native WinUI, actual storage/runtime, live download and AUTO NOT RUN.

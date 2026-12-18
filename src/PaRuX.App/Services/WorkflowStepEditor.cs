@@ -327,6 +327,31 @@ internal static class WorkflowStepEditor
             }
             if (summary != null)
                 text.AppendLine().Append(position).Append(": ").Append(summary);
+            if (i < before.Count && i < after.Count)
+            {
+                ulong directPositions = 0;
+                foreach (int index in before[i].DependsOnStepIndexes) directPositions |= 1UL << index;
+                foreach (int index in after[i].DependsOnStepIndexes) directPositions |= 1UL << index;
+                // Describe saved positional reachability only. Exclude inputs
+                // directly consumed in either version; their changes are listed separately.
+                ulong gained = newerPrerequisites[i] & ~previousPrerequisites[i] & ~directPositions;
+                ulong lost = previousPrerequisites[i] & ~newerPrerequisites[i] & ~directPositions;
+                AppendChangedReachability(gained, T(
+                    "newly reachable indirect prerequisite positions: ",
+                    "posizioni dei prerequisiti indiretti ora raggiungibili: "));
+                AppendChangedReachability(lost, T(
+                    "no longer reachable indirect prerequisite positions: ",
+                    "posizioni dei prerequisiti indiretti non più raggiungibili: "));
+
+                void AppendChangedReachability(ulong mask, string label)
+                {
+                    if (mask == 0) return;
+                    string? notice = DescribeChangedInputTargets(Enumerable.Range(0, i),
+                        index => (mask & (1UL << index)) != 0, label);
+                    if (notice is not null)
+                        text.AppendLine().Append(position).Append(": ").Append(notice);
+                }
+            }
             // Work strictly from saved goals: never expand input, show its
             // contents, or imply any effect on a run. Show changed literal use
             // in the default comparison without revealing either goal.

@@ -10,6 +10,32 @@ public sealed class WorkflowSavedVersionComparisonTests
     private const string Next = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
     [Theory]
+    [InlineData(false, "Step 6: newly reachable indirect prerequisite positions: 2.",
+        "Step 6: no longer reachable indirect prerequisite positions: 1.")]
+    [InlineData(true, "Passaggio 6: posizioni dei prerequisiti indiretti ora raggiungibili: 2.",
+        "Passaggio 6: posizioni dei prerequisiti indiretti non più raggiungibili: 1.")]
+    public void Saved_comparison_shows_changed_indirect_reachability_without_double_counting_direct_inputs(
+        bool italian, string gained, string lost)
+    {
+        var previous = Snapshot(Prior, null, 1);
+        var newer = Snapshot(Next, Prior, 2);
+        previous.Steps[2].DependsOnStepIndexes = [0];
+        newer.Steps[2].DependsOnStepIndexes = [1];
+        foreach (var workflow in new[] { previous, newer })
+        {
+            workflow.Steps.Add(new() { Goal = "Previously direct input." });
+            workflow.Steps.Add(new() { Goal = "Newly direct input." });
+        }
+        previous.Steps.Add(new() { Goal = "Private recipient goal.", DependsOnStepIndexes = [2, 3] });
+        newer.Steps.Add(new() { Goal = "Private recipient goal.", DependsOnStepIndexes = [2, 4] });
+
+        var summary = Assert.IsType<string>(WorkflowStepEditor.CompareSavedVersions(newer, previous, italian));
+        Assert.Contains(gained, summary);
+        Assert.Contains(lost, summary);
+        Assert.DoesNotContain("Private recipient goal", summary);
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
