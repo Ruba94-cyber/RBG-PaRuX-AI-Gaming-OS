@@ -3560,24 +3560,29 @@ namespace PaRuX.Views
 
                     var inspectImpact = new Button
                     {
-                        Content = T("Inspect downstream steps", "Controlla i passaggi a valle")
+                        Content = T("Inspect connected steps", "Controlla i passaggi collegati")
                     };
                     var impact = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
                     AutomationProperties.SetAutomationId(inspectImpact, "Workflows_InspectDownstream_" + index);
-                    AutomationProperties.SetName(inspectImpact, T("Inspect downstream of step ", "Controlla a valle del passaggio ") + (index + 1));
+                    AutomationProperties.SetName(inspectImpact, T("Inspect connections of step ", "Controlla i collegamenti del passaggio ") + (index + 1));
                     AutomationProperties.SetAutomationId(impact, "Workflows_DownstreamImpact_" + index);
                     AutomationProperties.SetLiveSetting(impact, AutomationLiveSetting.Polite);
                     void RefreshImpact()
                     {
                         if (rendered != editorRender || index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
                         var review = WorkflowStepEditor.InspectDownstreamImpact(steps, index, step);
+                        var prerequisites = WorkflowStepEditor.InspectDraftPrerequisites(steps, index, step);
                         string FormatPositions(IReadOnlyList<int> positions) => positions.Count == 0
                             ? T("none", "nessuno")
                             : string.Join(", ", positions.Select(position => (position + 1).ToString()));
-                        impact.Text = review is null
-                            ? T("Downstream steps are unavailable for this draft graph.",
-                                "I passaggi a valle non sono disponibili per questa bozza.")
-                            : T("Directly dependent steps: ", "Passaggi con dipendenza diretta: ") + FormatPositions(review.Direct)
+                        impact.Text = review is null || prerequisites is null
+                            ? T("Step connections are unavailable for this draft graph.",
+                                "I collegamenti tra passaggi non sono disponibili per questa bozza.")
+                            : T("Direct inputs (input order): ", "Input diretti (ordine di ingresso): ") + FormatPositions(prerequisites.Direct)
+                              + Environment.NewLine
+                              + T("Indirect prerequisites only: ", "Solo prerequisiti indiretti: ") + FormatPositions(prerequisites.IndirectOnly)
+                              + Environment.NewLine
+                              + T("Directly dependent steps: ", "Passaggi con dipendenza diretta: ") + FormatPositions(review.Direct)
                               + Environment.NewLine
                               + T("Indirectly dependent only: ", "Solo dipendenza indiretta: ") + FormatPositions(review.IndirectOnly);
                     }

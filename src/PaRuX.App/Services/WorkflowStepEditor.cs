@@ -826,6 +826,33 @@ internal static class WorkflowStepEditor
         return new(direct.AsReadOnly(), indirect.AsReadOnly());
     }
 
+    internal sealed record DraftPrerequisites(IReadOnlyList<int> Direct, IReadOnlyList<int> IndirectOnly);
+
+    internal static DraftPrerequisites? InspectDraftPrerequisites(IReadOnlyList<WorkflowStepTemplate> steps,
+        int index, WorkflowStepTemplate expected)
+    {
+        if (index < 0 || index >= steps.Count || !ReferenceEquals(steps[index], expected)
+            || !HasCanonicalEdges(steps)) return null;
+
+        var direct = steps[index].DependsOnStepIndexes.ToArray();
+        Span<bool> required = stackalloc bool[steps.Count];
+        required.Clear();
+        foreach (int upstream in direct) required[upstream] = true;
+        // Every input precedes its consumer. Walking backward visits a
+        // prerequisite only after every possible downstream path to it.
+        for (int step = index - 1; step >= 0; step--)
+        {
+            if (!required[step]) continue;
+            foreach (int upstream in steps[step].DependsOnStepIndexes) required[upstream] = true;
+        }
+
+        foreach (int upstream in direct) required[upstream] = false;
+        var indirect = new List<int>();
+        for (int step = 0; step < index; step++)
+            if (required[step]) indirect.Add(step);
+        return new(Array.AsReadOnly(direct), indirect.AsReadOnly());
+    }
+
     // Remove only after the user has cleared the edges targeting this step.
     // Later indexes shift, but the dependencies still refer to the same steps.
     internal static bool TryRemove(List<WorkflowStepTemplate> steps, int index)

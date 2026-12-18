@@ -1,3 +1,9 @@
+## 2026-12-18 — Inspect exactly which upstream steps feed a local draft card
+
+The existing per-card draft review now exposes ordered direct inputs and unique indirect-only prerequisites in addition to consumers. It requires the exact current step and whole canonical graph; invalid or repeated edges do not produce a partial view. Twelve scoped source-linked cases passed, including seven new checks and five unchanged downstream regressions; complete C# syntax and release-plan contracts passed 7/7. No native WinUI, operation, provider or external content ran.
+
+Base `7bb3e010e`.
+
 ## 2026-12-18 — Keep Ollama process identifiers aligned with their reusable alias
 
 The existing process response exposes the configured public alias consistently for name and model, as shown by the [Ollama process response contract](https://docs.ollama.com/api/ps). It does not expose a physical GGUF filename or infer VRAM, digest or expiry. Twelve scoped source-linked row cases passed vs nine on base, three complete C# files parsed cleanly and release-plan contracts passed 7/7. No native client, actual endpoint, model, network or Windows ran.
