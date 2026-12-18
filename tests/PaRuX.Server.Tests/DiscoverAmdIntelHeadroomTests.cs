@@ -17,14 +17,38 @@ public sealed class DiscoverAmdIntelHeadroomTests
     {
         var adapter = Adapter(vendorId);
         RuntimeHardwareProfile selected = Profile(vendor);
+        DateTime captured = Now.AddMilliseconds(-1500);
         var telemetry = new GpuPerformanceTelemetrySnapshot(Now, [],
-            [new(vendorId, 42, adapter.Name, 16 * GiB, 16 * GiB, 1 * GiB, Now,
+            [new(vendorId, 42, adapter.Name, 16 * GiB, 16 * GiB, 1 * GiB, captured,
                 Luid: 17, SystemDedicatedUsageBytes: 16 * GiB - free)]);
-        long admitted = Assert.IsType<long>(RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(selected, telemetry, Now));
-        var sample = new RuntimeSelectedDedicatedHeadroom(selected, admitted, Now);
-        RuntimeDedicatedVramHeadroom? measured = RuntimeSelectedDedicatedHeadroom.Bind(sample, selected, Inventory(adapter), Now);
-
-        Assert.Equal(new RuntimeDedicatedVramHeadroom(free, Now), measured);
+        long? admitted = RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(selected, telemetry, Now,
+            out long? used, out DateTime? observed);
+        var sample = Assert.IsType<RuntimeSelectedDedicatedHeadroom>(
+            RuntimeSelectedDedicatedHeadroom.FromMetrics(selected, admitted, used, observed));
+        Assert.Equal(captured, sample.StatusCheckedUtc);
+        Assert.Equal(16 * GiB - free, sample.SystemDedicatedUsageBytes);
+        Assert.Null(RuntimeSelectedDedicatedHeadroom.FromMetrics(selected, admitted, used, null));
+        Assert.Null(RuntimeSelectedDedicatedHeadroom.FromMetrics(selected, null, null, observed));
+        var exact = Inventory(adapter);
+        int? freeMib = (int)(free / (1024 * 1024));
+        RuntimeDedicatedVramUsage usage = new((int)((16 * GiB - free) / (1024 * 1024)),
+            "windows-system-dedicated-usage");
+        Assert.Equal(new RuntimeDedicatedVramHeadroom(free, captured),
+            RuntimeSelectedDedicatedHeadroom.Bind(sample, selected, exact, Now));
+        var verified = RuntimeSelectedDedicatedHeadroom.BindStatus(sample, selected, exact, Now, freeMib, usage);
+        Assert.Equal(new RuntimeDedicatedVramHeadroom(free, captured), verified.DedicatedHeadroom);
+        Assert.Equal(freeMib, verified.FreeMib);
+        Assert.Equal(usage, verified.Usage);
+        foreach (var refused in new[]
+        {
+            RuntimeSelectedDedicatedHeadroom.BindStatus(sample, selected, exact, Now.AddMilliseconds(501), freeMib, usage),
+            RuntimeSelectedDedicatedHeadroom.BindStatus(sample, selected with { SelectedDxgiLuid = 18 }, exact, Now, freeMib, usage)
+        })
+        {
+            Assert.Null(refused.DedicatedHeadroom);
+            Assert.Null(refused.FreeMib);
+            Assert.Null(refused.Usage);
+        }
     }
 
     [Fact]
@@ -131,8 +155,14 @@ public sealed class DiscoverAmdIntelHeadroomTests
         string endpoint = Source("src", "PaRuX.Server", "RuntimeHardwareEndpointExtensions.cs");
         string view = Source("src", "PaRuX.App", "Views", "ModelHubView.Discover.cs");
         Assert.Contains("sample => headroom = sample", manager);
-        Assert.Contains("(freeBytes is not null || usedBytes is not null)", manager);
-        Assert.Contains("observeHeadroom?.Invoke(new(hardware, freeBytes, statusCheckedUtc) { SystemDedicatedUsageBytes = usedBytes })", manager);
+        int read = manager.IndexOf("hardware, snapshot, statusCheckedUtc, out long? usedBytes, out DateTime? dxgiObservedUtc);",
+            StringComparison.Ordinal);
+        Assert.True(read >= 0);
+        int witness = manager.IndexOf(
+            "RuntimeSelectedDedicatedHeadroom.FromMetrics(hardware, freeBytes, usedBytes, dxgiObservedUtc) is { } witness)",
+            read, StringComparison.Ordinal);
+        Assert.True(witness > read);
+        Assert.True(manager.IndexOf("observeHeadroom(witness);", witness, StringComparison.Ordinal) > witness);
         Assert.Contains("await runtimeManager.GetStatusForHardwareEndpointAsync(cancellationToken)", endpoint);
         Assert.Contains("RuntimeSelectedDedicatedHeadroom.BindStatus(measuredHeadroom, accelerator, gpu,", endpoint);
         Assert.Contains("DedicatedHeadroom = dedicated.DedicatedHeadroom", endpoint);

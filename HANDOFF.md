@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-04: strengthen the managed DXGI freshness and adapter witness regression
+
+The exact Discover AMD/Intel test class now exercises the current sampler witness path for zero, original snapshot time, stale observations and wrong adapter identity. The obsolete inline guard string is replaced by a stricter source handoff check; production code unchanged. Independent full scoped class replay: 9/9 vs 8/9 exact base. Native DXGI, GPU and WinUI NOT RUN.
+
+Base `d11991630`.
+
 ## 2026-12-18 — Release evidence: display valid throttled foreground diagnostics without gate credit
 
 Diagnostic display now accepts the optional canonical invocation ID emitted by the existing foreground wrapper. Malformed and alias fields are rejected, legacy summaries are compatible, and no private ID or additional release credit is emitted. Independent actual CLI suite: 36/36 vs 35/36 exact base. Full throttled Windows suite, native acceptance, packaging and signing NOT RUN.
