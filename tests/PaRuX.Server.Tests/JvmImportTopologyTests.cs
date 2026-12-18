@@ -108,7 +108,7 @@ public sealed class JvmImportTopologyTests : IDisposable
         Assert.Contains(_graph.GetNeighborhood(caller.Id)!.OutgoingRelations, relation => relation.Id == owner.Id);
 
         sql.CommandText = "SELECT epoch FROM semantic_jvm_import_topology WHERE alias='fixture';";
-        Assert.Equal(4L, sql.ExecuteScalar());
+        Assert.Equal(5L, sql.ExecuteScalar());
         Assert.Equal(0, Assert.Single(reopened.Sync(_request).Repositories).ChangedFiles);
         Assert.Empty(projected);
     }
@@ -173,7 +173,7 @@ public sealed class JvmImportTopologyTests : IDisposable
         Assert.Contains(_graph.GetNeighborhood(caller.Id)!.OutgoingRelations, relation => relation.Id == owner.Id);
 
         sql.CommandText = "SELECT epoch FROM semantic_jvm_import_topology WHERE alias='fixture';";
-        Assert.Equal(4L, sql.ExecuteScalar());
+        Assert.Equal(5L, sql.ExecuteScalar());
     }
 
     [Theory]
@@ -299,6 +299,40 @@ public sealed class JvmImportTopologyTests : IDisposable
         db.Open();
         using var sql = db.CreateCommand();
         sql.CommandText = "UPDATE semantic_jvm_import_topology SET epoch = 3 WHERE alias='fixture';";
+        Assert.Equal(1, sql.ExecuteNonQuery());
+
+        var projected = new List<string>();
+        _projector.AfterFileProjectedForTest = projected.Add;
+        var reopened = new SemanticIndexV2Service(_state, _projector);
+        var report = Assert.Single(reopened.Sync(_request).Repositories);
+        Assert.False(report.FullRebuild);
+        Assert.Equal(0, report.ChangedFiles);
+        Assert.Empty(projected);
+        Assert.Equal(caller.Id, File(importer).Id);
+        Assert.Equal(utility.Id, File(target).Id);
+        Assert.Equal(symbol.Id, Declaration(importer, "Caller").Id);
+        Assert.Equal(utility.Id, Assert.Single(Imports(importer)).ToEntityId);
+        Assert.Contains(_graph.GetNeighborhood(caller.Id)!.OutgoingRelations, relation => relation.Id == owner.Id);
+    }
+
+    [Fact]
+    public void Spaced_static_import_epoch_preserves_saved_entities_and_owner_links()
+    {
+        const string importer = "Caller.java", target = "Utility.java";
+        Write(importer, "import static demo . Utility \t. compute;\nclass Caller {}\n");
+        Write(target, "class Utility {}");
+        Sync();
+        var caller = File(importer);
+        var utility = File(target);
+        var symbol = Declaration(importer, "Caller");
+        foreach (var edge in Imports(importer)) Assert.True(_graph.DeleteRelation(edge.Id));
+        var owner = AddOwnerLink(caller, utility.Id);
+
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Path.Combine(_state, "semantic-index-v2.db"), Pooling = false }.ToString());
+        db.Open();
+        using var sql = db.CreateCommand();
+        sql.CommandText = "UPDATE semantic_jvm_import_topology SET epoch = 4 WHERE alias='fixture';";
         Assert.Equal(1, sql.ExecuteNonQuery());
 
         var projected = new List<string>();

@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-10: recover whitespace-separated Java static imports
+
+The existing JVM import graph canonicalizes legal horizontal whitespace in named Java static imports and refreshes the topology without reprojection. Independent source-linked JVM and C++ topology replay using real SQLite: 29/29 versus 28/29 with aligned epoch expectations. Native Windows and 50,000-file benchmark NOT RUN.
+
+Base `82baaf07a`.
+
 ## 2026-12-18 — BIC-06: do not claim modified workspace navigation arrows
 
 Both window routing paths now reserve sidebar navigation for unmodified arrows. Independent exact extracted handlers with inert focus checks: 12/12 versus 6/12. Physical keyboard, WinUI and DPI NOT RUN.

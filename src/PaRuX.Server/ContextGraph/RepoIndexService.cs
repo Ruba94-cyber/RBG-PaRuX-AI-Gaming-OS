@@ -1385,7 +1385,7 @@ public sealed class RepoIndexService
     // A named Java static import is a dependency on its owner type, not
     // on a same-named source file for the member. Keep wildcard imports out.
     private static readonly Regex JavaExplicitStaticImportOwner = new(
-        @"^\s*import\s+static\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)\.[A-Za-z_]\w*\s*;\s*(?://.*)?$",
+        @"^\s*import\s+static\s+([A-Za-z_]\w*(?:[ \t]*\.[ \t]*[A-Za-z_]\w*)+)[ \t]*\.[ \t]*[A-Za-z_]\w*\s*;\s*(?://.*)?$",
         RegexOptions.Compiled | RegexOptions.NonBacktracking);
     private static readonly Regex KotlinExplicitImport = new(
         JvmExplicitImportPrefix + @"(?:\s+as\s+[A-Za-z_]\w*)?\s*;?\s*(?://.*)?$",
@@ -1583,6 +1583,8 @@ public sealed class RepoIndexService
             catch (RegexMatchTimeoutException) { continue; }
             if (!match.Success || match.Groups.Count < 2) continue;
             string spec = (extension == ".rb" ? match.Groups["path"] : match.Groups[1]).Value.Trim();
+            if (extension == ".java" && spec.AsSpan().IndexOfAny(' ', '\t') >= 0)
+                spec = spec.Replace(" ", string.Empty, StringComparison.Ordinal).Replace("\t", string.Empty, StringComparison.Ordinal);
             if (seen.Add(spec)) specs.Add(spec);
             if (specs.Count >= MaximumImportSpecsPerFile) break;
         }
