@@ -118,7 +118,8 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     feedPosition++;
-                    if (ModelDiscoveryIdentity.RepeatsAnyMember(item, ["id"])) continue;
+                    if (ModelDiscoveryIdentity.RepeatsAnyMember(item, ["id"]) || HasNoncanonicalField(item, ["id"]))
+                        continue;
                     string? repoId;
                     try { repoId = ReadString(item, "id", 193); }
                     catch (ModelDiscoveryFetchException ex) when (ex.Code == "invalid_unicode")
@@ -211,7 +212,8 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 && (root.TryGetProperty("cardData", out JsonElement licenseData)
                         && ModelDiscoveryIdentity.RepeatsAnyMember(licenseData, ["license"])
                     || root.TryGetProperty("gguf", out JsonElement architectureData)
-                        && ModelDiscoveryIdentity.RepeatsAnyMember(architectureData, ["architecture"])))
+                        && (ModelDiscoveryIdentity.RepeatsAnyMember(architectureData, ["architecture"])
+                            || HasNoncanonicalField(architectureData, ["architecture"]))))
             throw new ModelDiscoveryFetchException("invalid_feed");
 
         string? actualId = ReadString(root, "id", 193);
@@ -220,7 +222,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             throw new ModelDiscoveryFetchException(required ? "invalid_repository_details" : "invalid_feed");
         // These declarations affect public, lane and General Chat eligibility. A
         // differently cased alias cannot be ignored as unrelated metadata.
-        if (HasNoncanonicalField(root, ["private", "gated", "disabled", "tags", "pipeline_tag"]))
+        if (HasNoncanonicalField(root, ["id", "sha", "siblings", "private", "gated", "disabled", "tags", "pipeline_tag", "gguf"]))
             throw new ModelDiscoveryFetchException(required ? "invalid_repository_details" : "invalid_feed");
 
         // The API id is the stable publisher spelling, not a feed or user alias.
@@ -268,13 +270,18 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             && (required || pipelineValue.ValueKind != JsonValueKind.Null)
             && (pipeline is null || !GeneralChatPublisherPipeline.IsCanonical(pipeline)))
             throw new ModelDiscoveryFetchException(required ? "invalid_repository_details" : "invalid_feed");
-        string? publishedDate = ReadString(root, "lastModified", 64);
+        // Ambiguous optional ranks are unknown, not publisher evidence. Unlike
+        // a case-alias of an identity or architecture member, they do not
+        // invalidate the independently reviewed file identity.
+        string? publishedDate = HasNoncanonicalField(root, ["lastModified"])
+            ? null : ReadString(root, "lastModified", 64);
         DateTime? publisherUpdated = publishedDate is not null
             && (publishedDate.EndsWith("Z", StringComparison.Ordinal) || publishedDate.EndsWith("+00:00", StringComparison.Ordinal))
             && root.GetProperty("lastModified").TryGetDateTimeOffset(out DateTimeOffset timestamp)
             && timestamp.Offset == TimeSpan.Zero && timestamp.UtcDateTime <= DateTime.UtcNow.AddMinutes(5)
             && timestamp.Year >= 2000 ? timestamp.UtcDateTime : null;
-        long? publisherDownloads = root.TryGetProperty("downloads", out JsonElement downloads)
+        long? publisherDownloads = !HasNoncanonicalField(root, ["downloads"])
+            && root.TryGetProperty("downloads", out JsonElement downloads)
             && downloads.ValueKind == JsonValueKind.Number && downloads.TryGetInt64(out long downloadCount)
             && downloadCount >= 0 ? downloadCount : null;
         string? architecture = root.TryGetProperty("gguf", out JsonElement ggufMeta) && ggufMeta.ValueKind == JsonValueKind.Object

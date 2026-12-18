@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: do not certify ambiguous publisher identity or ranks
+
+The broad feed does not look up objects with ambiguous identifier fields. Exact candidate details refuse ambiguous identity and declared architecture; optional ranking ambiguity is displayed as unknown without invalidating independent file proof. Independent actual discovery replay with inert HTTP: 55/55 vs 47/55 exact base. Live publisher, download, hardware, SHA-at-Use and AUTO NOT RUN.
+
+Base `e994851c6`.
+
 ## 2026-12-18 — BIC-08: index only verified PowerPoint speaker-note drawing owners
 
 Structured Office extraction now shares the existing checked drawing traversal for speaker notes, preserving visible authored text and omitting hidden or unverified pieces. A versioned prior projection requires rescan rather than being presented as current. Independent actual OpenXML SDK focused replay: 10/10 vs 8/10 exact base. Full SQLite migration, native Office and WinUI NOT RUN.
