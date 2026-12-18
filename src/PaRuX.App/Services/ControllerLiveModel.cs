@@ -182,12 +182,12 @@ namespace PaRuX.Services
             IReadOnlyList<string?>? buttonLabels = null, bool italian = false,
             int? previousSwitchPosition = null, int? switchPosition = null)
         {
-            if (buttons is not null)
+            // The first sample only establishes current state. A transition
+            // requires two readings with the same button layout.
+            if (buttons is not null && previousButtons is not null && buttons.Length == previousButtons.Length)
                 for (int i = 0; i < buttons.Length; i++)
-                {
-                    bool before = previousButtons is not null && i < previousButtons.Length && previousButtons[i];
-                    if (buttons[i] && !before) return (italian ? "pulsante " : "button ") + ButtonIndexLabel(i, buttonLabels);
-                }
+                    if (buttons[i] && !previousButtons[i])
+                        return (italian ? "pulsante " : "button ") + ButtonIndexLabel(i, buttonLabels);
             // Unknown frames and the first sample after a reconnect are not
             // evidence of movement. Returning to center does not erase the last direction.
             if (previousSwitchPosition is >= -1 and <= 7 && switchPosition is >= 0 and <= 7

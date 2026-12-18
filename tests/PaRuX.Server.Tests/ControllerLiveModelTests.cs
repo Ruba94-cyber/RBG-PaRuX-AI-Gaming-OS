@@ -125,8 +125,8 @@ public sealed class ControllerLiveModelTests
         var buttons = new bool[15];
         buttons[11] = true;
         Assert.Equal("pulsante 11 (Assistente)", ControllerLiveModel.DescribeChange(
-            null, null, buttons, null, buttonLabels: labels, italian: true));
-        Assert.Equal("pulsante 11", ControllerLiveModel.DescribeChange(null, null, buttons, null, italian: true));
+            new bool[15], null, buttons, null, buttonLabels: labels, italian: true));
+        Assert.Equal("pulsante 11", ControllerLiveModel.DescribeChange(new bool[15], null, buttons, null, italian: true));
         Assert.Equal("asse 0", ControllerLiveModel.DescribeChange(
             buttons, new[] { 0.0 }, buttons, new[] { 0.5 }, buttonLabels: labels, italian: true));
         Assert.Equal(11, ControllerLiveModel.DetectIndex(null, null, buttons, null, wantButton: true));
@@ -166,10 +166,21 @@ public sealed class ControllerLiveModelTests
     }
 
     [Fact]
-    public void The_first_reading_names_only_pressed_buttons_never_axes()
+    public void The_first_reading_reports_held_state_but_not_a_last_control_transition()
     {
-        Assert.Null(ControllerLiveModel.DescribeChange(null, null, new[] { false }, new[] { 0.9 }));
-        Assert.Equal("button 0", ControllerLiveModel.DescribeChange(null, null, new[] { true }, new[] { 0.9 }));
+        Assert.Null(ControllerLiveModel.DescribeChange(null, null, [false], [0.9]));
+        Assert.Null(ControllerLiveModel.DescribeChange(null, null, [true], [0.9]));
+        Assert.Equal(("0 [pressed]", "Button 0: pressed"), ControllerLiveModel.ButtonStateCaption(0, null, true, false));
+        Assert.Null(ControllerLiveModel.DescribeChange([true], [0.9], [true], [0.9]));
+        Assert.Equal("button 0", ControllerLiveModel.DescribeChange([false], [0.9], [true], [0.9]));
+    }
+
+    [Fact]
+    public void A_changed_button_shape_does_not_invent_an_input_edge()
+    {
+        Assert.Null(ControllerLiveModel.DescribeChange([false], null, [true, false], null));
+        Assert.Null(ControllerLiveModel.DescribeChange([false, false], null, [true], null));
+        Assert.Equal("button 1", ControllerLiveModel.DescribeChange([false, false], null, [false, true], null));
     }
 
     [Fact]
@@ -269,6 +280,21 @@ public sealed class ControllerLiveModelTests
             previousSwitchPosition: 2, switchPosition: 3));
         Assert.Equal("axis 0", ControllerLiveModel.DescribeChange([false], [0.0], [false], [0.9],
             previousSwitchPosition: 3, switchPosition: 3));
+    }
+
+    [Fact]
+    public void Live_view_displays_current_pressed_state_independently_of_the_last_edge()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ControllerLiveView.cs"));
+        int reset = view.IndexOf("_previousButtons = null;", StringComparison.Ordinal);
+        int start = view.IndexOf("_timer.Start();", StringComparison.Ordinal);
+        int currentState = view.IndexOf("UpdateButtonStates(buttons);", StringComparison.Ordinal);
+        int edge = view.IndexOf("ControllerLiveModel.DescribeChange(_previousButtons, _previousAxes, buttons, axes,", StringComparison.Ordinal);
+        int nextBaseline = view.IndexOf("_previousButtons = buttons;", StringComparison.Ordinal);
+        Assert.True(reset >= 0 && reset < start && start < currentState && currentState < edge && edge < nextBaseline);
     }
 
     [Fact]

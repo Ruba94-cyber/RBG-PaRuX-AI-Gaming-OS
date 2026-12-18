@@ -1,3 +1,9 @@
+## 2026-12-18 — Controller Live: use a baseline before announcing a new button press
+
+A pressed first sample or changed raw button count updates current held state but cannot create a last-touch event; valid same-layout transitions still do. Independent exact managed model and wiring replay: 77/77 vs 75/77 exact base. Native WinUI, physical controller, HID and Playnite NOT RUN.
+
+Base `b88ca72a1`.
+
 ## 2026-12-18 — Android Incognito: refuse shared route metadata in the private stream
 
 The dedicated private parser rejects any shared routing/context event before consumer delivery or [DONE] acceptance. The ordinary parser and supported raw local frames are unchanged. Independently replayed exact managed Kotlin/JUnit: 10/10 vs 9/10 comparable base. Live Core, physical Android/Windows pairing, private records and backup NOT RUN.
