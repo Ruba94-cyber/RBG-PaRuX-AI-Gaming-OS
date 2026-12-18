@@ -1192,6 +1192,7 @@ public sealed class BackupService
     {
         ZipArchiveEntry manifestEntry = archive.GetEntry("manifest.json")
             ?? throw new InvalidDataException("This file is not a PaRuX backup (manifest.json is missing).");
+        EnsureEntryWithinCap(manifestEntry, BackupImportGuardMiddleware.MaximumManifestBytes);
         try
         {
             await using Stream manifestStream = manifestEntry.Open();

@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-15: bound the portable backup manifest separately from data
+
+The shared ZIP guard caps declared and expanded manifest bytes at 64 KiB, including case aliases, and portable restore rechecks before deserializing. Bulk limits and backup format stay unchanged. Actual guard with disposable ZIP and existing focused tests: 9/9 versus 7/9. Native backup and restore, Windows and the large archive test NOT RUN.
+
+Base `ff983687f`.
+
 ## 2026-12-18 — BIC-16: retire first-run selection after a manual search
 
 An admitted manual Model Hub search clears the prior onboarding hint before showing results, even if the new query is empty or fails. The generation-bound automatic handoff and blocked searches retain their state. Exact search handler with inert UI/transport: 7/7 versus 4/7. Native WinUI, live publisher, actual download and AUTO NOT RUN.

@@ -22,6 +22,8 @@ public sealed class BackupImportGuardMiddleware
     internal const long MaximumExpandedBytes = 32L * 1024 * 1024 * 1024;
     internal const long MaximumSingleEntryBytes = 16L * 1024 * 1024 * 1024;
     internal const int MaximumEntries = 64;
+    // The portable manifest is a compact descriptor, not a bulk data store.
+    internal const int MaximumManifestBytes = 64 * 1024;
     /// <summary>Space always left free on the restore volume while validating and restoring.</summary>
     internal const long DiskHeadroomBytes = 2L * 1024 * 1024 * 1024;
 
@@ -210,7 +212,9 @@ public sealed class BackupImportGuardMiddleware
                     || !names.Add(name))
                     throw new InvalidDataException("Backup archive contains an invalid or duplicate entry name.");
 
-                if (entry.Length < 0 || entry.Length > MaximumSingleEntryBytes)
+                long entryLimit = string.Equals(name, "manifest.json", StringComparison.OrdinalIgnoreCase)
+                    ? MaximumManifestBytes : MaximumSingleEntryBytes;
+                if (entry.Length < 0 || entry.Length > entryLimit)
                     throw new InvalidDataException($"Backup entry '{name}' exceeds the allowed expanded size.");
                 if (entry.CompressedLength < 0 || entry.CompressedLength > MaximumCompressedBytes)
                     throw new InvalidDataException($"Backup entry '{name}' has an invalid compressed size.");
@@ -224,7 +228,7 @@ public sealed class BackupImportGuardMiddleware
                     if (read == 0) break;
                     entryExpanded = checked(entryExpanded + read);
                     expandedTotal = checked(expandedTotal + read);
-                    if (entryExpanded > MaximumSingleEntryBytes)
+                    if (entryExpanded > entryLimit)
                         throw new InvalidDataException($"Backup entry '{name}' exceeded the allowed expanded size while decompressing.");
                     if (expandedTotal > MaximumExpandedBytes)
                         throw new InvalidDataException("Backup archive expands beyond the 32 GiB restore safety limit.");
