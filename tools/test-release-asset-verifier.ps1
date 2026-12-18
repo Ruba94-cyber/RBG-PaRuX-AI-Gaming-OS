@@ -209,7 +209,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $shimRoot 'apksigner.bat'), "@echo off`r`nexit /b 0`r`n", [Text.Encoding]::ASCII)
     $msiexecShim = "@echo off`r`nrem cmd splits TARGETDIR=path into two tokens; %~5 is the unquoted path.`r`nset TD=%~5`r`nxcopy `"%PARUX_TEST_MSI_PAYLOAD%\*`" `"%TD%\PFiles64\PaRuX\`" /E /I /Q /Y >nul`r`nexit /b %ERRORLEVEL%`r`n"
     [IO.File]::WriteAllText((Join-Path $shimRoot 'msiexec.cmd'), $msiexecShim, [Text.Encoding]::ASCII)
-    $aaptShim = "@echo off`r`necho package: name='com.example' versionCode='%PARUX_TEST_APK_CODE%' versionName='%PARUX_TEST_APK_NAME%'`r`nexit /b 0`r`n"
+    $aaptShim = "@echo off`r`necho package: name='com.parux.android' versionCode='%PARUX_TEST_APK_CODE%' versionName='%PARUX_TEST_APK_NAME%'`r`nexit /b 0`r`n"
     [IO.File]::WriteAllText((Join-Path $shimRoot 'aapt2.cmd'), $aaptShim, [Text.Encoding]::ASCII)
     $env:PARUX_TEST_APK_CODE = '7'
     $env:PARUX_TEST_APK_NAME = $version

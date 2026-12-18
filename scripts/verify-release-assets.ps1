@@ -591,6 +591,30 @@ foreach ($list in $checksumLists) {
     Write-Host "[release verify] split asset $joinedName ($($partNames.Count) parts, joined SHA-256 $joinedHash): PASS"
 }
 
+function Assert-AndroidReleasePackageBadging([string]$Badging, [int]$ToolExitCode,
+    [string]$ExpectedVersion, [int]$ExpectedVersionCode) {
+    if ($ToolExitCode -ne 0) { throw 'aapt2 could not read the Android release package manifest.' }
+    $packages = @($Badging -split '\r?\n' | Where-Object { $_ -match '^\s*package\s*:' })
+    if ($packages.Count -ne 1) { throw 'aapt2 must report exactly one APK package declaration.' }
+
+    $identityFields = "\Apackage:[ \t]+name='(?<id>[^']+)'[ \t]+versionCode='(?<code>[1-9][0-9]{0,9})'[ \t]+versionName='(?<version>[^']*)'"
+    $optionalFields = "(?:[ \t]+(?<suffixKey>[A-Za-z][A-Za-z0-9._-]*)='[^']*')*[ \t]*\z"
+    $package = [regex]::Match($packages[0], $identityFields + $optionalFields)
+    if (-not $package.Success) { throw 'Could not read the exact APK package declaration.' }
+    foreach ($suffixKey in $package.Groups['suffixKey'].Captures) {
+        if (@('name', 'versionCode', 'versionName') -icontains $suffixKey.Value) {
+            throw 'APK package declaration repeats a package identity field.'
+        }
+    }
+    # This is the stable release applicationId, not the debug applicationIdSuffix variant.
+    if ($package.Groups['id'].Value -cne 'com.parux.android') { throw 'APK package name does not equal the PaRuX release application ID.' }
+    if ($package.Groups['version'].Value -cne $ExpectedVersion) { throw 'APK versionName does not equal the requested release version.' }
+    $actualVersionCode = 0
+    if (-not [int]::TryParse($package.Groups['code'].Value, [Globalization.NumberStyles]::None,
+            [Globalization.CultureInfo]::InvariantCulture, [ref]$actualVersionCode) -or
+        $actualVersionCode -ne $ExpectedVersionCode) { throw 'APK versionCode does not match Gradle versionCode.' }
+}
+
 function Find-ApkSigner {
     $command = Get-Command apksigner.bat -ErrorAction SilentlyContinue
     if (-not $command) { $command = Get-Command apksigner -ErrorAction SilentlyContinue }
@@ -654,7 +678,7 @@ if ($RequireAndroid) {
     if ($null -eq $gradle) { throw "Could not read versionName/versionCode from $AndroidGradleFile." }
     if ($gradle.Name -cne $Version) { throw "Android versionName '$($gradle.Name)' does not equal release version $Version." }
 
-    $aapt2 = Get-Command aapt2 -ErrorAction SilentlyContinue
+    $aapt2 = Get-Command aapt2 -CommandType Application -ErrorAction SilentlyContinue
     $aapt2Path = if ($aapt2) { $aapt2.Source } else { $null }
     if (-not $aapt2Path) {
         foreach ($sdkRoot in @($env:ANDROID_SDK_ROOT, $env:ANDROID_HOME, $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "Android\Sdk" }))) {
@@ -666,10 +690,8 @@ if ($RequireAndroid) {
     }
     if (-not $aapt2Path) { throw "aapt2 is required to read versionName/versionCode from the APK itself." }
     $badging = @(& $aapt2Path dump badging $apk 2>&1) -join "`n"
-    $apkInfo = [regex]::Match($badging, "versionCode='(?<c>\d+)'\s+versionName='(?<n>[^']*)'")
-    if (-not $apkInfo.Success) { throw "Could not read versionCode/versionName from the APK ($apk)." }
-    if ($apkInfo.Groups['n'].Value -cne $Version) { throw "APK versionName '$($apkInfo.Groups['n'].Value)' does not equal release version $Version." }
-    if ([int]$apkInfo.Groups['c'].Value -ne $gradle.Code) { throw "APK versionCode $($apkInfo.Groups['c'].Value) does not match Gradle versionCode $($gradle.Code)." }
+    $aapt2ExitCode = $LASTEXITCODE
+    Assert-AndroidReleasePackageBadging $badging $aapt2ExitCode $Version $gradle.Code
 
     $previousCode = $PreviousAndroidVersionCode
     $previousSource = "parameter"

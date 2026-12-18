@@ -1,3 +1,9 @@
+## 2026-12-18 — Bind Android release badging to the exact PaRuX package identity
+
+The existing release verifier checks a successful aapt2 exit and one canonical package row containing the release ID, version name and code. Repeated or aliased identity fields are refused and ordinary optional fields are preserved. Seventeen inert parser/wiring checks and three complete PowerShell syntax checks passed, as did 7/7 release-plan contracts. The existing native test shim now emits the stable ID. No Windows SDK, APK execution, install, signing or publication ran.
+
+Base `3716bc1a5`.
+
 ## 2026-12-18 — Inspect exactly which upstream steps feed a local draft card
 
 The existing per-card draft review now exposes ordered direct inputs and unique indirect-only prerequisites in addition to consumers. It requires the exact current step and whole canonical graph; invalid or repeated edges do not produce a partial view. Twelve scoped source-linked cases passed, including seven new checks and five unchanged downstream regressions; complete C# syntax and release-plan contracts passed 7/7. No native WinUI, operation, provider or external content ran.
