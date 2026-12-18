@@ -209,7 +209,7 @@ namespace PaRuX.Views
             _query.PlaceholderText = T("Words, a file name, or an exact code (e.g. ABC_1234)", "Parole, nome di un file o un codice esatto (es. ABC_1234)");
             AutomationProperties.SetAutomationId(_query, "DocSearch_Query_TextBox");
             AutomationProperties.SetName(_query, T("Search documents", "Cerca nei documenti"));
-            _query.KeyDown += async (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) await SearchAsync(); };
+            _query.KeyDown += OnQueryKeyDown;
             _query.TextChanged += (_, _) => InvalidateEditedSearch();
             foreach ((string tag, string en, string it) in new[] { ("Auto", "Automatic", "Automatica"), ("Exact", "Exact", "Esatta"), ("Lexical", "Words", "Parole"), ("Hybrid", "Meaning + words", "Significato + parole") })
                 _mode.Items.Add(new ComboBoxItem { Tag = tag, Content = T(en, it) });
@@ -1600,6 +1600,27 @@ namespace PaRuX.Views
                         "Corporate non offre l'apertura di questo originale. Il riferimento resta disponibile qui sopra."),
                     TextWrapping = TextWrapping.Wrap, Opacity = 0.8
                 });
+        }
+
+        private async void OnQueryKeyDown(object sender, KeyRoutedEventArgs e)
+        {
+            if (e.Handled || e.Key != Windows.System.VirtualKey.Enter || e.KeyStatus.WasKeyDown
+                || !_shown || !IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } root
+                || !ReferenceEquals(sender, _query) || !_query.IsLoaded || !_query.IsEnabled
+                || !ReferenceEquals(_query.XamlRoot, root) || !ReferenceEquals(FocusManager.GetFocusedElement(root), _query)
+                || _activeSearch is not null || string.IsNullOrWhiteSpace(_query.Text)
+                || DocumentSearchResultLimit.Resolve(_resultLimit.SelectedIndex) is null)
+                return;
+
+            static bool Down(Windows.System.VirtualKey key) =>
+                (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+                    & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
+            if (Down(Windows.System.VirtualKey.Control) || Down(Windows.System.VirtualKey.Shift)
+                || Down(Windows.System.VirtualKey.Menu) || Down(Windows.System.VirtualKey.LeftWindows)
+                || Down(Windows.System.VirtualKey.RightWindows)) return;
+
+            e.Handled = true;
+            await SearchAsync();
         }
 
         private async Task SearchAsync()

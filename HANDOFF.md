@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-06: admit only a current plain Enter in Documents Search
+
+Search now marks an admitted plain Enter handled without stealing modified, repeated, stale or already busy input. Existing Click remains independent. Independent actual extracted handler replay: 20/20 vs 1/20 exact base; exact xUnit source-wiring 4/4 vs 3/4. Native WinUI, keyboard/IME, DPI and actual search transport NOT RUN.
+
+Base `6b6501ee1`.
+
 ## 2026-12-18 — BIC-16: document the exact reviewed candidate Windows acceptance gate
 
 The existing validation guide now separates exact reviewed selection from ordinary local selection and defines isolated positive, refusal, cancellation, superseding Manual choice and old-Core controls. It explicitly stops at NOT RUN until the dedicated route ships and gives metadata-only evidence guidance. Documentation only; native Windows, candidate custody, inference, promotion and AUTO NOT RUN.

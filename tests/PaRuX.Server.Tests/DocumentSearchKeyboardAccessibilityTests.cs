@@ -55,6 +55,24 @@ public sealed class DocumentSearchKeyboardAccessibilityTests
         Assert.DoesNotContain("RefreshFoldersAsync(", apply);
     }
 
+    [Fact]
+    public void Query_enter_claims_only_a_current_plain_nonrepeating_search_action()
+    {
+        string view = ReadView();
+        Assert.Contains("_query.KeyDown += OnQueryKeyDown;", view);
+        Assert.Contains("go.Click += async (_, _) => await SearchAsync();", view);
+        int start = view.IndexOf("private async void OnQueryKeyDown", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        int end = view.IndexOf("private async Task SearchAsync()", start, StringComparison.Ordinal);
+        Assert.True(end > start);
+        InOrder(view[start..end], "e.Handled || e.Key != Windows.System.VirtualKey.Enter || e.KeyStatus.WasKeyDown",
+            "_shown || !IsLoaded || Visibility != Visibility.Visible", "ReferenceEquals(sender, _query)",
+            "ReferenceEquals(FocusManager.GetFocusedElement(root), _query)", "_activeSearch is not null",
+            "string.IsNullOrWhiteSpace(_query.Text)", "DocumentSearchResultLimit.Resolve(_resultLimit.SelectedIndex) is null",
+            "VirtualKey.Control", "VirtualKey.Shift", "VirtualKey.Menu", "VirtualKey.LeftWindows",
+            "VirtualKey.RightWindows", "e.Handled = true;", "await SearchAsync();");
+    }
+
     private static void InOrder(string content, params string[] snippets)
     {
         int position = 0;
