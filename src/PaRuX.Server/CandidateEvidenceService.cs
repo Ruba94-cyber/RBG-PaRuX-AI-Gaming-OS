@@ -1620,7 +1620,10 @@ internal sealed partial class CandidateEvidenceService
     {
         if (item.ExecutionStatus != "Completed" || !item.Completed || item.Cancelled || item.Truncated
             || item.ExternalFallbackUsed || item.ExpectedCaseCount <= 0
-            || item.Cases.Count != item.ExpectedCaseCount || item.InconclusiveCount != 0 || item.ErrorCount != 0)
+            || item.Cases.Count != item.ExpectedCaseCount || item.InconclusiveCount != 0 || item.ErrorCount != 0
+            // A censored case cannot become an ordinary failure within an
+            // otherwise passing run just because its aggregate flag was lost.
+            || item.Cases.Any(result => result.Truncated || result.FinishReason == "length"))
             return false;
         long passRate = (long)item.PassCount * 10000 / item.ExpectedCaseCount;
         if (passRate < minimumQualityPassRateBasisPoints) return false;

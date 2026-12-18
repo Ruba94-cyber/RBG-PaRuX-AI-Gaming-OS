@@ -1,3 +1,9 @@
+## 2026-12-18 — Exclude case-censored attempts from quality reliability wins
+
+A profile-matched saved evaluation with a per-case truncation flag or length finish can no longer raise General Chat reliability because the aggregate omitted truncation. It stays in the attempt denominator; an ordinary noncritical failure can still meet the preset threshold. Exact cohort methods, real temporary JSON ledger and current quality contracts: 3/3 focused cases versus 2/3 against the starting method body. No change to discovery, authority, launch or schema. Native Model Hub, real inference, promotion, speed and provider acceptance remain NOT RUN.
+
+Base `e8b82d57c`.
+
 ## 2026-12-18 — Let embedding followers cancel a shared cold-load wait
 
 The ordinary embedding and strict batch entry points carry the original token through admission and shared cold-load wait. A follower releases its own borrow without settling the shared task; the service keeps ownership of an admitted load. An ordinary absent-engine failure still returns the normal fallback. Exact source-linked methods and inert native seams: 2/2 focused cases, independently replayed, versus 0/2 on the exact starting source. Native ONNX, API/RAG integration, GPU, Windows and the full suite remain NOT RUN.
