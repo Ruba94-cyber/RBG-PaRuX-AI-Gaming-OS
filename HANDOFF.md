@@ -1,3 +1,9 @@
+## 2026-12-18 — Do not reuse a Vulkan cache observation from the future
+
+The ordinary listing and DXGI inventory share a nonnegative UTC-age check. A clock rollback behind the observation no longer reuses an obsolete populated or empty listing. Existing lifetimes, cooldowns and separate native evidence are unchanged; this is not a full monotonic time refactor. Four exact selector/cache cases passed vs two on base, both C# files parsed cleanly and release-plan contracts passed 7/7. No physical Windows, Vulkan runtime, eGPU or full suite ran.
+
+Base `c3d69048b`.
+
 ## 2026-12-18 — Verify complete JPEG frame metadata before using its dimensions
 
 The existing shared JPEG reader refuses incomplete frame segments, contradictory component counts or a scan preceding the frame. Valid baseline/progressive header examples and PNG/WebP behavior are preserved. Fifteen scoped exact source-linked cases passed vs nine on base; both full C# files parsed cleanly and release-plan contracts passed 7/7. No actual user image, pixel decoding, device or native rendering ran.

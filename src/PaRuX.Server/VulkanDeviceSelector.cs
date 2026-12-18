@@ -347,6 +347,11 @@ internal static partial class VulkanDeviceSelector
     internal static async Task<string> ResolveAsync(GpuInventoryStatus? inventory, CancellationToken ct) =>
         (await ChooseAsync(inventory, 0, null, ct).ConfigureAwait(false)).Device ?? DefaultDevice;
 
+    // A clock correction can make a cached ordinal, memory listing or
+    // adapter observation appear to be from the future. Do not reuse it.
+    private static bool IsFreshCacheObservation(DateTime fetchedUtc, DateTime nowUtc, TimeSpan lifetime) =>
+        fetchedUtc <= nowUtc && nowUtc - fetchedUtc <= lifetime;
+
     private static string RuntimeKey(string exe)
     {
         try { return exe + "|" + File.GetLastWriteTimeUtc(exe).Ticks; } catch { return exe; }
@@ -372,7 +377,8 @@ internal static partial class VulkanDeviceSelector
             DateTime freshStarted = default;
             lock (CacheLock)
                 if (plannedAdapter is null && Cache.TryGetValue(key, out var cached)
-                    && DateTime.UtcNow - cached.FetchedUtc <= (cached.Devices.Count > 0 ? ListingFreshness : TimeSpan.FromMinutes(2)))
+                    && IsFreshCacheObservation(cached.FetchedUtc, DateTime.UtcNow,
+                        cached.Devices.Count > 0 ? ListingFreshness : TimeSpan.FromMinutes(2)))
                     devices = cached.Devices;
             if (devices == null)
             {
@@ -436,7 +442,7 @@ internal static partial class VulkanDeviceSelector
                 {
                     (GpuInventoryStatus Inventory, DateTime FetchedUtc)? cached;
                     lock (CacheLock) cached = _inventoryCache;
-                    if (cached is { } c && DateTime.UtcNow - c.FetchedUtc <= ListingFreshness) inv = c.Inventory;
+                    if (cached is { } c && IsFreshCacheObservation(c.FetchedUtc, DateTime.UtcNow, ListingFreshness)) inv = c.Inventory;
                     else
                     {
                         inv = new GpuInventoryService().GetStatus();
