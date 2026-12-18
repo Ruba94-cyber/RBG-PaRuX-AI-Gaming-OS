@@ -22,6 +22,31 @@ public sealed class PlayniteTvConnectionGateTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Missing_display_rows_interrupt_pending_hot_plug_without_rearming(bool nullInventory)
+    {
+        var gate = new PlayniteTvConnectionGate();
+        var selected = Select(Tv);
+        var target = new PlayniteConnectedTvLaunchRequest("tv", Tv);
+        var tv = Snapshot(Display("tv", Tv));
+        var malformed = nullInventory ? tv with { Displays = null! } : Snapshot(Display("tv", Tv), null!);
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, tv, true));
+        Assert.True(gate.HasPendingFirstAppearance);
+
+        Assert.Null(gate.Observe(true, selected, malformed, true));
+        Assert.False(gate.HasPendingFirstAppearance);
+        Assert.False(PlayniteTvConnectionGate.Matches(malformed, target));
+        Assert.Null(gate.Observe(true, selected, tv, true));
+        Assert.False(gate.HasPendingFirstAppearance);
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, tv, true));
+        Assert.NotNull(gate.Observe(true, selected, tv, true));
+    }
+
+    [Theory]
     [InlineData(8000, true)]
     [InlineData(8001, false)]
     [InlineData(-1, false)]

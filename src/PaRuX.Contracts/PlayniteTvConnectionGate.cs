@@ -55,7 +55,8 @@ public sealed class PlayniteTvConnectionGate
 
     public static bool Matches(GamingDisplaySnapshotDto? snapshot, PlayniteConnectedTvLaunchRequest request)
     {
-        if (snapshot is not { Supported: true, InventoryIncomplete: false } || !ConsoleDisplaySelectionPolicy.ValidDisplayId(request.DisplayId)
+        if (snapshot is not { Supported: true, InventoryIncomplete: false } || snapshot.Displays is null
+            || !ConsoleDisplaySelectionPolicy.ValidDisplayId(request.DisplayId)
             || !IsStrongDisplayId(request.StableDisplayId)) return false;
         var comparer = StringComparer.OrdinalIgnoreCase;
         var activeEndpoints = new HashSet<string>(comparer);
@@ -63,6 +64,7 @@ public sealed class PlayniteTvConnectionGate
         int targetIdentities = 0;
         foreach (GamingDisplayModeDto display in snapshot.Displays)
         {
+            if (display is null) return false;
             if (display.Width <= 0 || display.Height <= 0) continue;
             // Keep the final live check as conservative as the connection
             // witness: another duplicated endpoint makes the topology ambiguous.
@@ -158,7 +160,8 @@ public sealed class PlayniteTvConnectionGate
         _lastConfirmation = null;
         if (_candidate is null) _appearanceAt = null;
 
-        if (snapshot is not { Supported: true, InventoryIncomplete: false } supported)
+        if (snapshot is not { Supported: true, InventoryIncomplete: false } supported
+            || supported.Displays is null || supported.Displays.Any(display => display is null))
         {
             // Unknown topology cancels pending witnesses, not the history of which TVs
             // were consumed. Otherwise one absence after an error could masquerade as

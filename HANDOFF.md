@@ -1,3 +1,9 @@
+## 2026-12-18 — Playnite: refuse incomplete hot-plug display rows
+
+The TV observation gate and final live check treat missing display information as unknown, not as an absence or a trigger. Independent managed gate replay: 127/127 versus 125/127 at the start. Native Windows display, TV hot-plug and Playnite launch NOT RUN.
+
+Base `ac68d3309`.
+
 ## 2026-12-18 — BIC-08: honor cancellation while extracting JSON documents
 
 The JSON extractor checks cancellation after encoding detection and stream reads and while parsing lines and tokens. Independent production extractor and sink replay: 7/7 versus 5/7; both last-read JSONL/NDJSON cases failed before. Live indexing, native Windows and full build NOT RUN.
