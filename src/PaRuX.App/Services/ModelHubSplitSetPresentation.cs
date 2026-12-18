@@ -72,15 +72,33 @@ namespace PaRuX.Services
         public sealed record RecommendedSetOption(string RepoId, ModelQuantChoice Choice);
 
         /// <summary>
-        /// Choose a complete balanced variant for ordinary browsing, without overriding
-        /// an explicit setup hint. This is a UI default, not a hardware recommendation:
+        /// Preselect a complete balanced variant for ordinary browsing. A nonempty
+        /// setup hint requires one uniquely matching complete set or no selection.
+        /// This is a UI default, not a hardware recommendation:
         /// the user still reviews the real size, plan and licence before any download.
         /// </summary>
         public static int PreferredBalancedQuantChoiceIndex(
             IReadOnlyList<QuantChoiceOption> choices, string? quantizationHint)
         {
-            int fallback = PreferredQuantChoiceIndex(choices, quantizationHint);
-            if (fallback < 0 || !string.IsNullOrWhiteSpace(quantizationHint)) return fallback;
+            ArgumentNullException.ThrowIfNull(choices);
+            if (!string.IsNullOrWhiteSpace(quantizationHint))
+            {
+                string hint = quantizationHint.Trim();
+                int selected = -1;
+                for (int i = 0; i < choices.Count; i++)
+                {
+                    if (!choices[i].CanDownload
+                        || !string.Equals(choices[i].Choice.Quantization?.Trim(), hint, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (selected >= 0) return -1;
+                    selected = i;
+                }
+                // A quantization label is not a set identity. Do not select
+                // a different quantization or an arbitrary equal-label set.
+                return selected;
+            }
+            int fallback = PreferredQuantChoiceIndex(choices, null);
+            if (fallback < 0) return -1;
             foreach (string balanced in new[] { "Q4_K_M", "IQ4_XS", "Q4_0" })
                 for (int i = 0; i < choices.Count; i++)
                     if (choices[i].CanDownload

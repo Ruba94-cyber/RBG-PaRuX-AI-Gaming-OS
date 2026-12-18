@@ -238,6 +238,41 @@ public sealed class ModelHubSplitSetPresentationTests
     }
 
     [Fact]
+    public void Handoff_results_explain_a_missing_default_without_disabling_manual_review()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ModelHubView.cs"));
+        Assert.Contains("fromFirstModelSetup && !canReviewDefault && choices.Count > 0", view);
+        Assert.Contains("The suggested quantization does not match exactly one complete set.", view);
+        Assert.Contains("IsEnabled = canReviewDefault", view);
+        Assert.Contains("ReviewSearchVariantsAsync(repo, choices, preferred)", view);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("incomplete")]
+    [InlineData("ambiguous")]
+    public void Handoff_hint_does_not_preselect_an_unconfirmed_set(string scenario)
+    {
+        var variants = new System.Collections.Generic.List<ModelQuantChoice>
+        {
+            new() { SetName = "other", Quantization = "Q3_K_M", Complete = true, PartCount = 1 }
+        };
+        if (scenario != "missing")
+            variants.Add(new() { SetName = "first", Quantization = "Q4_K_M", Complete = scenario == "ambiguous", PartCount = 1 });
+        if (scenario == "ambiguous")
+            variants.Add(new() { SetName = "duplicate-quant", Directory = "alternate", Quantization = "Q4_K_M",
+                Complete = true, IsSplit = true, PartCount = 2 });
+
+        var options = ModelHubSplitSetPresentation.BuildQuantChoiceOptions(variants);
+        Assert.Equal(-1, ModelHubSplitSetPresentation.PreferredBalancedQuantChoiceIndex(options, " q4_k_m "));
+        Assert.Contains(options, option => option.CanDownload);
+        Assert.NotEqual(-1, ModelHubSplitSetPresentation.PreferredBalancedQuantChoiceIndex(options, null));
+    }
+
+    [Fact]
     public void Browsing_falls_back_to_complete_variant_when_balanced_is_missing()
     {
         var options = ModelHubSplitSetPresentation.BuildQuantChoiceOptions(new[]

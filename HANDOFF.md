@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: preserve exact quantization intent in first-run handoff
+
+The Model Hub no longer substitutes a different quantization or an arbitrary equal-label set after an explicit first-run hint. A missing, incomplete or ambiguous match leaves the default unselected with manual review guidance. Actual split-set presentation and wiring regressions: 267/267 versus 263/267. Native WinUI, live publisher, actual download and AUTO NOT RUN.
+
+Base `b20c07e6f`.
+
 ## 2026-12-18 — Playnite: recover from controller inventory faults
 
 An unexpected local controller inventory error is shown as unknown, not absent. The exact current Settings visit is required and retry remains available. Actual handler with inert probe: 6/6 versus 2/6; controller observation regressions 11/11. Native WinUI, Playnite and physical controller NOT RUN.

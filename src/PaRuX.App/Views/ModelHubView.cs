@@ -5891,6 +5891,16 @@ namespace PaRuX.Views
                     AutomationProperties.SetAutomationId(why, "ModelHub_QuantAdvice_Text");
                     card.Children.Add(why);
                 }
+                if (fromFirstModelSetup && !canReviewDefault && choices.Count > 0
+                    && !string.IsNullOrWhiteSpace(_firstModelHandoffQuantHint))
+                {
+                    card.Children.Add(new TextBlock
+                    {
+                        Text = T("The suggested quantization does not match exactly one complete set. Open quantization options to choose a file manually.",
+                            "La quantizzazione suggerita non corrisponde a un unico set completo. Apri le opzioni di quantizzazione per scegliere un file manualmente."),
+                        FontSize = 12, Opacity = 0.82, TextWrapping = TextWrapping.Wrap
+                    });
+                }
                 if (canReviewDefault)
                 {
                     ModelHubSplitSetPresentation.QuantChoiceOption suggested = choices[preferred];
