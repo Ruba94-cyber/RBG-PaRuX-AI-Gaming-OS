@@ -2771,9 +2771,9 @@ namespace PaRuX.Views
                     var ordered = new List<(int Index, WorkflowStepTemplate Card)>();
                     var next = new ComboBox { Header = T("Next input", "Prossimo input") };
                     var append = new Button { Content = T("Add input", "Aggiungi input"), IsEnabled = false };
-                    var removeLast = new Button { Content = T("Remove last input", "Rimuovi l’ultimo input"), IsEnabled = false };
+                    var removeSelected = new Button { Content = T("Remove selected input", "Rimuovi l’input selezionato"), IsEnabled = false };
                     var order = new TextBlock { TextWrapping = TextWrapping.Wrap };
-                    var selectedInput = new ComboBox { Header = T("Input to move", "Input da spostare"), IsEnabled = false };
+                    var selectedInput = new ComboBox { Header = T("Selected input", "Input selezionato"), IsEnabled = false };
                     var earlier = new Button { Content = T("Move input earlier", "Anticipa input"), IsEnabled = false };
                     var later = new Button { Content = T("Move input later", "Posticipa input"), IsEnabled = false };
                     AutomationProperties.SetAutomationId(selectedInput, "Workflows_JoinOutputs_SelectedInput");
@@ -2783,7 +2783,7 @@ namespace PaRuX.Views
                         "Aggiungi passaggio vuoto con gli output selezionati"), IsEnabled = false };
                     AutomationProperties.SetAutomationId(next, "Workflows_JoinOutputs_Next");
                     AutomationProperties.SetAutomationId(append, "Workflows_JoinOutputs_AddInput");
-                    AutomationProperties.SetAutomationId(removeLast, "Workflows_JoinOutputs_RemoveLast");
+                    AutomationProperties.SetAutomationId(removeSelected, "Workflows_JoinOutputs_RemoveSelected");
                     AutomationProperties.SetAutomationId(order, "Workflows_JoinOutputs_Order");
                     AutomationProperties.SetAutomationId(join, "Workflows_JoinOutputs_Apply");
                     bool OwnsJoinEditor() => RangeVisitCurrent() && rendered == editorRender;
@@ -2799,9 +2799,12 @@ namespace PaRuX.Views
                         selectedInput.SelectedItem is ComboBoxItem { Tag: ValueTuple<int, int, WorkflowStepTemplate> choice } item
                         && selectedInput.Items.Contains(item) ? choice : null;
 
+                    bool CanChangeJoinSelection() => OwnsJoinEditor() && joinEditor.IsExpanded;
+
                     void RefreshOrderButtons()
                     {
                         var selection = OwnsJoinEditor() ? CurrentOrderSelection() : null;
+                        removeSelected.IsEnabled = selection is not null;
                         earlier.IsEnabled = selection is { Slot: > 0 } previous && previous.Slot < ordered.Count;
                         later.IsEnabled = selection is { Slot: >= 0 } following && following.Slot + 1 < ordered.Count;
                     }
@@ -2822,7 +2825,6 @@ namespace PaRuX.Views
                             if (preservePicker == i) next.SelectedItem = option;
                         }
                         append.IsEnabled = next.SelectedItem is ComboBoxItem;
-                        removeLast.IsEnabled = ordered.Count > 0;
                         join.IsEnabled = ordered.Count >= 2;
                         selectedInput.Items.Clear();
                         for (int i = 0; i < ordered.Count; i++)
@@ -2836,7 +2838,7 @@ namespace PaRuX.Views
                             selectedInput.Items.Add(option);
                             if (preserveOrderInput == index) selectedInput.SelectedItem = option;
                         }
-                        selectedInput.IsEnabled = ordered.Count >= 2;
+                        selectedInput.IsEnabled = ordered.Count > 0;
                         RefreshOrderButtons();
                         order.Text = ordered.Count == 0 ? T("No inputs selected", "Nessun input selezionato")
                             : string.Join("\n", ordered.Select((source, i) => $"{i + 1}. "
@@ -2846,7 +2848,7 @@ namespace PaRuX.Views
                     selectedInput.SelectionChanged += (_, _) => RefreshOrderButtons();
                     void MoveInput(int offset)
                     {
-                        if (!OwnsJoinEditor() || !joinEditor.IsExpanded || CurrentOrderSelection() is not { } selected
+                        if (!CanChangeJoinSelection() || CurrentOrderSelection() is not { } selected
                             || !WorkflowStepEditor.TryMoveJoinOutput(steps, ordered, selected.Slot,
                                 selected.Index, selected.Card, offset))
                             return;
@@ -2855,26 +2857,32 @@ namespace PaRuX.Views
                     earlier.Click += (_, _) => MoveInput(-1);
                     later.Click += (_, _) => MoveInput(1);
                     next.SelectionChanged += (_, _) => append.IsEnabled =
-                        OwnsJoinEditor() && next.SelectedItem is ComboBoxItem;
+                        CanChangeJoinSelection() && CurrentPickedInput() is not null;
                     append.Click += (_, _) =>
                     {
-                        if (!OwnsJoinEditor() || next.SelectedItem is not ComboBoxItem { Tag: int index } option
+                        if (!CanChangeJoinSelection() || next.SelectedItem is not ComboBoxItem { Tag: int index } option
                             || !next.Items.Contains(option) || index < 0 || index >= joinSources.Length
                             || index >= steps.Count || !ReferenceEquals(steps[index], joinSources[index])
                             || ordered.Any(source => source.Index == index)) return;
                         ordered.Add((index, joinSources[index]));
                         RefreshJoin(preserveOrderInput: index);
                     };
-                    removeLast.Click += (_, _) =>
+                    removeSelected.Click += (_, _) =>
                     {
-                        if (!OwnsJoinEditor() || ordered.Count == 0) return;
-                        int index = ordered[^1].Index;
-                        ordered.RemoveAt(ordered.Count - 1);
-                        RefreshJoin(index);
+                        if (!CanChangeJoinSelection() || CurrentOrderSelection() is not { } selected
+                            || selected.Slot < 0 || selected.Slot >= ordered.Count
+                            || ordered[selected.Slot].Index != selected.Index
+                            || !ReferenceEquals(ordered[selected.Slot].Card, selected.Card)
+                            || selected.Index < 0 || selected.Index >= steps.Count
+                            || !ReferenceEquals(steps[selected.Index], selected.Card)) return;
+                        ordered.RemoveAt(selected.Slot);
+                        int? neighbor = ordered.Count == 0 ? null
+                            : ordered[Math.Min(selected.Slot, ordered.Count - 1)].Index;
+                        RefreshJoin(selected.Index, neighbor);
                     };
                     join.Click += (_, _) =>
                     {
-                        if (!OwnsJoinEditor() || ordered.Count < 2) return;
+                        if (!CanChangeJoinSelection() || ordered.Count < 2) return;
                         if (WorkflowStepEditor.JoinOutputsWithUndo(steps, ordered) is not { } joined)
                         {
                             error.Text = T("Review the selected steps again. Nothing was changed.",
@@ -2893,11 +2901,11 @@ namespace PaRuX.Views
                         {
                             new TextBlock
                             {
-                                Text = T("Choose at least two inputs for a new final step. You can reorder the selection before adding it. Existing steps and inputs stay unchanged.",
-                                    "Scegli almeno due input per un nuovo passaggio finale. Puoi riordinare la selezione prima di aggiungerlo. I passaggi e gli input esistenti non cambiano."),
+                                Text = T("Choose at least two inputs for a new final step. You can reorder or remove selected inputs before adding it. Existing steps and inputs stay unchanged.",
+                                    "Scegli almeno due input per un nuovo passaggio finale. Puoi riordinare o rimuovere gli input selezionati prima di aggiungerlo. I passaggi e gli input esistenti non cambiano."),
                                 TextWrapping = TextWrapping.Wrap
                             },
-                            next, append, order, selectedInput, earlier, later, removeLast, join
+                            next, append, order, selectedInput, earlier, later, removeSelected, join
                         }
                     };
                     joinEditor.Expanding += (_, _) => refreshJoinLabels?.Invoke();

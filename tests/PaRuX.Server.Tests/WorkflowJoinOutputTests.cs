@@ -237,7 +237,7 @@ public sealed class WorkflowJoinOutputTests
         Assert.True(start >= 0);
         string handler = view[start..view.IndexOf("rangeActions.Children.Add", start, StringComparison.Ordinal)];
         Assert.Contains("RangeVisitCurrent() && rendered == editorRender", view);
-        Assert.Contains("!OwnsJoinEditor() || ordered.Count < 2", handler);
+        Assert.Contains("!CanChangeJoinSelection() || ordered.Count < 2", handler);
         Assert.Contains("JoinOutputsWithUndo(steps, ordered)", handler);
         Assert.Contains("lastFollowUp = joined;", handler);
         Assert.Contains("RenderSteps(joined.Added.Position, focusGoal: true);", handler);
@@ -252,12 +252,24 @@ public sealed class WorkflowJoinOutputTests
         int next = view.IndexOf("next.SelectionChanged", move, StringComparison.Ordinal);
         Assert.True(move >= 0 && next > move);
         string reorder = view[move..next];
-        Assert.Contains("!OwnsJoinEditor() || !joinEditor.IsExpanded || CurrentOrderSelection() is not", reorder);
+        Assert.Contains("!CanChangeJoinSelection() || CurrentOrderSelection() is not", reorder);
         Assert.Contains("TryMoveJoinOutput(steps, ordered, selected.Slot,", reorder);
         Assert.Contains("RefreshJoin(CurrentPickedInput(), selected.Index);", reorder);
         Assert.DoesNotContain("JoinOutputsWithUndo", reorder);
         Assert.DoesNotContain("RenderSteps", reorder);
         Assert.DoesNotContain("Save", reorder);
         Assert.DoesNotContain("await ", reorder);
+
+        int remove = view.IndexOf("removeSelected.Click +=", StringComparison.Ordinal);
+        Assert.True(remove >= 0 && start > remove);
+        string removal = view[remove..start];
+        Assert.Contains("OwnsJoinEditor() && joinEditor.IsExpanded", view);
+        Assert.Contains("!CanChangeJoinSelection() || CurrentOrderSelection() is not", removal);
+        Assert.Contains("!ReferenceEquals(steps[selected.Index], selected.Card)", removal);
+        Assert.Contains("ordered.RemoveAt(selected.Slot)", removal);
+        Assert.Contains("RefreshJoin(selected.Index, neighbor)", removal);
+        Assert.DoesNotContain("RenderSteps", removal);
+        Assert.DoesNotContain("JoinOutputsWithUndo", removal);
+        Assert.DoesNotContain("await ", removal);
     }
 }

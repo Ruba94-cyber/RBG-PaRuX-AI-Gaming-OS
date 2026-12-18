@@ -1,3 +1,9 @@
+## 2026-12-18 — Workflows: remove an exact selected output before drafting a combined step
+
+Combine retains the chosen order, lets the removed input be re-added, and requires the same expanded editor visit for add, remove, move and final local draft mutation. No dispatch or saved changes. Independent managed editor and actual extracted handler replay: 95/95 vs 94/95, and two handler scenarios passed versus both failing exact base. Native WinUI, saved/run workflows and external actions NOT RUN.
+
+Base `7c8bf1633`.
+
 ## 2026-12-18 — BIC-04: strengthen the managed DXGI freshness and adapter witness regression
 
 The exact Discover AMD/Intel test class now exercises the current sampler witness path for zero, original snapshot time, stale observations and wrong adapter identity. The obsolete inline guard string is replaced by a stricter source handoff check; production code unchanged. Independent full scoped class replay: 9/9 vs 8/9 exact base. Native DXGI, GPU and WinUI NOT RUN.
