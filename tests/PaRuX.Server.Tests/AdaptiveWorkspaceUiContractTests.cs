@@ -162,6 +162,23 @@ public sealed class AdaptiveWorkspaceUiContractTests
     }
 
     [Fact]
+    public void Delayed_guided_search_cannot_replace_an_edited_draft()
+    {
+        string hub = File.ReadAllText(SourcePath("ModelHubView.cs"));
+        int start = hub.IndexOf("public async void OnShownSearching(", StringComparison.Ordinal);
+        int end = hub.IndexOf("private UIElement BuildUi()", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string handoff = hub[start..end];
+        int capture = handoff.IndexOf("long searchDraftRevision = _searchDraftRevision;", StringComparison.Ordinal);
+        int wait = handoff.IndexOf("await refreshTask;", StringComparison.Ordinal);
+        int recheck = handoff.IndexOf("searchDraftRevision != _searchDraftRevision", StringComparison.Ordinal);
+        int publish = handoff.IndexOf("_firstModelHandoffRepoId = repoId.Trim();", StringComparison.Ordinal);
+        Assert.True(capture >= 0 && capture < wait && wait < recheck && recheck < publish);
+        Assert.Contains("string.Equals(searchDraft, _search.Text, StringComparison.Ordinal)", handoff[wait..publish]);
+        Assert.Contains("_search.TextChanged += (_, _) => _searchDraftRevision++;", hub);
+    }
+
+    [Fact]
     public void Admitted_manual_model_search_retires_first_model_hint_before_result_rendering()
     {
         string hub = File.ReadAllText(SourcePath("ModelHubView.cs"));

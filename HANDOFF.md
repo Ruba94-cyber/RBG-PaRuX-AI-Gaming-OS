@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: do not overwrite a manual draft during first-run refresh
+
+The guided callback captures both current draft text and edit revision before refreshing. A changed or reverted manual edit blocks the delayed query and preserves the draft. Actual extracted handoff with inert UI/refresh: 5/5 versus 2/5. Native WinUI, live publisher, download and AUTO NOT RUN.
+
+Base `2a0a50b9c`.
+
 ## 2026-12-18 — Same-chat comics: support standalone dialogue endings
 
 Literal comic ending edits accept matching straight, curly or angle quotation marks around one standalone sentence, and can revise that ending later in the same draft. The prefix and panels stay unchanged; embedded or multisentence final dialogue refuses. Exact source-linked command and saved suffix replay: 35/35 versus 30/35. Native Chat and rendering NOT RUN.

@@ -157,6 +157,7 @@ namespace PaRuX.Views
         private bool _catalogStale;
         private bool _refreshAfterCandidateIgnore;
         private readonly ModelHubSearchRequest _searchRequest = new();
+        private long _searchDraftRevision;
         private string? _firstModelHandoffRepoId;
         private string? _firstModelHandoffQuantHint;
         private RuntimeManagerHardwareStatus? _hardware;
@@ -313,10 +314,14 @@ namespace PaRuX.Views
             }
 #endif
 
+            long searchDraftRevision = _searchDraftRevision;
+            string searchDraft = _search.Text;
             Task refreshTask = RefreshAllAsync();
             int generation = _refreshGeneration;
             await refreshTask;
-            if (generation != _refreshGeneration) return;
+            // A delayed guided search cannot replace a search draft edited during refresh.
+            if (generation != _refreshGeneration || searchDraftRevision != _searchDraftRevision
+                || !string.Equals(searchDraft, _search.Text, StringComparison.Ordinal)) return;
             _firstModelHandoffRepoId = repoId.Trim();
             _firstModelHandoffQuantHint = quantizationHint?.Trim();
             _search.Text = repoId;
@@ -400,6 +405,7 @@ namespace PaRuX.Views
             _search.HorizontalAlignment = HorizontalAlignment.Stretch;
             _search.IsEnabled = !CorporateMode.IsActive || CorporateMode.ModelDownloadsAllowed;
             AutomationProperties.SetAutomationId(_search, "ModelHub_Search_TextBox");
+            _search.TextChanged += (_, _) => _searchDraftRevision++;
             _search.KeyDown += async (_, e) =>
             {
                 if (e.Key != Windows.System.VirtualKey.Enter) return;
