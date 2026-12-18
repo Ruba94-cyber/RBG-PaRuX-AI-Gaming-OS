@@ -115,7 +115,7 @@ namespace PaRuX.Views
         private readonly List<UIElement> _debugFixtures = new List<UIElement>();
         private bool _isAdvancedMode;
         private readonly TextBox _candidateFilter = new TextBox
-        { PlaceholderText = StartItalian ? "Filtra per repository o file GGUF" : "Filter by repository or GGUF file", MaxLength = 256, MinWidth = 300 };
+        { PlaceholderText = StartItalian ? "Filtra per repository e file GGUF" : "Filter by repository and GGUF file", MaxLength = 256, MinWidth = 300 };
         private readonly TextBlock _candidateFilterCount = new TextBlock
         { VerticalAlignment = VerticalAlignment.Center, Opacity = 0.75 };
         private readonly TextBlock _explicitDiscoveryStatus = new TextBlock

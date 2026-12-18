@@ -96,6 +96,35 @@ public sealed class ModelCandidatePagingTests
     }
 
     [Fact]
+    public void Catalogue_terms_can_match_across_repository_and_file_inside_the_selected_cohort()
+    {
+        var rows = Rows(4);
+        rows[0].RepoId = rows[1].RepoId = rows[2].RepoId = "owner/Orchid";
+        rows[0].RepoFilePath = rows[2].RepoFilePath = rows[3].RepoFilePath = "weights/Orchid-Q4_K_M.gguf";
+        rows[0].DiscoveryCohorts = rows[1].DiscoveryCohorts = rows[3].DiscoveryCohorts = ["trending"];
+        rows[2].DiscoveryCohorts = ["recently_updated"];
+        var page = new ModelCandidatePaging().Build(rows, " OWNER/ORCHID  q4_k_m ", ModelCohortFilter.Trending);
+        Assert.Same(rows[0], Assert.Single(page.Items));
+        Assert.Equal(4, page.AllActive.Length);
+    }
+
+    [Fact]
+    public void Unavailable_history_uses_the_same_term_filter_without_restoring_candidate_actions()
+    {
+        var row = Rows(1)[0];
+        row.Disposition = "stale";
+        row.PublicUngatedVerified = true;
+        row.DiscoveryCohorts = row.UnavailableCohortHistory = ["trending"];
+        row.LastSeenUtc = new DateTime(2026, 12, 12, 12, 0, 0, DateTimeKind.Utc);
+        var catalog = new ModelDiscoveryCatalog { Candidates = [row], LastSuccessUtc = row.LastSeenUtc };
+        var match = Assert.Single(ModelCandidatePaging.ReadHistorical(
+            catalog, "catalog-000  model-000.gguf", ModelCohortFilter.Trending, row.LastSeenUtc));
+        Assert.Equal(row.RepoFilePath, match.FilePath);
+        Assert.Empty(new ModelCandidatePaging().Build(catalog.Candidates, "catalog-000 model-000.gguf",
+            ModelCohortFilter.Trending).Items);
+    }
+
+    [Fact]
     public void Same_repository_and_file_rows_use_the_pinned_identity_to_break_page_boundary_ties()
     {
         ModelDiscoveryCandidate[] rows = Rows(52);

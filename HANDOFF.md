@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: combine repository and GGUF terms in local catalogue search
+
+Case-insensitive terms may match the repository or GGUF path, all within the selected cohort. Read-only history uses the same filter without restoring candidate actions. Exact pager and cohort regressions: 47/47 versus 45/47. Native WinUI and live publisher NOT RUN.
+
+Base `93572ed4c`.
+
 ## 2026-12-18 — BIC-06: keep Saved Symbols search Enter bound to focused scope
 
 The three Saved Symbols fields leave modified, repeated and unavailable Enter events alone instead of claiming them. The exact focused field, current dialog and idle action are required; clicks retain existing guards. Actual extracted handlers with inert controls: 48/48 versus 9/48 plus exact wiring PASS. Native WinUI, keyboard and DPI NOT RUN.

@@ -27,10 +27,19 @@ internal sealed class ModelCandidatePaging
         DateTime ObservedUtc, IReadOnlyList<string> Cohorts);
     internal const int HistoricalLimit = 12;
 
+    // Filter the existing catalogue only. Each space-separated term may match
+    // either the repository name or the file path (for example family + quant).
+    private static Func<ModelDiscoveryCandidate, bool> TextFilter(string filter)
+    {
+        string[] terms = filter.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        return candidate => terms.All(term => candidate.RepoId.Contains(term, StringComparison.OrdinalIgnoreCase)
+            || candidate.RepoFilePath.Contains(term, StringComparison.OrdinalIgnoreCase));
+    }
+
     internal static IReadOnlyList<HistoricalObservation> ReadHistorical(ModelDiscoveryCatalog catalog,
         string filter, ModelCohortFilter cohort, DateTime now)
     {
-        filter = filter.Trim();
+        var matchesText = TextFilter(filter);
         static string Source(ModelDiscoveryCandidate item) => item.RepoId + "\n" + item.RepoFilePath;
         var activeSources = catalog.Candidates.Where(item => item is { Disposition: "active" })
             .Select(Source).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -38,8 +47,7 @@ internal sealed class ModelCandidatePaging
             .Where(item => ModelDiscoveryObservation.HasUnavailableCohortHistory(item)
                 && !activeSources.Contains(Source(item))
                 && ModelCohortFilterPresenter.Matches(cohort, item.UnavailableCohortHistory)
-                && (filter.Length == 0 || item.RepoId.Contains(filter, StringComparison.OrdinalIgnoreCase)
-                    || item.RepoFilePath.Contains(filter, StringComparison.OrdinalIgnoreCase)))
+                && matchesText(item))
             .Select(item => (Item: item, Observed: ModelDiscoveryObservation.CandidateMetadataUtc(catalog, item, now)))
             .Where(row => row.Observed > DateTime.UnixEpoch)
             .OrderByDescending(row => row.Observed)
@@ -83,9 +91,7 @@ internal sealed class ModelCandidatePaging
 
         ModelDiscoveryCandidate[] matches = allActive
             .Where(candidate => ModelCohortFilterPresenter.Matches(cohort, candidate.DiscoveryCohorts))
-            .Where(candidate => filter.Length == 0
-                || candidate.RepoId.Contains(filter, StringComparison.OrdinalIgnoreCase)
-                || candidate.RepoFilePath.Contains(filter, StringComparison.OrdinalIgnoreCase))
+            .Where(TextFilter(filter))
             .ToArray();
         if (cohort == ModelCohortFilter.Trending
             && ModelDiscoveryObservation.CurrentBroadObservation(currentCatalog, nowUtc) is { } observation)
