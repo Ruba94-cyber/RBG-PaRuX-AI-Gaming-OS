@@ -65,6 +65,10 @@ internal sealed class CandidateEvidenceStore
         lock (Gate)
         {
             CandidateEvidenceLedger previous = LoadCore(out LedgerSnapshot? snapshot);
+            // Reject replays before retention can discard the earlier row.
+            if (evidence.RecordVersion == 3 && previous.Quality.Any(item => item.RecordVersion == 3
+                && string.Equals(item.InvocationId, evidence.InvocationId, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("Candidate quality evidence contains duplicate invocation identities.");
             var quality = previous.Quality.Prepend(evidence).OrderByDescending(item => item.RecordedUtc)
                 .Take(MaximumRecordsPerKind).ToList();
             return quality.Any(item => ReferenceEquals(item, evidence))
@@ -340,7 +344,7 @@ internal sealed class CandidateEvidenceStore
         foreach (CandidatePerformanceEvidence item in ledger.Performance) Validate(item);
         string[] qualityInvocationIds = ledger.Quality.Where(item => item.RecordVersion == 3)
             .Select(item => item.InvocationId).ToArray();
-        if (qualityInvocationIds.Distinct(StringComparer.Ordinal).Count() != qualityInvocationIds.Length)
+        if (qualityInvocationIds.Distinct(StringComparer.OrdinalIgnoreCase).Count() != qualityInvocationIds.Length)
             throw new InvalidDataException("Candidate quality evidence contains duplicate invocation identities.");
     }
 
@@ -395,7 +399,7 @@ internal sealed class CandidateEvidenceStore
                 throw new InvalidDataException("Completed Candidate quality run lacks cases.");
         }
         if (item.RecordVersion == 3
-            && (!Guid.TryParseExact(item.InvocationId, "N", out _)
+            && (!Guid.TryParseExact(item.InvocationId, "N", out Guid invocation) || invocation == Guid.Empty
                 || !profile.MatchesQualityProfile(item)
                 || !ValidSha(item.QualityProfileSha256)))
             throw new InvalidDataException("Invalid v3 Candidate quality invocation or profile scope.");

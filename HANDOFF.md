@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: reject duplicate quality invocation identities before retention
+
+V3 quality proof uses case-insensitive GUID identity for duplicate detection and rejects the empty GUID. A replay is refused before retention can discard its original record. Independently replayed exact managed store and real local JSON: 6/6 vs 1/6 exact base. Native Windows, runtime inference, promotion, candidate file custody and AUTO NOT RUN.
+
+Base `fe9eba2fc`.
+
 ## 2026-12-18 — BIC-09: navigate saved additions and deletions in diff search
 
 Saved snapshot search and navigation now recognize canonical ordinary additions and deletions, with matched absent-side markers, index values and exact complete ranges. Selective Apply and unsupported whole-view fallback stay unchanged. Independently replayed exact managed parser with real isolated Git fixtures: 90/90, versus 88/90 on the exact base parser. Apply integration, native WinUI and full build NOT RUN.
