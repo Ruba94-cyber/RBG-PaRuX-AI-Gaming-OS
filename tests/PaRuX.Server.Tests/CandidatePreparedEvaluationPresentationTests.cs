@@ -108,6 +108,26 @@ public sealed class CandidatePreparedEvaluationPresentationTests
     }
 
     [Theory]
+    [InlineData(0, 0, false)]
+    [InlineData(1, 1, false)]
+    [InlineData(3, 3, false)]
+    [InlineData(1, 0, true)]
+    [InlineData(3, 2, true)]
+    [InlineData(null, null, true)]
+    public void Latest_failure_cannot_belong_to_an_all_passing_or_empty_counted_cohort(
+        int? attempts, int? passing, bool accepted)
+    {
+        var policy = Policy();
+        var read = Good(policy);
+        var scoped = read with
+        {
+            Observation = read.Observation! with
+            { QualityAttempts = attempts, QualityPassingAttempts = passing }
+        };
+        Assert.Equal(accepted, Match(scoped, policy) is not null);
+    }
+
+    [Theory]
     [InlineData("different-key")]
     [InlineData("different-file")]
     [InlineData("different-revision")]

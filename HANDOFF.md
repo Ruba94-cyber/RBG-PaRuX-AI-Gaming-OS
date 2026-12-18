@@ -1,3 +1,9 @@
+## 2026-12-18 — Refuse contradictory saved historical quality evidence
+
+The exact prepared-evidence view will not accept an empty or entirely passing counted cohort if its latest same-scope quality attempt did not pass. Missing accounting and coherent records remain readable. The source-linked presenter, DTOs and assertions passed 36/36 vs 33/36 on base; complete changed C# compiled in the scoped harness and release-plan contracts passed 7/7. No full build, runtime, native UI or hardware evaluation ran.
+
+Base `ce2592d43`.
+
 ## 2026-12-18 — Reject duplicate named methods in strict coverage recount
 
 The existing branch evidence checker rejects duplicate branch-bearing method name/signature pairs within one class. Genuine overloads, legitimate shared source lines and legacy unnamed diagnostic rows retain their existing handling. The actual Python fixture suite passed 14/14 vs 13/14 on base; both files compiled with Python and release-plan contracts passed 7/7. No instrumentation, actual coverage run, package or physical Windows validation ran.

@@ -22,6 +22,9 @@ internal static class CandidatePreparedEvaluationPresentation
             || item.ObservedUtc.Offset != TimeSpan.Zero || item.ObservedUtc < requestedUtc || item.ObservedUtc > receivedUtc
             || !ValidStage(item.LatestQuality, item.ObservedUtc, quality: true)
             || !ValidStage(item.LatestPerformance, item.ObservedUtc, quality: false)
+            // The latest failed attempt belongs to the same counted cohort.
+            || item.LatestQuality.Status == "not_passing" && item.QualityAttempts is int total
+                && item.QualityPassingAttempts == total
             || item.LatestQuality.Status == "not_observed" && item.LatestPerformance.Status == "not_observed"
             || item.QualityAttempts.HasValue != item.QualityPassingAttempts.HasValue
             || item.QualityAttempts < 0 || item.QualityPassingAttempts < 0
