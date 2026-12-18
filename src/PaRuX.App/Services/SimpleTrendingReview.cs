@@ -45,10 +45,10 @@ internal sealed class SimpleTrendingReview
     // batch and comparison still accepts at most two explicitly selected files.
     internal static SimpleTrendingReview? CaptureBatchOptions(ModelDiscoveryCatalog? catalog, DateTime nowUtc,
         WorkflowQueueIdentity peer, Func<string, GeneralChatCandidateReview?> read) =>
-        CaptureOptions(catalog, nowUtc, peer, read, 6);
+        CaptureOptions(catalog, nowUtc, peer, read, 6, preferDistinctRepositories: true);
 
     private static SimpleTrendingReview? CaptureOptions(ModelDiscoveryCatalog? catalog, DateTime nowUtc,
-        WorkflowQueueIdentity peer, Func<string, GeneralChatCandidateReview?> read, int limit)
+        WorkflowQueueIdentity peer, Func<string, GeneralChatCandidateReview?> read, int limit, bool preferDistinctRepositories = false)
     {
         if (CurrentObservation(catalog, nowUtc) is not { } observation) return null;
         var rows = new List<GeneralChatCandidateReview>(limit);
@@ -57,17 +57,39 @@ internal sealed class SimpleTrendingReview
         // Preserve the publisher's observed Trending order, not the separate
         // downloads signal. Older Core/cache rows can still be reviewed using
         // stable legacy ordering, without inventing their feed positions.
+        var repositories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var alternateVariants = new List<ModelDiscoveryCandidate>();
         foreach (var candidate in uniqueRows.OrderBy(c => c.TrendingFeedPosition is >= 1
                 and <= ModelDiscoveryCandidate.MaximumTrendingFeedPosition ? c.TrendingFeedPosition.Value : int.MaxValue)
             .ThenByDescending(c => c.PublisherDownloads).ThenBy(c => c.Key, StringComparer.Ordinal))
         {
+            // In the explicit picker, keep one option per represented repository before
+            // filling spare rows with additional exact files in their original order.
+            if (preferDistinctRepositories && repositories.Contains(candidate.RepoId))
+            {
+                alternateVariants.Add(candidate);
+                continue;
+            }
+            if (!TryAdd(candidate)) continue;
+            repositories.Add(candidate.RepoId);
+            if (rows.Count == limit) break;
+        }
+        foreach (var candidate in alternateVariants)
+        {
+            if (rows.Count == limit) break;
+            TryAdd(candidate);
+        }
+
+        bool TryAdd(ModelDiscoveryCandidate candidate)
+        {
             if (ReadCurrent(catalog!, candidate, observation, nowUtc, read) is not { } row
                 || rows.Any(old => string.Equals(old.File.LocalFile.FileName, row.File.LocalFile.FileName,
                     StringComparison.OrdinalIgnoreCase) || old.File.Sha256 == row.File.Sha256))
-                continue;
+                return false;
             rows.Add(row);
-            if (rows.Count == limit) break;
+            return true;
         }
+
         return rows.Count == 0 ? null : new(observation, peer, rows.ToArray());
     }
 

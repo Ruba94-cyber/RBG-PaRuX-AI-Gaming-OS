@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: offer distinct repositories in the Simple Trending picker
+
+The explicit batch picker retains existing publisher priority and exact file proof, offering one eligible file per repository before spare variants. The default comparison and manual selection limits are unchanged. Exact picker and cohort replay: 45/45 versus 44/45. Live publisher/Core, WinUI, GPU and AUTO NOT RUN.
+
+Base `0a47db4de`.
+
 ## 2026-12-18 — BIC-07: require a whole signed manifest response
 
 Published signed manifest retrieval now rejects partial or other non-200 success responses before reading the body. Byte count, digest, signature and informational fallback behavior are unchanged. Actual update client and inert-response regressions: 31/31 versus 28/31. Live publisher, download, Windows and installer NOT RUN.

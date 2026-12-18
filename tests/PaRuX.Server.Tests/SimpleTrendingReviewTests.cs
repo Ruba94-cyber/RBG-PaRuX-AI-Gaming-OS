@@ -119,6 +119,36 @@ public sealed class SimpleTrendingReviewTests
     }
 
     [Fact]
+    public void Batch_picker_offers_distinct_repositories_before_filling_with_variants()
+    {
+        var (catalog, rows) = Fixture();
+        var leading = catalog.Candidates[0];
+        leading.TrendingFeedPosition = 1;
+        catalog.Candidates[1].TrendingFeedPosition = 2;
+        catalog.Candidates[2].TrendingFeedPosition = 3;
+        foreach (char entry in "123456")
+        {
+            var variant = Candidate(entry, 0);
+            variant.RepoId = entry == '1' ? "FIXTURE/MODEL-A" : leading.RepoId;
+            variant.TrendingFeedPosition = 1;
+            catalog.Candidates.Add(variant);
+            rows.Add(variant.Key, Row(variant));
+        }
+
+        var options = Assert.IsType<SimpleTrendingReview>(
+            SimpleTrendingReview.CaptureBatchOptions(catalog, Now, Peer, rows.GetValueOrDefault));
+        Assert.Equal(new[] { "a.gguf", "b.gguf", "c.gguf", "1.gguf", "2.gguf", "3.gguf" },
+            options.Labels.Select(label => label.Split(" · ")[1]));
+        var selected = Assert.IsType<SimpleTrendingReview>(options.Select([2, 4]));
+        Assert.Equal(new[] { "fixture/model-c · c.gguf", "fixture/model-a · 2.gguf" }, selected.Labels);
+        Assert.True(selected.Matches(catalog, Now, rows.GetValueOrDefault));
+
+        var defaultReview = Assert.IsType<SimpleTrendingReview>(
+            SimpleTrendingReview.Capture(catalog, Now, Peer, rows.GetValueOrDefault));
+        Assert.Equal(new[] { "fixture/model-a · a.gguf", "FIXTURE/MODEL-A · 1.gguf" }, defaultReview.Labels);
+    }
+
+    [Fact]
     public async Task Batch_options_admit_only_selected_files_and_keep_the_requested_order()
     {
         var (catalog, rows) = Fixture();
