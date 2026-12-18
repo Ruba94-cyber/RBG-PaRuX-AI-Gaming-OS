@@ -116,6 +116,11 @@ internal static class CorporateAuditMiddleware
         ["POST /api/v1/automations/{id}/enabled"] = "automation.policy.request",
         ["DELETE /api/v1/automations/{id}"] = "automation.delete.request",
         ["POST /api/v1/automations/tick"] = "automation.tick.request",
+        // User-owned media workflow registry changes, never graph contents or execution.
+        ["POST /api/v1/media/workflows"] = "workflow.media.import.request",
+        ["DELETE /api/v1/media/workflows/{id}"] = "workflow.media.delete.request",
+        ["POST /api/v1/media/comfy-workflows"] = "workflow.comfy.save.request",
+        ["DELETE /api/v1/media/comfy-workflows/{id}"] = "workflow.comfy.delete.request",
         ["POST /api/v1/workflows"] = "workflow.create.request",
         ["DELETE /api/v1/workflows/{id}"] = "workflow.delete.request",
         ["POST /api/v1/workflows/{id}/run"] = "workflow.run.request",

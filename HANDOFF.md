@@ -1,3 +1,9 @@
+## 2026-12-18 — Corporate: audit media workflow registry changes
+
+The exact media and ComfyUI registry import, save and delete routes now report fixed HTTP outcomes without graph bodies, IDs or execution claims. Preview and read-only routes stay outside this audit category. Actual middleware with synthetic ASP.NET contexts and regressions: 22/22 versus 18/22. Live API, native WinUI, ComfyUI and audit anchoring NOT RUN.
+
+Base `f7edf0df4`.
+
 ## 2026-12-18 — BIC-16: combine repository and GGUF terms in local catalogue search
 
 Case-insensitive terms may match the repository or GGUF path, all within the selected cohort. Read-only history uses the same filter without restoring candidate actions. Exact pager and cohort regressions: 47/47 versus 45/47. Native WinUI and live publisher NOT RUN.
