@@ -227,6 +227,14 @@ public sealed partial class KnowledgeJobService : IDisposable
     internal bool IsEnabledSource(string sourceId) =>
         IsExplicitSearchSourceId(sourceId) && _sources.IsEnabledSource(sourceId);
 
+    private sealed record PinnedSourceRead<T>(T? Value) where T : class;
+
+    internal T? WithPinnedDocumentSource<T>(string sourceId, Func<T> read) where T : class =>
+        IsExplicitSearchSourceId(sourceId)
+            ? _sources.WithEnabledDocumentSources(
+                ids => new PinnedSourceRead<T>(ids.Contains(sourceId, StringComparer.Ordinal) ? read() : null), CancellationToken.None)?.Value
+            : null;
+
     /// <summary>The chosen sources that exist and are enabled; every enabled source when none are chosen.</summary>
     public IReadOnlyCollection<string> ScopedSourceIds(IReadOnlyCollection<string>? chosen)
     {

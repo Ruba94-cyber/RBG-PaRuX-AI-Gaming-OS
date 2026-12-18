@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-08: revalidate pinned-document source admission after reading
+
+Project pin resolution now uses the existing enabled-document registry generation before and after the bounded index read. Independent replay with actual SQLite registry and controlled index callback: 3/3 versus 2/3 previously. The checked-in integration regression, native UI and live retrieval were not run here.
+
+Base `49a312a04`.
+
 ## 2026-12-18 — BIC-04: distinguish a telemetry abort from transition cancellation
 
 The Gaming VRAM verifier treats provider-local cancellation as unavailable unless the actual sampling token was cancelled. Independent managed verification replay: 16/16 versus 14/16 on the exact starting code. Native Windows, VRAM and Playnite NOT RUN.

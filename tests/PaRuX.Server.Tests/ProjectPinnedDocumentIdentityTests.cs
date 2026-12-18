@@ -169,6 +169,14 @@ UPDATE kn_chunks SET text='Competing retained text.';";
 
         rag.SetSourceEnabled(source, true);
         Assert.Equal(sentinel, docs.Resolve(pin).Text);
+        index.ConfigureConnectionForTests = _ =>
+        {
+            rag.SetSourceEnabled(source, false);
+            rag.SetSourceEnabled(source, true);
+        };
+        Assert.Null(docs.Resolve(pin).Text); // an identical re-enable still retires this lookup
+        index.ConfigureConnectionForTests = null;
+        Assert.Equal(sentinel, docs.Resolve(pin).Text);
         index.ConfigureConnectionForTests = _ => rag.SetSourceEnabled(source, false);
         Assert.Null(docs.Resolve(pin).Text); // retired during the exact SQLite read
         index.ConfigureConnectionForTests = null;

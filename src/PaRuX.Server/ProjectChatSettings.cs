@@ -118,7 +118,18 @@ public sealed class KnowledgePinnedDocumentSource : IPinnedDocumentSource
     private readonly KnowledgeJobService _knowledge;
     public KnowledgePinnedDocumentSource(KnowledgeJobService knowledge) => _knowledge = knowledge;
 
-    public PinCandidate Resolve(PinnedDocumentRef pin) => Resolve(_knowledge.Index, pin, _knowledge.IsEnabledSource);
+    public PinCandidate Resolve(PinnedDocumentRef pin)
+    {
+        try
+        {
+            return _knowledge.WithPinnedDocumentSource(pin.SourceId,
+                () => Resolve(_knowledge.Index, pin, _ => true)) ?? new PinCandidate(pin.Name, null, false);
+        }
+        catch (Exception)
+        {
+            return new PinCandidate(pin.Name, null, false);
+        }
+    }
 
     internal static PinCandidate Resolve(KnowledgeIndex index, PinnedDocumentRef pin, Func<string, bool> isEnabledSource)
     {
