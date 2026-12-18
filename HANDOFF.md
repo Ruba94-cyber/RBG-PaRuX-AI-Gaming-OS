@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: align first-model recommendation with guided publisher review
+
+Onboarding and empty Chat no longer preselect a discovered noninstalled candidate when cached, expired, unpinned or unverified. Installed and legacy choices and explicit browsing retain existing behavior. Actual presenter and guided selection regressions: 102/102 versus 97/102. Native WinUI, live discovery, actual application/download and AUTO NOT RUN.
+
+Base `c23a52ca0`.
+
 ## 2026-12-18 — BIC-11: price tool-template overhead in unverified MCP rounds
 
 When rendered counting is unavailable, the final MCP admission uses at least the existing fixed template/tool-wrapper allowance before dispatch. Ordinary estimated input-token API and exact counts are unchanged. Exact extracted admission and in-memory protocol writer replay: 31/31 versus 30/31. Native tokenizer, live tools and full MCP loop/Windows NOT RUN.

@@ -12,14 +12,22 @@ namespace PaRuX.Services
     public static class FirstModelRecommendationPresenter
     {
         /// <summary>The general-chat candidate to preselect, or null when none is recommended or it is no longer offered.</summary>
-        public static FirstModelCandidate? PickRecommended(FirstModelAdvice? advice)
+        public static FirstModelCandidate? PickRecommended(FirstModelAdvice? advice) =>
+            PickRecommended(advice, DateTime.UtcNow);
+
+        private static FirstModelCandidate? PickRecommended(FirstModelAdvice? advice, DateTime nowUtc)
         {
             if (advice == null || string.IsNullOrWhiteSpace(advice.RecommendedId)) return null;
             var rows = advice.Candidates.Where(item => item?.Model?.Id == advice.RecommendedId).Take(2).ToArray();
             // A saved public candidate may still be browsed when offline, but
             // the Core's hardware-fit ranking cannot make it a usable local starter.
-            return rows.Length == 1 && (!advice.OfflineMode || !advice.DiscoveryFirst || rows[0].IsInstalled)
-                && FirstModelStarterEligibility.CanRecommend(rows[0]) ? rows[0] : null;
+            if (rows.Length != 1 || !FirstModelStarterEligibility.CanRecommend(rows[0])) return null;
+            // Keep the automatic headline aligned with the guided review. A
+            // stale or incomplete publisher pin may still be browsed manually.
+            return rows[0].IsInstalled || !advice.DiscoveryFirst
+                || (nowUtc.Kind == DateTimeKind.Utc
+                    && AutoSetupModelPicker.CanUseDiscoveryEvidence(advice, rows[0], new DateTimeOffset(nowUtc)))
+                ? rows[0] : null;
         }
 
         /// <summary>Keep a manual choice if it is still listed, with current evidence. Otherwise
@@ -234,10 +242,13 @@ namespace PaRuX.Services
 
         /// <summary>Explains the absence of a starter without selecting a model or interpreting
         /// one candidate's refusal as the reason for an entire set.</summary>
-        public static string? NoRecommendationReason(FirstModelAdvice? advice, bool italian)
+        public static string? NoRecommendationReason(FirstModelAdvice? advice, bool italian) =>
+            NoRecommendationReason(advice, italian, DateTime.UtcNow);
+
+        private static string? NoRecommendationReason(FirstModelAdvice? advice, bool italian, DateTime nowUtc)
         {
             if (advice is not { DiscoveryFirst: true, Candidates: not null }
-                || !string.IsNullOrWhiteSpace(advice.BundledPortableStarterModel) || PickRecommended(advice) != null)
+                || !string.IsNullOrWhiteSpace(advice.BundledPortableStarterModel) || PickRecommended(advice, nowUtc) != null)
                 return null;
             if (advice.OfflineMode)
                 return italian
@@ -326,17 +337,18 @@ namespace PaRuX.Services
         /// <summary>Calm explanation under the empty-chat headline (no error wording).</summary>
         public static string NoModelDescription(FirstModelAdvice? advice, bool italian, DateTime? utcNow = null)
         {
-            FirstModelCandidate? pick = PickRecommended(advice);
+            DateTime now = utcNow ?? DateTime.UtcNow;
+            FirstModelCandidate? pick = PickRecommended(advice, now);
             string basis = italian
                 ? "PaRuX ha bisogno di un modello IA sul tuo PC per rispondere."
                 : "PaRuX needs an AI model on your PC to reply.";
             string guidance = pick != null ? Reason(pick, advice!, italian)
-                : NoRecommendationReason(advice, italian) ?? (italian
+                : NoRecommendationReason(advice, italian, now) ?? (italian
                     ? "Nessun modello di partenza consigliato per la chat generale. Puoi confrontare le opzioni nel Model Hub."
                     : "No general-chat starter is recommended. You can compare options in Model Hub.");
             if (advice is { DiscoveryFirst: true, OfflineMode: true }
                 && string.IsNullOrWhiteSpace(advice.BundledPortableStarterModel))
-                guidance += " " + OfflineDiscoveryDate(advice, italian, utcNow ?? DateTime.UtcNow);
+                guidance += " " + OfflineDiscoveryDate(advice, italian, now);
             return basis + " " + guidance;
         }
 

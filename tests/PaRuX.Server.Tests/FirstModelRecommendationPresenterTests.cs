@@ -436,6 +436,51 @@ public sealed class FirstModelRecommendationPresenterTests
         }
     };
 
+    [Theory]
+    [InlineData("fresh", true)]
+    [InlineData("installed", true)]
+    [InlineData("legacy", true)]
+    [InlineData("old-file", false)]
+    [InlineData("old-catalogue", false)]
+    [InlineData("cached", false)]
+    [InlineData("no-pin", false)]
+    [InlineData("unverified-access", false)]
+    public void Empty_chat_recommends_only_an_eligible_live_discovery_or_local_candidate(string scenario, bool recommended)
+    {
+        FirstModelCandidate candidate = Hint("fixture/starter", "discovered");
+        candidate.Model.Id = "starter";
+        candidate.Model.Title = "Fixture starter";
+        var advice = new FirstModelAdvice
+        {
+            DiscoveryFirst = scenario != "legacy", CatalogFreshness = scenario == "cached" ? "cached" : "live",
+            DiscoveryLastSuccessUtc = scenario == "old-catalogue" ? HintNow.AddHours(-25) : HintNow,
+            RecommendedId = candidate.Model.Id, Candidates = [candidate], VramBytes = 16 * Gb
+        };
+        switch (scenario)
+        {
+            case "installed":
+                candidate.IsInstalled = advice.OfflineMode = true;
+                candidate.Model.ProviderFiles = [];
+                break;
+            case "legacy":
+            case "no-pin":
+                candidate.Model.ProviderFiles = [];
+                break;
+            case "old-file":
+                candidate.Model.ProviderObservedUtc = HintNow.AddHours(-25);
+                break;
+            case "unverified-access":
+                candidate.Model.PublicUngatedVerified = false;
+                break;
+        }
+
+        string description = FirstModelRecommendationPresenter.NoModelDescription(advice, false, HintNow);
+        Assert.Equal(recommended, description.Contains(scenario == "installed" ? "Already on this PC" : "Fits your 16 GB", StringComparison.Ordinal));
+        var selected = FirstModelRecommendationPresenter.ResolveSelection(advice, candidate.Model.Id);
+        Assert.True(selected.IsExplicit);
+        Assert.Same(candidate, selected.Candidate);
+    }
+
     [Fact]
     public void Recommended_candidate_is_preselected_with_a_plain_reason_in_both_languages()
     {
