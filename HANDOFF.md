@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: bind Discover and onboarding headroom to a matching DXGI adapter
+
+The shared managed estimator now uses the existing runtime-advisor adapter matcher before consuming a fresh Vulkan observation. Missing, mismatched, duplicate or software inventory falls back instead of certifying live dedicated headroom. Independent exact estimator and mapper replay: 76/76 vs 69/76 exact base. Native GPU/DXGI/Vulkan, model inference, SHA-at-Use and AUTO NOT RUN.
+
+Base `13d4518ef`.
+
 ## 2026-12-18 — Chat GLB: refuse incomplete geometry from invalid selected hierarchies
 
 Selected explicit scene preview and conversion now fail closed on invalid hierarchy paths instead of silently omitting their geometry. Scene-less malformed numeric behavior and inactive scene isolation remain unchanged. Independent exact converter and preview replay: 38/38 vs 29/38 exact base. Native Windows preview, renderer, actual export and printing NOT RUN.

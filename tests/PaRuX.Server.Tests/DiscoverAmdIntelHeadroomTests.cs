@@ -82,6 +82,8 @@ public sealed class DiscoverAmdIntelHeadroomTests
         var hardware = Hardware(new RuntimeDedicatedVramHeadroom(0, Now));
         hardware.RamAvailableBytes = 8 * GiB;
         hardware.GpuAdapters = [Adapter(0x1002), Adapter(0x1002, luid: 99)];
+        hardware.GpuAdapters[1].Name = "Unrelated synthetic adapter";
+        hardware.GpuAdapters[1].Index = 1;
         Assert.Equal(DiscoverFit.CpuOnly, ModelDiscoverPolicy.ObserveDedicatedTextFit(3 * GiB, hardware, Now)?.Fit);
         hardware.AcceleratorProfile!.SharedMemoryPrimary = true;
         Assert.Null(ModelDiscoverPolicy.ObserveDedicatedTextFit(3 * GiB, hardware, Now));
@@ -153,8 +155,10 @@ public sealed class DiscoverAmdIntelHeadroomTests
     {
         GpuInventoryAvailable = true, GpuInventorySource = "dxgi",
         RamTotalBytes = 32 * GiB, RamAvailableBytes = 0,
+        GpuAdapters = [Adapter(0x1002)],
         AcceleratorProfile = new() { GpuPresent = true, AcceleratorEligible = true,
-            InventorySource = "dxgi", Backend = "text-vulkan", Vendor = "amd", DedicatedVideoMemoryBytes = 16 * GiB,
+            InventorySource = "dxgi", Backend = "text-vulkan", Vendor = "amd", AdapterName = "Synthetic adapter",
+            DedicatedVideoMemoryBytes = 16 * GiB,
             DedicatedHeadroom = free }
     };
 

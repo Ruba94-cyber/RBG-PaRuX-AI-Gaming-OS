@@ -163,7 +163,9 @@ namespace PaRuX.Services
                         InventorySource: "dxgi", Backend: "text-vulkan", DedicatedVideoMemoryBytes: > 0,
                         DedicatedHeadroom: { } sample } profile }
                 || sample.RemainingBudgetBytes < 0 || sample.RemainingBudgetBytes > profile.DedicatedVideoMemoryBytes
-                || !IsCurrentDedicatedStatusCheck(sample.StatusCheckedUtc, nowUtc))
+                || !IsCurrentDedicatedStatusCheck(sample.StatusCheckedUtc, nowUtc)
+                || !ResourceHardwareSnapshotMapper.MatchesSelectedDiscreteWindowsAdapter(
+                    ResourceHardwareSnapshotMapper.CompleteDxgiInventory(hardware), profile))
                 return null;
 
             // This one positive observation says nothing about other cards' current headroom.

@@ -124,6 +124,51 @@ public sealed class ModelHardwareFitEstimatorTests
     }
 
     [Theory]
+    [InlineData("missing")]
+    [InlineData("other-name")]
+    [InlineData("other-vendor")]
+    [InlineData("other-capacity")]
+    [InlineData("same-name-duplicate")]
+    [InlineData("duplicate-index")]
+    [InlineData("software")]
+    public void Fresh_headroom_requires_one_matching_current_discrete_inventory_adapter(string scenario)
+    {
+        var now = new DateTime(2026, 12, 14, 0, 0, 0, DateTimeKind.Utc);
+        var hardware = Hardware(32, 16);
+        hardware.GpuInventorySource = "dxgi";
+        hardware.RamAvailableBytes = GiB;
+        hardware.AcceleratorProfile = new()
+        {
+            GpuPresent = true, AcceleratorEligible = true, InventorySource = "dxgi", Backend = "text-vulkan",
+            Vendor = "amd", AdapterName = "GPU 0", DedicatedVideoMemoryBytes = 16 * GiB,
+            DedicatedHeadroom = new(0, now), UsableSystemRamBytes = 24 * GiB
+        };
+        var adapter = hardware.GpuAdapters[0];
+        adapter.VendorId = 0x1002;
+
+        switch (scenario)
+        {
+            case "missing": hardware.GpuAdapters.Clear(); break;
+            case "other-name": adapter.Name = "Different adapter"; break;
+            case "other-vendor": adapter.VendorId = 0x8086; break;
+            case "other-capacity": adapter.DedicatedVideoMemoryBytes = 8 * GiB; break;
+            case "software": adapter.IsSoftware = true; break;
+            default:
+                hardware.GpuAdapters.Add(new()
+                {
+                    Index = scenario == "duplicate-index" ? 0 : 1,
+                    Name = scenario == "same-name-duplicate" ? adapter.Name : "Different adapter",
+                    DedicatedVideoMemoryBytes = adapter.DedicatedVideoMemoryBytes, VendorId = adapter.VendorId
+                });
+                break;
+        }
+
+        Assert.Null(ModelHardwareFitEstimator.EstimateWithObservedDedicatedBudget(4 * GiB, hardware, now, out var observation));
+        Assert.Null(observation);
+        Assert.Equal(ModelFitVerdict.Fits, ModelHardwareFitEstimator.EstimateForOnboarding(4 * GiB, hardware, now));
+    }
+
+    [Theory]
     [InlineData(0, ModelHardwareFitTier.NotRecommended, 0)]
     [InlineData(3, ModelHardwareFitTier.NotRecommended, 3)]
     [InlineData(6, ModelHardwareFitTier.PartialOffload, 6)]
