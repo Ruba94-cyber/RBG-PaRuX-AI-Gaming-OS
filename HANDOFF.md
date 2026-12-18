@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: require a complete publisher metadata response
+
+The exact and cohort publisher metadata reader rejects unsolicited partial or contradictory byte envelopes before accepting a file pin. Independent source-linked discovery replay with inert HTTP responses: 39/39, versus 35/39 on the exact starting provider. No network request, model download, Windows custody, promotion or AUTO acceptance was run.
+
+Base `015a0cff5`.
+
 ## 2026-12-18 — BIC-08: preserve UTF-8 at the bounded text sample boundary
 
 The standard fast UTF-8 validator checks the complete sample, with a bounded incomplete-scalar proof only on invalid partial samples. BOM, binary and legacy fallback stay intact. Independent exact managed extractor with real isolated files: 6/6 vs 2/6 exact base. This does not migrate cached rows or claim native Office, full RAG or Windows performance.

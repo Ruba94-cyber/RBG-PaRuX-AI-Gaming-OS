@@ -505,6 +505,61 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("partial-status")]
+    [InlineData("range-header")]
+    [InlineData("wrong-length")]
+    [InlineData("unexpected-success")]
+    [InlineData("complete")]
+    public async Task Publisher_metadata_requires_a_complete_whole_response(string envelope)
+    {
+        const string target = "org/target";
+        const string healthy = "org/healthy";
+        var handler = new RecordingHandler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath != "/api/models/" + target)
+                return Reply(request, new() { ["trendingScore"] = [target, healthy] });
+
+            string body = JsonSerializer.Serialize(new
+            {
+                id = target, sha = Revision, @private = false, gated = false,
+                cardData = new { license = "apache-2.0" },
+                siblings = new[] { new { rfilename = "model.gguf", size = 1024, lfs = new { sha256 = new string('b', 64) } } }
+            });
+            var content = new StringContent(body, Encoding.UTF8, "application/json");
+            long length = content.Headers.ContentLength!.Value;
+            if (envelope is "partial-status" or "range-header")
+                content.Headers.ContentRange = new(0, length - 1, length + 8);
+            else if (envelope == "wrong-length")
+                content.Headers.ContentLength = length + 8;
+            return new HttpResponseMessage(envelope switch
+            {
+                "partial-status" => HttpStatusCode.PartialContent,
+                "unexpected-success" => HttpStatusCode.Created,
+                _ => HttpStatusCode.OK
+            }) { Content = content };
+        });
+        using var http = new HttpClient(handler);
+        var provider = new HuggingFaceModelDiscoveryProvider(http);
+
+        var broad = await provider.DiscoverAsync(CancellationToken.None);
+        Assert.Contains(broad, candidate => candidate.RepoId == healthy && candidate.TrendingFeedPosition == 2);
+        if (envelope == "complete")
+        {
+            Assert.Contains(broad, candidate => candidate.RepoId == target && candidate.TrendingFeedPosition == 1);
+            var candidate = Assert.Single(await provider.DiscoverExplicitAsync([target], CancellationToken.None));
+            Assert.True(candidate.PublicUngatedVerified);
+            Assert.Equal(new string('b', 64), candidate.DeclaredSha256);
+        }
+        else
+        {
+            Assert.DoesNotContain(broad, candidate => candidate.RepoId == target);
+            var refused = await Assert.ThrowsAsync<ModelDiscoveryFetchException>(
+                () => provider.DiscoverExplicitAsync([target], CancellationToken.None));
+            Assert.Equal("invalid_feed", refused.Code);
+        }
+    }
+
     private sealed class CapacityTimelineProvider : IModelDiscoveryProvider, IExplicitModelDiscoveryProvider
     {
         internal bool CapacityLimited = true;

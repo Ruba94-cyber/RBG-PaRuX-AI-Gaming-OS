@@ -389,7 +389,12 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             }
             if (!response.IsSuccessStatusCode)
                 throw new ModelDiscoveryFetchException("http_error");
-            if (response.Content.Headers.ContentLength > maxBytes)
+            // This is a whole metadata GET, not a byte-range transfer. A syntactically
+            // complete JSON prefix from an unsolicited partial response is not a publisher pin.
+            if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.Contains("Content-Range"))
+                throw new ModelDiscoveryFetchException("invalid_feed");
+            long? advertisedLength = response.Content.Headers.ContentLength;
+            if (advertisedLength > maxBytes)
                 throw new ModelDiscoveryFetchException("response_too_large");
             await using Stream stream = await response.Content.ReadAsStreamAsync(timeout.Token);
             using var buffer = new MemoryStream();
@@ -405,6 +410,8 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 }
             }
             finally { ArrayPool<byte>.Shared.Return(block); }
+            if (advertisedLength.HasValue && buffer.Length != advertisedLength.Value)
+                throw new ModelDiscoveryFetchException("invalid_feed");
             buffer.Position = 0;
             return await JsonDocument.ParseAsync(buffer, cancellationToken: timeout.Token);
         }
