@@ -1,3 +1,9 @@
+## 2026-12-18 — Keep a rejected benchmark request from waiting on its body
+
+When response headers already establish a failed status, the campaign records the numeric code and a fixed inconclusive reason without asking the HTTP content for unbounded or sensitive diagnostic text. Redirect and success handling and winner rules are unchanged. Actual embedded transport with inert handlers: 15/15, independently replayed, versus 12/15 on the starting script; 267/267 cell and comparison regressions in the worker review. Real providers, same-host timing and hardware remain NOT RUN.
+
+Base `1da5f8a39`.
+
 ## 2026-12-18 — Keep keyboard shortcuts and Help handoff on their exact paths
 
 Only exact admitted Ctrl+N, Ctrl+M and F1 shell commands are claimed. Ctrl+M keeps the Gaming-only guard even if toggle visibility is stale. F1 cannot disturb an already-owned modal; the existing Help secondary action releases its own overlay first, then rechecks the original root and normal modal gate. Plain Close keeps its existing focus path. Source-linked handlers with inert controls and actual source wiring: 20/20, independently replayed; stale visible Gaming and failed-show retry reproduced against the earlier intermediate, and the old Help ordering fails two targeted checks with the new gate. Native keyboard, WinUI/FlaUI and 100/125/150 percent DPI acceptance remain NOT RUN.

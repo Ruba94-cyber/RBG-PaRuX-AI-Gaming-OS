@@ -499,7 +499,10 @@ public static class PaRuXCompetitiveHttpBench
                         }
                         if (!response.IsSuccessStatusCode)
                         {
-                            result.Error = "HTTP " + statusCode + ": " + (await response.Content.ReadAsStringAsync().ConfigureAwait(false));
+                            // The status already disqualifies this request. Do not consume an
+                            // unbounded error body after response headers or include it in evidence.
+                            result.InconclusiveReason = "configured benchmark target returned an HTTP error";
+                            result.Error = "HTTP " + statusCode + ": benchmark request failed";
                             result.EndToEndMs = watch.Elapsed.TotalMilliseconds;
                             return result;
                         }

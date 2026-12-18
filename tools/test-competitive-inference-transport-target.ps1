@@ -75,6 +75,18 @@ public static class PaRuXCompetitiveTargetFixture
             && body.Reads == 0;
     }
 
+    public static bool RefusesErrorWithoutReadingBody(int code)
+    {
+        var body = new ProbeContent();
+        var response = new HttpResponseMessage((System.Net.HttpStatusCode)code) { Content = body };
+        var result = Invoke(response);
+        return !result.Success && !result.Comparable && !result.VisibleTimingComplete
+            && result.ResponseModelEvidence == "missing" && result.WinnerCompletionTokens == 0
+            && result.Error == "HTTP " + code + ": benchmark request failed"
+            && result.InconclusiveReason == "configured benchmark target returned an HTTP error"
+            && body.Reads == 0;
+    }
+
     public static bool RetainsDirectReceipt()
     {
         string frames =
@@ -162,6 +174,9 @@ $cases = [ordered]@{
     '303 is inconclusive, and not read' = [PaRuXCompetitiveTargetFixture]::RefusesRedirect(303)
     '307 is inconclusive, and not read' = [PaRuXCompetitiveTargetFixture]::RefusesRedirect(307)
     '308 is inconclusive, and not read' = [PaRuXCompetitiveTargetFixture]::RefusesRedirect(308)
+    '400 cannot read or expose the failed response body' = [PaRuXCompetitiveTargetFixture]::RefusesErrorWithoutReadingBody(400)
+    '429 cannot read or expose the failed response body' = [PaRuXCompetitiveTargetFixture]::RefusesErrorWithoutReadingBody(429)
+    '503 cannot read or expose the failed response body' = [PaRuXCompetitiveTargetFixture]::RefusesErrorWithoutReadingBody(503)
     'direct exact receipt remains comparable' = [PaRuXCompetitiveTargetFixture]::RetainsDirectReceipt()
     'canonical UTF-8 body remains comparable' = [PaRuXCompetitiveTargetFixture]::ChecksBodyEncoding('utf8', $true)
     'UTF-8 preamble stays compatible' = [PaRuXCompetitiveTargetFixture]::ChecksBodyEncoding('utf8-bom', $true)
