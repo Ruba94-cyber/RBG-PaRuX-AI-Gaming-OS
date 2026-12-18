@@ -202,8 +202,8 @@ public sealed partial class ModelHubView
         WorkflowQueueIdentity core, string key, StartCandidateEvaluationJobRequest request, CancellationToken ct) =>
         MediaCheckpointsClient.SendReviewedAsync<SimpleCandidateEvaluation.StartReply>(core,
             "/api/v1/models/discovery/" + Uri.EscapeDataString(key) + "/evaluation-jobs", request, ct,
-            readConflict: true, maximumResponseBytes: SimpleCandidateEvaluation.MaximumStartResponseBytes, timeout: TimeSpan.FromSeconds(15),
-            readServiceUnavailable: SimpleCandidateEvaluation.ReadServiceUnavailableAsync);
+            maximumResponseBytes: SimpleCandidateEvaluation.MaximumStartResponseBytes, timeout: TimeSpan.FromSeconds(15),
+            readResponse: SimpleCandidateEvaluation.ReadStartResponseAsync);
 
     private static async Task<SimpleCandidateEvaluation.Capability?> CheckEvaluationOnlyCapabilityAsync(
         WorkflowQueueIdentity peer, CancellationToken ct)

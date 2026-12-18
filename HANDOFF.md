@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: bind evaluation start replies to HTTP status
+
+Simple and Trending share the exact start response parser. Only HTTP 202 with one canonical nonzero job ID is accepted; exact conflict and attested unavailable replies use separate refusal lanes. Malformed or ambiguous replies remain unconfirmed. Exact production transport and in-memory HTTP replay: 58/58 versus 48/58. Live Core, Windows, GPU and AUTO NOT RUN.
+
+Base `9e227eab9`.
+
 ## 2026-12-18 — STL from Chat: accept hundredths in build-volume inspection
 
 The local fit check accepts two decimal places with dot or comma, remains strict about grouping, preserves unrounded decisions for the two orientations and displays signed per-axis clearance. Source-linked comparison and real synthetic geometry: 27/27; the three new positive fit cases fail on the starting code. Native WinUI, slicer and printing NOT RUN.

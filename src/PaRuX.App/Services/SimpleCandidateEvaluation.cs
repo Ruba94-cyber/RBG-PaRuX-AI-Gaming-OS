@@ -30,10 +30,10 @@ internal sealed class SimpleCandidateEvaluation(GeneralChatCandidateReview candi
     }
     internal sealed record Outcome(Receipt? Accepted, string? KnownRefusal);
 
-    internal static async Task<StartReply> ReadServiceUnavailableAsync(HttpResponseMessage response, CancellationToken ct)
+    internal static async Task<StartReply> ReadStartResponseAsync(HttpResponseMessage response, CancellationToken ct)
     {
         var unconfirmed = new StartReply(null);
-        if (response.StatusCode != HttpStatusCode.ServiceUnavailable
+        if (response.StatusCode is not (HttpStatusCode.Accepted or HttpStatusCode.Conflict or HttpStatusCode.ServiceUnavailable)
             || response.Content.Headers.ContentLength is > MaximumStartResponseBytes
             || !string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
             return unconfirmed;
@@ -45,12 +45,15 @@ internal sealed class SimpleCandidateEvaluation(GeneralChatCandidateReview candi
             if (document.RootElement.ValueKind != JsonValueKind.Object) return unconfirmed;
             var properties = document.RootElement.EnumerateObject();
             if (!properties.MoveNext()) return unconfirmed;
-            JsonProperty error = properties.Current;
-            if (!error.NameEquals("error") || error.Value.ValueKind != JsonValueKind.String || properties.MoveNext())
-                return unconfirmed;
-            string? code = error.Value.GetString();
-            return code is "evaluation_history_unavailable" or "server_stopping"
-                ? new StartReply(null, code) { ConfirmedServiceRefusal = true }
+            JsonProperty property = properties.Current;
+            if (property.Value.ValueKind != JsonValueKind.String || properties.MoveNext()) return unconfirmed;
+            string? value = property.Value.GetString();
+            if (response.StatusCode == HttpStatusCode.Accepted)
+                return property.NameEquals("jobId") && IsCanonicalJobId(value) ? new StartReply(value) : unconfirmed;
+            if (!property.NameEquals("error")) return unconfirmed;
+            if (response.StatusCode == HttpStatusCode.Conflict) return new StartReply(null, value);
+            return value is "evaluation_history_unavailable" or "server_stopping"
+                ? new StartReply(null, value) { ConfirmedServiceRefusal = true }
                 : unconfirmed;
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
@@ -58,6 +61,9 @@ internal sealed class SimpleCandidateEvaluation(GeneralChatCandidateReview candi
             return unconfirmed;
         }
     }
+
+    private static bool IsCanonicalJobId(string? value) =>
+        Guid.TryParseExact(value, "N", out Guid id) && id != Guid.Empty && value == id.ToString("N");
 
     internal async Task<Outcome?> StartAsync(bool confirmed, Func<bool> stillCurrent,
         Func<WorkflowQueueIdentity?> observe,
@@ -104,7 +110,7 @@ internal sealed class SimpleCandidateEvaluation(GeneralChatCandidateReview candi
             or "candidate_evaluation_reviewed_pin_changed" or "candidate_provenance_unavailable"
             or GeneralChatPublisherPipeline.EvaluationRefusal))
             return new(null, reply.Error);
-        return reply.Error is null && Guid.TryParseExact(reply.JobId, "N", out Guid jobId) && jobId != Guid.Empty
+        return reply.Error is null && IsCanonicalJobId(reply.JobId)
             ? new(new Receipt(reply.JobId!, file.CandidateKey, Peer) { ReviewedCandidate = Candidate }, null)
             : new(null, null);
     }

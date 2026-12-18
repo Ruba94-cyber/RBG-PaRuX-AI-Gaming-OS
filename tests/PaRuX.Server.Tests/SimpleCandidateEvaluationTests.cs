@@ -120,6 +120,33 @@ public sealed class SimpleCandidateEvaluationTests
     }
 
     [Theory]
+    [InlineData(202, """{"jobId":"dddddddddddddddddddddddddddddddd"}""", true, null)]
+    [InlineData(409, """{"error":"evaluation_busy"}""", false, "evaluation_busy")]
+    [InlineData(409, """{"jobId":"dddddddddddddddddddddddddddddddd"}""", false, null)]
+    [InlineData(200, """{"jobId":"dddddddddddddddddddddddddddddddd"}""", false, null)]
+    [InlineData(202, """{"error":"evaluation_busy"}""", false, null)]
+    [InlineData(202, """{"JobId":"dddddddddddddddddddddddddddddddd"}""", false, null)]
+    [InlineData(202, """{"jobId":"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"}""", false, null)]
+    [InlineData(202, """{"jobId":"dddddddddddddddddddddddddddddddd","jobId":"dddddddddddddddddddddddddddddddd"}""", false, null)]
+    [InlineData(202, """{"jobId":"dddddddddddddddddddddddddddddddd","error":null}""", false, null)]
+    [InlineData(409, """{"error":"evaluation_busy","Error":"evaluation_busy"}""", false, null)]
+    [InlineData(409, """{"error":"evaluation_busy","jobId":null}""", false, null)]
+    [InlineData(409, """{"error":"evaluation_busy","confirmedServiceRefusal":true}""", false, null)]
+    [InlineData(503, """{"jobId":"dddddddddddddddddddddddddddddddd"}""", false, null)]
+    public async Task Start_status_and_unique_canonical_payload_must_agree(
+        int status, string json, bool accepted, string? refusal)
+    {
+        using var response = new HttpResponseMessage((HttpStatusCode)status)
+        { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };
+        var evaluation = new SimpleCandidateEvaluation(Candidate(), Peer);
+        var outcome = await evaluation.StartAsync(true, () => true, () => Peer, Supported,
+            (_, _, _, token) => SimpleCandidateEvaluation.ReadStartResponseAsync(response, token), default);
+        Assert.NotNull(outcome);
+        Assert.Equal(accepted ? Job : null, outcome.Accepted?.JobId);
+        Assert.Equal(refusal, outcome.KnownRefusal);
+    }
+
+    [Theory]
     [InlineData(503, "{\"error\":\"evaluation_history_unavailable\"}", "evaluation_history_unavailable")]
     [InlineData(503, "{\"error\":\"server_stopping\"}", "server_stopping")]
     [InlineData(409, "{\"error\":\"server_stopping\"}", null)]
@@ -138,7 +165,7 @@ public sealed class SimpleCandidateEvaluationTests
         { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };
         var operation = new SimpleCandidateEvaluation(Candidate(), Peer);
         var result = await operation.StartAsync(true, () => true, () => Peer, Supported,
-            (_, _, _, token) => SimpleCandidateEvaluation.ReadServiceUnavailableAsync(response, token), default);
+            (_, _, _, token) => SimpleCandidateEvaluation.ReadStartResponseAsync(response, token), default);
         Assert.NotNull(result);
         Assert.Null(result.Accepted);
         Assert.Equal(expected, result.KnownRefusal);
@@ -154,7 +181,7 @@ public sealed class SimpleCandidateEvaluationTests
             Content = new StringContent(new string(' ', leadingSpaces) + "{\"error\":\"server_stopping\"}",
                 System.Text.Encoding.UTF8, mediaType)
         };
-        var parsed = await SimpleCandidateEvaluation.ReadServiceUnavailableAsync(response, default);
+        var parsed = await SimpleCandidateEvaluation.ReadStartResponseAsync(response, default);
         Assert.False(parsed.ConfirmedServiceRefusal);
         Assert.Null(parsed.Error);
     }
@@ -178,7 +205,7 @@ public sealed class SimpleCandidateEvaluationTests
         {
             if (reason == "lost") throw new HttpRequestException("inert request lost");
             if (reason == "not_attested_503") return new(null, "server_stopping");
-            var reply = await SimpleCandidateEvaluation.ReadServiceUnavailableAsync(response, token);
+            var reply = await SimpleCandidateEvaluation.ReadStartResponseAsync(response, token);
             if (reason == "peer") current = Peer with { ProcessId = 42 };
             if (reason == "review") review = false;
             if (reason == "token") cancellation.Cancel();

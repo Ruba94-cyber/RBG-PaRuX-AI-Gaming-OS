@@ -792,7 +792,7 @@ public sealed class SimpleTrendingEvaluationCohortTests
         var file = Assert.IsType<GeneralChatCandidateReview>(fixture.Batch.Next);
         using var response = new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable)
         { Content = new StringContent("{\"error\":\"" + code + "\"}", System.Text.Encoding.UTF8, "application/json") };
-        fixture.AttestedRefusal = await SimpleCandidateEvaluation.ReadServiceUnavailableAsync(response, default);
+        fixture.AttestedRefusal = await SimpleCandidateEvaluation.ReadStartResponseAsync(response, default);
         Assert.Equal(code, await fixture.Batch.StartNextAsync(file, true, fixture.Ports, () => fixture.Owned, default));
         Assert.False(fixture.Batch.UnknownStart);
         Assert.False(fixture.Batch.Waiting);
