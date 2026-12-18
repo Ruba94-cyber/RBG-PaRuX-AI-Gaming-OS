@@ -42,7 +42,7 @@ public static class ChatTokenUsageParser
     {
         reported = default;
         if (string.IsNullOrWhiteSpace(dataJson)
-            || (!dataJson.Contains("\"usage\"", StringComparison.Ordinal)
+            || (!dataJson.Contains("\"usage\"", StringComparison.OrdinalIgnoreCase)
                 && !dataJson.Contains("\"timings\"", StringComparison.Ordinal)
                 && !dataJson.Contains("\\u", StringComparison.Ordinal)))
             return null;
@@ -53,7 +53,7 @@ public static class ChatTokenUsageParser
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
-            if (dataJson.Contains("\"usage\"", StringComparison.Ordinal)) reported = new(true, null, null, null);
+            if (dataJson.Contains("\"usage\"", StringComparison.OrdinalIgnoreCase)) reported = new(true, null, null, null);
             return null;
         }
     }
@@ -64,7 +64,7 @@ public static class ChatTokenUsageParser
     {
         reported = default;
         if (root.ValueKind != JsonValueKind.Object) return null;
-        if (!TryUniqueProperty(root, "usage", out JsonElement usage))
+        if (!TryUniqueProperty(root, "usage", out JsonElement usage, rejectCaseAlias: true))
         {
             reported = new(true, null, null, null);
             return null;
@@ -180,7 +180,8 @@ public static class ChatTokenUsageParser
     private static bool TryReportedCount(JsonElement obj, string name, out int? count)
     {
         count = null;
-        if (!obj.TryGetProperty(name, out JsonElement value)) return true;
+        if (!TryUniqueProperty(obj, name, out JsonElement value, rejectCaseAlias: true)) return false;
+        if (value.ValueKind == JsonValueKind.Undefined) return true;
         if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int number) || number < 0)
             return false;
         count = number;

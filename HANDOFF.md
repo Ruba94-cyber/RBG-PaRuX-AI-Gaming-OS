@@ -1,3 +1,9 @@
+## 2026-12-18 — Keep tokens unknown when a stream reports ambiguous usage aliases
+
+Distinguish a missing usage object from an alias-only or conflicting report. A contradictory usage envelope or count field neither hides the answer nor becomes trustworthy after a later canonical envelope in the same route. A different route retains its own accounting eligibility. Exact shared reader and bounded SSE replay: 55/55 cases, independently replayed, versus 50/55 on the starting sources. Native provider behavior, full build and Windows remain NOT RUN.
+
+Base `3883c74b8`.
+
 ## 2026-12-18 — Record paired Incognito exclusion from portable backups
 
 The V3 metadata-only operator checklist adds the actual Windows portable export pathway in an isolated synthetic profile after ordinary phone and Windows turns reach the desktop. Both ordinary controls must appear in the same test archive; observing a private turn from either origin fails even when a control is unavailable. Old records keep their findings but do not cover the added phase. Python CLI and fixtures: 12/12, independently replayed. The assessor neither opens an archive nor authenticates any observations. Real pairing, Windows export, archive inspection and restore remain NOT RUN.

@@ -342,6 +342,11 @@ public sealed class ChatReplyStreamReaderTests
     [InlineData("""{"usage":{"completion_tokens":"3"}}""")]
     [InlineData("""{"usage":false}""")]
     [InlineData("""{"usage":{"prompt_tokens":12},"\u0075sage":{"prompt_tokens":12}}""")]
+    [InlineData("""{"Usage":{"prompt_tokens":97}}""")]
+    [InlineData("""{"usage":{"prompt_tokens":12},"Usage":{"prompt_tokens":97}}""")]
+    [InlineData("""{"usage":{"prompt_tokens":12,"Prompt_Tokens":97}}""")]
+    [InlineData("""{"usage":{"Completion_Tokens":97}}""")]
+    [InlineData("""{"usage":{"completion_tokens":3,"Total_Tokens":97}}""")]
     public async Task Contradictory_or_malformed_reported_usage_is_not_rehabilitated_by_later_frames(string contradicted)
     {
         const string answer = """{"choices":[{"delta":{"content":"Keep the answer."}}]}""";

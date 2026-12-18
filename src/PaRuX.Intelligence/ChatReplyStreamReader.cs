@@ -178,7 +178,7 @@ public sealed class ChatReplyStreamReader(TextReader source)
     {
         usage = null;
         reported = default;
-        bool mentionsUsage = data.Contains("\"usage\"", StringComparison.Ordinal);
+        bool mentionsUsage = data.Contains("\"usage\"", StringComparison.OrdinalIgnoreCase);
         bool hasTelemetry = mentionsUsage || data.Contains("\"timings\"", StringComparison.Ordinal);
         bool escaped = data.Contains("\\u", StringComparison.Ordinal);
         if (!data.Contains("\"error\"", StringComparison.Ordinal)
