@@ -1524,7 +1524,8 @@ public static class OllamaCompatibilityEndpoints
         var metadata = new Dictionary<string, object>
         {
             ["name"] = alias,
-            ["model"] = Path.GetFileNameWithoutExtension(modelPath),
+            // Report the same reusable public model ID as /api/tags, not its private local filename.
+            ["model"] = alias,
             ["details"] = OllamaShowDetails.ForConfiguredRoute(modelPath, usesOnnxEmbedding: false).ToSparseListDetails()
         };
         try { metadata["size"] = new FileInfo(modelPath).Length; }

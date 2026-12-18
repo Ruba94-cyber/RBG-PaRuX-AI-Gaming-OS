@@ -42,7 +42,8 @@ public sealed class OllamaShowDetailsTests
         Assert.Equal(format, details.TryGetProperty("format", out var value) ? value.GetString() : null);
         Assert.Equal(catalog.GetProperty("details").GetRawText(), details.GetRawText());
         Assert.Equal("parux-fixture", row.GetProperty("name").GetString());
-        Assert.Equal(Path.GetFileNameWithoutExtension(fixtureName), row.GetProperty("model").GetString());
+        Assert.Equal(catalog.GetProperty("model").GetString(), row.GetProperty("model").GetString());
+        Assert.DoesNotContain(fixtureName.Split('.')[0], row.GetRawText(), StringComparison.OrdinalIgnoreCase);
         Assert.False(row.TryGetProperty("size", out _));
         Assert.False(row.TryGetProperty("size_vram", out _));
         Assert.DoesNotContain("non-existing-fixture-", row.GetRawText(), StringComparison.OrdinalIgnoreCase);

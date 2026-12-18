@@ -1,3 +1,9 @@
+## 2026-12-18 — Keep Ollama process identifiers aligned with their reusable alias
+
+The existing process response exposes the configured public alias consistently for name and model, as shown by the [Ollama process response contract](https://docs.ollama.com/api/ps). It does not expose a physical GGUF filename or infer VRAM, digest or expiry. Twelve scoped source-linked row cases passed vs nine on base, three complete C# files parsed cleanly and release-plan contracts passed 7/7. No native client, actual endpoint, model, network or Windows ran.
+
+Base `aa70d3114`.
+
 ## 2026-12-18 — Keep RAG Stop responsive during baseline retrieval
 
 The ordinary keyword path and managed baseline preserve cancellation through SQLite row observation, BM25 construction and scoring; already in-progress native work can settle. Stopword-only lexical queries return before corpus loading. Exact scoped source/SQLite and ranking checks passed 27/27 vs 18/27 on base with unchanged active scores. Whole C# files parsed cleanly and release-plan contracts passed 7/7. No actual provider, full Core or Windows-native acceptance ran.

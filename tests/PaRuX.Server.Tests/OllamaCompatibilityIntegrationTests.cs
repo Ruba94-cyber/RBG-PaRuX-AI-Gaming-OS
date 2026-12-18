@@ -134,7 +134,8 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
             File.WriteAllBytes(modelPath, new byte[7]);
             var row = OllamaCompatibilityEndpoints.DescribeRunningModel("local-default", modelPath);
             Assert.Equal("local-default", row["name"]);
-            Assert.Equal("fixture", row["model"]);
+            Assert.Equal("local-default", row["model"]);
+            Assert.DoesNotContain("fixture", JsonSerializer.Serialize(row), StringComparison.OrdinalIgnoreCase);
             Assert.Equal(7L, row["size"]);
             Assert.DoesNotContain("digest", row.Keys);
             Assert.DoesNotContain("expires_at", row.Keys);
