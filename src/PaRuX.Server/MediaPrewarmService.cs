@@ -155,9 +155,12 @@ public sealed class MediaPrewarmService
                 : "The prewarm was cancelled.";
             result = new PrewarmStatus("cancelled", reason, why, startedUtc, _hooks.UtcNow(), (long)watch.Elapsed.TotalMilliseconds);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            result = new PrewarmStatus("failed", reason, ex.Message, startedUtc, _hooks.UtcNow(), (long)watch.Elapsed.TotalMilliseconds);
+            // Unexpected launch errors can contain private paths or process
+            // output. The control-plane observation exposes a fixed outcome.
+            result = new PrewarmStatus("failed", reason, "The local media runtime could not be prewarmed.",
+                startedUtc, _hooks.UtcNow(), (long)watch.Elapsed.TotalMilliseconds);
         }
 
         MediaSwapTimings.Record("media-prewarm", watch.Elapsed, result.State + (reason.Length > 0 ? ", " + reason : string.Empty));

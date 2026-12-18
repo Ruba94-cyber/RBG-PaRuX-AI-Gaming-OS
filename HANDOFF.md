@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-13: keep private launch details out of prewarm status
+
+Unexpected synchronous and asynchronous ComfyUI prewarm failures now expose a fixed outcome; known launch outcomes, cooldown and timing remain unchanged. Actual service/coordinator with inert launches: 24/24 versus 22/24. Live launch, Windows, physical GPU and 4B eviction NOT RUN.
+
+Base `48c488f9f`.
+
 ## 2026-12-18 — BIC-16: bind evaluation start replies to HTTP status
 
 Simple and Trending share the exact start response parser. Only HTTP 202 with one canonical nonzero job ID is accepted; exact conflict and attested unavailable replies use separate refusal lanes. Malformed or ambiguous replies remain unconfirmed. Exact production transport and in-memory HTTP replay: 58/58 versus 48/58. Live Core, Windows, GPU and AUTO NOT RUN.

@@ -235,6 +235,30 @@ public sealed class MediaPrewarmServiceTests
         Assert.Contains("exited unexpectedly", service.Snapshot().Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Unexpected_prewarm_fault_exposes_a_fixed_failure_not_provider_details(bool synchronous)
+    {
+        const string privateDetail = "fixture runtime supplied a private location and diagnostic stdout";
+        var rig = new Rig();
+        var error = new IOException(privateDetail);
+        rig.Prewarm = (_, _) => synchronous ? throw error : Task.FromException<LocalAiProcessManager.RuntimeResult>(error);
+        MediaPrewarmService service = rig.Build();
+
+        service.Request("create-opened");
+        await service.WhenIdleForTests();
+        var result = service.Snapshot();
+
+        Assert.Equal("failed", result.State);
+        Assert.Equal("The local media runtime could not be prewarmed.", result.Message);
+        Assert.Equal("create-opened", result.Reason);
+        Assert.NotNull(result.FinishedUtc);
+        Assert.DoesNotContain(privateDetail, System.Text.Json.JsonSerializer.Serialize(result), StringComparison.Ordinal);
+        Assert.Equal("failed", service.Request("create-opened").State);
+        Assert.Equal(1, rig.PrewarmCalls);
+    }
+
     [Fact]
     public async Task Gaming_mode_starting_mid_prewarm_cancels_it_honestly()
     {
