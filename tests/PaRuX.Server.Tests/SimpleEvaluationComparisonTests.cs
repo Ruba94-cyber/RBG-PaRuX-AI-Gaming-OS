@@ -113,7 +113,10 @@ public sealed class SimpleEvaluationComparisonTests
     [InlineData("changed-job", 1, 0)]
     [InlineData("changed-workload", 1, 0)]
     [InlineData("changed-view", 1, 0)]
-    [InlineData("exact", 1, 1)]
+    [InlineData("changed-job-during-comparison", 2, 1)]
+    [InlineData("changed-workload-during-comparison", 2, 1)]
+    [InlineData("lost-owner-during-final-check", 2, 1)]
+    [InlineData("exact", 2, 1)]
     public async Task ConfirmedHandoffRechecksExactCompletedJobAndOnlyComparesItsPinnedFile(
         string condition, int expectedStatusReads, int expectedComparisons)
     {
@@ -135,7 +138,8 @@ public sealed class SimpleEvaluationComparisonTests
             // Round-trip the same summary shape used by the persisted/API receipt.
             status = System.Text.Json.JsonSerializer.Deserialize<CandidateEvaluationJobStatus>(
                 System.Text.Json.JsonSerializer.Serialize(status))!;
-            if (condition == "changed-view") owns = false;
+            if (condition == "changed-view" || condition == "lost-owner-during-final-check" && reads == 2)
+                owns = false;
             return Task.FromResult(status);
         }, (requests, _) =>
         {
@@ -144,6 +148,8 @@ public sealed class SimpleEvaluationComparisonTests
             Assert.Equal("a.gguf", request.ManagedFileName);
             Assert.Equal(receipt.CandidateKey, request.ReviewedPublisherSha256);
             Assert.Equal(256L, request.ReviewedPublisherSizeBytes);
+            if (condition == "changed-job-during-comparison") status.CompletedUtc = Now.AddSeconds(8);
+            if (condition == "changed-workload-during-comparison") status.PerformanceWorkloadVersion--;
             return Task.FromResult(new CandidateMeasuredShortlistRead("NoWinner", "quality_insufficient_runs",
                 [], null, null, null, null));
         }, false, default);

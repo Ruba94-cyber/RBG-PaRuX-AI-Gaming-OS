@@ -69,6 +69,11 @@ internal sealed record SimpleEvaluationComparison(SimpleCandidateEvaluation.Rece
             return null;
         var status = await CandidateUtilityReadFence.ReadAsync(readStatus, ct, ownsScope);
         if (Capture(Receipt, status, DateTime.UtcNow) != this) return null;
-        return await review.CompareAsync(true, ownsScope, compare, italian, ct);
+        string? summary = await review.CompareAsync(true, ownsScope, compare, italian, ct);
+        if (summary is null) return null;
+        // The shortlist reads saved evidence independently. Its response does not
+        // attest that the exact job attached to this review is still current.
+        var observedAfterComparison = await CandidateUtilityReadFence.ReadAsync(readStatus, ct, ownsScope);
+        return Capture(Receipt, observedAfterComparison, DateTime.UtcNow) == this ? summary : null;
     }
 }

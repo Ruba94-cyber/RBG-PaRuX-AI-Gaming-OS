@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: recheck the completed job before showing the shortlist
+
+A Simple comparison displays its result only after reobserving the exact completed evaluation and ownership scope following the shortlist read. This adds one bounded read-only status check and no dispatch or authority change. Exact source-linked comparison and cohort regressions: 200/200 versus 196/200. Live Core, Windows and GPU measurements NOT RUN.
+
+Base `2ec66133f`.
+
 ## 2026-12-18 — BIC-10: resolve Java static wildcard imports to the unique owner
 
 Java static on-demand imports now track their exact unambiguous owner type rather than member names; package wildcards remain excluded. An incremental topology-only refresh preserves entity IDs and manual links. Actual index and disposable SQLite test replay: 30/30 versus 29/30. Native editor, Java LSP, 50k benchmark and full build NOT RUN.
