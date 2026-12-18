@@ -1,3 +1,9 @@
+## 2026-12-18 — Same-chat comics: support standalone dialogue endings
+
+Literal comic ending edits accept matching straight, curly or angle quotation marks around one standalone sentence, and can revise that ending later in the same draft. The prefix and panels stay unchanged; embedded or multisentence final dialogue refuses. Exact source-linked command and saved suffix replay: 35/35 versus 30/35. Native Chat and rendering NOT RUN.
+
+Base `9ec8084ba`.
+
 ## 2026-12-18 — BIC-15: bound the portable backup manifest separately from data
 
 The shared ZIP guard caps declared and expanded manifest bytes at 64 KiB, including case aliases, and portable restore rechecks before deserializing. Bulk limits and backup format stay unchanged. Actual guard with disposable ZIP and existing focused tests: 9/9 versus 7/9. Native backup and restore, Windows and the large archive test NOT RUN.

@@ -366,13 +366,22 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
     {
         // Only an explicit sentence boundary followed by whitespace is usable.
         // Never split a single sentence or silently rewrite the whole narrative.
-        if (narrative.Length < 4 || narrative[^1] is not ('.' or '!' or '?')) return -1;
-        for (int i = narrative.Length - 2; i >= 1; i--)
+        if (narrative.Length < 4) return -1;
+        int quotedStart = -1;
+        char opener = OpeningQuoteFor(narrative[^1]);
+        if (opener != '\0')
+        {
+            quotedStart = narrative.LastIndexOf(opener, narrative.Length - 2);
+            if (quotedStart < 1 || !IsSingleSentence(narrative[quotedStart..])) return -1;
+        }
+        else if (narrative[^1] is not ('.' or '!' or '?')) return -1;
+        for (int i = quotedStart >= 0 ? quotedStart - 2 : narrative.Length - 2; i >= 1; i--)
         {
             if (narrative[i] is not ('.' or '!' or '?') || !IsSentenceSpace(narrative[i + 1])) continue;
             int start = i + 2;
             while (start < narrative.Length && IsSentenceSpace(narrative[start])) start++;
-            if (start == narrative.Length || !char.IsUpper(narrative[start]) || narrative[i - 1] is '.' or '!' or '?')
+            if (start == narrative.Length || (quotedStart >= 0 ? start != quotedStart : !char.IsUpper(narrative[start]))
+                || narrative[i - 1] is '.' or '!' or '?')
                 return -1;
             if (narrative[i] == '.')
             {
@@ -393,12 +402,28 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
     public static bool ValidReplacementEnding(string? value) =>
         IsSingleSentence(value) && value!.IndexOfAny(['\u2028', '\u2029']) < 0;
 
+    private static char OpeningQuoteFor(char closing) => closing switch
+    {
+        '”' => '“',
+        '»' => '«',
+        '"' => '"',
+        _ => '\0'
+    };
+
     private static bool IsSingleSentence(string? value)
     {
-        if (value is null || !ValidLine(value, MaximumEndingLength) || !char.IsUpper(value[0])
-            || value[^1] is not ('.' or '!' or '?')) return false;
-        for (int i = 0; i < value.Length - 1; i++)
-            if (value[i] is '.' or '!' or '?') return false;
+        if (value is null || !ValidLine(value, MaximumEndingLength)) return false;
+        ReadOnlySpan<char> sentence = value.AsSpan();
+        char opener = OpeningQuoteFor(sentence[^1]);
+        if (opener != '\0')
+        {
+            if (sentence.Length < 4 || sentence[0] != opener) return false;
+            sentence = sentence[1..^1];
+            if (sentence.IndexOfAny('"', '“', '”') >= 0 || sentence.IndexOfAny('«', '»') >= 0) return false;
+        }
+        if (!char.IsUpper(sentence[0]) || sentence[^1] is not ('.' or '!' or '?')) return false;
+        for (int i = 0; i < sentence.Length - 1; i++)
+            if (sentence[i] is '.' or '!' or '?') return false;
         return true;
     }
 

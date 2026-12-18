@@ -11,6 +11,10 @@ public sealed class ComicLiteralEndingTests
 {
     [Theory]
     [InlineData("Replace the comic ending: The keeper returns.", true)]
+    [InlineData("Replace the comic ending: “Come home!”", true)]
+    [InlineData("Sostituisci il finale del fumetto: «Torna a casa!»", true)]
+    [InlineData("Replace the comic ending: “Come home!»", false)]
+    [InlineData("Replace the comic ending: “Come home! Now.”", false)]
     [InlineData("Replace the comic ending : The keeper returns.", true)]
     [InlineData("Sostituisci il finale del fumetto\u202f: Il custode torna.", true)]
     [InlineData("Replace the comic ending： The keeper returns.", true)]
@@ -73,6 +77,22 @@ public sealed class ComicLiteralEndingTests
     [InlineData("The tide falls.\u2029The harbor falls quiet.")]
     public void Literal_edit_still_refuses_ambiguous_boundaries_and_vertical_separators(string narrative) =>
         Assert.Null(ComicEndingReplacement.Prepare(Draft() with { Narrative = narrative }, Ending));
+
+    [Theory]
+    [InlineData("“Come home!”")]
+    [InlineData("«Torna a casa!»")]
+    [InlineData("\"Come home!\"")]
+    public void Literal_edit_can_save_and_then_replace_a_standalone_dialogue_ending(string dialogue)
+    {
+        var original = Draft();
+        var spoken = Assert.IsType<ComicStoryDraft>(ComicEndingReplacement.Prepare(original, dialogue));
+        Assert.Equal(Opening + dialogue, spoken.Narrative);
+        var revised = Assert.IsType<ComicStoryDraft>(ComicEndingReplacement.Prepare(spoken, Ending));
+        Assert.Equal(Opening + Ending, revised.Narrative);
+        Assert.Equal(original.Panels, revised.Panels);
+        Assert.Null(ComicEndingReplacement.Prepare(original with { Narrative = dialogue }, Ending));
+        Assert.Null(ComicEndingReplacement.Prepare(original with { Narrative = "The keeper says, " + dialogue }, Ending));
+    }
 
     [Theory]
     [InlineData("exact", true)]
