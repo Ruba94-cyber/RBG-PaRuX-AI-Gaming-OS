@@ -1,3 +1,9 @@
+## 2026-12-18 — Normal Chat: replace only the comic ending
+
+The ordinary saved conversation accepts a bilingual literal final-sentence edit without adding a Story control or requiring inference. Local checkpoint validation binds the exact prior draft and permits only the new request and text revision, preserving previous material. Independent source-linked parser and suffix tests: 16/16; the six comparable parser cases were all red before. Native WinUI, actual UI checkpoint integration and rendering NOT RUN.
+
+Base `8c2e3e264`.
+
 ## 2026-12-18 — BIC-13: require valid transforms for selected-scene GLB dimensions
 
 Preview and conversion reject malformed transform component counts, nonfinite values, invalid unit rotations, nonaffine matrices and simultaneous matrix/TRS before presenting exact bounds for the selected scene. Independent source-linked preview and conversion replay: 49/49 versus 42/49 at the start. Native WinUI, renderer and save NOT RUN.

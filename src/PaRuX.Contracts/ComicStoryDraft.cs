@@ -386,6 +386,9 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
         return -1;
     }
 
+    public static bool ValidReplacementEnding(string? value) =>
+        IsSingleSentence(value) && value!.IndexOfAny(['\u2028', '\u2029']) < 0;
+
     private static bool IsSingleSentence(string? value)
     {
         if (value is null || !ValidLine(value, MaximumEndingLength) || !char.IsUpper(value[0])

@@ -170,12 +170,13 @@ public sealed partial class ChatSession
         int? reuseVisualIn = command.ReuseVisualPromptIn;
         int? insertCopiedCaption = command.InsertCopiedCaptionAfter;
         bool duplicatePanel = command.DuplicatePanelWithVisualChange;
+        bool replaceEnding = command.ReplaceEnding;
         bool OwnsDuplicateVisit() => ReferenceEquals(owner, Conversation) && ConversationRevision == ownerRevision
             && owner.Id == ownerId && !owner.IsIncognito && !IsBusy && !_characterIntake && !GamingManager.Current.IsActive;
         bool restorePanelField = command.RestorePanelFieldFromPrevious;
         bool fromChatPair = command.PairedImagePrompt is not null;
         pairedImagePrompt ??= command.PairedImagePrompt;
-        void Refuse(string text) => RecordStoryNotice(text, error: true, persist: !command.RequireSavedCharacter && !duplicatePanel && !reuseVisualIn.HasValue);
+        void Refuse(string text) => RecordStoryNotice(text, error: true, persist: !command.RequireSavedCharacter && !duplicatePanel && !reuseVisualIn.HasValue && !replaceEnding);
         if (IsBusy || _characterIntake || GamingManager.Current.IsActive || !PreparedReviewCurrent()) return false;
         bool DiscussionMatches() => discussionMode is null ? _comicDiscussion is null : MatchesComicDiscussion(discussionMode);
         if (owner.IsIncognito || incompatibleInput || !command.Valid || !DiscussionMatches())
@@ -189,6 +190,9 @@ public sealed partial class ChatSession
                 : restorePanelField
                 ? T("In a saved chat, use “Restore the previous caption for comic panel 2” or ask for its previous image description, without attachments or a skill.",
                     "In una chat salvata, usa «Ripristina la didascalia precedente della vignetta 2» oppure chiedi la descrizione precedente, senza allegati o skill.")
+                : replaceEnding
+                ? T("In a saved chat, use “Replace the comic ending: The keeper returns.” without attachments or a skill.",
+                    "In una chat salvata, usa «Sostituisci il finale del fumetto: Il custode torna.» senza allegati o skill.")
                 : command.ReplaceNarrative
                 ? T("In a saved chat, use “Replace the comic story text: Your new story” without attachments or a skill.",
                     "In una chat salvata, usa «Sostituisci il racconto del fumetto: Il tuo nuovo racconto» senza allegati o skill.")
@@ -269,6 +273,24 @@ public sealed partial class ChatSession
                 && parent.CharacterStoryLifecycleParentId == pinId && parent.CharacterReferenceDigest == digest;
         }
 
+        ComicStoryDraft? endingSnapshot = replaceEnding && draft is { Panels: { } endingPanels } && draft.IsValid(endingPanels.Length)
+            ? ComicStoryChat.CaptureRequestDraft(draft) : null;
+        ChatMessage? stagedEndingRevision = null;
+        bool OwnsEnding()
+        {
+            ChatMessage? latest = LatestComicDraft(owner);
+            if (!OwnsDuplicateVisit() || parent is null || parent.MessageId != parentId || !owner.Messages.Contains(parent)
+                || (!ReferenceEquals(parent, latest) && (stagedEndingRevision is null || !ReferenceEquals(stagedEndingRevision, latest)))
+                || !ReferenceEquals(parent.ComicStory, draft)
+                || !ReferenceEquals(_comicDiscussion, discussionMode)
+                || !ComicStoryChat.MatchesRequestDraft(parent.ComicStory, endingSnapshot)
+                || !ReferenceEquals(pin, ChatCharacterReferencePolicy.CurrentComicPin(owner)))
+                return false;
+            var (liveImage, liveDigest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
+            return liveImage?.Id == pinId && liveDigest == digest
+                && parent.CharacterStoryLifecycleParentId == pinId && parent.CharacterReferenceDigest == digest;
+        }
+
         bool matchesSavedCharacter = false;
         ComicStoryDraft? updated = preparedStoryChanges is not null ? preparedStoryChanges.ApplyTo(draft)
             : command.RequireSavedCharacter
@@ -278,6 +300,7 @@ public sealed partial class ChatSession
                 parent?.CharacterStoryLifecycleParentId, parent?.CharacterReferenceDigest, out matchesSavedCharacter)
             : restorePanelField
             ? ComicPreviousDraft.RestorePanelField(restoreCurrent, restorePrevious, command.Count, command.EditPanelField)
+            : replaceEnding ? ComicEndingReplacement.Prepare(endingSnapshot, command.Text)
             : command.ReplaceNarrative ? draft?.EditStoryText(ComicStoryTextField.Narrative, command.Text)
             : command.EditContinuity ? draft?.EditStoryText(ComicStoryTextField.Continuity, command.Text)
             : command.RenameTitle ? draft?.EditStoryText(ComicStoryTextField.Title, command.Text)
@@ -313,6 +336,9 @@ public sealed partial class ChatSession
             if (expectedDraft is null) Refuse(restorePanelField
                 ? T("The matching previous text for that panel could not be verified. No draft or image was changed.",
                     "Non è stato possibile verificare il testo precedente di quella vignetta. Nessuna bozza o immagine è cambiata.")
+                : replaceEnding
+                ? T("The current draft has no distinct final sentence to replace, or the new ending is not one different sentence. Nothing changed.",
+                    "La bozza non ha una frase finale distinta oppure il nuovo finale non è una singola frase diversa. Nessuna modifica effettuata.")
                 : command.ReplaceNarrative
                 ? T("The story text could not be replaced in the current draft. Nothing changed.",
                     "Il testo del racconto non può essere sostituito nella bozza corrente. Nessuna modifica effettuata.")
@@ -371,6 +397,9 @@ public sealed partial class ChatSession
                     $"Ripristinata solo la didascalia precedente della vignetta {command.Count}. Gli altri testi, la cronologia e le immagini sono rimasti invariati.")
                 : T($"Restored only the previous image description for panel {command.Count}. Other text, history and images were kept.",
                     $"Ripristinata solo la descrizione precedente della vignetta {command.Count}. Gli altri testi, la cronologia e le immagini sono rimasti invariati."))
+            : replaceEnding
+            ? T("Replaced only the final sentence. The opening, panels, previous draft and images were kept.",
+                "È cambiata solo la frase finale. L’inizio, le vignette, la bozza precedente e le immagini restano invariati.")
             : command.ReplaceNarrative
             ? T("Replaced only the story text. The previous draft and images were kept. The panels may no longer fit the story.",
                 "È cambiato solo il testo del racconto. La bozza precedente e le immagini sono rimaste invariate. Le vignette potrebbero non corrispondere al racconto.")
@@ -434,6 +463,8 @@ public sealed partial class ChatSession
                         $"Ripristina la didascalia precedente della vignetta {command.Count}.")
                     : T($"Restore the previous image description for comic panel {command.Count}.",
                         $"Ripristina la descrizione precedente della vignetta {command.Count}."))
+                : replaceEnding
+                ? T("Replace the comic ending: ", "Sostituisci il finale del fumetto: ") + command.Text
                 : command.ReplaceNarrative
                 ? T("Replace the comic story text: ", "Sostituisci il racconto del fumetto: ") + command.Text
                 : command.EditContinuity
@@ -528,6 +559,21 @@ public sealed partial class ChatSession
                     return false;
             }
 
+            HistoryStore.NamedStoryboardCheckpoint? endingCheckpoint = null;
+            if (replaceEnding)
+            {
+                endingCheckpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true);
+                if (endingCheckpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, endingCheckpoint)
+                    || !ComicStoryChat.MatchesRequestDraft(updated, ComicEndingReplacement.FromSaved(
+                        endingCheckpoint.Conversation, parentId!, command.Text))
+                    || !OwnsEnding())
+                {
+                    if (OwnsEnding()) Refuse(T("The saved ending could not be confirmed. Nothing changed.",
+                        "Non è stato possibile confermare il finale salvato. Nessuna modifica effettuata."));
+                    return false;
+                }
+            }
+
             HistoryStore.NamedStoryboardCheckpoint? visualCheckpoint = null;
             if (reuseVisualIn is { } visualAnchor)
             {
@@ -542,13 +588,17 @@ public sealed partial class ChatSession
                 }
             }
 
+            if (replaceEnding) stagedEndingRevision = revision;
             owner.Messages.Add(request);
             owner.Messages.Add(revision);
             bool saved = false;
             try
             {
                 if (PreparedReviewCurrent() && (!duplicatePanel || OwnsDuplicateVisit()))
-                    saved = reuseVisualIn is { } committedVisual
+                    saved = replaceEnding
+                        ? endingCheckpoint is not null && HistoryStore.SaveComicEndingReplacement(owner, endingCheckpoint, parentId!,
+                            command.Text, request.MessageId!, revision.MessageId!, OwnsEnding)
+                        : reuseVisualIn is { } committedVisual
                         ? visualCheckpoint is not null && HistoryStore.SaveComicVisualReuse(owner, visualCheckpoint, parentId!,
                             command.Count, committedVisual, command.Text, request.MessageId!, revision.MessageId!, OwnsVisualReuse)
                         : insertionCheckpoint is not null && insertCopiedCaption is { } committedAnchor
@@ -567,6 +617,8 @@ public sealed partial class ChatSession
             if (!saved)
             {
                 if (reuseVisualIn.HasValue && OwnsVisualReuse()) Refuse(VisualReuseRefusal());
+                if (replaceEnding && OwnsEnding()) Refuse(T("The saved ending could not be confirmed. Nothing changed.",
+                    "Non è stato possibile confermare il finale salvato. Nessuna modifica effettuata."));
                 return false;
             }
             if (discussionMode is not null && ReferenceEquals(_comicDiscussion, discussionMode))
@@ -587,9 +639,9 @@ public sealed partial class ChatSession
 
         try
         {
-            if ((duplicatePanel || reuseVisualIn.HasValue) && !OwnsDuplicateVisit()) return true;
+            if ((duplicatePanel || reuseVisualIn.HasValue || replaceEnding) && !OwnsDuplicateVisit()) return true;
             MessageAdded?.Invoke(request);
-            if (duplicatePanel || reuseVisualIn.HasValue ? OwnsDuplicateVisit() : ReferenceEquals(owner, Conversation))
+            if (duplicatePanel || reuseVisualIn.HasValue || replaceEnding ? OwnsDuplicateVisit() : ReferenceEquals(owner, Conversation))
             {
                 MessageAdded?.Invoke(revision);
                 if (discussionMode is not null) RaiseState();

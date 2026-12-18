@@ -336,3 +336,44 @@ internal static class ComicVisualReuse
         return ComicStoryChat.MatchesRequestDraft(draft, Prepare(prior.ComicStory, source, destination, direction));
     }
 }
+
+internal static class ComicEndingReplacement
+{
+    internal static ComicStoryDraft? Prepare(ComicStoryDraft? draft, string ending) =>
+        ComicStoryDraft.ValidReplacementEnding(ending) ? draft?.RewriteEnding(ending) : null;
+
+    private static bool Unique(Conversation owner, string id) =>
+        owner.Messages.Count(message => string.Equals(message.MessageId, id, StringComparison.OrdinalIgnoreCase)) == 1;
+
+    private static ChatMessage? ExactPredecessor(Conversation saved, string id) =>
+        !saved.IsIncognito && LocalStoryboardRenderArchive.IsCanonicalId(id) && Unique(saved, id)
+        && saved.Messages.LastOrDefault(message => message.Role == "assistant"
+            && message.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft
+            && ChatCharacterReferencePolicy.IsOwnedBy(saved, message)) is { IsStreaming: false, IsError: false } marker
+        && marker.MessageId == id ? marker : null;
+
+    internal static ComicStoryDraft? FromSaved(Conversation saved, string id, string ending) =>
+        Prepare(ExactPredecessor(saved, id)?.ComicStory, ending);
+
+    internal static bool MatchesSuffix(Conversation candidate, Conversation durable, string draftId,
+        string ending, string requestId, string revisionId)
+    {
+        if (candidate.IsIncognito || candidate.Id != durable.Id || ExactPredecessor(durable, draftId) is not { } prior
+            || !LocalStoryboardRenderArchive.IsCanonicalId(requestId) || !LocalStoryboardRenderArchive.IsCanonicalId(revisionId)
+            || requestId == revisionId || requestId == draftId || revisionId == draftId
+            || !Unique(candidate, requestId) || !Unique(candidate, revisionId) || candidate.Messages is not { Count: >= 2 } rows
+            || rows[^2] is not { Role: "user", IsStreaming: false, IsError: false, Attachments.Count: 0 } request
+            || request.MessageId != requestId || request.CharacterReferenceAction != ChatCharacterReferencePolicy.StoryComicDiscussion
+            || (request.Content != ComicStoryChat.ReplaceEndingEnglish + ": " + ending
+                && request.Content != ComicStoryChat.ReplaceEndingItalian + ": " + ending)
+            || !ChatCharacterReferencePolicy.IsOwnedBy(candidate, request)
+            || rows[^1] is not { Role: "assistant", IsStreaming: false, IsError: false, Attachments.Count: 0 } revision
+            || revision.MessageId != revisionId || revision.CharacterReferenceAction != ChatCharacterReferencePolicy.StoryComicDraft
+            || revision.CharacterStoryPromptEditId != draftId || !ChatCharacterReferencePolicy.IsOwnedBy(candidate, revision)
+            || revision.CharacterStoryLifecycleParentId != prior.CharacterStoryLifecycleParentId
+            || revision.CharacterReferenceDigest != prior.CharacterReferenceDigest || revision.ComicStoryBatchFields is not null
+            || revision.ComicStory is not { Panels: { } panels } draft || !draft.IsValid(panels.Length))
+            return false;
+        return ComicStoryChat.MatchesRequestDraft(draft, Prepare(prior.ComicStory, ending));
+    }
+}

@@ -515,7 +515,7 @@ namespace PaRuX.Services
                 && TrySendPrintableFollowUp(text) is { } printableFollowUp)
                 return printableFollowUp;
 
-            var comic = Conversation.IsIncognito ? ComicStoryChat.ParsePreviousPanelField(text)
+            var comic = Conversation.IsIncognito ? ComicStoryChat.ParseLiteralEnding(text) ?? ComicStoryChat.ParsePreviousPanelField(text)
                 ?? ComicStoryChat.ParseVisualPromptReuse(text)
                 ?? ComicStoryChat.ParseLiteralPanelPair(text) ?? ComicStoryChat.ParseDuplicatePanel(text)
                 ?? ComicStoryChat.ParseCaptionInsertion(text) : ComicStoryChat.Parse(text);

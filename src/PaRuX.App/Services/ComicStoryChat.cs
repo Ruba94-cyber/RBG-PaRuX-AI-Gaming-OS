@@ -6,11 +6,11 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null, bool RestorePreviousDraft = false, bool RenameTitle = false, bool EditContinuity = false, int? InsertAfter = null, bool ReplaceNarrative = false, int? SwapPanelWith = null, int? InsertBefore = null, int? CopyCaptionTo = null, bool SwapOnlyImagePrompts = false, bool RestorePanelFieldFromPrevious = false, string? PairedImagePrompt = null, bool SwapOnlyCaptions = false, int? InsertCopiedCaptionAfter = null, bool RequireSavedCharacter = false, bool DuplicatePanelWithVisualChange = false, int? ReuseVisualPromptIn = null)
+internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null, bool RestorePreviousDraft = false, bool RenameTitle = false, bool EditContinuity = false, int? InsertAfter = null, bool ReplaceNarrative = false, int? SwapPanelWith = null, int? InsertBefore = null, int? CopyCaptionTo = null, bool SwapOnlyImagePrompts = false, bool RestorePanelFieldFromPrevious = false, string? PairedImagePrompt = null, bool SwapOnlyCaptions = false, int? InsertCopiedCaptionAfter = null, bool RequireSavedCharacter = false, bool DuplicatePanelWithVisualChange = false, int? ReuseVisualPromptIn = null, bool ReplaceEnding = false)
 {
     internal bool RevisesText => ReviseEnding || ReviseNarrative || PanelRevision is not null;
     internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue || SwapPanelWith.HasValue || CopyCaptionTo.HasValue || ReuseVisualPromptIn.HasValue || InsertCopiedCaptionAfter.HasValue || PairedImagePrompt is not null || RemovePanel || AppendPanel;
-    internal bool RevisesSavedDraft => RevisesText || EditsPanels || RestorePreviousDraft || RenameTitle || EditContinuity || ReplaceNarrative;
+    internal bool RevisesSavedDraft => RevisesText || EditsPanels || RestorePreviousDraft || RenameTitle || EditContinuity || ReplaceNarrative || ReplaceEnding;
 }
 
 internal enum ComicDiscussionControl { None, Enter, Exit }
@@ -336,9 +336,30 @@ internal static class ComicStoryChat
             && to <= ComicStoryDraft.MaximumPanels && ComicVisualReuse.ValidDirection(change), ReuseVisualPromptIn: to);
     }
 
+    internal const string ReplaceEndingEnglish = "Replace the comic ending";
+    internal const string ReplaceEndingItalian = "Sostituisci il finale del fumetto";
+
+    internal static ComicStoryCommand? ParseLiteralEnding(string text)
+    {
+        text = text.Trim();
+        foreach (string prefix in new[] { ReplaceEndingEnglish, ReplaceEndingItalian })
+        {
+            if (text.Equals(prefix, StringComparison.OrdinalIgnoreCase)
+                || text.Equals(prefix + ".", StringComparison.OrdinalIgnoreCase))
+                return new(string.Empty, 0, false, false, ReplaceEnding: true);
+            if (!text.StartsWith(prefix + ":", StringComparison.OrdinalIgnoreCase)) continue;
+            if (text.Length > prefix.Length + ComicStoryDraft.MaximumEndingLength + 2)
+                return new(string.Empty, 0, false, false, ReplaceEnding: true);
+            string ending = text[(prefix.Length + 1)..].Trim();
+            return new(ending, 0, false, ComicStoryDraft.ValidReplacementEnding(ending), ReplaceEnding: true);
+        }
+        return null;
+    }
+
     internal static ComicStoryCommand? Parse(string text)
     {
         text = text.Trim();
+        if (ParseLiteralEnding(text) is { } replaceEnding) return replaceEnding;
         if (ParseVisualPromptReuse(text) is { } reuseVisual) return reuseVisual;
         if (ParsePreviousPanelField(text) is { } restoreField) return restoreField;
         string exact = text.EndsWith('.') ? text[..^1] : text;

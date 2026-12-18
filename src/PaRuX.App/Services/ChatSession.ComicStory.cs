@@ -32,7 +32,7 @@ public sealed partial class ChatSession
             ApplyLiteralComicPanelEdit(command, incompatibleInput, discussionMode);
             return;
         }
-        if (command.ReplaceNarrative)
+        if (command.ReplaceNarrative || command.ReplaceEnding)
         {
             ApplyLiteralComicPanelEdit(command, incompatibleInput, discussionMode);
             return;
