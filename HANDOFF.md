@@ -1,3 +1,9 @@
+## 2026-12-18 — Reject an obsolete signed update before transfer
+
+The existing download action authenticates the reviewed envelope first, then admits only a canonical ProductVersion strictly newer than the running application before staging or HTTP. This is separate from the elevated helper's check of the installation. Actual managed AppUpdateClient and signed-update sources with inert host collaborators: 9/9 scoped cases, independently replayed; the prior entry lacks the action-level guard. No real transfer, signing, MSI execution, elevation or Windows acceptance was run.
+
+Base `9127b6623`.
+
 ## 2026-12-18 — Keep a rejected benchmark request from waiting on its body
 
 When response headers already establish a failed status, the campaign records the numeric code and a fixed inconclusive reason without asking the HTTP content for unbounded or sensitive diagnostic text. Redirect and success handling and winner rules are unchanged. Actual embedded transport with inert handlers: 15/15, independently replayed, versus 12/15 on the starting script; 267/267 cell and comparison regressions in the worker review. Real providers, same-host timing and hardware remain NOT RUN.

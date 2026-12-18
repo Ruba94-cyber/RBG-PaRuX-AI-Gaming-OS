@@ -335,7 +335,9 @@ namespace PaRuX.Services
 
             SignedAppUpdateManifest manifest = SignedAppUpdateVerifier.RequireReviewedManifest(
                 release.SignedManifest, release.SignedEnvelopeJson, ReleaseTrustAnchor.PublicKeyPem);
-            string version = NormalizeVersion(manifest.Version);
+            // The signed envelope authenticates a release, not its applicability to
+            // this installation. Reject an obsolete review before any transfer or staging.
+            string version = RequireNewerMsiVersion(CurrentVersion, manifest.Version);
             string fileName = "PaRuX-" + version + "-win-x64.msi";
             string browserUrl = CurrentBrowserDownloads + version + "/" + fileName;
             string updateRoot = Path.Combine(
@@ -399,6 +401,17 @@ namespace PaRuX.Services
                 try { if (File.Exists(pendingPath)) File.Delete(pendingPath); } catch { }
                 throw;
             }
+        }
+
+        internal static string RequireNewerMsiVersion(string installedVersion, string signedVersion)
+        {
+            if (ReadStableMsiVersionTag(installedVersion) is not { } installed
+                || !string.Equals(installedVersion, installed, StringComparison.Ordinal)
+                || ReadStableMsiVersionTag(signedVersion) is not { } target
+                || !string.Equals(signedVersion, target, StringComparison.Ordinal)
+                || Version.Parse(target) <= Version.Parse(installed))
+                throw new InvalidDataException("The signed PaRuX update is not newer than the running installation.");
+            return target;
         }
 
         private static string? ReadStableMsiVersionTag(string? tag)
