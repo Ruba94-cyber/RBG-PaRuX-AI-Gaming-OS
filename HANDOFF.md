@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-08: index only verified PowerPoint speaker-note drawing owners
+
+Structured Office extraction now shares the existing checked drawing traversal for speaker notes, preserving visible authored text and omitting hidden or unverified pieces. A versioned prior projection requires rescan rather than being presented as current. Independent actual OpenXML SDK focused replay: 10/10 vs 8/10 exact base. Full SQLite migration, native Office and WinUI NOT RUN.
+
+Base `f1d9ff12f`.
+
 ## 2026-12-18 — Gaming: honor the VRAM release observation deadline
 
 A stalled async GPU probe no longer holds the verification wait open, and an observation after the deadline cannot certify VRAM release. Independent owner cancellation and final owned-process checks remain. Independent exact managed verifier replay: 14/14 vs 10/14 exact base. Native GPU/probing, actual orchestrator and gaming FPS acceptance NOT RUN.

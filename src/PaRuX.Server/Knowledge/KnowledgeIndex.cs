@@ -325,7 +325,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
     // require a rescan. Standalone ODF uses it without changing archive epochs.
     private const string PriorPresentationExtractorsSql =
         "'" + OpenDocumentExtractor.PriorName + "', '" + PriorPresentationExtractor + "', '" + PresentationExtractor.VisibilityOnlyName
-        + "', '" + LegacyPptExtractor.PriorName + "', '"
+        + "', '" + PresentationExtractor.LiveSlidesName + "', '" + LegacyPptExtractor.PriorName + "', '"
         + PriorEmlExtractor + "', '" + PriorMsgExtractor + "', '"
         + EmailExtractor.PriorAttachmentName + "', '" + MsgExtractor.PriorAttachmentName + "'";
 
@@ -340,7 +340,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
     private static string? VisibilityRefreshTarget(string? extractor, bool oldArchiveProjection) => oldArchiveProjection
         ? ArchiveExtractor.CurrentName : extractor switch
     {
-        PriorPresentationExtractor or PresentationExtractor.VisibilityOnlyName => PresentationExtractor.CurrentName,
+        PriorPresentationExtractor or PresentationExtractor.VisibilityOnlyName
+            or PresentationExtractor.LiveSlidesName => PresentationExtractor.CurrentName,
         OpenDocumentExtractor.PriorName => OpenDocumentExtractor.CurrentName,
         JsonExtractor.PriorName => JsonExtractor.CurrentName,
         WordExtractor.PriorName or WordExtractor.RevisionsOnlyName

@@ -82,7 +82,19 @@ internal static class PresentationSdkText
     internal static void WriteOwnedDrawingText(Ppt.Slide slide, StringBuilder output, int maxLength,
         ref bool truncated, ref bool unverifiedDrawing, CancellationToken ct)
     {
-        Ppt.CommonSlideData? common = OnlyChild<Ppt.CommonSlideData>(slide);
+        WriteOwnedDrawingTextFromPage(slide, output, maxLength, ref truncated, ref unverifiedDrawing, ct);
+    }
+
+    internal static void WriteOwnedNotesText(Ppt.NotesSlide notes, StringBuilder output, int maxLength,
+        ref bool truncated, ref bool unverifiedDrawing, CancellationToken ct)
+    {
+        WriteOwnedDrawingTextFromPage(notes, output, maxLength, ref truncated, ref unverifiedDrawing, ct);
+    }
+
+    private static void WriteOwnedDrawingTextFromPage(OpenXmlElement page, StringBuilder output, int maxLength,
+        ref bool truncated, ref bool unverifiedDrawing, CancellationToken ct)
+    {
+        Ppt.CommonSlideData? common = OnlyChild<Ppt.CommonSlideData>(page);
         Ppt.ShapeTree? tree = common == null ? null : OnlyChild<Ppt.ShapeTree>(common);
         if (tree != null)
             ReadDrawingGroup(tree, output, maxLength, 0, ref truncated, ref unverifiedDrawing, ct);

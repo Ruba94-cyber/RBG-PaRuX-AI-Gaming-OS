@@ -5,7 +5,6 @@ using System.Xml.Linq;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using PaRuX.Documents;
-using Draw = DocumentFormat.OpenXml.Drawing;
 using DocumentFormat.OpenXml.Spreadsheet;
 using SpreadsheetColumn = DocumentFormat.OpenXml.Spreadsheet.Column;
 using DocumentFormat.OpenXml.Wordprocessing;
@@ -427,7 +426,8 @@ internal sealed class WordExtractor : IDocumentExtractor
 internal sealed class PresentationExtractor : IDocumentExtractor
 {
     internal const string VisibilityOnlyName = "pptx-visible-slides-v2";
-    internal const string CurrentName = "pptx-verified-live-slides-v3";
+    internal const string LiveSlidesName = "pptx-verified-live-slides-v3";
+    internal const string CurrentName = "pptx-owned-slide-and-note-text-v4";
     public string Name => CurrentName;
     public bool CanHandle(string path) => Path.GetExtension(path).ToLowerInvariant() is ".pptx" or ".pptm";
 
@@ -450,23 +450,17 @@ internal sealed class PresentationExtractor : IDocumentExtractor
             bool drawingTruncated = false;
             PresentationSdkText.WriteOwnedDrawingText(slide, sb, remaining, ref drawingTruncated, ref unverifiedDrawing, ct);
             if (drawingTruncated) { truncated = true; break; }
-            var notes = part.NotesSlidePart?.NotesSlide?.Descendants<Draw.Text>();
-            bool wroteNoteHeading = false, notesLimited = false;
-            if (notes != null)
-                foreach (var note in notes)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    if (string.IsNullOrWhiteSpace(note.Text)) continue;
-                    int headingCost = wroteNoteHeading ? 0 : "[Notes]".Length + Environment.NewLine.Length;
-                    if ((long)headingCost + note.Text.Length + Environment.NewLine.Length > remaining - sb.Length)
-                    {
-                        notesLimited = true;
-                        break;
-                    }
-                    if (!wroteNoteHeading) { sb.AppendLine("[Notes]"); wroteNoteHeading = true; }
-                    sb.AppendLine(note.Text);
-                }
-            if (notesLimited) { truncated = true; break; }
+            if (part.NotesSlidePart?.NotesSlide is { } notes)
+            {
+                const string heading = "[Notes]";
+                int headingCost = heading.Length + Environment.NewLine.Length;
+                var noteText = new StringBuilder();
+                bool notesTruncated = false;
+                PresentationSdkText.WriteOwnedNotesText(notes, noteText, Math.Max(0, remaining - sb.Length - headingCost),
+                    ref notesTruncated, ref unverifiedDrawing, ct);
+                if (notesTruncated) { truncated = true; break; }
+                if (!string.IsNullOrWhiteSpace(noteText.ToString())) sb.AppendLine(heading).Append(noteText);
+            }
             string slideText = sb.ToString().TrimEnd();
             if (slideText.Length == 0) continue;
             if (total + slideText.Length > limits.MaxCharacters) { truncated = true; break; }

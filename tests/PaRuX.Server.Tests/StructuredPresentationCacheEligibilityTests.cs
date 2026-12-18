@@ -14,6 +14,7 @@ public sealed class StructuredPresentationCacheEligibilityTests : IDisposable
     [Theory]
     [InlineData("pptx", true, false)]
     [InlineData("pptx-visible-slides-v2", true, false)]
+    [InlineData("pptx-verified-live-slides-v3", true, false)]
     [InlineData("eml", true, false)]
     [InlineData("msg", true, false)]
     [InlineData("archive-visible-shapes-v5", false, true)]

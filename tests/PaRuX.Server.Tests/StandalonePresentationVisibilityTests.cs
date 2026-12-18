@@ -146,6 +146,49 @@ public sealed class StandalonePresentationVisibilityTests
         finally { Directory.Delete(temporary, recursive: true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Notes_use_only_verified_visible_drawing_owners(bool macroContainer)
+    {
+        using var root = new NotesFixtureFolder();
+        string path = Path.Combine(root.FullName, macroContainer ? "agenda.pptm" : "agenda.pptx");
+        using (var document = PresentationDocument.Create(path, macroContainer
+                   ? PresentationDocumentType.MacroEnabledPresentation : PresentationDocumentType.Presentation))
+        {
+            var deck = document.AddPresentationPart();
+            var slide = AddSlide(deck, "Slide opening.", "Current speaker note.", show: true);
+            var notesTree = slide.NotesSlidePart!.NotesSlide!.CommonSlideData!.ShapeTree!;
+            var visible = DrawingShape(6, "unused");
+            visible.TextBody!.RemoveAllChildren<A.Paragraph>();
+            visible.TextBody.Append(new A.Paragraph(new A.Run(new A.Text("Group ")),
+                new A.Run(new A.Text("speaker note."))));
+            notesTree.Append(DrawingShape(3, "Hidden speaker box.", hidden: true),
+                Group(4, hidden: true, DrawingShape(5, "Hidden speaker group.")),
+                Group(7, hidden: false, visible),
+                GraphicTable(8, "Verified note table.", "Covered note table.", hidden: false));
+            deck.Presentation = new P.Presentation(new P.SlideIdList(
+                new P.SlideId { Id = 256, RelationshipId = deck.GetIdOfPart(slide) }));
+        }
+
+        byte[] source = File.ReadAllBytes(path);
+        ExtractedDocument indexed = new PresentationExtractor().Extract(path, ExtractionLimits.Default, default);
+        var segment = Assert.Single(indexed.Segments);
+        Assert.Equal(1, segment.Position.Slide);
+        Assert.Equal(string.Join(Environment.NewLine, "Slide opening.", "[Notes]",
+            "Current speaker note.", "Group speaker note.", "Verified note table."), segment.Text);
+        Assert.DoesNotContain("speaker note", PresentationSdkText.ExtractWithoutNotes(path, 4096, default));
+        Assert.False(indexed.Truncated);
+        Assert.Equal(source, File.ReadAllBytes(path));
+    }
+
+    private sealed class NotesFixtureFolder : IDisposable
+    {
+        private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("parux-owned-notes-");
+        public string FullName => _root.FullName;
+        public void Dispose() => _root.Delete(recursive: true);
+    }
+
     [Fact]
     public async Task Authored_runs_and_break_reach_direct_structured_archive_and_exact_index_without_hidden_text()
     {
