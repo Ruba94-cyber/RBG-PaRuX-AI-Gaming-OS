@@ -50,13 +50,17 @@ namespace PaRuX.Services
                     else if (root.TryGetProperty("engine", out var engElem) && engElem.ValueKind == JsonValueKind.String)
                         model = engElem.GetString() ?? string.Empty;
 
-                    if (root.TryGetProperty("width", out var wElem) && wElem.TryGetInt32(out int wVal))
+                    if (root.TryGetProperty("width", out var wElem) && wElem.ValueKind == JsonValueKind.Number
+                        && wElem.TryGetInt32(out int wVal) && wVal > 0)
                         width = wVal;
-                    if (root.TryGetProperty("height", out var hElem) && hElem.TryGetInt32(out int hVal))
+                    if (root.TryGetProperty("height", out var hElem) && hElem.ValueKind == JsonValueKind.Number
+                        && hElem.TryGetInt32(out int hVal) && hVal > 0)
                         height = hVal;
-                    if (root.TryGetProperty("durationSeconds", out var durElem) && durElem.TryGetDouble(out double durVal))
+                    if (root.TryGetProperty("durationSeconds", out var durElem) && durElem.ValueKind == JsonValueKind.Number
+                        && durElem.TryGetDouble(out double durVal) && double.IsFinite(durVal) && durVal > 0)
                         duration = durVal;
-                    if (root.TryGetProperty("sizeBytes", out var szElem) && szElem.TryGetInt64(out long szVal))
+                    if (root.TryGetProperty("sizeBytes", out var szElem) && szElem.ValueKind == JsonValueKind.Number
+                        && szElem.TryGetInt64(out long szVal) && szVal >= 0)
                         sizeBytes = szVal;
 
                     if (root.TryGetProperty("mediaType", out var mtElem) && mtElem.ValueKind == JsonValueKind.String)

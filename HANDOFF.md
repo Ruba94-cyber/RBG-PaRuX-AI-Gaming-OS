@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-13: preserve independently valid Gallery metadata
+
+Invalid-type, negative or nonfinite artifact measurements no longer discard unrelated valid metadata or display an invalid number. Independent source-linked Gallery mapper replay: 5/5 versus 0/5 at the starting code. Native WinUI, file inspection and rendering NOT RUN.
+
+Base `a1b26820c`.
+
 ## 2026-12-18 — Corporate: audit revision-scoped indexing pause and resume
 
 Corporate audit recognizes the exact pause-run and resume-run route templates with fixed outcomes and no request data. Independent source-linked middleware and regressions: 14/14 versus 12/14 at the starting code. Full HTTP and Windows NOT RUN.
