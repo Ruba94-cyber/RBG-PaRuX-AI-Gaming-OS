@@ -1,3 +1,9 @@
+## 2026-12-18 — Keep a delayed workflow discard tied to its original visit
+
+A continuously visible, loaded workspace and originating button, exact root and same draft slot are required for an explicit discard. Hiding or unloading the origin permanently retires the pending prompt, even on return; reentrant clicks are refused while the prompt owns the button. The kept draft remains available for a fresh explicit review, and no saved workflow, Core request or dispatch changes. Actual extracted desktop handler with inert delayed confirmation: 8/8 versus 4/8 on the starting handler, plus 1/1 actual wiring test; independently replayed. Native WinUI and full build remain NOT RUN.
+
+Base `348454762`.
+
 ## 2026-12-18 — Bind the official GGUF review to current Internet and Gaming admission
 
 The official owner-only exact publisher file path now honors default-off Internet and binds one captured enabled period through publisher metadata, the initial and redirected HEAD checks, and final new job insertion. Reopening Internet after revocation cannot revive that review. New admission reobserves Gaming; already queued lifecycle and separate Corporate model-download authority are unchanged. Settings displays localized typed denial with a safe generic fallback, no raw error text. Exact extracted service/transfer methods with inert HTTP and peripheral fixtures: 25/25 independently replayed versus 17/25 exact starting behavior; nine additional typed-desktop parser checks. No external HTTP, real download, hardware, native Windows or AUTO changes. Exact SHA custody at Candidate Use remains held.

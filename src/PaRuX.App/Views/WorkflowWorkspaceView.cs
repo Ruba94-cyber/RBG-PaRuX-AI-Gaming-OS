@@ -156,22 +156,7 @@ namespace PaRuX.Views
             };
             var discardDraft = new Button { Content = T("Discard kept draft…", "Elimina la bozza conservata…") };
             AutomationProperties.SetAutomationId(discardDraft, "Workflows_DiscardKeptDraft_Button");
-            discardDraft.Click += async (_, _) =>
-            {
-                if (_keptEditorDraft is not { } kept || XamlRoot is not { } root) return;
-                var confirm = new ContentDialog
-                {
-                    Title = T("Discard the unsaved draft?", "Eliminare la bozza non salvata?"),
-                    Content = T("The kept text will be lost. Saved workflows are not changed.",
-                        "Il testo conservato andrà perso. I workflow salvati non cambiano."),
-                    PrimaryButtonText = T("Discard draft", "Elimina bozza"),
-                    CloseButtonText = T("Cancel", "Annulla"),
-                    DefaultButton = ContentDialogButton.Close, XamlRoot = root
-                };
-                if (await confirm.ShowAsync() == ContentDialogResult.Primary && IsLoaded
-                    && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root) && ReferenceEquals(_keptEditorDraft, kept))
-                    ReplaceKeptEditorDraft(kept, null);
-            };
+            discardDraft.Click += async (_, _) => await ConfirmDiscardKeptDraftAsync(discardDraft);
             var detachSuperseded = new Button
             {
                 Content = new TextBlock
@@ -2035,6 +2020,46 @@ namespace PaRuX.Views
                 "[\n  {\"name\":\"Inspect\",\"goal\":\"Inspect {{input}} for security-relevant behaviour\",\"role\":\"security\",\"dependsOnStepIndexes\":[]},\n"
                 + "  {\"name\":\"Report\",\"goal\":\"Report the security findings for {{input}}\",\"role\":\"documentation\",\"dependsOnStepIndexes\":[0]}\n]")
         };
+
+        private async Task ConfirmDiscardKeptDraftAsync(Button origin)
+        {
+            if (_keptEditorDraft is not { } kept || XamlRoot is not { } root) return;
+            bool retired = false;
+            bool OwnsPrompt() => !retired && IsLoaded && origin.IsLoaded && Visibility == Visibility.Visible
+                && ReferenceEquals(XamlRoot, root) && ReferenceEquals(origin.XamlRoot, root)
+                && ReferenceEquals(_keptEditorDraft, kept);
+            if (!origin.IsEnabled || !OwnsPrompt()) return;
+
+            void Retire(object sender, RoutedEventArgs args) => retired = true;
+            Unloaded += Retire;
+            origin.Unloaded += Retire;
+            long visibility = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible) retired = true;
+            });
+            origin.IsEnabled = false;
+            try
+            {
+                var confirm = new ContentDialog
+                {
+                    Title = T("Discard the unsaved draft?", "Eliminare la bozza non salvata?"),
+                    Content = T("The kept text will be lost. Saved workflows are not changed.",
+                        "Il testo conservato andrà perso. I workflow salvati non cambiano."),
+                    PrimaryButtonText = T("Discard draft", "Elimina bozza"),
+                    CloseButtonText = T("Cancel", "Annulla"),
+                    DefaultButton = ContentDialogButton.Close, XamlRoot = root
+                };
+                if (await confirm.ShowAsync() == ContentDialogResult.Primary && OwnsPrompt())
+                    ReplaceKeptEditorDraft(kept, null);
+            }
+            finally
+            {
+                Unloaded -= Retire;
+                origin.Unloaded -= Retire;
+                UnregisterPropertyChangedCallback(VisibilityProperty, visibility);
+                origin.IsEnabled = true;
+            }
+        }
 
         private bool ReplaceKeptEditorDraft(KeptEditorDraft? presented, KeptEditorDraft? replacement)
         {
