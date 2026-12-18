@@ -53,6 +53,44 @@ Windows-only Facts, without skips or substitute results, not just discovery. Phy
 acceptance, installer lifecycle, Android device checks, and signing are not
 covered by this runner. Keep raw TRX reports private.
 
+### Verify exact reviewed candidate selection (BIC-16)
+
+This is a manual native Windows check, separate from the combined runner and
+from the live discovery/benchmark campaign. **Today the candidate-specific
+digest-at-Use route is not implemented. Record this check as NOT RUN on that
+build; a successful generic local selection or prior download hash does not
+count.** Use this checklist only after the reviewed candidate route exists and
+the owner authorizes a disposable test profile. Keep AUTO off. Do not use the
+working profile, installed personal models or private history.
+
+1. Record the exact reviewed client and Core build revisions, the applicable
+   native runner status from [the read-only prerequisite check](get-acceptance-prerequisites.ps1),
+   and whether the profile is isolated. Start from a known synthetic baseline selection.
+   Use only a reviewed test candidate and private local fixtures. There is no
+   need to fetch new files or launch inference for this check.
+2. On compatible builds, open Model Hub and use **Use in Chat** for the exact
+   reviewed Standard candidate. Confirm that the route reports the matching
+   receipt and that reopening the routing preference shows only the intended
+   selection. Check ordinary generic local selection separately as a positive
+   control; it must not be used to retry a refused reviewed action.
+3. Exercise the dedicated acceptance fixtures for wrong reviewed bytes despite
+   matching metadata, unconfirmed file or path custody, and a conflicting
+   outstanding writer. For each, the reviewed action must refuse and the
+   persisted selection must remain unchanged. An unavailable fixture is NOT RUN,
+   not an inferred pass.
+4. Exercise cancellation and a newer Manual choice while verification is
+   pending. A stopped action must not change the stored preference; a delayed
+   result must not replace the newer Manual preference or appear as a successful
+   selection. Repeat with an older Core lacking the dedicated route: the reviewed
+   action must refuse, without sending a generic selection request.
+5. Record a separate PASS, FAIL, BLOCKED or NOT RUN for the positive selection,
+   generic control, each custody case, cancellation, newer Manual choice and
+   older-Core refusal. A status message alone is not evidence that the stored
+   preference stayed unchanged. Retain raw evidence only in the isolated local
+   profile; report only build revisions, case outcomes and fixed reason codes,
+   not file paths, hashes, candidate names, prompts or raw logs. No results
+   here establish live GPU speed, promotion, or release readiness.
+
 ### Verify Incognito on the paired Windows PC and Android device
 
 This is a separate physical acceptance check. The combined runner always

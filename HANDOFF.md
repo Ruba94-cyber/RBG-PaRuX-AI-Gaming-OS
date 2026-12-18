@@ -1,3 +1,9 @@
+## 2026-12-18 — BIC-16: document the exact reviewed candidate Windows acceptance gate
+
+The existing validation guide now separates exact reviewed selection from ordinary local selection and defines isolated positive, refusal, cancellation, superseding Manual choice and old-Core controls. It explicitly stops at NOT RUN until the dedicated route ships and gives metadata-only evidence guidance. Documentation only; native Windows, candidate custody, inference, promotion and AUTO NOT RUN.
+
+Base `da1832d59`.
+
 ## 2026-12-18 — BIC-13: bound memory during selection-only transcription review
 
 Reviewing a Create result for Speech now hashes the same admitted held file in chunks of at most 64 KiB, rather than loading up to 45 MiB just to discard it. Existing byte/EOF/visit checks and explicit transcription authorization remain. Independent exact managed contract replay: 16/16 vs 12/16 exact base. Native WinUI, audio decoding, local ASR and real output NOT RUN.
