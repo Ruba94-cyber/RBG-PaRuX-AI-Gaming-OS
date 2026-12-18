@@ -185,7 +185,7 @@ public sealed partial class RagStore
 
             RequireManagedIndexingIdle(cancellationToken, GamingActive);
             string text;
-            try { text = await DocumentTextExtractor.ExtractAsync(file, cancellationToken).ConfigureAwait(false); }
+            try { text = await DocumentTextExtractor.ExtractForRagAsync(file, cancellationToken).ConfigureAwait(false); }
             catch (OperationCanceledException) { throw; }
             catch { deferred++; continue; }
             RequireManagedIndexingIdle(cancellationToken, GamingActive);

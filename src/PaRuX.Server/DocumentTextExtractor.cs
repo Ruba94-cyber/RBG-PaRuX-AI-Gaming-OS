@@ -31,6 +31,14 @@ public static class DocumentTextExtractor
         return IsTextDocument(path) || extension is ".docx" or ".xlsx" or ".xlsm" or ".xls" or ".xlsb" or ".pptx";
     }
 
+    // RAG reads the existing current-content Word projection, not the VBA part.
+    // Other callers retain their existing document-format admission.
+    internal static bool CanExtractForRag(string path) => CanExtract(path)
+        || Path.GetExtension(path).Equals(".docm", StringComparison.OrdinalIgnoreCase);
+
+    internal static Task<string> ExtractForRagAsync(string path, CancellationToken ct) =>
+        Task.Run(() => Extract(path, ct, allowMacroWord: true), ct);
+
     public static Task<string> ExtractAsync(string path, CancellationToken ct) =>
         Task.Run(() => Extract(path, ct), ct);
 
@@ -39,13 +47,15 @@ public static class DocumentTextExtractor
     /// desktop-integration readers walking a folder of documents - would otherwise wrap a Task.Run
     /// only to block on it immediately.
     /// </summary>
-    public static string Extract(string path, CancellationToken ct)
+    public static string Extract(string path, CancellationToken ct) => Extract(path, ct, allowMacroWord: false);
+
+    private static string Extract(string path, CancellationToken ct, bool allowMacroWord)
     {
         ct.ThrowIfCancellationRequested();
         string extension = Path.GetExtension(path).ToLowerInvariant();
         string text;
         if (IsTextDocument(path)) text = ReadTextCapped(path);
-        else if (extension == ".docx") text = ExtractWord(path, ct);
+        else if (extension == ".docx" || (allowMacroWord && extension == ".docm")) text = ExtractWord(path, ct);
         else if (extension == ".pptx") text = PresentationSdkText.ExtractWithoutNotes(path, MaximumCharacters, ct);
         else if (extension is ".xls" or ".xlsx" or ".xlsm" or ".xlsb") text = ExtractWorkbook(path, ct);
         else throw new InvalidDataException("This document format is not supported.");

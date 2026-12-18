@@ -165,10 +165,62 @@ public sealed class WordRevisionProjectionTests : IDisposable
         Assert.Equal(original, File.ReadAllBytes(path));
     }
 
-    private static void WriteWord(string path)
+    [Fact]
+    public async Task Classic_rag_indexes_current_macro_enabled_word_content_without_broadening_other_readers()
     {
-        using var document = WordprocessingDocument.Create(path, DocumentFormat.OpenXml.WordprocessingDocumentType.Document);
+        string source = Directory.CreateDirectory(Path.Combine(_root, "source")).FullName;
+        string folder = Path.Combine(_root, "cache");
+        string path = Path.Combine(source, "sample.DOCM");
+        WriteWord(path, macroEnabled: true);
+        byte[] original = File.ReadAllBytes(path);
+        string digest = Convert.ToHexString(SHA256.HashData(original));
+        Assert.False(DocumentTextExtractor.CanExtract(path));
+        Assert.Throws<InvalidDataException>(() => DocumentTextExtractor.Extract(path, default));
+
+        RagStore NewStore() => new(new EmbeddingService(Path.Combine(_root, "unused-model")), null, folder);
+        var seed = NewStore();
+        string sourceId = seed.AddSource(source).Id;
+        await seed.IndexSourceAsync(sourceId, source, null, default);
+        Assert.Contains(seed.Retrieve("currentbody"), hit => hit.FilePath == path);
+        Assert.Empty(seed.Retrieve("deletedword"));
+        Assert.Empty(seed.Retrieve("explicitlyhidden"));
+        Assert.Empty(seed.Retrieve("macrofixtureonly"));
+        using var db = Open(Path.Combine(folder, "rag.db"));
+        Assert.Equal("docx-unresolved-alternates-omitted-v3:" + digest,
+            Select(db, "SELECT checksum FROM rag_documents WHERE file_path=$id;", path));
+        using (var command = db.CreateCommand())
+        {
+            command.CommandText = """
+                UPDATE rag_documents SET checksum=$hash WHERE file_path=$path;
+                UPDATE rag_chunks SET content='stalehidden' WHERE document_id=
+                    (SELECT id FROM rag_documents WHERE file_path=$path);
+                """;
+            command.Parameters.AddWithValue("$hash", digest);
+            command.Parameters.AddWithValue("$path", path);
+            command.ExecuteNonQuery();
+        }
+
+        var upgraded = NewStore();
+        Assert.Empty(upgraded.Retrieve("stalehidden"));
+        Assert.DoesNotContain(upgraded.GetEvaluationCorpus().Chunks, chunk => chunk.FilePath == path);
+        await upgraded.IndexSourceAsync(sourceId, source, null, default);
+        Assert.Contains(upgraded.Retrieve("movedhere"), hit => hit.FilePath == path);
+        Assert.Empty(upgraded.Retrieve("stalehidden"));
+        Assert.Equal(original, File.ReadAllBytes(path));
+    }
+
+    private static void WriteWord(string path, bool macroEnabled = false)
+    {
+        using var document = WordprocessingDocument.Create(path, macroEnabled
+            ? DocumentFormat.OpenXml.WordprocessingDocumentType.MacroEnabledDocument
+            : DocumentFormat.OpenXml.WordprocessingDocumentType.Document);
         var main = document.AddMainDocumentPart();
+        if (macroEnabled)
+        {
+            var vba = main.AddNewPart<VbaProjectPart>();
+            using var opaque = new MemoryStream(Encoding.UTF8.GetBytes("macrofixtureonly"));
+            vba.FeedData(opaque);
+        }
         using var source = new MemoryStream(Encoding.UTF8.GetBytes("""
             <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
               xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:inert-fixture">

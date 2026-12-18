@@ -34,7 +34,7 @@ public sealed partial class RagStore
     private const string DocxCachePrefix = "docx-unresolved-alternates-omitted-v3:";
     private const string XlsxCachePrefix = "xlsx-visible-cells-v2:";
     private static readonly string ReadableDocumentSql =
-        $"({ReadableDocumentKindSql(".pptx", PptxCachePrefix)} AND {ReadableDocumentKindSql(".docx", DocxCachePrefix)} AND {ReadableDocumentKindSql(".xlsx", XlsxCachePrefix)} AND {ReadableDocumentKindSql(".xlsm", XlsxCachePrefix)})";
+        $"({ReadableDocumentKindSql(".pptx", PptxCachePrefix)} AND {ReadableDocumentKindSql(".docx", DocxCachePrefix)} AND {ReadableDocumentKindSql(".docm", DocxCachePrefix)} AND {ReadableDocumentKindSql(".xlsx", XlsxCachePrefix)} AND {ReadableDocumentKindSql(".xlsm", XlsxCachePrefix)})";
 
     private static string ReadableDocumentKindSql(string extension, string prefix) =>
         $"(lower(substr(d.file_path, -5)) <> '{extension}' OR (" +
@@ -390,7 +390,7 @@ FROM rag_sources s ORDER BY s.added_utc DESC;"
             if (!HasChanged(sourceId, file, checksum)) continue;
 
             string text;
-            try { text = await DocumentTextExtractor.ExtractAsync(file, ct).ConfigureAwait(false); }
+            try { text = await DocumentTextExtractor.ExtractForRagAsync(file, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { throw; }
             catch { deferred++; continue; }
 
@@ -572,7 +572,7 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
     }
 
     private static List<string> ScanIndexableFiles(string folderPath, Action requireAdmission) =>
-        RagFolderScan.Scan(folderPath, requireAdmission, DocumentTextExtractor.CanExtract);
+        RagFolderScan.Scan(folderPath, requireAdmission, DocumentTextExtractor.CanExtractForRag);
 
     private void RemoveDeletedFiles(IndexingSource registration, IReadOnlyList<string> stillOnDisk, Action requireAdmission)
     {
@@ -1148,7 +1148,7 @@ WHERE s.enabled = 1 AND {ReadableDocumentSql};";
         string prefix = Path.GetExtension(filePath).ToLowerInvariant() switch
         {
             ".pptx" => PptxCachePrefix,
-            ".docx" => DocxCachePrefix,
+            ".docx" or ".docm" => DocxCachePrefix,
             ".xlsx" or ".xlsm" => XlsxCachePrefix,
             _ => string.Empty
         };

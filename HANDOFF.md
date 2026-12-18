@@ -1,3 +1,9 @@
+## 2026-12-18 — Read current Word DOCM content in local folder RAG
+
+Only the classic folder and existing managed-provider indexing path opt into reading the current Word projection of DOCM. Direct extraction and recipe allowlists do not broaden. Legacy raw rows are withheld from retrieval and evaluation until reindex; current visible text becomes searchable, removed/hidden content and an inert VBA part do not, and input bytes are unchanged. Actual linked RagStore and partials with SQLite and the Open XML SDK: 5/5 independently replayed versus 4/5 on the exact starting implementation. No real user files, macro execution, Office, native Windows, managed-model inference or complete build were run.
+
+Base `09d7620c3`.
+
 ## 2026-12-18 — Keep a known exhausted VRAM pool distinct from unknown capacity
 
 Optional preloads now respect a zero usable byte budget when the original pool is known positive. A reservation equal to or above that pool cannot admit optional warm models or a manual warm pin. The required model and prior raw-zero unknown fallback keep their existing behavior. Real managed planner and HotModelPoolCatalog build/preset cases with bounded temporary marker files: 12/12 independently replayed versus 9/12 on the starting planner. No GPU, loaded model, Windows or coordinated physical resource acceptance was run.
