@@ -93,8 +93,9 @@ fun MediaScreen(viewModel: JobsViewModel, container: AppContainer) {
             OwnedMediaTransport(owner.endpoint, owner.okHttp) { container.client.value === owner }
         }
     }
-    val completed = if (transport == null) emptyList()
-        else state.jobs.filter { it.status == "completed" && (it.asset != null || it.availability().message != null) }
+    val completed = remember(transport, state.jobs) {
+        if (transport == null) emptyList() else galleryCompletedResults(state.jobs)
+    }
     var viewingId by remember(transport) { mutableStateOf<String?>(null) }
 
     Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.media_title)) }) }) { padding ->
