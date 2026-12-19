@@ -104,6 +104,7 @@ namespace PaRuX.Views
                 {
                     RetireBackupRestoreReview();
                     _localSourceView.Retire();
+                    RetireRecommendedModelsRefresh();
                 }
             });
             Unloaded += (_, _) =>
@@ -113,6 +114,7 @@ namespace PaRuX.Views
                 RetireBackupRestoreReview();
                 RetireBackupExport();
                 _localSourceView.Retire();
+                RetireRecommendedModelsRefresh();
                 _consoleCurrentMonitorRevision++;
                 RetireBenchmarkTargetDisplay();
                 UnsubscribeFromTvConnectionObservation();
@@ -189,6 +191,7 @@ namespace PaRuX.Views
             if (!categories.Contains(_selectedSettingsCategory, StringComparer.Ordinal))
             {
                 if (_selectedSettingsCategory == "Data") _backupSnapshotDeletionCategoryVisit++;
+                if (_selectedSettingsCategory == "Models") RetireRecommendedModelsRefresh();
                 _selectedSettingsCategory = categories.FirstOrDefault() ?? "General";
             }
             foreach (string category in categories)
@@ -373,6 +376,7 @@ namespace PaRuX.Views
                 RetireBackupExport();
             }
             if (_selectedSettingsCategory == "Your PC apps" && category != "Your PC apps") _localSourceView.Retire();
+            if (_selectedSettingsCategory == "Models" && category != "Models") RetireRecommendedModelsRefresh();
             _selectedSettingsCategory = category;
             if (category != "Advanced")
                 _diagnosticRefresh?.Cancel();
@@ -5018,83 +5022,156 @@ namespace PaRuX.Views
         }
 
         private long _recommendedModelsRequest;
+        private CancellationTokenSource? _recommendedModelsRefresh;
 
-        // A hint only starts the existing repository review, never a download or promotion.
+        private bool CanReviewModelRecommendations() => Visibility == Visibility.Visible
+            && _selectedSettingsCategory == "Models" && !CorporateMode.IsActive;
+
+        private void RetireRecommendedModelsRefresh()
+        {
+            _recommendedModelsRequest++;
+            CancellationTokenSource? pending = _recommendedModelsRefresh;
+            _recommendedModelsRefresh = null;
+            try { pending?.Cancel(); }
+            catch (AggregateException) { /* Retired results cannot publish. */ }
+            if (RecommendedModelsRefreshButton != null) RecommendedModelsRefreshButton.IsEnabled = true;
+            if (RecommendedModelsRefreshStatus != null) RecommendedModelsRefreshStatus.Text = string.Empty;
+        }
+
+        private async void RefreshRecommendedModelsOnline_Click(object sender, RoutedEventArgs e)
+        {
+            if (!IsLoaded || !CanReviewModelRecommendations() || _recommendedModelsRefresh is not null || XamlRoot is not { } root) return;
+            long request = ++_recommendedModelsRequest;
+            using var lifetime = new CancellationTokenSource();
+            _recommendedModelsRefresh = lifetime;
+            RecommendedModelsRefreshButton.IsEnabled = false;
+            RecommendedModelsRefreshStatus.Text = T("Checking public model metadata when Internet is available…",
+                "Verifica dei metadati pubblici dei modelli se Internet è disponibile…");
+            bool OwnsVisit() => IsLoaded && CanReviewModelRecommendations() && ReferenceEquals(XamlRoot, root)
+                && request == _recommendedModelsRequest && ReferenceEquals(_recommendedModelsRefresh, lifetime)
+                && !lifetime.IsCancellationRequested;
+            try
+            {
+                var result = await RecommendationMetadataRefresh.RunAsync(OwnsVisit,
+                    () => !GamingManager.Current.IsActive && !CorporateMode.IsActive,
+                    async ct => (await InternetClient.Current.GetStatusIfRunningAsync(ct)).Enabled,
+                    ModelDownloadClient.Current.RefreshDiscoveryAsync,
+                    ModelDownloadClient.Current.GetAdviceForThisPcAsync, lifetime.Token);
+                if (!OwnsVisit()) return;
+                RecommendedModelsList.Children.Clear();
+                RenderRecommendedModels(result.Advice);
+                RecommendedModelsRefreshStatus.Text = result.Outcome switch
+                {
+                    RecommendationMetadataRefreshOutcome.Fresh =>
+                        T("Recommendations updated from the latest confirmed check.", "Consigli aggiornati con l’ultima verifica confermata."),
+                    RecommendationMetadataRefreshOutcome.Partial =>
+                        T("Only part of public discovery refreshed. Some models may be missing.", "Ricerca pubblica aggiornata solo in parte. Alcuni modelli potrebbero mancare."),
+                    RecommendationMetadataRefreshOutcome.CheckedRecently =>
+                        T("Checked recently. No new request; showing saved advice.", "Controllo recente. Nessuna nuova richiesta; mostro i consigli salvati."),
+                    _ => T("No new online metadata confirmed. Showing existing advice.",
+                        "Nessun nuovo metadato online confermato. Mostro i consigli disponibili.")
+                };
+            }
+            catch (OperationCanceledException) when (!OwnsVisit()) { }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Log.Write("Explicit model recommendation refresh failed: " + ex.GetType().Name);
+                if (OwnsVisit())
+                    RecommendedModelsRefreshStatus.Text = T("The updated advice could not be confirmed.",
+                        "Impossibile confermare i consigli aggiornati.");
+            }
+            finally
+            {
+                if (ReferenceEquals(_recommendedModelsRefresh, lifetime))
+                {
+                    _recommendedModelsRefresh = null;
+                    RecommendedModelsRefreshButton.IsEnabled = true;
+                }
+            }
+        }
+
+        // Passive Settings loads read local advice only.
         private async Task RefreshRecommendedModelsAsync()
         {
-            if (RecommendedModelsList == null) return;
+            if (RecommendedModelsList == null || !CanReviewModelRecommendations() || _recommendedModelsRefresh is not null) return;
             long request = ++_recommendedModelsRequest;
             RecommendedModelsList.Children.Clear();
             try
             {
                 FirstModelAdvice advice = await ModelDownloadClient.Current.GetAdviceForThisPcAsync(CancellationToken.None);
-                if (request != _recommendedModelsRequest) return;
-                DateTime utcNow = DateTime.UtcNow;
-                bool italian = UiText.IsItalian;
-                FirstModelCandidate[] hints = FirstModelRecommendationPresenter.PickDiscoveryHints(advice, utcNow);
-                string? saved = FirstModelRecommendationPresenter.SavedDiscoveryDate(advice, italian, utcNow);
-                string status = advice.OfflineMode
-                    ? T("Offline. ", "Offline. ") + (saved ?? T(
-                        "No verified date for saved discovery; the cards below, if any, are examples.",
-                        "Nessuna data verificata per la ricerca salvata: le eventuali schede qui sotto sono esempi."))
-                    : saved ?? T("No verified discovery date. Refresh discovery in Model Hub.",
-                        "Nessuna data verificata per la ricerca. Aggiorna la ricerca nel Model Hub.");
-                if (hints.Length == 0 && saved is not null)
-                    status += advice.OfflineMode
-                        ? T(" No compatible option in the saved discovery.", " Nessuna opzione compatibile nella ricerca salvata.")
-                        : T(" No option had both current publisher evidence and a compatible setup. Refresh discovery in Model Hub.",
-                            " Nessuna opzione ha sia dati recenti del publisher sia una configurazione compatibile. Aggiorna la ricerca nel Model Hub.");
-                var discoveryStatus = new TextBlock { Text = status, TextWrapping = TextWrapping.Wrap };
-                ApplyCaptionStyle(discoveryStatus);
-                RecommendedModelsList.Children.Add(discoveryStatus);
-
-                foreach (FirstModelCandidate hint in hints)
-                {
-                    RecommendedModel rec = hint.Model;
-                    var card = new StackPanel { Spacing = 2, Margin = new Thickness(0, 0, 0, 4) };
-                    var titleRow = new Grid { ColumnSpacing = 8 };
-                    titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                    titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    var title = new TextBlock { Text = rec.Title + "  ·  " + rec.Category };
-                    ApplyBodyStrongStyle(title);
-                    Grid.SetColumn(title, 0);
-                    titleRow.Children.Add(title);
-                    var findButton = new Button { Content = T("Review on Hugging Face", "Verifica su Hugging Face"), IsEnabled = !advice.OfflineMode };
-                    findButton.Click += (s, e2) =>
-                    {
-                        ModelSearchBox.Text = rec.HuggingFaceRepoId;
-                        _ = RunModelSearchAsync(rec.HuggingFaceRepoId);
-                    };
-                    Grid.SetColumn(findButton, 1);
-                    titleRow.Children.Add(findButton);
-                    card.Children.Add(titleRow);
-
-                    string fitNote = hint.Suitability switch
-                    {
-                        "FitsOnGpu" => T("Estimated to fit on your graphics card", "Compatibilità stimata con la scheda video"),
-                        "SplitWithRam" => T("Estimated to fit using graphics and system memory", "Compatibilità stimata con memoria video e di sistema"),
-                        _ => T("Estimated to fit on CPU", "Compatibilità stimata su CPU")
-                    };
-                    var fitLabel = new TextBlock { Text = rec.ApproxParams + "  ·  " + (rec.ChosenQuant ?? rec.QuantHint) + "  ·  " + fitNote, TextWrapping = TextWrapping.Wrap };
-                    ApplyCaptionStyle(fitLabel);
-                    card.Children.Add(fitLabel);
-
-                    var description = new TextBlock { Text = rec.Description, TextWrapping = TextWrapping.Wrap };
-                    ApplyCaptionStyle(description);
-                    card.Children.Add(description);
-
-                    RecommendedModelsList.Children.Add(card);
-                }
+                if (request != _recommendedModelsRequest || !CanReviewModelRecommendations()) return;
+                RenderRecommendedModels(advice);
             }
             catch (Exception ex)
             {
                 Log.Write("RefreshRecommendedModelsAsync failed: " + ex.GetType().Name);
-                if (request == _recommendedModelsRequest)
+                if (request == _recommendedModelsRequest && CanReviewModelRecommendations())
                     RecommendedModelsList.Children.Add(new TextBlock
                     {
                         Text = T("Model advice is unavailable.", "Consigli sui modelli non disponibili."),
                         TextWrapping = TextWrapping.Wrap
                     });
+            }
+        }
+
+        // A hint only starts the existing repository review, never a download or promotion.
+        private void RenderRecommendedModels(FirstModelAdvice advice)
+        {
+            DateTime utcNow = DateTime.UtcNow;
+            bool italian = UiText.IsItalian;
+            FirstModelCandidate[] hints = FirstModelRecommendationPresenter.PickDiscoveryHints(advice, utcNow);
+            string? saved = FirstModelRecommendationPresenter.SavedDiscoveryDate(advice, italian, utcNow);
+            string status = advice.OfflineMode
+                ? T("Offline. ", "Offline. ") + (saved ?? T(
+                    "No verified date for saved discovery; the cards below, if any, are examples.",
+                    "Nessuna data verificata per la ricerca salvata: le eventuali schede qui sotto sono esempi."))
+                : saved ?? T("No verified discovery date. Use Check Hugging Face and update.",
+                    "Nessuna data verificata per la ricerca. Usa Controlla Hugging Face e aggiorna.");
+            if (hints.Length == 0 && saved is not null)
+                status += advice.OfflineMode
+                    ? T(" No compatible option in the saved discovery.", " Nessuna opzione compatibile nella ricerca salvata.")
+                    : T(" No option had both current publisher evidence and a compatible setup. Use Check Hugging Face and update.",
+                        " Nessuna opzione ha sia dati recenti del publisher sia una configurazione compatibile. Usa Controlla Hugging Face e aggiorna.");
+            var discoveryStatus = new TextBlock { Text = status, TextWrapping = TextWrapping.Wrap };
+            ApplyCaptionStyle(discoveryStatus);
+            RecommendedModelsList.Children.Add(discoveryStatus);
+
+            foreach (FirstModelCandidate hint in hints)
+            {
+                RecommendedModel rec = hint.Model;
+                var card = new StackPanel { Spacing = 2, Margin = new Thickness(0, 0, 0, 4) };
+                var titleRow = new Grid { ColumnSpacing = 8 };
+                titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var title = new TextBlock { Text = rec.Title + "  ·  " + rec.Category };
+                ApplyBodyStrongStyle(title);
+                Grid.SetColumn(title, 0);
+                titleRow.Children.Add(title);
+                var findButton = new Button { Content = T("Review on Hugging Face", "Verifica su Hugging Face"), IsEnabled = !advice.OfflineMode };
+                findButton.Click += (s, e2) =>
+                {
+                    ModelSearchBox.Text = rec.HuggingFaceRepoId;
+                    _ = RunModelSearchAsync(rec.HuggingFaceRepoId);
+                };
+                Grid.SetColumn(findButton, 1);
+                titleRow.Children.Add(findButton);
+                card.Children.Add(titleRow);
+
+                string fitNote = hint.Suitability switch
+                {
+                    "FitsOnGpu" => T("Estimated to fit on your graphics card", "Compatibilità stimata con la scheda video"),
+                    "SplitWithRam" => T("Estimated to fit using graphics and system memory", "Compatibilità stimata con memoria video e di sistema"),
+                    _ => T("Estimated to fit on CPU", "Compatibilità stimata su CPU")
+                };
+                var fitLabel = new TextBlock { Text = rec.ApproxParams + "  ·  " + (rec.ChosenQuant ?? rec.QuantHint) + "  ·  " + fitNote, TextWrapping = TextWrapping.Wrap };
+                ApplyCaptionStyle(fitLabel);
+                card.Children.Add(fitLabel);
+
+                var description = new TextBlock { Text = rec.Description, TextWrapping = TextWrapping.Wrap };
+                ApplyCaptionStyle(description);
+                card.Children.Add(description);
+
+                RecommendedModelsList.Children.Add(card);
             }
         }
 

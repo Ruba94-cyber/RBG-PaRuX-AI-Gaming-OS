@@ -1966,7 +1966,11 @@
 
                         <TextBlock Text="Recommended models" loc:Loc.ItText="Modelli consigliati" Style="{StaticResource PaRuXBodyStrongTextStyle}" Margin="0,8,0,0" />
                         <TextBlock TextWrapping="Wrap" Style="{StaticResource PaRuXCaptionTextStyle}"
-                            Text="Not sure what to download? These are current, well-regarded models for common use cases, rated against your own hardware." loc:Loc.ItText="Non sai cosa scaricare? Ecco modelli attuali e apprezzati per i casi d&#x27;uso più comuni, valutati sul tuo hardware." />
+                            Text="Review model options rated against this PC. Check public metadata on Hugging Face before re-ranking; no weights are downloaded and no evaluation starts." loc:Loc.ItText="Esamina le opzioni valutate per questo PC. Controlla i metadati pubblici su Hugging Face prima di aggiornare i consigli: non vengono scaricati pesi né avviate valutazioni." />
+                        <Button x:Name="RecommendedModelsRefreshButton" AutomationProperties.AutomationId="Settings_RecommendedModels_Refresh_Button"
+                            Click="RefreshRecommendedModelsOnline_Click" Content="Check Hugging Face and update" loc:Loc.ItContent="Controlla Hugging Face e aggiorna" />
+                        <TextBlock x:Name="RecommendedModelsRefreshStatus" TextWrapping="Wrap" Style="{StaticResource PaRuXCaptionTextStyle}"
+                            AutomationProperties.AutomationId="Settings_RecommendedModels_Refresh_Status" />
                         <StackPanel x:Name="RecommendedModelsList" Spacing="8" />
 
                         <TextBlock Text="Search Hugging Face" loc:Loc.ItText="Cerca su Hugging Face" Style="{StaticResource PaRuXBodyStrongTextStyle}" Margin="0,8,0,0" />

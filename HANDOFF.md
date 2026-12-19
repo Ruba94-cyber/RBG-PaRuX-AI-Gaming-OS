@@ -1,3 +1,9 @@
+## 2026-12-20 — Refresh public metadata before explicit Settings advice
+
+Actual linked recommendation coordinator, model discovery Contracts and xUnit passed 16/16, including scope retirement, sequence, cooldown, denied/offline access and matching observation. The changed Settings XAML parsed and its exact source wiring was verified. The baseline has no explicit Settings advice refresh lane. No native Windows, WinUI, Hugging Face or model evaluation was run.
+
+Base `8acb04d`.
+
 ## 2026-12-20 — Budget broad discovery for the full Core observation window
 
 Actual extracted client with inert transport passed 9/9 versus 7/9, and linked receipt/route source tests passed 15/15 versus 14/15 on the exact original baseline. The dedicated client preserves the control-plane handler, cancellation and no retry; no live socket timing, publisher, Windows or model activity was tested.
