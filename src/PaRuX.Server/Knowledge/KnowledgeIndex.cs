@@ -21,6 +21,7 @@ public sealed record KnowledgeHit(long ChunkId, string FilePath, string FileName
 {
     public bool IsPreviousIndexedVersion { get; init; }
 
+    internal string? IndexedSourceId { get; init; }
     internal long IndexedFileId { get; init; }
     internal string? IndexedFileHash { get; init; }
     internal long? IndexedChunkOrdinal { get; init; }
@@ -2498,6 +2499,7 @@ FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.id=$i" + A
         hits[chunkId] = new KnowledgeHit(chunkId, r.GetString(7), r.GetString(8), r.GetString(0), pos, score, label)
         {
             IsPreviousIndexedVersion = r.GetInt64(11) != 0,
+            IndexedSourceId = r.GetString(9),
             IndexedFileId = r.GetInt64(12),
             IndexedFileHash = r.GetString(13),
             IndexedChunkOrdinal = r.GetInt64(14),

@@ -281,7 +281,7 @@ public sealed partial class KnowledgeJobService : IDisposable
         && string.Equals(sourceId, sourceId.Trim(), StringComparison.Ordinal) && !sourceId.Any(char.IsControl);
 
     internal IReadOnlyList<KnowledgeHit>? SearchEnabledSources(string query, KnowledgeSearchMode mode, int topK, CancellationToken ct)
-        => _sources.WithEnabledDocumentSources(ids => Index.Search(query, mode, Math.Clamp(topK, 1, 50), ids, ct), ct);
+        => _sources.WithEnabledDocumentSearch(ids => Index.Search(query, mode, Math.Clamp(topK, 1, 50), ids, ct), ct);
 
     /// <summary>Single-source lookup; null means that exact scope cannot be used,
     /// never that the caller should fall back to the full index.</summary>
@@ -311,11 +311,7 @@ public sealed partial class KnowledgeJobService : IDisposable
         foreach (var hit in hits)
         {
             // A retained projection from a different registered root must not be published.
-            if (!Path.IsPathFullyQualified(hit.FilePath)) return null;
-            string relative = Path.GetRelativePath(folder, hit.FilePath);
-            if (relative is "." or ".." || Path.IsPathRooted(relative)
-                || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-                || relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal)) return null;
+            if (!RagStore.IsDocumentProjectionInside(folder, hit.FilePath)) return null;
         }
         return hits;
     }
@@ -784,7 +780,7 @@ public static class KnowledgeEndpoints
             if (string.IsNullOrWhiteSpace(mode) || m == KnowledgeSearchMode.Auto) m = svc.ResolveSearch(workspace).Mode;
             return svc.SearchEnabledSources(q ?? string.Empty, m, k ?? 10, ct) is { } hits
                 ? SearchResult(hits, web, returnedDocumentGroups == true, SearchPositionProof.IsRequested(http, positionProof))
-                : Results.Conflict(new { error = "The enabled folders changed. Run the search again." });
+                : Results.Conflict(new { error = "The search could not confirm the enabled folder scope. Run it again, or reindex moved folders if it persists." });
         });
         // A separate route prevents an older Core from ignoring the selected source and searching everything.
         app.MapGet("/api/v1/knowledge/search-in-source", (string q, string? mode, int? k, string? sourceId, bool? returnedDocumentGroups,

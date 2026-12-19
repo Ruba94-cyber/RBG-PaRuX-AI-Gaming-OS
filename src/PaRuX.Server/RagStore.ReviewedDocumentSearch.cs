@@ -11,6 +11,34 @@ public sealed partial class RagStore
     private sealed record EnabledRegistration(string Id, string Folder, string AddedUtc);
 
     internal T? WithEnabledDocumentSources<T>(Func<IReadOnlyList<string>, T> search, CancellationToken ct) where T : class
+        => WithEnabledRegistrations(rows => search(rows.Select(source => source.Id).ToArray()), ct);
+
+    internal IReadOnlyList<Knowledge.KnowledgeHit>? WithEnabledDocumentSearch(
+        Func<IReadOnlyList<string>, IReadOnlyList<Knowledge.KnowledgeHit>> search, CancellationToken ct)
+        => WithEnabledRegistrations(rows =>
+        {
+            var roots = rows.ToDictionary(source => source.Id, source => source.Folder, StringComparer.Ordinal);
+            var hits = search(rows.Select(source => source.Id).ToArray());
+            foreach (var hit in hits)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (hit.IndexedSourceId is not { } id || !roots.TryGetValue(id, out string? folder)
+                    || !IsDocumentProjectionInside(folder, hit.FilePath)) return null;
+            }
+            return hits;
+        }, ct);
+
+    // Registration-root validation is lexical; it never opens or resolves links in the source.
+    internal static bool IsDocumentProjectionInside(string folder, string path)
+    {
+        if (!Path.IsPathFullyQualified(folder) || !Path.IsPathFullyQualified(path)) return false;
+        string relative = Path.GetRelativePath(folder, path);
+        return relative is not ("." or "..") && !Path.IsPathRooted(relative)
+            && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            && !relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal);
+    }
+
+    private T? WithEnabledRegistrations<T>(Func<EnabledRegistration[], T?> search, CancellationToken ct) where T : class
     {
         ct.ThrowIfCancellationRequested();
         EnabledRegistration[] before;
@@ -21,9 +49,8 @@ public sealed partial class RagStore
             before = ReadEnabledRegistrations(ct);
         }
 
-        // Do not hold the registry lock/connection across inference. Pass only IDs;
-        // registering another folder does not expand the in-flight search.
-        T result = search(before.Select(source => source.Id).ToArray());
+        // Do not hold the registry lock/connection across inference.
+        T? result = search(before);
         ct.ThrowIfCancellationRequested();
         lock (Gate)
         {

@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-08: validate each all-enabled search hit against its own registered root
+
+Seven linked production Knowledge and route-facing service cases passed with disposable SQLite versus 6/7 on the exact baseline. The new stale-registration-root case also verifies ordinary search of the unaffected folder. Actual HTTP, Windows filesystem aliases, ONNX and full build NOT RUN.
+
+Base `ad4d926`.
+
 ## 2026-12-19 — Corporate: audit redacted tunnel-pairing decisions
 
 Linked production middleware and classifier tests using actual in-memory ASP.NET contexts passed 69/69 versus 63/69 exact base. The six cases cover approve/deny outcomes without route values, queries or request/response payload capture. Actual host, tunnel, paired phone and native Corporate Settings NOT RUN.

@@ -79,6 +79,25 @@ public sealed class KnowledgeSingleSourceSearchTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task All_enabled_search_never_uses_another_enabled_folder_as_a_stale_source_root()
+    {
+        var (rag, index, service, first, second) = await IndexTwoFoldersAsync();
+        using (service)
+        {
+            Assert.Equal(2, service.SearchEnabledSources("PARUX_SCOPE_42", KnowledgeSearchMode.Exact, 10, default)!.Count);
+            Assert.True((await index.IndexFolderAsync(first, Path.Combine(_root, "second"))).Indexed > 0);
+            Assert.Equal(2, index.Search("PARUX_SECOND_90", KnowledgeSearchMode.Exact, 10, service.EnabledSourceIds()).Count);
+
+            // The path is valid for second, but the hit indexed under first cannot borrow its root.
+            Assert.Null(service.SearchEnabledSources("PARUX_SECOND_90", KnowledgeSearchMode.Exact, 10, default));
+            rag.SetSourceEnabled(first, false);
+            var healthy = Assert.Single(service.SearchEnabledSources("PARUX_SECOND_90", KnowledgeSearchMode.Exact, 10, default)!);
+            Assert.Equal("second.txt", healthy.FileName);
+            Assert.NotNull(service.SearchSingleSource(second, "PARUX_SECOND_90", KnowledgeSearchMode.Exact, 10));
+        }
+    }
+
     private sealed class TestReranker(Action run) : IRetrievalRerankerProvider
     {
         public RetrievalRerankerIdentity Identity => new("synthetic", "offline-fixture", "1");
