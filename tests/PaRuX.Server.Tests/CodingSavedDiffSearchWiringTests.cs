@@ -5,6 +5,31 @@ namespace PaRuX.Server.Tests;
 public sealed class CodingSavedDiffSearchWiringTests
 {
     [Fact]
+    public void File_scoped_search_can_return_to_all_files_without_reusing_stale_results()
+    {
+        const string path = "src/PaRuX.App/Views/ChatView.NativeCodingHandoff.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, path))) directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, path));
+        int start = view.IndexOf("private static Expander BuildSavedDiffChangedSearch(", StringComparison.Ordinal);
+        int end = view.IndexOf("private async Task ViewSavedCodingDiffAsync(", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string search = view[start..end];
+        int clear = search.IndexOf("widen.IsEnabled = false;", StringComparison.Ordinal);
+        int show = search.IndexOf("if (found is not null && fileScope.SelectedIndex > 0 && fileScope.Items.Count > 2)", StringComparison.Ordinal);
+        int empty = search.IndexOf("else if (found.Total == 0)", StringComparison.Ordinal);
+        int click = search.IndexOf("widen.Click +=", StringComparison.Ordinal);
+        int deselect = search.IndexOf("fileScope.SelectedIndex = 0;", StringComparison.Ordinal);
+        int rerun = search.IndexOf("if (fileScope.SelectedIndex == 0) FindMatches();", StringComparison.Ordinal);
+        Assert.True(clear >= 0 && show > clear && empty > show && click > empty && deselect > click && rerun > deselect);
+        Assert.Contains("widen.Visibility = Visibility.Collapsed;", search[clear..show]);
+        Assert.Contains("!OwnsPanel() || !panel.IsExpanded || !widen.IsEnabled", search[click..deselect]);
+        Assert.Contains("found is null || fileScope.SelectedIndex <= 0 || fileScope.Items.Count <= 2", search[click..deselect]);
+        Assert.Contains("fileScope.SelectionChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };", search);
+    }
+
+    [Fact]
     public void Direct_match_navigation_requires_the_current_expanded_search_and_clears_input_with_results()
     {
         const string path = "src/PaRuX.App/Views/ChatView.NativeCodingHandoff.cs";

@@ -968,6 +968,11 @@ namespace PaRuX.Views
                 Content = T("Show matches in selected file", "Mostra risultati nel file selezionato"),
                 IsEnabled = false, Visibility = Visibility.Collapsed
             }, "Chat_CodingTask_SavedDiff_NarrowToMatchingFile");
+            var widen = AutoId(new Button
+            {
+                Content = T("Search all saved files", "Cerca in tutti i file salvati"),
+                IsEnabled = false, Visibility = Visibility.Collapsed
+            }, "Chat_CodingTask_SavedDiff_WidenToAllFiles");
             var status = AutoId(new TextBlock { TextWrapping = TextWrapping.Wrap }, "Chat_CodingTask_SavedDiff_SearchStatus");
             AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
             var row = AutoId(new TextBlock
@@ -995,7 +1000,7 @@ namespace PaRuX.Views
                 Content = new StackPanel
                 {
                     Spacing = 6, Children =
-                        { query, side, ignoreCase, find, matchingFiles, narrow, navigation, jumpControls, status, row, contextButton, contextView }
+                        { query, side, ignoreCase, find, matchingFiles, narrow, widen, navigation, jumpControls, status, row, contextButton, contextView }
                 }
             }, "Chat_CodingTask_SavedDiff_Search");
             CodingHunkReviewPlanner.SavedDiffSearchResult? found = null;
@@ -1026,7 +1031,8 @@ namespace PaRuX.Views
                 previous.IsEnabled = next.IsEnabled = false;
                 matchingFiles.Items.Clear();
                 matchingFiles.Visibility = narrow.Visibility = Visibility.Collapsed;
-                narrow.IsEnabled = false;
+                narrow.IsEnabled = widen.IsEnabled = false;
+                widen.Visibility = Visibility.Collapsed;
                 find.IsEnabled = query.Text.Length > 0;
             }
             void RenderMatch()
@@ -1072,6 +1078,11 @@ namespace PaRuX.Views
                 else if (selectedSide is not null)
                     found = snapshot.SearchChangedLines(query.Text, selectedSide.Value, fileScope.SelectedIndex, ignoreCase.IsChecked == true);
                 else return;
+                if (found is not null && fileScope.SelectedIndex > 0 && fileScope.Items.Count > 2)
+                {
+                    widen.IsEnabled = true;
+                    widen.Visibility = Visibility.Visible;
+                }
                 if (found is null)
                     status.Text = T("Enter valid literal text from one source line.", "Inserisci testo letterale valido di una sola riga sorgente.");
                 else if (found.Total == 0)
@@ -1111,6 +1122,14 @@ namespace PaRuX.Views
                 // handler clears stale results before rerunning the same search.
                 fileScope.SelectedIndex = exactScope;
                 if (fileScope.SelectedIndex == exactScope) FindMatches();
+            };
+            widen.Click += (_, _) =>
+            {
+                if (!OwnsPanel() || !panel.IsExpanded || !widen.IsEnabled
+                    || found is null || fileScope.SelectedIndex <= 0 || fileScope.Items.Count <= 2) return;
+                // Re-run the current literal search against the same saved snapshot.
+                fileScope.SelectedIndex = 0;
+                if (fileScope.SelectedIndex == 0) FindMatches();
             };
             void MoveMatch(bool forward)
             {
