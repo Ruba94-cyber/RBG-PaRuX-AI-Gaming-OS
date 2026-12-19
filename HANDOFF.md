@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-03: require a declared benchmark event stream
+
+Actual PowerShell embedded benchmark transport with inert HTTP passed 25/25 versus 21/25. Invalid declarations are refused before content reads; case-insensitive valid media with UTF-8 parameter remains compatible. Real providers, GPU and Windows NOT RUN.
+
+Base `d50edce3a`.
+
 ## 2026-12-19 — GLB preview: keep wheel interactions in the active, idle viewport
 
 Actual extracted wheel callback and production camera math with inert controls passed 10/10 versus 5/10. Public Settings and current Chat retain pointer-anchored zoom; no model file changes. Native WinUI, pointer and GPU rendering NOT RUN.

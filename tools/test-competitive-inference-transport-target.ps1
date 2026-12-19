@@ -22,12 +22,14 @@ public static class PaRuXCompetitiveTargetFixture
 {
     private sealed class ProbeContent : HttpContent
     {
+        private readonly string payload;
+        public ProbeContent(string payload = "private redirect body") { this.payload = payload; }
         public int Reads { get; private set; }
 
         protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext context)
         {
             Reads++;
-            byte[] data = Encoding.UTF8.GetBytes("private redirect body");
+            byte[] data = Encoding.UTF8.GetBytes(payload);
             return stream.WriteAsync(data, 0, data.Length);
         }
 
@@ -129,17 +131,36 @@ public static class PaRuXCompetitiveTargetFixture
             && body.Reads == 0;
     }
 
-    public static bool RetainsDirectReceipt()
-    {
-        string frames =
+    private const string ExactFrames =
             "data: {\"model\":\"fixture\",\"choices\":[{\"delta\":{\"content\":\"1\"}}]}\n\n" +
             "data: {\"choices\":[{\"delta\":{\"content\":\",2\"}}]}\n\n" +
             "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n" +
             "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":3,\"total_tokens\":43," +
             "\"prompt_tokens_details\":{\"cached_tokens\":0}}}\n\n";
-        var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
-        { Content = new StringContent(frames, Encoding.UTF8, "text/event-stream") };
+    public static bool ChecksEventStreamMediaType(string[] values, bool accepted)
+    {
+        var content = new ProbeContent(ExactFrames);
+        foreach (string value in values)
+            if (!content.Headers.TryAddWithoutValidation("Content-Type", value))
+                throw new InvalidOperationException("The fixture could not set the raw header value.");
+        var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content };
         var result = Invoke(response);
+        if (!accepted)
+            return content.Reads == 0 && !result.Success && !result.Comparable
+                && !result.VisibleTimingComplete && result.WinnerCompletionTokens == 0
+                && result.InconclusiveReason == "configured benchmark target did not declare one event-stream response";
+        return content.Reads == 1 && HasComparableReceipt(result);
+    }
+
+    public static bool RetainsDirectReceipt()
+    {
+        var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        { Content = new StringContent(ExactFrames, Encoding.UTF8, "text/event-stream") };
+        return HasComparableReceipt(Invoke(response));
+    }
+
+    private static bool HasComparableReceipt(PaRuXBenchResult result)
+    {
         return result.Success && result.Comparable && result.VisibleTimingComplete && result.ExactVisibleOutput
             && result.ResponseModelEvidence == "matched" && result.WinnerFinishReason == "stop"
             && result.WinnerPromptTokens == 40 && result.WinnerCompletionTokens == 3
@@ -200,6 +221,7 @@ public static class PaRuXCompetitiveTargetFixture
     public static bool ContentStreamAcquisitionIsBounded()
     {
         var content = new PendingStreamContent();
+        content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
         var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content };
         return DeadlineRefuses(response) && content.Requests == 1;
     }
@@ -208,6 +230,7 @@ public static class PaRuXCompetitiveTargetFixture
     {
         var stream = new PendingReadStream();
         var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(stream) };
+        response.Content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
         return DeadlineRefuses(response) && stream.Reads == 1;
     }
 
@@ -268,6 +291,11 @@ $cases = [ordered]@{
     'success-body stream acquisition cannot outlive the benchmark deadline' = [PaRuXCompetitiveTargetFixture]::ContentStreamAcquisitionIsBounded()
     'a stalled success-body line cannot certify a win' = [PaRuXCompetitiveTargetFixture]::ContentLineReadIsBounded()
     'direct exact receipt remains comparable' = [PaRuXCompetitiveTargetFixture]::RetainsDirectReceipt()
+    'mixed-case event stream with a media parameter stays comparable' = [PaRuXCompetitiveTargetFixture]::ChecksEventStreamMediaType(@('Text/Event-Stream; charset=utf-8'), $true)
+    'missing media type cannot certify an otherwise exact stream' = [PaRuXCompetitiveTargetFixture]::ChecksEventStreamMediaType(@(), $false)
+    'JSON media type cannot certify an otherwise exact stream' = [PaRuXCompetitiveTargetFixture]::ChecksEventStreamMediaType(@('application/json'), $false)
+    'duplicate identical media types cannot certify an otherwise exact stream' = [PaRuXCompetitiveTargetFixture]::ChecksEventStreamMediaType(@('text/event-stream', 'text/event-stream'), $false)
+    'combined media types cannot certify an otherwise exact stream' = [PaRuXCompetitiveTargetFixture]::ChecksEventStreamMediaType(@('text/event-stream, application/json'), $false)
     'canonical UTF-8 body remains comparable' = [PaRuXCompetitiveTargetFixture]::ChecksBodyEncoding('utf8', $true)
     'UTF-8 preamble stays compatible' = [PaRuXCompetitiveTargetFixture]::ChecksBodyEncoding('utf8-bom', $true)
     'corrupt UTF-8 in ignored metadata cannot certify a win' = [PaRuXCompetitiveTargetFixture]::ChecksBodyEncoding('bad-metadata', $false)

@@ -518,6 +518,20 @@ public static class PaRuXCompetitiveHttpBench
                             return result;
                         }
 
+                        // A whole response can still be a non-streaming representation.
+                        // Inspect the raw values so duplicate declarations cannot collapse
+                        // into one plausible Content-Type.
+                        if (!response.Content.Headers.NonValidated.TryGetValues("Content-Type", out var mediaTypes)
+                            || mediaTypes.Count != 1
+                            || !MediaTypeHeaderValue.TryParse(mediaTypes.Single(), out var mediaType)
+                            || !string.Equals(mediaType.MediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase))
+                        {
+                            result.InconclusiveReason = "configured benchmark target did not declare one event-stream response";
+                            result.Error = "HTTP 200: benchmark response was not a declared event stream";
+                            result.EndToEndMs = watch.Elapsed.TotalMilliseconds;
+                            return result;
+                        }
+
                         // Allow an optional UTF-8 preamble, but never switch encodings
                         // or repair invalid bytes that could corrupt benchmark evidence.
                         using (Stream stream = await response.Content.ReadAsStreamAsync(timeout.Token)
