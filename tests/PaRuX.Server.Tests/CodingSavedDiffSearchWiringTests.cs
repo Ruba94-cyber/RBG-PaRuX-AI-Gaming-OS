@@ -21,11 +21,15 @@ public sealed class CodingSavedDiffSearchWiringTests
         int empty = search.IndexOf("else if (found.Total == 0)", StringComparison.Ordinal);
         int click = search.IndexOf("widen.Click +=", StringComparison.Ordinal);
         int deselect = search.IndexOf("fileScope.SelectedIndex = 0;", StringComparison.Ordinal);
-        int rerun = search.IndexOf("if (fileScope.SelectedIndex == 0) FindMatches();", StringComparison.Ordinal);
+        int rerun = search.IndexOf("if (fileScope.SelectedIndex == 0) FindMatches(origin, originIndex, originScope, showContext);", StringComparison.Ordinal);
         Assert.True(clear >= 0 && show > clear && empty > show && click > empty && deselect > click && rerun > deselect);
         Assert.Contains("widen.Visibility = Visibility.Collapsed;", search[clear..show]);
         Assert.Contains("!OwnsPanel() || !panel.IsExpanded || !widen.IsEnabled", search[click..deselect]);
         Assert.Contains("found is null || fileScope.SelectedIndex <= 0 || fileScope.Items.Count <= 2", search[click..deselect]);
+        Assert.Contains("var origin = found;", search[click..deselect]);
+        Assert.Contains("bool showContext = contextView.Visibility == Visibility.Visible;", search[click..deselect]);
+        Assert.Contains("snapshot.LocateWidenedMatch(found, origin, originIndex, originScope)", search);
+        Assert.Contains("if (showContext) contextView.Visibility = Visibility.Visible;", search);
         Assert.Contains("fileScope.SelectionChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };", search);
     }
 

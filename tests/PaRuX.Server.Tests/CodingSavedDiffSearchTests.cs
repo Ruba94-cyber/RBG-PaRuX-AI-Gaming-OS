@@ -28,6 +28,32 @@ public sealed class CodingSavedDiffSearchTests
     }
 
     [Fact]
+    public void Widening_restores_the_exact_selected_saved_record_across_result_pages()
+    {
+        string many = string.Concat(Enumerable.Repeat("+Needle\n", 129));
+        string diff = File("early.cs", "@@ -1 +1,130 @@\n same\n" + many)
+            + File("other.cs", "@@ -20,2 +20,2 @@\n same\n-Needle old\n+Needle new\n");
+        var snapshot = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(diff)!;
+        var scoped = snapshot.SearchAllLines("needle", 2, ignoreCase: true)!;
+        var all = snapshot.SearchAllLines("needle", ignoreCase: true)!;
+        var moved = snapshot.LocateWidenedMatch(all, scoped, 1, 2);
+        Assert.NotNull(moved);
+        var target = moved.Value;
+        Assert.Equal(131, target.Page.FirstOffset + target.Index + 1);
+        Assert.Equal(scoped.Results[1], target.Page.Results[target.Index]);
+        Assert.Equal("+Needle new", Assert.Single(snapshot.ReadMatchContext(target.Page.Results[target.Index])!,
+            item => item.IsMatch).EscapedRecord);
+
+        // A report with the same displayed spelling/coordinates from another
+        // snapshot, a different file, or a changed query cannot locate this row.
+        var foreign = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(diff)!.SearchAllLines("needle", 2, ignoreCase: true)!;
+        Assert.Null(snapshot.LocateWidenedMatch(all, foreign, 1, 2));
+        Assert.Null(snapshot.LocateWidenedMatch(all, scoped, 1, 1));
+        Assert.Null(snapshot.LocateWidenedMatch(snapshot.SearchAllLines("old")!, scoped, 1, 2));
+        Assert.Null(snapshot.LocateWidenedMatch(all, scoped, 2, 2));
+    }
+
+    [Fact]
     public void Opt_in_case_insensitive_search_preserves_scope_paging_and_exact_rows()
     {
         string many = string.Concat(Enumerable.Repeat("+Needle\n", 129));

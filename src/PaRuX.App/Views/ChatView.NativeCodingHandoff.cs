@@ -1061,7 +1061,8 @@ namespace PaRuX.Views
             ignoreCase.Unchecked += (_, _) => { if (OwnsPanel()) ClearResults(); };
             fileScope.SelectionChanged += (_, _) => { if (OwnsPanel()) ClearResults(); };
             panel.Collapsed += (_, _) => { if (OwnsPanel()) ClearResults(); };
-            void FindMatches()
+            void FindMatches(CodingHunkReviewPlanner.SavedDiffSearchResult? origin = null,
+                int originIndex = 0, int originScope = 0, bool showContext = false)
             {
                 if (!OwnsPanel() || !panel.IsExpanded || !find.IsEnabled) return;
                 ClearResults();
@@ -1107,6 +1108,12 @@ namespace PaRuX.Views
                         matchingFiles.Visibility = narrow.Visibility = Visibility.Visible;
                     }
                     jumpControls.Visibility = found.Total > 1 ? Visibility.Visible : Visibility.Collapsed;
+                    if (origin is not null && snapshot.LocateWidenedMatch(found, origin, originIndex, originScope) is { } target)
+                    {
+                        found = target.Page;
+                        selected = target.Index;
+                        if (showContext) contextView.Visibility = Visibility.Visible;
+                    }
                     RenderMatch();
                 }
             }
@@ -1131,9 +1138,14 @@ namespace PaRuX.Views
             {
                 if (!OwnsPanel() || !panel.IsExpanded || !widen.IsEnabled
                     || found is null || fileScope.SelectedIndex <= 0 || fileScope.Items.Count <= 2) return;
-                // Re-run the current literal search against the same saved snapshot.
+                // Changing scope retires the rendered rows. Keep only the exact
+                // old match witness for rebasing this one local search.
+                var origin = found;
+                int originIndex = selected;
+                int originScope = fileScope.SelectedIndex;
+                bool showContext = contextView.Visibility == Visibility.Visible;
                 fileScope.SelectedIndex = 0;
-                if (fileScope.SelectedIndex == 0) FindMatches();
+                if (fileScope.SelectedIndex == 0) FindMatches(origin, originIndex, originScope, showContext);
             };
             void MoveMatch(bool forward)
             {

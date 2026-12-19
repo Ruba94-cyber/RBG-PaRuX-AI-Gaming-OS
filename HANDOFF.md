@@ -1,3 +1,9 @@
+## 2026-12-19 — Keep the selected saved-diff record when widening search
+
+Actual linked planner and wiring plus extracted WinUI handlers with inert controls passed 51 checks. The exact baseline passed 48 and failed two comparable checks, with one new planner check fixed-only. The handler replay kept match 131 of 131 and its context rather than jumping to the first file. No project file, Git operation or native Windows run.
+
+Base `ae1178a`.
+
 ## 2026-12-19 — Offer more reviewed models for one Simple evaluation
 
 Actual extracted Simple view and linked Trending, candidate, cohort and evaluation policies with Contracts and inert transport passed 213/213 versus 209/213 on the exact original baseline. The tests cover third and sixth choices, no dispatch for a changed selected pin, and no false refusal for a retired unselected sibling. No online publisher, model execution, native WinUI or authority change. Native Windows NOT RUN.

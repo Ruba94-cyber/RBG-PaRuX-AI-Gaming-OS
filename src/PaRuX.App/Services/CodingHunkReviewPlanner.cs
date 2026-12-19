@@ -916,6 +916,34 @@ namespace PaRuX.Services
                 };
             }
 
+            // The all-file scan counts earlier files in saved order. Verify the
+            // calculated ordinal against the exact admitted hunk and record location;
+            // matching display text and source coordinates alone are not witnesses.
+            internal (SavedDiffSearchResult Page, int Index)? LocateWidenedMatch(
+                SavedDiffSearchResult all, SavedDiffSearchResult scoped, int scopedIndex, int scope)
+            {
+                if (NavigationFiles is not { } files || scope <= 0 || scope > files.Count
+                    || scopedIndex < 0 || scopedIndex >= scoped.Results.Count
+                    || !_matchLocations.TryGetValue(scoped.Results[scopedIndex], out var original)
+                    || original.Hunk.RelativePath != files[scope - 1].Path) return null;
+                int preceding = 0;
+                foreach (var file in all.MatchingFiles)
+                {
+                    if (file.ScopeIndex < scope) preceding += file.Total;
+                    else if (file.ScopeIndex == scope && file.Total == scoped.Total)
+                    {
+                        int ordinal = preceding + scoped.FirstOffset + scopedIndex + 1;
+                        if (all.GoToMatch(ordinal.ToString(CultureInfo.InvariantCulture)) is { } target
+                            && _matchLocations.TryGetValue(target.Page.Results[target.Index], out var located)
+                            && ReferenceEquals(located.Hunk, original.Hunk) && located.Offset == original.Offset)
+                            return target;
+                        break;
+                    }
+                    else break;
+                }
+                return null;
+            }
+
             // Only a result instance emitted by this snapshot locates a row. A
             // reconstructed lookalike or a result from another snapshot cannot.
             internal IReadOnlyList<SavedDiffContextLine>? ReadMatchContext(SavedDiffChangedLine match)
