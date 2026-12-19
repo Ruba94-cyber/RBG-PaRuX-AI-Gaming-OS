@@ -10,7 +10,7 @@ namespace PaRuX.Services;
 
 internal static class ModelDiscoveryRefreshReceipt
 {
-    private const int MaximumResponseBytes = 16 * 1024;
+    internal const int MaximumResponseBytes = 16 * 1024;
     private static readonly JsonSerializerOptions WireOptions = new(JsonSerializerDefaults.Web);
 
     internal static async Task<ModelDiscoveryRefreshResult> ReadAsync(HttpResponseMessage response, CancellationToken ct)

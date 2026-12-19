@@ -53,6 +53,29 @@ public sealed class ModelDiscoveryRefreshReceiptTests
     }
 
     [Fact]
+    public void Broad_request_has_a_dedicated_bounded_control_plane_budget()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string client = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "ModelDownloadClient.cs"));
+        string server = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.Server", "ModelDiscoveryService.cs"));
+        string controlPlane = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.Contracts", "PaRuXControlPlaneHttpClient.cs"));
+        Assert.Contains("new CancellationTokenSource(TimeSpan.FromSeconds(60))", server);
+        Assert.Contains("Http = PaRuXServerController.CreateControlPlaneClient(TimeSpan.FromSeconds(30))", client);
+        Assert.Contains("CreateControlPlaneClient(TimeSpan.FromSeconds(70))", client);
+        Assert.Contains("client.MaxResponseContentBufferSize = ModelDiscoveryRefreshReceipt.MaximumResponseBytes", client);
+        Assert.Contains("AllowAutoRedirect = false", controlPlane);
+        Assert.Contains("UseProxy = false", controlPlane);
+        int start = client.IndexOf("public async Task<ModelDiscoveryRefreshResult> RefreshDiscoveryAsync", StringComparison.Ordinal);
+        int end = client.IndexOf("public async Task<ModelDiscoveryRefreshResult> RefreshExplicitDiscoveryAsync", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string broad = client[start..end];
+        Assert.Contains("BroadDiscoveryHttp.SendAsync(request, ct)", broad);
+        Assert.DoesNotContain("await Http.SendAsync(request, ct)", broad);
+    }
+
+    [Fact]
     public async Task Already_buffered_oversize_receipt_is_not_admitted()
     {
         using var response = new HttpResponseMessage(HttpStatusCode.OK)

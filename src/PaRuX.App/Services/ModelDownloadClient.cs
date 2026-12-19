@@ -25,7 +25,17 @@ namespace PaRuX.Services
     {
         public static ModelDownloadClient Current { get; } = new ModelDownloadClient();
         private static readonly HttpClient Http = PaRuXServerController.CreateControlPlaneClient(TimeSpan.FromSeconds(30));
+        private static readonly HttpClient BroadDiscoveryHttp = CreateBroadDiscoveryClient();
         private ModelDownloadClient() { }
+
+        private static HttpClient CreateBroadDiscoveryClient()
+        {
+            // Core can spend 60 seconds observing the public feeds. Allow time
+            // for its bounded receipt without extending other control-plane calls.
+            HttpClient client = PaRuXServerController.CreateControlPlaneClient(TimeSpan.FromSeconds(70));
+            client.MaxResponseContentBufferSize = ModelDiscoveryRefreshReceipt.MaximumResponseBytes;
+            return client;
+        }
 
         /// <summary>Replaces only the mutable resolve-ref segment of a Hugging Face file URL with
         /// the exact immutable commit inspected by the terms/repository-details flow.</summary>
@@ -136,7 +146,7 @@ namespace PaRuX.Services
                 server.Endpoint.TrimEnd('/') + "/api/v1/models/discovery/refresh");
             request.Headers.Add("X-PaRuX-Token", server.Token);
             request.Content = JsonContent.Create(new { });
-            using HttpResponseMessage response = await Http.SendAsync(request, ct).ConfigureAwait(false);
+            using HttpResponseMessage response = await BroadDiscoveryHttp.SendAsync(request, ct).ConfigureAwait(false);
             return await ModelDiscoveryRefreshReceipt.ReadAsync(response, ct).ConfigureAwait(false);
         }
 

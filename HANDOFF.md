@@ -1,3 +1,9 @@
+## 2026-12-20 — Budget broad discovery for the full Core observation window
+
+Actual extracted client with inert transport passed 9/9 versus 7/9, and linked receipt/route source tests passed 15/15 versus 14/15 on the exact original baseline. The dedicated client preserves the control-plane handler, cancellation and no retry; no live socket timing, publisher, Windows or model activity was tested.
+
+Base `fe22af0`.
+
 ## 2026-12-20 — Exclude DFlash companions from primary GGUF discovery
 
 Actual linked publisher provider, selection service, catalog store, filename policy, extracted draft proposer and xUnit passed 108/108 versus 104/108 on the exact original naming and provider behavior. The recorded Hugging Face model details retain the actual Meta Q4 and Unsloth IQ3_M artifacts without listing the smaller DFlash head as a primary model. No model download, runtime, native Windows or throughput check.
