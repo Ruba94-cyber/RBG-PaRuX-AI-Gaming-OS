@@ -100,6 +100,67 @@ public sealed class ColdCandidateDiagnosticTests
     }
 
     [Theory]
+    [InlineData(404, """{"error":"candidate_not_found"}""", "candidate_not_found")]
+    [InlineData(503, """{"error":"evaluation_history_unavailable"}""", "evaluation_history_unavailable")]
+    [InlineData(503, """{"error":"server_stopping"}""", "server_stopping")]
+    [InlineData(409, """{"error":"discovery_catalog_invalid"}""", "discovery_catalog_invalid")]
+    [InlineData(409, """{"error":"evaluation_busy"}""", "evaluation_busy")]
+    [InlineData(503, """{"error":"proxy_unavailable"}""", null)]
+    [InlineData(503, """{"error":"candidate_not_found"}""", null)]
+    [InlineData(404, """{"error":"evaluation_history_unavailable"}""", null)]
+    [InlineData(202, """{"error":"candidate_not_found"}""", null)]
+    [InlineData(503, """{"error":"server_stopping","jobId":null}""", null)]
+    [InlineData(503, """{"Error":"server_stopping"}""", null)]
+    public async Task Only_documented_status_and_exact_body_confirm_a_cold_start_refusal(
+        int status, string body, string? expected)
+    {
+        using var response = new System.Net.Http.HttpResponseMessage((System.Net.HttpStatusCode)status);
+        response.Content = new System.Net.Http.StringContent(body, System.Text.Encoding.UTF8, "application/json");
+        int dispatches = 0;
+        var diagnostic = new ColdCandidateDiagnostic(Review, Peer);
+        var outcome = await diagnostic.StartAsync(Supported, true, () => true, () => Peer,
+            () => dispatches++, (_, _, _, ct) => ColdCandidateDiagnostic.ReadStartReplyAsync(response, ct),
+            CancellationToken.None);
+        Assert.NotNull(outcome);
+        Assert.Equal(expected, outcome.KnownRefusal);
+        Assert.Null(outcome.Receipt);
+        Assert.Null(await diagnostic.StartAsync(Supported, true, () => true, () => Peer,
+            () => throw new InvalidOperationException("Replay"),
+            (_, _, _, _) => throw new InvalidOperationException("Replay"), CancellationToken.None));
+        Assert.Equal(1, dispatches);
+    }
+
+    [Theory]
+    [InlineData(200, false)]
+    [InlineData(202, true)]
+    [InlineData(503, false)]
+    public async Task Only_accepted_status_with_the_exact_job_id_can_supply_a_receipt(int status, bool accepted)
+    {
+        using var response = new System.Net.Http.HttpResponseMessage((System.Net.HttpStatusCode)status);
+        response.Content = new System.Net.Http.StringContent(
+            JsonSerializer.Serialize(new { jobId = Id }), System.Text.Encoding.UTF8, "application/json");
+        var review = new ColdCandidateDiagnostic(Review, Peer);
+        var outcome = await review.StartAsync(Supported, true, () => true, () => Peer,
+            () => { }, (_, _, _, ct) => ColdCandidateDiagnostic.ReadStartReplyAsync(response, ct), CancellationToken.None);
+        Assert.Null(outcome!.KnownRefusal);
+        Assert.Equal(accepted ? Receipt : null, outcome.Receipt);
+    }
+
+    [Fact]
+    public async Task Duplicate_refusal_fields_do_not_clear_an_unconfirmed_start()
+    {
+        using var response = new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable);
+        response.Content = new System.Net.Http.StringContent(
+            """{"error":"server_stopping","error":"server_stopping"}""", System.Text.Encoding.UTF8, "application/json");
+        var review = new ColdCandidateDiagnostic(Review, Peer);
+        await Assert.ThrowsAsync<JsonException>(() => review.StartAsync(Supported, true, () => true, () => Peer,
+            () => { }, (_, _, _, ct) => ColdCandidateDiagnostic.ReadStartReplyAsync(response, ct), CancellationToken.None));
+        Assert.Null(await review.StartAsync(Supported, true, () => true, () => Peer,
+            () => throw new InvalidOperationException("Replay"),
+            (_, _, _, _) => throw new InvalidOperationException("Replay"), CancellationToken.None));
+    }
+
+    [Theory]
     [InlineData("id")]
     [InlineData("key")]
     [InlineData("recipe")]
@@ -175,6 +236,7 @@ public sealed class ColdCandidateDiagnosticTests
         Assert.Contains("!_isAdvancedMode || CorporateMode.IsActive || _activeTab != ModelHubTab.Text", card);
         Assert.Contains("GeneralChatCandidateReview.Matches(review, CurrentGeneralChatCandidateReview(key, fileName))", card);
         Assert.Contains("CurrentGeneralChatCandidateReview(key, fileName)?.File == exact.File", card);
+        Assert.Contains("readResponse: ColdCandidateDiagnostic.ReadStartReplyAsync", card);
         Assert.DoesNotContain("EnsureRunningAsync", card);
         Assert.DoesNotContain("StartCandidateEvaluationJobAsync", card);
         Assert.DoesNotContain("_candidateJobStatuses[", card);

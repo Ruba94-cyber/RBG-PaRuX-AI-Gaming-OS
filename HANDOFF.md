@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-16: recognize exact cold-cache diagnostic refusals
+
+Exact client service, attested route response decoder and view-source checks passed 32/32 versus 25/32 using inert HTTP responses. Lost or ambiguous admission remains unknown, without retry. Live Core, native WinUI and inference NOT RUN.
+
+Base `cb09bb47c`.
+
 ## 2026-12-19 — Normal Chat: compare two saved comic panels
 
 Focused parser, saved snapshot and composer wiring cases passed 39/39 versus 32/39 on the unchanged baseline. No model or media starts, draft writes or new permanent control. Native WinUI and live rendering NOT RUN.

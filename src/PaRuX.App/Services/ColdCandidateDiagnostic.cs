@@ -1,4 +1,8 @@
 using System;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
@@ -27,6 +31,39 @@ internal sealed class ColdCandidateDiagnostic(GeneralChatCandidateReview review,
     }
 
     internal sealed record StartReply(string? JobId, string? Error = null);
+    private static readonly JsonSerializerOptions StartReplyJson = new(JsonSerializerDefaults.Web)
+    { AllowDuplicateProperties = false, MaxDepth = 4 };
+
+    // No HTTP status alone proves non-admission. Require the exact response shape
+    // and a documented status/error pair from the attested Core.
+    internal static async Task<StartReply> ReadStartReplyAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        if (response.StatusCode is not (HttpStatusCode.Accepted or HttpStatusCode.Conflict
+            or HttpStatusCode.NotFound or HttpStatusCode.ServiceUnavailable)) return new(null);
+        JsonElement body = await response.Content.ReadFromJsonAsync<JsonElement>(StartReplyJson, ct).ConfigureAwait(false);
+        if (body.ValueKind != JsonValueKind.Object) return new(null);
+        var properties = body.EnumerateObject();
+        if (!properties.MoveNext()) return new(null);
+        JsonProperty field = properties.Current;
+        if (properties.MoveNext() || field.Value.ValueKind != JsonValueKind.String) return new(null);
+        string? value = field.Value.GetString();
+        if (response.StatusCode == HttpStatusCode.Accepted)
+            return field.NameEquals("jobId") ? new(value) : new(null);
+        return field.NameEquals("error") && IsKnownRefusal(response.StatusCode, value) ? new(null, value) : new(null);
+    }
+
+    private static bool IsKnownRefusal(HttpStatusCode status, string? error) => status switch
+    {
+        HttpStatusCode.Conflict => error is "candidate_evaluation_on_battery" or "candidate_evaluation_power_unknown"
+            or "AI paused by Gaming — Return to AI." or "evaluation_busy" or "candidate_license_evidence_missing"
+            or "candidate_license_metadata_changed" or "candidate_license_review_required"
+            or "candidate_evaluation_reviewed_pin_changed" or "candidate_provenance_unavailable"
+            or "discovery_catalog_invalid" or GeneralChatPublisherPipeline.EvaluationRefusal,
+        HttpStatusCode.NotFound => error is "candidate_not_found",
+        HttpStatusCode.ServiceUnavailable => error is "evaluation_history_unavailable" or "server_stopping",
+        _ => false
+    };
+
     internal sealed record StartOutcome(Receipt? Receipt, string? KnownRefusal);
 
     internal sealed record Receipt(string JobId, DiscoverSpeedTarget File, WorkflowQueueIdentity Peer)
@@ -80,11 +117,9 @@ internal sealed class ColdCandidateDiagnostic(GeneralChatCandidateReview review,
         markDispatched();
         var result = await send(peer, file.CandidateKey, request, ct);
         if (ct.IsCancellationRequested || !stillOwned() || observe() != peer) return new(null, null);
-        if (result.JobId is null && result.Error is ("candidate_evaluation_on_battery" or "candidate_evaluation_power_unknown"
-            or "AI paused by Gaming — Return to AI." or "evaluation_busy" or "candidate_license_evidence_missing"
-            or "candidate_license_metadata_changed" or "candidate_license_review_required"
-            or "candidate_evaluation_reviewed_pin_changed" or "candidate_provenance_unavailable"
-            or GeneralChatPublisherPipeline.EvaluationRefusal))
+        if (result.JobId is null && result.Error is { } refusal
+            && (IsKnownRefusal(HttpStatusCode.Conflict, refusal) || IsKnownRefusal(HttpStatusCode.NotFound, refusal)
+                || IsKnownRefusal(HttpStatusCode.ServiceUnavailable, refusal)))
             return new(null, result.Error);
         Receipt? receipt = result.Error is null && result.JobId is { } id ? new(id, file, peer) : null;
         return new(receipt?.IsUsable == true ? receipt : null, null);

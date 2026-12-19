@@ -219,7 +219,8 @@ public sealed partial class ModelHubView
         string key, ColdCandidateDiagnostic.StartRequest request, CancellationToken ct) =>
         MediaCheckpointsClient.SendReviewedAsync<ColdCandidateDiagnostic.StartReply>(peer,
             "/api/v1/models/discovery/" + Uri.EscapeDataString(key) + "/evaluation-jobs", request, ct,
-            readConflict: true, maximumResponseBytes: 4096, timeout: TimeSpan.FromSeconds(15));
+            maximumResponseBytes: 4096, timeout: TimeSpan.FromSeconds(15),
+            readResponse: ColdCandidateDiagnostic.ReadStartReplyAsync);
 
     private static Task<ColdCandidateDiagnostic.Status> ReadColdDiagnosticAsync(WorkflowQueueIdentity peer,
         string route, bool stop, CancellationToken ct) =>
