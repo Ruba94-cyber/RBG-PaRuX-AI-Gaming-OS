@@ -1,3 +1,9 @@
+## 2026-12-20 — Widen bounded Hugging Face Trending discovery
+
+Actual linked publisher provider, selection service, catalog store and xUnit passed 47/47 versus 44/47 on the exact original contract. The tests keep exact original rank through 16 and stop before additional metadata. Separate replay of direct Hugging Face metadata identified the Meta Q4 and Unsloth IQ3_M artifacts as candidates; no model bytes, inference, promotion or native Windows run. A downgraded older reader can reject the newly extended cache, which must be rebuilt.
+
+Base `b060f64`.
+
 ## 2026-12-20 — Record the approved Corporate local identity scope
 
 The first Windows Corporate release now has an explicit local named-account scope, separate from ordinary connectors and existing device/session roles. This updates planning only; no accounts, authentication, sessions or grants were provisioned or changed. Native Corporate account acceptance NOT RUN.

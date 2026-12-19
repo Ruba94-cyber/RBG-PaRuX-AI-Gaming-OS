@@ -132,7 +132,36 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
         Assert.Contains(handler.Requests, uri => uri.Contains("sort=createdAt", StringComparison.Ordinal));
         Assert.Contains(handler.Requests, uri => uri.Contains("sort=lastModified", StringComparison.Ordinal));
         Assert.Contains(handler.Requests, uri => uri.Contains(
-            "filter=gguf&sort=trendingScore&direction=-1&limit=6", StringComparison.Ordinal));
+            "filter=gguf&sort=trendingScore&direction=-1&limit=16", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Trending_beyond_the_first_six_is_browsable_at_its_original_bounded_rank()
+    {
+        using var offline = ModelNetworkPolicy.OverrideForTests(false);
+        var ids = Enumerable.Range(1, 17).Select(i => "org/rank-" + i).ToArray();
+        // Return a row past the requested bound, proving local enforcement as well.
+        var handler = new RecordingHandler(request => Reply(request, new() { ["trendingScore"] = ids }));
+        using var http = new HttpClient(handler);
+        DateTime now = new(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc);
+        var store = new ModelDiscoveryCatalogStore(_directory);
+        var service = new ModelDiscoveryService(new HuggingFaceModelDiscoveryProvider(http), store, () => now);
+
+        Assert.Equal("refreshed", (await service.RefreshAsync(CancellationToken.None)).Outcome);
+        var saved = new ModelDiscoveryCatalogStore(_directory).Load();
+        Assert.Equal(now, saved.LastBroadSuccessUtc);
+        Assert.Equal(16, saved.Candidates.Count);
+        Assert.Equal(7, saved.Candidates.Single(c => c.RepoId == "org/rank-7").TrendingFeedPosition);
+        Assert.Equal(12, saved.Candidates.Single(c => c.RepoId == "org/rank-12").TrendingFeedPosition);
+        Assert.Equal(16, saved.Candidates.Single(c => c.RepoId == "org/rank-16").TrendingFeedPosition);
+        Assert.All(saved.Candidates, c =>
+        {
+            Assert.Equal("trending", Assert.Single(c.DiscoveryCohorts));
+            Assert.Equal("Candidate", c.Lifecycle);
+            Assert.Equal("unverified", c.IntegrityStatus);
+        });
+        Assert.DoesNotContain(handler.Requests, uri => uri.Contains("/rank-17?", StringComparison.Ordinal));
+        Assert.Equal(16, handler.Requests.Count(uri => uri.Contains("blobs=true", StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -168,7 +197,7 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
 
     [Theory]
     [InlineData(0, "trending")]
-    [InlineData(7, "trending")]
+    [InlineData(ModelDiscoveryCandidate.MaximumTrendingFeedPosition + 1, "trending")]
     [InlineData(1, "popular")]
     public async Task A_bounded_feed_position_requires_its_matching_observed_cohort(int position, string label)
     {
@@ -229,10 +258,10 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
     }
 
     [Theory]
-    [InlineData("createdAt", "new")]
-    [InlineData("trendingScore", "trending")]
+    [InlineData("createdAt", "new", 6)]
+    [InlineData("trendingScore", "trending", 16)]
     public async Task Each_cohort_is_bounded_and_cohort_membership_never_changes_lifecycle_or_notice_inputs(
-        string sort, string label)
+        string sort, string label, int limit)
     {
         string[] many = Enumerable.Range(0, 30).Select(i => $"org/m{i:00}").ToArray();
         var handler = new RecordingHandler(request => Reply(request, new() { [sort] = many }));
@@ -240,7 +269,7 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
 
         IReadOnlyList<ModelDiscoveryCandidate> found = await provider.DiscoverAsync(CancellationToken.None);
 
-        Assert.Equal(6, found.Count);
+        Assert.Equal(limit, found.Count);
         Assert.All(found, c =>
         {
             Assert.Equal(new[] { label }, c.DiscoveryCohorts);
@@ -248,7 +277,7 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
             Assert.Equal("unverified", c.IntegrityStatus);
             Assert.False(c.NoticePending);
         });
-        Assert.Equal(6, handler.Requests.Count(uri => uri.Contains("blobs=true", StringComparison.Ordinal)));
+        Assert.Equal(limit, handler.Requests.Count(uri => uri.Contains("blobs=true", StringComparison.Ordinal)));
     }
 
     [Fact]

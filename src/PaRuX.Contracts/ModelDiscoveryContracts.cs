@@ -11,7 +11,8 @@ public sealed class ModelDiscoveryExplicitRefreshRequest
 /// Candidate is not an installed, validated, or recommended model.</summary>
 public sealed class ModelDiscoveryCandidate
 {
-    public const int MaximumTrendingFeedPosition = 6;
+    // Publisher coverage, not the number of Simple review options or the evaluation budget.
+    public const int MaximumTrendingFeedPosition = 16;
     public string Key { get; set; } = string.Empty;
     public string Provider { get; set; } = "huggingface";
     public int ProviderAdapterVersion { get; set; } = 1;
