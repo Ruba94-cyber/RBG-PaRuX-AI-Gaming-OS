@@ -1,3 +1,9 @@
+## 2026-12-19 — Managed model updates: enforce the sampled byte budget on unknown-length streams
+
+Focused logic and actual staging with inert admission, storage budget and HTTP plus disposable files passed 23/23, including nine staging cases versus four of nine on the unchanged base. Crossing, empty or short streams cannot complete. Native storage, live Hugging Face, Windows and full build NOT RUN. AUTO remains unchanged.
+
+Base `57d277a`.
+
 ## 2026-12-19 — Goal workflows: show who consumes the selected step's output in Run Review
 
 Linked production graph projection and source-wiring checks passed 31/31 versus 28/31 on the unchanged base with the equivalent harness. Existing graph validation, exact owner and whole-run consent remain unchanged. Actual WinUI, workflow execution and full build NOT RUN.

@@ -266,14 +266,14 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
                 _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct))).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         ValidateFinalDownloadHost(response.RequestMessage?.RequestUri);
-        long total = response.Content.Headers.ContentLength ?? 0;
-        if (total > 0)
-        {
-            AiStorageBudgetStatus budget = await AiStorageBudget.GetStatusAsync(total).ConfigureAwait(false);
-            if (!budget.WithinBudget)
-                throw new InvalidOperationException("Model update would exceed PaRuX's AI storage budget.");
-        }
-        lock (entry.Gate) { entry.Status.TotalBytes = total; entry.Status.UpdatedUtc = DateTime.UtcNow; }
+        long? total = response.Content.Headers.ContentLength;
+        if (total is <= 0)
+            throw new InvalidDataException("Model update returned an empty or invalid Content-Length.");
+        AiStorageBudgetStatus budget = await AiStorageBudget.GetStatusAsync(total ?? 0).ConfigureAwait(false);
+        if (!budget.WithinBudget || budget.QuotaHeadroomBytes is not { } headroom || headroom <= 0)
+            throw new InvalidOperationException("Model update would exceed PaRuX's AI storage budget.");
+        ct.ThrowIfCancellationRequested();
+        lock (entry.Gate) { entry.Status.TotalBytes = total ?? 0; entry.Status.UpdatedUtc = DateTime.UtcNow; }
 
         bool ownsPartial = false;
         try
@@ -282,28 +282,15 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
             await using (var target = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 ownsPartial = true;
-                using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                byte[] buffer = new byte[1024 * 1024];
-                long downloaded = 0;
-                while (true)
+                string actual = await CopyModelUpdateBodyAsync(sourceStream, target, total, headroom, bytes =>
                 {
-                    int read = await sourceStream.ReadAsync(buffer, ct).ConfigureAwait(false);
-                    if (read <= 0) break;
-                    await target.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-                    sha.AppendData(buffer, 0, read);
-                    downloaded = checked(downloaded + read);
-                    if (total > 0 && downloaded > total)
-                        throw new InvalidDataException("Model update exceeded its declared Content-Length.");
                     lock (entry.Gate)
                     {
-                        entry.Status.BytesDownloaded = downloaded;
+                        entry.Status.BytesDownloaded = bytes;
                         entry.Status.UpdatedUtc = DateTime.UtcNow;
                     }
-                }
+                }, ct).ConfigureAwait(false);
                 await target.FlushAsync(ct).ConfigureAwait(false);
-                if (total > 0 && downloaded != total)
-                    throw new InvalidDataException("Model update byte count did not match Content-Length.");
-                string actual = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
                 if (!string.Equals(actual, expected, StringComparison.Ordinal))
                     throw new InvalidDataException("Model update failed SHA-256 verification; staged bytes were discarded.");
             }
@@ -324,6 +311,39 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
             throw;
         }
         return destination;
+    }
+
+    internal static async Task<string> CopyModelUpdateBodyAsync(Stream source, Stream target,
+        long? declaredBytes, long quotaHeadroomBytes, Action<long> report, CancellationToken ct)
+    {
+        if (quotaHeadroomBytes <= 0 || declaredBytes is <= 0 || declaredBytes > quotaHeadroomBytes)
+            throw new InvalidDataException("Model update lacks an admissible byte budget.");
+        long ceiling = declaredBytes ?? quotaHeadroomBytes;
+        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer = new byte[1024 * 1024];
+        long downloaded = 0;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            // Read no more than the remaining allowance plus one byte, so an
+            // overrun is detected before more bytes are written to the partial.
+            long remaining = ceiling - downloaded;
+            int requestBytes = remaining >= buffer.Length ? buffer.Length : (int)remaining + 1;
+            int read = await source.ReadAsync(buffer.AsMemory(0, requestBytes), ct).ConfigureAwait(false);
+            if (read == 0) break;
+            if (read > remaining)
+                throw new InvalidDataException(declaredBytes is not null
+                    ? "Model update exceeded its declared Content-Length."
+                    : "Model update would exceed PaRuX's AI storage budget.");
+            await target.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+            sha.AppendData(buffer, 0, read);
+            downloaded += read;
+            report(downloaded);
+        }
+        ct.ThrowIfCancellationRequested();
+        if (downloaded == 0 || declaredBytes is { } exact && downloaded != exact)
+            throw new InvalidDataException("Model update was empty or did not match Content-Length.");
+        return Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
     }
 
     // File.Exists hides directories, inaccessible entries and some aliases. Only
