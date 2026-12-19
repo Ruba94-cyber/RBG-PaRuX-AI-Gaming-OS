@@ -17,6 +17,8 @@ namespace PaRuX.Services;
 public sealed class ConsoleRawPadNavigator : IDisposable
 {
     private const int ScanEveryTicks = 60;
+    private const long RawReadRetryMilliseconds = 30_000;
+    private const long RawUnavailableRetryMilliseconds = 1_000;
     // Match the existing Windows setup inventory bound, even for an injected source.
     private const int MaximumRawScanCandidates = 16;
 
@@ -29,6 +31,8 @@ public sealed class ConsoleRawPadNavigator : IDisposable
     private DispatcherQueueTimer? _timer;
     private Func<bool>? _busy;
     private IRawGamepadSource? _source;
+    private string? _sourceId;
+    private readonly Dictionary<string, (long At, long RetryMs)> _rawReadFailures = new(StringComparer.Ordinal);
     private PadMapping? _mapping;
     private int _ticksToScan;
     private bool _suspendedLogged;
@@ -111,6 +115,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
         if (_timer is not null) return;
         // MainWindow retains the navigator, not the previous launcher's input arbitration.
         _winUiKeysSeen = false;
+        _rawReadFailures.Clear();
         _busy = isBusyOrGameActive;
         _ticksToScan = 0;
         _timer = queue.CreateTimer();
@@ -246,12 +251,36 @@ public sealed class ConsoleRawPadNavigator : IDisposable
 
         IRawGamepadSource source = _source;
         PadMapping? mapping = _mapping;
-        bool read = source.TryRead(out RawGamepadState? state);
+        bool read, threw = false;
+        RawGamepadState? state;
+        try { read = source.TryRead(out state); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            read = false;
+            state = null;
+            threw = true;
+        }
         if (!IsCurrentVisit(visit) || !ReferenceEquals(_source, source) || !ReferenceEquals(_mapping, mapping)) return;
         if (!read || state is null || mapping is null)
         {
-            Log.Write("ConsoleRawPad: pad disappeared, polling stopped until one is connected again.");
+            long failedAt = _clock();
+            if (!IsCurrentVisit(visit) || !ReferenceEquals(_source, source) || !ReferenceEquals(_mapping, mapping)) return;
+            if (_sourceId is { } id)
+            {
+                if (_rawReadFailures.Count >= MaximumRawScanCandidates)
+                    _rawReadFailures.Remove(_rawReadFailures.MinBy(item => item.Value.At).Key);
+                // WinRT reports missing or failed reads through false; keep its
+                // ordinary reconnection delay short. The longer backoff applies
+                // only to a reader that actually throws.
+                _rawReadFailures[id] = (failedAt, threw ? RawReadRetryMilliseconds : RawUnavailableRetryMilliseconds);
+            }
             Release();
+            _ticksToScan = 0; // Check healthy siblings on the next tick.
+            if (DateTime.UtcNow - _lastTickErrorUtc > TimeSpan.FromSeconds(30))
+            {
+                _lastTickErrorUtc = DateTime.UtcNow;
+                Log.Write("ConsoleRawPad: the raw reader could not be sampled; other controllers remain eligible.");
+            }
             return;
         }
 
@@ -281,7 +310,11 @@ public sealed class ConsoleRawPadNavigator : IDisposable
         RawGamepadDeviceInfo[] snapshot;
         try { snapshot = _list().Take(MaximumRawScanCandidates).ToArray(); }
         catch (Exception ex) when (ex is not OutOfMemoryException) { return; }
+        long now = _clock();
         if (!OwnsScan()) return;
+        foreach (var failure in _rawReadFailures.Where(item =>
+            now >= item.Value.At && now - item.Value.At >= item.Value.RetryMs).ToArray())
+            _rawReadFailures.Remove(failure.Key);
 
         var identities = new HashSet<string>(StringComparer.Ordinal);
         var duplicate = new HashSet<string>(StringComparer.Ordinal);
@@ -295,6 +328,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
             // Read only one raw device, but do not let an unmapped, busy,
             // or disconnected sibling starve an otherwise eligible one.
             if (pick is null || string.IsNullOrWhiteSpace(pick.Id) || duplicate.Contains(pick.Id)
+                || _rawReadFailures.ContainsKey(pick.Id)
                 || PadMappingPresets.IsXInputFamily(pick.VendorId, pick.ProductId))
                 continue;
             if (!OwnsScan()) return;
@@ -327,6 +361,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
 
             if (!OwnsScan()) return;
             _mapping = mapping;
+            _sourceId = pick.Id;
             _source = opened;
             _translator.Reset();
             Log.Write($"ConsoleRawPad: navigating with {Describe(pick)}; mapping source: {source}.");
@@ -436,6 +471,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
     private void Release()
     {
         _source = null;
+        _sourceId = null;
         _mapping = null;
         _translator.Reset();
     }

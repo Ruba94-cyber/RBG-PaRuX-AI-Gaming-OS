@@ -43,6 +43,27 @@ public sealed class RawPadEdgeTranslatorTests
     }
 
     [Fact]
+    public void Raw_reader_failure_backs_off_only_the_exact_reader_and_keeps_siblings_eligible()
+    {
+        const string relative = "src/PaRuX.App/Services/ConsoleRawPadNavigator.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root!.FullName, relative));
+
+        int read = view.IndexOf("source.TryRead(out state)", StringComparison.Ordinal);
+        int owned = view.IndexOf("if (!IsCurrentVisit(visit) || !ReferenceEquals(_source, source)", read, StringComparison.Ordinal);
+        int quarantine = view.IndexOf("_rawReadFailures[id] = (failedAt, threw ? RawReadRetryMilliseconds : RawUnavailableRetryMilliseconds);", owned, StringComparison.Ordinal);
+        int retry = view.IndexOf("_ticksToScan = 0;", quarantine, StringComparison.Ordinal);
+        int scan = view.IndexOf("private void TryConnect(PollVisit visit)", retry, StringComparison.Ordinal);
+        int expires = view.IndexOf("now - item.Value.At >= item.Value.RetryMs", scan, StringComparison.Ordinal);
+        int skip = view.IndexOf("_rawReadFailures.ContainsKey(pick.Id)", expires, StringComparison.Ordinal);
+        int open = view.IndexOf("opened = _open(pick.Id);", skip, StringComparison.Ordinal);
+        Assert.True(read >= 0 && owned > read && quarantine > owned && retry > quarantine
+            && scan > retry && expires > scan && skip > expires && open > skip);
+    }
+
+    [Fact]
     public void WinUI_arbitration_is_retired_only_on_a_fresh_launcher_start()
     {
         const string relative = "src/PaRuX.App/Services/ConsoleRawPadNavigator.cs";
@@ -121,7 +142,7 @@ public sealed class RawPadEdgeTranslatorTests
         Assert.Contains("if (!OwnsScan()) return;", view[mappingRead..open]);
         Assert.Contains("if (!OwnsScan()) return;", view[open..bind]);
 
-        int read = view.IndexOf("source.TryRead(out RawGamepadState?", StringComparison.Ordinal);
+        int read = view.IndexOf("source.TryRead(out state)", StringComparison.Ordinal);
         int sleep = view.IndexOf("PadFrameControls.IsAsleepFrame(state)", read, StringComparison.Ordinal);
         int mappedFeed = view.IndexOf("_translator.Feed(report, now", sleep, StringComparison.Ordinal);
         Assert.Contains("if (!IsCurrentVisit(visit) || !ReferenceEquals(_source, source)", view[read..sleep]);

@@ -1,3 +1,9 @@
+## 2026-12-19 — Keep raw controller siblings available after a read failure
+
+Actual linked navigator, mapping and edge policy with inert Windows readers passed 6/6 versus 1/6 on the original baseline. The raw-pad xUnit and wiring replay passed 33/33; the isolated compiler reported framework-reference compatibility warnings. No game, Playnite, WinUI or physical controller was exercised. Native Windows NOT RUN.
+
+Base `5a7aea5`.
+
 ## 2026-12-19 — Discuss inserted and restored storyboard scenes in normal Chat
 
 Actual linked storyboard discussion, projection and editor policies passed 40/40 versus 32/40 on the exact original baseline. The same saved scene fields are bound after insert, duplicate and prompt Undo, while ambiguous, streaming or failed ownership markers remain unavailable. Unrelated dependencies were inert; native history, WinUI, live model calls and rendering NOT RUN.
