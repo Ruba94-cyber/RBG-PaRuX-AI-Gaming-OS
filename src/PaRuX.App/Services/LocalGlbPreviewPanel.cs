@@ -183,6 +183,9 @@ internal static class LocalGlbPreviewPanel
         image.PointerCaptureLost += EndDrag;
         image.PointerWheelChanged += (_, e) =>
         {
+            // A retired preview or an in-progress drag must leave scrolling to its owner.
+            if (e.Handled || !result.IsLoaded || result.Parent == null || pointer.HasValue
+                || !LocalGlbPreviewDirection.IsCurrent(ownsPreview)) return;
             var wheelPoint = e.GetCurrentPoint(image);
             int delta = wheelPoint.Properties.MouseWheelDelta;
             if (wheelPoint.Properties.IsHorizontalMouseWheel || delta == 0) return;

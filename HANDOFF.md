@@ -1,3 +1,9 @@
+## 2026-12-19 — GLB preview: keep wheel interactions in the active, idle viewport
+
+Actual extracted wheel callback and production camera math with inert controls passed 10/10 versus 5/10. Public Settings and current Chat retain pointer-anchored zoom; no model file changes. Native WinUI, pointer and GPU rendering NOT RUN.
+
+Base `564256d44`.
+
 ## 2026-12-19 — Playnite Launcher: report ambiguous TV inventory as unknown
 
 Actual Launcher observation with exact display contracts passed 30/30 versus 28/30, with stale mode details suppressed and normal status recovered on unique inventory. Native Windows, Playnite and hot-plug NOT RUN.

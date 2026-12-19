@@ -161,9 +161,17 @@ public sealed class PrintableStlViewportTests
         while (root != null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "LocalGlbPreviewPanel.cs"));
-        Assert.Contains("var wheelPoint = e.GetCurrentPoint(image);", view);
-        Assert.Contains("pan = PrintableStlViewport.PanForAnchoredZoom(width, height, pan,", view);
-        Assert.Contains("wheelPoint.Position.Y), (float)priorZoom, (float)zoom.Value);", view);
+        int begin = view.IndexOf("image.PointerWheelChanged +=", StringComparison.Ordinal);
+        int end = view.IndexOf("Draw();", begin, StringComparison.Ordinal);
+        Assert.True(begin >= 0 && end > begin);
+        string wheel = view[begin..end];
+        int point = wheel.IndexOf("var wheelPoint = e.GetCurrentPoint(image);", StringComparison.Ordinal);
+        Assert.True(point > 0);
+        string admission = wheel[..point];
+        Assert.Contains("e.Handled || !result.IsLoaded || result.Parent == null || pointer.HasValue", admission);
+        Assert.Contains("!LocalGlbPreviewDirection.IsCurrent(ownsPreview)) return;", admission);
+        Assert.Contains("pan = PrintableStlViewport.PanForAnchoredZoom(width, height, pan,", wheel);
+        Assert.Contains("wheelPoint.Position.Y), (float)priorZoom, (float)zoom.Value);", wheel);
     }
 
     private static PrintableMesh Mesh()
