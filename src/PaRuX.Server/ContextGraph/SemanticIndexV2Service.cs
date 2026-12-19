@@ -862,10 +862,11 @@ ON CONFLICT(alias,relative_path) DO UPDATE SET
             {
                 WriteDeclarationWitness(CSharpProjectionTable, CSharpProjectionEpoch);
                 WriteDeclarationWitness(GoProjectionTable, GoProjectionEpoch);
-                WriteDeclarationWitness(RustDeclarationProjectionTable, RustDeclarationProjectionEpoch);
                 WriteDeclarationWitness(JavaScriptProjectionTable, JavaScriptProjectionEpoch);
                 WriteDeclarationWitness(JavaScriptTopologyTable, JavaScriptTopologyEpoch);
             }
+            // Both paths stage the current Rust declarations from the verified source bytes.
+            WriteDeclarationWitness(RustDeclarationProjectionTable, RustDeclarationProjectionEpoch);
             if (certifyTypeScript)
                 WriteDeclarationWitness(TypeScriptProjectionTable, TypeScriptProjectionEpoch);
             if (certifyPython)

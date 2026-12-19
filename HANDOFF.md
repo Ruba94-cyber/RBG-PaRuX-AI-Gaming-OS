@@ -1,3 +1,9 @@
+## 2026-12-19 — Verify real Rust warm backfill and avoid redundant projection
+
+The real managed Rust graph, xUnit, disposable SQLite and exercised Roslyn paths passed all 16 cases versus 14/16 on exact 168d021. The initial Rust backfill case passed; two existing topology-only cases exposed a redundant reproject after full verified projection. The new witness is committed with that successful full projection. Unrelated parser and runtime paths are inert in the focused harness. Native WinUI, LSP and 50,000-file benchmark NOT RUN.
+
+Base `7d91948`.
+
 ## 2026-12-19 — Do not choose a benchmark cohort by arbitrary run ID
 
 The exact historical summary method with current contracts and disposable file stamps passed 36/36 versus 33/36 on the parent. The harness stubs unrelated usage labeling. Same-cohort ties still aggregate; no current speed, authority or platform acceptance is inferred. Native Windows and real comparison NOT RUN.
