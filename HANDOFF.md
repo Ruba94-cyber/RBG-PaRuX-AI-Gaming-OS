@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-16: preserve grouped notice choices on invalid preference reads
+
+Actual grouped notice builder and preference store passed 10/10 with disposable files versus 1/10 on the exact baseline. Missing root fields, invalid or duplicate rows/properties and an occupied directory are refused without modifying the preference file or catalog. Actual host, Gaming/native UI and live downloads NOT RUN; AUTO authority unchanged.
+
+Base `ffda290`.
+
 ## 2026-12-19 — BIC-06: align Discover keyboard search with its online action
 
 The actual handler statements replayed with inert WinUI/focus doubles and source wiring passed 24/24 versus 2/24 on the exact baseline. This demonstrates handler dispatch and key consumption only; downstream online checks remain. Real WinUI keyboard, DPI and network search NOT RUN.

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using PaRuX.Contracts;
 
 namespace PaRuX.Server;
@@ -9,18 +10,21 @@ internal static class ModelDiscoveryGroupNoticeStore
     internal const int Version = 1;
     private const int MaximumBytes = 64 * 1024;
     private static readonly object Gate = new();
+    private static readonly JsonSerializerOptions ReadOptions = new() { AllowDuplicateProperties = false };
     internal static readonly string[] Choices = { "evaluate", "later", "ignore" };
 
     internal sealed class Row
     {
         public string GroupKey { get; set; } = string.Empty;
-        public string Choice { get; set; } = "evaluate";
+        public string Choice { get; set; } = string.Empty;
         public DateTime? LaterUntilUtc { get; set; }
     }
 
     private sealed class Document
     {
+        [JsonRequired]
         public int SchemaVersion { get; set; } = Version;
+        [JsonRequired]
         public List<Row> Rows { get; set; } = new();
     }
 
@@ -57,13 +61,16 @@ internal static class ModelDiscoveryGroupNoticeStore
     {
         Row? row;
         lock (Gate) row = Load(root).Rows.SingleOrDefault(r => r.GroupKey == groupKey);
-        return row is null || row.Choice == "evaluate"
-            || row.Choice == "later" && row.LaterUntilUtc is { } until && until <= nowUtc;
+        return IsDue(row, nowUtc);
     }
+
+    internal static bool IsDue(Row? row, DateTime nowUtc) =>
+        row is null || row.Choice == "evaluate"
+            || row.Choice == "later" && row.LaterUntilUtc is { } until && until <= nowUtc;
 
     private static void Validate(Row row)
     {
-        if (!ModelDiscoveryIdentity.IsSafeRepoId(row.GroupKey) || !Choices.Contains(row.Choice)
+        if (row is null || !ModelDiscoveryIdentity.IsSafeRepoId(row.GroupKey) || !Choices.Contains(row.Choice)
             || (row.Choice == "later") != row.LaterUntilUtc.HasValue
             || row.LaterUntilUtc is { Kind: not DateTimeKind.Utc })
             throw new InvalidDataException("Invalid discovery group notice row.");
@@ -72,13 +79,16 @@ internal static class ModelDiscoveryGroupNoticeStore
     private static Document Load(string? root)
     {
         string path = FilePath(root);
-        if (!File.Exists(path)) return new Document();
-        var info = new FileInfo(path);
-        if (info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.Length > MaximumBytes)
+        FileAttributes attributes;
+        try { attributes = File.GetAttributes(path); }
+        catch (FileNotFoundException) { return new Document(); }
+        catch (DirectoryNotFoundException) { return new Document(); }
+        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0
+            || new FileInfo(path).Length > MaximumBytes)
             throw new InvalidDataException("Discovery group notice file is unsafe or oversized.");
         try
         {
-            Document? document = JsonSerializer.Deserialize<Document>(File.ReadAllText(path));
+            Document? document = JsonSerializer.Deserialize<Document>(File.ReadAllText(path), ReadOptions);
             if (document is null || document.SchemaVersion != Version || document.Rows is null)
                 throw new InvalidDataException("Unsupported discovery group notice file.");
             var seen = new HashSet<string>(StringComparer.Ordinal);

@@ -11,16 +11,27 @@ internal static class ModelDiscoveryGroupedNoticeBuilder
     internal static ModelDiscoveryGroupedNotice? Build(ModelDiscoveryCatalog catalog, bool autoEvaluate,
         DateTime nowUtc, string? noticeRoot = null)
     {
+        var pendingGroups = catalog.Candidates
+            .Where(c => c.Lifecycle == "Candidate" && c.Disposition == "active" && c.NoticePending)
+            .GroupBy(c => c.RepoId, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal).ToArray();
+        if (pendingGroups.Length == 0) return null;
+
+        // Use one coherent preference snapshot for the entire notice: a corrupt
+        // store cannot prove that the owner did not suppress these candidates.
+        Dictionary<string, ModelDiscoveryGroupNoticeStore.Row> choices;
+        try
+        {
+            choices = ModelDiscoveryGroupNoticeStore.List(noticeRoot)
+                .ToDictionary(row => row.GroupKey, StringComparer.Ordinal);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException) { return null; }
+
         var groups = new List<ModelDiscoveryNoticeGroup>();
         var pendingKeys = new List<string>();
-        foreach (IGrouping<string, ModelDiscoveryCandidate> group in catalog.Candidates
-                     .Where(c => c.Lifecycle == "Candidate" && c.Disposition == "active" && c.NoticePending)
-                     .GroupBy(c => c.RepoId, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
+        foreach (var group in pendingGroups)
         {
-            ModelDiscoveryGroupNoticeStore.Row? row;
-            try { row = ModelDiscoveryGroupNoticeStore.Get(group.Key, noticeRoot); }
-            catch (InvalidDataException) { row = null; }
-            if (row is not null && !ModelDiscoveryGroupNoticeStore.ShouldNotify(group.Key, nowUtc, noticeRoot)) continue;
+            choices.TryGetValue(group.Key, out var row);
+            if (!ModelDiscoveryGroupNoticeStore.IsDue(row, nowUtc)) continue;
             ModelDiscoveryCandidate[] items = group.ToArray();
             long? smallest = items.Where(c => c.DeclaredSizeBytes > 0).Select(c => c.DeclaredSizeBytes).Min();
             string? licence = items.Select(c => c.DeclaredLicense).FirstOrDefault(l => !string.IsNullOrWhiteSpace(l));
