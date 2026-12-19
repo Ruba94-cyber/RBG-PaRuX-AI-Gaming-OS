@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using PaRuX.Contracts;
 
@@ -101,23 +102,45 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
         int pageLimit = Math.Max(1, query.MaxPages);
         // A validator on the first page cannot attest any later page. Ignore even
         // persisted legacy first-page validators when this query can read more.
-        string? validator = pageLimit == 1 ? knownETag : null;
+        EntityTagHeaderValue? requestedTag = pageLimit == 1 ? ParsePageValidator(knownETag) : null;
+        string? validator = requestedTag?.ToString();
         for (int page = 0; page < pageLimit && url is not null; page++)
         {
             using HttpResponseMessage response = await GetAsync(url, page == 0 ? validator : null, null, ct).ConfigureAwait(false);
             if (response.StatusCode == HttpStatusCode.NotModified)
             {
-                if (page != 0 || validator is null)
+                if (page != 0 || requestedTag is null
+                    || !MatchesPageValidator(response, requestedTag))
                     throw new MediaDiscoveryFetchException("unverified_search_not_modified");
                 return new MediaSearchPage(true, validator, Array.Empty<MediaRepoSummary>());
             }
             EnsureSuccess(response);
-            if (pageLimit == 1) etag = response.Headers.ETag?.ToString();
+            if (pageLimit == 1) etag = ReadPageValidator(response)?.ToString();
             string json = await ReadBoundedStringAsync(response, MaxJsonBytes, ct).ConfigureAwait(false);
             repos.AddRange(ParseSearch(json));
             url = NextLink(response);
         }
         return new MediaSearchPage(false, etag, repos);
+    }
+
+    private static EntityTagHeaderValue? ParsePageValidator(string? value) =>
+        value is { Length: > 0 and <= 1024 }
+            && EntityTagHeaderValue.TryParse(value, out EntityTagHeaderValue? tag) && tag.Tag != "*" ? tag : null;
+
+    private static EntityTagHeaderValue? ReadPageValidator(HttpResponseMessage response)
+    {
+        if (!response.Headers.NonValidated.TryGetValues("ETag", out HeaderStringValues values) || values.Count != 1)
+            return null;
+        return ParsePageValidator(values.Single());
+    }
+
+    private static bool MatchesPageValidator(HttpResponseMessage response, EntityTagHeaderValue requested)
+    {
+        // A 304 may omit ETag. If provided, If-None-Match uses weak comparison:
+        // the exact opaque tag must agree, regardless of the weakness marker.
+        return !response.Headers.NonValidated.Contains("ETag")
+            || (ReadPageValidator(response) is { } reported
+                && string.Equals(requested.Tag, reported.Tag, StringComparison.Ordinal));
     }
 
     public async Task<IReadOnlyList<MediaRepoFile>> ListFilesAsync(string repoId, string revision, CancellationToken ct)

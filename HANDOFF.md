@@ -1,3 +1,9 @@
+## 2026-12-19 — Require coherent conditional media search validators
+
+Actual linked publisher search provider and xUnit with inert HTTP passed 17/17 versus 8/17 on the exact original baseline, including three existing pagination/304 fixtures. No live publisher, download, ComfyUI or Windows run.
+
+Base `fecac45`.
+
 ## 2026-12-19 — Recheck unidentified endpoints through TV hot-plug confirmation
 
 Actual linked Contracts and xUnit gate tests passed 83/83 versus 79/83 on the exact original baseline. The four targeted cases cover late disappearance or inactivity at either corroborating read. No game, process launch, display or native Windows run.
