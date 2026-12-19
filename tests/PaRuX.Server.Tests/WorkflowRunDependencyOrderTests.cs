@@ -140,7 +140,7 @@ public sealed class WorkflowRunDependencyOrderTests
     }
 
     [Fact]
-    public void Selected_chain_shows_ordered_direct_inputs_indirect_ancestors_and_not_unrelated_or_downstream_steps()
+    public void Selected_chain_shows_ordered_inputs_ancestors_and_downstream_consumers()
     {
         var workflow = new WorkflowDto
         {
@@ -160,9 +160,29 @@ public sealed class WorkflowRunDependencyOrderTests
             + "Direct inputs (saved order): 3, 2\n"
             + "Indirect prerequisites (saved order): 1\n"
             + "Input connections in this chain:\nStep 2 receives: 1\nStep 3 receives: 1\nStep 5 receives: 3, 2\n"
+            + "Direct consumers (saved order): 6\nIndirect consumers (saved order): None\n"
             + "This is not a partial run: Queue still submits the whole saved workflow.", report);
         Assert.Equal(new[] { 2, 1, 2 }, workflow.Steps[4].DependsOnStepIndexes);
         Assert.DoesNotContain("Do not reveal", report);
+    }
+
+    [Fact]
+    public void Saved_review_shows_each_downstream_consumer_once_without_showing_text_or_unrelated_steps()
+    {
+        var workflow = new WorkflowDto
+        {
+            Steps = [
+                new(), new() { DependsOnStepIndexes = [0, 0] },
+                new() { DependsOnStepIndexes = [1] }, new(),
+                new() { DependsOnStepIndexes = [2, 0] },
+                new() { DependsOnStepIndexes = [2, 4], Goal = "Hidden text" }
+            ]
+        };
+        string report = Assert.IsType<string>(WorkflowStepEditor.ReviewRunInputChain(workflow, 0, true));
+        Assert.Contains("Passaggi che usano direttamente l’output (ordine salvato): 2, 5\n", report);
+        Assert.Contains("Passaggi che usano indirettamente l’output (ordine salvato): 3, 6\n", report);
+        Assert.DoesNotContain("Hidden text", report);
+        Assert.Equal(new[] { 0, 0 }, workflow.Steps[1].DependsOnStepIndexes);
     }
 
     [Fact]
@@ -228,6 +248,7 @@ public sealed class WorkflowRunDependencyOrderTests
         Assert.DoesNotContain("QueueAsync", local);
         Assert.Contains("choose.SelectionChanged += (_, _) => RetirePreview();", view);
         Assert.Contains("previewControls.Children.Add(inputChain);", view);
+        Assert.Contains("Review selected step’s inputs and consumers", view);
     }
 
     [Fact]

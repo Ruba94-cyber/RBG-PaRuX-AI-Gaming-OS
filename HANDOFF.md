@@ -1,3 +1,9 @@
+## 2026-12-19 — Goal workflows: show who consumes the selected step's output in Run Review
+
+Linked production graph projection and source-wiring checks passed 31/31 versus 28/31 on the unchanged base with the equivalent harness. Existing graph validation, exact owner and whole-run consent remain unchanged. Actual WinUI, workflow execution and full build NOT RUN.
+
+Base `ecac2af`.
+
 ## 2026-12-19 — BIC-16: keep expired comparisons historical and preserve the existing explicit reread
 
 Exact linked measured shortlist policy, Simple cohort and related regression checks passed 380/380. The earlier baseline reproduced three initial-read failures and the intermediate fix reproduced the distinct late-expiry failure (379/380). The receipt clock remains independent of job readback. Native WinUI, Core providers, GPU and full build NOT RUN; AUTO is unchanged.

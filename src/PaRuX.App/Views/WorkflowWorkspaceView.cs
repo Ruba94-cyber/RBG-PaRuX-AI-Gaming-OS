@@ -4338,7 +4338,7 @@ namespace PaRuX.Views
                 AutomationProperties.SetAutomationId(dependenciesOverview, "Workflows_RunDependencyOrder_Button");
                 var inputChain = new Button
                 {
-                    Content = T("Review selected step’s input chain", "Verifica la catena di input del passaggio selezionato")
+                    Content = T("Review selected step’s inputs and consumers", "Verifica input e utilizzo dell’output del passaggio selezionato")
                 };
                 AutomationProperties.SetAutomationId(inputChain, "Workflows_RunInputChain_Button");
                 var review = new TextBox

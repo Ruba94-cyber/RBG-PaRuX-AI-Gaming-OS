@@ -708,7 +708,7 @@ internal static class WorkflowStepEditor
         return string.Join("\n", lines);
     }
 
-    // Show the transitive closure for one saved step, not a partial execution plan.
+    // Show the upstream and downstream closure for one saved step, not a partial execution plan.
     // Walk backward because every admitted dependency refers to an earlier position.
     internal static string? ReviewRunInputChain(WorkflowDto workflow, int index, bool italian)
     {
@@ -752,6 +752,14 @@ internal static class WorkflowStepEditor
                 lines.Add(T($"Step {i + 1} receives: ", $"Il passaggio {i + 1} riceve: ")
                     + Ordinals(steps[i].DependsOnStepIndexes.Distinct()));
             }
+        }
+        var consumers = CollectDownstreamImpact(steps, index);
+        if (consumers.Direct.Count != 0)
+        {
+            lines.Add(T("Direct consumers (saved order): ", "Passaggi che usano direttamente l’output (ordine salvato): ")
+                + Ordinals(consumers.Direct));
+            lines.Add(T("Indirect consumers (saved order): ", "Passaggi che usano indirettamente l’output (ordine salvato): ")
+                + (consumers.IndirectOnly.Count == 0 ? T("None", "Nessuno") : Ordinals(consumers.IndirectOnly)));
         }
         lines.Add(T("This is not a partial run: Queue still submits the whole saved workflow.",
             "Non è un’esecuzione parziale: Accoda invia comunque l’intero workflow salvato."));
@@ -874,14 +882,18 @@ internal static class WorkflowStepEditor
     {
         if (index < 0 || index >= steps.Count || !ReferenceEquals(steps[index], expected)
             || !HasCanonicalEdges(steps)) return null;
+        return CollectDownstreamImpact(steps, index);
+    }
 
+    private static DownstreamImpact CollectDownstreamImpact(IReadOnlyList<WorkflowStepTemplate> steps, int index)
+    {
         var direct = new List<int>();
         var indirect = new List<int>();
         Span<bool> reachable = stackalloc bool[MaximumSteps];
         reachable.Clear();
         reachable[index] = true;
         // Every edge points backwards. One forward pass sees each earlier result
-        // before any consumer, and lists each card exactly once in draft order.
+        // before any consumer, and lists each step exactly once in workflow order.
         for (int consumer = index + 1; consumer < steps.Count; consumer++)
         {
             bool usesRoot = false;
