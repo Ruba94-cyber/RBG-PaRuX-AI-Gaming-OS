@@ -13,6 +13,10 @@ public sealed class ChatReadAloudTextTests
     [InlineData("First.\r\n> ````text\r\n> first sample\r\n> ```\r\n> more sample\r\n> ````\r\nLast.")]
     [InlineData("First.\n```text\n<think> is an example tag, not a reasoning block\n```\nLast.")]
     [InlineData("First.\n<think>Example of an unclosed fence:\n```text\nprivate reasoning\n</think>\nLast.")]
+    [InlineData("First.\n- ```text\n  first sample\n  ```\nLast.")]
+    [InlineData("First.\n12) ~~~text\n    first sample\n    ~~~\nLast.")]
+    [InlineData("First.\n> - ````text\n>   first sample\n>   - ````\n>   more sample\n>   ````\nLast.")]
+    [InlineData("First.\n* + ~~~text\n    nested sample\n    ~~~\nLast.")]
     public void Fenced_examples_and_reasoning_are_not_spoken_or_confused_with_surrounding_prose(string markdown) =>
         Assert.Equal("First. Last.", SpeechTextPreparer.Prepare(markdown));
 
@@ -21,6 +25,13 @@ public sealed class ChatReadAloudTextTests
     {
         Assert.Equal("Read word before the bell. Last.",
             SpeechTextPreparer.Prepare("Read ```word``` before the bell. Last."));
+    }
+
+    [Fact]
+    public void A_list_items_inline_code_does_not_open_a_fence()
+    {
+        Assert.Equal("word before the bell. Last.",
+            SpeechTextPreparer.Prepare("- ```word``` before the bell.\nLast."));
     }
 
     [Fact]

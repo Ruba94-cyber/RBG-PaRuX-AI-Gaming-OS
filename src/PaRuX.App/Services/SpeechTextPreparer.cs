@@ -82,6 +82,10 @@ namespace PaRuX.Services
                 while (!markerLine.IsEmpty && markerLine[0] == '>')
                     markerLine = markerLine[1..].TrimStart();
 
+                // A fence may begin in the opening line of a list item.
+                // Inside an open example, a list marker is code, not a closer.
+                if (minimum == 0) markerLine = SkipOpeningListMarkers(markerLine);
+
                 int run = 0;
                 char candidate = markerLine.IsEmpty ? '\0' : markerLine[0];
                 if (candidate is '`' or '~')
@@ -116,6 +120,25 @@ namespace PaRuX.Services
                 }
             }
             return spoken.ToString();
+        }
+
+        private static ReadOnlySpan<char> SkipOpeningListMarkers(ReadOnlySpan<char> line)
+        {
+            while (!line.IsEmpty)
+            {
+                int end = 0;
+                if (line[0] is '-' or '+' or '*') end = 1;
+                else
+                {
+                    while (end < line.Length && end < 9 && char.IsAsciiDigit(line[end])) end++;
+                    if (end == 0 || end >= line.Length || line[end] is not ('.' or ')')) break;
+                    end++;
+                }
+
+                if (end >= line.Length || line[end] is not (' ' or '\t')) break;
+                line = line[end..].TrimStart();
+            }
+            return line;
         }
 
         private static string Truncate(string text, int maxChars)

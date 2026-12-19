@@ -1,3 +1,9 @@
+## 2026-12-19 — Skip Markdown list-item code fences in Read Aloud
+
+Actual production speech text preparer and xUnit replay passed 15/15 versus 11/15 on the exact original baseline. The fixtures cover unordered and ordered item fences, nested quote/list content, preserved surrounding prose and inline code. No voice routing, synthesis, device or native Windows run.
+
+Base `504787d`.
+
 ## 2026-12-19 — Keep a reviewed comparison open after malformed recovery evidence
 
 Actual linked shortlist and cohort policies with xUnit and inert responses passed 95/95 versus 91/95 on the exact original baseline. The four malformed recovery shapes no longer consume the bounded explicit same-file check; exact incumbent and challenger recovery outcomes remain valid. No additional evaluation or adoption starts. Live Core, model measurements and native Windows NOT RUN.
