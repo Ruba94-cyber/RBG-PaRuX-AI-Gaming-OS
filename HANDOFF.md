@@ -1,3 +1,9 @@
+## 2026-12-19 — Android Incognito: verify a fresh private stream before reading it
+
+Reviewed ChatStreamClient, request and SSE fixture checks passed 18/18 versus 16/18 using inert OkHttp calls and no sockets. Android runtime, screenshot/overview behavior and physical pairing NOT RUN.
+
+Base `3c9a4f7c3`.
+
 ## 2026-12-19 — BIC-10: reject duplicate saved symbol destinations in an exact file
 
 Compiled exact admission, restore, sorting and existing Desktop wiring checks passed 30/30 versus 27/30. The repository-wide reply is unchanged. Native WinUI, LSP and the 50k benchmark NOT RUN.

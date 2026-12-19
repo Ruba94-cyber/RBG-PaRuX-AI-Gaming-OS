@@ -16,9 +16,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import okhttp3.CacheControl
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -117,6 +119,7 @@ class ChatStreamClient(private val okHttp: Call.Factory, private val endpoint: S
         val path = if (incognito) "/api/v1/chat/incognito/completions" else "/api/v1/chat/completions"
         return Request.Builder()
             .url(endpoint.trimEnd('/') + path)
+            .apply { if (incognito) cacheControl(CacheControl.Builder().noCache().noStore().build()) }
             .post(body)
             .build()
     }
@@ -164,6 +167,13 @@ class ChatStreamClient(private val okHttp: Call.Factory, private val endpoint: S
                             resp.code,
                             "PaRuX Server rejected the request (HTTP ${resp.code})" + (failure.detail?.let { ": $it" } ?: "."))
                         trySendBlocking(ChatStreamEvent.Error(fallback, failure))
+                        close()
+                        return
+                    }
+                    // A private success must be a fresh, non-cacheable SSE response matching
+                    // the dedicated Core contract. Never expose an ambiguous body as a private turn.
+                    if (incognito && !isPrivateStreamResponse(resp)) {
+                        trySendBlocking(ChatStreamEvent.StreamFailed)
                         close()
                         return
                     }
@@ -225,6 +235,13 @@ class ChatStreamClient(private val okHttp: Call.Factory, private val endpoint: S
     fun cancel() {
         activeCall?.cancel()
         activeCall = null
+    }
+
+    private fun isPrivateStreamResponse(response: Response): Boolean {
+        if (response.code != 200 || response.cacheResponse != null || response.priorResponse != null
+            || !response.cacheControl.noStore) return false
+        val media = response.headers.values("Content-Type").singleOrNull()?.toMediaTypeOrNull()
+        return media?.type == "text" && media.subtype == "event-stream"
     }
 
     private fun isSwitchedToUncensoredEvent(root: JsonObject): Boolean {
