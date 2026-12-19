@@ -1,3 +1,9 @@
+## 2026-12-19 — Reject range metadata in pinned model HEAD responses
+
+Actual extracted production validator and xUnit with inert HTTP passed 10/10 versus 7/10 on the exact original baseline. The repository adds three transport regression cases for direct or followed HEAD; full integration suite NOT RUN. No live publisher, download, model authority, or native Windows run.
+
+Base `ea0a7f7`.
+
 ## 2026-12-19 — Require a whole vLLM render response before crediting exact tokens
 
 Actual linked production response and JSON readers with xUnit and inert HTTP content passed 34/34 versus 28/34 on the exact original baseline. The fixtures cover partial status, valid or malformed range and length disagreement; token-ID-only whole responses remain admissible. No real provider, credentials, inference or native Windows were exercised.

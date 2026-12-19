@@ -3689,6 +3689,10 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     private static void ValidatePublisherHeadPin(HttpResponseMessage response, long expectedSize, string expectedSha256)
     {
         if (response.StatusCode != HttpStatusCode.OK && !IsRedirect(response.StatusCode)) return;
+        // A whole-file HEAD cannot carry range metadata, even if a linked
+        // length matches. Check presence so malformed ranges do not count.
+        if (response.StatusCode == HttpStatusCode.OK && response.Content.Headers.Contains("Content-Range"))
+            throw new InvalidDataException("The repository returned range metadata for the reviewed whole model file.");
         // Linked metadata also describes the artifact on an HF redirect; the redirect's own
         // Content-Length is not a model length. Validate every usable digest/linked-length claim.
         if (response.Headers.TryGetValues("X-Linked-ETag", out IEnumerable<string>? digests)

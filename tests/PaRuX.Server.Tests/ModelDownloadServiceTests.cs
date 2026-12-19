@@ -560,6 +560,9 @@ public sealed class ModelDownloadServiceTests : IDisposable
     [InlineData("head-hash")]
     [InlineData("head-size")]
     [InlineData("redirect-digest")]
+    [InlineData("head-range")]
+    [InlineData("head-malformed-range")]
+    [InlineData("redirect-range")]
     [InlineData("get-bytes")]
     public async Task Candidate_refuses_missing_or_contradictory_publisher_evidence(string mismatch)
     {
@@ -577,7 +580,7 @@ public sealed class ModelDownloadServiceTests : IDisposable
                 if (request.Method == HttpMethod.Head)
                 {
                     Interlocked.Increment(ref heads);
-                    bool redirect = mismatch == "redirect-digest" && heads == 1;
+                    bool redirect = mismatch is ("redirect-digest" or "redirect-range") && heads == 1;
                     var head = new HttpResponseMessage(redirect ? HttpStatusCode.Found : HttpStatusCode.OK)
                         { Content = new ByteArrayContent(Array.Empty<byte>()) };
                     head.Content.Headers.ContentLength = mismatch == "head-size" ? content.Length + 1 : content.Length;
@@ -585,6 +588,12 @@ public sealed class ModelDownloadServiceTests : IDisposable
                         head.Headers.Location = new Uri("https://huggingface.co/test/candidate-repo/resolve/" + candidate.Revision + "/nested/" + file);
                     if (mismatch == "head-hash" || (mismatch == "redirect-digest" && !redirect))
                         head.Headers.TryAddWithoutValidation("X-Linked-ETag", new string('f', 64));
+                    if (!redirect && mismatch is ("head-range" or "head-malformed-range" or "redirect-range"))
+                    {
+                        head.Headers.TryAddWithoutValidation("X-Linked-Size", "4");
+                        head.Content.Headers.TryAddWithoutValidation("Content-Range",
+                            mismatch == "head-malformed-range" ? "invalid" : "bytes 0-3/8");
+                    }
                     return Task.FromResult(head);
                 }
                 Interlocked.Increment(ref gets);
@@ -609,7 +618,7 @@ public sealed class ModelDownloadServiceTests : IDisposable
             Assert.Empty(service.List());
             Assert.Equal(0, gets);
             if (mismatch.StartsWith("missing", StringComparison.Ordinal)) Assert.Equal(0, heads);
-            if (mismatch == "redirect-digest") Assert.Equal(2, heads);
+            if (mismatch is "redirect-digest" or "redirect-range") Assert.Equal(2, heads);
         }
         Assert.False(File.Exists(Path.Combine(ModelsDir, file)));
     }
