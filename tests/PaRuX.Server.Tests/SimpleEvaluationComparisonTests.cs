@@ -170,6 +170,50 @@ public sealed class SimpleEvaluationComparisonTests
     }
 
     [Theory]
+    [InlineData("exact deadline", true)]
+    [InlineData("expires during final receipt", false)]
+    [InlineData("clock regresses during final receipt", false)]
+    public async Task Positive_comparison_only_displays_while_original_evidence_is_current(string timing, bool visible)
+    {
+        var (catalog, rows, receipt) = Fixture();
+        var status = Status(receipt);
+        // Keep the injected comparison clock independent of the test runner.
+        var verified = new DateTimeOffset(Now.AddMinutes(1));
+        DateTime clock = verified.UtcDateTime.AddSeconds(119);
+        var completion = Assert.IsType<SimpleEvaluationComparison>(SimpleEvaluationComparison.Capture(receipt, status, clock));
+        var review = Assert.IsType<SimpleTrendingReview>(SimpleTrendingReview.CaptureEvaluatedFile(
+            catalog, clock, Peer, completion.File, rows.GetValueOrDefault));
+        var result = new CandidateMeasuredShortlistRead("ReviewOnly", "one_meets_policy_for_review",
+            [new(receipt.CandidateKey, false, 32, verified, true)
+                { ReviewedPublisherPin = new(receipt.CandidateKey, 256) },
+                new(new string('f', 64), true, 20, verified, false)],
+            verified, CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion, receipt.CandidateKey);
+
+        int reads = 0, comparisons = 0;
+        var summary = await completion.CompareAsync(true, review, () => true, _ =>
+        {
+            if (++reads == 2)
+                clock = timing switch
+                {
+                    "expires during final receipt" => verified.UtcDateTime.AddMinutes(2).AddTicks(1),
+                    "clock regresses during final receipt" => verified.UtcDateTime.AddSeconds(118),
+                    _ => verified.UtcDateTime.AddMinutes(2)
+                };
+            return Task.FromResult(status);
+        }, (_, _) =>
+        {
+            comparisons++;
+            return Task.FromResult(result);
+        }, false, default, () => clock);
+
+        Assert.Equal(2, reads);
+        Assert.Equal(1, comparisons);
+        if (visible) Assert.Contains("Eligible for human review only.", summary);
+        else Assert.Null(summary);
+    }
+
+    [Theory]
     [InlineData("connection", "read-only")]
     [InlineData("response-ended", "read-only")]
     [InlineData("timeout", "read-only")]

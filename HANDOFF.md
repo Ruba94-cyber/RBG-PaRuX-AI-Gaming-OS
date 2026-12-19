@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-16: keep a single-evaluation comparison current through delivery
+
+Deterministic linked comparison regressions passed 136/136 versus 134/136 on baseline control flow with the same test clock. The unmodified exact baseline reproduced the expiry with the real clock (133/134 versus 134/134 after). Real Model Hub, Core, Windows and inference NOT RUN; AUTO unchanged.
+
+Base `53551da`.
+
 ## 2026-12-19 — BIC-08: validate each all-enabled search hit against its own registered root
 
 Seven linked production Knowledge and route-facing service cases passed with disposable SQLite versus 6/7 on the exact baseline. The new stale-registration-root case also verifies ordinary search of the unaffected folder. Actual HTTP, Windows filesystem aliases, ONNX and full build NOT RUN.

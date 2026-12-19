@@ -65,17 +65,37 @@ internal sealed record SimpleEvaluationComparison(SimpleCandidateEvaluation.Rece
     internal async Task<string?> CompareAsync(bool confirmed, SimpleTrendingReview review, Func<bool> ownsScope,
         Func<CancellationToken, Task<CandidateEvaluationJobStatus>> readStatus,
         Func<IReadOnlyList<CandidateUtilityComparisonRequest>, CancellationToken, Task<CandidateMeasuredShortlistRead>> compare,
-        bool italian, CancellationToken ct)
+        bool italian, CancellationToken ct, Func<DateTime>? utcNow = null)
     {
         if (!confirmed || review.Peer != Receipt.Peer || review.ReviewedAt(0) != File || review.ReviewedAt(1) is not null)
             return null;
+        DateTime NowUtc() => utcNow?.Invoke() ?? DateTime.UtcNow;
         var status = await CandidateUtilityReadFence.ReadAsync(readStatus, ct, ownsScope);
-        if (Capture(Receipt, status, DateTime.UtcNow) != this) return null;
-        string? summary = await review.CompareAsync(true, ownsScope, compare, italian, ct);
+        if (Capture(Receipt, status, NowUtc()) != this) return null;
+        DateTime? comparedAt = null;
+        DateTimeOffset? verifiedUtc = null;
+        bool positiveReview = false;
+        string? summary = await review.CompareAsync(true, ownsScope, async (requests, token) =>
+        {
+            var response = await compare(requests, token);
+            verifiedUtc = response.VerifiedUtc;
+            return response;
+        }, italian, ct, _ => positiveReview = true, utcNow: () =>
+        {
+            var now = NowUtc();
+            comparedAt = now;
+            return now;
+        });
         if (summary is null) return null;
         // The shortlist reads saved evidence independently. Its response does not
         // attest that the exact job attached to this review is still current.
         var observedAfterComparison = await CandidateUtilityReadFence.ReadAsync(readStatus, ct, ownsScope);
-        return Capture(Receipt, observedAfterComparison, DateTime.UtcNow) == this ? summary : null;
+        DateTime readyAt = NowUtc();
+        if (Capture(Receipt, observedAfterComparison, readyAt) != this) return null;
+        // An exact job reread cannot renew the independent comparison evidence.
+        if (positiveReview && (comparedAt is not { } at || readyAt < at ||
+            !DiscoverMeasuredShortlistScope.IsManualReviewFresh(verifiedUtc, new DateTimeOffset(readyAt))))
+            return null;
+        return summary;
     }
 }
