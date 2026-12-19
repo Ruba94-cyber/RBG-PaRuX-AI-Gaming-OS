@@ -4448,7 +4448,8 @@ namespace PaRuX.Views
                             + (string.IsNullOrWhiteSpace(selected.RequestedRole)
                                 ? T("Default, decided by Core", "Predefinito, deciso da Core") : selected.RequestedRole)
                             + "\n" + T("Previous steps: ", "Passaggi precedenti: ") + dependencies
-                            + "\n" + inputUse + "\n" + graphUse + "\n\n" + selected.Goal;
+                            + "\n" + inputUse + "\n" + graphUse + "\n\n"
+                            + T("Expanded goal (literal):", "Obiettivo espanso (letterale):") + "\n" + selected.Goal;
                     }
                     review.Visibility = Visibility.Visible;
                 };

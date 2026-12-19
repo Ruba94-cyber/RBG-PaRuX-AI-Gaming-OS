@@ -1,3 +1,9 @@
+## 2026-12-19 — Keep expanded workflow goals distinct from review metadata
+
+Actual linked editor, Contracts, expansion, xUnit and exact source wiring passed 46/46 versus 42/46 on the exact original baseline. The preview keeps authored label separators from appearing as review rows and preserves literal expanded goal text. No queue, runtime, routing or external activity. Native WinUI and Windows NOT RUN.
+
+Base `4a67ea4`.
+
 ## 2026-12-19 — Keep existing Model Hub navigation within narrow layouts
 
 Actual extracted Start builder and measured panel with inert controls passed five arrangement and dispatch cases, and linked xUnit passed 11 more: 16/16 versus 13/16 on the exact original baseline. The EN/IT narrow layouts no longer overflow the last destination; existing order, targets, controls across resize and Corporate eligibility remain unchanged. No native WinUI, DPI or assistive technology was exercised.

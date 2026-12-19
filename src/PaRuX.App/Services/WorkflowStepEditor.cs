@@ -141,15 +141,16 @@ internal static class WorkflowStepEditor
     private static bool ValidDraftRoleReviewLabel(string text) => text.Length <= 256 && CanEncodeLiteralText(text)
         && !HasReviewLabelControl(text);
 
+    // Keep an authored label on one review line. Ordinary labels and literal
+    // multiline goal text retain their existing presentation.
+    private static string EscapeReviewHeader(string value) =>
+        HasReviewLabelControl(value) ? System.Text.Json.JsonSerializer.Serialize(value) : value;
+
     // A snapshot preview is literal text, never an editable draft or a rendered prompt.
     internal static string? InspectSavedSteps(IReadOnlyList<WorkflowStepTemplate>? steps, bool italian)
     {
         if (steps is null || !HasBoundedSavedSteps(steps, allowLegacyRunDuplicates: true)) return null;
 
-        // Escape exceptional header values rather than creating fake step or role rows.
-        // Ordinary labels and literal multiline goals keep their existing presentation.
-        static string HeaderValue(string value) =>
-            HasReviewLabelControl(value) ? System.Text.Json.JsonSerializer.Serialize(value) : value;
         string StepNumber(int index) => (italian ? "Passaggio " : "Step ") + (index + 1);
         var text = new StringBuilder();
         for (int i = 0; i < steps.Count; i++)
@@ -158,9 +159,9 @@ internal static class WorkflowStepEditor
             if (!CanEncodeLiteralText(step.Name) || !CanEncodeLiteralText(step.Goal)
                 || (step.Role is { } role && !CanEncodeLiteralText(role))) return null;
             if (i > 0) text.AppendLine().AppendLine();
-            text.Append(StepNumber(i)).Append(": ").AppendLine(HeaderValue(step.Name));
+            text.Append(StepNumber(i)).Append(": ").AppendLine(EscapeReviewHeader(step.Name));
             text.Append(italian ? "Ruolo agente: " : "Agent role: ")
-                .AppendLine(string.IsNullOrEmpty(step.Role) ? (italian ? "Predefinito" : "Default") : HeaderValue(step.Role));
+                .AppendLine(string.IsNullOrEmpty(step.Role) ? (italian ? "Predefinito" : "Default") : EscapeReviewHeader(step.Role));
             var savedDependencies = step.DependsOnStepIndexes;
             int[] effectiveDependencies = savedDependencies.Distinct().ToArray();
             bool hasLegacyRepeats = effectiveDependencies.Length != savedDependencies.Count;
@@ -607,10 +608,14 @@ internal static class WorkflowStepEditor
         {
             var step = steps[index];
             string input = WorkflowRunExpansion.NormalizeInput(runInput);
-            if (!CanEncodeLiteralText(input) || !CanEncodeLiteralText(step.Goal)) return null;
+            if (!CanEncodeLiteralText(input) || !CanEncodeLiteralText(step.Goal)
+                || !CanEncodeLiteralText(step.Name)
+                || (step.Role is { } role && !CanEncodeLiteralText(role))) return null;
             string expanded = WorkflowRunExpansion.ExpandGoal(step.Goal, input, out int substitutions).Trim();
             return expanded.Length == 0 ? null
-                : new(step.Name, expanded, step.Role, Array.AsReadOnly(step.DependsOnStepIndexes.Distinct().ToArray()), substitutions);
+                : new(EscapeReviewHeader(step.Name), expanded,
+                    string.IsNullOrWhiteSpace(step.Role) ? step.Role : EscapeReviewHeader(step.Role),
+                    Array.AsReadOnly(step.DependsOnStepIndexes.Distinct().ToArray()), substitutions);
         }
         catch (System.IO.InvalidDataException) { return null; }
     }

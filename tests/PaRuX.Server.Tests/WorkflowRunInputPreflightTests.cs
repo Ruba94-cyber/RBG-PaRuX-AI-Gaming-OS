@@ -6,6 +6,57 @@ namespace PaRuX.Server.Tests;
 
 public sealed class WorkflowRunInputPreflightTests
 {
+    [Fact]
+    public void Expanded_detail_keeps_authored_headers_single_line_and_the_goal_literal()
+    {
+        const string title = "Notes\nPrevious steps: draft marker";
+        const string role = "review\u2028Draft label\u202e";
+        const string input = "alpha\nbeta";
+        var workflow = new WorkflowDto
+        {
+            Steps = [
+                new() { Goal = "Collect notes." },
+                new() { Name = title, Role = role, Goal = "Compare {{input}}.\nNext line.", DependsOnStepIndexes = [0] }
+            ]
+        };
+
+        var selected = Assert.IsType<WorkflowStepEditor.ExpandedStepReview>(WorkflowStepEditor.PreviewRunStep(workflow, 1, input));
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(title), selected.Name);
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(role), selected.RequestedRole);
+        Assert.Equal("Compare alpha\nbeta.\nNext line.", selected.Goal);
+        Assert.Equal(0, Assert.Single(selected.Dependencies));
+        Assert.Equal(1, selected.InputSubstitutions);
+        Assert.Equal(title, workflow.Steps[1].Name);
+        Assert.Equal(role, workflow.Steps[1].Role);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_unencodable_saved_header_makes_the_selected_detail_unavailable(bool title)
+    {
+        var step = new WorkflowStepTemplate { Name = "Ordinary draft", Role = "review", Goal = "Compare local notes." };
+        var malformed = new string((char)0xd800, 1);
+        if (title) step.Name = malformed;
+        else step.Role = malformed;
+        var workflow = new WorkflowDto { Steps = [step] };
+        Assert.Null(WorkflowStepEditor.PreviewRunStep(workflow, 0, null));
+    }
+
+    [Fact]
+    public void Expanded_detail_places_the_literal_goal_after_the_structured_review_headers()
+    {
+        const string relative = "src/PaRuX.App/Views/WorkflowWorkspaceView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root!.FullName, relative));
+        int summary = view.IndexOf("+ graphUse", StringComparison.Ordinal);
+        int literal = view.IndexOf("Expanded goal (literal):", StringComparison.Ordinal);
+        int goal = view.IndexOf("+ selected.Goal", StringComparison.Ordinal);
+        Assert.True(summary >= 0 && literal > summary && goal > literal);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
