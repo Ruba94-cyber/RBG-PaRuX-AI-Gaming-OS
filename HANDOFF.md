@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-10: include Go package variables with composite written types
+
+Actual production parser and Saved Symbols disposable SQLite cases passed 52/52 versus 50/52 on the exact baseline. The semantic sync test was also extended for the Go epoch change and existing ID/link retention; full sync, WinUI, LSP and the 50,000-file benchmark NOT RUN.
+
+Base `bfad50a`.
+
 ## 2026-12-19 — Chat GLB: refuse malformed selected geometry without guessing defaults
 
 The actual managed converter and local preview with benign GLB byte fixtures passed 51/51 versus 42/51 exact base. The nine regressions distinguish wrong or partial geometry and the expected refusal. Original bytes and scene-less compatibility were preserved. Native WinUI, actual export and printing NOT RUN.

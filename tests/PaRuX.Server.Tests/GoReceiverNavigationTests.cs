@@ -429,13 +429,46 @@ public sealed class GoReceiverNavigationTests
     }
 
     [Fact]
+    public void Package_go_composite_variables_keep_exact_names_without_projecting_type_operands()
+    {
+        var rows = GoReceiverDeclarationIndex.Read(
+        [
+            "package fixture",
+            "var Pending map[string][]*units.Counter",
+            "var Signals <-chan units.Event",
+            "var Dispatch chan<- [limits.Count+1]units.Event",
+            "var (",
+            "    Before,",
+            "    After [2][3]int",
+            "    Scratch map[[2]int]chan *units.Event = nil",
+            "    WrongMap map[string]",
+            "    WrongChannel <-map[string]int",
+            "    WrongArray [limits.Count+]int",
+            "    Trailing map[string]int extra",
+            "    Good int",
+            ")",
+            "func inside() { var Hidden map[string]int }",
+        ], default);
+        Assert.Equal(new[]
+        {
+            ("var Pending", "var Pending", 2),
+            ("var Signals", "var Signals", 3),
+            ("var Dispatch", "var Dispatch", 4),
+            ("var Before", "var Before", 6),
+            ("var After", "var After", 7),
+            ("var Scratch", "var Scratch", 8),
+            ("var Good", "var Good", 13),
+        }, rows);
+    }
+
+    [Fact]
     public void Unchanged_go_variable_epoch_backfills_and_withdraws_only_exact_saved_locations()
     {
         using var sandbox = new TemporaryStore();
         string repo = sandbox.Repo, state = sandbox.State;
         const string relative = "counters.go";
         string path = Path.Combine(repo, relative);
-        File.WriteAllText(path, "package fixture\ntype Codec struct{}\nvar PublicCount int\nvar (\n    Current = defaultCount()\n)\n");
+        File.WriteAllText(path, "package fixture\ntype Codec struct{}\nvar PublicCount int\nvar (\n    Current = defaultCount()\n    Sends chan<- [2]int\n)\n");
         File.WriteAllText(Path.Combine(repo, "other.cs"), "class Retained {}");
         var graph = new ContextGraphStore(state);
         var index = new RepoIndexService(graph) { GitHistoryEvidenceProviderForTest = _ =>
@@ -447,18 +480,18 @@ public sealed class GoReceiverNavigationTests
         service.Sync(request);
         string file = Assert.Single(graph.ListEntities("file"), item => item.Name == relative).Id;
         string codec = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Codec").Id;
+        string existing = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "var PublicCount").Id;
         var note = graph.CreateEntity(new CreateContextEntityRequest
             { EntityType = "note", Name = "Reviewed declaration", Source = "owner" });
         var relation = graph.CreateRelation(new CreateContextRelationRequest
             { FromEntityId = note.Id, ToEntityId = codec, RelationType = "USES", Source = "owner" });
-        foreach (var row in graph.ListEntities("symbol").Where(item => item.Name.StartsWith("var ", StringComparison.Ordinal)))
-            Assert.True(graph.DeleteEntity(row.Id));
+        Assert.True(graph.DeleteEntity(Assert.Single(graph.ListEntities("symbol"), item => item.Name == "var Sends").Id));
         using (var sqlite = new SqliteConnection(new SqliteConnectionStringBuilder
             { DataSource = Path.Combine(state, "semantic-index-v2.db"), Pooling = false }.ToString()))
         {
             sqlite.Open();
             using var command = sqlite.CreateCommand();
-            command.CommandText = "UPDATE semantic_go_projection SET epoch=7 WHERE alias='fixture';";
+            command.CommandText = "UPDATE semantic_go_projection SET epoch=8 WHERE alias='fixture';";
             Assert.Equal(1, command.ExecuteNonQuery());
         }
 
@@ -475,8 +508,10 @@ public sealed class GoReceiverNavigationTests
         Assert.Equal(new[] { relative }, observed);
         Assert.Equal(new SavedRepoSymbol("var PublicCount", relative, 3), Assert.Single(Read("PublicCount").Symbols));
         Assert.Equal(new SavedRepoSymbol("var Current", relative, 5), Assert.Single(Read("Current").Symbols));
+        Assert.Equal(new SavedRepoSymbol("var Sends", relative, 6), Assert.Single(Read("Sends").Symbols));
         Assert.Contains(graph.ListEntities("file"), item => item.Id == file);
         Assert.Contains(graph.ListEntities("symbol"), item => item.Id == codec);
+        Assert.Contains(graph.ListEntities("symbol"), item => item.Id == existing);
         Assert.Contains(graph.GetNeighborhood(note.Id)!.OutgoingRelations, item => item.Id == relation.Id);
         observed.Clear();
         reopened.Sync(request);
@@ -485,6 +520,7 @@ public sealed class GoReceiverNavigationTests
         File.WriteAllText(path, "package fixture\ntype Codec struct{}\nvar PublicCount int\nvar Updated = 1\n");
         Assert.Equal(1, Assert.Single(reopened.Sync(request).Repositories).ChangedFiles);
         Assert.Empty(Read("Current").Symbols);
+        Assert.Empty(Read("Sends").Symbols);
         Assert.Equal(new SavedRepoSymbol("var Updated", relative, 4), Assert.Single(Read("Updated").Symbols));
     }
 

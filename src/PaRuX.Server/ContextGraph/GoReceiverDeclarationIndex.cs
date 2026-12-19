@@ -193,7 +193,7 @@ internal static class GoReceiverDeclarationIndex
     }
 
     // Only project direct declarations with a recognized initializer prefix or
-    // a simple written type (named, qualified, pointer or slice). No package,
+    // a bounded written type (including named, array, map and channel forms). No package,
     // type or initializer is evaluated and a bare name is never a variable spec.
     private static IReadOnlyList<Token> ReadVariableSpec(List<Token> tokens, int i, CancellationToken ct, bool grouped)
     {
@@ -202,22 +202,7 @@ internal static class GoReceiverDeclarationIndex
         int line = tokens[i].Line;
         if (tokens[i].Text != "=")
         {
-            for (int prefixes = 0; i < tokens.Count && tokens[i].Line == line; prefixes++)
-            {
-                ct.ThrowIfCancellationRequested();
-                if (prefixes == 16) return [];
-                if (tokens[i].Text == "*") i++;
-                else if (i + 1 < tokens.Count && tokens[i].Text == "[" &&
-                    tokens[i + 1].Text == "]" && tokens[i + 1].Line == line) i += 2;
-                else break;
-            }
-            if (i >= tokens.Count || tokens[i].Line != line || !IsMemberName(tokens[i])) return [];
-            i++;
-            if (i < tokens.Count && tokens[i].Text == "." && tokens[i].Line == line)
-            {
-                if (i + 1 >= tokens.Count || tokens[i + 1].Line != line || !IsMemberName(tokens[i + 1])) return [];
-                i += 2;
-            }
+            if (!ReadWrittenVariableType(tokens, line, ref i, ct)) return [];
             if (i == tokens.Count || tokens[i].Line > line || tokens[i].Text == ";" ||
                 (grouped && tokens[i].Text == ")"))
                 return names.Where(IsMemberName).ToArray();
@@ -230,6 +215,62 @@ internal static class GoReceiverDeclarationIndex
             IsStorageElementStart(tokens, i);
         if (!startsExpression || (i + 1 < tokens.Count && tokens[i + 1].Text == "=")) return [];
         return names.Where(IsMemberName).ToArray();
+    }
+
+    // Bounded written type grammar for direct variable specs. Keep compound
+    // prefixes tied to one physical line and never evaluate array expressions.
+    private static bool ReadWrittenVariableType(List<Token> tokens, int line, ref int i, CancellationToken ct, int depth = 0)
+    {
+        if (depth >= 16 || i >= tokens.Count || tokens[i].Line != line) return false;
+        ct.ThrowIfCancellationRequested();
+        Token token = tokens[i++];
+        if (token.Text == "*")
+            return ReadWrittenVariableType(tokens, line, ref i, ct, depth + 1);
+        if (token.Text is "<-" or "chan")
+        {
+            if (token.Text == "<-")
+            {
+                if (!TakeWrittenTypeToken(tokens, line, ref i, "chan")) return false;
+            }
+            else TakeWrittenTypeToken(tokens, line, ref i, "<-");
+            return ReadWrittenVariableType(tokens, line, ref i, ct, depth + 1);
+        }
+        if (token.Text == "map")
+        {
+            return TakeWrittenTypeToken(tokens, line, ref i, "[")
+                && ReadWrittenVariableType(tokens, line, ref i, ct, depth + 1)
+                && TakeWrittenTypeToken(tokens, line, ref i, "]")
+                && ReadWrittenVariableType(tokens, line, ref i, ct, depth + 1);
+        }
+        if (token.Text == "[")
+        {
+            if (!TakeWrittenTypeToken(tokens, line, ref i, "]"))
+            {
+                if (!ReadArrayLengthOperand(tokens, line, ref i)) return false;
+                int terms = 1;
+                while (i < tokens.Count && tokens[i].Line == line
+                    && tokens[i].Text is "+" or "-" or "*" or "/" or "%")
+                {
+                    if (++terms > 16) return false;
+                    i++;
+                    if (!ReadArrayLengthOperand(tokens, line, ref i)) return false;
+                }
+                if (!TakeWrittenTypeToken(tokens, line, ref i, "]")) return false;
+            }
+            return ReadWrittenVariableType(tokens, line, ref i, ct, depth + 1);
+        }
+        if (!IsMemberName(token)) return false;
+        if (!TakeWrittenTypeToken(tokens, line, ref i, ".")) return true;
+        if (i >= tokens.Count || tokens[i].Line != line || !IsMemberName(tokens[i])) return false;
+        i++;
+        return true;
+    }
+
+    private static bool TakeWrittenTypeToken(List<Token> tokens, int line, ref int i, string text)
+    {
+        if (i >= tokens.Count || tokens[i].Line != line || tokens[i].Text != text) return false;
+        i++;
+        return true;
     }
 
     private static bool EndsStatement(Token token) => token.Text is ")" or "]" or "}" or "<literal>"
