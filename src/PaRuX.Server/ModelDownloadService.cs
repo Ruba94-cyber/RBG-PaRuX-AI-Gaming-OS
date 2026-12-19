@@ -1664,7 +1664,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         ModelDiscoveryCandidate candidate, ModelDownloadLicenseEvidence licenseEvidence, DateTime metadataObservedUtc,
         ModelDiscoveryService discovery, CancellationToken internetEpoch, CancellationToken ct) =>
         CreateCandidateDownloadAsync(candidate, licenseEvidence, metadataObservedUtc, ct,
-            token => discovery.VerifyCurrentDownloadPinAsync(candidate, token, internetEpoch), internetEpoch);
+            token => discovery.VerifyCurrentDownloadPinAsync(candidate, token, internetEpoch), internetEpoch,
+            admitFreshDiscoveredTransfer: enqueue => discovery.AdmitFreshDownload(candidate, metadataObservedUtc, enqueue));
 
     internal async Task<ModelDownloadStatus> CreateCandidateDownloadAsync(
         ModelDiscoveryCandidate candidate,
@@ -1673,11 +1674,13 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         CancellationToken ct,
         Func<CancellationToken, Task>? verifyNewDiscoveredTransfer = null,
         CancellationToken discoveryInternetEpoch = default,
-        OfficialGgufAdmission? officialAdmission = null)
+        OfficialGgufAdmission? officialAdmission = null, Func<Func<bool>, bool>? admitFreshDiscoveredTransfer = null)
     {
         if (candidate is null || candidate.Disposition != "active"
             || metadataObservedUtc.Kind != DateTimeKind.Utc)
             throw new InvalidDataException("The Candidate is not available for download.");
+        if (admitFreshDiscoveredTransfer is not null && (verifyNewDiscoveredTransfer is null || officialAdmission is not null))
+            throw new InvalidOperationException("The discovered Candidate admission is not available on this transfer route.");
         ModelDiscoveryCatalogStore.Validate(new ModelDiscoveryCatalog
         {
             LastSuccessUtc = metadataObservedUtc,
@@ -1778,7 +1781,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 CreateDownloadCoreAsync(request, token, triggerCompletionHandler: false,
                     candidateKey: key, exactSizeBytes: publisherSize, requireAuthoritativeSize: true,
                     createOnlyPublication: true, discoveredCandidateAdmissionEpoch: discoveryEpoch,
-                    officialAdmission: officialAdmission);
+                    officialAdmission: officialAdmission, admitFreshDiscoveredTransfer: admitFreshDiscoveredTransfer);
             _candidateDownloadJobs[key] = started.Id;
             return started;
         }
@@ -1802,7 +1805,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         CancellationToken pairedNetworkCancellation = default,
         CancellationToken? discoveredCandidateAdmissionEpoch = null,
         RuntimeDependencyInternetAdmission? planInternet = null, string? scopedPlanKey = null, ManualReview? manualReview = null,
-        OfficialGgufAdmission? officialAdmission = null)
+        OfficialGgufAdmission? officialAdmission = null, Func<Func<bool>, bool>? admitFreshDiscoveredTransfer = null)
     {
         CheckPlanInternet(planInternet, ct);
         discoveredCandidateAdmissionEpoch?.ThrowIfCancellationRequested();
@@ -1989,16 +1992,23 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         {
             bool Enqueue()
             {
-                if (officialAdmission is not null) ct.ThrowIfCancellationRequested();
+                if (officialAdmission is not null || admitFreshDiscoveredTransfer is not null) ct.ThrowIfCancellationRequested();
+                discoveredCandidateAdmissionEpoch?.ThrowIfCancellationRequested();
                 _jobs[status.Id] = entry;
                 if (candidateKey != null) _candidateDownloadJobs[candidateKey] = status.Id;
-                _ = Task.Run(() => DispatchDownloadAsync(entry, request));
+                if (admitFreshDiscoveredTransfer is null)
+                    _ = Task.Run(() => DispatchDownloadAsync(entry, request));
                 return true;
             }
 
             // The official epoch governs this new admission, not an already
             // queued Candidate transfer's existing independent lifecycle.
-            _ = officialAdmission is null ? Enqueue() : officialAdmission.Start(Enqueue);
+            if (admitFreshDiscoveredTransfer is not null)
+            {
+                if (admitFreshDiscoveredTransfer(Enqueue))
+                    _ = Task.Run(() => DispatchDownloadAsync(entry, request));
+            }
+            else _ = officialAdmission is null ? Enqueue() : officialAdmission.Start(Enqueue);
         }
         return Snapshot(entry);
     }

@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-16: preserve owner withdrawal at the fresh Candidate queue boundary
+
+Actual catalog/Ignore and exact local admission with disposable JSON plus production source-wiring checks passed 5/5 versus 1/5 on the equivalent baseline direct-enqueue branch. The transfer task is scheduled outside the catalog gate. Full download runtime, live publisher, Windows and actual transfers NOT RUN; AUTO authority unchanged.
+
+Base `d6c9f06`.
+
 ## 2026-12-19 — BIC-09: narrow an all-files search directly to its only matching file
 
 Actual saved-diff planner/reader and source-wiring checks passed 49/49. The exact baseline passed 47/48 comparable checks; one API-only case was inapplicable before this feature. Native WinUI, project reads and Apply NOT RUN.

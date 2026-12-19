@@ -84,22 +84,42 @@ internal sealed class ModelDiscoveryService
             budget.Token.ThrowIfCancellationRequested();
             var matches = rows.Where(row => string.Equals(row.RepoFilePath, reviewed.RepoFilePath,
                 StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-            if (!Online() || matches is not [var current] || !current.PublicUngatedVerified
-                || current.Provider != reviewed.Provider || current.ProviderAdapterVersion != reviewed.ProviderAdapterVersion
-                || current.Key != reviewed.Key || current.RepoId != reviewed.RepoId
-                || current.Revision != reviewed.Revision || current.RepoFilePath != reviewed.RepoFilePath
-                || current.PinnedUrl != reviewed.PinnedUrl || current.DeclaredSizeBytes != reviewed.DeclaredSizeBytes
-                || current.DeclaredSha256 != reviewed.DeclaredSha256 || current.DeclaredLicense != reviewed.DeclaredLicense
-                || current.DeclaredPipelineTag != reviewed.DeclaredPipelineTag
-                || current.DeclaredArchitecture != reviewed.DeclaredArchitecture
-                || ModelLaneClassifier.Assign(current.RepoId, current.RepoFilePath, current.DeclaredTags).Lane
-                    != ModelLaneClassifier.Assign(reviewed.RepoId, reviewed.RepoFilePath, reviewed.DeclaredTags).Lane)
+            if (!Online() || matches is not [var current] || !MatchesReviewedDownloadPin(reviewed, current))
                 throw new InvalidDataException(failure);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is
             (OperationCanceledException or ModelDiscoveryFetchException or HttpRequestException))
         {
             throw new InvalidDataException(failure, ex);
+        }
+    }
+
+    private static bool MatchesReviewedDownloadPin(ModelDiscoveryCandidate reviewed, ModelDiscoveryCandidate current) =>
+        current.PublicUngatedVerified && current.Provider == reviewed.Provider
+        && current.ProviderAdapterVersion == reviewed.ProviderAdapterVersion && current.Key == reviewed.Key
+        && current.RepoId == reviewed.RepoId && current.Revision == reviewed.Revision
+        && current.RepoFilePath == reviewed.RepoFilePath && current.PinnedUrl == reviewed.PinnedUrl
+        && current.DeclaredSizeBytes == reviewed.DeclaredSizeBytes && current.DeclaredSha256 == reviewed.DeclaredSha256
+        && current.DeclaredLicense == reviewed.DeclaredLicense && current.DeclaredPipelineTag == reviewed.DeclaredPipelineTag
+        && current.DeclaredArchitecture == reviewed.DeclaredArchitecture
+        && ModelLaneClassifier.Assign(current.RepoId, current.RepoFilePath, current.DeclaredTags).Lane
+            == ModelLaneClassifier.Assign(reviewed.RepoId, reviewed.RepoFilePath, reviewed.DeclaredTags).Lane;
+
+    // The catalog writer uses this same gate. A network check cannot authorize
+    // a queued transfer after the exact local review was withdrawn or replaced.
+    // The callback only publishes the entry; neither HEAD nor GET runs under the gate.
+    internal bool AdmitFreshDownload(ModelDiscoveryCandidate reviewed, DateTime observedUtc, Func<bool> enqueue)
+    {
+        const string failure = "The exact Candidate review is no longer active. Review it again. Nothing was downloaded.";
+        lock (CandidateEvidenceMetadataGate.SyncRoot)
+        {
+            ModelDiscoveryCatalog catalog = _store.Load();
+            ModelDiscoveryCandidate? current = catalog.Candidates.FirstOrDefault(item => item.Key == reviewed.Key);
+            if (current is not { Lifecycle: "Candidate", Disposition: "active", IgnoredUtc: null }
+                || ModelDiscoveryObservation.CandidateMetadataUtc(catalog, current, _utcNow()) != observedUtc
+                || !MatchesReviewedDownloadPin(reviewed, current))
+                throw new InvalidDataException(failure);
+            return enqueue();
         }
     }
 
