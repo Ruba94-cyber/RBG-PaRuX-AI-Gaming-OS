@@ -47,6 +47,9 @@ public static class PlayniteConsoleReturnPolicy
 /// </summary>
 public static class PlayniteReturnWatcher
 {
+    // At the normal three-second polling cadence this permits ordinary
+    // jitter but not a machine sleep or long stall between idle witnesses.
+    private static readonly TimeSpan DesktopReleaseObservationWindow = TimeSpan.FromSeconds(8);
     public static async Task<PlayniteReturnWatchOutcome> RunAsync(
         Func<CancellationToken, Task<PlayniteStatusDto?>> poll,
         Func<TimeSpan, CancellationToken, Task> delay,
@@ -61,12 +64,16 @@ public static class PlayniteReturnWatcher
         int maxIdle = 40,
         CancellationToken ct = default,
         Func<Task<bool>>? releaseOnOwnedDesktopReplacement = null,
-        Guid? expectedLauncherEpoch = null)
+        Guid? expectedLauncherEpoch = null,
+        TimeProvider? clock = null)
     {
         // Keep the original close counter even when the regular return watcher follows the
         // replacement. Never infer a replacement from an unknown Console baseline.
         long? fullscreenBaseline = externalOwned ? null : baseline;
-        long? lastIdleDesktopCounter = null;
+        clock ??= TimeProvider.System;
+        (long Counter, long ObservedAt)? lastIdleDesktop = null;
+        bool InDesktopReleaseWindow(long from, long to) =>
+            to >= from && clock.GetElapsedTime(from, to) <= DesktopReleaseObservationWindow;
         Guid? observationEpoch = null;
         long latestObservation = 0;
         bool desktopReleaseHandled = false;
@@ -84,6 +91,7 @@ public static class PlayniteReturnWatcher
                 pendingDesktopRelease = null;
             }
 
+            long pollStartedAt = clock.GetTimestamp();
             PlayniteStatusDto? status;
             try { status = await poll(ct).ConfigureAwait(false); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -107,7 +115,7 @@ public static class PlayniteReturnWatcher
                 {
                     observationEpoch = session.LauncherEpoch;
                     latestObservation = 0;
-                    lastIdleDesktopCounter = null;
+                    lastIdleDesktop = null;
                 }
                 long sequence = session.ProcessObservationSequence;
                 bool freshObservation = sequence > latestObservation;
@@ -117,23 +125,28 @@ public static class PlayniteReturnWatcher
                 if (!desktopReleaseHandled && releaseOnOwnedDesktopReplacement is not null &&
                     fullscreenBaseline is { } knownCounter)
                 {
+                    long now = clock.GetTimestamp();
                     long counter = session.PaRuXLaunchedClosedCounter;
+                    if (lastIdleDesktop is { } prior && (!InDesktopReleaseWindow(prior.ObservedAt, pollStartedAt)
+                        || !InDesktopReleaseWindow(prior.ObservedAt, now)))
+                        lastIdleDesktop = null;
                     if (counter > knownCounter && session.PaRuXLaunchedPlaynite && session.PlayniteRunning &&
                         session.LaunchedMode == PlayniteModes.Desktop && !PlayniteReturnWatchPolicy.HasActiveGame(session) &&
                         string.IsNullOrEmpty(session.GameProcessName) && session.ProcessObservationSequence > 0 &&
-                        session.ProcessObservationSequence >= latestObservation)
+                        session.ProcessObservationSequence >= latestObservation &&
+                        InDesktopReleaseWindow(pollStartedAt, now))
                     {
                         // Repeated reads of one Core result cannot confirm that no game
                         // has started since the first read. Keep waiting for a later tick.
                         if (freshObservation)
                         {
-                            if (lastIdleDesktopCounter == counter && pendingDesktopRelease is null && !ct.IsCancellationRequested)
+                            if (lastIdleDesktop?.Counter == counter && pendingDesktopRelease is null && !ct.IsCancellationRequested)
                                 pendingDesktopRelease = ObserveDesktopReleaseAsync(releaseOnOwnedDesktopReplacement, log);
-                            lastIdleDesktopCounter = counter;
+                            lastIdleDesktop = (counter, now);
                         }
-                        else if (lastIdleDesktopCounter != counter) lastIdleDesktopCounter = null;
+                        else if (lastIdleDesktop?.Counter != counter) lastIdleDesktop = null;
                     }
-                    else lastIdleDesktopCounter = null;
+                    else lastIdleDesktop = null;
                 }
                 // The live ownership counter can change between reads of the same
                 // process snapshot. Do not settle or move the close anchor until
@@ -169,7 +182,7 @@ public static class PlayniteReturnWatcher
             }
             else
             {
-                lastIdleDesktopCounter = null;
+                lastIdleDesktop = null;
                 idle++;
             }
             try { await delay(interval, ct).ConfigureAwait(false); }

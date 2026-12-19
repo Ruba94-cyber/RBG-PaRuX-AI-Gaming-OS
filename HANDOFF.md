@@ -1,3 +1,9 @@
+## 2026-12-19 — Playnite Return: require recent idle observations before early support-app cleanup
+
+The exact watcher and policy replay with injected time passed 46/46 versus 43/46 on baseline watcher logic. A long polling gap, slow status read and regressed clock no longer authorize early cleanup using an old observation. Actual Playnite, processes, timers, support apps and native Windows NOT RUN.
+
+Base `2d4c2a1`.
+
 ## 2026-12-19 — Windows Incognito: retire the exact private editor on conversation change
 
 Actual extracted edit handler with inert dialog/dispatcher and real xUnit source wiring passed 21/21 versus 15/21 on the exact baseline. Stale callbacks cannot send or keep the edit dialog owned; accepted and canceled paths clear the editor. Native WinUI, OS snapshots and paired-device acceptance NOT RUN.

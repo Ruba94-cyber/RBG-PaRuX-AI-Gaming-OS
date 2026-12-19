@@ -392,6 +392,50 @@ public sealed class PlayniteConsoleReturnTests
         Assert.Equal(new[] { expectedReleasePoll }, releasePolls);
     }
 
+    private sealed class ReturnObservationClock : TimeProvider
+    {
+        public long Ticks { get; set; }
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Ticks;
+    }
+
+    [Theory]
+    [InlineData("exact deadline", 2)]
+    [InlineData("stall before next read", 3)]
+    [InlineData("slow status read", 4)]
+    [InlineData("monotonic regression", 3)]
+    public async Task Early_cleanup_requires_a_recent_pair_of_distinct_idle_replacement_reads(
+        string timing, int expectedReleasePoll)
+    {
+        PlayniteStatusDto Desktop() => Status(6, ownedAlive: true, running: true, mode: PlayniteModes.Desktop);
+        var s = new Script(Desktop(), Desktop(), Desktop(), Desktop(), Status(7));
+        var clock = new ReturnObservationClock { Ticks = TimeSpan.FromSeconds(30).Ticks };
+        var chosen = new List<int>();
+        var outcome = await PlayniteReturnWatcher.RunAsync(ct =>
+        {
+            if (s.Polls == 1 && timing == "slow status read") clock.Ticks += TimeSpan.FromSeconds(41).Ticks;
+            return s.Poll(ct);
+        }, (_, _) =>
+        {
+            clock.Ticks += s.Polls == 1 ? timing switch
+            {
+                "exact deadline" => TimeSpan.FromSeconds(8).Ticks,
+                "stall before next read" => TimeSpan.FromSeconds(40).Ticks,
+                "monotonic regression" => -1,
+                _ => TimeSpan.FromSeconds(3).Ticks
+            } : TimeSpan.FromSeconds(3).Ticks;
+            return Task.CompletedTask;
+        }, () => false, s.Log.Add, 5, true, false, false, Line, TimeSpan.FromSeconds(3),
+            releaseOnOwnedDesktopReplacement: () =>
+            {
+                chosen.Add(s.Polls);
+                return Task.FromResult(true);
+            }, clock: clock);
+        Assert.Equal(PlayniteReturnWatchOutcome.Returned, outcome);
+        Assert.Equal(new[] { expectedReleasePoll }, chosen);
+        Assert.Equal(5, s.Polls);
+    }
+
     [Fact]
     public async Task Legacy_status_without_observation_sequence_can_return_but_not_release_early()
     {
