@@ -1,3 +1,9 @@
+## 2026-12-19 — Preserve visible email text at exact MIME boundaries
+
+Linked production EmailExtractor and sink with benign fixtures passed 4/4 versus 2/4 on the exact parent. The bounded part scan checks cancellation and still retains the known last part of a truncated message. Actual SQLite rescan, Windows and live RAG NOT RUN.
+
+Base `0f7f34c`.
+
 ## 2026-12-19 — Match equivalent Unicode spellings in Playnite review search
 
 The read-only title/platform filter accepts composed and decomposed accents as the same spelling without stripping accents, broadening the import scope or changing the reviewed rows. Actual linked tests 5/5 versus 4/5 on the original baseline. Native WinUI and Playnite, real libraries and imports NOT RUN.

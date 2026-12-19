@@ -14,7 +14,8 @@ internal sealed class EmailExtractor : StreamExtractor
     private static readonly Regex EncodedWord = new(@"=\?([^?\s]+)\?([bBqQ])\?([^?]*)\?=", RegexOptions.Compiled, TimeSpan.FromMilliseconds(200));
 
     internal const string PriorAttachmentName = "eml-visible-attachments-v2";
-    internal const string CurrentName = "eml-visible-attachments-v3";
+    internal const string PriorMultipartBoundaryName = "eml-visible-attachments-v3";
+    internal const string CurrentName = "eml-visible-attachments-v4";
     public override string Name => CurrentName;
     protected override IReadOnlySet<string> Extensions => Exts;
 
@@ -127,7 +128,7 @@ internal sealed class EmailExtractor : StreamExtractor
 
         if (type.StartsWith("multipart/") && Param(ctype, "boundary") is string boundary && depth < 6)
         {
-            foreach (string part in SplitMultipart(body, boundary)) Parse(part, depth + 1, result, sink, false);
+            foreach (string part in SplitMultipart(body, boundary, sink.Ct)) Parse(part, depth + 1, result, sink, false);
             return;
         }
         if (type == "message/rfc822" && depth < 6) { Parse(body, depth + 1, result, sink, false); return; }
@@ -144,25 +145,42 @@ internal sealed class EmailExtractor : StreamExtractor
         (type == "text/html" ? result.Html : result.Plain).AppendLine(decoded);
     }
 
-    private static List<string> SplitMultipart(string body, string boundary)
+    private static IEnumerable<string> SplitMultipart(string body, string boundary, CancellationToken ct)
     {
-        var parts = new List<string>();
-        string delim = "--" + boundary;
-        int pos = body.StartsWith(delim, StringComparison.Ordinal) ? 0 : body.IndexOf("\n" + delim, StringComparison.Ordinal) + 1;
-        if (pos <= 0 && !body.StartsWith(delim, StringComparison.Ordinal)) return parts;
-        while (parts.Count < 2000)
+        string delimiter = "--" + boundary;
+        int partStart = -1;
+        int emitted = 0;
+        for (int lineStart = 0; lineStart < body.Length;)
         {
-            int lineEnd = body.IndexOf('\n', pos);
-            if (lineEnd < 0) break;
-            string delimLine = body.Substring(pos, lineEnd - pos).TrimEnd('\r');
-            if (delimLine == delim + "--") break;
-            int next = body.IndexOf("\n" + delim, lineEnd, StringComparison.Ordinal);
-            string part = next < 0 ? body[(lineEnd + 1)..] : body.Substring(lineEnd + 1, Math.Max(0, next - lineEnd - 1));
-            parts.Add(part.TrimEnd('\r'));
-            if (next < 0) break;
-            pos = next + 1;
+            ct.ThrowIfCancellationRequested();
+            int lineFeed = body.IndexOf('\n', lineStart);
+            int next = lineFeed < 0 ? body.Length : lineFeed + 1;
+            var line = body.AsSpan(lineStart, (lineFeed < 0 ? body.Length : lineFeed) - lineStart);
+            if (line.EndsWith("\r", StringComparison.Ordinal)) line = line[..^1];
+            line = line.TrimEnd(" \t");
+            if (line.StartsWith(delimiter, StringComparison.Ordinal))
+            {
+                var suffix = line[delimiter.Length..];
+                bool closing = suffix.SequenceEqual("--");
+                if (closing || suffix.IsEmpty)
+                {
+                    if (partStart >= 0)
+                    {
+                        int length = lineStart - partStart;
+                        if (length > 0 && body[partStart + length - 1] == '\n') length--;
+                        if (length > 0 && body[partStart + length - 1] == '\r') length--;
+                        yield return body.Substring(partStart, length);
+                        if (++emitted >= 2000) yield break;
+                    }
+                    if (closing) yield break;
+                    partStart = next;
+                }
+            }
+            lineStart = next;
         }
-        return parts;
+        // Keep the readable last part of a truncated message, as before.
+        if (partStart >= 0 && partStart < body.Length)
+            yield return body[partStart..].TrimEnd('\r');
     }
 
     private static string? Param(string header, string name)

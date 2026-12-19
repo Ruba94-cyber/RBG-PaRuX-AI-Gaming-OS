@@ -353,7 +353,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             or OpenXmlSpreadsheetExtractor.AnchoredCellsName
             or OpenXmlSpreadsheetExtractor.CellVisibilityName => OpenXmlSpreadsheetExtractor.CurrentName,
         LegacyPptExtractor.PriorName => LegacyPptExtractor.CurrentName,
-        PriorEmlExtractor or EmailExtractor.PriorAttachmentName => EmailExtractor.CurrentName,
+        PriorEmlExtractor or EmailExtractor.PriorAttachmentName or EmailExtractor.PriorMultipartBoundaryName => EmailExtractor.CurrentName,
         PriorMsgExtractor or MsgExtractor.PriorAttachmentName => MsgExtractor.CurrentName,
         _ => ArchiveExtractor.IsWithheldVersion(extractor) ? ArchiveExtractor.CurrentName : null
     };
