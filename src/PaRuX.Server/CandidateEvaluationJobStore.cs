@@ -40,12 +40,11 @@ internal sealed class CandidateEvaluationJobStore
             if (!File.Exists(_path)) return new List<CandidateEvaluationJobStatus>();
             try
             {
-                FileInfo info = new(_path);
-                if (File.GetAttributes(_path).HasFlag(FileAttributes.ReparsePoint)
-                    || info.Length > MaximumDocumentBytes)
+                if ((File.GetAttributes(_path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
                     throw new InvalidDataException("Candidate evaluation job history is unsafe or oversized.");
 
-                string json = File.ReadAllText(_path);
+                using var file = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                string json = ReadBoundedHistory(file);
                 using JsonDocument document = JsonDocument.Parse(json);
                 if (document.RootElement.ValueKind != JsonValueKind.Object
                     || !document.RootElement.TryGetProperty("schemaVersion", out JsonElement version)
@@ -64,6 +63,25 @@ internal sealed class CandidateEvaluationJobStore
                 throw new InvalidDataException("Candidate evaluation job history is malformed or unavailable.", ex);
             }
         }
+    }
+
+    internal static string ReadBoundedHistory(Stream file)
+    {
+        // Check the open observation, not an earlier path's length.
+        long length = file.Length;
+        if (length is <= 0 or > MaximumDocumentBytes)
+            throw new InvalidDataException("Candidate evaluation job history is unsafe or oversized.");
+        byte[] bytes = new byte[(int)length];
+        try { file.ReadExactly(bytes); }
+        catch (EndOfStreamException ex)
+        {
+            throw new InvalidDataException("Candidate evaluation job history changed while being read.", ex);
+        }
+        if (file.ReadByte() != -1)
+            throw new InvalidDataException("Candidate evaluation job history changed while being read.");
+        using var buffer = new MemoryStream(bytes, writable: false);
+        using var reader = new StreamReader(buffer, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
     }
 
     internal void Save(IReadOnlyCollection<CandidateEvaluationJobStatus> jobs)

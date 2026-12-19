@@ -1,3 +1,9 @@
+## 2026-12-19 — Bound saved evaluation job reads on one snapshot
+
+Actual linked store and Contracts with xUnit passed 15/15, including five new focused stream checks. The exact original baseline passed all ten comparable save/load regressions. BOM decoding and ledger validation remain. No Windows custody, race, runtime or user files exercised.
+
+Base `b3be38c`.
+
 ## 2026-12-19 — Keep nested reasoning out of Read Aloud
 
 Actual linked speech text preparer and xUnit passed 20/20 versus 16/20 on the exact original baseline. The new nested, unmatched and fence cases preserve visible answer text without returning suppressed reasoning. No speech engine, audio, native UI or Windows run.
