@@ -1,3 +1,9 @@
+## 2026-12-19 — Record redacted Corporate external-model import outcomes
+
+The actual middleware, external import route constant, category and outcome code with inert ASP.NET requests passed 25/25 versus 21/25 on the exact original baseline. Only the fixed event, actor pseudonym and HTTP outcome are observed; discovery and unreviewed route aliases remain unaudited. Live model imports, persistent audit storage, Corporate roles and native Windows NOT RUN.
+
+Base `a2e2abb`.
+
 ## 2026-12-19 — Offer reviewed Stop for one accepted Simple evaluation
 
 Actual linked single and cohort policies, Contracts, extracted WinUI handlers and inert transport passed 178/178. The exact baseline passed 154/159 comparable checks, with five failures for missing Stop wiring or dispatch; 19 additional policy cases exercise the new action. Uncertain replies cannot resend it, and an exact Cancelling status reports stopping without claiming causation. Native WinUI, live Core cancellation and Windows NOT RUN.

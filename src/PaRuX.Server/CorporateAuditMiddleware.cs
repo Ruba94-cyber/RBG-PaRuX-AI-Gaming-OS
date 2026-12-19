@@ -56,6 +56,7 @@ internal static class CorporateAuditMiddleware
         ["POST /api/v2/semantic-index/sync"] = "semantic_index.sync.request",
         // Owner-only managed model controls. The audit never receives local filenames or aliases.
         ["POST /api/v1/models/library/import"] = "model.library.import.request",
+        ["POST " + ExternalModelImportRoute.Path] = "model.library.import_external.request",
         ["DELETE /api/v1/models/library/{fileName}"] = "model.library.delete.request",
         ["POST /api/v1/models/library/{fileName}/alias"] = "model.library.alias.request",
         // Transfer controls record only the request outcome: no publisher, job, file or credential data.
