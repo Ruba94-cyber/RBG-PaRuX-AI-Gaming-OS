@@ -143,7 +143,9 @@ internal sealed class SimpleTrendingReview
         if (response.ReasonCode is "comparison_core_changed" or "trending_cohort_changed" or "not_current_trending_cohort"
             or "comparison_scope_changed" or "trending_publisher_pin_mismatch" or "publisher_pin_unavailable"
             or "installed_candidate_unavailable" or "comparison_identity_changed")
-            return Unconfirmed(italian);
+            // This reason explains why there is no verification; it is not a
+            // completed batch result. Leave only the existing explicit retry.
+            return requireAdmittedResult ? null : Unconfirmed(italian);
         if (response.ReasonCode is "comparison_environment_not_exact" or "measurement_time_inconsistent")
         {
             // Only the exact empty refusal can explain why this comparison

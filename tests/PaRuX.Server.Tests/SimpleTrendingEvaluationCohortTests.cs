@@ -769,6 +769,41 @@ public sealed class SimpleTrendingEvaluationCohortTests
         Assert.Null(await f.Compare());
     }
 
+    [Theory]
+    [InlineData("comparison_core_changed")]
+    [InlineData("trending_cohort_changed")]
+    [InlineData("not_current_trending_cohort")]
+    [InlineData("comparison_scope_changed")]
+    [InlineData("trending_publisher_pin_mismatch")]
+    [InlineData("publisher_pin_unavailable")]
+    [InlineData("installed_candidate_unavailable")]
+    [InlineData("comparison_identity_changed")]
+    public async Task Unconfirmed_shortlist_retains_only_the_bounded_explicit_same_file_retry(string reason)
+    {
+        var f = new Fixture(1);
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("batch_complete", await f.Check());
+        f.Comparison = new("NoWinner", reason, [], null, null, null, null);
+        int before = f.Checks;
+
+        Assert.Null(await f.Compare());
+        Assert.Null(f.Batch.RecommendationReview);
+        Assert.Equal(before + 1, f.Checks); // Only the precheck; nothing was delivered.
+        Assert.True(f.Batch.CanCompare);
+        var original = Assert.Single(f.Compared!);
+        Assert.Null(await f.Compare(false));
+        Assert.Equal(1, f.CompareCount);
+
+        f.Comparison = null;
+        Assert.Contains("No winner", await f.Compare());
+        Assert.Equal(original, Assert.Single(f.Compared!));
+        Assert.False(f.Batch.CanCompare);
+        Assert.Equal(2, f.CompareCount);
+        Assert.Single(f.Starts);
+        Assert.Null(await f.Compare());
+    }
+
     [Fact]
     public async Task RepeatedTransportLossDoesNotAllowUnboundedReadAttempts()
     {

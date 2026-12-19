@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-16: preserve the bounded retry for unconfirmed shortlist review
+
+The actual linked Simple comparison and cohort service paths passed 176/176 versus 168/176 on the exact baseline. Eight new cases cover stale or unavailable comparison scope, publisher and identity reasons. Native WinUI, live Core or runtime, reference GPU and AUTO authority NOT RUN or unchanged.
+
+Base `b26ff08`.
+
 ## 2026-12-19 — Normal Chat: compare adjacent saved comic story text
 
 Linked production parser/projection and actual source-wiring checks passed 76/76 with synthetic conversation snapshots. The exact baseline passed 54/55 comparable checks, with the comparison wiring missing and 21 new direct cases inapplicable before this API. Native WinUI, actual persistence and model or renderer execution NOT RUN.
