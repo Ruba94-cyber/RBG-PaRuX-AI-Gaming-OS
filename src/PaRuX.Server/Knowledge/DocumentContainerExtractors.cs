@@ -546,6 +546,14 @@ internal sealed class EpubExtractor : StreamExtractor
     private static readonly XNamespace PackageNamespace = "http://www.idpf.org/2007/opf";
     private static readonly XNamespace DublinCoreNamespace = "http://purl.org/dc/elements/1.1/";
     private const int MaxChapters = 5000;
+    private const int MaxFallbackHops = 32;
+
+    private sealed record ManifestItem(string Href, string? MediaType, string? Fallback)
+    {
+        public bool IsDeclaredHtml =>
+            string.Equals(MediaType, "application/xhtml+xml", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(MediaType, "text/html", StringComparison.OrdinalIgnoreCase);
+    }
 
     public override string Name => "epub";
     protected override IReadOnlySet<string> Extensions => Exts;
@@ -585,7 +593,8 @@ internal sealed class EpubExtractor : StreamExtractor
             .ToDictionary(group => group.Key, group =>
             {
                 XElement item = group.Single();
-                return (Href: item.Attribute("href")!.Value, MediaType: item.Attribute("media-type")?.Value);
+                return new ManifestItem(item.Attribute("href")!.Value, item.Attribute("media-type")?.Value,
+                    item.Attribute("fallback")?.Value);
             }, StringComparer.Ordinal);
         string? outer = sink.Prefix;
         long perEntryCap = Math.Clamp(sink.Limits.MaxCharacters * 8, 4L * 1024 * 1024, 256L * 1024 * 1024);
@@ -612,12 +621,16 @@ internal sealed class EpubExtractor : StreamExtractor
                 chapter++; // Retain the physical spine slot even when its link is skipped.
                 string? id = itemref.Attribute("idref")?.Value;
                 if (id == null || !manifest.TryGetValue(id, out var item)) continue;
-                // The chapter reader interprets HTML only. Retain the physical slot for
-                // unsupported publication resources and preserve legacy undeclared types.
-                if (item.MediaType is { } mediaType
-                    && !mediaType.Equals("application/xhtml+xml", StringComparison.OrdinalIgnoreCase)
-                    && !mediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase)) continue;
+                // EPUB 3.3 §3.5.1: only an unsupported format uses its declared fallback.
+                // Keep the original spine slot, not the alternative's position in the manifest.
+                bool usingFallback = item.MediaType is not null && !item.IsDeclaredHtml;
+                if (usingFallback)
+                {
+                    if (ResolveHtmlFallback(manifest, item, sink.Ct) is not { } alternative) continue;
+                    item = alternative;
+                }
                 string rel = Uri.UnescapeDataString(item.Href.Split('#')[0]).Replace('\\', '/');
+                if (usingFallback && (rel.Length == 0 || rel.StartsWith('/'))) continue;
                 string? path = ArchiveExtractor.Normalize(opfDir.Length > 0 ? opfDir + "/" + rel : rel);
                 if (path == null || !byName.TryGetValue(path, out ZipArchiveEntry? entry) || entry is null) continue;
                 sink.Prefix = (outer == null ? "" : outer + " > ") + "Chapter " + chapter;
@@ -631,6 +644,21 @@ internal sealed class EpubExtractor : StreamExtractor
             sink.Prefix = outer;
             sink.Section(null);
         }
+    }
+
+    private static ManifestItem? ResolveHtmlFallback(Dictionary<string, ManifestItem> manifest,
+        ManifestItem item, CancellationToken ct)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int hop = 0; hop < MaxFallbackHops; hop++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (item.Fallback is not { Length: > 0 } id || !seen.Add(id)
+                || !manifest.TryGetValue(id, out ManifestItem? alternate)) return null;
+            if (alternate.IsDeclaredHtml) return alternate;
+            item = alternate;
+        }
+        return null;
     }
 
     private static XElement RequiredRoot(XDocument document, XNamespace expectedNamespace, string localName)

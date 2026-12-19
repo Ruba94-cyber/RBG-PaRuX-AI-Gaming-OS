@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-08: index EPUB chapter alternatives without shifting citations
+
+Production EPUB extraction, HTML parsing and citation projection passed 25/25 focused tests against disposable archives versus 24/25 on the unchanged base. The W3C EPUB 3.3 manifest fallback chain is bounded and ambiguous, cyclic or unusable chains do not publish text or shift subsequent chapter citations. Existing indexed copies need re-indexing. Native Windows Documents and live RAG NOT RUN.
+
+Base `c4f730e`.
+
 ## 2026-12-19 — Goal workflows: identify the selected step in local Run Review
 
 Focused editor, expansion and extracted picker replay passed 31/31; three equivalent UI/wiring regressions reproduce on the unchanged base, where the new helper-only case is not applicable. Native WinUI, workflows and execution NOT RUN.

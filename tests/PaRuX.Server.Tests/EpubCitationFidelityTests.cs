@@ -136,6 +136,67 @@ public sealed class EpubCitationFidelityTests
             doc.Segments.Select(segment => segment.Position.Heading));
     }
 
+    [Fact]
+    public void Unsupported_spine_item_indexes_declared_html_fallback_at_original_slot()
+    {
+        string package = Package("""
+            <item id="asset" href="asset.svg" media-type="image/svg+xml" fallback="intermediate"/>
+            <item id="intermediate" href="media.bin" media-type="application/octet-stream" fallback="accessible"/>
+            <item id="accessible" href="Accessible%20chapter.xhtml#source" media-type="application/xhtml+xml"/>
+            <item id="b" href="b.xhtml" media-type="application/xhtml+xml" fallback="unused"/>
+            <item id="unused" href="other.xhtml" media-type="application/xhtml+xml"/>
+            """, "asset", "b");
+        using var stream = Book(package, ("Text/asset.svg", "<p>Not the selected format.</p>"),
+            ("Text/Accessible chapter.xhtml", "<h1>Accessible chapter</h1><p>Recoverable passage.</p>"),
+            ("Text/b.xhtml", GoodChapter), ("Text/other.xhtml", "<p>Unneeded alternate.</p>"));
+
+        var doc = Read(stream);
+
+        Assert.Contains("Recoverable passage.", doc.FullText);
+        Assert.DoesNotContain("Not the selected format", doc.FullText);
+        Assert.DoesNotContain("Unneeded alternate", doc.FullText);
+        Assert.Equal(new[] { "Chapter 1 > Accessible chapter", "Chapter 2 > Verified heading" },
+            doc.Segments.Select(segment => segment.Position.Heading));
+    }
+
+    [Theory]
+    [InlineData("""<item id="alternate" href="decoy.xhtml" media-type="image/svg+xml" fallback="asset"/>""")]
+    [InlineData("""<item id="alternate" href="decoy.xhtml" media-type="image/svg+xml" fallback="alternate"/>""")]
+    [InlineData("""<item id="alternate" href="decoy.xhtml"/>""")]
+    [InlineData("""<item id="alternate" href="/decoy.xhtml" media-type="application/xhtml+xml"/>""")]
+    [InlineData("""<item id="alternate" href="https://invalid.example/decoy.xhtml" media-type="application/xhtml+xml"/>""")]
+    [InlineData("""<item id="alternate" href="decoy.xhtml" media-type="application/xhtml+xml"/><item id="alternate" href="other.xhtml"/>""")]
+    public void Unusable_fallback_cannot_publish_or_shift_spine_positions(string alternative)
+    {
+        string package = Package($"""
+            <item id="asset" href="asset.svg" media-type="image/svg+xml" fallback="alternate"/>
+            {alternative}
+            <item id="b" href="b.xhtml"/>
+            """, "asset", "b");
+        using var stream = Book(package, ("Text/decoy.xhtml", "<p>Unproven alternative.</p>"),
+            ("Text/b.xhtml", GoodChapter));
+
+        var doc = Read(stream);
+
+        Assert.DoesNotContain("Unproven alternative", doc.FullText);
+        Assert.Equal("Chapter 2 > Verified heading", Assert.Single(doc.Segments).Position.Heading);
+    }
+
+    [Fact]
+    public void An_oversized_fallback_chain_does_not_consume_the_next_spine_slot()
+    {
+        string chain = string.Concat(Enumerable.Range(0, 40).Select(i =>
+            $"""<item id="link{i}" href="foreign{i}.bin" media-type="application/octet-stream" fallback="link{i + 1}"/>"""));
+        string package = Package($"""
+            {chain}
+            <item id="link40" href="late.xhtml" media-type="application/xhtml+xml"/>
+            <item id="b" href="b.xhtml"/>
+            """, "link0", "b");
+        using var stream = Book(package, ("Text/late.xhtml", "<p>Over budget.</p>"), ("Text/b.xhtml", GoodChapter));
+
+        Assert.Equal("Chapter 2 > Verified heading", Assert.Single(Read(stream).Segments).Position.Heading);
+    }
+
     [Theory]
     [InlineData("<manifest/>")]
     [InlineData("<spine/>")]
