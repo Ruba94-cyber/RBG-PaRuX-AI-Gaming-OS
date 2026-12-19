@@ -23,6 +23,7 @@ try {
     if ($source.Split([string[]]@($boundary), [StringSplitOptions]::None).Length -ne 2) { throw 'Fixture boundary moved.' }
     $source = $source.Replace($boundary, "throw 'fixture reached source resolution'; $boundary")
     [IO.File]::WriteAllText($fixture, $source)
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'assert-unified-local-pilot-inputs.ps1') -Destination $temp
     [IO.File]::WriteAllText((Join-Path $temp 'require-native-windows-amd64.ps1'), 'function Assert-PaRuXNativeWindowsAmd64 {}')
     $sessionHelper = Join-Path $temp 'require-ui-smoke-session.ps1'
     $observer = [IO.File]::ReadAllText($policy)

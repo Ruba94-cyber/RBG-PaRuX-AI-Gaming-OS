@@ -1,3 +1,9 @@
+## 2026-12-19 — Windows validation: restore the isolated UI session preflight replay
+
+The exact previous fixture failed before its checks because the production guard dependency was missing from the temporary runner. Including the real guard restored four policy and five inert runner cases. The separate guard replay passed eleven redacted input cases. No runner behavior, native session, Windows build or FlaUI was changed or run.
+
+Base `e0629ce`.
+
 ## 2026-12-19 — Media idle status: explain when no release was attempted
 
 Linked production coordinator, idle service, JSON observation and presenter checks passed 124/124 versus 110/124 using an equivalent baseline without the new DTO field. No action, retries or scheduling policy changed. Native WinUI, Windows VRAM and full build NOT RUN.
