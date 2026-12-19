@@ -148,6 +148,9 @@ internal static class CorporateAuditMiddleware
         ["POST " + Workflow.GoalResearchEndpoints.MobileProposals] = "goal.phone.propose.request",
         ["POST /api/v1/remote/config"] = "remote.policy.request",
         ["POST /api/v1/remote/pair/start"] = "remote.pair.start.request",
+        // Owner decisions about a pending request, not the phone's later token collection.
+        ["POST /api/v1/remote/tunnel/pending/{id}/approve"] = "remote.tunnel.pairing.approve.request",
+        ["POST /api/v1/remote/tunnel/pending/{id}/deny"] = "remote.tunnel.pairing.deny.request",
         ["POST /api/v2/remote/expired-pairings/remove"] = "remote.expired_pairing.remove.request",
         ["DELETE /api/v1/remote/devices/{id}"] = "remote.device.revoke.request",
         ["DELETE /api/v1/remote/devices"] = "remote.device.revoke_all.request",

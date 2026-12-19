@@ -1,3 +1,9 @@
+## 2026-12-19 — Corporate: audit redacted tunnel-pairing decisions
+
+Linked production middleware and classifier tests using actual in-memory ASP.NET contexts passed 69/69 versus 63/69 exact base. The six cases cover approve/deny outcomes without route values, queries or request/response payload capture. Actual host, tunnel, paired phone and native Corporate Settings NOT RUN.
+
+Base `5210c82`.
+
 ## 2026-12-19 — BIC-16: do not ask for consent on expired recommendation evidence
 
 The exact linked manual-adoption review tests passed 64/64 versus 61/64 on the exact baseline, covering already expired evidence, expiry during final exact reads, backward clock movement and the precise deadline. The final dialog gate was reviewed in source. Native WinUI, live comparison, physical GPU and promotion NOT RUN.
