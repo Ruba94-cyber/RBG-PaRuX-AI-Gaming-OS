@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-11: price the same normalized provider payload in estimated token counts
+
+Exact response and budget methods with a real in-memory ASP.NET context passed 9/9 versus 4/9, including five baseline false admissions at the old estimate limit. A positive tokenizer result remains authoritative. Provider, network server, Windows and full build NOT RUN.
+
+Base `a434b32`.
+
 ## 2026-12-19 — Desktop Incognito: do not admit shared reply control frames
 
 Actual linked private-frame policy and desktop source-wiring checks passed 23/23 versus 14/23 with equivalent pre-feature admission. Malformed escaped Unicode receives the same fixed local refusal; ordinary response controls stay on their original lane. The Core's current private relay does not inject shared controls. Actual HTTP, WinUI and physical phone-PC pairing NOT RUN.

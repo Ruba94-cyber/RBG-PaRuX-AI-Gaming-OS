@@ -49,14 +49,14 @@ public sealed class ProtocolInputTokenCountTests
     [InlineData(null)]
     [InlineData(0)]
     [InlineData(-1)]
-    public async Task Missing_or_nonpositive_runtime_count_returns_and_labels_the_existing_estimate(int? count)
+    public async Task Missing_or_nonpositive_runtime_count_returns_and_labels_the_full_payload_estimate(int? count)
     {
         JsonObject normalized = CreateNormalizedRequest();
         var tokenizer = new FakeRuntimeTokenizer(count);
         var context = new DefaultHttpContext();
         using var responseStream = new MemoryStream();
         context.Response.Body = responseStream;
-        int expected = LocalProtocolCompatibilityEndpoints.EstimateInputTokens(normalized);
+        int expected = ChatPromptBudget.EstimateMcpRoundTokens(normalized);
 
         await LocalProtocolCompatibilityEndpoints.WriteInputTokenCountResponseAsync(
             context.Response, normalized, tokenizer.TryCountAsync, CancellationToken.None);

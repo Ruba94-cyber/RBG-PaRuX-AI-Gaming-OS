@@ -321,7 +321,9 @@ public static partial class LocalProtocolCompatibilityEndpoints
 
         int? tokenizerCount = await tryCountRenderedPromptAsync(normalized, cancellationToken).ConfigureAwait(false);
         bool exact = tokenizerCount is > 0;
-        int count = exact ? tokenizerCount.GetValueOrDefault() : EstimateInputTokens(normalized);
+        // Price the expanded provider prompt just as unverified MCP dispatch does.
+        // The estimate is not a measurement and cannot override an exact count.
+        int count = exact ? tokenizerCount.GetValueOrDefault() : ChatPromptBudget.EstimateMcpRoundTokens(normalized);
         string basis = exact
             ? nameof(RuntimeTokenCounter.CountBasis.Tokenizer)
             : nameof(RuntimeTokenCounter.CountBasis.Estimated);
