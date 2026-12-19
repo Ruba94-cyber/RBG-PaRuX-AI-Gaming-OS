@@ -17,13 +17,15 @@ public sealed partial class ChatView
 {
     private ChatAttachmentAudioVisit? _chatAttachmentAudio;
 
-    private sealed class ChatAttachmentAudioVisit(StackPanel card, Button start, MediaPlayerElement element,
+    private sealed class ChatAttachmentAudioVisit(StackPanel card, Button start, StackPanel controls, Button close,
         MediaPlayer player, MediaSource source, Func<bool> ownsCard)
     {
         private int _revoked;
         internal StackPanel Card => card;
         internal Button Start => start;
-        internal MediaPlayerElement Element => element;
+        internal StackPanel Controls => controls;
+        internal Button Close => close;
+        internal RoutedEventHandler? CloseRequested { get; set; }
         internal MediaPlayer Player => player;
         internal MediaSource Source => source;
         internal TypedEventHandler<MediaPlayer, MediaPlayerFailedEventArgs>? Failed { get; set; }
@@ -82,8 +84,23 @@ public sealed partial class ChatView
                 HorizontalAlignment = card.HorizontalAlignment
             };
             AutomationProperties.SetName(element, T("Audio player: ", "Lettore audio: ") + displayName);
+            var close = new Button { Content = T("Stop and close audio", "Interrompi e chiudi l’audio") };
+            AutomationProperties.SetAutomationId(close, "Chat_AttachedAudio_Close");
+            AutomationProperties.SetHelpText(close, T("Stops this preview and releases its audio player.",
+                "Interrompe l’anteprima e libera il lettore audio."));
+            var controls = new StackPanel { Spacing = 6, HorizontalAlignment = card.HorizontalAlignment };
+            controls.Children.Add(element);
+            controls.Children.Add(close);
             if (!ownsCard()) return;
-            var admitted = new ChatAttachmentAudioVisit(card, start, element, player, source, ownsCard);
+            var admitted = new ChatAttachmentAudioVisit(card, start, controls, close, player, source, ownsCard);
+            admitted.CloseRequested = (_, _) =>
+            {
+                if (!ReferenceEquals(_chatAttachmentAudio, admitted) || !admitted.IsCurrent()) return;
+                ReleaseChatAttachmentAudio(admitted);
+                if (_chatAttachmentAudio is null && ownsCard() && start.IsLoaded)
+                    start.Focus(FocusState.Programmatic);
+            };
+            close.Click += admitted.CloseRequested;
             visit = admitted;
             admitted.Failed = (_, _) => _dispatcher.TryEnqueue(() => RefuseChatAttachmentAudio(admitted));
             player.MediaFailed += admitted.Failed;
@@ -96,7 +113,7 @@ public sealed partial class ChatView
                 return;
             }
             start.Visibility = Visibility.Collapsed;
-            card.Children.Add(element);
+            card.Children.Add(controls);
             if (!admitted.IsCurrent() || !ReferenceEquals(_chatAttachmentAudio, admitted))
             {
                 ReleaseChatAttachmentAudio(admitted);
@@ -152,7 +169,8 @@ public sealed partial class ChatView
         TryReleaseAttachmentAudio(() => { if (visit.Failed is { } failure) visit.Player.MediaFailed -= failure; });
         TryReleaseAttachmentAudio(() => visit.Player.Pause());
         TryReleaseAttachmentAudio(() => visit.Player.Source = null);
-        TryReleaseAttachmentAudio(() => visit.Card.Children.Remove(visit.Element));
+        TryReleaseAttachmentAudio(() => { if (visit.CloseRequested is { } close) visit.Close.Click -= close; });
+        TryReleaseAttachmentAudio(() => visit.Card.Children.Remove(visit.Controls));
         TryReleaseAttachmentAudio(() => visit.Player.Dispose());
         TryReleaseAttachmentAudio(() => visit.Source.Dispose());
         TryReleaseAttachmentAudio(() => visit.Start.Visibility = Visibility.Visible);

@@ -1,3 +1,9 @@
+## 2026-12-19 — Chat audio: stop and close only the current attachment preview
+
+Actual attachment preview source replayed with inert WinUI/media doubles and wiring contracts passed 5/5 versus 2/5 on the equivalent baseline. Close/reopen and a delayed stale callback are covered. Native Windows audio decoding, resource disposal and real keyboard focus NOT RUN.
+
+Base `c28d5c8`.
+
 ## 2026-12-19 — BIC-10: include Go package variables with composite written types
 
 Actual production parser and Saved Symbols disposable SQLite cases passed 52/52 versus 50/52 on the exact baseline. The semantic sync test was also extended for the Go epoch change and existing ID/link retention; full sync, WinUI, LSP and the 50,000-file benchmark NOT RUN.

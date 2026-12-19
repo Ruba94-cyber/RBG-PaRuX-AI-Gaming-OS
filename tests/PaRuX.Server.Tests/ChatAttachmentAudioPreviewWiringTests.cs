@@ -36,6 +36,23 @@ public sealed class ChatAttachmentAudioPreviewWiringTests
     }
 
     [Fact]
+    public void Explicit_close_releases_only_the_current_preview_and_restores_owned_focus()
+    {
+        string owner = Source("ChatView.AudioAttachments.cs");
+        int begin = owner.IndexOf("admitted.CloseRequested =", StringComparison.Ordinal);
+        int end = owner.IndexOf("close.Click += admitted.CloseRequested;", StringComparison.Ordinal);
+        Assert.True(begin >= 0 && end > begin);
+        string click = owner[begin..end];
+        Assert.Contains("if (!ReferenceEquals(_chatAttachmentAudio, admitted) || !admitted.IsCurrent()) return;", click);
+        Assert.Contains("ReleaseChatAttachmentAudio(admitted);", click);
+        Assert.Contains("if (_chatAttachmentAudio is null && ownsCard() && start.IsLoaded)", click);
+        Assert.Contains("start.Focus(FocusState.Programmatic);", click);
+        Assert.DoesNotContain("Play(", click);
+        Assert.Contains("controls.Children.Add(close);", owner);
+        Assert.Contains("visit.Close.Click -= close;", owner);
+    }
+
+    [Fact]
     public void Hidden_unloaded_or_replaced_chat_can_release_only_the_owned_player()
     {
         string view = Source("ChatView.xaml.cs");
@@ -49,7 +66,7 @@ public sealed class ChatAttachmentAudioPreviewWiringTests
         Assert.Contains("if (!ReferenceEquals(_chatAttachmentAudio, visit)) return;", owner);
         Assert.Contains("_chatAttachmentAudio = null;", owner);
         Assert.Contains("visit.Player.Source = null", owner);
-        Assert.Contains("visit.Card.Children.Remove(visit.Element)", owner);
+        Assert.Contains("visit.Card.Children.Remove(visit.Controls)", owner);
         Assert.Contains("visit.Player.Dispose()", owner);
         Assert.Contains("visit.Source.Dispose()", owner);
     }
