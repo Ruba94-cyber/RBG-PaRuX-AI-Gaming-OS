@@ -1,3 +1,9 @@
+## 2026-12-19 — Continue truncated saved symbol line windows
+
+Actual linked Contracts and saved reader with disposable SQLite and xUnit passed 53/53 versus 50/53 on the exact original baseline. The existing result ownership, ordinary navigation and global search are unchanged. No native UI, LSP or 50000-file benchmark run.
+
+Base `6b0fe80`.
+
 ## 2026-12-19 — Exclude empty subtitle cues from indexed citation ranges
 
 Actual linked production subtitle extractor, line reader, extraction sink and xUnit passed 4/4 versus 1/4 on the exact original baseline. The scoped standalone projection can refresh without changing container epochs. No live SQLite reindex, user data or native Windows run.

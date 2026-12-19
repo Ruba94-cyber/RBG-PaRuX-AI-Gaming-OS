@@ -472,6 +472,59 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, 124)]
+    [InlineData(true, 101)]
+    public void Next_line_window_resumes_from_truncation_without_skipping_later_declarations(
+        bool crowdedFirstLine, int expectedStart)
+    {
+        const string file = "src/Long.cs";
+        using (var db = CreateSchema())
+        {
+            for (int i = 0; i < 25; i++)
+                AddLine(db, Exact, file, "Declared" + i, crowdedFirstLine ? 100 : 100 + i);
+            AddLine(db, Exact, file, "TailAtBoundary", crowdedFirstLine ? 100 : 124);
+            AddLine(db, Exact, file, "LaterDeclaration", 150);
+        }
+        var capped = SavedRepoSymbolReader.Read(Database, Exact, "", default, file, startLine: 100);
+        Assert.True(capped.Truncated);
+        Assert.Null(SavedRepoSymbolSearchPolicy.AdjacentIndexedLineWindow(capped with { }, capped, Exact, file, true));
+        Assert.Null(SavedRepoSymbolSearchPolicy.AdjacentIndexedLineWindow(capped, capped, Exact, "src/Other.cs", true));
+        var next = SavedRepoSymbolSearchPolicy.AdjacentIndexedLineWindow(capped, capped, Exact, file, true);
+        Assert.NotNull(next);
+        Assert.Equal(expectedStart, next.StartLine);
+        var continued = SavedRepoSymbolReader.Read(Database, Exact, "", default, file, startLine: next.StartLine);
+        Assert.Contains(continued.Symbols, row => row.Name == "LaterDeclaration");
+        if (!crowdedFirstLine)
+            Assert.Contains(continued.Symbols, row => row.Name == "TailAtBoundary");
+        else
+            Assert.Contains(SavedRepoSymbolReader.Read(Database, Exact, "TailAtBoundary", default, file, filterFile: true).Symbols,
+                row => row.Name == "TailAtBoundary");
+    }
+
+    [Fact]
+    public void Adjacent_line_windows_move_monotonically_and_respect_the_final_index_line()
+    {
+        const string file = "src/Long.cs";
+        const int max = SavedRepoSymbolSearchPolicy.MaximumIndexedLine;
+        var symbols = Enumerable.Range(0, SavedRepoSymbolSearchPolicy.MaximumResults)
+            .Select(i => new SavedRepoSymbol("Declaration" + i, file, max)).ToArray();
+        SavedRepoSymbolSearchResult At(int start, SavedRepoSymbol[] rows, bool truncated) =>
+            new(SavedRepoSymbolSearchPolicy.ScopeTag(Exact), "indexed", rows, truncated, file)
+                { LineWindow = SavedRepoSymbolSearchPolicy.WindowForStart(start) };
+        int? Move(SavedRepoSymbolSearchResult result, bool forward) =>
+            SavedRepoSymbolSearchPolicy.AdjacentIndexedLineWindow(result, result, Exact, file, forward)?.StartLine;
+
+        var overlapsFinal = At(max - 1, symbols, true);
+        Assert.Equal(max, Move(overlapsFinal, true));
+        var crowdedFinal = At(max, symbols, true);
+        Assert.Null(Move(crowdedFinal, true));
+        Assert.Equal(max - 100, Move(crowdedFinal, false));
+        var ordinary = At(191, [], false);
+        Assert.Equal(291, Move(ordinary, true));
+        Assert.Equal(91, Move(ordinary, false));
+    }
+
+    [Theory]
     [InlineData(0, "src/A.cs", "", false)]
     [InlineData(-1, "src/A.cs", "", false)]
     [InlineData(SavedRepoSymbolSearchPolicy.MaximumIndexedLine + 1, "src/A.cs", "", false)]

@@ -51,6 +51,14 @@ public static class SavedRepoSymbolSearchPolicy
             || !ConfirmsLineWindow(captured, scopeKey, exactPath, current.StartLine))
             return null;
         int target = forward ? current.EndLineExclusive : Math.Max(1, current.StartLine - LineWindowSize);
+        if (forward && captured.Truncated)
+        {
+            // Start at the last shown line, so undisplayed declarations on that
+            // line are not skipped. When the very first line saturates the cap,
+            // advance one line to avoid a loop; exact-file name search is available.
+            int lastShown = captured.Symbols[^1].IndexedLine!.Value;
+            target = Math.Max(current.StartLine + 1, lastShown);
+        }
         return target == current.StartLine ? null : WindowForStart(target);
     }
 

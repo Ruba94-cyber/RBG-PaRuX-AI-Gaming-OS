@@ -581,7 +581,8 @@ public sealed partial class ChatView
                         + (response.Symbols.Count == 0
                             ? "\n" + T("No indexed declarations in this window.", "Nessuna dichiarazione indicizzata in questa finestra.")
                             : response.Truncated
-                                ? "\n" + T("Only the first 25 declarations in this window are shown.", "Sono mostrate solo le prime 25 dichiarazioni di questa finestra.")
+                                ? "\n" + T("Only the first 25 declarations are shown. Next may repeat the last shown line; use Find in this saved file for crowded lines.",
+                                    "Sono mostrate solo le prime 25 dichiarazioni. Avanti può ripetere l’ultima riga mostrata; usa Cerca in questo file salvato per le righe con molte dichiarazioni.")
                                 : "");
                 }
                 else if (exactPath is not null)
