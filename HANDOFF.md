@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep crop pixel work cancellable off the UI thread
+
+Actual linked crop and trim geometry and xUnit/source contracts passed 46/46 versus 41/46 on the exact original baseline. The exhaustive small-footprint fixture includes all 4096 alpha patterns and faint pixels. No native decode, save, UI timing or Windows run.
+
+Base `050d662`.
+
 ## 2026-12-20 — Report latency tails only for exact paired benchmark cells
 
 Actual PowerShell benchmark evidence, scheduler and per-cell seams passed 270/270 versus 267/270 on the exact original baseline. The new report schema includes count and paired descriptive tails, excluding warmup and invalid runs, without changing the existing winner metrics. No actual competitor, inference, Windows, hardware or timing benchmark was run.

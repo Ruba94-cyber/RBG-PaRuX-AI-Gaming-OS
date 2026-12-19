@@ -167,12 +167,19 @@ internal static class ChatImageCropGeometry
 
     // Use oriented source pixels, not the downsampled surface. Preserve every
     // nonzero alpha value, including the faint edge of antialiased artwork.
-    internal static ChatImageCropBounds? TrimTransparentMargins(ReadOnlySpan<byte> pixels, int width, int height)
+    internal static ChatImageCropBounds? TrimTransparentMargins(ReadOnlySpan<byte> pixels, int width, int height,
+        CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         if (!IsSupportedSize(width, height) || pixels.Length != width * height * 4) return null;
+        // Two visible opposing corners prove the bounds already fill the source.
+        if (pixels[3] != 0 && pixels[^1] != 0
+            || pixels[width * 4 - 1] != 0 && pixels[(height - 1) * width * 4 + 3] != 0)
+            return null;
         int left = width, right = -1, top = height, bottom = -1;
         for (int y = 0; y < height; y++)
         {
+            ct.ThrowIfCancellationRequested();
             ReadOnlySpan<byte> row = pixels.Slice(y * width * 4, width * 4);
             int first = 0;
             while (first < width && row[first * 4 + 3] == 0) first++;
@@ -185,18 +192,25 @@ internal static class ChatImageCropGeometry
             right = Math.Max(right, last);
         }
 
+        ct.ThrowIfCancellationRequested();
         if (right < 0 || (left == 0 && top == 0 && right == width - 1 && bottom == height - 1)) return null;
         return new(left, top, right - left + 1, bottom - top + 1);
     }
 
-    internal static byte[] CopyBgra(byte[] pixels, int width, int height, ChatImageCropBounds area)
+    internal static byte[] CopyBgra(byte[] pixels, int width, int height, ChatImageCropBounds area,
+        CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         if (!IsInside(width, height, area) || pixels.Length != width * height * 4)
             throw new ArgumentException("The selected area is outside the source image.");
         int stride = area.Width * 4;
         byte[] cropped = new byte[stride * area.Height];
         for (int row = 0; row < area.Height; row++)
+        {
+            ct.ThrowIfCancellationRequested();
             Buffer.BlockCopy(pixels, ((area.Y + row) * width + area.X) * 4, cropped, row * stride, stride);
+        }
+        ct.ThrowIfCancellationRequested();
         return cropped;
     }
 }

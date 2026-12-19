@@ -75,7 +75,7 @@ public sealed partial class ChatView
             ChatImageCropBounds? trimArea = null;
             if (!opaqueCover && source.MediaType == "image/png" && decoder.DecoderInformation.CodecId == BitmapDecoder.PngDecoderId)
             {
-                trimArea = await Task.Run(() => ChatImageCropGeometry.TrimTransparentMargins(original, width, height), ct);
+                trimArea = await Task.Run(() => ChatImageCropGeometry.TrimTransparentMargins(original, width, height, ct), ct);
                 if (!CanEditSelection()) return;
             }
 
@@ -441,7 +441,8 @@ public sealed partial class ChatView
                 return;
             }
             if (choice != ContentDialogResult.Primary || oval.IsChecked == true || lasso.IsChecked == true) return;
-            byte[] crop = ChatImageCropGeometry.CopyBgra(original, width, height, area);
+            byte[] crop = await Task.Run(() => ChatImageCropGeometry.CopyBgra(original, width, height, area, ct), ct);
+            if (!CanEditSelection()) return;
             byte[] png = await EncodeVerifiedPremultipliedPngCopyAsync(crop, area.Width, area.Height, scope.IsCurrent, ct);
             if (!scope.IsCurrent()) return;
             if (!await session.SaveImageCropAsync(owner, source, selectedPath, png, area,

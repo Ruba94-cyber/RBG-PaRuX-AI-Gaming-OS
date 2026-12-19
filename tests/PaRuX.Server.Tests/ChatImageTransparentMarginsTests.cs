@@ -65,6 +65,43 @@ public sealed class ChatImageTransparentMarginsTests
         Assert.Null(ChatImageCropGeometry.TrimTransparentMargins(new byte[length], width, height));
 
     [Fact]
+    public void Every_small_footprint_agrees_with_a_reference_even_with_faint_edges()
+    {
+        const int width = 3, height = 4;
+        byte[] source = new byte[width * height * 4];
+        for (int mask = 0; mask < 1 << (width * height); mask++)
+        {
+            int left = width, top = height, right = -1, bottom = -1;
+            for (int i = 0; i < width * height; i++)
+            {
+                bool visible = (mask & (1 << i)) != 0;
+                source[i * 4 + 3] = visible ? (byte)1 : (byte)0;
+                if (!visible) continue;
+                left = Math.Min(left, i % width); right = Math.Max(right, i % width);
+                top = Math.Min(top, i / width); bottom = Math.Max(bottom, i / width);
+            }
+            ChatImageCropBounds? expected = right < 0 ||
+                (left == 0 && top == 0 && right == width - 1 && bottom == height - 1)
+                    ? null : new(left, top, right - left + 1, bottom - top + 1);
+            Assert.Equal(expected, ChatImageCropGeometry.TrimTransparentMargins(source, width, height));
+        }
+    }
+
+    [Fact]
+    public void Retired_review_cannot_copy_pixels_or_calculate_a_trim()
+    {
+        using var lifetime = new CancellationTokenSource();
+        lifetime.Cancel();
+        byte[] source = [0, 0, 0, 1, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 17];
+        byte[] unchanged = source.ToArray();
+        Assert.Throws<OperationCanceledException>(() =>
+            ChatImageCropGeometry.CopyBgra(source, 2, 2, new(0, 0, 2, 2), lifetime.Token));
+        Assert.Throws<OperationCanceledException>(() =>
+            ChatImageCropGeometry.TrimTransparentMargins(source, 2, 2, lifetime.Token));
+        Assert.Equal(unchanged, source);
+    }
+
+    [Fact]
     public void Viewer_offers_a_png_crop_preset_not_a_direct_save_or_chat_widget()
     {
         const string viewPath = "src/PaRuX.App/Views/ChatView.ImageCrop.cs";
@@ -78,7 +115,7 @@ public sealed class ChatImageTransparentMarginsTests
         Assert.Contains("ShowChatImageCropAsync(cropOwner, cropSource)", viewer);
         Assert.DoesNotContain("Chat_ImageCrop_TrimTransparentMargins", viewer);
         Assert.Contains("ExifOrientationMode.RespectExifOrientation", view);
-        Assert.Contains("TrimTransparentMargins(original, width, height)", view);
+        Assert.Contains("await Task.Run(() => ChatImageCropGeometry.TrimTransparentMargins(original, width, height, ct), ct)", view);
         int start = view.IndexOf("trimMargins.Click +=", StringComparison.Ordinal);
         int end = view.IndexOf("customAspect.TextChanged", start, StringComparison.Ordinal);
         string click = view[start..end];

@@ -24,7 +24,7 @@ public sealed class ChatImageCropOrientationContractTests
         Assert.Contains("ExifOrientationMode.RespectExifOrientation", decode);
         Assert.DoesNotContain("ExifOrientationMode.IgnoreExifOrientation", decode);
         Assert.Contains("EditChatImageRegionAsync(scope, owner, source, selectedPath, original, width, height, area", source);
-        Assert.Contains("ChatImageCropGeometry.CopyBgra(original, width, height, area)", source);
+        Assert.Contains("ChatImageCropGeometry.CopyBgra(original, width, height, area, ct)", source);
     }
     [Fact]
     public void Ordinary_crop_and_trim_share_the_same_irrevocable_attachment_review()
@@ -39,7 +39,7 @@ public sealed class ChatImageCropOrientationContractTests
         int scope = source.IndexOf("using var scope = new ImageTransformScope", StringComparison.Ordinal);
         int decode = source.IndexOf("await BitmapDecoder.CreateAsync(stream)", StringComparison.Ordinal);
         int show = source.IndexOf("await scope.ShowAsync(dialog)", StringComparison.Ordinal);
-        int copy = source.IndexOf("ChatImageCropGeometry.CopyBgra(original, width, height, area)", StringComparison.Ordinal);
+        int copy = source.IndexOf("ChatImageCropGeometry.CopyBgra(original, width, height, area, ct)", StringComparison.Ordinal);
         int save = source.IndexOf("await session.SaveImageCropAsync", StringComparison.Ordinal);
         Assert.True(scope >= 0 && scope < decode && decode < show && show < copy && copy < save);
         Assert.Contains("if (!scope.IsCurrent()) return;", source[copy..save]);
@@ -112,7 +112,8 @@ public sealed class ChatImageCropOrientationContractTests
         string crop = File.ReadAllText(Path.Combine(root.FullName, views, "ChatView.ImageCrop.cs"));
         string region = File.ReadAllText(Path.Combine(root.FullName, views, "ChatView.ImageRegion.cs"));
 
-        InOrder(crop, "ChatImageCropGeometry.CopyBgra(original, width, height, area)",
+        InOrder(crop, "await Task.Run(() => ChatImageCropGeometry.CopyBgra(original, width, height, area, ct), ct)",
+            "if (!CanEditSelection()) return;",
             "EncodeVerifiedPremultipliedPngCopyAsync(crop, area.Width, area.Height, scope.IsCurrent, ct)",
             "session.SaveImageCropAsync(owner, source, selectedPath, png, area");
         InOrder(region, "byte[] maskPixels = lassoMask ?? await Task.Run(",
