@@ -530,7 +530,9 @@ internal sealed class SubtitleExtractor : StreamExtractor
     private static readonly Regex Timing = new(@"^\s*((?:\d{1,2}:)?\d{2}:\d{2}[,.]\d{1,3})\s*-->\s*((?:\d{1,2}:)?\d{2}:\d{2}[,.]\d{1,3})", RegexOptions.Compiled, TimeSpan.FromMilliseconds(200));
     private static readonly Regex Markup = new(@"<[^>]+>|\{\\[^}]*\}", RegexOptions.Compiled, TimeSpan.FromMilliseconds(200));
 
-    public override string Name => "subtitles";
+    internal const string PriorName = "subtitles";
+    internal const string CurrentName = "subtitles-visible-cues-v2";
+    public override string Name => CurrentName;
     protected override IReadOnlySet<string> Extensions => Exts;
 
     public override void Read(Stream stream, string fileName, ExtractionSink sink)
@@ -540,7 +542,8 @@ internal sealed class SubtitleExtractor : StreamExtractor
         var lines = new LineReader(reader, sink.Limits.SegmentCharacters);
         var block = new StringBuilder();
         string? start = null, end = null;
-        bool inCue = false;
+        string? cueStart = null, cueEnd = null;
+        bool inCue = false, contributed = false;
 
         void Flush()
         {
@@ -555,15 +558,25 @@ internal sealed class SubtitleExtractor : StreamExtractor
             if (m.Success)
             {
                 inCue = true;
-                if (block.Length >= sink.Limits.SegmentCharacters / 2) Flush();
-                start ??= m.Groups[1].Value;
-                end = m.Groups[2].Value;
+                contributed = false;
+                cueStart = m.Groups[1].Value;
+                cueEnd = m.Groups[2].Value;
                 continue;
             }
             if (line.Trim().Length == 0) { inCue = false; continue; }
             if (!inCue) continue;
             string text = Markup.Replace(line, "").Trim();
-            if (text.Length > 0) block.Append(text).Append('\n');
+            if (text.Length == 0) continue;
+            // An empty or formatting-only cue has no attributable text.
+            // Admit its timestamps only when it contributes to this block.
+            if (!contributed)
+            {
+                if (block.Length >= sink.Limits.SegmentCharacters / 2) Flush();
+                start ??= cueStart;
+                end = cueEnd;
+                contributed = true;
+            }
+            block.Append(text).Append('\n');
         }
         Flush();
     }

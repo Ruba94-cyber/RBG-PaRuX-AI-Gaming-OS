@@ -1,3 +1,9 @@
+## 2026-12-19 — Exclude empty subtitle cues from indexed citation ranges
+
+Actual linked production subtitle extractor, line reader, extraction sink and xUnit passed 4/4 versus 1/4 on the exact original baseline. The scoped standalone projection can refresh without changing container epochs. No live SQLite reindex, user data or native Windows run.
+
+Base `5fa2fa8`.
+
 ## 2026-12-19 — Do not mask quality refusals with fresh-run recovery
 
 Actual extracted comparison and quality predicates with policy, Contracts and xUnit passed 7/7 versus 5/7 on the exact original baseline. The targeted checks cover simultaneous insufficient counts and hard refusals on opposite sides. No performance comparison, dispatch, inference or Windows run.
