@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-08: keep Document Chat evidence inside its exact registered source
+
+The actual linked Document Chat planner, index and source guard with disposable SQLite passed 8/8 versus 7/8 on the exact baseline. Stale same-ID index entries from another root no longer supply hits or citations, while selecting the legitimate source still works. Actual HTTP, model submission, ONNX, native WinUI and Windows aliases NOT RUN.
+
+Base `15027a1`.
+
 ## 2026-12-19 — BIC-16: preserve grouped notice choices on invalid preference reads
 
 Actual grouped notice builder and preference store passed 10/10 with disposable files versus 1/10 on the exact baseline. Missing root fields, invalid or duplicate rows/properties and an occupied directory are refused without modifying the preference file or catalog. Actual host, Gaming/native UI and live downloads NOT RUN; AUTO authority unchanged.

@@ -98,6 +98,31 @@ public sealed class KnowledgeSingleSourceSearchTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Document_chat_refuses_stale_indexed_evidence_outside_its_registered_root()
+    {
+        var (_, index, service, first, second) = await IndexTwoFoldersAsync();
+        using (service)
+        {
+            const string query = "PARUX_SECOND_90";
+            Assert.NotEmpty(DocumentChatPlanner.Search(query, 6, [second], service));
+            Assert.Empty(DocumentChatPlanner.Search(query, 6, [first], service));
+            Assert.True((await index.IndexFolderAsync(first, Path.Combine(_root, "second"))).Indexed > 0);
+            Assert.NotEmpty(index.Search(query, KnowledgeSearchMode.Exact, 6, [first]));
+
+            Assert.Empty(DocumentChatPlanner.Search(query, 6, [first], service));
+            Assert.Empty(DocumentChatPlanner.Search(query, 6, null, service));
+            var refused = DocumentChatPlanner.Plan(query, [first], service);
+            Assert.Equal(DocumentChatKind.NotEnoughInformation, refused.Kind);
+            Assert.Equal(DocumentChatPlanner.SearchFailedText, refused.Text);
+            Assert.Empty(refused.Hits);
+            Assert.Empty(refused.Citations);
+
+            var healthy = Assert.Single(DocumentChatPlanner.Search(query, 6, [second], service));
+            Assert.Equal(second, healthy.IndexedSourceId);
+        }
+    }
+
     private sealed class TestReranker(Action run) : IRetrievalRerankerProvider
     {
         public RetrievalRerankerIdentity Identity => new("synthetic", "offline-fixture", "1");

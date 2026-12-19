@@ -253,8 +253,7 @@ public sealed partial class KnowledgeJobService : IDisposable
         Func<IReadOnlyCollection<string>, IReadOnlyList<KnowledgeHit>> search, CancellationToken ct)
     {
         var selected = chosen is { Count: > 0 } ? new HashSet<string>(chosen, StringComparer.Ordinal) : null;
-        return _sources.WithEnabledDocumentSources(ids => search(
-            selected is null ? ids : ids.Where(selected.Contains).ToArray()), ct);
+        return _sources.WithEnabledDocumentSearch(search, ct, selected);
     }
 
     // Metadata only: the exact same enabled source gate and searchable-file view as Document Chat.

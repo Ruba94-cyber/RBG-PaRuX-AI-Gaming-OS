@@ -14,11 +14,12 @@ public sealed partial class RagStore
         => WithEnabledRegistrations(rows => search(rows.Select(source => source.Id).ToArray()), ct);
 
     internal IReadOnlyList<Knowledge.KnowledgeHit>? WithEnabledDocumentSearch(
-        Func<IReadOnlyList<string>, IReadOnlyList<Knowledge.KnowledgeHit>> search, CancellationToken ct)
+        Func<IReadOnlyList<string>, IReadOnlyList<Knowledge.KnowledgeHit>> search, CancellationToken ct, IReadOnlySet<string>? selected = null)
         => WithEnabledRegistrations(rows =>
         {
-            var roots = rows.ToDictionary(source => source.Id, source => source.Folder, StringComparer.Ordinal);
-            var hits = search(rows.Select(source => source.Id).ToArray());
+            var eligible = selected is null ? rows : rows.Where(row => selected.Contains(row.Id)).ToArray();
+            var roots = eligible.ToDictionary(source => source.Id, source => source.Folder, StringComparer.Ordinal);
+            var hits = search(eligible.Select(source => source.Id).ToArray());
             foreach (var hit in hits)
             {
                 ct.ThrowIfCancellationRequested();
