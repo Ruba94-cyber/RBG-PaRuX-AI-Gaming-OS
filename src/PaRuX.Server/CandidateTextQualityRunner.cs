@@ -591,10 +591,7 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
                     if (models.IsSuccessStatusCode)
                     {
                         byte[] bytes = await ReadBoundedAsync(models, cancellationToken).ConfigureAwait(false);
-                        using JsonDocument doc = JsonDocument.Parse(bytes);
-                        if (doc.RootElement.TryGetProperty("data", out JsonElement data)
-                            && data.ValueKind == JsonValueKind.Array && data.EnumerateArray().Any(m =>
-                                m.TryGetProperty("id", out JsonElement id) && id.GetString() == _alias))
+                        if (ModelListingIdentifiesAlias(bytes, _alias))
                             return;
                     }
                 }
@@ -602,6 +599,36 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
             catch (HttpRequestException error) when (!_requireColdChildPeer || !CandidateColdChildTransport.IsRefusal(error)) { }
             catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested) { }
             await Task.Delay(250, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    internal static bool ModelListingIdentifiesAlias(byte[] bytes, string alias)
+    {
+        try
+        {
+            StrictCompletionUtf8.GetCharCount(bytes);
+            using JsonDocument doc = JsonDocument.Parse(bytes,
+                new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || HasQualityCaseAlias(root, ["data", "error"])
+                || (root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
+                || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+                return false;
+            int matches = 0;
+            foreach (JsonElement row in data.EnumerateArray())
+            {
+                if (row.ValueKind != JsonValueKind.Object || HasQualityCaseAlias(row, ["id"])
+                    || !row.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String
+                    || string.IsNullOrWhiteSpace(id.GetString()))
+                    return false;
+                if (string.Equals(id.GetString(), alias, StringComparison.Ordinal) && ++matches > 1)
+                    return false;
+            }
+            return matches == 1;
+        }
+        catch (Exception ex) when (ex is JsonException or DecoderFallbackException or InvalidOperationException)
+        {
+            return false;
         }
     }
 

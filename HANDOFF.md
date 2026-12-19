@@ -1,3 +1,9 @@
+## 2026-12-19 — Verify the served candidate alias before quality measurement
+
+Exact model-list readiness parser replay with inert payloads passed 8/8 versus 2/8 before the change. The owned runner does not accept conflicting fields, duplicated exact aliases, malformed rows or an error envelope as startup evidence. Live llama, networking, candidate promotion and native Windows NOT RUN. AUTO unchanged.
+
+Base `e1f952b`.
+
 ## 2026-12-19 — Keep the draft role overview consistent with Save
 
 English and Italian draft-role checks using the linked production editor passed 8/8 versus 6/8 on the original baseline. Different cards may still share labels and roles. No changes to saved/legacy reviews, dispatch or permissions. Native WinUI NOT RUN.
