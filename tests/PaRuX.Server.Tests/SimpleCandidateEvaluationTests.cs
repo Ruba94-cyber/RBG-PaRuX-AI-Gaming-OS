@@ -24,6 +24,35 @@ public sealed class SimpleCandidateEvaluationTests
         Task.FromResult<SimpleCandidateEvaluation.Capability?>(new(StartCandidateEvaluationJobRequest.EvaluationOnlyProtocol));
 
     [Fact]
+    public void SimpleViewArmsUnconfirmedStartOnlyAtTheStartTransport()
+    {
+        const string relative = "src/PaRuX.App/Views/ModelHubView.SimpleCandidateEvaluation.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative)))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root!.FullName, relative));
+        int from = view.IndexOf("private async Task ReviewSimpleEvaluationAsync", StringComparison.Ordinal);
+        int to = view.IndexOf("private static Task<SimpleCandidateEvaluation.StartReply>", from, StringComparison.Ordinal);
+        string handler = view[from..to];
+        const string arm = "_simpleEvaluationUnconfirmed = true;";
+        Assert.Equal(handler.IndexOf(arm, StringComparison.Ordinal), handler.LastIndexOf(arm, StringComparison.Ordinal));
+        var order = new[]
+        {
+            "assessment.StartAsync(", "CheckEvaluationOnlyCapabilityAsync,",
+            "(core, key, request, token) =>", arm, "return StartReviewedSimpleEvaluationAsync(core, key, request, token);",
+            "if (outcome?.Accepted", "else if (outcome?.KnownRefusal", "else if (Owns()) result.Text = _simpleEvaluationUnconfirmed ?"
+        };
+        int cursor = -1;
+        foreach (string marker in order)
+        {
+            int next = handler.IndexOf(marker, cursor + 1, StringComparison.Ordinal);
+            Assert.True(next > cursor, marker);
+            cursor = next;
+        }
+    }
+
+    [Fact]
     public async Task ConfirmedRunSendsExactGeneralChatPurposeAndPinOnce()
     {
         var operation = new SimpleCandidateEvaluation(Candidate(), Peer);

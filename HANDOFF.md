@@ -1,3 +1,9 @@
+## 2026-12-19 — Distinguish unavailable Simple preflight from an unknown start
+
+Actual extracted Simple view handler, linked evaluation policy, Contracts and inert transport passed 64/64 versus 62/64 on the exact original baseline. The capability read cannot start a job; once start transport is invoked, unknown results still require reconciliation. No live Core, authority or native WinUI work. Native Windows NOT RUN.
+
+Base `0c46c27`.
+
 ## 2026-12-19 — Compare cleanup of repeated inputs without claiming rewiring
 
 Actual linked editor and Contracts passed 31/31 versus 28/31 on the original baseline. The existing explicit value reveal can still show the raw input lists; malformed or forward dependencies remain blocked. Save, restore, independent copy and dispatch unchanged. Native WinUI NOT RUN.

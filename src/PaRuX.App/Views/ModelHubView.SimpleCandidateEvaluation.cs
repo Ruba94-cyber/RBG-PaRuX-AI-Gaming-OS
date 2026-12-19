@@ -156,12 +156,18 @@ public sealed partial class ModelHubView
             }
 
             var assessment = new SimpleCandidateEvaluation(shown, peer);
-            _simpleEvaluationUnconfirmed = true;
             PublishSimpleEvaluationComparison(null);
-            result.Text = T("Waiting for Core to confirm the start…", "In attesa che Core confermi l’avvio…");
+            result.Text = T("Checking whether Core supports this evaluation…", "Verifica del supporto di Core per questa valutazione…");
             var outcome = await assessment.StartAsync(true, Current, PaRuXServerController.TryReadReviewedCoreIdentity,
                 CheckEvaluationOnlyCapabilityAsync,
-                StartReviewedSimpleEvaluationAsync,
+                (core, key, request, token) =>
+                {
+                    // The preceding capability check is read-only. Retain uncertainty only once
+                    // the start request might actually have reached the reviewed Core.
+                    result.Text = T("Waiting for Core to confirm the start…", "In attesa che Core confermi l’avvio…");
+                    _simpleEvaluationUnconfirmed = true;
+                    return StartReviewedSimpleEvaluationAsync(core, key, request, token);
+                },
                 operation.Token);
             if (outcome?.Accepted is { } accepted)
             {
@@ -185,12 +191,15 @@ public sealed partial class ModelHubView
                     _ => CandidateEvaluationStartRejectionMessage(refusal)
                 };
             }
-            else if (Owns()) result.Text = UnconfirmedSimpleEvaluation();
+            else if (Owns()) result.Text = _simpleEvaluationUnconfirmed ? UnconfirmedSimpleEvaluation()
+                : T("The evaluation could not be verified before sending. No start was requested.",
+                    "Impossibile verificare la valutazione prima dell’invio. Nessun avvio richiesto.");
         }
         catch (Exception)
         {
             if (Owns()) result.Text = _simpleEvaluationUnconfirmed ? UnconfirmedSimpleEvaluation()
-                : T("Could not open the evaluation review.", "Impossibile aprire la verifica della valutazione.");
+                : T("Could not complete the evaluation review. No start was requested.",
+                    "Impossibile completare la verifica della valutazione. Nessun avvio richiesto.");
         }
         finally
         {
