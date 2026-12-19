@@ -117,9 +117,11 @@ internal static class WorkflowStepEditor
         if (steps.Count is < 1 or > MaximumSteps) return null;
 
         var rows = new List<string>(steps.Count);
+        var reviewedCards = new HashSet<WorkflowStepTemplate>(ReferenceEqualityComparer.Instance);
         for (int i = 0; i < steps.Count; i++)
         {
-            if (steps[i] is not { Name: { } name } step || !ValidDraftRoleReviewLabel(name)
+            if (steps[i] is not { Name: { } name } step || !reviewedCards.Add(step)
+                || !ValidDraftRoleReviewLabel(name)
                 || (step.Role is { } role && !ValidDraftRoleReviewLabel(role)))
                 return null;
 

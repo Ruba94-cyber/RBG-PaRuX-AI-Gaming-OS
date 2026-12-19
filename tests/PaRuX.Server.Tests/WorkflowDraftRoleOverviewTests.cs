@@ -44,6 +44,19 @@ public sealed class WorkflowDraftRoleOverviewTests
             Enumerable.Range(0, WorkflowStepEditor.MaximumSteps + 1).Select(_ => new WorkflowStepTemplate()).ToArray(), false));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_reused_draft_card_never_reports_two_independent_role_requests(bool italian)
+    {
+        var card = new WorkflowStepTemplate { Name = "Review", Role = "testing" };
+        var equivalent = new WorkflowStepTemplate { Name = "Review", Role = "testing" };
+
+        Assert.NotNull(WorkflowStepEditor.ReviewDraftRoles([card, equivalent], italian));
+        Assert.Null(WorkflowStepEditor.ReviewDraftRoles([card, equivalent, card], italian));
+        Assert.Equal("testing", card.Role);
+    }
+
     [Fact]
     public void Review_is_local_and_clears_after_reordering_renaming_role_changes_or_visit_retirement()
     {

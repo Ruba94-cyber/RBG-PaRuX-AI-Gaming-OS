@@ -1,3 +1,9 @@
+## 2026-12-19 — Keep the draft role overview consistent with Save
+
+English and Italian draft-role checks using the linked production editor passed 8/8 versus 6/8 on the original baseline. Different cards may still share labels and roles. No changes to saved/legacy reviews, dispatch or permissions. Native WinUI NOT RUN.
+
+Base `13c17d4`.
+
 ## 2026-12-19 — Preserve visible email text at exact MIME boundaries
 
 Linked production EmailExtractor and sink with benign fixtures passed 4/4 versus 2/4 on the exact parent. The bounded part scan checks cancellation and still retains the known last part of a truncated message. Actual SQLite rescan, Windows and live RAG NOT RUN.
