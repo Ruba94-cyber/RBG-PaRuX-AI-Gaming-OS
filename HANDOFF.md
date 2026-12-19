@@ -1,3 +1,9 @@
+## 2026-12-19 — Require coherent DXGI inventory for NVIDIA usage attribution
+
+Actual linked resource mapper, fit logic, Contracts and xUnit passed 67/67 versus 63/67 on the exact original baseline. The four targeted cases cover invalid or duplicated inventory ordinals and invalid system-memory counters. Native NVIDIA, DXGI and Windows NOT RUN.
+
+Base `94951d1`.
+
 ## 2026-12-19 — Bound saved evaluation job reads on one snapshot
 
 Actual linked store and Contracts with xUnit passed 15/15, including five new focused stream checks. The exact original baseline passed all ten comparable save/load regressions. BOM decoding and ledger validation remain. No Windows custody, race, runtime or user files exercised.

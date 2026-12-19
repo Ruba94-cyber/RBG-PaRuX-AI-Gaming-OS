@@ -184,6 +184,37 @@ public sealed class ResourceHardwareSnapshotMapperTests
         Assert.Equal(measured ? 41 : 0, state.GpuUtilizationPercent);
     }
 
+    [Theory]
+    [InlineData("distinct-index", true)]
+    [InlineData("duplicate-index", false)]
+    [InlineData("negative-index", false)]
+    [InlineData("negative-shared", false)]
+    [InlineData("negative-dedicated-system", false)]
+    public void Nvidia_usage_requires_a_coherent_dxgi_inventory_even_with_one_matching_name(
+        string scenario, bool measured)
+    {
+        var cli = ResourceHardwareSnapshotMapper.ReadNvidiaSample("Selected GPU, 1024, 6144, 41")!;
+        var state = new ResourceSnapshot();
+        cli.PopulateStandalone(state);
+        var inventory = NvidiaInventory();
+        inventory.GpuAdapters.Add(new GpuAdapterStatus
+        {
+            Name = "Another adapter",
+            Index = scenario == "duplicate-index" ? 0 : scenario == "negative-index" ? -1 : 1,
+            VendorId = 0x1002,
+            SharedSystemMemoryBytes = scenario == "negative-shared" ? -1 : 8 * GiB,
+            DedicatedSystemMemoryBytes = scenario == "negative-dedicated-system" ? -1 : 0
+        });
+
+        ResourceHardwareSnapshotMapper.Apply(state, inventory, cli);
+
+        Assert.Equal("Selected GPU", state.GpuName);
+        Assert.Equal(6 * 1024, state.VramTotalMb);
+        Assert.Equal(measured, state.GpuUsageMeasured);
+        Assert.Equal(measured ? 1024 : 0, state.VramUsedMb);
+        Assert.Equal(measured ? 41 : 0, state.GpuUtilizationPercent);
+    }
+
     [Fact]
     public void Incomplete_or_out_of_range_samples_do_not_certify_selected_usage()
     {

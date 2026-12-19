@@ -83,16 +83,14 @@ namespace PaRuX.Services
         {
             long dedicated = Math.Max(0, profile.DedicatedVideoMemoryBytes) / MiB;
             if (cli is not { CompleteRows: { Count: > 0 and <= MaximumGpuRows } complete }
-                || !snapshot.GpuUsageMeasured || !status.GpuInventoryAvailable
-                || !string.Equals(status.GpuInventorySource, "dxgi", StringComparison.Ordinal)
-                || !string.IsNullOrEmpty(status.GpuInventoryError)
+                || !snapshot.GpuUsageMeasured
+                || CompleteDxgiInventory(status) is not { Count: > 0 } adapters
                 || !string.Equals(profile.Vendor, "nvidia", StringComparison.Ordinal)
                 || NormalizedName(profile.AdapterName) is not { } selected
                 || !string.Equals(NormalizedName(snapshot.GpuName), cli.First.Name, StringComparison.OrdinalIgnoreCase)
                 || snapshot.VramUsedMb != cli.First.UsedMb || snapshot.VramTotalMb != cli.First.TotalMb
                 || snapshot.GpuUtilizationPercent != cli.First.Utilization
-                || dedicated <= 0
-                || status.GpuAdapters is not { Count: > 0 and <= MaximumGpuRows } adapters)
+                || dedicated <= 0)
                 return null;
 
             // This CLI query and the Core wire do not share a physical identifier.
