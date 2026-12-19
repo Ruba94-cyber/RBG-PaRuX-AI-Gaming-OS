@@ -82,23 +82,7 @@ internal sealed class CorporateActiveDeviceRoleEdit
                 device.CreatedUtc.Kind == DateTimeKind.Utc && device.CreatedUtc == _createdUtc))
             return false;
 
-        // Effective Block is the same for absent and explicit rules. Verify the
-        // stored-rule summary as well; do not certify a torn three-read inventory.
-        var rules = roles.Where(row => row.PrincipalId.StartsWith("device:", StringComparison.Ordinal))
-            .ToDictionary(row => row.PrincipalId, row => row.Role, StringComparer.Ordinal);
-        int explicitlyBlocked = 0, defaultBlocked = 0, expiredWithRule = 0, matchingRules = 0;
-        foreach (var device in devices)
-        {
-            bool hasRule = rules.TryGetValue("device:" + device.Id, out string? savedRole);
-            if (hasRule) matchingRules++;
-            if (device.Expired)
-            {
-                if (hasRule) expiredWithRule++;
-            }
-            else if (!hasRule) defaultBlocked++;
-            else if (savedRole == PrincipalRoles.Blocked) explicitlyBlocked++;
-        }
-        return stored == new PairedDevicePolicySummary(explicitlyBlocked, defaultBlocked, expiredWithRule, rules.Count - matchingRules);
+        return PairedDeviceInventoryText.MatchesStoredRules(devices, roles, stored);
     }
 
     private CorporateDeviceAccessReview Review() => new(Guid.NewGuid().ToString("N"), _id, _createdUtc);

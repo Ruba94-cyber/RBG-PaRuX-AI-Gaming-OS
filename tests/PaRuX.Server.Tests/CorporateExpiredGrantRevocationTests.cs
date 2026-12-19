@@ -211,6 +211,10 @@ public sealed class CorporateExpiredGrantRevocationTests
     [InlineData("duplicate-rule", false)]
     [InlineData("missing-policy-count", false)]
     [InlineData("mismatched-policy-count", false)]
+    [InlineData("torn-explicit-block-count", false)]
+    [InlineData("torn-default-block-count", false)]
+    [InlineData("torn-unpaired-count", false)]
+    [InlineData("exact-unpaired-count", true)]
     [InlineData("unhealthy", false)]
     public void Visible_confirmation_requires_the_same_expired_pairing_and_consistent_fresh_policy(string scenario, bool expected)
     {
@@ -218,6 +222,10 @@ public sealed class CorporateExpiredGrantRevocationTests
         var policy = Policy(healthy: scenario != "unhealthy");
         if (scenario == "missing-policy-count") policy = policy with { PairedDevicePolicy = null };
         if (scenario == "mismatched-policy-count") policy = policy with { PairedDevicePolicy = new(0, 0, 0, 0) };
+        if (scenario == "torn-explicit-block-count") policy = policy with { PairedDevicePolicy = new(1, 0, 1, 0) };
+        if (scenario == "torn-default-block-count") policy = policy with { PairedDevicePolicy = new(0, 1, 1, 0) };
+        if (scenario == "torn-unpaired-count") policy = policy with { PairedDevicePolicy = new(0, 0, 1, 1) };
+        if (scenario == "exact-unpaired-count") policy = policy with { PairedDevicePolicy = new(0, 0, 1, 1) };
         PairedDeviceInfo[] devices = scenario switch
         {
             "missing-pairing" => [Device(Other)],
@@ -231,6 +239,7 @@ public sealed class CorporateExpiredGrantRevocationTests
             "wrong-principal" => [Rule(PrincipalRoles.Blocked, "device:" + Other)],
             "wrong-role" => [Rule(PrincipalRoles.Operator)],
             "duplicate-rule" => [Rule(PrincipalRoles.Blocked), Rule(PrincipalRoles.Blocked)],
+            "exact-unpaired-count" => [Rule(PrincipalRoles.Blocked), Rule(PrincipalRoles.Viewer, "device:" + Other)],
             _ => [Rule(PrincipalRoles.Blocked)]
         };
         Assert.Equal(expected, worker.ConfirmsRefreshedInventory(devices, policy, roles));

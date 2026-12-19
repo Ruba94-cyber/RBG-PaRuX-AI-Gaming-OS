@@ -68,11 +68,7 @@ internal sealed class CorporateExpiredGrantRevocation
             || !LocalDeviceBlockPolicy.ConfirmsPin(roles, Principal))
             return false;
 
-        // The effective counts alone cannot check a stored rule on an expired
-        // pairing. Require the separate saved-rule count to agree as well.
-        var principals = roles.Select(role => role.PrincipalId).ToHashSet(StringComparer.Ordinal);
-        return stored.ExpiredWithStoredRule == devices.Count(device => device.Expired
-            && principals.Contains("device:" + device.Id));
+        return PairedDeviceInventoryText.MatchesStoredRules(devices, roles, stored);
     }
 
     private CorporateDeviceAccessReview NewReview() =>

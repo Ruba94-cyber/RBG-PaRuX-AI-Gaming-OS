@@ -1,3 +1,9 @@
+## 2026-12-19 — Require consistent stored policy for expired-grant confirmation
+
+Actual linked Contracts and xUnit active/expired action class tests passed 78/78 versus 75/78 on the exact original baseline. The three newly refused joins disagree on explicit blocks, default blocks or unmatched stored rules. Existing write authority and server routes are unchanged. No real device, HTTP, UI or native Windows run.
+
+Base `19b62ad`.
+
 ## 2026-12-19 — Require coherent conditional media search validators
 
 Actual linked publisher search provider and xUnit with inert HTTP passed 17/17 versus 8/17 on the exact original baseline, including three existing pagination/304 fixtures. No live publisher, download, ComfyUI or Windows run.

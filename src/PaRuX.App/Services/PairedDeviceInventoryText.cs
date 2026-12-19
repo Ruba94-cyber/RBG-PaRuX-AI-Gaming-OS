@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services;
@@ -70,6 +71,28 @@ internal static class PairedDeviceInventoryText
         }
 
         return expected == new PairedDeviceRoleSummary(operators, viewers, blocks, expired);
+    }
+
+    // Call only after a healthy Corporate role inventory has agreed. Effective
+    // roles alone cannot distinguish default blocks or unmatched saved rules.
+    internal static bool MatchesStoredRules(IReadOnlyList<PairedDeviceInfo> devices,
+        IReadOnlyList<PrincipalRoleEntry> roles, PairedDevicePolicySummary stored)
+    {
+        var rules = roles.Where(row => row.PrincipalId.StartsWith("device:", StringComparison.Ordinal))
+            .ToDictionary(row => row.PrincipalId, row => row.Role, StringComparer.Ordinal);
+        int explicitlyBlocked = 0, defaultBlocked = 0, expiredWithRule = 0, matchingRules = 0;
+        foreach (var device in devices)
+        {
+            bool hasRule = rules.TryGetValue("device:" + device.Id, out string? savedRole);
+            if (hasRule) matchingRules++;
+            if (device.Expired)
+            {
+                if (hasRule) expiredWithRule++;
+            }
+            else if (!hasRule) defaultBlocked++;
+            else if (savedRole == PrincipalRoles.Blocked) explicitlyBlocked++;
+        }
+        return stored == new PairedDevicePolicySummary(explicitlyBlocked, defaultBlocked, expiredWithRule, rules.Count - matchingRules);
     }
 
     internal static string DescribeStoredRules(PairedDevicePolicySummary? summary, bool italian)
