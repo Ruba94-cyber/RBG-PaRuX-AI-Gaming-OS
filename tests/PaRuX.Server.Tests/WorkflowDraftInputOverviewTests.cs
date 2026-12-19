@@ -9,6 +9,21 @@ namespace PaRuX.Server.Tests;
 public sealed class WorkflowDraftInputOverviewTests
 {
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void Missing_or_aliased_cards_cannot_produce_a_draft_overview(bool italian, bool missing)
+    {
+        var card = new WorkflowStepTemplate { Goal = "Use {{input}}" };
+        WorkflowStepTemplate[] draft = [card, new() { Goal = "Independent" }, missing ? null! : card];
+        string result = WorkflowStepEditor.ReviewDraftInputOverview(draft, "sample", italian);
+        Assert.Equal(italian ? "La scheda del passaggio 3 è mancante o riutilizzata."
+            : "Step 3 has a missing or reused draft card.", result);
+        Assert.Same(card, draft[0]);
+        Assert.Equal("Use {{input}}", card.Goal);
+    }
+
+    [Theory]
     [InlineData(false, "Step 1: 1 substitution.", "Step 2: 2 substitutions.", "Step 3: 0 substitutions.")]
     [InlineData(true, "Passaggio 1: 1 sostituzione.", "Passaggio 2: 2 sostituzioni.", "Passaggio 3: 0 sostituzioni.")]
     public void One_local_sample_checks_all_editable_steps_without_leaking_or_editing(bool italian,

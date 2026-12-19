@@ -666,8 +666,11 @@ internal static class WorkflowStepEditor
         Span<bool> consumed = stackalloc bool[steps.Count];
         consumed.Clear();
         int highest = 0;
+        var draftCards = draft ? new HashSet<WorkflowStepTemplate>(ReferenceEqualityComparer.Instance) : null;
         for (int i = 0; i < steps.Count; i++)
         {
+            if (draftCards is not null && (steps[i] is not { } card || !draftCards.Add(card)))
+                return DraftCardIssue(i, italian);
             if (steps[i] is not { } step || !ValidRunDependencies(step.DependsOnStepIndexes, i)
                 || (draft && step.DependsOnStepIndexes.Distinct().Count() != step.DependsOnStepIndexes.Count))
                 return draft
@@ -766,6 +769,10 @@ internal static class WorkflowStepEditor
         return string.Join("\n", lines);
     }
 
+    private static string DraftCardIssue(int index, bool italian) =>
+        italian ? $"La scheda del passaggio {index + 1} è mancante o riutilizzata."
+            : $"Step {index + 1} has a missing or reused draft card.";
+
     private static string? ReviewRunInputIssue(IReadOnlyList<WorkflowStepTemplate>? steps, string? runInput, bool italian, out int? stepsUsingInput,
         Span<int> stepSubstitutions, bool draft)
     {
@@ -786,8 +793,11 @@ internal static class WorkflowStepEditor
             return italian ? "L’input contiene testo Unicode non valido."
                 : "The input contains invalid Unicode text.";
 
+        var draftCards = draft ? new HashSet<WorkflowStepTemplate>(ReferenceEqualityComparer.Instance) : null;
         for (int i = 0; i < steps.Count; i++)
         {
+            if (draftCards is not null && (steps[i] is not { } card || !draftCards.Add(card)))
+                return DraftCardIssue(i, italian);
             if (steps[i] is not { Goal: { Length: <= MaximumGoalCharacters } goal } ||
                 string.IsNullOrWhiteSpace(goal) || !CanEncodeLiteralText(goal))
                 return draft ? (italian ? $"Controlla l’obiettivo del passaggio {i + 1}." : $"Check the goal for step {i + 1}.")

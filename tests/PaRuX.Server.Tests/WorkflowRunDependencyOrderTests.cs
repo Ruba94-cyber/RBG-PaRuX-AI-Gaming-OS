@@ -21,6 +21,21 @@ public sealed class WorkflowRunDependencyOrderTests
         return Assert.IsType<string>(method.Invoke(null, [draft, italian]));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void Missing_or_aliased_cards_cannot_produce_a_draft_overview(bool italian, bool missing)
+    {
+        var card = new WorkflowStepTemplate { Goal = "Use {{input}}" };
+        WorkflowStepTemplate[] draft = [card, new() { Goal = "Independent" }, missing ? null! : card];
+        string result = ReviewDraft(draft, italian);
+        Assert.Equal(italian ? "La scheda del passaggio 3 è mancante o riutilizzata."
+            : "Step 3 has a missing or reused draft card.", result);
+        Assert.Same(card, draft[0]);
+        Assert.Equal("Use {{input}}", card.Goal);
+    }
+
     [Fact]
     public void Draft_order_can_be_reviewed_before_text_is_complete_and_does_not_expose_or_move_draft_content()
     {

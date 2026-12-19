@@ -1,3 +1,9 @@
+## 2026-12-19 — PRX-AUTO: reject an aliased or missing card in draft overviews
+
+Linked production workflow editor and wiring passed 30/30 versus 24/30 on the exact baseline. Four alias cases no longer display an apparently valid result and two missing-card cases identify the affected ordinal. Native WinUI, save and dispatch NOT RUN; no runtime or permission change.
+
+Base `b4ebbbb`.
+
 ## 2026-12-19 — Gaming performance: enforce 30 seconds in the FPS timestamp corroboration
 
 The actual CLI with synthetic receipt-bound PresentMon CSVs passed 58/58 versus 57/58 on the exact baseline. Equal and longer timestamp spans stayed eligible; a span just below 30 seconds now fails physical evidence admission even when the interval sum is 30 seconds. Actual PresentMon, game, GPU and Windows NOT RUN.
