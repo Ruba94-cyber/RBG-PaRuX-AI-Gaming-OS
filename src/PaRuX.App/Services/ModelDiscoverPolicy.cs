@@ -1016,7 +1016,8 @@ public static class ModelDiscoverPolicy
     /// for manual comparison. This result is an estimate, not measured speed or promotion.
     /// </summary>
     public static DiscoverEntry? RecommendForThisPc(FirstModelAdvice? advice,
-        IEnumerable<DiscoverEntry> entries, bool internetConfirmedOn, DateTime utcNow)
+        IEnumerable<DiscoverEntry> entries, bool internetConfirmedOn, DateTime utcNow,
+        AiStorageBudgetStatus? storage = null)
     {
         if (advice is null || string.IsNullOrWhiteSpace(advice.RecommendedId)) return null;
         FirstModelCandidate? candidate = null;
@@ -1059,7 +1060,8 @@ public static class ModelDiscoverPolicy
         // different fit observation; never highlight a remote review it no longer
         // supports. The installed branch only identifies an existing local file.
         if (!installed && (!IsRunnable(match.Fit) || match.LicenseStatus != "permissive"
-            || match.BackendStatus is not ("ready" or "installable")))
+            || match.BackendStatus is not ("ready" or "installable")
+            || !CheckDisk(match.SizeBytes, 0, storage?.DestinationFreeBytes, storage?.QuotaHeadroomBytes).CanStart))
             return null;
         return match.Installed == installed && (match.LocalFile is not null) == installed
             && match.SourceKind == model.SourceKind && match.SizeBytes == model.EstimatedSizeBytes

@@ -482,7 +482,8 @@ namespace PaRuX.Views
 
         private DiscoverEntry? DiscoverHeroPick() =>
             ModelDiscoverPolicy.RecommendForThisPc(_firstAdvice, _discoverEntries,
-                _discoveryOnlinePolicyAllowed == true && _discoverInternetKnown && _discoverInternetOn, DateTime.UtcNow);
+                _discoveryOnlinePolicyAllowed == true && _discoverInternetKnown && _discoverInternetOn,
+                DateTime.UtcNow, _storageBudget);
 
         private void RenderDiscoverHero()
         {

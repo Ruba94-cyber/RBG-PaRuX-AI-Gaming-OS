@@ -1,3 +1,9 @@
+## 2026-12-19 — Match beginner download review to observed storage limits
+
+The linked Discover policy and view wiring passed 304/304 versus 301/304 on the original baseline with an ignored optional storage argument. Both the initial suggestion and the post-await action consult the same existing disk preflight. There is no reservation or transfer change. Native UI, physical storage, network and AUTO NOT RUN.
+
+Base `4d9e8de`.
+
 ## 2026-12-19 — Recover when the Corporate offline data root cannot be resolved
 
 Exact extracted file-check handler with inert WinUI and root observation passed 8/8 versus 4/8 on the original baseline. Ordinary successful and failed inspections preserve their existing behavior. Corporate storage policy and Settings are unchanged. Native WinUI, clean or managed Windows and real ACL checks NOT RUN.

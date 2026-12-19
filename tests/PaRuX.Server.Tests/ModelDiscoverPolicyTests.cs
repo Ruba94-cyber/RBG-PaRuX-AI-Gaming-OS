@@ -1719,6 +1719,7 @@ public sealed class ModelDiscoverPolicyTests
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ModelHubView.Discover.cs"));
         Assert.Contains("ModelDiscoverPolicy.RecommendForThisPc(_firstAdvice, _discoverEntries,", view);
+        Assert.Contains("DateTime.UtcNow, _storageBudget);", view);
         Assert.Contains("DiscoverEntry? pick = DiscoverHeroPick();", view);
         Assert.Contains("if (!confirmedOn || !ReferenceEquals(pick, DiscoverHeroPick()))", view);
     }
@@ -1751,6 +1752,28 @@ public sealed class ModelDiscoverPolicyTests
         var (advice, listed) = HeroFixture();
         listed = listed with { Fit = fit, BackendStatus = backend };
         Assert.Same(listed, ModelDiscoverPolicy.RecommendForThisPc(advice, new[] { listed }, true, HeroNow));
+    }
+
+    [Theory]
+    [InlineData(3, 10, false)]
+    [InlineData(10, 3, false)]
+    [InlineData(4, 4, true)]
+    [InlineData(null, 10, true)]
+    [InlineData(10, null, true)]
+    public void Hero_does_not_offer_download_review_when_current_storage_cannot_fit(
+        int? freeGiB, int? quotaGiB, bool canReview)
+    {
+        var (advice, listed) = HeroFixture();
+        var storage = new AiStorageBudgetStatus
+        {
+            DestinationFreeBytes = freeGiB * GiB,
+            QuotaHeadroomBytes = quotaGiB * GiB
+        };
+
+        DiscoverEntry? shown = ModelDiscoverPolicy.RecommendForThisPc(advice, [listed], true, HeroNow, storage);
+
+        if (canReview) Assert.Same(listed, shown);
+        else Assert.Null(shown);
     }
 
     [Fact]
