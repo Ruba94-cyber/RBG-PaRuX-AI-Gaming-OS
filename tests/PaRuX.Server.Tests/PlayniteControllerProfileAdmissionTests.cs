@@ -42,6 +42,19 @@ public sealed class PlayniteControllerProfileAdmissionTests
     }
 
     [Fact]
+    public void Alternate_saved_spelling_can_veto_but_cannot_grant_a_game_profile()
+    {
+        string root = Path.GetTempPath();
+        string path = Path.Combine(root, "native.exe");
+        var saved = new ManualGameDto(Guid.NewGuid().ToString("N"), "Native game", path);
+        var alternate = saved with { Id = Guid.NewGuid().ToString("N"), Kind = ManualEntryKinds.Application,
+            ExecutablePath = Path.Combine(root, "folder", "..", "native.exe") };
+        Assert.Null(PlaynitePadSessionTarget.Resolve(path, [saved, alternate]));
+        Assert.Null(PlaynitePadSessionTarget.Resolve(path, [alternate with { Kind = ManualEntryKinds.Game }]));
+        Assert.Equal(saved, PlaynitePadSessionTarget.Resolve(path, [saved, alternate with { ExecutablePath = path + "\0" }]));
+    }
+
+    [Fact]
     public async Task Observer_does_not_read_when_disarmed_and_accepts_a_receipt_at_most_once()
     {
         using var stop = new CancellationTokenSource();

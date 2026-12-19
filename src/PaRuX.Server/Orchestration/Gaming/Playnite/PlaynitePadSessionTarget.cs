@@ -48,9 +48,22 @@ internal sealed class PlaynitePadSessionTarget(ManualGameLibrary library, Manual
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         // Count all saved uses of the same executable before filtering. Another game,
         // tool or launcher using arguments to change its role makes identity ambiguous.
-        var matches = games.Where(game => string.Equals(game.ExecutablePath, executablePath, comparison)).Take(2).ToArray();
-        return matches is [var match] && match.Kind == ManualEntryKinds.Game &&
+        string? fullPath = ComparableFullPath(executablePath);
+        var matches = games.Where(game => string.Equals(game.ExecutablePath, executablePath, comparison)
+            || (fullPath is not null && string.Equals(ComparableFullPath(game.ExecutablePath), fullPath, comparison)))
+            .Take(2).ToArray();
+        return matches is [var match] && string.Equals(match.ExecutablePath, executablePath, comparison)
+            && match.Kind == ManualEntryKinds.Game &&
             string.IsNullOrEmpty(match.EmulatorId) && string.IsNullOrEmpty(match.GameFilePath) &&
             string.IsNullOrWhiteSpace(match.Arguments) ? match : null;
+    }
+
+    // A legacy or externally edited spelling may veto a match, but only
+    // the exact saved spelling can grant a controller profile.
+    private static string? ComparableFullPath(string? path)
+    {
+        if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path)) return null;
+        try { return Path.GetFullPath(path); }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException) { return null; }
     }
 }

@@ -1,3 +1,9 @@
+## 2026-12-19 — Playnite: refuse ambiguous saved executable spellings before controller profile registration
+
+Two exact production lookup cases passed versus one of two on the unchanged base, using actual portable path normalization and inert uninvoked registration dependencies. The lexical alternative can only veto; it does not grant registration or inspect the filesystem. Native Windows, Playnite, controller and full build NOT RUN.
+
+Base `1a25bf7`.
+
 ## 2026-12-19 — BIC-09: widen a saved-diff search after inspecting one file
 
 Exact extracted review controls and production search planner replay passed 54/54 versus 47/54 on the unchanged base with the equivalent harness. A stale query, changed scope or closed owner does not reuse the action. WinUI, project interaction and full build NOT RUN.
