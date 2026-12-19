@@ -657,6 +657,16 @@ namespace PaRuX.Views
             host.Children.Add(utcDay);
             host.Children.Add(count);
             host.Children.Add(rows);
+            var copy = new Button
+            {
+                Content = T("Copy visible redacted entries", "Copia voci visibili oscurate"),
+                IsEnabled = false
+            };
+            AutomationProperties.SetAutomationId(copy, "Settings_AuditLog_Recent_CopyVisible");
+            var copyStatus = Line(string.Empty, 0.8);
+            AutomationProperties.SetLiveSetting(copyStatus, AutomationLiveSetting.Polite);
+            host.Children.Add(copy);
+            host.Children.Add(copyStatus);
             void ShowSelection()
             {
                 if (!OwnsAuditVisit(visit) || !ReferenceEquals(_auditList, host) || !host.Children.Contains(filter)
@@ -666,11 +676,41 @@ namespace PaRuX.Views
                 var visible = projection.RowsFor(selected, entryNumber.Text, utcDay.Text);
                 rows.Children.Clear();
                 AddRows(rows, visible, numbered: true, showUtc: utcDay.Text.Length > 0);
+                copyStatus.Text = string.Empty;
+                copy.IsEnabled = projection.BuildRedactedCopy(selected, entryNumber.Text, utcDay.Text) is not null;
                 count.Text = AuditReviewRowSelection.TryParse(entryNumber.Text, utcDay.Text, out _)
                     ? T($"Showing {visible.Count} of {projection.Count} recent verified entries.",
                         $"Mostrate {visible.Count} di {projection.Count} voci recenti verificate.")
                     : InvalidAuditFilters();
             }
+            copy.Click += (_, _) =>
+            {
+                if (!OwnsAuditVisit(visit) || !host.IsLoaded || !ReferenceEquals(_auditList, host)
+                    || !host.Children.Contains(copy) || !host.Children.Contains(copyStatus)
+                    || !host.Children.Contains(filter) || !host.Children.Contains(entryNumber)
+                    || !host.Children.Contains(utcDay) || !copy.IsEnabled
+                    || filter.SelectedIndex < 0 || filter.SelectedIndex > projection.Categories.Count) return;
+                AuditHistoryCategory? selected = filter.SelectedIndex == 0 ? null : projection.Categories[filter.SelectedIndex - 1];
+                if (projection.BuildRedactedCopy(selected, entryNumber.Text, utcDay.Text) is not { } text) return;
+                bool copied;
+                try
+                {
+                    var data = new DataPackage();
+                    data.SetText(text);
+                    copied = Clipboard.SetContentWithOptions(data, new ClipboardContentOptions
+                    {
+                        IsAllowedInHistory = false,
+                        IsRoamable = false
+                    });
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    copied = false;
+                }
+                copyStatus.Text = copied
+                    ? T("Visible redacted entries copied (UTC).", "Voci visibili oscurate copiate (UTC).")
+                    : T("Could not copy the visible entries.", "Impossibile copiare le voci visibili.");
+            };
             filter.SelectionChanged += (_, _) => ShowSelection();
             entryNumber.TextChanged += (_, _) => ShowSelection();
             utcDay.TextChanged += (_, _) => ShowSelection();

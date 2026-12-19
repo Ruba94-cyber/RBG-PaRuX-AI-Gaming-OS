@@ -263,6 +263,15 @@ internal sealed class AuditVerifiedRecentFilter
         return new(rows);
     }
 
+    internal string? BuildRedactedCopy(AuditHistoryCategory? category, string? entryNumber = null, string? utcDay = null)
+    {
+        var visible = RowsFor(category, entryNumber, utcDay);
+        if (visible.Count == 0 || visible.Any(row => row.Sequence < 1
+            || !ActivityLogReviewWindow.HasObservedUtcTimestamp(row.TimestampUtc))) return null;
+        return string.Join("\n", visible.Select(row => FormattableString.Invariant(
+            $"#{row.Sequence} · {AuditVerifiedPageFilter.FormatObservedUtc(row.TimestampUtc)} · {AuditHistoryCategoryClassifier.Classify(row.Action)}")));
+    }
+
     internal IReadOnlyList<AuditEntry> RowsFor(AuditHistoryCategory? category, string? entryNumber = null, string? utcDay = null)
     {
         if (!AuditReviewRowSelection.TryParse(entryNumber, utcDay, out var filters)) return [];

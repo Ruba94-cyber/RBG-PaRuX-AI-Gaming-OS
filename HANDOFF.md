@@ -1,3 +1,9 @@
+## 2026-12-19 — Corporate audit: copy the filtered verified recent review as redacted text
+
+Actual linked recent and earlier audit projection and source-wiring checks passed 72/72 versus 69/72 on the unchanged base with the equivalent harness. The explicit local action emits no actor, subject, detail or hash and does not change permissions. Native Corporate, WinUI and Windows clipboard NOT RUN.
+
+Base `69f7e26`.
+
 ## 2026-12-19 — Playnite: refuse ambiguous saved executable spellings before controller profile registration
 
 Two exact production lookup cases passed versus one of two on the unchanged base, using actual portable path normalization and inert uninvoked registration dependencies. The lexical alternative can only veto; it does not grant registration or inspect the filesystem. Native Windows, Playnite, controller and full build NOT RUN.

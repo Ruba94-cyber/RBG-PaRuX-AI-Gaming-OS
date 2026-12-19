@@ -111,6 +111,50 @@ public sealed class CorporateRecentAuditTimestampTests
     }
 
     [Fact]
+    public void Recent_copy_contains_only_the_exact_visible_sequences_utc_and_fixed_categories()
+    {
+        var utc = new DateTime(2026, 12, 15, 23, 59, 59, DateTimeKind.Utc);
+        AuditEntry[] entries =
+        [
+            new() { Sequence = 4, TimestampUtc = utc.AddDays(1), Action = "http.role.set", Subject = "private-subject" },
+            new() { Sequence = 3, TimestampUtc = utc, Action = "http.role.set",
+                Subject = "private-subject", Detail = "private-detail", Hash = new('a', 64) },
+            new() { Sequence = 2, TimestampUtc = utc, Action = "http.model.candidate_promote" },
+            new() { Sequence = 1, TimestampUtc = utc, Action = "http.role.set" }
+        ];
+        var window = Assert.IsType<AuditVerifiedRecentFilter>(AuditVerifiedRecentFilter.Capture(entries));
+        entries[1].Sequence = 999;
+        entries[1].Action = "role.set";
+        const string expected = "#3 · 2026-12-15T23:59:59.0000000Z · Access";
+        Assert.Equal(expected, Copy(window, AuditHistoryCategory.Access, "#3", "2026-12-15"));
+        Assert.Equal(expected + "\n#1 · 2026-12-15T23:59:59.0000000Z · Access",
+            Copy(window, AuditHistoryCategory.Access, null, "2026-12-15"));
+        Assert.Null(Copy(window, AuditHistoryCategory.Models, "#3", "2026-12-15"));
+        Assert.Null(Copy(window, null, "#03", null));
+        Assert.Null(Copy(window, null, null, "2026-12-16..2026-12-15"));
+    }
+
+    [Fact]
+    public void Recent_copy_refuses_unknown_time_or_invalid_sequence_in_its_visible_selection()
+    {
+        AuditEntry[] entries =
+        [
+            new() { Sequence = 3, TimestampUtc = DateTime.UnixEpoch, Action = "http.role.set" },
+            new() { Sequence = 2, TimestampUtc = new DateTime(2026, 12, 15), Action = "http.role.set" },
+            new() { Sequence = 0, TimestampUtc = DateTime.UnixEpoch, Action = "http.backup.restore" }
+        ];
+        var window = Assert.IsType<AuditVerifiedRecentFilter>(AuditVerifiedRecentFilter.Capture(entries));
+        Assert.Null(Copy(window, null, null, null));
+        Assert.Null(Copy(window, AuditHistoryCategory.Access, "#2", null));
+        Assert.Null(Copy(window, AuditHistoryCategory.Backup, null, null));
+        Assert.Equal("#3 · 1970-01-01T00:00:00.0000000Z · Access",
+            Copy(window, AuditHistoryCategory.Access, "#3", null));
+    }
+
+    private static string? Copy(AuditVerifiedRecentFilter filter, AuditHistoryCategory? category, string? number, string? day) =>
+        filter.BuildRedactedCopy(category, number, day);
+
+    [Fact]
     public void The_recent_filter_does_not_open_an_empty_or_out_of_contract_window()
     {
         Assert.Null(AuditVerifiedRecentFilter.Capture([]));
@@ -143,7 +187,13 @@ public sealed class CorporateRecentAuditTimestampTests
         Assert.Contains("AuditVerifiedPageFilter.FormatObservedUtc(entry.TimestampUtc)", section);
         Assert.DoesNotContain("projection.Categories.Count < 2", section);
         Assert.DoesNotContain("OwnerRecordsClient", section);
-        Assert.DoesNotContain("Clipboard", section);
+        Assert.Contains("Settings_AuditLog_Recent_CopyVisible", section);
+        Assert.Contains("if (!OwnsAuditVisit(visit) || !host.IsLoaded || !ReferenceEquals(_auditList, host)", section);
+        Assert.Contains("projection.BuildRedactedCopy(selected, entryNumber.Text, utcDay.Text)", section);
+        Assert.Contains("Clipboard.SetContentWithOptions", section);
+        Assert.Contains("IsAllowedInHistory = false", section);
+        Assert.Contains("IsRoamable = false", section);
+        Assert.DoesNotContain("Clipboard.SetContent(", section);
         Assert.DoesNotContain("_auditCategorySummary", section);
     }
 
