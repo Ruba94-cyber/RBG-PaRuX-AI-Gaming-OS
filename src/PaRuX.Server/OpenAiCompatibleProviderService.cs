@@ -538,28 +538,10 @@ public sealed class OpenAiCompatibleProviderService
             ApplyAuthorization(render, target.ApiKey);
             if (!IsVllmTargetCurrent(target) || token.IsCancellationRequested) return null;
             using HttpResponseMessage response = await http.SendAsync(render, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxRenderResponseBytes) return null;
-
-            byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(MaxRenderResponseBytes + 1);
-            try
-            {
-                using Stream stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-                int length = 0;
-                while (length <= MaxRenderResponseBytes)
-                {
-                    int read = await stream.ReadAsync(rented.AsMemory(length, MaxRenderResponseBytes + 1 - length), token).ConfigureAwait(false);
-                    if (read == 0) break;
-                    length += read;
-                }
-                if (length > MaxRenderResponseBytes) return null;
-                int? count = VllmRenderedPromptCount.TryRead(rented.AsMemory(0, length), target.Model, token);
-                token.ThrowIfCancellationRequested();
-                return count.HasValue && IsVllmTargetCurrent(target) ? count : null;
-            }
-            finally
-            {
-                System.Buffers.ArrayPool<byte>.Shared.Return(rented, clearArray: true);
-            }
+            int? count = await VllmRenderedPromptCount.TryReadResponseAsync(response, target.Model, MaxRenderResponseBytes, token)
+                .ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            return count.HasValue && IsVllmTargetCurrent(target) ? count : null;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
         catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException) { return null; }

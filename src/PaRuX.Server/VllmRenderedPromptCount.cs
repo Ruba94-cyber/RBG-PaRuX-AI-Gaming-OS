@@ -1,3 +1,6 @@
+using System.Buffers;
+using System.Net;
+using System.Net.Http;
 using System.Text.Json;
 
 namespace PaRuX.Server;
@@ -5,6 +8,36 @@ namespace PaRuX.Server;
 /// <summary>Validate the bounded reply from the explicitly admitted vLLM render endpoint.</summary>
 internal static class VllmRenderedPromptCount
 {
+    internal static async Task<int?> TryReadResponseAsync(HttpResponseMessage response, string model,
+        int maximumBytes, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        // A syntactically valid partial body is not an exact render receipt.
+        if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.Contains("Content-Range")
+            || response.Content.Headers.ContentLength > maximumBytes) return null;
+
+        byte[] rented = ArrayPool<byte>.Shared.Rent(maximumBytes + 1);
+        try
+        {
+            using Stream stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            int length = 0;
+            while (length <= maximumBytes)
+            {
+                int read = await stream.ReadAsync(rented.AsMemory(length, maximumBytes + 1 - length), ct).ConfigureAwait(false);
+                if (read == 0) break;
+                length += read;
+            }
+            if (length > maximumBytes
+                || (response.Content.Headers.ContentLength is long declared && declared != length))
+                return null;
+            return TryRead(rented.AsMemory(0, length), model, ct);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented, clearArray: true);
+        }
+    }
+
     internal static int? TryRead(ReadOnlyMemory<byte> response, string model, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();

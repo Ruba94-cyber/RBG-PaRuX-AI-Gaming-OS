@@ -1,3 +1,9 @@
+## 2026-12-19 — Require a whole vLLM render response before crediting exact tokens
+
+Actual linked production response and JSON readers with xUnit and inert HTTP content passed 34/34 versus 28/34 on the exact original baseline. The fixtures cover partial status, valid or malformed range and length disagreement; token-ID-only whole responses remain admissible. No real provider, credentials, inference or native Windows were exercised.
+
+Base `a262ade`.
+
 ## 2026-12-19 — Keep ignored HTML content out of visible citations
 
 Actual linked HTML extractor and extraction sink passed 3/3 versus 1/3 on the exact original baseline. The same updated helper passed 7/7 existing multipart EML regressions. Standalone HTML records can refresh on an explicit rescan without changing the container epochs. Live SQLite rescan, RAG and native Windows NOT RUN.

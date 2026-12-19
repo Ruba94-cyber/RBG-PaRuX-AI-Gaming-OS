@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http;
 using System.Text;
 using PaRuX.Server;
 using Xunit;
@@ -6,6 +8,28 @@ namespace PaRuX.Server.Tests;
 
 public sealed class VllmRenderedPromptCountTests
 {
+    [Theory]
+    [InlineData(200, null, 0, 3)]
+    [InlineData(206, "bytes 0-19/120", 0, null)]
+    [InlineData(202, null, 0, null)]
+    [InlineData(200, "bytes 0-19/120", 0, null)]
+    [InlineData(200, "unparseable", 0, null)]
+    [InlineData(200, null, 3, null)]
+    [InlineData(200, null, -3, null)]
+    public async Task Only_a_whole_HTTP_200_body_can_supply_exact_render_tokens(
+        int status, string? contentRange, int lengthOffset, int? expected)
+    {
+        byte[] bytes = """{"token_ids":[1,2,3]}"""u8.ToArray();
+        using var response = new HttpResponseMessage((HttpStatusCode)status)
+        {
+            Content = new ByteArrayContent(bytes)
+        };
+        response.Content.Headers.ContentLength = bytes.Length + lengthOffset;
+        if (contentRange is not null)
+            Assert.True(response.Content.Headers.TryAddWithoutValidation("Content-Range", contentRange));
+        Assert.Equal(expected, await VllmRenderedPromptCount.TryReadResponseAsync(response, "sample", 4096, default));
+    }
+
     [Theory]
     [InlineData("""{"token_ids":[100,200,300,0]}""", 4)]
     [InlineData("""{"token_ids":[0,0],"model":"sample","error":null}""", 2)]
