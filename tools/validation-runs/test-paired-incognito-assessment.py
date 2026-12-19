@@ -188,6 +188,33 @@ class AssessmentTests(unittest.TestCase):
         for payload in variants:
             self.assertEqual("INVALID", module.assess_bytes(payload)["status"])
 
+    def test_cli_template_is_current_complete_and_never_prepopulates_evidence(self):
+        template = subprocess.run([sys.executable, "-B", str(ASSESSOR), "--template"],
+                                  input="UNREQUESTED-STANDARD-INPUT", text=True,
+                                  capture_output=True, check=False)
+        self.assertEqual(0, template.returncode)
+        self.assertEqual("", template.stderr)
+        self.assertNotIn("UNREQUESTED-STANDARD-INPUT", template.stdout)
+        expected = example()
+        expected["builds"] = dict.fromkeys(expected["builds"], "")
+        for phase in ("before", "immediate", "afterRestart", "refusedRoute", "portableBackup"):
+            expected[phase] = dict.fromkeys(expected[phase], "NOT RUN")
+        self.assertEqual(expected, json.loads(template.stdout))
+        self.assertEqual("INVALID", module.assess_bytes(template.stdout.encode())["status"])
+
+        record = json.loads(template.stdout)
+        record["builds"] = example()["builds"]
+        report = self.check(record, "NOT RUN")
+        self.assertEqual(26, len(report["unconfirmed"]))
+        self.assertEqual("NOT CERTIFIED", report["nativeAcceptance"])
+
+    def test_template_accepts_no_other_arguments(self):
+        report = subprocess.run([sys.executable, "-B", str(ASSESSOR), "--template", "unexpected"],
+                                text=True, capture_output=True, check=False)
+        self.assertEqual(2, report.returncode)
+        self.assertEqual("INVALID", json.loads(report.stdout)["status"])
+        self.assertNotIn("unexpected", report.stdout)
+
     def test_cli_exit_status_never_turns_the_assessor_into_a_native_certifier(self):
         no_export = example()
         no_export["portableBackup"]["authorizedPortableExport"] = "NOT RUN"

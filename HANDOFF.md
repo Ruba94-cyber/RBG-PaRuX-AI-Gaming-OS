@@ -1,3 +1,9 @@
+## 2026-12-19 — Prepare a blank paired Incognito acceptance record
+
+The existing metadata-only assessor can print a blank current-schema form without reading input. It never includes example build IDs, device information or observations. Python CLI and assessment tests: 14/14 after the change versus 13/14 on the parent with the same cases. No paired phone, portable archive, or Windows privacy acceptance: NOT RUN.
+
+Base `3dbfd77`.
+
 ## 2026-12-19 — Reject auxiliary weights before guided setup
 
 The existing publisher-offer checks now apply the shared GGUF naming rules to each pinned file. A digest and size do not make a projector, draft head or non-GGUF a standalone chat model. A linked managed replay of the exact offer and inventory methods passed 9/9 cases versus 4/9 on the parent. Added fake-host xUnit cases were not run as a full suite. Live publisher download, native WinUI and RTX inference: NOT RUN. AUTO authority unchanged.

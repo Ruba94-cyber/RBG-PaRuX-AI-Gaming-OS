@@ -113,8 +113,21 @@ def assess_bytes(raw):
         return summary("INVALID", "Expected one bounded metadata-only JSON record.")
 
 
+def blank_template():
+    schema = max(SCHEMAS)
+    return {
+        "schema": schema,
+        "builds": dict.fromkeys(sorted(BUILD_FIELDS), ""),
+        **{phase: dict.fromkeys(fields, "NOT RUN") for phase, fields in SCHEMAS[schema].items()},
+    }
+
+
 def main():
-    # No arguments, file loading, device access, credentials, or network.
+    # The optional blank template needs no input and can't carry observations.
+    if sys.argv[1:] == ["--template"]:
+        print(json.dumps(blank_template(), indent=2))
+        return 0
+    # Assessment has no file loading, device access, credentials, or network.
     report = assess_bytes(sys.stdin.buffer.read(MAX_BYTES + 1)) if len(sys.argv) == 1 else summary(
         "INVALID", "Read a metadata-only record from stdin, without arguments.")
     print(json.dumps(report, separators=(",", ":")))
