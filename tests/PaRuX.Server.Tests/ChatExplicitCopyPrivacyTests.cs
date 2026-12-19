@@ -235,6 +235,22 @@ public sealed class ChatExplicitCopyPrivacyTests
         Assert.DoesNotContain("Clipboard.SetContent", modal);
     }
 
+    [Fact]
+    public void Private_resend_retires_and_clears_the_exact_modal_without_changing_normal_edit()
+    {
+        string modal = Member(ReadView(), "private async Task EditAndResendAsync(", "private bool OwnsMessageEdit(");
+        InOrder(modal, "if (incognito)", "await ReadPrivateMessageEditAsync(session, dialog, box, OwnsEdit)",
+            "if (privateText is not null && OwnsEdit())", "session.ResendEditedUserMessageAsync(message, privateText);",
+            "return;", "await dialog.ShowAsync() != ContentDialogResult.Primary",
+            "ChatSession.Current.ResendEditedUserMessageAsync(message, box.Text);");
+        InOrder(modal, "bool Current() => Volatile.Read(ref retired) == 0", "ReferenceEquals(XamlRoot, root) && ownsEdit()",
+            "box.Text = string.Empty;", "box.ClearUndoRedoHistory();", "dialog.Content = null;",
+            "Interlocked.Exchange(ref retired, 1)", "ClearEditor();", "dialog.Hide();",
+            "session.ConversationChanged += Retire;", "Unloaded += OnUnloaded;",
+            "if (!Current() || await dialog.ShowAsync() != ContentDialogResult.Primary || !Current()) return null;",
+            "return box.Text;", "finally", "session.ConversationChanged -= Retire;", "Unloaded -= OnUnloaded;", "ClearEditor();");
+    }
+
     private static string ReadView(string suffix = ".xaml.cs") => ReadRepoSource("src/PaRuX.App/Views/ChatView" + suffix);
 
     private static string ReadRepoSource(string relative)

@@ -1,3 +1,9 @@
+## 2026-12-19 — Windows Incognito: retire the exact private editor on conversation change
+
+Actual extracted edit handler with inert dialog/dispatcher and real xUnit source wiring passed 21/21 versus 15/21 on the exact baseline. Stale callbacks cannot send or keep the edit dialog owned; accepted and canceled paths clear the editor. Native WinUI, OS snapshots and paired-device acceptance NOT RUN.
+
+Base `fe5c25a`.
+
 ## 2026-12-19 — BIC-16: do not report a launch description as completed measurement
 
 The actual formatter and its related xUnit/source contracts passed 24/24 compared with 16/24 on the exact baseline. Eight incomplete or incoherent stage cases no longer claim measured performance. Native WinUI, live GPU measurement or model promotion NOT RUN; AUTO authority unchanged.

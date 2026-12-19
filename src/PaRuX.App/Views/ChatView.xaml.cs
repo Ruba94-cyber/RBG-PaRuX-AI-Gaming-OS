@@ -2657,8 +2657,61 @@ namespace PaRuX.Views
                 XamlRoot = XamlRoot,
             };
             AutomationProperties.SetAutomationId(dialog, "Chat_UserMessage_Edit_Dialog");
+            if (incognito)
+            {
+                bool OwnsEdit() => OwnsMessageEdit(owner, visit, message, revision, incognito);
+                string? privateText = await ReadPrivateMessageEditAsync(session, dialog, box, OwnsEdit);
+                if (privateText is not null && OwnsEdit())
+                    await session.ResendEditedUserMessageAsync(message, privateText);
+                return;
+            }
             if (await dialog.ShowAsync() != ContentDialogResult.Primary || !OwnsMessageEdit(owner, visit, message, revision, incognito)) return;
             await ChatSession.Current.ResendEditedUserMessageAsync(message, box.Text);
+        }
+
+        private async Task<string?> ReadPrivateMessageEditAsync(ChatSession session, ContentDialog dialog, TextBox box,
+            Func<bool> ownsEdit)
+        {
+            int retired = 0;
+            var queue = DispatcherQueue;
+            XamlRoot? root = dialog.XamlRoot;
+            bool Current() => Volatile.Read(ref retired) == 0 && IsLoaded && Visibility == Visibility.Visible
+                && root is not null && ReferenceEquals(XamlRoot, root) && ownsEdit();
+
+            void ClearEditor()
+            {
+                box.Text = string.Empty;
+                box.ClearUndoRedoHistory();
+                dialog.Content = null;
+            }
+
+            void Retire()
+            {
+                if (Interlocked.Exchange(ref retired, 1) != 0) return;
+                void ClearAndClose()
+                {
+                    ClearEditor();
+                    try { dialog.Hide(); }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+                }
+                if (queue.HasThreadAccess) ClearAndClose();
+                else queue.TryEnqueue(ClearAndClose);
+            }
+            void OnUnloaded(object sender, RoutedEventArgs args) => Retire();
+
+            session.ConversationChanged += Retire;
+            Unloaded += OnUnloaded;
+            try
+            {
+                if (!Current() || await dialog.ShowAsync() != ContentDialogResult.Primary || !Current()) return null;
+                return box.Text;
+            }
+            finally
+            {
+                session.ConversationChanged -= Retire;
+                Unloaded -= OnUnloaded;
+                ClearEditor();
+            }
         }
 
         private bool OwnsMessageEdit(Conversation owner, ComposerAttachmentVisit? visit, ChatMessage message,
