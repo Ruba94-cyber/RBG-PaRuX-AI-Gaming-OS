@@ -119,19 +119,13 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
     }
 
     private static bool MatchesAcceptedJobStatus(SimpleCandidateEvaluation.Receipt receipt, CandidateEvaluationJobStatus? job) =>
-        receipt.Matches(job) && job is not null
-        && job.Capability == CandidateEvaluationScope.GeneralChatCapability
-        && job.QualitySuiteId == CandidateEvaluationScope.GeneralChatSuiteId
-        && job.QualitySuiteVersion == CandidateEvaluationScope.GeneralChatSuiteVersion
-        && job.QualityProfileVersion == CandidateEvaluationScope.GeneralChatQualityProfileVersion;
+        receipt.MatchesAcceptedGeneralChatStatus(job);
 
     private static bool HasConfirmedTerminalTime(CandidateEvaluationJobStatus? job, DateTime now) =>
-        now.Kind == DateTimeKind.Utc && job is { StartedUtc: { Kind: DateTimeKind.Utc } start,
-            CompletedUtc: { Kind: DateTimeKind.Utc } end }
-        && start > DateTime.UnixEpoch && end >= start && end <= now;
+        SimpleCandidateEvaluation.HasConfirmedTerminalTime(job, now);
 
     private static bool IsConfirmedStopped(CandidateEvaluationJobStatus? job, DateTime now) =>
-        job is { Status: "Cancelled", ErrorCode: "cancelled" } && HasConfirmedTerminalTime(job, now);
+        SimpleCandidateEvaluation.IsConfirmedStopped(job, now);
 
     private static string? ConfirmedBatchNoWinner(CandidateEvaluationJobStatus? job, DateTime now)
     {

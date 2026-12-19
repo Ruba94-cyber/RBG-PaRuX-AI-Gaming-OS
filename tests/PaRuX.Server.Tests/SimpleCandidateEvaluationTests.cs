@@ -53,6 +53,150 @@ public sealed class SimpleCandidateEvaluationTests
     }
 
     [Fact]
+    public void SingleStopRequiresItsExactAcceptedReceiptAndUsesReviewedTransport()
+    {
+        const string relative = "src/PaRuX.App/Views/ModelHubView.SimpleCandidateEvaluation.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative)))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root!.FullName, relative));
+        Assert.Contains("stop.Click += async (_, _) => await StopSimpleEvaluationAsync(stop);", view);
+        Assert.Contains("_simpleEvaluationStopRequest = new(accepted);", view);
+        int start = view.IndexOf("private async Task StopSimpleEvaluationAsync", StringComparison.Ordinal);
+        int end = view.IndexOf("private async Task CheckSimpleEvaluationAsync", start, StringComparison.Ordinal);
+        string handler = view[start..end];
+        Assert.Contains("stop.Receipt == _simpleEvaluationReceipt", handler);
+        Assert.Contains("ReferenceEquals(source, _simpleEvaluationStop)", handler);
+        Assert.Contains("ReferenceEquals(operation, _simpleEvaluationOperation)", handler);
+        Assert.True(handler.IndexOf("await ConfirmSimpleCohortAsync", StringComparison.Ordinal)
+            < handler.IndexOf("await stop.SendOnceAsync", StringComparison.Ordinal));
+        Assert.Contains("SendSimpleCohortStopAsync, () => DateTime.UtcNow, operation.Token", handler);
+        Assert.DoesNotContain("StartReviewedSimpleEvaluationAsync", handler);
+    }
+
+    private static SimpleCandidateEvaluation.Receipt StopReceipt() =>
+        new(Job, CandidateKey, Peer) { ReviewedCandidate = Candidate() };
+
+    private static CandidateEvaluationJobStatus StopStatus(string status = "Cancelling", string? error = null,
+        DateTime? completed = null) => new()
+    {
+        JobId = Job, CandidateKey = CandidateKey, QualityProfileId = CandidateEvaluationScope.GeneralChatQualityProfileId,
+        Capability = CandidateEvaluationScope.GeneralChatCapability, QualitySuiteId = CandidateEvaluationScope.GeneralChatSuiteId,
+        QualitySuiteVersion = CandidateEvaluationScope.GeneralChatSuiteVersion,
+        QualityProfileVersion = CandidateEvaluationScope.GeneralChatQualityProfileVersion,
+        Status = status, ErrorCode = error, StartedUtc = Now.AddMinutes(-1), CompletedUtc = completed
+    };
+
+    [Theory]
+    [InlineData("declined")]
+    [InlineData("retired")]
+    [InlineData("foreign")]
+    [InlineData("cancelled")]
+    [InlineData("missing candidate")]
+    [InlineData("aliased job")]
+    public async Task SingleStopRefusesBeforeTransportWhenReceiptOrConsentIsUnavailable(string kind)
+    {
+        using var owner = new CancellationTokenSource();
+        if (kind == "cancelled") owner.Cancel();
+        var receipt = kind switch
+        {
+            "missing candidate" => StopReceipt() with { ReviewedCandidate = null },
+            "aliased job" => StopReceipt() with { JobId = Job.ToUpperInvariant() },
+            _ => StopReceipt()
+        };
+        var request = new SimpleCandidateEvaluation.StopRequest(receipt);
+        int calls = 0;
+        var result = await request.SendOnceAsync(kind != "declined", () => kind != "retired",
+            () => kind != "foreign" ? Peer : Peer with { BootstrapUtcTicks = 99 },
+            (_, _) => { calls++; return Task.FromResult(StopStatus()); }, () => Now, owner.Token);
+        Assert.Equal(SimpleCandidateEvaluation.StopResult.NotSent, result);
+        Assert.Equal(0, calls);
+    }
+
+    [Theory]
+    [InlineData("cancelling", "Requested")]
+    [InlineData("cancelled", "Stopped")]
+    [InlineData("finished", "AlreadyFinished")]
+    [InlineData("wrong job", "Unconfirmed")]
+    [InlineData("wrong suite", "Unconfirmed")]
+    [InlineData("future terminal", "Unconfirmed")]
+    [InlineData("nonterminal", "Unconfirmed")]
+    [InlineData("lost response", "Unconfirmed")]
+    [InlineData("changed Core", "Unconfirmed")]
+    [InlineData("retired", "Unconfirmed")]
+    [InlineData("cancelled token", "Unconfirmed")]
+    public async Task SingleStopNeverRetriesAndOnlyCreditsExactStatus(string kind, string expected)
+    {
+        using var owner = new CancellationTokenSource();
+        var receipt = StopReceipt();
+        var request = new SimpleCandidateEvaluation.StopRequest(receipt);
+        WorkflowQueueIdentity? current = Peer;
+        bool owns = true;
+        int calls = 0;
+        Task<CandidateEvaluationJobStatus> Send(SimpleCandidateEvaluation.Receipt actual, CancellationToken token)
+        {
+            Assert.Same(receipt, actual);
+            Assert.Equal(owner.Token, token);
+            calls++;
+            var status = StopStatus();
+            switch (kind)
+            {
+                case "cancelled": status = StopStatus("Cancelled", "cancelled", Now); break;
+                case "finished": status = StopStatus("Completed", completed: Now); break;
+                case "wrong job": status.JobId = new('e', 32); break;
+                case "wrong suite": status.QualitySuiteId = "different suite"; break;
+                case "future terminal": status = StopStatus("Cancelled", "cancelled", Now.AddSeconds(1)); break;
+                case "nonterminal": status.Status = "Running"; break;
+                case "lost response": throw new HttpRequestException();
+                case "changed Core": current = null; break;
+                case "retired": owns = false; break;
+                case "cancelled token": owner.Cancel(); break;
+            }
+            return Task.FromResult(status);
+        }
+
+        Assert.Equal(expected, (await request.SendOnceAsync(true, () => owns, () => current, Send,
+            () => Now, owner.Token)).ToString());
+        Assert.False(request.CanRequest);
+        Assert.Equal(SimpleCandidateEvaluation.StopResult.NotSent,
+            await request.SendOnceAsync(true, () => true, () => Peer, Send, () => Now, default));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task SingleStopInFlightCannotBeDuplicated()
+    {
+        var request = new SimpleCandidateEvaluation.StopRequest(StopReceipt());
+        var reply = new TaskCompletionSource<CandidateEvaluationJobStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        Task<CandidateEvaluationJobStatus> Send(SimpleCandidateEvaluation.Receipt _, CancellationToken __)
+        { calls++; return reply.Task; }
+        var pending = request.SendOnceAsync(true, () => true, () => Peer, Send, () => Now, default);
+        Assert.Equal(SimpleCandidateEvaluation.StopResult.NotSent,
+            await request.SendOnceAsync(true, () => true, () => Peer, Send, () => Now, default));
+        reply.SetResult(StopStatus());
+        Assert.Equal(SimpleCandidateEvaluation.StopResult.Requested, await pending);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public void SingleStopDisablesOnlyAfterAnExactTerminalOrCancellingObservation()
+    {
+        var request = new SimpleCandidateEvaluation.StopRequest(StopReceipt());
+        var foreign = StopStatus("Completed", completed: Now);
+        foreign.JobId = new('e', 32);
+        request.Observe(foreign, Now);
+        request.Observe(StopStatus("Completed", completed: Now.AddSeconds(1)), Now);
+        Assert.True(request.CanRequest);
+        request.Observe(StopStatus("Completed", completed: Now), Now);
+        Assert.False(request.CanRequest);
+        var cancelling = new SimpleCandidateEvaluation.StopRequest(StopReceipt());
+        cancelling.Observe(StopStatus(), Now);
+        Assert.False(cancelling.CanRequest);
+    }
+
+    [Fact]
     public async Task ConfirmedRunSendsExactGeneralChatPurposeAndPinOnce()
     {
         var operation = new SimpleCandidateEvaluation(Candidate(), Peer);

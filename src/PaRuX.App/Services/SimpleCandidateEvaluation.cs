@@ -20,6 +20,72 @@ internal sealed class SimpleCandidateEvaluation(GeneralChatCandidateReview candi
         internal bool Matches(CandidateEvaluationJobStatus? status) =>
             status?.JobId == JobId && status.CandidateKey == CandidateKey
             && status.QualityProfileId == CandidateEvaluationScope.GeneralChatQualityProfileId;
+
+        internal bool MatchesAcceptedGeneralChatStatus(CandidateEvaluationJobStatus? status) =>
+            Matches(status) && status is not null
+            && status.Capability == CandidateEvaluationScope.GeneralChatCapability
+            && status.QualitySuiteId == CandidateEvaluationScope.GeneralChatSuiteId
+            && status.QualitySuiteVersion == CandidateEvaluationScope.GeneralChatSuiteVersion
+            && status.QualityProfileVersion == CandidateEvaluationScope.GeneralChatQualityProfileVersion;
+    }
+
+    internal static bool HasConfirmedTerminalTime(CandidateEvaluationJobStatus? status, DateTime now) =>
+        now.Kind == DateTimeKind.Utc && status is { StartedUtc: { Kind: DateTimeKind.Utc } start,
+            CompletedUtc: { Kind: DateTimeKind.Utc } end }
+        && start > DateTime.UnixEpoch && end >= start && end <= now;
+
+    internal static bool IsConfirmedStopped(CandidateEvaluationJobStatus? status, DateTime now) =>
+        status is { Status: "Cancelled", ErrorCode: "cancelled" } && HasConfirmedTerminalTime(status, now);
+
+    internal enum StopResult { NotSent, Requested, Stopped, AlreadyFinished, Unconfirmed }
+
+    internal sealed class StopRequest(Receipt receipt)
+    {
+        private int _closed;
+        internal Receipt Receipt { get; } = receipt;
+        internal bool CanRequest => Volatile.Read(ref _closed) == 0
+            && IsCanonicalJobId(Receipt.JobId) && Receipt.ReviewedCandidate?.File.CandidateKey == Receipt.CandidateKey;
+
+        internal void Observe(CandidateEvaluationJobStatus? status, DateTime now)
+        {
+            if (Receipt.MatchesAcceptedGeneralChatStatus(status) &&
+                (status is { Status: "Cancelling", CompletedUtc: null, ErrorCode: null } || IsTerminal(status, now)))
+                Interlocked.Exchange(ref _closed, 1);
+        }
+
+        internal async Task<StopResult> SendOnceAsync(bool confirmed, Func<bool> owns,
+            Func<WorkflowQueueIdentity?> observeCore,
+            Func<Receipt, CancellationToken, Task<CandidateEvaluationJobStatus>> send,
+            Func<DateTime> utcNow, CancellationToken ct)
+        {
+            bool Current() => !ct.IsCancellationRequested && owns() && observeCore() == Receipt.Peer && owns() && !ct.IsCancellationRequested;
+            bool attempted = false;
+            try
+            {
+                if (!confirmed || !CanRequest || !Current() || Interlocked.Exchange(ref _closed, 1) != 0)
+                    return StopResult.NotSent;
+
+                // Once the exact reviewed request may have been delivered, a lost
+                // response can never authorize another POST for this receipt.
+                attempted = true;
+                var status = await send(Receipt, ct);
+                if (!Current() || !Receipt.MatchesAcceptedGeneralChatStatus(status))
+                    return StopResult.Unconfirmed;
+                var now = utcNow();
+                if (IsConfirmedStopped(status, now)) return StopResult.Stopped;
+                if (IsTerminal(status, now)) return StopResult.AlreadyFinished;
+                return status is { Status: "Cancelling", CompletedUtc: null, ErrorCode: null }
+                    ? StopResult.Requested : StopResult.Unconfirmed;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                return attempted ? StopResult.Unconfirmed : StopResult.NotSent;
+            }
+        }
+
+        private static bool IsTerminal(CandidateEvaluationJobStatus? status, DateTime now) =>
+            status is { Status: "Completed" or "Cancelled" or "Failed" or "Unavailable" or "Interrupted" }
+            && HasConfirmedTerminalTime(status, now);
     }
 
     internal sealed record Capability(string? Protocol);

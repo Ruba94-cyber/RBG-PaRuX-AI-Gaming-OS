@@ -16,6 +16,8 @@ public sealed partial class ModelHubView
     private CancellationTokenSource? _simpleEvaluationOperation;
     private SimpleCandidateEvaluation.Receipt? _simpleEvaluationReceipt;
     private Button? _simpleEvaluationCheck;
+    private Button? _simpleEvaluationStop;
+    private SimpleCandidateEvaluation.StopRequest? _simpleEvaluationStopRequest;
     private bool _simpleEvaluationUnconfirmed;
     private SimpleEvaluationComparison? _simpleEvaluationComparison;
     private bool _simpleEvaluationReadOnly;
@@ -31,11 +33,17 @@ public sealed partial class ModelHubView
         _simpleEvaluationCheck = new Button
         {
             Content = T("Check this evaluation", "Controlla questa valutazione"),
-            Visibility = Visibility.Collapsed, MinHeight = 40
+            Visibility = _simpleEvaluationReceipt is null ? Visibility.Collapsed : Visibility.Visible, MinHeight = 40
         };
         AutomationProperties.SetAutomationId(_simpleEvaluationCheck, "ModelHub_Start_CheckEvaluation");
         _simpleEvaluationCheck.Click += async (_, _) => await CheckSimpleEvaluationAsync();
         panel.Children.Add(_simpleEvaluationCheck);
+        var stop = new Button { Content = T("Stop this evaluation…", "Interrompi questa valutazione…"), MinHeight = 40 };
+        AutomationProperties.SetAutomationId(stop, "ModelHub_Start_StopEvaluation");
+        _simpleEvaluationStop = stop;
+        RenderSimpleEvaluationStop();
+        stop.Click += async (_, _) => await StopSimpleEvaluationAsync(stop);
+        panel.Children.Add(stop);
         _simpleEvaluationCompare = new Button
         {
             Content = T("Compare this model’s saved measurements…", "Confronta le misure salvate di questo modello…"),
@@ -65,6 +73,7 @@ public sealed partial class ModelHubView
     private void RetireSimpleEvaluation()
     {
         RetireSimpleCohort();
+        RenderSimpleEvaluationStop();
         PublishSimpleEvaluationComparison(null);
         var operation = _simpleEvaluationOperation;
         _simpleEvaluationOperation = null;
@@ -173,9 +182,11 @@ public sealed partial class ModelHubView
             {
                 _simpleEvaluationUnconfirmed = false;
                 _simpleEvaluationReceipt = accepted;
+                _simpleEvaluationStopRequest = new(accepted);
+                RenderSimpleEvaluationStop();
                 if (_simpleEvaluationCheck is not null) _simpleEvaluationCheck.Visibility = Visibility.Visible;
-                if (Owns()) result.Text = T("Core accepted the evaluation. Check its status here; use Advanced to cancel it.",
-                    "Core ha accettato la valutazione. Controlla qui lo stato; per annullarla usa Avanzata.");
+                if (Owns()) result.Text = T("Core accepted the evaluation. Check its status or request a stop here.",
+                    "Core ha accettato la valutazione. Qui puoi controllarne lo stato o chiedere di interromperla.");
             }
             else if (outcome?.KnownRefusal is { } refusal)
             {
@@ -236,6 +247,66 @@ public sealed partial class ModelHubView
             "/api/v1/models/evaluation-jobs/" + receipt.JobId, null, ct, method: HttpMethod.Get,
             maximumResponseBytes: 16384, timeout: TimeSpan.FromSeconds(10));
 
+    private void RenderSimpleEvaluationStop()
+    {
+        if (_simpleEvaluationStop is { } stop)
+            stop.Visibility = _simpleEvaluationStopRequest?.CanRequest == true ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async Task StopSimpleEvaluationAsync(Button source)
+    {
+        if (_simpleEvaluationOperation is not null || _simpleTrendingOperation is not null || _simpleCohort is not null
+            || !ReferenceEquals(_simpleEvaluationStop, source) || _simpleEvaluationStopRequest is not { CanRequest: true } stop
+            || stop.Receipt.ReviewedCandidate is not { } candidate || XamlRoot is not { } root
+            || _simpleTrendingResult is not { } result || !OwnsSimpleEvaluation(source, root))
+            return;
+
+        using var operation = new CancellationTokenSource();
+        _simpleEvaluationOperation = operation;
+        bool Owns() => ReferenceEquals(operation, _simpleEvaluationOperation)
+            && ReferenceEquals(stop, _simpleEvaluationStopRequest) && ReferenceEquals(source, _simpleEvaluationStop)
+            && ReferenceEquals(result, _simpleTrendingResult) && stop.Receipt == _simpleEvaluationReceipt
+            && OwnsSimpleEvaluation(source, root);
+        try
+        {
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != stop.Receipt.Peer)
+            {
+                result.Text = DescribeSimpleCohortResult("stop_not_sent");
+                return;
+            }
+
+            var file = candidate.File;
+            if (!await ConfirmSimpleCohortAsync(root, "Stop this exact evaluation?", "Interrompere questa valutazione esatta?",
+                file.RepoId + " · " + file.LocalFile.FileName + "\nSHA-256: " + file.Sha256 + "\n\n" +
+                T("Core will be asked to stop just this accepted run. No retry or further evaluation will start.",
+                    "Verrà chiesto a Core di interrompere solo questa prova accettata. Nessun nuovo tentativo o altra valutazione verrà avviata."),
+                "Request stop", "Chiedi interruzione")) return;
+
+            var outcome = await stop.SendOnceAsync(true, Owns, PaRuXServerController.TryReadReviewedCoreIdentity,
+                SendSimpleCohortStopAsync, () => DateTime.UtcNow, operation.Token);
+            if (!Owns()) return;
+            RenderSimpleEvaluationStop();
+            result.Text = outcome switch
+            {
+                SimpleCandidateEvaluation.StopResult.Requested => T("Core reports that this evaluation is stopping. Check its final status.", "Core segnala che questa valutazione è in fase di interruzione. Controlla lo stato finale."),
+                SimpleCandidateEvaluation.StopResult.Stopped => DescribeSimpleCohortResult("stop_confirmed"),
+                SimpleCandidateEvaluation.StopResult.AlreadyFinished => T(
+                    "This evaluation already finished. Check its status for the outcome.",
+                    "Questa valutazione è già terminata. Controlla lo stato per conoscerne l’esito."),
+                SimpleCandidateEvaluation.StopResult.Unconfirmed => DescribeSimpleCohortResult("stop_unconfirmed"),
+                _ => DescribeSimpleCohortResult("stop_not_sent")
+            };
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (Owns()) result.Text = DescribeSimpleCohortResult(stop.CanRequest ? "stop_not_sent" : "stop_unconfirmed");
+        }
+        finally
+        {
+            if (ReferenceEquals(operation, _simpleEvaluationOperation)) _simpleEvaluationOperation = null;
+        }
+    }
+
     private async Task CheckSimpleEvaluationAsync()
     {
         if (_simpleEvaluationOperation is not null || _simpleTrendingOperation is not null
@@ -260,6 +331,11 @@ public sealed partial class ModelHubView
             var observed = await SimpleEvaluationComparison.ReadStatusAsync(receipt, _simpleEvaluationComparison,
                 ct => ReadSimpleEvaluationStatusAsync(receipt, ct), SameCore, ExactFile, () => DateTime.UtcNow, operation.Token);
             if (!CanShow()) return;
+            if (SameCore() && _simpleEvaluationStopRequest is { } stop && stop.Receipt == receipt)
+            {
+                stop.Observe(observed.Status, DateTime.UtcNow);
+                RenderSimpleEvaluationStop();
+            }
             PublishSimpleEvaluationComparison(observed.Comparison, observed.ReadOnly);
             result.Text = receipt.Matches(observed.Status) ? FormatCandidateJobStatus(observed.Status) : unavailable;
             if (observed.ReadOnly)

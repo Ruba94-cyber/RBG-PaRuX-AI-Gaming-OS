@@ -1,3 +1,9 @@
+## 2026-12-19 — Offer reviewed Stop for one accepted Simple evaluation
+
+Actual linked single and cohort policies, Contracts, extracted WinUI handlers and inert transport passed 178/178. The exact baseline passed 154/159 comparable checks, with five failures for missing Stop wiring or dispatch; 19 additional policy cases exercise the new action. Uncertain replies cannot resend it, and an exact Cancelling status reports stopping without claiming causation. Native WinUI, live Core cancellation and Windows NOT RUN.
+
+Base `82d8d22`.
+
 ## 2026-12-19 — Keep distinct HTML body sections when indexing mixed EML
 
 The actual EML and HTML extractors, production extraction sink and linked xUnit cases passed 7/7 versus 4/7 on the exact original baseline. The focused run covers multipart alternatives, nested forwarded details and existing delimiter and truncated-tail behavior. Attachment routing is unchanged. Standalone rescan is mapped to the new extractor version; real SQLite reindex and native Windows NOT RUN.
