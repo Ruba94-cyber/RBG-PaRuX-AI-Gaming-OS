@@ -87,7 +87,12 @@ internal static class MaintenanceCandidateRanker
             if (rank >= 99) continue; // too large / unknown: never proposed
 
             ModelLaneAssignment lane = ModelLaneClassifier.Assign(c.RepoId, file, c.DeclaredTags);
-            string cap = PrimaryCapability(FirstModelAdvisor.InferCapabilities(file, repoId: c.RepoId, tags: c.DeclaredTags));
+            List<string> capabilities = FirstModelAdvisor.InferCapabilities(file, repoId: c.RepoId, tags: c.DeclaredTags);
+            // This proposal lane runs text candidates. Do not turn a RAG-only
+            // model or an explicit incompatible publisher task into Chat coverage.
+            if (!capabilities.Contains(ModelCapabilityIds.GeneralChat)
+                || !GeneralChatPublisherPipeline.AllowsGeneralChat(c.DeclaredPipelineTag)) continue;
+            string cap = PrimaryCapability(capabilities);
             // An alternate cannot cover a Standard capability, or vice versa.
             // A display alias is not metadata about an installed model.
             ModelSuitability installedFit = installedFits

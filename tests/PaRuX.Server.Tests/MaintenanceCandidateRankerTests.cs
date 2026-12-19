@@ -55,6 +55,31 @@ public sealed class MaintenanceCandidateRankerTests
         Assert.Contains("better than the best installed", proposal.Reason);
     }
 
+    [Theory]
+    [InlineData("candidate.gguf", "feature-extraction")]
+    [InlineData("candidate-coder.gguf", "sentence-similarity")]
+    [InlineData("candidate-vision.gguf", "text-ranking")]
+    [InlineData("candidate-embed.gguf", null)]
+    [InlineData("candidate-reranker-coder.gguf", "text-generation")]
+    public void A_pinned_non_chat_task_is_not_proposed_as_a_text_runtime_candidate(string file, string? pipeline)
+    {
+        ModelDiscoveryCandidate candidate = Candidate(file, []);
+        candidate.DeclaredPipelineTag = pipeline;
+        ManagedModelInfo incumbent = Installed("local.gguf");
+        incumbent.SizeBytes = 18 * GiB;
+        Assert.Empty(Rank(candidate, incumbent));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("text-generation")]
+    public void Known_text_or_unspecified_pipeline_does_not_remove_an_eligible_proposal(string? pipeline)
+    {
+        ModelDiscoveryCandidate candidate = Candidate("candidate-coder.gguf", []);
+        candidate.DeclaredPipelineTag = pipeline;
+        Assert.Equal(ModelCapabilityIds.Coding, Assert.Single(Rank(candidate, Installed("already.gguf"))).Capability);
+    }
+
     [Fact]
     public void Whole_file_suggestion_retains_the_exact_publisher_observation()
     {

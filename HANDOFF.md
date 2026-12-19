@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-16: keep incompatible publisher tasks out of text maintenance proposals
+
+Exact maintenance ranking, linked task/capability helpers and injected hardware inventory passed 36/36 versus 31/36 on the exact baseline. All five negative cases reproduced the issue, with ordinary eligible models retained. Live publisher/network, model load, RTX and promotion NOT RUN; AUTO authority unchanged.
+
+Base `cd477f8`.
+
 ## 2026-12-19 — Chat audio: stop and close only the current attachment preview
 
 Actual attachment preview source replayed with inert WinUI/media doubles and wiring contracts passed 5/5 versus 2/5 on the equivalent baseline. Close/reopen and a delayed stale callback are covered. Native Windows audio decoding, resource disposal and real keyboard focus NOT RUN.
