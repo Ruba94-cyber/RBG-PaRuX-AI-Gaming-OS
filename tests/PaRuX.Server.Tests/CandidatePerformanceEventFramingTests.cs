@@ -655,6 +655,49 @@ public sealed class CandidatePerformanceEventFramingTests
             Assert.Throws<InvalidDataException>(() => Parse(changed))));
     }
 
+    [Theory]
+    [InlineData(Stop, "reasoning_content", "\"private reasoning fixture\"")]
+    [InlineData(Length, "reasoning", "\"private reasoning fixture\"")]
+    [InlineData(Stop, "thinking", "\" \"")]
+    [InlineData(Length, "Reasoning_Content", "\"private reasoning fixture\"")]
+    [InlineData(Stop, "reasoning_content", "{}")]
+    public async Task Reasoning_after_finish_cannot_qualify_completion_timing(string file, string field, string value)
+    {
+        string captured = InsertBeforeTerminalUsage(file, "{\"" + field + "\":" + value + "}");
+        var failure = await Assert.ThrowsAsync<InvalidDataException>(() => ReadBoundedCaptureAsync(captured));
+        Assert.Equal("content_after_finish", PerformanceStreamException.CodeOf(failure));
+        Assert.DoesNotContain("private reasoning fixture", failure.Message);
+    }
+
+    [Theory]
+    [InlineData(Stop, 49)]
+    [InlineData(Length, 96)]
+    public async Task Empty_reasoning_placeholders_after_finish_keep_terminal_accounting(string file, int tokenCount)
+    {
+        string captured = InsertBeforeTerminalUsage(file, """{"reasoning_content":"","reasoning":null,"thinking":""}""");
+        Assert.Equal(tokenCount, (await ReadBoundedCaptureAsync(captured)).GeneratedTokens);
+    }
+
+    private static async Task<TextPerformanceCompletion> ReadBoundedCaptureAsync(string capture)
+    {
+        using var content = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(capture));
+        return await LlamaTextQualitySession.ReadPerformanceResponseAsync(content, Alias,
+            System.Diagnostics.Stopwatch.StartNew(), CancellationToken.None);
+    }
+
+    private static string InsertBeforeTerminalUsage(string file, string delta)
+    {
+        string captured = Capture(file);
+        int start = captured.LastIndexOf("data: {\"choices\":[],", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        const string idField = "\"id\":";
+        int id = captured.IndexOf(idField, start, StringComparison.Ordinal);
+        Assert.True(id >= 0);
+        int afterId = captured.IndexOf(',', id);
+        return captured.Insert(start, "data: {\"choices\":[{\"index\":0,\"delta\":" + delta
+            + "}]," + captured[id..afterId] + "}\n\n");
+    }
+
     private static string WithFinishUsage(string file, string finishReason, string usage) =>
         Capture(file).Replace("data: {\"choices\":[{\"finish_reason\":\"" + finishReason + "\"",
             "data: {\"usage\":" + usage + ",\"choices\":[{\"finish_reason\":\"" + finishReason + "\"",

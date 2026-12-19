@@ -240,7 +240,7 @@ internal sealed class CandidatePerformanceStreamParser
                 {
                     if (delta.ValueKind != JsonValueKind.Object)
                         throw BadAssistantOutput();
-                    ValidateAssistantDelta(delta);
+                    ValidateAssistantDelta(delta, _finished);
                     if (delta.TryGetProperty("content", out JsonElement content))
                     {
                         if (content.ValueKind != JsonValueKind.String && content.ValueKind != JsonValueKind.Null)
@@ -352,11 +352,20 @@ internal sealed class CandidatePerformanceStreamParser
     // This workload asks for one assistant text answer (with optional local
     // reasoning), not tool calls or a different output modality. A malformed
     // role or a mixed completion cannot certify the recorded timing/count.
-    private static void ValidateAssistantDelta(JsonElement delta)
+    private static void ValidateAssistantDelta(JsonElement delta, bool finished)
     {
         foreach (JsonProperty property in delta.EnumerateObject())
         {
             string name = property.Name;
+            // Hidden output is still generation. Only absent/null/empty
+            // reasoning placeholders may accompany post-finish accounting.
+            if (finished && property.Value.ValueKind != JsonValueKind.Null
+                && (name.Equals("reasoning_content", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("reasoning", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("thinking", StringComparison.OrdinalIgnoreCase))
+                && (property.Value.ValueKind != JsonValueKind.String || !property.Value.ValueEquals("")))
+                throw PerformanceStreamException.Create("content_after_finish",
+                    "Performance stream carried content after the finish frame.");
             if (name is not ("role" or "content" or "tool_calls" or "function_call" or "audio" or "refusal"))
             {
                 if (name.Equals("role", StringComparison.OrdinalIgnoreCase)

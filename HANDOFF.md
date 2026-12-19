@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-16: reject post-finish reasoning in candidate timing
+
+Actual candidate parser and bounded stream-read entry with fixture bytes passed 149/149 versus 144/149, with unchanged terminal accounting and fixed error text. Live Llama, GPU, Windows and full build NOT RUN.
+
+Base `3f21d3c29`.
+
 ## 2026-12-19 — BIC-03: require a declared benchmark event stream
 
 Actual PowerShell embedded benchmark transport with inert HTTP passed 25/25 versus 21/25. Invalid declarations are refused before content reads; case-insensitive valid media with UTF-8 parameter remains compatible. Real providers, GPU and Windows NOT RUN.
