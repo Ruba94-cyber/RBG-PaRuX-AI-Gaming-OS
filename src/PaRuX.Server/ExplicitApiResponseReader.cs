@@ -79,7 +79,7 @@ public static class ExplicitApiResponseReader
                 // A delivered completion cannot be represented by zero output tokens.
                 // Keep the text, but do not use contradictory usage to calculate actual cost.
                 if (TryReadUsage(root, expectedModel, out long promptTokens, out long completionTokens)
-                    && (expectedModel is null || IsSinglePrimaryChoice(root, choices))
+                    && (expectedModel is null || IsSinglePrimaryChoice(root, choices, message))
                     && (completionTokens > 0 || text.Length == 0))
                     usage = new Usage(promptTokens, completionTokens);
             }
@@ -94,7 +94,7 @@ public static class ExplicitApiResponseReader
 
     // The paid path returns only one choice. An aggregate for alternate
     // choices, or an ambiguous choice identity, cannot certify its usage.
-    private static bool IsSinglePrimaryChoice(JsonElement root, JsonElement choices)
+    private static bool IsSinglePrimaryChoice(JsonElement root, JsonElement choices, JsonElement message)
     {
         if (choices.GetArrayLength() != 1) return false;
         bool seenChoices = false;
@@ -115,7 +115,20 @@ public static class ExplicitApiResponseReader
                 return false;
             seenIndex = true;
         }
-        return seenChoices;
+        return seenChoices && HasUniqueProtocolMember(choices[0], "message")
+            && HasUniqueProtocolMember(message, "content");
+    }
+
+    private static bool HasUniqueProtocolMember(JsonElement element, string canonical)
+    {
+        bool seen = false;
+        foreach (JsonProperty property in element.EnumerateObject())
+        {
+            if (!string.Equals(property.Name, canonical, StringComparison.OrdinalIgnoreCase)) continue;
+            if (seen || !property.NameEquals(canonical)) return false;
+            seen = true;
+        }
+        return seen;
     }
 
     private static bool TryReadUsage(JsonElement root, string? expectedModel, out long promptTokens, out long completionTokens)

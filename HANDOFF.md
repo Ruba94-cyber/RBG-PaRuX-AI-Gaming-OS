@@ -1,3 +1,9 @@
+## 2026-12-19 — Require unambiguous buffered reply members before applying paid usage
+
+Actual compiled response reader and inert HTTP responses passed 7/7 versus 3/7 on the exact parent. Only exact paid usage is withheld; normal reply text, the nonpaid path and nested extension metadata remain independent. Actual provider, credentials, billing and native Windows NOT RUN.
+
+Base `b9146b5`.
+
 ## 2026-12-19 — Bind marked-video playback to its exact preview
 
 Inert WinUI with the exact selected-range handlers plus managed media policies and wiring passed 156/156 versus 149/156 on the original baseline. The seek/play and pause/optional end-seek order remains unchanged. Native playback, decoder/timing and WinUI NOT RUN.

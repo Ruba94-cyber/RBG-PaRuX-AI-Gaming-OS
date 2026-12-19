@@ -70,6 +70,24 @@ public sealed class ExplicitApiResponseReaderTests
         return await ExplicitApiResponseReader.ReadCompletionAsync(response, CancellationToken.None);
     }
 
+    [Theory]
+    [InlineData("""{"message":{"content":"other"},"message":{"content":"retained"}}""", false)]
+    [InlineData("""{"Message":{"content":"other"},"message":{"content":"retained"}}""", false)]
+    [InlineData("""{"message":{"content":"other","content":"retained"}}""", false)]
+    [InlineData("""{"message":{"Content":"other","content":"retained"}}""", false)]
+    [InlineData("""{"message":{"content":"retained","extra":{"Content":"other"}}}""", true)]
+    public async Task ExactPaidUsageRequiresUnambiguousOutputMembers(string choice, bool exact)
+    {
+        using var response = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{\"model\":\"fixture\",\"choices\":[" + choice
+                + "],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2}}")
+        };
+        var completion = await ExplicitApiResponseReader.ReadCompletionAsync(response, CancellationToken.None, "fixture");
+        Assert.Equal("retained", completion.Text);
+        Assert.Equal(exact ? new ExplicitApiResponseReader.Usage(4, 2) : null, completion.Usage);
+    }
+
     [Fact]
     public async Task RejectsMissingTextCompletion()
     {
