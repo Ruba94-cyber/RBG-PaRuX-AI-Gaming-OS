@@ -1,3 +1,9 @@
+## 2026-12-19 — Keep exact Notebook text and citation coordinates
+
+The linked Notebook parser and extraction sink passed 2/2 versus 0/2 on the original baseline. The cases compare scalar and fragment layouts, split CRLF, matched headings and offsets, and bounded prefix truncation. Actual SQLite rescan, Windows and live RAG NOT RUN.
+
+Base `c014f0d`.
+
 ## 2026-12-19 — Refuse restricted publisher metadata during managed update review
 
 The public metadata review rejects explicit private and gated or malformed gating claims before hashing local files or writing revision evidence. The linked managed source, inert HTTP and real disposable revision files passed 14/14 versus 9/14 on the parent. Legacy omitted flags remain compatible. No real network, Windows, model installation or AUTO change.

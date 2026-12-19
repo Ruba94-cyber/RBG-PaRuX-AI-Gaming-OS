@@ -177,7 +177,9 @@ internal sealed class NotebookExtractor : StreamExtractor
     private static readonly IReadOnlySet<string> Exts = Set(".ipynb");
     private const long MaxBytes = 128L * 1024 * 1024;
 
-    public override string Name => "ipynb";
+    internal const string PriorName = "ipynb";
+    internal const string CurrentName = "ipynb-multiline-v1";
+    public override string Name => CurrentName;
     protected override IReadOnlySet<string> Extensions => Exts;
 
     public override void Read(Stream stream, string fileName, ExtractionSink sink)
@@ -199,32 +201,66 @@ internal sealed class NotebookExtractor : StreamExtractor
             index++;
             string type = cell.TryGetProperty("cell_type", out JsonElement t) && t.ValueKind == JsonValueKind.String ? t.GetString() ?? "cell" : "cell";
             sink.Section("cell " + index + " (" + type + ")");
-            if (cell.TryGetProperty("source", out JsonElement src)) foreach (string l in Text(src)) sink.Line(l);
+            if (cell.TryGetProperty("source", out JsonElement src)) foreach (string l in Text(src, sink)) { sink.Line(l); if (sink.Exhausted) return; }
             if (type == "code" && cell.TryGetProperty("outputs", out JsonElement outs) && outs.ValueKind == JsonValueKind.Array)
             {
                 foreach (JsonElement o in outs.EnumerateArray())
                 {
                     string kind = o.TryGetProperty("output_type", out JsonElement k) ? k.GetString() ?? "" : "";
                     IEnumerable<string> text = Enumerable.Empty<string>();
-                    if (kind == "stream" && o.TryGetProperty("text", out JsonElement st)) text = Text(st);
-                    else if (o.TryGetProperty("data", out JsonElement data) && data.ValueKind == JsonValueKind.Object && data.TryGetProperty("text/plain", out JsonElement tp)) text = Text(tp);
+                    if (kind == "stream" && o.TryGetProperty("text", out JsonElement st)) text = Text(st, sink);
+                    else if (o.TryGetProperty("data", out JsonElement data) && data.ValueKind == JsonValueKind.Object && data.TryGetProperty("text/plain", out JsonElement tp)) text = Text(tp, sink);
                     else if (kind == "error") text = new[] { (o.TryGetProperty("ename", out JsonElement en) ? en.GetString() : "error") + ": " + (o.TryGetProperty("evalue", out JsonElement ev) ? ev.GetString() : "") };
                     bool first = true;
                     foreach (string l in text)
                     {
                         if (first) { sink.Line("[output]"); first = false; }
                         sink.Line(l);
+                        if (sink.Exhausted) return;
                     }
                 }
             }
         }
     }
 
-    private static IEnumerable<string> Text(JsonElement e)
+    private static IEnumerable<string> Text(JsonElement e, ExtractionSink sink)
     {
-        if (e.ValueKind == JsonValueKind.String) return (e.GetString() ?? "").Split('\n').Select(l => l.TrimEnd('\r'));
-        if (e.ValueKind == JsonValueKind.Array) return e.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).SelectMany(x => (x.GetString() ?? "").Split('\n')).Select(l => l.TrimEnd('\r'));
-        return Enumerable.Empty<string>();
+        IEnumerable<JsonElement> fragments = e.ValueKind switch
+        {
+            JsonValueKind.String => new[] { e },
+            JsonValueKind.Array => e.EnumerateArray(),
+            _ => Enumerable.Empty<JsonElement>()
+        };
+        // Array storage fragments are concatenated verbatim; only an authored
+        // newline separates logical lines. Keep at most one bounded line pending.
+        var line = new StringBuilder();
+        int limit = (int)Math.Clamp(sink.Limits.MaxCharacters, 0, int.MaxValue - 1) + 1;
+        bool seen = false;
+        foreach (JsonElement fragment in fragments)
+        {
+            sink.Ct.ThrowIfCancellationRequested();
+            if (fragment.ValueKind != JsonValueKind.String) continue;
+            seen = true;
+            string value = fragment.GetString() ?? "";
+            int start = 0;
+            while (start < value.Length)
+            {
+                sink.Ct.ThrowIfCancellationRequested();
+                int newline = value.IndexOf('\n', start);
+                int length = (newline < 0 ? value.Length : newline) - start;
+                line.Append(value, start, Math.Min(length, limit - line.Length));
+                if (line.Length == limit)
+                {
+                    yield return line.ToString(); // The sink marks its own truncation.
+                    yield break;
+                }
+                if (newline < 0) break;
+                yield return line.ToString().TrimEnd('\r');
+                line.Clear();
+                start = newline + 1;
+            }
+        }
+        if (seen) yield return line.ToString().TrimEnd('\r');
     }
 }
 
