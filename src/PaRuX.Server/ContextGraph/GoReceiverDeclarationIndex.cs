@@ -226,6 +226,11 @@ internal static class GoReceiverDeclarationIndex
         Token token = tokens[i++];
         if (token.Text == "*")
             return ReadWrittenVariableType(tokens, line, ref i, ct, depth + 1);
+        if (token.Text == "(")
+        {
+            return ReadWrittenVariableType(tokens, line, ref i, ct, depth + 1)
+                && TakeWrittenTypeToken(tokens, line, ref i, ")");
+        }
         if (token.Text is "<-" or "chan")
         {
             if (token.Text == "<-")

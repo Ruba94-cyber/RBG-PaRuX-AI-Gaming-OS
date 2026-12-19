@@ -1,3 +1,9 @@
+## 2026-12-19 — Index written parenthesized Go variable types
+
+Linked parser and real disposable SQLite SavedRepoSymbolReader passed 52/52 versus 50/52 on the original baseline. Only the Go projection epoch advances. Warm reindex integration was extended but not run. Native WinUI, compiler/LSP and 50,000-file benchmark NOT RUN.
+
+Base `f694be3`.
+
 ## 2026-12-19 — Reject aliased shared routing in private Android streams
 
 The production Kotlin SSE reader passed 12/12 versus 11/12 on the exact parent. The new tests cover mixed case, JSON-decoded names, ordinary streams and unrelated nested properties. No paired phone, archive, actual network or Android UI acceptance: NOT RUN.

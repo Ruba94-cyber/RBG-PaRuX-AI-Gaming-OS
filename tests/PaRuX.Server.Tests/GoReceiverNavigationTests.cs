@@ -493,13 +493,39 @@ public sealed class GoReceiverNavigationTests
     }
 
     [Fact]
+    public void Package_go_parenthesized_written_types_retain_exact_name_lines()
+    {
+        var rows = GoReceiverDeclarationIndex.Read(
+        [
+            "package fixture",
+            "var Simple (int)",
+            "var Composite (*(chan<- (map[string]Box[(int)])))",
+            "var (",
+            "    Grouped (Box[int]) = Box[int]{}",
+            "    Empty ()",
+            "    Expression (int + 1)",
+            "    Next int",
+            "    Deep " + new string('(', 17) + "int" + new string(')', 17),
+            ")",
+            "func inside() { var Hidden (int) }",
+        ], default);
+        Assert.Equal(new[]
+        {
+            ("var Simple", "var Simple", 2),
+            ("var Composite", "var Composite", 3),
+            ("var Grouped", "var Grouped", 5),
+            ("var Next", "var Next", 8),
+        }, rows);
+    }
+
+    [Fact]
     public void Unchanged_go_variable_epoch_backfills_and_withdraws_only_exact_saved_locations()
     {
         using var sandbox = new TemporaryStore();
         string repo = sandbox.Repo, state = sandbox.State;
         const string relative = "counters.go";
         string path = Path.Combine(repo, relative);
-        File.WriteAllText(path, "package fixture\ntype Codec struct{}\nvar PublicCount int\nvar (\n    Current = defaultCount()\n    Sends chan<- [2]int\n    Generic pkg.Box[int]\n)\n");
+        File.WriteAllText(path, "package fixture\ntype Codec struct{}\nvar PublicCount int\nvar (\n    Current = defaultCount()\n    Sends chan<- [2]int\n    Generic pkg.Box[int]\n    Parens (pkg.Box[int])\n)\n");
         File.WriteAllText(Path.Combine(repo, "other.cs"), "class Retained {}");
         var graph = new ContextGraphStore(state);
         var index = new RepoIndexService(graph) { GitHistoryEvidenceProviderForTest = _ =>
@@ -518,12 +544,13 @@ public sealed class GoReceiverNavigationTests
             { FromEntityId = note.Id, ToEntityId = codec, RelationType = "USES", Source = "owner" });
         Assert.True(graph.DeleteEntity(Assert.Single(graph.ListEntities("symbol"), item => item.Name == "var Sends").Id));
         Assert.True(graph.DeleteEntity(Assert.Single(graph.ListEntities("symbol"), item => item.Name == "var Generic").Id));
+        Assert.True(graph.DeleteEntity(Assert.Single(graph.ListEntities("symbol"), item => item.Name == "var Parens").Id));
         using (var sqlite = new SqliteConnection(new SqliteConnectionStringBuilder
             { DataSource = Path.Combine(state, "semantic-index-v2.db"), Pooling = false }.ToString()))
         {
             sqlite.Open();
             using var command = sqlite.CreateCommand();
-            command.CommandText = "UPDATE semantic_go_projection SET epoch=9 WHERE alias='fixture';";
+            command.CommandText = "UPDATE semantic_go_projection SET epoch=10 WHERE alias='fixture';";
             Assert.Equal(1, command.ExecuteNonQuery());
         }
 
@@ -542,6 +569,7 @@ public sealed class GoReceiverNavigationTests
         Assert.Equal(new SavedRepoSymbol("var Current", relative, 5), Assert.Single(Read("Current").Symbols));
         Assert.Equal(new SavedRepoSymbol("var Sends", relative, 6), Assert.Single(Read("Sends").Symbols));
         Assert.Equal(new SavedRepoSymbol("var Generic", relative, 7), Assert.Single(Read("Generic").Symbols));
+        Assert.Equal(new SavedRepoSymbol("var Parens", relative, 8), Assert.Single(Read("Parens").Symbols));
         Assert.Contains(graph.ListEntities("file"), item => item.Id == file);
         Assert.Contains(graph.ListEntities("symbol"), item => item.Id == codec);
         Assert.Contains(graph.ListEntities("symbol"), item => item.Id == existing);
@@ -555,6 +583,7 @@ public sealed class GoReceiverNavigationTests
         Assert.Empty(Read("Current").Symbols);
         Assert.Empty(Read("Sends").Symbols);
         Assert.Empty(Read("Generic").Symbols);
+        Assert.Empty(Read("Parens").Symbols);
         Assert.Equal(new SavedRepoSymbol("var Updated", relative, 4), Assert.Single(Read("Updated").Symbols));
     }
 
