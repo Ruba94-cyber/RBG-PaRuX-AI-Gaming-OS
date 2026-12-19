@@ -344,7 +344,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         _state.value = _state.value.copy(isLoadingList = true)
         historyListJob = viewModelScope.launch {
             try {
-                val conversations = scope.onCurrentRoute { it.api.listConversations() } ?: return@launch
+                val conversations = scope.onCurrentRoute { it.api.listConversations() }?.rows ?: return@launch
                 if (scope.isCurrent() && currentCoroutineContext().isActive) {
                     _state.value = _state.value.copy(conversations = conversations, isLoadingList = false)
                 }

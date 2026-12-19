@@ -1,3 +1,9 @@
+## 2026-12-19 — Keep explicit private histories off the Android shelf
+
+Actual Kotlin DTO and serializer with JUnit plus the exact API-to-view wiring passed 6/6; the original direct-list decoder passed 1/5 comparable behavior cases. Existing exact retained-document opening passed 10/10. No live Retrofit request, Android SDK build, phone pairing, restart or portable export was exercised.
+
+Base `4f58712`.
+
 ## 2026-12-19 — Keep previous comic panel comparison on exact saved drafts
 
 Actual extracted production policies, draft contracts and xUnit/source wiring passed 104/104. The exact baseline passed 95/102 comparable checks; two fixed-only cases replayed exact panel comparison. No model or renderer was dispatched. Native WinUI, SQLite inspection and actual saved restore NOT RUN.

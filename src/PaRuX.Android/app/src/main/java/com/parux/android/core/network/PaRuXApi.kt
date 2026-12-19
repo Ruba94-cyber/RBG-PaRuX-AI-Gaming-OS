@@ -27,7 +27,7 @@ interface PaRuXApi {
     @GET("api/v1/ai/profile") suspend fun getAiProfile(): AiProfileStatus
     @POST("api/v1/ai/profile") suspend fun setAiProfile(@Body request: AiProfileRequest): AiProfileStatus
 
-    @GET("api/v1/conversations") suspend fun listConversations(): List<ConversationSummary>
+    @GET("api/v1/conversations") suspend fun listConversations(): RetainedConversationSummaries
     @GET("api/v1/conversations/{id}") suspend fun getConversation(@Path("id") id: String): ConversationDocument
     @PUT("api/v1/conversations/{id}") suspend fun saveConversation(@Path("id") id: String, @Body request: ConversationUpsertRequest): ConversationDocument
     @PUT("api/v1/conversations/{id}/title") suspend fun renameConversation(@Path("id") id: String, @Body request: ConversationRenameRequest)
