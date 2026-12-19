@@ -24,6 +24,25 @@ public sealed class SimpleCandidateEvaluationTests
         Task.FromResult<SimpleCandidateEvaluation.Capability?>(new(StartCandidateEvaluationJobRequest.EvaluationOnlyProtocol));
 
     [Fact]
+    public void SinglePickerFreezesOnlyTheConfirmedModelFromBoundedEvaluationOptions()
+    {
+        const string relative = "src/PaRuX.App/Views/ModelHubView.SimpleCandidateEvaluation.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative)))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root!.FullName, relative));
+        int from = view.IndexOf("private async Task ReviewSimpleEvaluationAsync", StringComparison.Ordinal);
+        int to = view.IndexOf("private static Task<SimpleCandidateEvaluation.StartReply>", from, StringComparison.Ordinal);
+        string handler = view[from..to];
+        Assert.Contains("SimpleTrendingReview.CaptureBatchOptions(", handler);
+        Assert.Contains("cohort.Select([chooser.SelectedIndex])", handler);
+        Assert.Contains("selected.ReviewedAt(0) != shown", handler);
+        Assert.Contains("selected.Matches(_discoveryCatalog", handler);
+        Assert.DoesNotContain("cohort.Matches(_discoveryCatalog", handler);
+    }
+
+    [Fact]
     public void SimpleViewArmsUnconfirmedStartOnlyAtTheStartTransport()
     {
         const string relative = "src/PaRuX.App/Views/ModelHubView.SimpleCandidateEvaluation.cs";

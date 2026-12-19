@@ -1,3 +1,9 @@
+## 2026-12-19 — Offer more reviewed models for one Simple evaluation
+
+Actual extracted Simple view and linked Trending, candidate, cohort and evaluation policies with Contracts and inert transport passed 213/213 versus 209/213 on the exact original baseline. The tests cover third and sixth choices, no dispatch for a changed selected pin, and no false refusal for a retired unselected sibling. No online publisher, model execution, native WinUI or authority change. Native Windows NOT RUN.
+
+Base `68ca06b`.
+
 ## 2026-12-19 — Record redacted Corporate external-model import outcomes
 
 The actual middleware, external import route constant, category and outcome code with inert ASP.NET requests passed 25/25 versus 21/25 on the exact original baseline. Only the fixed event, actor pseudonym and HTTP outcome are observed; discovery and unreviewed route aliases remain unaudited. Live model imports, persistent audit storage, Corporate roles and native Windows NOT RUN.

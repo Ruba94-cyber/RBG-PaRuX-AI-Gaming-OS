@@ -111,7 +111,7 @@ public sealed partial class ModelHubView
         }
 
         int generation = _refreshGeneration;
-        var cohort = SimpleTrendingReview.Capture(_discoveryCatalog, DateTime.UtcNow, peer, GetCandidateManualChatReview);
+        var cohort = SimpleTrendingReview.CaptureBatchOptions(_discoveryCatalog, DateTime.UtcNow, peer, GetCandidateManualChatReview);
         if (cohort is null)
         {
             result.Text = T("No current installed Standard candidate from Trending.", "Nessun candidato Standard installato dalle Tendenze correnti.");
@@ -121,10 +121,6 @@ public sealed partial class ModelHubView
         using var operation = new CancellationTokenSource();
         _simpleEvaluationOperation = operation;
         bool Owns() => OwnsSimpleEvaluation(source, root) && ReferenceEquals(operation, _simpleEvaluationOperation);
-        bool Current() => Owns() && !_refreshBusy && !_catalogStale && generation == _refreshGeneration
-            && !_candidateEvaluationStartInFlight && _candidateUtilityCompareInFlight.Count == 0
-            && TryGetShortlistInventoryPeer() == peer && PaRuXServerController.TryReadReviewedCoreIdentity() == peer
-            && cohort.Matches(_discoveryCatalog, DateTime.UtcNow, GetCandidateManualChatReview);
         try
         {
             var chooser = new ComboBox { ItemsSource = cohort.Labels.ToArray(), MaxDropDownHeight = 220 };
@@ -157,6 +153,14 @@ public sealed partial class ModelHubView
                         + "\nSHA-256: " + shown.File.Sha256;
             };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary || shown is null || !Owns()) return;
+            // The picker is only a list of options. Freeze the one confirmed
+            // file and recheck that pin, not the unselected sibling options.
+            if (cohort.Select([chooser.SelectedIndex]) is not { } selected || selected.ReviewedAt(0) != shown)
+                return;
+            bool Current() => Owns() && !_refreshBusy && !_catalogStale && generation == _refreshGeneration
+                && !_candidateEvaluationStartInFlight && _candidateUtilityCompareInFlight.Count == 0
+                && TryGetShortlistInventoryPeer() == peer && PaRuXServerController.TryReadReviewedCoreIdentity() == peer
+                && selected.Matches(_discoveryCatalog, DateTime.UtcNow, GetCandidateManualChatReview);
             if (!Current())
             {
                 result.Text = T("The review changed. No evaluation was requested.",
