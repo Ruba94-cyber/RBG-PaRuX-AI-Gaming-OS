@@ -80,6 +80,33 @@ public sealed class ManualSelectionGateTests : IDisposable
         Assert.False(ChatRoutingPreferenceStore.GetDto(_root).Unreadable);
     }
 
+    [Theory]
+    [InlineData("""{"Mode":"manual","Mode":"auto","ManualModelFileName":"m.gguf"}""")]
+    [InlineData("""{"mode":"manual","Mode":"auto"}""")]
+    [InlineData("""{"mode":"manual","ManualModelFileName":"m.gguf"}""")]
+    [InlineData("""{"Mode":"manual","ManualModelFileName":"m.gguf","manualModelFileName":"other.gguf"}""")]
+    [InlineData("""{"Mode":"auto","ManualModelFileName":"m.gguf"}""")]
+    [InlineData("""{"Mode":"unknown","AutoProfile":"balanced"}""")]
+    public void Ambiguous_or_invalid_owner_preference_never_certifies_an_automatic_choice(string json)
+    {
+        string path = Path.Combine(_root, "chat-model-routing.json");
+        File.WriteAllText(path, json);
+        Assert.Equal("manual_pin_unreadable", ManualSelectionGate.GetUserPinReason("reviewer", "balanced", _root));
+        Assert.True(ChatRoutingPreferenceStore.GetDto(_root).Unreadable);
+        Assert.Equal(json, File.ReadAllText(path));
+    }
+
+    [Theory]
+    [InlineData("""{"Mode":"manual","ManualModelFileName":"m.gguf"}""", RouteMode.Manual)]
+    [InlineData("""{"Mode":"auto","AutoProfile":"balanced","extension":{} }""", RouteMode.Auto)]
+    public void Strict_owner_preference_keeps_canonical_legacy_and_extension_fields(string json, string mode)
+    {
+        File.WriteAllText(Path.Combine(_root, "chat-model-routing.json"), json);
+        var dto = ChatRoutingPreferenceStore.GetDto(_root);
+        Assert.False(dto.Unreadable);
+        Assert.Equal(mode, dto.Mode);
+    }
+
     [Fact]
     public void Role_override_pin_depends_on_origin_and_legacy_entries_are_user_owned()
     {

@@ -175,29 +175,65 @@ public static class ChatRoutingPreferenceStore
     /// so a pin check can fail closed rather than lose a Manual selection.</summary>
     internal static Preference GetStrict(string? root = null)
     {
-        lock (Gate)
+        lock (Gate) return LoadUnsafe(root, sidecarValidated: true, validatedSidecar: ReadStrictSidecar(root));
+    }
+
+    private static Preference? ReadStrictSidecar(string? root)
+    {
+        try
         {
-            string path = FilePath(root);
-            if (File.Exists(path))
+            using var stream = new FileStream(FilePath(root), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var bytes = new byte[4097];
+            int length = stream.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
+            if (length is 0 or > 4096) throw InvalidSidecar();
+            // Preserve the BOM handling of the older File.ReadAllText reader.
+            using var snapshot = new MemoryStream(bytes, 0, length, writable: false);
+            using var reader = new StreamReader(snapshot, detectEncodingFromByteOrderMarks: true);
+            using var json = JsonDocument.Parse(reader.ReadToEnd(), new JsonDocumentOptions { MaxDepth = 8 });
+            if (json.RootElement.ValueKind != JsonValueKind.Object) throw InvalidSidecar();
+            bool sawMode = false, sawProfile = false, sawFile = false;
+            foreach (JsonProperty property in json.RootElement.EnumerateObject())
             {
-                try
+                string name = property.Name;
+                if (name.Equals(nameof(Preference.Mode), StringComparison.OrdinalIgnoreCase))
                 {
-                    _ = JsonSerializer.Deserialize<Preference>(File.ReadAllText(path))
-                        ?? throw new InvalidDataException("Chat routing preference is empty.");
+                    if (sawMode || name != nameof(Preference.Mode)) throw InvalidSidecar();
+                    sawMode = true;
                 }
-                catch (JsonException ex) { throw new InvalidDataException("Chat routing preference is corrupt.", ex); }
+                else if (name.Equals(nameof(Preference.AutoProfile), StringComparison.OrdinalIgnoreCase))
+                {
+                    if (sawProfile || name != nameof(Preference.AutoProfile)) throw InvalidSidecar();
+                    sawProfile = true;
+                }
+                else if (name.Equals(nameof(Preference.ManualModelFileName), StringComparison.OrdinalIgnoreCase))
+                {
+                    if (sawFile || name != nameof(Preference.ManualModelFileName)) throw InvalidSidecar();
+                    sawFile = true;
+                }
             }
-            return LoadUnsafe(root);
+
+            var choice = json.RootElement.Deserialize<Preference>() ?? throw InvalidSidecar();
+            if (!sawMode || !AutoIntelligenceProfile.All.Contains(choice.AutoProfile)) throw InvalidSidecar();
+            if (choice.Mode == RouteMode.Manual)
+                ValidateSafeManualFileName(choice.ManualModelFileName ?? string.Empty);
+            else if (choice.Mode != RouteMode.Auto || choice.ManualModelFileName is not null)
+                throw InvalidSidecar();
+            return choice;
         }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        { throw new InvalidDataException("Chat routing preference is unreadable.", ex); }
+
+        static InvalidDataException InvalidSidecar() => new("Chat routing preference is invalid or ambiguous.");
     }
 
     public static ChatRoutingPreferenceDto GetDto(string? root = null)
     {
         lock (Gate)
         {
-            try { GetStrict(root); }
+            try { return ToDto(GetStrict(root)); }
             catch (InvalidDataException) { return ToDtoUnreadable(); }
-            return ToDto(LoadUnsafe(root));
         }
     }
 
@@ -488,7 +524,7 @@ public static class ChatRoutingPreferenceStore
         return null;
     }
 
-    private static Preference LoadUnsafe(string? root)
+    private static Preference LoadUnsafe(string? root, bool sidecarValidated = false, Preference? validatedSidecar = null)
     {
         if (RoutingBackupMirror.TryReadPreference(root, out string? mirroredSelector, out string mirroredAutoProfile))
         {
@@ -515,8 +551,8 @@ public static class ChatRoutingPreferenceStore
         try
         {
             string path = FilePath(root);
-            if (!File.Exists(path)) return new Preference();
-            Preference? loaded = JsonSerializer.Deserialize<Preference>(File.ReadAllText(path));
+            Preference? loaded = sidecarValidated ? validatedSidecar : File.Exists(path)
+                ? JsonSerializer.Deserialize<Preference>(File.ReadAllText(path)) : null;
             if (loaded == null) return new Preference();
             loaded.Mode = loaded.Mode == RouteMode.Manual ? RouteMode.Manual : RouteMode.Auto;
             loaded.AutoProfile = AutoIntelligenceProfile.Normalize(loaded.AutoProfile);

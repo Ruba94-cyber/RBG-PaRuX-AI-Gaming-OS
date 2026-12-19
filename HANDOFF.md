@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-16: do not infer Automatic from an ambiguous owner preference
+
+Actual linked routing preference, backup mirror and Manual pin checks with real disposable files passed 8/8 versus 2/8 exact base. The six ambiguous or invalid cases remain untouched on disk and report unreadable choice. Native Settings, actual model routing and promotion NOT RUN; AUTO authority unchanged.
+
+Base `92c5de3`.
+
 ## 2026-12-19 — BIC-08: index OpenDocument body text and keep visible slide ordinals
 
 The linked OpenDocument parser and sink passed 8/8 on benign ZIP inputs versus 7/8 on the exact baseline, where sibling style or script markup entered results and shifted the visible slide to ordinal two. ODT, ODS and existing slide controls remained green. Native Office and live RAG NOT RUN.
