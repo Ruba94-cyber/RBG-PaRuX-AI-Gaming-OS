@@ -255,6 +255,11 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
         buffer.Position = 0;
         HfInfo? info = await JsonSerializer.DeserializeAsync<HfInfo>(buffer, JsonOptions, budget.Token).ConfigureAwait(false);
         if (info == null) throw new InvalidDataException("Hugging Face returned empty model metadata.");
+        // An unauthenticated update check cannot review a newly restricted
+        // publisher artifact, even if its API response still describes files.
+        if (info.Private == true || info.Gated.ValueKind
+            is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.False))
+            throw new InvalidDataException("The selected publisher repository is restricted or its access is unverified.");
 
         var files = (info.Siblings ?? new())
             .Select(sibling => new SnapshotFile(
@@ -330,6 +335,8 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
     private sealed class HfInfo
     {
         [JsonPropertyName("sha")] public string? Sha { get; set; }
+        [JsonPropertyName("private")] public bool? Private { get; set; }
+        [JsonPropertyName("gated")] public JsonElement Gated { get; set; }
         [JsonPropertyName("siblings")] public List<HfSibling>? Siblings { get; set; }
     }
 

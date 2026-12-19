@@ -35,6 +35,35 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
     }
 
     [Theory]
+    [InlineData(""" "private":true,"gated":false, """, false)]
+    [InlineData(""" "private":false,"gated":"auto", """, false)]
+    [InlineData(""" "gated":"manual", """, false)]
+    [InlineData(""" "gated":true, """, false)]
+    [InlineData(""" "gated":{}, """, false)]
+    [InlineData(""" "private":false,"gated":false, """, true)]
+    public async Task Managed_update_refuses_explicit_publisher_access_restrictions(string metadata, bool allowed)
+    {
+        using var policy = ModelNetworkPolicy.OverrideForTests(false);
+        var model = WriteModel("model.gguf", Encoding.UTF8.GetBytes("installed fixture"));
+        string revisionPath = Path.Combine(_root, "revisions.json");
+        var revisions = new ManagedModelRevisionStore(revisionPath);
+        using var http = Client(Json(Revision2, "model.gguf", new string('b', 64)).Insert(1, metadata));
+        var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http, _internet);
+        if (allowed)
+        {
+            var offer = await source.CheckAsync(CancellationToken.None);
+            Assert.True(offer.UpdateAvailable);
+            Assert.True(File.Exists(revisionPath));
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() => source.CheckAsync(CancellationToken.None));
+            Assert.Contains("restricted or its access is unverified", error.Message);
+            Assert.False(File.Exists(revisionPath));
+        }
+    }
+
+    [Theory]
     [InlineData("reviewed/model.gguf", "owner/repo", false, true)]
     [InlineData("replacement/model.gguf", "owner/repo", false, false)]
     [InlineData("reviewed/model.gguf", "owner/repo", true, false)]

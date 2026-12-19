@@ -1,3 +1,9 @@
+## 2026-12-19 — Refuse restricted publisher metadata during managed update review
+
+The public metadata review rejects explicit private and gated or malformed gating claims before hashing local files or writing revision evidence. The linked managed source, inert HTTP and real disposable revision files passed 14/14 versus 9/14 on the parent. Legacy omitted flags remain compatible. No real network, Windows, model installation or AUTO change.
+
+Base `4cd3539`.
+
 ## 2026-12-19 — Clarify the Windows owner acceptance entry point
 
 The existing validation README records one read-only inventory command, one explicit exact-commit automated run and the blank paired Incognito form. Hardware and phone observations remain separate. Existing hardware-profile checks, five negative/scope assertions on the documented portable preflight and all 14 paired-assessor tests passed. No Windows build, restore, physical device, installer or acceptance run.
