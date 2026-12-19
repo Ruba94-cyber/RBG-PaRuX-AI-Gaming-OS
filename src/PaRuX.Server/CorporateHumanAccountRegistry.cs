@@ -1,0 +1,98 @@
+using System.Buffers;
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Text;
+
+namespace PaRuX.Server;
+
+// Human account roles do not represent Core transport principals or a Windows identity.
+internal enum CorporateHumanRole { Viewer = 1, Operator = 2 }
+
+internal sealed record CorporateHumanAccount(string Id, string DisplayName, CorporateHumanRole Role,
+    bool Enabled, long SessionGeneration)
+{
+    // Do not leak editable names through record formatting or accidental logging.
+    public override string ToString() => nameof(CorporateHumanAccount);
+}
+
+internal sealed record CorporateSessionRevocation(string InstallationId, string AccountId, long RegistryRevision,
+    long PreviousGeneration, long SessionGeneration);
+
+/// <summary>Validated immutable metadata only. This neither authenticates people nor writes state.
+/// Callers must establish protected storage and owner/session authority before using a transition,
+/// and persist the returned state and a separately attributed audit event atomically.</summary>
+internal sealed class CorporateHumanAccountRegistry
+{
+    internal const int MaximumAccounts = 128;
+    internal const int MaximumDisplayNameCharacters = 80;
+
+    private readonly ReadOnlyDictionary<string, CorporateHumanAccount> _accounts;
+
+    private CorporateHumanAccountRegistry(string installationId, long revision, Dictionary<string, CorporateHumanAccount> accounts)
+    {
+        InstallationId = installationId;
+        Revision = revision;
+        _accounts = new(accounts);
+    }
+
+    internal string InstallationId { get; }
+    internal long Revision { get; }
+    internal IReadOnlyDictionary<string, CorporateHumanAccount> Accounts => _accounts;
+
+    internal static CorporateHumanAccountRegistry? TryCreate(string? installationId, long revision,
+        IReadOnlyList<CorporateHumanAccount?>? accounts)
+    {
+        if (!IsCanonicalId(installationId) || revision < 0 || accounts is not { Count: <= MaximumAccounts })
+            return null;
+
+        var byId = new Dictionary<string, CorporateHumanAccount>(StringComparer.Ordinal);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (CorporateHumanAccount? row in accounts)
+        {
+            if (byId.Count == MaximumAccounts || row is null || !IsCanonicalId(row.Id) || row.SessionGeneration < 1
+                || row.Role is not (CorporateHumanRole.Viewer or CorporateHumanRole.Operator)
+                || !IsCanonicalDisplayName(row.DisplayName) || !names.Add(row.DisplayName) || !byId.TryAdd(row.Id, row))
+                return null;
+        }
+        return new(installationId!, revision, byId);
+    }
+
+    internal (CorporateHumanAccountRegistry Registry, CorporateSessionRevocation Receipt)? RevokeSessions(
+        string? expectedInstallationId, long expectedRevision, string? accountId, long expectedGeneration)
+    {
+        if (!string.Equals(InstallationId, expectedInstallationId, StringComparison.Ordinal)
+            || Revision != expectedRevision || Revision == long.MaxValue || !IsCanonicalId(accountId)
+            || !_accounts.TryGetValue(accountId!, out CorporateHumanAccount? account)
+            || account.SessionGeneration != expectedGeneration || account.SessionGeneration == long.MaxValue)
+            return null;
+
+        long nextGeneration = account.SessionGeneration + 1;
+        var next = new Dictionary<string, CorporateHumanAccount>(_accounts, StringComparer.Ordinal)
+        {
+            [account.Id] = account with { SessionGeneration = nextGeneration }
+        };
+        return (new(InstallationId, Revision + 1, next),
+            new(InstallationId, account.Id, Revision + 1, account.SessionGeneration, nextGeneration));
+    }
+
+    private static bool IsCanonicalId(string? value) =>
+        value?.Length == 32 && Guid.TryParseExact(value, "N", out Guid id)
+        && id != Guid.Empty && string.Equals(value, id.ToString("N"), StringComparison.Ordinal);
+
+    private static bool IsCanonicalDisplayName(string? value)
+    {
+        if (value is not { Length: > 0 and <= MaximumDisplayNameCharacters }
+            || !string.Equals(value, value.Trim(), StringComparison.Ordinal))
+            return false;
+        ReadOnlySpan<char> remaining = value.AsSpan();
+        while (!remaining.IsEmpty)
+        {
+            if (Rune.DecodeFromUtf16(remaining, out Rune rune, out int used) != OperationStatus.Done
+                || Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format
+                    or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)
+                return false;
+            remaining = remaining[used..];
+        }
+        return value.IsNormalized(NormalizationForm.FormC);
+    }
+}

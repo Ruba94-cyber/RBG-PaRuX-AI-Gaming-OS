@@ -1,3 +1,9 @@
+## 2026-12-20 — Add bounded Corporate human account registry primitives
+
+The actual pure registry aggregate and xUnit passed 18/18. It validates canonical bounded human labels, explicit non-owner roles and opaque installation and account identities; the exact revision and account generation derive a revocation transition without mutating its previous snapshot. Default account formatting omits account data. No authentication, session, persistence, route, permissions or native Windows run.
+
+Base `f7ee145`.
+
 ## 2026-12-20 — Keep crop pixel work cancellable off the UI thread
 
 Actual linked crop and trim geometry and xUnit/source contracts passed 46/46 versus 41/46 on the exact original baseline. The exhaustive small-footprint fixture includes all 4096 alpha patterns and faint pixels. No native decode, save, UI timing or Windows run.
