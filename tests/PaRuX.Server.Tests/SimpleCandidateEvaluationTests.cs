@@ -364,6 +364,27 @@ public sealed class SimpleCandidateEvaluationTests
     }
 
     [Theory]
+    [InlineData(202, false)]
+    [InlineData(202, true)]
+    [InlineData(503, false)]
+    [InlineData(503, true)]
+    public async Task Start_refuses_partial_or_inconsistent_json_framing(int status, bool range)
+    {
+        string json = status == 202 ? "{\"jobId\":\"" + new string('a', 32) + "\"}"
+            : "{\"error\":\"server_stopping\"}";
+        using var response = new HttpResponseMessage((HttpStatusCode)status)
+        {
+            Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
+        };
+        if (range) response.Content.Headers.TryAddWithoutValidation("Content-Range", "malformed");
+        else response.Content.Headers.ContentLength = json.Length + 1;
+        var reply = await SimpleCandidateEvaluation.ReadStartResponseAsync(response, default);
+        Assert.Null(reply.JobId);
+        Assert.Null(reply.Error);
+        Assert.False(reply.ConfirmedServiceRefusal);
+    }
+
+    [Theory]
     [InlineData("text/plain", 0)]
     [InlineData("application/json", 4096)]
     public async Task UnboundedOrNonJsonServiceRefusalDoesNotProveNoRun(string mediaType, int leadingSpaces)

@@ -100,14 +100,17 @@ internal sealed class SimpleCandidateEvaluation(GeneralChatCandidateReview candi
     internal static async Task<StartReply> ReadStartResponseAsync(HttpResponseMessage response, CancellationToken ct)
     {
         var unconfirmed = new StartReply(null);
+        long? expectedBytes = response.Content.Headers.ContentLength;
         if (response.StatusCode is not (HttpStatusCode.Accepted or HttpStatusCode.Conflict or HttpStatusCode.ServiceUnavailable)
-            || response.Content.Headers.ContentLength is > MaximumStartResponseBytes
+            || expectedBytes is > MaximumStartResponseBytes
+            || response.Content.Headers.Contains("Content-Range")
             || !string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
             return unconfirmed;
         try
         {
             byte[] bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-            if (bytes.Length > MaximumStartResponseBytes) return unconfirmed;
+            if (bytes.Length > MaximumStartResponseBytes || (expectedBytes is long length && bytes.LongLength != length))
+                return unconfirmed;
             using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 2 });
             if (document.RootElement.ValueKind != JsonValueKind.Object) return unconfirmed;
             var properties = document.RootElement.EnumerateObject();
@@ -146,13 +149,15 @@ internal sealed class SimpleCandidateEvaluation(GeneralChatCandidateReview candi
     internal static async Task<CandidateEvaluationJobStatus> ReadStatusResponseAsync(HttpResponseMessage response,
         CancellationToken ct)
     {
+        long? expectedBytes = response.Content.Headers.ContentLength;
         if (response.StatusCode != HttpStatusCode.OK
-            || response.Content.Headers.ContentLength is > MaximumStatusResponseBytes
+            || expectedBytes is > MaximumStatusResponseBytes
+            || response.Content.Headers.Contains("Content-Range")
             || !string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
             throw new JsonException("Core did not confirm this evaluation status.");
         // The reviewed HTTP client also caps its body buffer before dispatch.
         byte[] bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-        if (bytes.Length > MaximumStatusResponseBytes)
+        if (bytes.Length > MaximumStatusResponseBytes || (expectedBytes is long length && bytes.LongLength != length))
             throw new JsonException("Core did not confirm this evaluation status.");
         using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 16 });
         var root = document.RootElement;

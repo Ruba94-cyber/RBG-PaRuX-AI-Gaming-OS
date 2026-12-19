@@ -1,3 +1,9 @@
+## 2026-12-19 — Require whole responses for reviewed evaluation receipts
+
+Actual linked single/cohort policies, start and status readers, Contracts, extracted handler seams and xUnit passed 285/285 versus 278/285 on the exact original baseline. The seven cases cover incomplete framing for both accepted and refused start responses and the existing status/stop reader. No live Core, HTTP, native WinUI or Windows run.
+
+Base `34baecd`.
+
 ## 2026-12-19 — Continue truncated saved symbol line windows
 
 Actual linked Contracts and saved reader with disposable SQLite and xUnit passed 53/53 versus 50/53 on the exact original baseline. The existing result ownership, ordinary navigation and global search are unchanged. No native UI, LSP or 50000-file benchmark run.

@@ -67,6 +67,28 @@ public sealed class SimpleEvaluationComparisonTests
     }
 
     [Theory]
+    [InlineData("range")]
+    [InlineData("too long")]
+    [InlineData("too short")]
+    public async Task Reviewed_status_wire_refuses_partial_or_inconsistent_json_framing(string framing)
+    {
+        var receipt = Fixture().Receipt;
+        using var wire = System.Net.Http.Json.JsonContent.Create(Status(receipt));
+        string json = await wire.ReadAsStringAsync();
+        using var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        {
+            Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
+        };
+        long expectedBytes = response.Content.Headers.ContentLength!.Value;
+        if (framing == "range")
+            response.Content.Headers.TryAddWithoutValidation("Content-Range", $"bytes 0-{expectedBytes - 1}/{expectedBytes + 1}");
+        else
+            response.Content.Headers.ContentLength = expectedBytes + (framing == "too long" ? 1 : -1);
+        await Assert.ThrowsAsync<System.Text.Json.JsonException>(
+            () => SimpleCandidateEvaluation.ReadStatusResponseAsync(response, default));
+    }
+
+    [Theory]
     [InlineData("\"jobId\":\"wrong\",")]
     [InlineData("\"JobId\":\"wrong\",")]
     [InlineData("\"qualityStatus\":\"Failed\",")]
