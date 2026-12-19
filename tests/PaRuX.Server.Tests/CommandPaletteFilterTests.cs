@@ -51,7 +51,7 @@ public sealed class CommandPaletteFilterTests
         string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "MainWindow.CommandPalette.cs"));
         int start = view.IndexOf("search.KeyDown +=", StringComparison.Ordinal);
         Assert.True(start >= 0);
-        int enter = view.IndexOf("else if (e.Key == VirtualKey.Enter)", start, StringComparison.Ordinal);
+        int enter = view.IndexOf("else if (e.Key == VirtualKey.Enter", start, StringComparison.Ordinal);
         Assert.True(enter > start);
         string arrows = view[start..enter];
         int select = arrows.IndexOf("list.SelectedIndex = next;", StringComparison.Ordinal);
@@ -60,5 +60,28 @@ public sealed class CommandPaletteFilterTests
         Assert.Contains("if (next != previous)", arrows, StringComparison.Ordinal);
         Assert.DoesNotContain(".Focus(", arrows, StringComparison.Ordinal);
         Assert.DoesNotContain("Run(", arrows, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Search_leaves_modified_or_unavailable_keys_to_the_text_box()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "MainWindow.CommandPalette.cs"));
+        int begin = view.IndexOf("search.KeyDown +=", StringComparison.Ordinal);
+        int click = view.IndexOf("list.ItemClick +=", begin, StringComparison.Ordinal);
+        Assert.True(click > begin && begin >= 0);
+        string handler = view[begin..click];
+        int arrows = handler.IndexOf("list.SelectedIndex = next;", StringComparison.Ordinal);
+        foreach (string key in new[] { "Control", "Shift", "Menu", "LeftWindows", "RightWindows" })
+            Assert.InRange(handler.IndexOf("IsDown(VirtualKey." + key + ")", StringComparison.Ordinal), 0, arrows - 1);
+        Assert.InRange(handler.IndexOf("e.Handled ||", StringComparison.Ordinal), 0, arrows - 1);
+        int run = handler.IndexOf("Run(command);", StringComparison.Ordinal);
+        Assert.True(run > arrows);
+        Assert.InRange(handler.IndexOf("!e.KeyStatus.WasKeyDown", StringComparison.Ordinal), arrows, run - 1);
+        Assert.InRange(handler.IndexOf("list.SelectedItem is ListViewItem { Tag: PaletteCommand command }",
+            StringComparison.Ordinal), arrows, run - 1);
+        Assert.Contains("list.ItemClick += (_, e) => Run(", view, StringComparison.Ordinal);
     }
 }

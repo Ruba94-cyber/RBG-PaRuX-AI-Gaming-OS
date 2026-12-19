@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using PaRuX.Services;
 using Windows.System;
+using Windows.UI.Core;
 
 namespace PaRuX
 {
@@ -171,6 +173,11 @@ namespace PaRuX
                 search.TextChanged += (_, _) => Refresh();
                 search.KeyDown += (_, e) =>
                 {
+                    if (e.Handled || (e.Key != VirtualKey.Up && e.Key != VirtualKey.Down && e.Key != VirtualKey.Enter)
+                        || IsDown(VirtualKey.Control) || IsDown(VirtualKey.Shift) || IsDown(VirtualKey.Menu)
+                        || IsDown(VirtualKey.LeftWindows) || IsDown(VirtualKey.RightWindows))
+                        return;
+
                     if ((e.Key == VirtualKey.Down || e.Key == VirtualKey.Up) && list.Items.Count > 0)
                     {
                         int previous = list.SelectedIndex;
@@ -185,7 +192,15 @@ namespace PaRuX
                         }
                         e.Handled = true;
                     }
-                    else if (e.Key == VirtualKey.Enter) { Run((list.SelectedItem as ListViewItem)?.Tag as PaletteCommand); e.Handled = true; }
+                    else if (e.Key == VirtualKey.Enter && !e.KeyStatus.WasKeyDown
+                        && list.SelectedItem is ListViewItem { Tag: PaletteCommand command })
+                    {
+                        Run(command);
+                        e.Handled = true;
+                    }
+
+                    static bool IsDown(VirtualKey key) =>
+                        (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down) != 0;
                 };
                 list.ItemClick += (_, e) => Run((e.ClickedItem as ListViewItem)?.Tag as PaletteCommand);
                 dialog.Opened += (_, _) => search.Focus(FocusState.Programmatic);

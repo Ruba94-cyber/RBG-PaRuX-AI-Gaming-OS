@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-06: keep modified and repeated keys out of palette admission
+
+Actual handler replay with inert controls passed 24/24 versus 4/24, and focused filtering/wiring checks passed 6/6 versus 5/6. Native WinUI, IME, keyboard, Narrator and DPI NOT RUN.
+
+Base `fc63802be`.
+
 ## 2026-12-19 — Android Incognito: verify a fresh private stream before reading it
 
 Reviewed ChatStreamClient, request and SSE fixture checks passed 18/18 versus 16/18 using inert OkHttp calls and no sockets. Android runtime, screenshot/overview behavior and physical pairing NOT RUN.
