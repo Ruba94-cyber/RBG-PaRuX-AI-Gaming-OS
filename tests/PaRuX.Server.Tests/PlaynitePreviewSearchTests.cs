@@ -42,6 +42,21 @@ public sealed class PlaynitePreviewSearchTests
     }
 
     [Fact]
+    public void Canonically_equivalent_localized_titles_and_platforms_are_found_without_stripping_accents()
+    {
+        var review = new[]
+        {
+            Rows[0] with { Name = "Cafe\u0301 Racer" },
+            Rows[1] with { Platform = "Coleccio\u0301n" },
+            Rows[2] with { Name = "Cafe Racer" },
+        };
+        Assert.Same(review[0], Assert.Single(PlaynitePreviewSearch.Filter(review, "CAFÉ")));
+        Assert.Same(review[1], Assert.Single(PlaynitePreviewSearch.Filter(review, "Colección")));
+        Assert.Same(review[2], Assert.Single(PlaynitePreviewSearch.Filter(review, "Cafe")));
+        Assert.Empty(PlaynitePreviewSearch.Filter(review, "\ud800"));
+    }
+
+    [Fact]
     public void The_bound_batch_is_not_offered_or_sent_on_a_filtered_view()
     {
         const string relative = "src/PaRuX.App/Views/PlayniteImportPanel.cs";

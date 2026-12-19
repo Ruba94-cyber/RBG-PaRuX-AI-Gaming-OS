@@ -1,3 +1,9 @@
+## 2026-12-19 — Match equivalent Unicode spellings in Playnite review search
+
+The read-only title/platform filter accepts composed and decomposed accents as the same spelling without stripping accents, broadening the import scope or changing the reviewed rows. Actual linked tests 5/5 versus 4/5 on the original baseline. Native WinUI and Playnite, real libraries and imports NOT RUN.
+
+Base `4acee81`.
+
 ## 2026-12-19 — Fence the Text models keyboard search
 
 Linked exact handler with inert WinUI objects and source wiring passed 24/24 versus 3/24 on the original baseline. The pointer button and existing query/refresh path are unchanged. Actual WinUI, keyboard, DPI and network NOT RUN.

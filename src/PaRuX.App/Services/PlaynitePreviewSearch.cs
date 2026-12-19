@@ -15,9 +15,21 @@ internal static class PlaynitePreviewSearch
     {
         if (!IsActive(raw)) return review;
         if (raw!.Length > MaximumQueryLength || raw.Any(char.IsControl)) return [];
-        string query = raw.Trim();
+        string? query = Canonical(raw.Trim());
+        if (query is null) return [];
         return review.Where(row =>
-            row.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
-            || row.Platform?.Contains(query, StringComparison.OrdinalIgnoreCase) == true).ToArray();
+            Contains(row.Name, query) || Contains(row.Platform, query)).ToArray();
+    }
+
+    private static bool Contains(string? value, string query) =>
+        value is not null && Canonical(value)?.Contains(query, StringComparison.OrdinalIgnoreCase) == true;
+
+    private static string? Canonical(string value)
+    {
+        // Form C unifies typed and catalog spellings without removing accents
+        // or changing the reviewed display strings.
+        if (value.All(static c => c <= 0x7f)) return value;
+        try { return value.Normalize(); }
+        catch (ArgumentException) { return null; }
     }
 }
