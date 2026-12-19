@@ -20,6 +20,15 @@ public sealed class ChatReadAloudTextTests
     public void Fenced_examples_and_reasoning_are_not_spoken_or_confused_with_surrounding_prose(string markdown) =>
         Assert.Equal("First. Last.", SpeechTextPreparer.Prepare(markdown));
 
+    [Theory]
+    [InlineData("First. <think>outer <think>inner</think> outer remainder</think> Last.", "First. Last.")]
+    [InlineData("First. <THINK>outer <thINK>inner</ThiNk> outer remainder", "First.")]
+    [InlineData("First.\n<think>outer <think>inner</think>\n```text\nouter remainder\n</think>\nLast.", "First. Last.")]
+    [InlineData("Before<think>outer<think>inner</think>remainder</think>after.", "Before after.")]
+    [InlineData("First. </think> <think>private</think> Last.", "First. Last.")]
+    public void Nested_reasoning_remains_silent_until_the_outermost_close(string markdown, string expected) =>
+        Assert.Equal(expected, SpeechTextPreparer.Prepare(markdown));
+
     [Fact]
     public void An_inline_delimiter_does_not_hide_the_following_sentence()
     {

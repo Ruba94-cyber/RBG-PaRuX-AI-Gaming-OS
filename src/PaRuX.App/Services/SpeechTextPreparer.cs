@@ -13,7 +13,6 @@ namespace PaRuX.Services
     {
         public const int DefaultMaxChars = 1500;
 
-        private static readonly Regex Thinking = new Regex(@"<think>.*?(</think>|\z)", RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex InlineCode = new Regex(@"`([^`\n]*)`", RegexOptions.Compiled);
         private static readonly Regex Image = new Regex(@"!\[([^\]]*)\]\([^)]*\)", RegexOptions.Compiled);
         private static readonly Regex Link = new Regex(@"\[([^\]]+)\]\([^)]*\)", RegexOptions.Compiled);
@@ -37,7 +36,7 @@ namespace PaRuX.Services
 
             string t = markdown.Replace("\r\n", "\n").Replace('\r', '\n');
             t = StripFencedBlocks(t);
-            t = Thinking.Replace(t, " ");
+            t = StripThinking(t);
             t = Rules.Replace(t, string.Empty);
             t = Image.Replace(t, "$1");
             t = Link.Replace(t, "$1");
@@ -71,7 +70,7 @@ namespace PaRuX.Services
             var spoken = new StringBuilder();
             char marker = '\0';
             int minimum = 0;
-            bool thinking = false;
+            int thinkingDepth = 0;
             ReadOnlySpan<char> remaining = text.AsSpan();
             while (!remaining.IsEmpty)
             {
@@ -98,7 +97,7 @@ namespace PaRuX.Services
                     continue;
                 }
 
-                if (!thinking && run >= 3 && (candidate != '`' || !markerLine[run..].Contains('`')))
+                if (thinkingDepth == 0 && run >= 3 && (candidate != '`' || !markerLine[run..].Contains('`')))
                 {
                     marker = candidate;
                     minimum = run;
@@ -110,16 +109,58 @@ namespace PaRuX.Services
                 // A fence in suppressed reasoning must not swallow a visible
                 // answer after </think>. A tag inside a real fence is ignored.
                 ReadOnlySpan<char> tags = line;
-                while (true)
+                while (TryFindThinkingTag(tags, out int at, out int length, out bool opening))
                 {
-                    ReadOnlySpan<char> tag = thinking ? "</think>" : "<think>";
-                    int at = tags.IndexOf(tag, StringComparison.OrdinalIgnoreCase);
-                    if (at < 0) break;
-                    thinking = !thinking;
-                    tags = tags[(at + tag.Length)..];
+                    if (opening) thinkingDepth++;
+                    else if (thinkingDepth > 0) thinkingDepth--;
+                    tags = tags[(at + length)..];
                 }
             }
             return spoken.ToString();
+        }
+
+        private static string StripThinking(string text)
+        {
+            if (!text.Contains("<think>", StringComparison.OrdinalIgnoreCase)) return text;
+
+            var spoken = new StringBuilder();
+            ReadOnlySpan<char> remaining = text.AsSpan();
+            int depth = 0;
+            while (TryFindThinkingTag(remaining, out int at, out int length, out bool opening))
+            {
+                if (depth == 0)
+                {
+                    spoken.Append(remaining[..at]);
+                    // Keep the surrounding words separate; an unmatched closing
+                    // tag is ordinary markup and does not change reasoning depth.
+                    spoken.Append(' ');
+                }
+                if (opening) depth++;
+                else if (depth > 0) depth--;
+                remaining = remaining[(at + length)..];
+            }
+            if (depth == 0) spoken.Append(remaining);
+            return spoken.ToString();
+        }
+
+        private static bool TryFindThinkingTag(ReadOnlySpan<char> text, out int at, out int length, out bool opening)
+        {
+            int offset = 0;
+            while ((at = text[offset..].IndexOf('<')) >= 0)
+            {
+                at += offset;
+                ReadOnlySpan<char> tag = text[at..];
+                if (tag.StartsWith("<think>", StringComparison.OrdinalIgnoreCase))
+                {
+                    length = 7; opening = true; return true;
+                }
+                if (tag.StartsWith("</think>", StringComparison.OrdinalIgnoreCase))
+                {
+                    length = 8; opening = false; return true;
+                }
+                offset = at + 1;
+            }
+            length = 0; opening = false; return false;
         }
 
         private static ReadOnlySpan<char> SkipOpeningListMarkers(ReadOnlySpan<char> line)

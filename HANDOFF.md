@@ -1,3 +1,9 @@
+## 2026-12-19 — Keep nested reasoning out of Read Aloud
+
+Actual linked speech text preparer and xUnit passed 20/20 versus 16/20 on the exact original baseline. The new nested, unmatched and fence cases preserve visible answer text without returning suppressed reasoning. No speech engine, audio, native UI or Windows run.
+
+Base `ca325ae`.
+
 ## 2026-12-19 — Reject impossible workflow save receipts
 
 Actual linked editor and Contracts with xUnit and exact save handler source wiring passed 20/20 versus 14/20 on the exact original baseline. The six new checks cover malformed edges, blank goals and noncanonical new revision IDs. Valid duplicate-edge normalization and legacy predecessors remain supported; no save dispatch, native WinUI or Windows run.
