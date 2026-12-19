@@ -188,6 +188,44 @@ public sealed class RustModuleTopologyTests : IDisposable
         Assert.Single(_graph.BrowseSavedSymbols(key, "replaced", CancellationToken.None).Symbols);
     }
 
+    [Fact]
+    public void Missing_rust_declaration_witness_backfills_unchanged_sources_without_replacing_prior_rows()
+    {
+        Write(Importer, "mod util;\npub fn perform() {}\npub const LIMIT: usize = 2;");
+        Write(Flat, "pub fn value() {}");
+        Write("src/unrelated.cs", "public class Ordinary {}");
+        Sync();
+        Sync();
+
+        var file = FileRow(Importer);
+        var original = Assert.Single(_graph.ListEntities("symbol"), item => item.Name == "perform").Id;
+        var constant = Assert.Single(_graph.ListEntities("symbol"), item => item.Name == "LIMIT").Id;
+        Assert.True(_graph.DeleteEntity(constant));
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Path.Combine(_state, "semantic-index-v2.db"), Pooling = false }.ToString());
+        db.Open();
+        using var sql = db.CreateCommand();
+        sql.CommandText = "DROP TABLE semantic_rust_declaration_projection;";
+        sql.ExecuteNonQuery();
+
+        var projected = new List<string>();
+        _projector.AfterFileProjectedForTest = projected.Add;
+        var report = Sync();
+        Assert.False(report.FullRebuild);
+        Assert.Equal(0, report.ChangedFiles);
+        Assert.Equal(new[] { Importer, Flat }.Order(), projected.Order());
+        string key = SavedRepoSymbolSearchPolicy.RepositoryKey(_root)!;
+        Assert.Equal(new SavedRepoSymbol("LIMIT", Importer, 3),
+            Assert.Single(_graph.BrowseSavedSymbols(key, "LIMIT", CancellationToken.None).Symbols));
+        Assert.Equal(file.Id, FileRow(Importer).Id);
+        Assert.Equal(original, Assert.Single(_graph.ListEntities("symbol"), item => item.Name == "perform").Id);
+        Assert.Equal(FileRow(Flat).Id, Assert.Single(Imports()).ToEntityId);
+
+        projected.Clear();
+        Sync();
+        Assert.Empty(projected);
+    }
+
     private SemanticRepositorySyncResult Sync() => Assert.Single(_service.Sync(_request).Repositories);
     private ContextEntityDto FileRow(string path) => Assert.Single(_graph.ListEntities("file"), row => row.Name == path);
     private IReadOnlyList<ContextRelationDto> Imports() =>

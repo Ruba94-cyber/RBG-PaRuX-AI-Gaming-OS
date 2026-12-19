@@ -1,3 +1,9 @@
+## 2026-12-19 — Index named Rust const and static locations
+
+The actual extracted Rust lexical matcher passed the named-declaration fixture versus a failure on the original baseline. The new witness schema passed standalone SQLite checks; the complete warm reprojection test was added but not run. Existing Rust topology remains separate; no compiler, LSP, native UI or 50,000-file acceptance.
+
+Base `5860b72`.
+
 ## 2026-12-19 — Report conflicting GPU observations with a CPU profile
 
 Actual managed hardware mapper, fit logic and contracts passed 62/62 versus 60/62 on the original baseline. The two complete-inventory conflict cases change the display conclusion only; genuine no-GPU observations and CPU fallback retain their behavior. Native DXGI, NVIDIA, AMD/Intel and eGPU NOT RUN.

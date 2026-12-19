@@ -1986,7 +1986,7 @@ public sealed class RepoIndexService
         @"^\s*(?:(?:inline|static|virtual|constexpr|consteval|constinit|extern|friend|explicit)\s+)*(?!if\b|for\b|while\b|switch\b|catch\b)(?:[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*(?:\s*[*&]+)?(?:\s*<[^;{}()]+>)?\s+)+(?:(?:[A-Za-z_]\w*::)*~?([A-Za-z_]\w*)|operator\s*([^\s(]+))\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept(?:\([^)]*\))?\s*)?(?:->\s*[^;{]+)?(?:\{|;|$)",
         RegexOptions.Compiled, SymbolMatchTimeout);
     private static readonly Regex RustDeclaration = new(
-        @"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe|const|extern(?:\s+""[^""]+"")?)\s+)*(?:fn\s+([A-Za-z_]\w*)|(?:struct|enum|trait|union|type|mod)\s+([A-Za-z_]\w*))",
+        @"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe|const|extern(?:\s+""[^""]+"")?)\s+)*(?:fn\s+([A-Za-z_]\w*)|(?:struct|enum|trait|union|type|mod)\s+([A-Za-z_]\w*)|(?:const\s+|static\s+(?:mut\s+)?)([A-Za-z_][A-Za-z0-9_]*)\s*:(?!:))",
         RegexOptions.Compiled, SymbolMatchTimeout);
 
     internal static List<(string Name, string Signature, int LineNumber)> ExtractSymbols(
@@ -2033,7 +2033,7 @@ public sealed class RepoIndexService
             Match match = matcher(text);
             if (!match.Success) continue;
             string? name = match.Groups.Cast<Group>().Skip(1).FirstOrDefault(group => group.Success)?.Value;
-            if (string.IsNullOrWhiteSpace(name)) continue;
+            if (string.IsNullOrWhiteSpace(name) || (rust && match.Groups[3].Success && name == "_")) continue;
             // Preserve a bounded multi-line signature for a recognized Rust
             // declaration without advancing the independent lexical observation.
             int first = lineNumber - 1;
