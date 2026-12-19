@@ -1,3 +1,9 @@
+## 2026-12-19 — Fence the Text models keyboard search
+
+Linked exact handler with inert WinUI objects and source wiring passed 24/24 versus 3/24 on the original baseline. The pointer button and existing query/refresh path are unchanged. Actual WinUI, keyboard, DPI and network NOT RUN.
+
+Base `8143d9c`.
+
 ## 2026-12-19 — Ignore unusable scores in Quality model advice
 
 The linked candidate ranker and DTO replay passed 65/65 versus 60/65 on the exact parent. The replay uses an inert equivalent default factory and omits the unrelated estimator case. Existing Smart and Auto score validation is reused without changing their behavior or any selection authority. Native measurements and Windows NOT RUN.

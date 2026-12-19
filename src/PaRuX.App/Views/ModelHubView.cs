@@ -11,6 +11,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using PaRuX.Contracts;
 using PaRuX.Services;
 
@@ -406,12 +407,6 @@ namespace PaRuX.Views
             _search.IsEnabled = !CorporateMode.IsActive || CorporateMode.ModelDownloadsAllowed;
             AutomationProperties.SetAutomationId(_search, "ModelHub_Search_TextBox");
             _search.TextChanged += (_, _) => _searchDraftRevision++;
-            _search.KeyDown += async (_, e) =>
-            {
-                if (e.Key != Windows.System.VirtualKey.Enter) return;
-                e.Handled = true;
-                await SearchAsync();
-            };
             searchRow.Children.Add(_search);
 
             var searchActions = new StackPanel
@@ -441,6 +436,7 @@ namespace PaRuX.Views
             };
             AutomationProperties.SetAutomationId(searchButton, "ModelHub_Search_Button");
             searchButton.Click += async (_, _) => await SearchAsync();
+            _search.KeyDown += async (sender, e) => await HandleTextSearchKeyDownAsync(sender, e, searchButton);
             searchActions.Children.Add(searchButton);
             var refreshButton = new Button { Content = StartItalian ? "Aggiorna" : "Refresh", MinHeight = 44, MinWidth = 80 };
             AutomationProperties.SetAutomationId(refreshButton, "ModelHub_Refresh_Button");
@@ -5684,6 +5680,26 @@ namespace PaRuX.Views
             _hardwareSummary.Text = T("This PC: ", "Questo PC: ") + ModelHubRowPresentation.CompactDescription(gpu, 84)
                 + T(" · RAM ", " · RAM ") + FormatBytes(_hardware.RamTotalBytes);
             _hardwareDetailsButton.IsEnabled = true;
+        }
+
+        private async Task HandleTextSearchKeyDownAsync(object sender, KeyRoutedEventArgs e, Button searchButton)
+        {
+            if (e.Handled || e.Key != Windows.System.VirtualKey.Enter || e.KeyStatus.WasKeyDown
+                || !IsLoaded || Visibility != Visibility.Visible || _activeTab != ModelHubTab.Text
+                || _refreshBusy || _candidateIgnoreInFlight.Count > 0 || XamlRoot is not { } root
+                || !ReferenceEquals(sender, _search) || !_search.IsLoaded || !_search.IsEnabled
+                || !ReferenceEquals(_search.XamlRoot, root) || !ReferenceEquals(FocusManager.GetFocusedElement(root), _search)
+                || !searchButton.IsLoaded || !searchButton.IsEnabled || !ReferenceEquals(searchButton.XamlRoot, root)) return;
+
+            static bool Down(Windows.System.VirtualKey key) =>
+                (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+                    & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
+            if (Down(Windows.System.VirtualKey.Control) || Down(Windows.System.VirtualKey.Shift)
+                || Down(Windows.System.VirtualKey.Menu) || Down(Windows.System.VirtualKey.LeftWindows)
+                || Down(Windows.System.VirtualKey.RightWindows)) return;
+
+            e.Handled = true;
+            await SearchAsync();
         }
 
         private async Task SearchAsync(int? expectedRefreshGeneration = null)
