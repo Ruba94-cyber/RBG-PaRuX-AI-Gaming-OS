@@ -1,3 +1,9 @@
+## 2026-12-19 — Corporate audit: record external text provider configuration outcomes
+
+Exact Corporate middleware, route contexts and existing project/media/chat audit controls passed 36/36 versus 31/36. Authorization, connectivity and remote-policy behavior are unchanged. Real Core, persistent audit storage, provider and Windows NOT RUN.
+
+Base `29254006e`.
+
 ## 2026-12-19 — BIC-16: reject post-finish reasoning in candidate timing
 
 Actual candidate parser and bounded stream-read entry with fixture bytes passed 149/149 versus 144/149, with unchanged terminal accounting and fixed error text. Live Llama, GPU, Windows and full build NOT RUN.

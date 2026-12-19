@@ -100,6 +100,9 @@ internal static class CorporateAuditMiddleware
         ["POST /api/v1/runtime/builds/install/{id}/resume"] = "runtime.build.install.resume.request",
         ["POST /api/v1/runtime/builds/rollback"] = "runtime.build.rollback.request",
         ["POST /api/v1/runtime/builds/reset"] = "runtime.build.reset.request",
+        // External provider configuration is separate from connectivity and remote-egress opt-in.
+        ["POST /api/v1/ai/backends/external"] = "provider.external.set.request",
+        ["DELETE /api/v1/ai/backends/external"] = "provider.external.clear.request",
         ["POST /api/v1/ai/backends/remote-policy"] = "provider.remote.policy",
         ["POST /api/v1/ai/backends/cloud-fallback"] = "provider.cloud.set",
         ["DELETE /api/v1/ai/backends/cloud-fallback"] = "provider.cloud.delete",
