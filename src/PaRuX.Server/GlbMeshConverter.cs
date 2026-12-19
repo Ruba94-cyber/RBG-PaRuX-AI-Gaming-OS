@@ -201,7 +201,7 @@ public static class GlbMeshConverter
                     throw new InvalidDataException("Mesh primitive is missing 'POSITION' attribute.");
 
                 int posAccessorIndex = posAccIdxEl.GetInt32();
-                Vector3[] positions = ReadVec3FloatAccessor(posAccessorIndex, accessorsEl, accessorCount, bufferViewsEl, bufferViewCount, buffers);
+                Vector3[] positions = ReadVec3FloatAccessor(posAccessorIndex, accessorsEl, accessorCount, bufferViewsEl, bufferViewCount, buffers, hasSelectedScene);
 
                 if ((long)allPositions.Count + positions.Length > MaxVertices)
                     throw new InvalidDataException($"Mesh exceeds maximum supported vertex count ({MaxVertices:N0}).");
@@ -209,7 +209,7 @@ public static class GlbMeshConverter
                 Vector3[]? normals = null;
                 if (ReadOptionalPrimitiveInteger(attrs, "NORMAL", hasSelectedScene) is { } normalAccessor)
                 {
-                    normals = ReadVec3FloatAccessor(normalAccessor, accessorsEl, accessorCount, bufferViewsEl, bufferViewCount, buffers);
+                    normals = ReadVec3FloatAccessor(normalAccessor, accessorsEl, accessorCount, bufferViewsEl, bufferViewCount, buffers, hasSelectedScene);
                     if (normals.Length != positions.Length)
                         throw new InvalidDataException("Mesh NORMAL accessor count does not match POSITION count.");
                     hasAnyExplicitNormals = true;
@@ -218,13 +218,17 @@ public static class GlbMeshConverter
                 int[] rawIndices;
                 if (ReadOptionalPrimitiveInteger(prim, "indices", hasSelectedScene) is { } indexAccessor)
                 {
-                    rawIndices = ReadScalarIndexAccessor(indexAccessor, positions.Length, accessorsEl, accessorCount, bufferViewsEl, bufferViewCount, buffers);
+                    rawIndices = ReadScalarIndexAccessor(indexAccessor, positions.Length, accessorsEl, accessorCount, bufferViewsEl, bufferViewCount, buffers, hasSelectedScene);
                 }
                 else
                 {
                     rawIndices = new int[positions.Length];
                     for (int i = 0; i < positions.Length; i++) rawIndices[i] = i;
                 }
+
+                if (hasSelectedScene && (rawIndices.Length < 3
+                    || (mode == ModeTriangles && rawIndices.Length % 3 != 0)))
+                    throw InvalidSelectedPrimitive();
 
                 int baseVertex = allPositions.Count;
                 for (int i = 0; i < positions.Length; i++)
@@ -583,10 +587,10 @@ public static class GlbMeshConverter
         int accessorIndex,
         JsonElement accessorsEl, int accessorCount,
         JsonElement bufferViewsEl, int bufferViewCount,
-        List<byte[]> buffers)
+        List<byte[]> buffers, bool selectedScene)
     {
         (byte[] buffer, int baseOffset, int stride, int count, int componentType, string type) =
-            ResolveAccessor(accessorIndex, accessorsEl, accessorCount, bufferViewsEl, bufferViewCount, buffers, 12);
+            ResolveAccessor(accessorIndex, accessorsEl, accessorCount, bufferViewsEl, bufferViewCount, buffers, 12, selectedScene);
 
         if (!string.Equals(type, "VEC3", StringComparison.Ordinal) || componentType != ComponentFloat)
             throw new InvalidDataException("Expected VEC3 FLOAT accessor for vertex positions/normals.");
@@ -609,7 +613,7 @@ public static class GlbMeshConverter
         int accessorIndex, int vertexCount,
         JsonElement accessorsEl, int accessorCount,
         JsonElement bufferViewsEl, int bufferViewCount,
-        List<byte[]> buffers)
+        List<byte[]> buffers, bool selectedScene)
     {
         if (accessorIndex < 0 || accessorIndex >= accessorCount)
             throw new InvalidDataException("Index accessor index is out of range.");
@@ -624,7 +628,7 @@ public static class GlbMeshConverter
         };
 
         (byte[] buffer, int baseOffset, int stride, int count, _, string type) =
-            ResolveAccessor(accessorIndex, accessorsEl, accessorCount, bufferViewsEl, bufferViewCount, buffers, elemSize);
+            ResolveAccessor(accessorIndex, accessorsEl, accessorCount, bufferViewsEl, bufferViewCount, buffers, elemSize, selectedScene);
 
         if (!string.Equals(type, "SCALAR", StringComparison.Ordinal))
             throw new InvalidDataException("Index accessor must have type SCALAR.");
@@ -654,12 +658,16 @@ public static class GlbMeshConverter
         JsonElement accessorsEl, int accessorCount,
         JsonElement bufferViewsEl, int bufferViewCount,
         List<byte[]> buffers,
-        int elementByteSize)
+        int elementByteSize, bool selectedScene)
     {
         if (accessorIndex < 0 || accessorIndex >= accessorCount)
             throw new InvalidDataException("Accessor index is out of range.");
 
         JsonElement acc = accessorsEl[accessorIndex];
+        // The sparse values override the base accessor data. Reading only
+        // the base view would silently change the selected shape or winding.
+        if (selectedScene && acc.TryGetProperty("sparse", out _))
+            throw new InvalidDataException("A selected GLB mesh uses an unsupported sparse accessor.");
         if (!acc.TryGetProperty("bufferView", out JsonElement bvIdxEl) || bvIdxEl.ValueKind != JsonValueKind.Number)
             throw new InvalidDataException("Accessor is missing 'bufferView'.");
         int bvIdx = bvIdxEl.GetInt32();

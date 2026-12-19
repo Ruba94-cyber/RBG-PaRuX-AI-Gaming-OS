@@ -1,3 +1,9 @@
+## 2026-12-19 — Chat GLB: refuse selected geometry that would be partially decoded
+
+Actual converter and LocalGlbPreview with benign GLB bytes passed 58/58 versus 52/58 on the exact baseline. Fixtures cover sparse position/index replacements and incomplete triangle cardinalities, with valid and inactive controls. Native WinUI, actual file export and printing NOT RUN.
+
+Base `c0ce06d`.
+
 ## 2026-12-19 — BIC-16: dispatch completion policy only after the terminal summary is saved
 
 Exact linked job service and actual JSON summary store with inert evidence/runtime passed 2/2 versus 1/2 exact baseline. The baseline really fired the hook despite the terminal write being refused and the saved record remaining nonterminal. Normal saved completion still notifies. Full suite, native inference and actual promotion NOT RUN; AUTO authority unchanged.

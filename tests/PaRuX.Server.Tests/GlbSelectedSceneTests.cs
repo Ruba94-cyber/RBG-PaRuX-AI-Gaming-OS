@@ -186,18 +186,59 @@ public sealed class GlbSelectedSceneTests
         Assert.Equal(1, GlbMeshConverter.ParseGlb(source).TriangleCount);
     }
 
-    private static byte[] MakeGlb(string scenes, string nodes, string primitive = "", string extraMesh = "")
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Selected_sparse_accessors_do_not_certify_the_unmodified_base_geometry(bool sparsePosition)
     {
+        byte[] source = MakeGlb(""" "scenes":[{"nodes":[0]}], """, """ "nodes":[{"mesh":0}], """,
+            sparsePosition: sparsePosition, sparseIndex: !sparsePosition);
+        byte[] unchanged = source.ToArray();
+        Assert.Throws<InvalidDataException>(() => LocalGlbPreview.Read(source));
+        Assert.Throws<InvalidDataException>(() => GlbMeshConverter.ParseGlb(source));
+        Assert.Equal(unchanged, source);
+    }
+
+    [Theory]
+    [InlineData(4, 2)]
+    [InlineData(4, 4)]
+    [InlineData(5, 2)]
+    [InlineData(6, 2)]
+    public void A_selected_incomplete_primitive_cannot_be_truncated_or_omitted(int mode, int indices)
+    {
+        byte[] source = MakeGlb(""" "scenes":[{"nodes":[0,1]}], """, """ "nodes":[{"mesh":0},{"mesh":1}], """,
+            ",\"mode\":" + mode, extraMesh: """,{"primitives":[{"attributes":{"POSITION":0}}]}""", indexCount: indices);
+        Assert.Throws<InvalidDataException>(() => LocalGlbPreview.Read(source));
+        Assert.Throws<InvalidDataException>(() => GlbMeshConverter.ParseGlb(source));
+    }
+
+    [Fact]
+    public void Converter_ignores_an_unselected_sparse_index_for_the_selected_plain_primitive()
+    {
+        byte[] source = MakeGlb(""" "scene":0,"scenes":[{"nodes":[1]},{"nodes":[0]}], """,
+            """ "nodes":[{"mesh":0},{"mesh":1}], """,
+            extraMesh: """,{"primitives":[{"attributes":{"POSITION":0}}]}""", sparseIndex: true);
+        Assert.Equal(1, GlbMeshConverter.ParseGlb(source).TriangleCount);
+    }
+
+    private static byte[] MakeGlb(string scenes, string nodes, string primitive = "", string extraMesh = "",
+        int indexCount = 3, bool sparsePosition = false, bool sparseIndex = false)
+    {
+        const string sparse = ""","sparse":{"count":1,"indices":{"bufferView":2,"componentType":5123},"values":{"bufferView":3}}""";
+        int binaryLength = sparseIndex || sparsePosition ? 60 : 44;
+        string extraViews = binaryLength == 60
+            ? """,{"buffer":0,"byteOffset":44,"byteLength":2},{"buffer":0,"byteOffset":48,"byteLength":12}"""
+            : "";
         byte[] json = Encoding.UTF8.GetBytes($$"""
             {"asset":{"version":"2.0"},{{scenes}}{{nodes}}
             "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1{{primitive}}}]}{{extraMesh}}],
-            "buffers":[{"byteLength":44}],"bufferViews":[{"buffer":0,"byteLength":36},
-            {"buffer":0,"byteOffset":36,"byteLength":6}],
-            "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
-            {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]}
+            "buffers":[{"byteLength":{{binaryLength}}}],"bufferViews":[{"buffer":0,"byteLength":36},
+            {"buffer":0,"byteOffset":36,"byteLength":{{indexCount * 2}}}{{extraViews}}],
+            "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"{{(sparsePosition ? sparse : "")}}},
+            {"bufferView":1,"componentType":5123,"count":{{indexCount}},"type":"SCALAR"{{(sparseIndex ? sparse : "")}}}]}
             """);
         int jsonLength = (json.Length + 3) & ~3;
-        byte[] result = new byte[28 + jsonLength + 44];
+        byte[] result = new byte[28 + jsonLength + binaryLength];
         void Word(int at, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(at), value);
         Word(0, GlbMeshConverter.GlbMagic);
         Word(4, 2);
@@ -207,13 +248,20 @@ public sealed class GlbSelectedSceneTests
         result.AsSpan(20, jsonLength).Fill(0x20);
         json.CopyTo(result.AsSpan(20));
         int bin = 20 + jsonLength;
-        Word(bin, 44);
+        Word(bin, (uint)binaryLength);
         Word(bin + 4, GlbMeshConverter.ChunkTypeBin);
         int start = bin + 8;
         BinaryPrimitives.WriteSingleLittleEndian(result.AsSpan(start + 12), 1f);
         BinaryPrimitives.WriteSingleLittleEndian(result.AsSpan(start + 28), 1f);
         BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(start + 38), 1);
         BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(start + 40), 2);
+        if (binaryLength == 60)
+        {
+            // Patch vertex (or index) 1. Its replacement position is (2, 0, 0);
+            // for the scalar fixture the first unsigned short lowers index 1 to 0.
+            BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(start + 44), 1);
+            BinaryPrimitives.WriteSingleLittleEndian(result.AsSpan(start + 48), 2f);
+        }
         return result;
     }
 }
