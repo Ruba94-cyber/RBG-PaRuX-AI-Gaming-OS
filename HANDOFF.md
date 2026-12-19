@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-16: dispatch completion policy only after the terminal summary is saved
+
+Exact linked job service and actual JSON summary store with inert evidence/runtime passed 2/2 versus 1/2 exact baseline. The baseline really fired the hook despite the terminal write being refused and the saved record remaining nonterminal. Normal saved completion still notifies. Full suite, native inference and actual promotion NOT RUN; AUTO authority unchanged.
+
+Base `3fd570b`.
+
 ## 2026-12-19 — BIC-05: do not certify replies with unrepresentable alternate output
 
 Linked actual native Ollama translator/pump and tool proposal paths passed 117/117 versus 110/117 on the exact baseline. Seven added cases refuse malformed or substantive alternate output before publishing the affected frame or success receipt. Provider, real clients, live inference and native Windows NOT RUN.

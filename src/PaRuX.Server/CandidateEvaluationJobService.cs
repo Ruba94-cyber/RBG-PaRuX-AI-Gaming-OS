@@ -523,7 +523,9 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
                 await pendingCallbacks.ConfigureAwait(false);
                 lock (_gate) FinishJobLocked();
             }
-            if (pendingCallbacks is null && job.ColdPublication is null) NotifyCompleted(job, status);
+            // The local runner outcome is provisional. Finalization may refuse
+            // the terminal receipt and clear eligibility if history cannot save.
+            if (pendingCallbacks is null && job.ColdPublication is null) NotifyCompleted(job);
         }
 
         void FinishJobLocked()
@@ -574,9 +576,9 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
     internal static bool ShouldNotifyCompleted(string status, string? capability, bool evaluationOnly = false) =>
         !evaluationOnly && status == "Completed" && capability == CandidateGeneralChatQualitySuite.Capability;
 
-    private void NotifyCompleted(Job job, string status)
+    private void NotifyCompleted(Job job)
     {
-        if (_onCompleted is null || !ShouldNotifyCompleted(status, job.Capability, job.EvaluationOnly) ||
+        if (_onCompleted is null || !ShouldNotifyCompleted(job.Status, job.Capability, job.EvaluationOnly) ||
             _stopping.IsCancellationRequested || _isGamingActive?.Invoke() == true) return;
         string key = job.CandidateKey, file = job.ManagedFileName;
         // Off the job task: stopping the service must not wait for a policy-driven model switch, which has its own

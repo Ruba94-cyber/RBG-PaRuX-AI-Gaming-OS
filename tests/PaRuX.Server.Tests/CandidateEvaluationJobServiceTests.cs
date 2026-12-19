@@ -978,6 +978,66 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
         Assert.Equal(0, hookCalls);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task General_chat_notifies_policy_only_after_the_completed_summary_survives_storage(bool failTerminalSave)
+    {
+        var quality = new ProfiledFakeQuality(async (_, _, ct) =>
+        {
+            CandidateEvidenceIdentity identity = (await _evidence.TryCaptureSnapshotAsync(_candidate.Key, "model.gguf", ct))!;
+            CandidateQualityEvidence record = CandidateEvidenceServiceTests.GeneralChatQuality(identity);
+            bool committed = await _evidence.TryCommitQualityAsync(record, ct);
+            return new("Completed", committed, record, record.InvocationId);
+        });
+        var performance = new ProfiledFakePerformance(async ct =>
+        {
+            CandidateEvidenceIdentity identity = (await _evidence.TryCaptureSnapshotAsync(_candidate.Key, "model.gguf", ct))!;
+            CandidatePerformanceEvidence record = CandidateEvidenceServiceTests.Performance(identity);
+            bool committed = await _evidence.TryCommitPerformanceAsync(record, ct);
+            return new("Completed", committed, record);
+        });
+        var notified = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Only the terminal write contains CompletedUtc. Preserve the valid
+        // earlier phase when the actual ledger rejects that invalid clock kind.
+        DateTime JobClock() => failTerminalSave && _jobStore.Load().Any(saved =>
+                saved.Phase == "Eligibility" && saved.Eligibility is not null)
+            ? DateTime.SpecifyKind(_now, DateTimeKind.Unspecified) : _now;
+        using var jobs = new CandidateEvaluationJobService(_catalog, _evidence, quality, performance,
+            default, () => false, JobClock, _jobStore,
+            onCompleted: (_, _, _) => { notified.TrySetResult(); return Task.CompletedTask; });
+        string id = Assert.IsType<string>(jobs.TryStart(_candidate.Key, "model.gguf", default,
+            CandidateEvaluationScope.GeneralChatQualityProfileId, FixturePin).JobId);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        if (!failTerminalSave)
+        {
+            await notified.Task.WaitAsync(timeout.Token);
+            Assert.Equal("Completed", Assert.Single(_jobStore.Load()).Status);
+            return;
+        }
+
+        for (;;)
+        {
+            try { _ = jobs.Get(id); }
+            catch (InvalidDataException) { break; }
+            await Task.Delay(10, timeout.Token);
+        }
+        CandidateEvaluationJobStatus saved = Assert.Single(_jobStore.Load());
+        Assert.Null(saved.CompletedUtc);
+        Assert.Equal("Eligibility", saved.Phase);
+        await Assert.ThrowsAsync<TimeoutException>(() => notified.Task.WaitAsync(TimeSpan.FromMilliseconds(250)));
+    }
+
+    private sealed class ProfiledFakePerformance(
+        Func<CancellationToken, Task<CandidateTextPerformanceRunResult>> run) : IProfiledCandidateTextPerformanceRunner
+    {
+        public Task<CandidateTextPerformanceRunResult> RunAsync(string key, string file, CancellationToken ct) => run(ct);
+        public Task<CandidateTextPerformanceRunResult> RunProfileAsync(string key, string file, string profile,
+            CancellationToken ct) => run(ct);
+        public Task<CandidateTextPerformanceRunResult> RunReviewedProfileAsync(string key, string file, string profile,
+            CandidateEvaluationReviewedPublisherPin pin, CancellationToken ct) => run(ct);
+    }
+
     private sealed class ProfiledFakeQuality : IProfiledCandidateTextQualityRunner
     {
         private readonly Func<string, string, CancellationToken, Task<CandidateTextQualityRunResult>> _run;
