@@ -598,12 +598,24 @@ internal static class ChatVideoRangePolicy
     }
 
     internal static ChatVideoRange? CenterSelectionOnFrameMark(TimeSpan duration, ChatVideoRange? selected,
-        string? mark)
+        string? mark) => ResolveFramePreviewPosition(duration, mark) is { } frame
+        ? CenterSelectionAtMillisecond(duration, selected, frame) : null;
+
+    internal static ChatVideoRange? CenterSelectionOnPlayhead(TimeSpan duration, ChatVideoRange? selected,
+        TimeSpan playhead)
+    {
+        if (playhead < TimeSpan.Zero || playhead >= duration) return null;
+        // Match Set start and the typed frame marker's displayed millisecond.
+        var position = TimeSpan.FromTicks(playhead.Ticks - playhead.Ticks % TimeSpan.TicksPerMillisecond);
+        return CenterSelectionAtMillisecond(duration, selected, position);
+    }
+
+    private static ChatVideoRange? CenterSelectionAtMillisecond(TimeSpan duration, ChatVideoRange? selected,
+        TimeSpan frame)
     {
         if (selected is not { } range || Resolve(duration, range.Start, range.End) is null
             || range.Start.Ticks % TimeSpan.TicksPerMillisecond != 0
-            || range.End.Ticks % TimeSpan.TicksPerMillisecond != 0
-            || ResolveFramePreviewPosition(duration, mark) is not { } frame)
+            || range.End.Ticks % TimeSpan.TicksPerMillisecond != 0)
             return null;
 
         long lengthMs = range.Length.Ticks / TimeSpan.TicksPerMillisecond;

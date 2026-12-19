@@ -450,6 +450,11 @@ public sealed partial class ChatView
             AutomationProperties.SetHelpText(moveSelectionEnd, T(
                 "Move both marks together so the selection ends at the current position. Clip length stays the same.",
                 "Sposta insieme inizio e fine così la selezione termina alla posizione corrente. La durata non cambia."));
+            var moveSelectionMiddle = VideoReviewButton(T("Center selection on playhead", "Centra la selezione sulla posizione corrente"));
+            AutomationProperties.SetAutomationId(moveSelectionMiddle, "Chat_VideoRange_MoveSelectionMiddle");
+            AutomationProperties.SetHelpText(moveSelectionMiddle, T(
+                "Move both marks around the displayed playhead position without changing duration or the frame mark.",
+                "Sposta inizio e fine attorno alla posizione corrente visualizzata senza cambiare durata o marcatore del fotogramma."));
             var shiftSeconds = new TextBox
             {
                 Header = T("Move selection by (seconds)", "Sposta la selezione di (secondi)"),
@@ -523,6 +528,7 @@ public sealed partial class ChatView
             content.Children.Add(applyLengthAroundMiddle);
             content.Children.Add(moveSelection);
             content.Children.Add(moveSelectionEnd);
+            content.Children.Add(moveSelectionMiddle);
             content.Children.Add(shiftSeconds);
             content.Children.Add(shiftSelection);
             content.Children.Add(removeAudio);
@@ -666,18 +672,16 @@ public sealed partial class ChatView
                 if (!PrepareCalculatedRange(range)) return;
                 SetRangeMarks(range);
             };
-            moveSelection.Click += (_, _) => AlignSelectionToPlayhead(false);
-            moveSelectionEnd.Click += (_, _) => AlignSelectionToPlayhead(true);
-            void AlignSelectionToPlayhead(bool alignEnd)
+            moveSelection.Click += (_, _) => AlignSelectionToPlayhead(moveSelection, ChatVideoRangePolicy.MoveSelectionToPlayhead);
+            moveSelectionEnd.Click += (_, _) => AlignSelectionToPlayhead(moveSelectionEnd, ChatVideoRangePolicy.MoveSelectionEndToPlayhead);
+            moveSelectionMiddle.Click += (_, _) => AlignSelectionToPlayhead(moveSelectionMiddle, ChatVideoRangePolicy.CenterSelectionOnPlayhead);
+            void AlignSelectionToPlayhead(Button action, Func<TimeSpan, ChatVideoRange?, TimeSpan, ChatVideoRange?> propose)
             {
-                var action = alignEnd ? moveSelectionEnd : moveSelection;
                 TimeSpan reviewedDuration = duration;
                 var selected = ReadRange();
                 bool Current() => OwnsSeekControls() && action.IsEnabled && duration == reviewedDuration && ReadRange() == selected;
                 if (selected is null || ReadReviewedPlayhead(reviewedDuration, Current) is not { } playhead) return;
-                var proposal = alignEnd
-                    ? ChatVideoRangePolicy.MoveSelectionEndToPlayhead(reviewedDuration, selected, playhead)
-                    : ChatVideoRangePolicy.MoveSelectionToPlayhead(reviewedDuration, selected, playhead);
+                var proposal = propose(reviewedDuration, selected, playhead);
                 if (proposal is not { } moved)
                 {
                     status.Text = T("The full selection does not fit here. Both marks are unchanged.",
@@ -1012,7 +1016,7 @@ public sealed partial class ChatView
                 setStartFromFrame.IsEnabled = setEndFromFrame.IsEnabled = false;
                 removeAudio.IsEnabled = frameField.IsEnabled = markFrame.IsEnabled = wholeVideo.IsEnabled = false;
                 clipLength.IsEnabled = applyLength.IsEnabled = applyLengthToStart.IsEnabled = applyLengthAroundMiddle.IsEnabled
-                    = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = false;
+                    = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = moveSelectionMiddle.IsEnabled = false;
                 shiftSeconds.IsEnabled = shiftSelection.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 status.Text = T("This video could not be decoded locally.", "Non è stato possibile decodificare questo video in locale.");
@@ -1286,7 +1290,7 @@ public sealed partial class ChatView
                     player.Pause();
                 }
                 ChatVideoRange? selected = ReadRange();
-                moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = selected.HasValue;
+                moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = moveSelectionMiddle.IsEnabled = selected.HasValue;
                 dialog.IsPrimaryButtonEnabled = canExportSource && selected is { } range && ChatVideoRangePolicy.CanExport(range)
                     && CanSaveCopy();
                 removeAudio.IsEnabled = dialog.IsPrimaryButtonEnabled;
@@ -1315,7 +1319,7 @@ public sealed partial class ChatView
                 setStartFromFrame.IsEnabled = setEndFromFrame.IsEnabled = false;
                 removeAudio.IsEnabled = frameField.IsEnabled = markFrame.IsEnabled = wholeVideo.IsEnabled = false;
                 clipLength.IsEnabled = applyLength.IsEnabled = applyLengthToStart.IsEnabled = applyLengthAroundMiddle.IsEnabled
-                    = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = false;
+                    = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = moveSelectionMiddle.IsEnabled = false;
                 shiftSeconds.IsEnabled = shiftSelection.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 if (!closed)

@@ -156,6 +156,51 @@ public sealed class ChatVideoMoveSelectionTests
         Assert.Null(ChatVideoRangePolicy.ResolveClipRequest(TimeSpan.FromMinutes(10), centered, removeAudio: false));
     }
 
+    [Theory]
+    [InlineData(1500, 0, 400, 1300, 1700)]
+    [InlineData(1500, 9999, 401, 1299, 1700)]
+    [InlineData(200, 9999, 401, 0, 401)]
+    [InlineData(5800, 0, 401, 5599, 6000)]
+    public void Playhead_centering_preserves_length_using_the_displayed_position(int milliseconds, int ticks,
+        int length, int start, int end)
+    {
+        var original = new ChatVideoRange(Ms(3000), Ms(3000 + length));
+        var moved = CenterPlayhead(Ms(6000), original, Ms(milliseconds) + TimeSpan.FromTicks(ticks));
+        Assert.Equal(new ChatVideoRange(Ms(start), Ms(end)), moved);
+        Assert.Equal(original.Length, moved!.Value.Length);
+    }
+
+    [Fact]
+    public void Playhead_centering_refuses_unfittable_or_unreviewable_positions()
+    {
+        var original = new ChatVideoRange(Ms(3000), Ms(3401));
+        foreach (var target in new[] { TimeSpan.FromTicks(-1), Ms(199), Ms(5801), Ms(6000), TimeSpan.MaxValue })
+            Assert.Null(CenterPlayhead(Ms(6000), original, target));
+        Assert.Null(CenterPlayhead(Ms(6000), null, Ms(2000)));
+        Assert.Null(CenterPlayhead(Ms(6000), original with { Start = Ms(3000) + TimeSpan.FromTicks(1) }, Ms(2000)));
+        Assert.Null(CenterPlayhead(TimeSpan.MaxValue, original, Ms(2000)));
+    }
+
+    private static ChatVideoRange? CenterPlayhead(TimeSpan duration, ChatVideoRange? selected, TimeSpan playhead) =>
+        ChatVideoRangePolicy.CenterSelectionOnPlayhead(duration, selected, playhead);
+
+    [Fact]
+    public void Playhead_centering_uses_the_owned_review_and_does_not_change_the_frame_marker_or_save()
+    {
+        string view = ReadViewSource();
+        Assert.Contains("content.Children.Add(moveSelectionMiddle);", view);
+        Assert.Contains("moveSelectionMiddle.Click += (_, _) => AlignSelectionToPlayhead(moveSelectionMiddle, ChatVideoRangePolicy.CenterSelectionOnPlayhead);", view);
+        int start = view.IndexOf("void AlignSelectionToPlayhead", StringComparison.Ordinal);
+        string handler = view[start..view.IndexOf("shiftSeconds.TextChanged", start, StringComparison.Ordinal)];
+        Assert.Contains("OwnsSeekControls() && action.IsEnabled", handler);
+        Assert.Contains("ReadReviewedPlayhead(reviewedDuration, Current)", handler);
+        Assert.Contains("!Current() || !PrepareCalculatedRange(moved) || !Current()", handler);
+        Assert.Contains("SetRangeMarks(moved);", handler);
+        Assert.DoesNotContain("frameField", handler);
+        Assert.DoesNotContain("Export", handler);
+        Assert.DoesNotContain("SeekToPosition", handler);
+    }
+
     [Fact]
     public void Frame_centering_control_updates_both_marks_without_seeking_or_saving()
     {

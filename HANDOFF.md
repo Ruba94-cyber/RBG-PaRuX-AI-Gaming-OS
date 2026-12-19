@@ -1,3 +1,9 @@
+## 2026-12-19 — Normal Chat video: center the selection on the current playhead
+
+Actual range and path helper with focused source-wiring checks passed 38/38 versus 33/38 with the equivalent unchanged-base harness. If the full range does not fit, the marks remain unchanged. Actual WinUI, player, media export and full build NOT RUN.
+
+Base `c9c2d42`.
+
 ## 2026-12-19 — Media catalogue: reconcile redundant selected checkpoint identity claims
 
 The exact checkpoint resolver passed 37/37 linked cases versus 31/37 on the unchanged base with inert HTTP and a recorded publisher fixture. Hugging Face's official client distinguishes Git blob OID from LFS OID; only the nested LFS OID is compared. Live publisher, download, runtime, native Windows and full build NOT RUN.
