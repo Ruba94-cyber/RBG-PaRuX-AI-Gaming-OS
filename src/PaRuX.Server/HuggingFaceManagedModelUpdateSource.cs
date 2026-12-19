@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -13,6 +14,7 @@ namespace PaRuX.Server;
 /// </summary>
 public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
 {
+    private const int MaximumSnapshotBytes = 6 * 1024 * 1024;
     private static readonly HttpClient SharedHttp = CreateHttp();
     private readonly ManagedModelInfo _model;
     private readonly ManagedModelRevisionStore _revisions;
@@ -221,13 +223,37 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
     private async Task<Snapshot> GetSnapshotAsync(string repoId,
         RuntimeDependencyInternetAdmission admission, CancellationToken ct)
     {
-        string url = "https://huggingface.co/api/models/" + repoId + "?blobs=true";
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        var uri = new Uri("https://huggingface.co/api/models/" + repoId + "?blobs=true");
+        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
         request.Headers.UserAgent.ParseAdd("PaRuX-ModelUpdate/1.0");
-        using HttpResponseMessage response = await admission.Start(() => _http.SendAsync(request, ct)).ConfigureAwait(false);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (_http.Timeout != Timeout.InfiniteTimeSpan) budget.CancelAfter(_http.Timeout);
+        using HttpResponseMessage response = await admission.Start(() =>
+            _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token)).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
-        await using Stream stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        HfInfo? info = await JsonSerializer.DeserializeAsync<HfInfo>(stream, JsonOptions, ct).ConfigureAwait(false);
+        if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.Contains("Content-Range")
+            || response.RequestMessage?.RequestUri is { } finalUri && finalUri != uri)
+            throw new InvalidDataException("A whole publisher metadata response is required for update review.");
+        long? advertisedLength = response.Content.Headers.ContentLength;
+        if (advertisedLength > MaximumSnapshotBytes)
+            throw new InvalidDataException("The publisher metadata exceeds the update review limit.");
+
+        await using Stream stream = await response.Content.ReadAsStreamAsync(budget.Token).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        byte[] chunk = new byte[32 * 1024];
+        while (true)
+        {
+            int read = await stream.ReadAsync(chunk.AsMemory(0, Math.Min(chunk.Length,
+                MaximumSnapshotBytes + 1 - (int)buffer.Length)), budget.Token).ConfigureAwait(false);
+            if (read == 0) break;
+            if (buffer.Length > MaximumSnapshotBytes - read)
+                throw new InvalidDataException("The publisher metadata exceeds the update review limit.");
+            buffer.Write(chunk, 0, read);
+        }
+        if (advertisedLength.HasValue && advertisedLength.Value != buffer.Length)
+            throw new InvalidDataException("The publisher metadata length could not be verified.");
+        buffer.Position = 0;
+        HfInfo? info = await JsonSerializer.DeserializeAsync<HfInfo>(buffer, JsonOptions, budget.Token).ConfigureAwait(false);
         if (info == null) throw new InvalidDataException("Hugging Face returned empty model metadata.");
 
         var files = (info.Siblings ?? new())
@@ -293,7 +319,7 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
 
     private static HttpClient CreateHttp()
     {
-        var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMinutes(5) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("PaRuX-ModelUpdate/1.0");
         return http;
     }

@@ -97,6 +97,56 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         Assert.Contains("unreadable", result.Message);
     }
 
+    [Theory]
+    [InlineData("partial", false)]
+    [InlineData("range", false)]
+    [InlineData("changed endpoint", false)]
+    [InlineData("wrong length", false)]
+    [InlineData("declared oversized", false)]
+    [InlineData("unknown oversized", false)]
+    [InlineData("whole", true)]
+    public async Task Managed_update_admits_only_whole_bounded_publisher_metadata(string scenario, bool offered)
+    {
+        byte[] installed = Encoding.UTF8.GetBytes("installed fixture");
+        ManagedModelInfo model = WriteModel("model.gguf", installed);
+        string json = Json(RevisionB, model.FileName, new string('c', 64));
+        var revisions = new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json"));
+        using var http = new HttpClient(new SnapshotHandler(scenario, json));
+        var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http, _internet);
+
+        if (offered)
+            Assert.True((await source.CheckAsync(default)).UpdateAvailable);
+        else
+            await Assert.ThrowsAsync<InvalidDataException>(() => source.CheckAsync(default));
+        Assert.Equal(offered, revisions.Find(model.FileName, model.RepoId!) is not null);
+    }
+
+    private sealed class SnapshotHandler(string scenario, string json) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            HttpContent content = scenario == "unknown oversized"
+                ? new StreamContent(new NonSeekableSnapshot(Encoding.UTF8.GetBytes(json.PadRight(6 * 1024 * 1024 + 8))))
+                : new StringContent(json, Encoding.UTF8, "application/json");
+            if (scenario == "range") content.Headers.ContentRange = new(0, json.Length - 1, json.Length + 1);
+            if (scenario == "wrong length") content.Headers.ContentLength = json.Length + 1;
+            if (scenario == "declared oversized") content.Headers.ContentLength = 6 * 1024 * 1024 + 1;
+            return Task.FromResult(new HttpResponseMessage(
+                scenario == "partial" ? HttpStatusCode.PartialContent : HttpStatusCode.OK)
+            {
+                RequestMessage = scenario == "changed endpoint"
+                    ? new HttpRequestMessage(HttpMethod.Get, new Uri(request.RequestUri!, "/api/models/other/repo"))
+                    : request,
+                Content = content
+            });
+        }
+    }
+
+    private sealed class NonSeekableSnapshot(byte[] data) : MemoryStream(data)
+    {
+        public override bool CanSeek => false;
+    }
+
     [Fact]
     public async Task Matching_lfs_sha_is_current_even_when_repo_revision_is_new()
     {
