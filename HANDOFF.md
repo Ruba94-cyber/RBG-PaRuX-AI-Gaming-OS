@@ -1,3 +1,9 @@
+## 2026-12-19 — Keep distinct HTML body sections when indexing mixed EML
+
+The actual EML and HTML extractors, production extraction sink and linked xUnit cases passed 7/7 versus 4/7 on the exact original baseline. The focused run covers multipart alternatives, nested forwarded details and existing delimiter and truncated-tail behavior. Attachment routing is unchanged. Standalone rescan is mapped to the new extractor version; real SQLite reindex and native Windows NOT RUN.
+
+Base `1feeee9`.
+
 ## 2026-12-19 — Keep raw controller siblings available after a read failure
 
 Actual linked navigator, mapping and edge policy with inert Windows readers passed 6/6 versus 1/6 on the original baseline. The raw-pad xUnit and wiring replay passed 33/33; the isolated compiler reported framework-reference compatibility warnings. No game, Playnite, WinUI or physical controller was exercised. Native Windows NOT RUN.

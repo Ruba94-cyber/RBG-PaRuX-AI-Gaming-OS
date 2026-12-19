@@ -15,17 +15,35 @@ internal sealed class EmailExtractor : StreamExtractor
 
     internal const string PriorAttachmentName = "eml-visible-attachments-v2";
     internal const string PriorMultipartBoundaryName = "eml-visible-attachments-v3";
-    internal const string CurrentName = "eml-visible-attachments-v4";
+    internal const string PriorBoundaryLineName = "eml-visible-attachments-v4";
+    internal const string CurrentName = "eml-visible-attachments-v5";
     public override string Name => CurrentName;
     protected override IReadOnlySet<string> Extensions => Exts;
 
     private sealed class Parsed
     {
         public List<(string Name, string Value)> Headers = new();
-        public StringBuilder Plain = new();
-        public StringBuilder Html = new();
         public List<string> Attachments = new();
         public List<(string Name, byte[] Data)> AttachmentData = new();
+    }
+
+    private sealed class BodyParts
+    {
+        public readonly List<(bool Html, string Text)> Parts = new();
+        public int Preference;
+
+        public void Add(bool html, string text, bool authored)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            Parts.Add((html, text));
+            if (authored) Preference = Math.Max(Preference, html ? 1 : 2);
+        }
+
+        public void Append(BodyParts other)
+        {
+            Parts.AddRange(other.Parts);
+            Preference = Math.Max(Preference, other.Preference);
+        }
     }
 
     public override void Read(Stream stream, string fileName, ExtractionSink sink)
@@ -41,17 +59,34 @@ internal sealed class EmailExtractor : StreamExtractor
         { sink.Note = "Not an RFC 5322 message."; return; }
 
         var parsed = new Parsed();
-        Parse(raw, 0, parsed, sink, true);
+        var messageBody = new BodyParts();
+        Parse(raw, 0, parsed, messageBody, sink, true);
 
         sink.Section("headers");
         foreach (string want in new[] { "From", "To", "Cc", "Subject", "Date" })
             foreach (var h in parsed.Headers.Where(h => h.Name.Equals(want, StringComparison.OrdinalIgnoreCase)))
                 sink.Line(want + HeaderGloss(want) + ": " + DecodeWords(h.Value));
-        sink.Section("body");
-        string body = parsed.Plain.Length > 0 ? parsed.Plain.ToString() : "";
-        foreach (string l in body.Split('\n')) if (l.Trim().Length > 0) sink.Line(l.TrimEnd('\r'));
-        if (parsed.Plain.Length == 0 && parsed.Html.Length > 0)
-            HtmlExtractor.ReadHtml(new StringReader(parsed.Html.ToString()), sink, "body");
+        bool plainSection = false;
+        foreach (var (html, text) in messageBody.Parts)
+        {
+            sink.Ct.ThrowIfCancellationRequested();
+            if (sink.Exhausted) break;
+            if (html)
+            {
+                HtmlExtractor.ReadHtml(new StringReader(text), sink, "body");
+                plainSection = false;
+            }
+            else
+            {
+                if (!plainSection) sink.Section("body");
+                plainSection = true;
+                foreach (string line in text.Split('\n'))
+                {
+                    if (sink.Exhausted) break;
+                    if (!string.IsNullOrWhiteSpace(line)) sink.Line(line.TrimEnd('\r'));
+                }
+            }
+        }
         if (parsed.Attachments.Count > 0)
         {
             sink.Section("attachments");
@@ -97,7 +132,7 @@ internal sealed class EmailExtractor : StreamExtractor
         finally { try { Directory.Delete(dir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
     }
 
-    private static void Parse(string text, int depth, Parsed result, ExtractionSink sink, bool top)
+    private static void Parse(string text, int depth, Parsed result, BodyParts output, ExtractionSink sink, bool top)
     {
         sink.Ct.ThrowIfCancellationRequested();
         int split = text.IndexOf("\r\n\r\n", StringComparison.Ordinal), skip = 4;
@@ -117,7 +152,7 @@ internal sealed class EmailExtractor : StreamExtractor
         }
         if (top) result.Headers.AddRange(headers);
         else foreach (var h in headers.Where(h => h.Item1.Equals("Subject", StringComparison.OrdinalIgnoreCase) || h.Item1.Equals("From", StringComparison.OrdinalIgnoreCase)))
-            result.Plain.AppendLine("[" + h.Item1 + ": " + DecodeWords(h.Item2) + "]");
+            output.Add(false, "[" + h.Item1 + ": " + DecodeWords(h.Item2) + "]", authored: false);
 
         string H(string name) => headers.FirstOrDefault(h => h.Item1.Equals(name, StringComparison.OrdinalIgnoreCase)).Item2 ?? "";
         string ctype = H("Content-Type"), type = ctype.Split(';')[0].Trim().ToLowerInvariant();
@@ -128,10 +163,29 @@ internal sealed class EmailExtractor : StreamExtractor
 
         if (type.StartsWith("multipart/") && Param(ctype, "boundary") is string boundary && depth < 6)
         {
-            foreach (string part in SplitMultipart(body, boundary, sink.Ct)) Parse(part, depth + 1, result, sink, false);
+            if (type == "multipart/alternative")
+            {
+                // Plain and HTML are competing representations only inside
+                // this container. Do not let a plain mixed sibling suppress
+                // distinct authored HTML elsewhere in the message.
+                BodyParts? preferred = null;
+                foreach (string part in SplitMultipart(body, boundary, sink.Ct))
+                {
+                    var candidate = new BodyParts();
+                    Parse(part, depth + 1, result, candidate, sink, false);
+                    if (preferred is null || candidate.Preference > preferred.Preference)
+                        preferred = candidate;
+                }
+                if (preferred is not null) output.Append(preferred);
+            }
+            else
+            {
+                foreach (string part in SplitMultipart(body, boundary, sink.Ct))
+                    Parse(part, depth + 1, result, output, sink, false);
+            }
             return;
         }
-        if (type == "message/rfc822" && depth < 6) { Parse(body, depth + 1, result, sink, false); return; }
+        if (type == "message/rfc822" && depth < 6) { Parse(body, depth + 1, result, output, sink, false); return; }
 
         bool attachment = filename != null || disp.StartsWith("attachment", StringComparison.OrdinalIgnoreCase);
         byte[] bytes = Decode(body, H("Content-Transfer-Encoding"));
@@ -142,7 +196,7 @@ internal sealed class EmailExtractor : StreamExtractor
             return;
         }
         string decoded = Charset(Param(ctype, "charset")).GetString(bytes);
-        (type == "text/html" ? result.Html : result.Plain).AppendLine(decoded);
+        output.Add(type == "text/html", decoded, authored: true);
     }
 
     private static IEnumerable<string> SplitMultipart(string body, string boundary, CancellationToken ct)
