@@ -195,9 +195,10 @@ public static class PlayniteLauncherForegroundPolicy
         return !nativeGameActive && HasKnownNoGame(status?.Session);
     }
 
-    /// <summary>A cached idle value is not proof when the underlying process observation failed.</summary>
+    /// <summary>A cached idle value is not proof when the process observation failed or a game is still active.</summary>
     public static bool HasKnownNoGame(PlayniteSessionDto? session) =>
-        session is { ProcessSnapshotUnavailable: false, TrackedProcessCount: 0, State: "idle" or "disabled" };
+        session is { ProcessSnapshotUnavailable: false, TrackedProcessCount: 0, GameSessionActive: false,
+            State: "idle" or "disabled" } && string.IsNullOrEmpty(session.GameProcessName);
 }
 
 public enum PlayniteLauncherRequestDisposition

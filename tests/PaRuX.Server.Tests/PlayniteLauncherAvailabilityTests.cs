@@ -73,6 +73,33 @@ public sealed class PlayniteLauncherAvailabilityTests
         Assert.True(PlayniteLauncherForegroundPolicy.MayOpen(PlayniteLauncherAction.Settings, false, status));
     }
 
+    [Theory]
+    [InlineData("idle", true, null, false)]
+    [InlineData("disabled", true, null, false)]
+    [InlineData("idle", false, "example-game", false)]
+    [InlineData("disabled", false, "example-game", false)]
+    [InlineData("idle", false, null, true)]
+    [InlineData("disabled", false, "", true)]
+    public void No_game_requires_the_session_and_process_evidence_to_agree(
+        string state, bool active, string? processName, bool idle)
+    {
+        var status = Status(true, false, "desktop.exe", "fullscreen.exe");
+        status.ReviewedSwitchSupported = true;
+        status.Session.LauncherEpoch = Guid.NewGuid();
+        status.Session.PaRuXLaunchedPlaynite = true;
+        status.Session.LaunchedMode = PlayniteModes.Desktop;
+        status.Session.State = state;
+        status.Session.GameSessionActive = active;
+        status.Session.GameProcessName = processName;
+
+        Assert.Equal(idle, PlayniteLauncherForegroundPolicy.HasKnownNoGame(status.Session));
+        Assert.Equal(idle, PlayniteLauncherForegroundPolicy.MayOpen(PlayniteLauncherAction.Console, false, status));
+        Assert.Equal(idle, PlayniteLauncherForegroundPolicy.MayOpen(PlayniteLauncherAction.Desktop, false, status));
+        Assert.Equal(idle, PlayniteLauncherAvailability.FromStatus(status).CanSwitch);
+        Assert.Equal(idle, PlayniteLauncherAvailability.ReviewSwitch(status) is not null);
+        Assert.True(PlayniteLauncherForegroundPolicy.MayOpen(PlayniteLauncherAction.Settings, false, status));
+    }
+
     [Fact]
     public void Unknown_status_has_no_launch_or_switch_evidence()
     {

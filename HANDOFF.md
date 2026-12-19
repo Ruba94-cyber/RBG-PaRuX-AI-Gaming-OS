@@ -1,3 +1,9 @@
+## 2026-12-19 — Do not infer Playnite idle from a zero process count alone
+
+Actual linked Playnite Contracts and xUnit passed 28/28 versus 24/28 on the original baseline. The four contradictory session cases now refuse foreground and reviewed switch, while ordinary idle/disabled and explicit Settings remain available. No game, Playnite, process, TV, controller or native Windows run.
+
+Base `ff5f051`.
+
 ## 2026-12-19 — Skip Markdown list-item code fences in Read Aloud
 
 Actual production speech text preparer and xUnit replay passed 15/15 versus 11/15 on the exact original baseline. The fixtures cover unordered and ordered item fences, nested quote/list content, preserved surrounding prose and inline code. No voice routing, synthesis, device or native Windows run.
