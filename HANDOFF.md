@@ -1,3 +1,9 @@
+## 2026-12-19 — Keep existing Model Hub navigation within narrow layouts
+
+Actual extracted Start builder and measured panel with inert controls passed five arrangement and dispatch cases, and linked xUnit passed 11 more: 16/16 versus 13/16 on the exact original baseline. The EN/IT narrow layouts no longer overflow the last destination; existing order, targets, controls across resize and Corporate eligibility remain unchanged. No native WinUI, DPI or assistive technology was exercised.
+
+Base `32c1b3b`.
+
 ## 2026-12-19 — Refuse ambiguous Simple evaluation status and Stop replies
 
 Actual linked policies, reviewed wire reader, Contracts and inert responses passed 272/272 versus 264/272 on the original baseline. The canonical camel-case response qualifies the same result and unrelated extension metadata stays compatible. No authority, transport destination or Stop lifecycle changes. Native Windows and live Core NOT RUN.

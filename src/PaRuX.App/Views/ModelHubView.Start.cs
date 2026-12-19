@@ -100,13 +100,14 @@ namespace PaRuX.Views
             panel.Children.Add(_roleProfilePanel);
             if (!CorporateMode.IsActive) panel.Children.Add(BuildSimpleTrendingReview());
 
-            var more = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 4, 0, 0) };
+            var more = new MediaOutputActionPanel { Margin = new Thickness(0, 4, 0, 0) };
             more.Children.Add(new TextBlock
             {
                 Text = CorporateMode.IsActive
                     ? (it ? "Libreria:" : "Library:")
                     : it ? "Cerca altri modelli:" : "Browse more models:",
                 VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
                 Opacity = 0.78
             });
             foreach ((ModelHubTab tab, string en, string itLabel) in new[]
@@ -119,7 +120,12 @@ namespace PaRuX.Views
                 if (CorporateMode.IsActive && (tab == ModelHubTab.Media
                     || (tab == ModelHubTab.Downloads && !CorporateMode.ModelDownloadsAllowed))) continue;
                 ModelHubTab target = tab;
-                var button = new Button { Content = it ? itLabel : en };
+                string label = it ? itLabel : en;
+                var button = new Button
+                {
+                    Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap }
+                };
+                AutomationProperties.SetName(button, label);
                 AutomationProperties.SetAutomationId(button, "ModelHub_Start_Browse_" + tab);
                 button.Click += (_, _) => ShowHubTab(target);
                 more.Children.Add(button);

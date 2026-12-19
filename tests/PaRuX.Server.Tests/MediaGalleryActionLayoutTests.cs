@@ -77,6 +77,25 @@ public sealed class MediaGalleryActionLayoutTests
     }
 
     [Fact]
+    public void Model_Hub_Start_retains_the_existing_targets_in_a_measured_navigation_panel()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ModelHubView.Start.cs"));
+        int begin = view.IndexOf("var more = new", StringComparison.Ordinal);
+        int end = view.IndexOf("panel.Children.Add(more);", StringComparison.Ordinal);
+        Assert.True(begin >= 0 && end > begin);
+        string navigation = view[begin..end];
+        Assert.Contains("var more = new MediaOutputActionPanel", navigation);
+        Assert.Contains("Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap }", navigation);
+        Assert.Contains("AutomationProperties.SetName(button, label);", navigation);
+        Assert.Contains("button.Click += (_, _) => ShowHubTab(target);", navigation);
+        Assert.Contains("tab == ModelHubTab.Media", navigation);
+        Assert.Contains("tab == ModelHubTab.Downloads && !CorporateMode.ModelDownloadsAllowed", navigation);
+    }
+
+    [Fact]
     public void Create_result_actions_wrap_without_moving_or_replacing_action_buttons()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);
