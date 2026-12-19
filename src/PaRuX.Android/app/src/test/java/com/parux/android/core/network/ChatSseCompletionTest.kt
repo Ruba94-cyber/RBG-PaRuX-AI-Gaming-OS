@@ -111,6 +111,32 @@ class ChatSseCompletionTest {
         }
     }
 
+    @Test fun private_receipt_refuses_aliased_shared_markers_before_delivering_text() {
+        for (marker in listOf("PARUX_EVENT", "Parux_Event", """Parux_\u0065vent""")) {
+            val wire = "data: {\"$marker\":null,\"choices\":[{\"delta\":{\"content\":\"not private\"}}]}\n" +
+                "data: [DONE]\n"
+            var delivered = false
+            val result = wire.byteInputStream().use { source ->
+                readChatSse(source, { false }, incognito = true) { delivered = true; true }
+            }
+            assertEquals(marker, ChatSseCompletion.Failed, result)
+            assertFalse(marker, delivered)
+        }
+    }
+
+    @Test fun marker_alias_check_does_not_change_ordinary_frames_or_nested_private_data() {
+        val ordinary = "data: {\"Parux_Event\":null}\ndata: [DONE]\n"
+        val nestedPrivate = "data: {\"metadata\":{\"Parux_Event\":null}}\ndata: [DONE]\n"
+        for ((wire, privateMode) in listOf(ordinary to false, nestedPrivate to true)) {
+            var received = 0
+            val result = wire.byteInputStream().use { source ->
+                readChatSse(source, { false }, incognito = privateMode) { ++received; true }
+            }
+            assertEquals(ChatSseCompletion.Done, result)
+            assertEquals(1, received)
+        }
+    }
+
     @Test fun private_raw_local_frames_and_ordinary_router_frames_keep_their_terminals() {
         val privateFrames = "data: {\"choices\":[{\"delta\":{\"content\":\"local text\"}}]}\n" +
             "data: {\"choices\":[],\"usage\":{\"completion_tokens\":1}}\ndata: [DONE]\n"

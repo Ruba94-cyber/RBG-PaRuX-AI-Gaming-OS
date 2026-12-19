@@ -1,3 +1,9 @@
+## 2026-12-19 — Reject aliased shared routing in private Android streams
+
+The production Kotlin SSE reader passed 12/12 versus 11/12 on the exact parent. The new tests cover mixed case, JSON-decoded names, ordinary streams and unrelated nested properties. No paired phone, archive, actual network or Android UI acceptance: NOT RUN.
+
+Base `994315b`.
+
 ## 2026-12-19 — Refuse unrepresentable buffered Ollama choice channels
 
 The linked buffered Chat/Generate frame with usage, structured output and stream regressions passed 101/101 versus 92/101 on the original baseline. Ordinary buffered assistant and null or empty text placeholders remain compatible. Live Ollama SDK/provider, native runtime and Windows NOT RUN.

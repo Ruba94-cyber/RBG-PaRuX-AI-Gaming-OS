@@ -45,7 +45,8 @@ internal fun readChatSse(
             // Core's dedicated private route pumps raw local-runtime frames.
             // A shared routing/context event contradicts that receipt; never
             // deliver it or accept a later [DONE] as private success.
-            if (incognito && frame.containsKey("parux_event")) return ChatSseCompletion.Failed
+            if (incognito && frame.keys.any { it.equals("parux_event", ignoreCase = true) })
+                return ChatSseCompletion.Failed
             if (!acceptData(frame)) return ChatSseCompletion.ConsumerClosed
         }
     } catch (_: SseLineTooLong) {
