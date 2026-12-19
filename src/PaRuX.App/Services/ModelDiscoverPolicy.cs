@@ -1078,7 +1078,7 @@ public static class ModelDiscoverPolicy
         IEnumerable<ModelQuantChoice> choices, Func<long, DiscoverFit> estimateFit)
     {
         (ModelQuantChoice? Choice, DiscoverFit Fit) fallback = (null, DiscoverFit.Unknown);
-        foreach (ModelQuantChoice choice in choices.Where(c => c.Complete && c.SizeBytes > 0)
+        foreach (ModelQuantChoice choice in choices.Where(HasCompleteSearchFootprint)
             .OrderBy(c => string.Equals(c.Quantization, "Q4_K_M", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
             .ThenBy(c => c.SizeBytes)
             .ThenBy(c => c.Directory, StringComparer.Ordinal)
@@ -1092,6 +1092,24 @@ public static class ModelDiscoverPolicy
         // If no listed set is known runnable, keep the ordinary footprint and
         // its true Unknown/TooBig verdict. This is not a download-plan check.
         return fallback;
+    }
+
+    private static bool HasCompleteSearchFootprint(ModelQuantChoice choice)
+    {
+        if (!choice.Complete || choice.SizeBytes <= 0) return false;
+        if (!choice.IsSplit) return choice.PartCount == 1;
+        if (choice.PartCount < 2 || choice.FilePaths?.Count != choice.PartCount
+            || choice.PartSizeBytes is not { } sizes || sizes.Count != choice.PartCount) return false;
+
+        // A complete listing proves topology, not length. A shard can be listed
+        // without size metadata, leaving a positive subtotal that understates fit.
+        long remaining = choice.SizeBytes;
+        foreach (long size in sizes)
+        {
+            if (size <= 0 || size > remaining) return false;
+            remaining -= size;
+        }
+        return remaining == 0;
     }
 
     /// <summary>

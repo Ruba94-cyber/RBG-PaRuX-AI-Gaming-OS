@@ -1827,6 +1827,68 @@ public sealed class ModelDiscoverPolicyTests
         Assert.Equal(prefersQ4 ? preferredFit : alternateFit, fit);
     }
 
+    [Theory]
+    [InlineData(0, "Q3_K_M", 6)]
+    [InlineData(4, "Q4_K_M", 8)]
+    public void Online_browse_does_not_estimate_a_partial_sum_from_the_real_split_planner(
+        long secondPartGiB, string expectedQuant, long expectedGiB)
+    {
+        var choices = PaRuX.Server.ModelDownloadPlanner.BuildQuantChoices(
+        [
+            new("weights-Q4_K_M-00001-of-00002.gguf", 4 * GiB, null),
+            new("weights-Q4_K_M-00002-of-00002.gguf", secondPartGiB * GiB, null),
+            new("weights-Q3_K_M.gguf", 6 * GiB, null)
+        ]);
+        Assert.True(Assert.Single(choices, choice => choice.IsSplit).Complete);
+
+        var estimates = new List<long>();
+        var (choice, fit) = ModelDiscoverPolicy.ChooseSearchFootprint(choices, size =>
+        {
+            estimates.Add(size);
+            return DiscoverFit.RunsFast;
+        });
+
+        Assert.Equal(expectedQuant, choice!.Quantization);
+        Assert.Equal(expectedGiB * GiB, Assert.Single(estimates));
+        Assert.Equal(DiscoverFit.RunsFast, fit);
+    }
+
+    [Theory]
+    [InlineData("missing-sizes")]
+    [InlineData("missing-member")]
+    [InlineData("larger-than-total")]
+    [InlineData("smaller-than-total")]
+    [InlineData("negative")]
+    [InlineData("overflow")]
+    [InlineData("split-disagrees-with-part-count")]
+    public void Online_browse_cannot_estimate_an_unaccounted_split_footprint(string shape)
+    {
+        var split = new ModelQuantChoice
+        {
+            IsSplit = true,
+            Complete = true,
+            PartCount = 2,
+            FilePaths = ["weights-00001-of-00002.gguf", "weights-00002-of-00002.gguf"],
+            PartSizeBytes = [4 * GiB, 4 * GiB],
+            SizeBytes = 8 * GiB
+        };
+        switch (shape)
+        {
+            case "missing-sizes": split.PartSizeBytes.Clear(); break;
+            case "missing-member": split.FilePaths.RemoveAt(1); break;
+            case "larger-than-total": split.PartSizeBytes[1]++; break;
+            case "smaller-than-total": split.PartSizeBytes[1]--; break;
+            case "negative": split.PartSizeBytes[1] = -1; break;
+            case "overflow": split.PartSizeBytes[1] = long.MaxValue; break;
+            case "split-disagrees-with-part-count": split.IsSplit = false; break;
+        }
+
+        var (choice, fit) = ModelDiscoverPolicy.ChooseSearchFootprint([split],
+            _ => throw new InvalidOperationException("No fit estimate should be requested."));
+        Assert.Null(choice);
+        Assert.Equal(DiscoverFit.Unknown, fit);
+    }
+
     [Fact]
     public void Online_browse_applies_the_shared_estimator_to_each_listed_footprint()
     {

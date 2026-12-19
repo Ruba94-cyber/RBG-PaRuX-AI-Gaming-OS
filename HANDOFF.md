@@ -1,3 +1,9 @@
+## 2026-12-19 — Do not estimate split model fit from a partial byte sum
+
+The actual managed planner and Discover policy plus wiring passed 313/313 versus 305/313 on the original baseline. Valid complete split Q4 sets retain their priority; malformed or unknown totals cannot receive an estimated fit. No provider, transfer, authority or platform acceptance. Native Windows NOT RUN.
+
+Base `613f688`.
+
 ## 2026-12-19 — Require unambiguous buffered reply members before applying paid usage
 
 Actual compiled response reader and inert HTTP responses passed 7/7 versus 3/7 on the exact parent. Only exact paid usage is withheld; normal reply text, the nonpaid path and nested extension metadata remain independent. Actual provider, credentials, billing and native Windows NOT RUN.
