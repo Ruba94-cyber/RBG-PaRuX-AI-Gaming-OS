@@ -128,6 +128,8 @@ public sealed class ExplicitApiUsageCostTests
     [InlineData(""" "model":"fixture-model", """, """{"prompt_tokens":12,"completion_tokens":0,"total_tokens":12}""")]
     [InlineData(""" "model":"fixture-model", """, """{"prompt_tokens":12,"completion_tokens":0}""")]
     [InlineData(""" "model":"fixture-model", """, """{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}""")]
+    [InlineData(""" "model":"fixture-model", """, """{"prompt_tokens":0,"completion_tokens":8,"total_tokens":8}""")]
+    [InlineData(""" "model":"fixture-model", """, """{"prompt_tokens":0,"completion_tokens":8}""")]
     public async Task AmbiguousProviderCountsDoNotBecomeActualCost(string rootFields, string usageJson)
     {
         const decimal pricePerToken = 0.01m;

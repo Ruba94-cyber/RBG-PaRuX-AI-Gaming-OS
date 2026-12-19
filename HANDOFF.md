@@ -1,3 +1,9 @@
+## 2026-12-20 — Withhold paid usage for a zero prompt count
+
+Actual compiled response reader and inert HTTP passed 12/12 versus 10/12 on the exact original baseline. The new TaskRunner theory rows were not run in the full test project. No provider, API cost or Windows run.
+
+Base `86f6220`.
+
 ## 2026-12-20 — Require a complete GGUF set for beginner offers
 
 Actual extracted publisher inventory and guide predicates with the GGUF filename parser and model Contracts passed 16/16 versus 11/16 on the exact original baseline. Five added in-tree guide/picker/handoff cases were not run in the full test project. The authoritative quant plan and consent are unchanged. No live publisher, download or Windows run.

@@ -76,10 +76,12 @@ public static class ExplicitApiResponseReader
             Usage? usage = null;
             try
             {
-                // A delivered completion cannot be represented by zero output tokens.
-                // Keep the text, but do not use contradictory usage to calculate actual cost.
+                // The paid path dispatched a nonempty role-bearing chat prompt.
+                // Zero prompt tokens cannot establish its actual cost. Likewise, a
+                // delivered completion cannot be represented by zero output tokens.
+                // Keep the text independently of contradictory accounting.
                 if (TryReadUsage(root, expectedModel, out long promptTokens, out long completionTokens)
-                    && (expectedModel is null || IsSinglePrimaryChoice(root, choices, message))
+                    && (expectedModel is null || (promptTokens > 0 && IsSinglePrimaryChoice(root, choices, message)))
                     && (completionTokens > 0 || text.Length == 0))
                     usage = new Usage(promptTokens, completionTokens);
             }
