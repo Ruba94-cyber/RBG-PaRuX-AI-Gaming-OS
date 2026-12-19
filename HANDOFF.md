@@ -1,3 +1,9 @@
+## 2026-12-19 — Reject auxiliary weights before guided setup
+
+The existing publisher-offer checks now apply the shared GGUF naming rules to each pinned file. A digest and size do not make a projector, draft head or non-GGUF a standalone chat model. A linked managed replay of the exact offer and inventory methods passed 9/9 cases versus 4/9 on the parent. Added fake-host xUnit cases were not run as a full suite. Live publisher download, native WinUI and RTX inference: NOT RUN. AUTO authority unchanged.
+
+Base `01d4138`.
+
 ## 2026-12-19 — PRX-AUTO: reject an aliased or missing card in draft overviews
 
 Linked production workflow editor and wiring passed 30/30 versus 24/30 on the exact baseline. Four alias cases no longer display an apparently valid result and two missing-card cases identify the affected ordinal. Native WinUI, save and dispatch NOT RUN; no runtime or permission change.

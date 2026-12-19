@@ -234,6 +234,10 @@ namespace PaRuX.Server.Tests
         [InlineData("missing-revision")]
         [InlineData("missing-inventory")]
         [InlineData("unknown-hash")]
+        [InlineData("projector")]
+        [InlineData("draft-folder")]
+        [InlineData("mtp-head")]
+        [InlineData("other-format")]
         [InlineData("catalog-stale")]
         [InlineData("catalog-failed")]
         [InlineData("curated")]
@@ -264,6 +268,10 @@ namespace PaRuX.Server.Tests
                 case "missing-revision": candidate.Model.ProviderRevision = null; break;
                 case "missing-inventory": candidate.Model.ProviderFiles.Clear(); break;
                 case "unknown-hash": candidate.Model.ProviderFiles[0].Sha256 = "LFS oid not reported"; break;
+                case "projector": candidate.Model.ProviderFiles[0].Path = "weights/mmproj.gguf"; break;
+                case "draft-folder": candidate.Model.ProviderFiles[0].Path = "weights/draft/model.gguf"; break;
+                case "mtp-head": candidate.Model.ProviderFiles[0].Path = "weights/model-mtp.gguf"; break;
+                case "other-format": candidate.Model.ProviderFiles[0].Path = "weights/model.safetensors"; break;
                 case "catalog-stale": advice.DiscoveryLastSuccessUtc = DiscoveryNow.UtcDateTime.AddHours(-25); break;
                 case "catalog-failed": advice.CatalogFreshness = "stale"; break;
                 case "curated": candidate.Model.SourceKind = "curated"; break;

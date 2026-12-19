@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
+using PaRuX.Intelligence;
 
 namespace PaRuX.Services
 {
@@ -379,6 +380,9 @@ namespace PaRuX.Services
             foreach (RecommendedModelPublisherFile pin in files)
             {
                 if (pin == null || string.IsNullOrWhiteSpace(pin.Path)
+                    // A complete set can contain GGUF shards, but never a projector or draft head.
+                    || !pin.Path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+                    || GgufFileNaming.IsProjector(pin.Path) || GgufFileNaming.IsAuxiliaryHead(pin.Path)
                     || pin.SizeBytes <= 0 || pin.SizeBytes > bytesLeft
                     || !IsSha256(pin.Sha256))
                     return false;
