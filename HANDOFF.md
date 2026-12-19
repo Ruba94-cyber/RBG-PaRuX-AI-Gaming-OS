@@ -1,3 +1,9 @@
+## 2026-12-19 — Normal Chat: reopen the current saved comic story as text
+
+Focused parser, saved/live ownership, projection and source-wiring replay passed 54/54. Against the unchanged base, 39 existing cases passed and the new UI wiring check reproduced the missing route; 14 method-level cases did not apply before the new interface existed. Actual WinUI, Windows saved history and rendering NOT RUN.
+
+Base `ecbe30d`.
+
 ## 2026-12-19 — BIC-16: bind each credited quality execution to its exact invocation
 
 Actual linked Simple comparison, manual adoption and cohort checks passed 180/180 versus 172/180 using the same pre-change constructor shape. Native WinUI, live jobs, real models, GPU and full build NOT RUN. AUTO and candidate file custody are unchanged.

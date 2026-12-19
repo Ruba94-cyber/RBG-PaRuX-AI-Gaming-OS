@@ -3959,6 +3959,15 @@ namespace PaRuX.Views
                     "Mostra le ricevute testuali locali esistenti. Non avvia modelli o generazioni."));
                 return;
             }
+            if (ComicStoryChat.IsSavedStoryReading(text))
+            {
+                bool local = !ChatSession.Current.Conversation.IsIncognito && _pendingAttachments.Count == 0;
+                SetRoutePreview(local ? T("Saved comic story · local", "Storia salvata del fumetto · locale")
+                    : T("Comic story unavailable", "Storia del fumetto non disponibile"));
+                ToolTipService.SetToolTip(RoutePill, T("Reads the saved story and captions without generating media.",
+                    "Legge la storia e le didascalie salvate senza generare contenuti multimediali."));
+                return;
+            }
             if (ComicStoryChat.CurrentPanelNumber(text) is { } currentPanel)
             {
                 bool local = currentPanel > 0 && !ChatSession.Current.Conversation.IsIncognito && _pendingAttachments.Count == 0;
@@ -4079,6 +4088,15 @@ namespace PaRuX.Views
                         "Mostra il percorso del modello nella chat salvata del fumetto, senza allegati o skill per il singolo invio."));
                 else
                     _ = ShowComicDraftRoutingAsync(owner, text);
+                return;
+            }
+            if (ComicStoryChat.IsSavedStoryReading(slash.stripped))
+            {
+                if (owner.IsIncognito || _pendingAttachments.Count != 0 || !string.IsNullOrEmpty(slash.skillId))
+                    ShowTransientStatus(T("Read the story in its saved comic chat, without attachments or a one-time skill.",
+                        "Leggi la storia nella chat del fumetto salvato, senza allegati o skill per il singolo invio."));
+                else
+                    _ = ShowCurrentComicPanelTextAsync(owner, null, text);
                 return;
             }
             if (ComicStoryChat.CurrentPanelNumber(slash.stripped) is { } currentComicPanel)
