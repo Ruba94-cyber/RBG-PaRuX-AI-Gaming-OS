@@ -427,6 +427,49 @@ public sealed class WorkflowSavedVersionComparisonTests
         Assert.DoesNotContain("CreateOrReviseAsync(", handler);
     }
 
+    [Theory]
+    [InlineData(false, "Step 3: saved input repetitions changed; effective order unchanged")]
+    [InlineData(true, "Passaggio 3: ripetizioni degli input salvati modificate; ordine effettivo invariato")]
+    public void Read_only_comparison_identifies_repeat_cleanup_without_claiming_rewiring(bool italian, string expected)
+    {
+        var before = Snapshot(Prior, null, 1);
+        var after = Snapshot(Next, Prior, 2);
+        foreach (WorkflowDto row in new[] { before, after })
+        {
+            row.Steps.Add(new() { Goal = "Consumer", DependsOnStepIndexes = [2] });
+            row.Steps.Add(new() { Goal = "Later consumer", DependsOnStepIndexes = [3] });
+        }
+        before.Steps[2].DependsOnStepIndexes = [0, 1, 0];
+        WorkflowDto[] snapshot = [after, before];
+        Assert.Equal(new[] { before }, WorkflowStepEditor.ComparablePreviousVersions(snapshot, after));
+        Assert.Empty(WorkflowStepEditor.RestorablePreviousVersions(snapshot, after));
+        Assert.Null(WorkflowStepEditor.CopySavedStepsAsNewDraft(before));
+        var comparison = Assert.IsType<string>(
+            WorkflowStepEditor.CompareSavedAncestorVersions(snapshot, after, before, italian));
+        Assert.Contains(expected, comparison);
+        Assert.DoesNotContain(italian ? "Passaggio 4:" : "Step 4:", comparison);
+        Assert.DoesNotContain(italian ? "Passaggio 5:" : "Step 5:", comparison);
+        Assert.Contains(expected, WorkflowStepEditor.CompareSavedVersions(after, before, italian));
+        var values = Assert.IsType<string>(
+            WorkflowStepEditor.CompareSavedAncestorVersions(snapshot, after, before, italian, showValues: true));
+        Assert.Contains("[1, 2, 1]", values);
+        Assert.Contains("[1, 2]", values);
+        Assert.Equal(new[] { 0, 1, 0 }, before.Steps[2].DependsOnStepIndexes);
+    }
+
+    [Fact]
+    public void Legacy_comparison_still_reports_effective_reordering_and_refuses_malformed_edges()
+    {
+        var before = Snapshot(Prior, null, 1);
+        var after = Snapshot(Next, Prior, 2);
+        before.Steps[2].DependsOnStepIndexes = [1, 0, 1];
+        Assert.Contains("Step 3: dependency positions or order",
+            WorkflowStepEditor.CompareSavedVersions(after, before, false));
+        before.Steps[2].DependsOnStepIndexes = [1, 0, 2, 1];
+        Assert.Null(WorkflowStepEditor.CompareSavedVersions(after, before, false));
+        Assert.Empty(WorkflowStepEditor.ComparablePreviousVersions([after, before], after));
+    }
+
     private static WorkflowDto Snapshot(string id, string? parent, int version) => new()
     {
         Id = id, PreviousVersionId = parent, VersionNumber = version, Name = "Example",

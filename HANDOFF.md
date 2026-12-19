@@ -1,3 +1,9 @@
+## 2026-12-19 — Compare cleanup of repeated inputs without claiming rewiring
+
+Actual linked editor and Contracts passed 31/31 versus 28/31 on the original baseline. The existing explicit value reveal can still show the raw input lists; malformed or forward dependencies remain blocked. Save, restore, independent copy and dispatch unchanged. Native WinUI NOT RUN.
+
+Base `2e816dd`.
+
 ## 2026-12-19 — Do not estimate split model fit from a partial byte sum
 
 The actual managed planner and Discover policy plus wiring passed 313/313 versus 305/313 on the original baseline. Valid complete split Q4 sets retain their priority; malformed or unknown totals cannot receive an estimated fit. No provider, transfer, authority or platform acceptance. Native Windows NOT RUN.

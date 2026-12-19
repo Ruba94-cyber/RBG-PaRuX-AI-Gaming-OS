@@ -199,7 +199,8 @@ internal static class WorkflowStepEditor
     private static string? CompareVerifiedVersions(WorkflowDto newer, WorkflowDto previous, bool italian, bool showValues)
     {
         if (newer.Steps is not { } after || previous.Steps is not { } before
-            || !HasBoundedSavedSteps(before) || !HasBoundedSavedSteps(after))
+            || !HasBoundedSavedSteps(before, allowLegacyRunDuplicates: true)
+            || !HasBoundedSavedSteps(after))
             return null;
 
         string T(string en, string it) => italian ? it : en;
@@ -253,7 +254,7 @@ internal static class WorkflowStepEditor
         ulong changedSteps = 0;
         for (int i = 0; i < Math.Min(before.Count, after.Count); i++)
             if (!SameSavedText(before[i], after[i])
-                || !before[i].DependsOnStepIndexes.SequenceEqual(after[i].DependsOnStepIndexes))
+                || !SameEffectiveInputs(before[i], after[i]))
                 changedSteps |= 1UL << i;
 
         int reported = text.Length;
@@ -296,24 +297,28 @@ internal static class WorkflowStepEditor
                 AddChangedField(T("name", "nome"), before[i].Name, after[i].Name);
                 AddChangedField(T("goal", "obiettivo"), before[i].Goal, after[i].Goal);
                 AddChangedField(T("role", "ruolo"), before[i].Role, after[i].Role);
+                bool sameEffectiveInputs = SameEffectiveInputs(before[i], after[i]);
                 if (!before[i].DependsOnStepIndexes.SequenceEqual(after[i].DependsOnStepIndexes))
                 {
-                    string field = T("dependency positions or order", "posizioni o ordine delle dipendenze");
+                    string field = sameEffectiveInputs
+                        ? T("saved input repetitions changed; effective order unchanged",
+                            "ripetizioni degli input salvati modificate; ordine effettivo invariato")
+                        : T("dependency positions or order", "posizioni o ordine delle dipendenze");
                     fields.Add(field);
                     if (showValues)
                         AddValue(position + " · " + field,
                             FormatDependencies(before[i]), FormatDependencies(after[i]));
                 }
-                else
+                if (sameEffectiveInputs)
                 {
                     // Compare saved positional structure, not runtime outputs
                     // or persistent step identity.
-                    unchangedReferenceNotice = DescribeChangedInputTargets(after[i].DependsOnStepIndexes,
+                    unchangedReferenceNotice = DescribeChangedInputTargets(after[i].DependsOnStepIndexes.Distinct(),
                         target => !SameSavedText(before[target], after[target]), T(
                             "dependency positions and order unchanged; saved text changed at input steps: ",
                             "posizioni e ordine delle dipendenze invariati; testo salvato modificato nei passaggi di input: "));
-                    unchangedWiringNotice = DescribeChangedInputTargets(after[i].DependsOnStepIndexes,
-                        target => !before[target].DependsOnStepIndexes.SequenceEqual(after[target].DependsOnStepIndexes), T(
+                    unchangedWiringNotice = DescribeChangedInputTargets(after[i].DependsOnStepIndexes.Distinct(),
+                        target => !SameEffectiveInputs(before[target], after[target]), T(
                             "dependency positions and order unchanged; input steps changed their own dependency positions or order: ",
                             "posizioni e ordine delle dipendenze invariati; i passaggi di input hanno cambiato le proprie posizioni o il proprio ordine delle dipendenze: "));
                     ulong indirectChanges = (previousPrerequisites[i] | newerPrerequisites[i]) & changedSteps;
@@ -413,6 +418,11 @@ internal static class WorkflowStepEditor
             && string.Equals(first.Goal, second.Goal, StringComparison.Ordinal)
             && string.Equals(first.Role, second.Role, StringComparison.Ordinal);
 
+        // Older saved templates can repeat inputs. Core keeps first occurrences
+        // in order; record raw changes without treating repeat cleanup as rewiring.
+        static bool SameEffectiveInputs(WorkflowStepTemplate first, WorkflowStepTemplate second) =>
+            first.DependsOnStepIndexes.Distinct().SequenceEqual(second.DependsOnStepIndexes.Distinct());
+
         static string FormatDependencies(WorkflowStepTemplate step) =>
             "[" + string.Join(", ", step.DependsOnStepIndexes.Select(index => index + 1)) + "]";
     }
@@ -475,7 +485,8 @@ internal static class WorkflowStepEditor
             && ValidIdentity(predecessor) && predecessor.VersionNumber == child.VersionNumber - 1
             && successors.TryGetValue(predecessor.Id, out var onlyChild) && ReferenceEquals(onlyChild, child))
         {
-            if (predecessor.Steps is { } steps && HasBoundedSavedSteps(steps)) restorable.Add(predecessor);
+            if (predecessor.Steps is { } steps && HasBoundedSavedSteps(steps, allowLegacyRunDuplicates: !requireHead))
+                restorable.Add(predecessor);
             child = predecessor;
         }
         return restorable;
