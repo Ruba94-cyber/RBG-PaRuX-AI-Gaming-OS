@@ -30,9 +30,6 @@ public static class ModelDownloadPlanner
         List<GgufSplitSetGrouper.Entry> all = entries
             .Where(entry => !string.IsNullOrWhiteSpace(entry.Path))
             .ToList();
-        Dictionary<string, GgufSplitSetGrouper.Entry> byPath = all
-            .GroupBy(entry => entry.Path, StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
         List<GgufSplitSetGrouper.SetGroup> candidates = Candidates(all);
 
         string? wanted = string.IsNullOrWhiteSpace(quantization) ? null : quantization.Trim();
@@ -64,6 +61,17 @@ public static class ModelDownloadPlanner
             .Where(path => family != null && manifest.FamilyFor(path)?.Id == family.Id)
             .ToList();
         string? projectorPath = manifest.ChooseProjector(projectorPaths);
+        ModelDownloadPlanFile? projector = null;
+        if (projectorPath is not null)
+        {
+            // A selected projector needs exactly one publisher listing row, just
+            // like each selected weight part. Do not retain the first duplicate
+            // or fall back to a differently pinned companion.
+            GgufSplitSetGrouper.Entry[] observations = all.Where(entry => entry.Path == projectorPath).Take(2).ToArray();
+            if (observations.Length != 1)
+                throw new InvalidDataException("The selected vision projector is ambiguous in the publisher listing.");
+            projector = PlanFile(repoId, revision, projectorPath, 0, observations[0].SizeBytes, observations[0].Sha256);
+        }
         bool needsProjectorNote = projectorPath == null && family is { VisionCapable: true };
         string? textOnlyNote = needsProjectorNote
             ? repositoryProjectorPaths.Count == 0
@@ -82,9 +90,7 @@ public static class ModelDownloadPlanner
             Parts = chosen.Parts.Select(member => PlanFile(repoId, revision, member.Path, member.Index, member.SizeBytes, member.Sha256)).ToList(),
             MissingPartIndexes = chosen.MissingPartIndexes.ToList(),
             ConflictingPaths = chosen.ConflictingPaths.ToList(),
-            Projector = projectorPath == null
-                ? null
-                : PlanFile(repoId, revision, projectorPath, 0, byPath[projectorPath].SizeBytes, byPath[projectorPath].Sha256),
+            Projector = projector,
             TextOnlyNote = textOnlyNote
         };
     }

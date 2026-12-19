@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-16: refuse ambiguous publisher listings for the selected vision projector
+
+Exact linked planner, grouper and manifest checks passed 8/8 versus 4/8 on the unchanged base, covering repeated projector rows in both input orders and an unrelated duplicate. No provider HTTP, actual download, Windows, GPU or full build was run. AUTO is unchanged.
+
+Base `e9cc7eb`.
+
 ## 2026-12-19 — Windows validation: restore the isolated UI session preflight replay
 
 The exact previous fixture failed before its checks because the production guard dependency was missing from the temporary runner. Including the real guard restored four policy and five inert runner cases. The separate guard replay passed eleven redacted input cases. No runner behavior, native session, Windows build or FlaUI was changed or run.

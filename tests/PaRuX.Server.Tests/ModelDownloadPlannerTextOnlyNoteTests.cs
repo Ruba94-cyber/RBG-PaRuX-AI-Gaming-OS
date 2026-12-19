@@ -50,5 +50,49 @@ public sealed class ModelDownloadPlannerTextOnlyNoteTests
         Assert.Equal(50, plan.TotalBytes);
     }
 
+    [Theory]
+    [InlineData("size")]
+    [InlineData("digest")]
+    [InlineData("incomplete")]
+    [InlineData("identical")]
+    public void Repeated_selected_projector_paths_are_not_download_plans(string duplicate)
+    {
+        const string model = "Qwen3-VL-8B-Instruct-Q4_K_M.gguf";
+        const string projector = "weights/mmproj-Qwen3-VL-8B-F16.gguf";
+        var first = new GgufSplitSetGrouper.Entry(projector, 17, new string('a', 64));
+        var second = duplicate switch
+        {
+            "size" => first with { SizeBytes = 18 },
+            "digest" => first with { Sha256 = new string('b', 64) },
+            "incomplete" => first with { SizeBytes = 0, Sha256 = null },
+            _ => first
+        };
+        // Input order cannot choose which publisher pin appears reviewed.
+        foreach (var rows in new[] { new[] { E(model), first, second }, new[] { E(model), second, first } })
+        {
+            InvalidDataException error = Assert.Throws<InvalidDataException>(() =>
+                ModelDownloadPlanner.Plan("sample/Qwen3-VL-GGUF", Revision, rows, "Q4_K_M"));
+            Assert.Contains("selected vision projector is ambiguous", error.Message);
+        }
+    }
+
+    [Fact]
+    public void A_unique_matching_projector_retains_exact_pin_despite_unrelated_duplicates()
+    {
+        const string model = "Qwen3-VL-8B-Instruct-Q4_K_M.gguf";
+        const string projector = "weights/mmproj-Qwen3-VL-8B-F16.gguf";
+        const string unrelated = "mmproj-llava-v1.6-mistral-F16.gguf";
+        string digest = new('a', 64);
+        ModelDownloadPlan plan = ModelDownloadPlanner.Plan("sample/Qwen3-VL-GGUF", Revision,
+            [E(model), new(projector, 17, digest), E(unrelated), E(unrelated, 18)], "Q4_K_M");
+
+        var chosen = Assert.IsType<ModelDownloadPlanFile>(plan.Projector);
+        Assert.Equal(projector, chosen.RepoFilePath);
+        Assert.Equal(17, chosen.SizeBytes);
+        Assert.Equal(digest, chosen.Sha256);
+        Assert.EndsWith(Revision + "/" + projector, chosen.DownloadUrl);
+        Assert.Null(plan.TextOnlyNote);
+    }
+
     private static GgufSplitSetGrouper.Entry E(string path, long size = 100) => new(path, size, null);
 }
