@@ -1,3 +1,9 @@
+## 2026-12-20 — Exclude DFlash companions from primary GGUF discovery
+
+Actual linked publisher provider, selection service, catalog store, filename policy, extracted draft proposer and xUnit passed 108/108 versus 104/108 on the exact original naming and provider behavior. The recorded Hugging Face model details retain the actual Meta Q4 and Unsloth IQ3_M artifacts without listing the smaller DFlash head as a primary model. No model download, runtime, native Windows or throughput check.
+
+Base `db1cf05`.
+
 ## 2026-12-20 — Preserve explicit discovery refresh outcomes
 
 Actual linked receipt xUnit passed 14/14; an extracted actual client replay with inert HTTP passed 6/6 versus 4/6 on the exact original generic client. Onboarding reads advice after typed outcomes and distinguishes cooldown, partial refresh and unavailable metadata. No actual Core, WinUI, publisher request or runtime was exercised by these checks.

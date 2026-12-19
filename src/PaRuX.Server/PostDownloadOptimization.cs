@@ -150,7 +150,8 @@ internal static class DraftHeadProposals
         string targetStem = SpeculativeDraftDiscovery.NormalizeTargetStem(Path.GetFileNameWithoutExtension(targetFileName));
         var heads = repoFiles
             .Where(f => f.FileName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
-                && PaRuX.Intelligence.GgufFileNaming.IsAuxiliaryHead(f.FileName)
+                // Keep the legacy proposal lane unchanged; local speculative discovery handles DFlash separately.
+                && PaRuX.Intelligence.GgufFileNaming.IsAuxiliaryHead(f.FileName, includeDFlash: false)
                 && !f.FileName.Contains("mmproj", StringComparison.OrdinalIgnoreCase)
                 && !(PaRuX.Intelligence.GgufFileNaming.TryParseSplitPart(f.FileName, out PaRuX.Intelligence.GgufFileNaming.SplitPart part) && part.Total > 1)
                 && f.SizeBytes > 0)

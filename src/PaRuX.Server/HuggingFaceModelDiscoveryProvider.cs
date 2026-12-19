@@ -2,6 +2,7 @@
 using System.Net;
 using System.Text.Json;
 using PaRuX.Contracts;
+using PaRuX.Intelligence;
 
 namespace PaRuX.Server;
 
@@ -593,7 +594,6 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
     {
         string file = path.Contains('/') ? path[(path.LastIndexOf('/') + 1)..] : path;
         return file.Contains("mmproj", StringComparison.OrdinalIgnoreCase)
-            || path.StartsWith("MTP/", StringComparison.OrdinalIgnoreCase)
-            || file.StartsWith("mtp-", StringComparison.OrdinalIgnoreCase);
+            || GgufFileNaming.IsAuxiliaryHead(path);
     }
 }

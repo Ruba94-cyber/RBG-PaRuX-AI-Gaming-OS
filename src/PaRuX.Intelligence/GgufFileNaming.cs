@@ -42,20 +42,29 @@ public static class GgufFileNaming
         @"(?<=^|[" + Separators + @"])(?:mtp|draft)(?=$|[" + Separators + "])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
+    private static readonly Regex DFlashHeadToken = new(
+        @"(?<=^|[" + Separators + @"])dflash(?=$|[" + Separators + "])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
     /// <summary>
-    /// True for a speculative-decoding head published beside a model ("MTP/mtp-*.gguf", "*-draft-*.gguf").
+    /// True for a speculative-decoding head published beside a model ("MTP/mtp-*.gguf", "*-draft-*.gguf", "dflash-*.gguf").
     /// It carries the model's name and often a real quantisation label but cannot chat on its own, so it
-    /// is never a model to download or route to.
+    /// is never a primary model to download or route to.
     /// </summary>
-    public static bool IsAuxiliaryHead(string fileNameOrPath)
+    public static bool IsAuxiliaryHead(string fileNameOrPath) => IsAuxiliaryHead(fileNameOrPath, includeDFlash: true);
+
+    /// <summary>Keep DFlash-only markers optional for legacy draft proposal flows.</summary>
+    public static bool IsAuxiliaryHead(string fileNameOrPath, bool includeDFlash)
     {
         if (string.IsNullOrWhiteSpace(fileNameOrPath)) return false;
         string[] segments = fileNameOrPath.Replace((char)92, '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
         for (int i = 0; i < segments.Length - 1; i++)
             if (segments[i].Equals("mtp", StringComparison.OrdinalIgnoreCase)
-                || segments[i].Equals("draft", StringComparison.OrdinalIgnoreCase))
+                || segments[i].Equals("draft", StringComparison.OrdinalIgnoreCase)
+                || (includeDFlash && segments[i].Equals("dflash", StringComparison.OrdinalIgnoreCase)))
                 return true;
-        return AuxiliaryHeadToken.IsMatch(StripGgufExtension(BaseName(fileNameOrPath)));
+        string stem = StripGgufExtension(BaseName(fileNameOrPath));
+        return AuxiliaryHeadToken.IsMatch(stem) || (includeDFlash && DFlashHeadToken.IsMatch(stem));
     }
 
     /// <summary>One split-part token read from a file name.</summary>
