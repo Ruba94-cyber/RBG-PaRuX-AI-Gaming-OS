@@ -1073,6 +1073,20 @@ function Get-AdmittedGateMetrics($rows) {
     }
 }
 
+# Only for exact paired measured slots. Warmup is an admission check and
+# never enters these descriptive tails, even on a fully paired campaign.
+function Get-PairedTailLatency($rows) {
+    $ttft = [double[]]@($rows | ForEach-Object { $_.winnerTtftMs })
+    $completed = [double[]]@($rows | ForEach-Object { $_.endToEndMs })
+    [pscustomobject]@{
+        sampleCount = $rows.Count
+        p95VisibleTtftMs = Percentile $ttft 95
+        p99VisibleTtftMs = Percentile $ttft 99
+        p95EndToEndMs = Percentile $completed 95
+        p99EndToEndMs = Percentile $completed 99
+    }
+}
+
 $cells=New-Object System.Collections.Generic.List[object]
 foreach($context in $ContextTargets){
     foreach($c in $Concurrency){
@@ -1120,9 +1134,14 @@ foreach($context in $ContextTargets){
         $paired = $null -eq $warmupIssue -and $null -eq $measurementIssue
         $inconclusive = -not $paired
         $tie = $win = $false
+        $pairedTails = $null
         if ($paired) {
             $leftGate = Get-AdmittedGateMetrics $samples['PaRuX']
             $rightGate = Get-AdmittedGateMetrics $samples['Competitor']
+            $pairedTails = [pscustomobject]@{
+                parux = Get-PairedTailLatency $samples['PaRuX']
+                competitor = Get-PairedTailLatency $samples['Competitor']
+            }
             $tie = $leftGate.p50DecodeTps -eq $rightGate.p50DecodeTps -and
                 $leftGate.p50TtftMs -eq $rightGate.p50TtftMs -and $leftGate.meanAggregateTps -eq $rightGate.meanAggregateTps
             $win = $leftGate.p50DecodeTps -ge $rightGate.p50DecodeTps -and
@@ -1137,7 +1156,7 @@ foreach($context in $ContextTargets){
                 warmup=if($null -ne $warmupIssue){$warmupIssue}elseif($WarmupRuns -eq 0){[pscustomobject]@{code='not_requested'}}else{[pscustomobject]@{code='matched'}};
                 measurement=if($null -ne $measurementIssue){$measurementIssue}else{[pscustomobject]@{code='matched'}}
             };
-            parux=$p;competitor=$x;paRuXWin=$win;tied=$tie;inconclusive=$inconclusive})
+            parux=$p;competitor=$x;pairedTailLatency=$pairedTails;paRuXWin=$win;tied=$tie;inconclusive=$inconclusive})
     }
 }
 
@@ -1146,7 +1165,7 @@ $ties=@($cells|Where-Object{$_.tied})
 $inconclusive=@($cells|Where-Object{$_.inconclusive})
 $endpointPairingCode = Get-EndpointPairingCode $parux $competitor
 $summary=[pscustomobject]@{
-    schemaVersion=13; benchmark='external-openai-compatible-same-hardware-v13';
+    schemaVersion=14; benchmark='external-openai-compatible-same-hardware-v14';
     evidenceRunId=$evidenceRunId;
     requestEvidence=[pscustomobject]@{fileName=$rawCsvName;sha256=$rawCsvSha256};
     startedUtc=$started.ToString('o');completedUtc=[DateTime]::UtcNow.ToString('o');
@@ -1164,6 +1183,7 @@ $summary=[pscustomobject]@{
     bestInClassRuntimeGatePassed=($endpointPairingCode -ceq 'distinct_endpoints_not_runtime_attestation' -and
         $cells.Count -gt 0 -and $losses.Count -eq 0 -and $ties.Count -eq 0 -and $inconclusive.Count -eq 0);
     pairingEvidenceMeaning='The first fixed pairing issue per phase, with the schedule location when known. A matched measurement does not override an invalid warmup or certify a physical environment.';
+    pairedTailLatencyMeaning='Descriptive linearly interpolated p95 and p99 (milliseconds), with per-stack sample counts, from all exactly paired measured slots only. Invalid conditioning or incomplete pairing leaves this field null for the cell. Warmup, diagnostic subsets and cold-start timing are not included. Small samples describe only this run; tails do not change the winner gate.';
     caveat='Runtime speed alone never proves overall product best-in-class; agent task completion and quality gates are independent mandatory gates.';
     cells=$cells.ToArray()
 }

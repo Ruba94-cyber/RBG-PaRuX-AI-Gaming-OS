@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 $tokens = $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Source, [ref]$tokens, [ref]$errors)
 if ($errors.Count -ne 0) { throw ('Benchmark source parse failed: ' + $errors[0].Message) }
-$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','New-PairingEvidenceIssue','Get-PairedCellEvidenceIssue','Get-EndpointPairingCode','Normalize-Endpoint','Test-ComparableCellRow','New-ContextPrompt','Get-ContextPromptShape','Get-ReferenceSequenceLength','Assert-CompetitiveWorkloadSchedule','Write-CompetitiveEvidenceFile','Get-AdmittedGateMetrics')
+$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','New-PairingEvidenceIssue','Get-PairedCellEvidenceIssue','Get-EndpointPairingCode','Normalize-Endpoint','Test-ComparableCellRow','New-ContextPrompt','Get-ContextPromptShape','Get-ReferenceSequenceLength','Assert-CompetitiveWorkloadSchedule','Write-CompetitiveEvidenceFile','Get-AdmittedGateMetrics','Get-PairedTailLatency')
 foreach ($fn in $ast.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $names
@@ -485,6 +485,43 @@ foreach($fixture in $warm) {
 Check 'warmup latency never affects measured winner metrics' (@(Cohort) + $warm) $true $false -WarmupRuns 1 -conditioning 'requested_warmup_verified'
 $unknown = @(Cohort); $unknown[0].phase = 'old-cache'
 Check 'unknown phase cannot certify a measured winner' $unknown $false $true -conditioning 'inconclusive' -warmupCode 'unexpected_request_phase' -measurementCode 'unexpected_slot_count'
+
+function Check-PairedTails([string]$case, $all, [int]$WarmupRuns, [bool]$admitted) {
+    $ContextTargets = @(8192); $Concurrency = @(2); $RunsPerCell = 2; $MaxOutputTokens = 512
+    $PaRuXModel = 'parux-fixture'; $CompetitorModel = 'competitor-fixture'
+    try {
+        $summary = @(& $build)
+        if ($summary.Count -ne 1 -or $null -eq $summary[0].PSObject.Properties['pairedTailLatency']) {
+            throw 'The benchmark did not emit the paired tail field.'
+        }
+        $tails = $summary[0].pairedTailLatency
+        if ($admitted) {
+            # Three identical observations and one high slot. Interpolate only
+            # those four measured observations; slower warmup is separate.
+            if ($null -eq $tails -or -not $summary[0].paRuXWin -or $tails.parux.sampleCount -ne 4 -or
+                $tails.competitor.sampleCount -ne 4 -or $tails.parux.p95VisibleTtftMs -ne 13.5 -or
+                $tails.parux.p99VisibleTtftMs -ne 14.7 -or $tails.parux.p95EndToEndMs -ne 6633.5 -or
+                $tails.parux.p99EndToEndMs -ne 6634.7 -or $tails.competitor.p95VisibleTtftMs -ne 6.0 -or
+                $tails.competitor.p99EndToEndMs -ne 7097.429) {
+                throw 'Paired tails did not use all and only the paired measurements.'
+            }
+        } elseif ($null -ne $tails -or -not $summary[0].inconclusive) {
+            throw 'Diagnostic subsets cannot emit a paired tail comparison.'
+        }
+        Write-Host "PASS $case"
+        $script:passed++
+    } catch {
+        Write-Host "FAIL ${case}: $_"
+        $script:failed++
+    }
+}
+
+$tailRows = @(Cohort)
+$tailRows[3].winnerTtftMs += 10; $tailRows[3].lastVisibleMs += 10; $tailRows[3].endToEndMs += 10
+Check-PairedTails 'paired tails show the complete measured latency and exclude warmup without changing the winner' ($tailRows + $warm) 1 $true
+Check-PairedTails 'invalid warmup with otherwise valid measurements cannot emit paired tails' ($tailRows + $warm[0..2]) 1 $false
+$tailRows[5].winnerPromptTokens++
+Check-PairedTails 'a mismatched measured slot leaves the paired tails unconfirmed' ($tailRows + $warm) 1 $false
 
 Check 'exact cap with a natural stop remains eligible' @(Cohort) $true $false -MaxOutputTokens 100
 Check 'equal over-budget completion usage cannot earn a win' @(Cohort) $false $true -MaxOutputTokens 99

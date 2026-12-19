@@ -1,3 +1,9 @@
+## 2026-12-20 — Report latency tails only for exact paired benchmark cells
+
+Actual PowerShell benchmark evidence, scheduler and per-cell seams passed 270/270 versus 267/270 on the exact original baseline. The new report schema includes count and paired descriptive tails, excluding warmup and invalid runs, without changing the existing winner metrics. No actual competitor, inference, Windows, hardware or timing benchmark was run.
+
+Base `7f16e9f`.
+
 ## 2026-12-20 — Define acceptance for Corporate local human accounts
 
 The canonical plan separates local human identity and session authorization from the current desktop, device and web transports. It records offline enrollment, role, revocation, recovery, storage, backup and audit evidence required before any route is enabled. Seven plan contracts passed. No identity code, account, permission, native Windows or Corporate acceptance was run.
