@@ -370,7 +370,8 @@ public static class OllamaCompatibilityEndpoints
             }, statusCode: result.StatusCode);
         }
 
-        IResult translated = TranslateEmbedResponse(result.Body, inputCount: 1, legacy: true);
+        IResult translated = TranslateEmbedResponse(result.Body, inputCount: 1, legacy: true,
+            expectedDimensions: EmbeddingService.Dimensions);
         ct.ThrowIfCancellationRequested();
         return translated;
     }

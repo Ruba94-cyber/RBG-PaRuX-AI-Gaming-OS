@@ -36,6 +36,41 @@ public sealed class OllamaIndexedEmbeddingResponseTests
         Assert.Equal(JsonValueKind.Null, wire.RootElement.GetProperty("prompt_eval_count").ValueKind);
     }
 
+    [Theory]
+    [InlineData(383, 502)]
+    [InlineData(384, 200)]
+    [InlineData(385, 502)]
+    public void Legacy_native_width_does_not_pad_truncate_or_publish_a_wrong_vector(int width, int expected)
+    {
+        float[] vector = Enumerable.Range(0, width).Select(index => (float)index / width).ToArray();
+        string body = JsonSerializer.Serialize(new { data = new[] { new { index = 0, embedding = vector } } });
+        IResult response = OllamaCompatibilityEndpoints.TranslateEmbedResponse(
+            body, inputCount: 1, legacy: true, expectedDimensions: EmbeddingService.Dimensions);
+        Assert.Equal(expected, Assert.IsAssignableFrom<IStatusCodeHttpResult>(response).StatusCode);
+        JsonElement wire = JsonSerializer.SerializeToElement(Assert.IsAssignableFrom<IValueHttpResult>(response).Value);
+        if (expected == 200)
+        {
+            Assert.Single(wire.EnumerateObject());
+            Assert.Equal(vector, wire.GetProperty("embedding").EnumerateArray().Select(value => value.GetSingle()));
+        }
+        else
+            Assert.False(wire.TryGetProperty("embedding", out _));
+    }
+
+    [Fact]
+    public void Legacy_embedding_handler_requires_the_fixed_width_at_the_wire_boundary()
+    {
+        const string relative = "src/PaRuX.Server/OllamaCompatibilityEndpoints.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root!.FullName, relative));
+        int start = source.IndexOf("internal static IResult HandleEmbeddings(", StringComparison.Ordinal);
+        int end = source.IndexOf("internal static IResult HandleEmbed(", start, StringComparison.Ordinal);
+        Assert.Matches(@"TranslateEmbedResponse\(result\.Body, inputCount: 1, legacy: true,\s*expectedDimensions: EmbeddingService\.Dimensions\);",
+            source[start..end]);
+    }
+
     [Fact]
     public void Legacy_embed_returns_only_the_requested_single_vector()
     {

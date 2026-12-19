@@ -1,3 +1,9 @@
+## 2026-12-19 — Apply the native vector-width rule to legacy embeddings
+
+Actual extracted production legacy handler, native result translator, ASP.NET result objects and xUnit with inert embedding responses passed 31/31 versus 28/31 on the exact original baseline. The fixtures exercised exact, short and wide vectors without changing valid values. No wrong-width result was observed from a real engine. Real ONNX, external clients and native Windows NOT RUN.
+
+Base `eb7ebe3`.
+
 ## 2026-12-19 — Keep local status when newest evaluation history is ambiguous
 
 Actual extracted Advanced history reconciliation and status DTO with an inert status sink, xUnit and wiring passed 7/7 versus 1/7 on the exact original baseline. This does not retry or cancel any run, change start admission or infer a new status from ambiguous evidence. Native WinUI, live Core and Windows NOT RUN.
