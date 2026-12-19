@@ -1,3 +1,9 @@
+## 2026-12-19 — Require the saved evaluation writer's exact job identifier
+
+The ledger admits only the writer's nonempty lowercase N-format job ID; malformed records remain untouched. Linked real JSON save and reload: 10/10 versus 8/10 on the exact parent. No evaluation, runtime, native Windows or authority change.
+
+Base `f04772b`.
+
 ## 2026-12-19 — Prepare a blank paired Incognito acceptance record
 
 The existing metadata-only assessor can print a blank current-schema form without reading input. It never includes example build IDs, device information or observations. Python CLI and assessment tests: 14/14 after the change versus 13/14 on the parent with the same cases. No paired phone, portable archive, or Windows privacy acceptance: NOT RUN.

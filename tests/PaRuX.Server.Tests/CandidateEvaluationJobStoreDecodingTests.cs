@@ -53,6 +53,8 @@ public sealed class CandidateEvaluationJobStoreDecodingTests
     [InlineData("\"jobs\": [", "\"Jobs\": [], \"jobs\": [")]
     [InlineData("\"status\": \"Completed\",", "\"status\": \"Failed\", \"status\": \"Completed\",")]
     [InlineData("\"status\": \"Completed\",", "\"Status\": \"Failed\", \"status\": \"Completed\",")]
+    [InlineData("0123456789abcdef0123456789abcdef", "0123456789ABCDEF0123456789ABCDEF")]
+    [InlineData("0123456789abcdef0123456789abcdef", "00000000000000000000000000000000")]
     [InlineData("\"jobId\":", "\"JobId\":")]
     [InlineData("\"qualityPassCount\": 29", "\"qualityPassCount\": \"29\"")]
     [InlineData("\"decodeTokensPerSecond\": 41", "\"decodeTokensPerSecond\": \"41\"")]

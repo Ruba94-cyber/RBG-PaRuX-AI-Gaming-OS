@@ -116,7 +116,8 @@ internal sealed class CandidateEvaluationJobStore
 
     internal static void Validate(CandidateEvaluationJobStatus? status)
     {
-        if (status is null || !Guid.TryParseExact(status.JobId, "N", out _)
+        if (status is null || !Guid.TryParseExact(status.JobId, "N", out Guid jobId)
+            || jobId == Guid.Empty || !string.Equals(status.JobId, jobId.ToString("N"), StringComparison.Ordinal)
             || !ModelDiscoveryIdentity.IsSafeKey(status.CandidateKey)
             || status.Status is not ("Queued" or "Running" or "Cancelling" or "Completed" or "Failed"
                 or "Cancelled" or "Unavailable" or "Interrupted")
