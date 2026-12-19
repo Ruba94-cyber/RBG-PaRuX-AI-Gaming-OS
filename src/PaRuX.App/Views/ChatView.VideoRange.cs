@@ -857,8 +857,13 @@ public sealed partial class ChatView
             aroundStart.Click += (_, _) => PreviewCutContext(atStart: true);
             aroundEnd.Click += (_, _) => PreviewCutContext(atStart: false);
 
-            bool OwnsCutPlayer() => !closed && !release && OriginallySelected()
-                && ReferenceEquals(video.MediaPlayer, player) && ReferenceEquals(player.Source, source);
+            bool HasExactPreviewPlayer()
+            {
+                try { return ReferenceEquals(video.MediaPlayer, player) && ReferenceEquals(player.Source, source); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { return false; }
+            }
+
+            bool OwnsCutPlayer() => !closed && !release && OriginallySelected() && HasExactPreviewPlayer();
 
             void PreviewCutContext(bool atStart)
             {
@@ -942,14 +947,16 @@ public sealed partial class ChatView
 
             play.Click += (_, _) =>
             {
-                if (!play.IsEnabled || !CanSeekReviewedTimeline() || ReadRange() is not { } range) return;
+                if (!play.IsEnabled || !CanSeekReviewedTimeline() || ReadRange() is not { } range
+                    || !OwnsCutPlayer()) return;
+                TimeSpan reviewedDuration = duration;
                 bool boundedPlaybackMayBeActive = playing.HasValue || playingCutContext.HasValue;
                 playingCutContext = null;
                 try
                 {
                     player.PlaybackSession.Position = range.Start;
                     // A seek can retire the reviewed timeline before Play.
-                    if (!CanSeekReviewedTimeline() || ReadRange() != range)
+                    if (!CanSeekReviewedTimeline() || duration != reviewedDuration || ReadRange() != range || !OwnsCutPlayer())
                     {
                         RetireBoundedPlayback();
                         return;
@@ -970,7 +977,7 @@ public sealed partial class ChatView
                 {
                     playing = null;
                     if (!boundedPlaybackMayBeActive || closed || release) return;
-                    try { player.Pause(); }
+                    try { if (HasExactPreviewPlayer()) player.Pause(); }
                     catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
                 }
             };
@@ -1041,15 +1048,17 @@ public sealed partial class ChatView
                 if (playing is not { } range) return;
                 TimeSpan reviewedDuration = duration;
                 bool OwnsRange() => OriginallySelected() && CanSeekReviewedTimeline()
-                    && duration == reviewedDuration && ReadRange() == range;
+                    && duration == reviewedDuration && ReadRange() == range && OwnsCutPlayer();
                 bool attemptedPause = false;
                 try
                 {
+                    if (!HasExactPreviewPlayer()) { playing = null; return; }
                     var playback = player.PlaybackSession;
                     bool sameDuration = playback.NaturalDuration == reviewedDuration;
                     if (sameDuration && !range.HasEnded(playback.Position)) return;
                     bool ownsRange = sameDuration && OwnsRange();
                     playing = null;
+                    if (!HasExactPreviewPlayer()) return;
                     attemptedPause = true;
                     player.Pause();
                     // Pause can retire the visit or change the decoder timeline.
@@ -1061,7 +1070,7 @@ public sealed partial class ChatView
                     playing = null;
                     if (!attemptedPause && !closed && !release)
                     {
-                        try { player.Pause(); }
+                        try { if (HasExactPreviewPlayer()) player.Pause(); }
                         catch (Exception pauseError) when (pauseError is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
                     }
                     if (OriginallySelected() && OwnsSeekControls())

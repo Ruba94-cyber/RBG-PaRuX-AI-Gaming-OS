@@ -40,9 +40,11 @@ public sealed class ChatVideoPlayRangeWiringTests
             .Split("player.MediaOpened +=", StringSplitOptions.None)[0];
         Assert.Contains("!play.IsEnabled || !CanSeekReviewedTimeline()", click);
         int seek = click.IndexOf("Position = range.Start;", StringComparison.Ordinal);
-        int recheck = click.IndexOf("!CanSeekReviewedTimeline() || ReadRange() != range", StringComparison.Ordinal);
+        int recheck = click.IndexOf("!CanSeekReviewedTimeline() || duration != reviewedDuration || ReadRange() != range || !OwnsCutPlayer()", StringComparison.Ordinal);
         int play = click.IndexOf("player.Play();", StringComparison.Ordinal);
         Assert.True(seek >= 0 && recheck > seek && play > recheck);
+        Assert.Contains("|| !OwnsCutPlayer()) return;", click);
+        Assert.Contains("if (HasExactPreviewPlayer()) player.Pause();", click);
         Assert.Contains("RetireBoundedPlayback()", click);
         Assert.Contains("if (!boundedPlaybackMayBeActive || closed || release) return;", click);
         Assert.DoesNotContain("SetRangeMarks", click);
@@ -87,7 +89,9 @@ public sealed class ChatVideoPlayRangeWiringTests
         string handler = view.Split("void ObserveBoundedPlayback()", StringSplitOptions.None)[1]
             .Split("void RetirePreview()", StringSplitOptions.None)[0];
         Assert.Contains("OriginallySelected() && CanSeekReviewedTimeline()", handler);
-        Assert.Contains("duration == reviewedDuration && ReadRange() == range", handler);
+        Assert.Contains("duration == reviewedDuration && ReadRange() == range && OwnsCutPlayer()", handler);
+        Assert.Contains("if (!HasExactPreviewPlayer()) { playing = null; return; }", handler);
+        Assert.Contains("if (HasExactPreviewPlayer()) player.Pause();", handler);
         Assert.Contains("bool sameDuration = playback.NaturalDuration == reviewedDuration;", handler);
         Assert.Contains("sameDuration && !range.HasEnded(playback.Position)", handler);
         Assert.Contains("bool ownsRange = sameDuration && OwnsRange();", handler);

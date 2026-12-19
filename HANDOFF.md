@@ -1,3 +1,9 @@
+## 2026-12-19 — Bind marked-video playback to its exact preview
+
+Inert WinUI with the exact selected-range handlers plus managed media policies and wiring passed 156/156 versus 149/156 on the original baseline. The seek/play and pause/optional end-seek order remains unchanged. Native playback, decoder/timing and WinUI NOT RUN.
+
+Base `0b3698a`.
+
 ## 2026-12-19 — Verify real Rust warm backfill and avoid redundant projection
 
 The real managed Rust graph, xUnit, disposable SQLite and exercised Roslyn paths passed all 16 cases versus 14/16 on exact 168d021. The initial Rust backfill case passed; two existing topology-only cases exposed a redundant reproject after full verified projection. The new witness is committed with that successful full projection. Unrelated parser and runtime paths are inert in the focused harness. Native WinUI, LSP and 50,000-file benchmark NOT RUN.

@@ -92,7 +92,7 @@ public sealed class ChatVideoCutContextTests
         int b = view.IndexOf("play.Click += (_, _) =>", a, StringComparison.Ordinal);
         Assert.True(a >= 0 && b > a);
         string review = view[a..b];
-        Assert.Contains("ReferenceEquals(video.MediaPlayer, player) && ReferenceEquals(player.Source, source)", review);
+        Assert.Contains("ReferenceEquals(video.MediaPlayer, player) && ReferenceEquals(player.Source, source)", view);
         Assert.Contains("startField.Text == reviewedStart && endField.Text == reviewedEnd", review);
         Assert.Contains("context.TryStart(Current, () => player.PlaybackSession.NaturalDuration", review);
         Assert.Contains("ContainsPlaybackPosition(player.PlaybackSession.Position)", review);
