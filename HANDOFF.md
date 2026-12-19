@@ -1,3 +1,9 @@
+## 2026-12-19 — Normal Chat: compare adjacent saved comic story text
+
+Linked production parser/projection and actual source-wiring checks passed 76/76 with synthetic conversation snapshots. The exact baseline passed 54/55 comparable checks, with the comparison wiring missing and 21 new direct cases inapplicable before this API. Native WinUI, actual persistence and model or renderer execution NOT RUN.
+
+Base `346859f`.
+
 ## 2026-12-19 — Playnite: search the exact reviewed library before import
 
 Four focused linked DTO/filter and actual source-wiring checks passed, including a match on the last row of a 10,000-row preview. The equivalent baseline had no search and passed zero of the four new expectations. Filter results never replace the exact import receipt and cannot submit the batch. WinUI, Playnite and real library import NOT RUN.

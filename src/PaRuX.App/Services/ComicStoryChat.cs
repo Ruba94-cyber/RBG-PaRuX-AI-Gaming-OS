@@ -108,6 +108,15 @@ internal static class ComicStoryChat
             || request.Equals("Mostra la storia salvata del fumetto", StringComparison.OrdinalIgnoreCase);
     }
 
+    internal static bool IsSavedStoryComparison(string? text)
+    {
+        if (text is null || text.Length > 120 || text.Any(char.IsControl)) return false;
+        string request = text.Trim();
+        if (request.Length > 0 && request[^1] is '.' or '?' or '!') request = request[..^1];
+        return request.Equals("Compare the current and previous comic story", StringComparison.OrdinalIgnoreCase)
+            || request.Equals("Confronta la storia attuale e precedente del fumetto", StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static bool IsDraftRouteReview(string? text)
     {
         if (text is null || text.Length > 90 || text.Any(char.IsControl)) return false;

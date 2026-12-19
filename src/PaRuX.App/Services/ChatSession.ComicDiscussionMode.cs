@@ -65,7 +65,14 @@ public sealed partial class ChatSession
         }
     }
 
-    internal ComicSavedPanelReview.StoryReading? ReadCurrentSavedComicStory(Conversation owner)
+    internal ComicSavedPanelReview.StoryReading? ReadCurrentSavedComicStory(Conversation owner) =>
+        ReadSavedComicStory(owner, ComicSavedPanelReview.ReadStory);
+
+    internal ComicSavedPanelReview.StoryTextChange[]? CompareCurrentSavedComicStory(Conversation owner) =>
+        ReadSavedComicStory(owner, ComicSavedPanelReview.CompareStoryText);
+
+    private T? ReadSavedComicStory<T>(Conversation owner, Func<Conversation, Conversation, ChatMessage, T?> read)
+        where T : class
     {
         string ownerId = owner.Id;
         long revision = ConversationRevision;
@@ -78,7 +85,7 @@ public sealed partial class ChatSession
                 || HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true) is not { } checkpoint
                 || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint))
                 return null;
-            var draft = ComicSavedPanelReview.ReadStory(owner, checkpoint.Conversation, target);
+            var draft = read(owner, checkpoint.Conversation, target);
             return Current() && CaptureComicDraft(target, selection) is not null ? draft : null;
         }
     }

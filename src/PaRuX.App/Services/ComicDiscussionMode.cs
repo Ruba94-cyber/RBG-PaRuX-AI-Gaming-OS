@@ -83,6 +83,34 @@ internal static class ComicSavedPanelReview
             ? new(draft.Title, draft.Narrative, draft.Continuity, draft.Panels.Select(panel => panel.Caption).ToArray())
             : null;
 
+    internal sealed record StoryTextChange(ComicStoryTextField Field, string Previous, string Current);
+
+    internal static StoryTextChange[]? CompareStoryText(Conversation live, Conversation durable, ChatMessage liveMarker)
+    {
+        if (ReadExactDraft(live, durable, liveMarker) is not { } current
+            || durable.Messages.LastOrDefault(row => row.MessageId == liveMarker.MessageId) is not { } saved
+            || liveMarker.CharacterStoryPromptEditId != saved.CharacterStoryPromptEditId
+            || liveMarker.ComicStoryBatchFields != saved.ComicStoryBatchFields
+            || ComicPreviousDraft.ResolveMarker(live, liveMarker, requireUnchangedPinEvent: true) is not { } livePrior
+            || ComicPreviousDraft.ResolveMarker(durable, saved, requireUnchangedPinEvent: true) is not { } savedPrior
+            || !Unique(live, livePrior.MessageId!) || !Unique(durable, savedPrior.MessageId!)
+            || livePrior.IsStreaming || livePrior.IsError || savedPrior.IsStreaming || savedPrior.IsError
+            || !ComicStoryChat.MatchesRequestDraft(livePrior.ComicStory, savedPrior.ComicStory))
+            return null;
+
+        var previous = savedPrior.ComicStory!;
+        var changes = new List<StoryTextChange>(3);
+        Add(ComicStoryTextField.Title, previous.Title, current.Title);
+        Add(ComicStoryTextField.Narrative, previous.Narrative, current.Narrative);
+        Add(ComicStoryTextField.Continuity, previous.Continuity, current.Continuity);
+        return changes.ToArray();
+
+        void Add(ComicStoryTextField field, string before, string after)
+        {
+            if (before != after) changes.Add(new(field, before, after));
+        }
+    }
+
     private static (ComicStoryPanel First, ComicStoryPanel? Second)? ReadExact(Conversation live,
         Conversation durable, ChatMessage liveMarker, int number, int? second)
     {
@@ -115,9 +143,10 @@ internal static class ComicSavedPanelReview
         static ChatMessage? Latest(Conversation owner) => owner.Messages.LastOrDefault(row =>
             row.Role == "assistant" && row.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft
             && ChatCharacterReferencePolicy.IsOwnedBy(owner, row));
-        static bool Unique(Conversation owner, string id) =>
-            owner.Messages.Count(row => string.Equals(row.MessageId, id, StringComparison.OrdinalIgnoreCase)) == 1;
     }
+
+    private static bool Unique(Conversation owner, string id) =>
+        owner.Messages.Count(row => string.Equals(row.MessageId, id, StringComparison.OrdinalIgnoreCase)) == 1;
 }
 
 internal static class ComicPreviousDraft

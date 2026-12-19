@@ -3959,6 +3959,15 @@ namespace PaRuX.Views
                     "Mostra le ricevute testuali locali esistenti. Non avvia modelli o generazioni."));
                 return;
             }
+            if (ComicStoryChat.IsSavedStoryComparison(text))
+            {
+                bool local = !ChatSession.Current.Conversation.IsIncognito && _pendingAttachments.Count == 0;
+                SetRoutePreview(local ? T("Compare saved story revisions · local", "Confronto revisioni salvate · locale")
+                    : T("Comic story comparison unavailable", "Confronto del fumetto non disponibile"));
+                ToolTipService.SetToolTip(RoutePill, T("Compares changed story text with the exact preceding saved revision.",
+                    "Confronta il testo modificato con la revisione salvata immediatamente precedente."));
+                return;
+            }
             if (ComicStoryChat.IsSavedStoryReading(text))
             {
                 bool local = !ChatSession.Current.Conversation.IsIncognito && _pendingAttachments.Count == 0;
@@ -4088,6 +4097,15 @@ namespace PaRuX.Views
                         "Mostra il percorso del modello nella chat salvata del fumetto, senza allegati o skill per il singolo invio."));
                 else
                     _ = ShowComicDraftRoutingAsync(owner, text);
+                return;
+            }
+            if (ComicStoryChat.IsSavedStoryComparison(slash.stripped))
+            {
+                if (owner.IsIncognito || _pendingAttachments.Count != 0 || !string.IsNullOrEmpty(slash.skillId))
+                    ShowTransientStatus(T("Compare revisions in the saved comic chat, without attachments or a one-time skill.",
+                        "Confronta le revisioni nella chat del fumetto salvato, senza allegati o skill per il singolo invio."));
+                else
+                    _ = ShowCurrentComicPanelTextAsync(owner, null, text, compareStory: true);
                 return;
             }
             if (ComicStoryChat.IsSavedStoryReading(slash.stripped))
