@@ -1,3 +1,9 @@
+## 2026-12-19 — Android Incognito: do not replay one-shot turns on route failure
+
+The linked Android interceptor, ChatStreamClient and EndpointRouter passed 24/24 Kotlin/JUnit tests with OkHttp and synthetic loopback endpoints. The exact baseline passed 23/24; it retried the private POST on the alternate address. Actual Android, paired Core, TLS tunnel and full build NOT RUN.
+
+Base `6534931`.
+
 ## 2026-12-19 — BIC-16: preserve the bounded retry for unconfirmed shortlist review
 
 The actual linked Simple comparison and cohort service paths passed 176/176 versus 168/176 on the exact baseline. Eight new cases cover stale or unavailable comparison scope, publisher and identity reasons. Native WinUI, live Core or runtime, reference GPU and AUTO authority NOT RUN or unchanged.

@@ -154,6 +154,12 @@ object PaRuXHttpClient {
                         .addHeader("X-PaRuX-Device-Token", deviceToken)
                         .build()
                 }
+                // Updating route availability is still useful for a later explicit request.
+                // Honor OkHttp's one-shot body contract here too: a private prompt must not be
+                // replayed by the application interceptor on the alternate route.
+                fun mayRetryViaTunnel(): Boolean =
+                    router.reportLanUnreachable() && original.body?.isOneShot() != true
+
                 try {
                     val onTunnel = router.route.value == EndpointRouter.Route.TUNNEL && router.tunnel != null
                     val response = try {
@@ -169,16 +175,16 @@ object PaRuXHttpClient {
                     }
                     response
                 } catch (e: java.net.ConnectException) {
-                    if (router.reportLanUnreachable()) chain.proceed(routed(original)) else throw e
+                    if (mayRetryViaTunnel()) chain.proceed(routed(original)) else throw e
                 } catch (e: java.net.UnknownHostException) {
-                    if (router.reportLanUnreachable()) chain.proceed(routed(original)) else throw e
+                    if (mayRetryViaTunnel()) chain.proceed(routed(original)) else throw e
                 } catch (e: java.net.SocketTimeoutException) {
                     // Only a connect-phase timeout proves the request never reached the PC.
-                    if (e.message?.contains("connect", ignoreCase = true) == true && router.reportLanUnreachable())
+                    if (e.message?.contains("connect", ignoreCase = true) == true && mayRetryViaTunnel())
                         chain.proceed(routed(original)) else throw e
                 } catch (e: javax.net.ssl.SSLHandshakeException) {
                     // A different network that reuses the LAN address presents another certificate: the pin refuses it.
-                    if (router.reportLanUnreachable()) chain.proceed(routed(original)) else throw e
+                    if (mayRetryViaTunnel()) chain.proceed(routed(original)) else throw e
                 }
             }
             .addNetworkInterceptor { chain ->
