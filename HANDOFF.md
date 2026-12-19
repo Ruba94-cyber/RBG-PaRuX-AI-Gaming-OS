@@ -1,3 +1,9 @@
+## 2026-12-19 — Playnite: search the exact reviewed library before import
+
+Four focused linked DTO/filter and actual source-wiring checks passed, including a match on the last row of a 10,000-row preview. The equivalent baseline had no search and passed zero of the four new expectations. Filter results never replace the exact import receipt and cannot submit the batch. WinUI, Playnite and real library import NOT RUN.
+
+Base `b556400`.
+
 ## 2026-12-19 — Smart Routing: bind fit ranking evidence to the exact runtime outcome
 
 Linked production ranking helpers and actual source-wiring checks passed 22/22. On the unchanged base, 17/18 comparable checks passed and four new direct helper cases were inapplicable before the API existed. Native runtime, measured GPU behavior and full build NOT RUN.

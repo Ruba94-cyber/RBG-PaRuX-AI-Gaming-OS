@@ -25,12 +25,14 @@ internal sealed class PlayniteImportPanel : StackPanel
     private readonly Button _import = new() { MinHeight = 44, Visibility = Visibility.Collapsed };
     private readonly TextBlock _summary = new() { TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel _list = new() { Spacing = 2 };
+    private readonly TextBox _search = new() { Visibility = Visibility.Collapsed, MaxLength = PlaynitePreviewSearch.MaximumQueryLength };
     private const int PageSize = 60;
     private readonly StackPanel _pager = new() { Visibility = Visibility.Collapsed, Spacing = 4 };
     private readonly Button _previous = new() { MinHeight = 44 };
     private readonly Button _next = new() { MinHeight = 44 };
     private readonly TextBlock _range = new() { TextWrapping = TextWrapping.Wrap };
     private PlayniteGamePreviewDto[] _previewRows = [];
+    private PlayniteGamePreviewDto[] _shownRows = [];
     private int _page;
     private bool _busy;
     private int _visit;
@@ -74,6 +76,10 @@ internal sealed class PlayniteImportPanel : StackPanel
         Children.Add(intro);
         Children.Add(_look);
         Children.Add(_summary);
+        _search.Header = T("Search the reviewed preview by name or platform", "Cerca per nome o piattaforma nell’anteprima verificata");
+        AutomationProperties.SetAutomationId(_search, "GameImport_Playnite_Search");
+        _search.TextChanged += (_, _) => ApplySearch();
+        Children.Add(_search);
         _previous.Content = T("Previous games", "Giochi precedenti");
         _next.Content = T("Next games", "Giochi successivi");
         AutomationProperties.SetAutomationId(_previous, "GameImport_Playnite_PreviousPage");
@@ -96,6 +102,9 @@ internal sealed class PlayniteImportPanel : StackPanel
     {
         _reviewedReceipt = null;
         _previewRows = [];
+        _shownRows = [];
+        _search.Visibility = Visibility.Collapsed;
+        _search.Text = string.Empty;
         _page = 0;
         _import.Visibility = Visibility.Collapsed;
         _list.Children.Clear();
@@ -107,22 +116,33 @@ internal sealed class PlayniteImportPanel : StackPanel
 
     private void MovePage(int delta)
     {
-        if (!IsLoaded || _previewRows.Length == 0) return;
+        if (!IsLoaded || _shownRows.Length == 0) return;
         int target = _page + delta;
-        if (target < 0 || target > (_previewRows.Length - 1) / PageSize) return;
+        if (target < 0 || target > (_shownRows.Length - 1) / PageSize) return;
         _page = target;
         RenderPage();
+    }
+
+    private void ApplySearch()
+    {
+        if (!IsLoaded || _previewRows.Length == 0) return;
+        _shownRows = PlaynitePreviewSearch.Filter(_previewRows, _search.Text);
+        _page = 0;
+        RenderPage();
+        // Search is review-only. A visible subset must never look like the import scope.
+        _import.Visibility = _reviewedReceipt is not null && !PlaynitePreviewSearch.IsActive(_search.Text)
+            ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RenderPage()
     {
         _list.Children.Clear();
-        if (_previewRows.Length == 0) return;
+        bool filtered = PlaynitePreviewSearch.IsActive(_search.Text);
         int start = _page * PageSize;
-        int end = Math.Min(start + PageSize, _previewRows.Length);
+        int end = Math.Min(start + PageSize, _shownRows.Length);
         for (int i = start; i < end; i++)
         {
-            PlayniteGamePreviewDto game = _previewRows[i];
+            PlayniteGamePreviewDto game = _shownRows[i];
             string state = game.Importable ? T("will be imported", "sarà importato") : game.SkipReason;
             string platform = string.IsNullOrWhiteSpace(game.Platform) ? string.Empty : " · " + game.Platform;
             _list.Children.Add(new TextBlock
@@ -132,11 +152,17 @@ internal sealed class PlayniteImportPanel : StackPanel
                 Opacity = game.Importable ? 1 : 0.65,
             });
         }
-        _range.Text = T($"Showing games {start + 1}–{end} of {_previewRows.Length}.",
-            $"Giochi mostrati: {start + 1}–{end} di {_previewRows.Length}.");
-        _pager.Visibility = Visibility.Visible;
+        _range.Text = filtered
+            ? (end == 0
+                ? T("No matching games.", "Nessun gioco corrispondente.")
+                : T($"Showing matches {start + 1}–{end} of {_shownRows.Length}.", $"Risultati mostrati: {start + 1}–{end} di {_shownRows.Length}."))
+                + (_reviewedReceipt is null ? string.Empty : T(" Clear the search to review the full import batch.",
+                    " Svuota la ricerca per rivedere il gruppo completo da importare."))
+            : T($"Showing games {start + 1}–{end} of {_previewRows.Length}.",
+                $"Giochi mostrati: {start + 1}–{end} di {_previewRows.Length}.");
+        _pager.Visibility = _previewRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         _previous.IsEnabled = _page > 0;
-        _next.IsEnabled = end < _previewRows.Length;
+        _next.IsEnabled = end < _shownRows.Length;
     }
 
     private async Task LookAsync()
@@ -173,25 +199,26 @@ internal sealed class PlayniteImportPanel : StackPanel
             _summary.Text = T(
                 $"Found {_previewRows.Length} games: {importable} can be imported, {stores} come from store libraries that PaRuX finds itself, {other} cannot be started from PaRuX.",
                 $"Trovati {_previewRows.Length} giochi: {importable} importabili, {stores} provengono da store che PaRuX trova da solo, {other} non avviabili da PaRuX.");
-            RenderPage();
             if (importable > 0 && PlayniteReviewedImportRequest.IsCanonicalReceipt(response.Value.Receipt))
             {
                 _reviewedReceipt = response.Value.Receipt;
                 _import.Content = T($"Import all {importable} importable games into PaRuX", $"Importa tutti i {importable} giochi importabili in PaRuX");
-                _import.Visibility = Visibility.Visible;
             }
             else if (importable > 0)
             {
                 _summary.Text += "\n" + T("The import batch could not be verified. Look again before importing.",
                     "Non è stato possibile verificare il gruppo da importare. Cerca di nuovo prima di importare.");
             }
+            _search.Visibility = _previewRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            ApplySearch();
         }
         finally { _busy = false; _look.IsEnabled = true; }
     }
 
     private async Task ImportAsync()
     {
-        if (_busy || !IsLoaded || _reviewedReceipt is not { } receipt) return;
+        if (_busy || !IsLoaded || PlaynitePreviewSearch.IsActive(_search.Text)
+            || _reviewedReceipt is not { } receipt) return;
         int visit = _visit;
         _busy = true;
         _reviewedReceipt = null;
