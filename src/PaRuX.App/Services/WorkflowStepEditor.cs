@@ -1449,6 +1449,9 @@ internal static class WorkflowStepEditor
     internal static bool TryInsertBlank(List<WorkflowStepTemplate> steps, int position) =>
         TryInsert(steps, position, duplicateIndex: null);
 
+    internal static AddedDraftStep? InsertBlankWithUndo(List<WorkflowStepTemplate> steps, int position) =>
+        TryInsertBlank(steps, position) ? new AddedDraftStep(steps, position) : null;
+
     // A new follow-up uses this exact source once, without changing which
     // existing consumers use it. It remains a blank, unsaved draft step.
     internal static int? AppendDependentDraftStep(List<WorkflowStepTemplate> steps, int sourceIndex,

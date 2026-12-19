@@ -2233,6 +2233,21 @@ namespace PaRuX.Views
                 undoDuplicate.Visibility = lastDuplicate is null ? Visibility.Collapsed : Visibility.Visible;
             }
 
+            WorkflowStepEditor.AddedDraftStep? lastBlank = null;
+            var undoBlank = new Button
+            {
+                Content = new TextBlock { Text = T("Undo blank step", "Annulla passaggio vuoto"),
+                    TextWrapping = TextWrapping.Wrap },
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(undoBlank, "Workflows_UndoBlankStep_Button");
+            void UpdateBlankUndo()
+            {
+                if (lastBlank is { } ticket && !ticket.CanUndo(steps)) lastBlank = null;
+                undoBlank.IsEnabled = lastBlank is not null;
+                undoBlank.Visibility = lastBlank is null ? Visibility.Collapsed : Visibility.Visible;
+            }
+
             WorkflowStepEditor.FollowUpInsertion? lastFollowUp = null;
             var undoFollowUp = new Button
             {
@@ -2428,6 +2443,8 @@ namespace PaRuX.Views
                 draftTargets.Clear();
                 rangeActions.Children.Clear();
                 lastRangeCopy = null;
+                lastBlank = null;
+                UpdateBlankUndo();
                 lastInputRemoval = null;
                 UpdateInputRemovalUndo();
                 undoRangeCopy.Visibility = Visibility.Collapsed;
@@ -2539,6 +2556,7 @@ namespace PaRuX.Views
                 UpdatePriorityUndo();
                 UpdateDuplicateUndo();
                 UpdateFollowUpUndo();
+                UpdateBlankUndo();
                 UpdateReconnectUndo();
                 if (lastRemoval is { } ticket && !WorkflowStepEditor.MatchesRemovalDraft(steps, ticket))
                     lastRemoval = null;
@@ -2960,6 +2978,7 @@ namespace PaRuX.Views
                         if (lastSplice?.Position == index) UpdateSpliceUndo();
                         if (lastDuplicate?.Position == index) UpdateDuplicateUndo();
                         if (lastFollowUp?.Added.Position == index) UpdateFollowUpUndo();
+                        if (lastBlank?.Position == index) UpdateBlankUndo();
                         if (lastRangeCopy is { } range && index >= range.FirstCopy) UpdateRangeUndo();
                     }
                     stepName.TextChanged += (_, _) =>
@@ -3278,6 +3297,7 @@ namespace PaRuX.Views
                                 UpdateInputRemovalUndo();
                                 UpdateDuplicateUndo();
                                 UpdateFollowUpUndo();
+                                UpdateBlankUndo();
                                 if (lastRangeCopy is { } range && index >= range.FirstCopy) UpdateRangeUndo();
                                 UpdateReconnectUndo();
                                 UpdateRangeMoveUndo();
@@ -3526,7 +3546,7 @@ namespace PaRuX.Views
                     AutomationProperties.SetName(insert, T("Insert blank step before step ", "Inserisci un passaggio vuoto prima del passaggio ") + (i + 1));
                     insert.Click += (_, _) =>
                     {
-                        if (index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
+                        if (!OwnsRenderedStep() || !insert.IsLoaded) return;
                         InsertBlankAt(index);
                     };
                     fields.Children.Add(insert);
@@ -3791,17 +3811,37 @@ namespace PaRuX.Views
 
             void InsertBlankAt(int position)
             {
-                if (!WorkflowStepEditor.TryInsertBlank(steps, position))
+                if (!RangeVisitCurrent()) return;
+                if (WorkflowStepEditor.InsertBlankWithUndo(steps, position) is not { } inserted)
                 {
                     error.Text = T("Cannot insert a step. Check the dependencies and the 64-step limit. No steps were changed.",
                         "Impossibile inserire un passaggio. Controlla le dipendenze e il limite di 64 passaggi. Nessun passaggio è stato modificato.");
                     return;
                 }
+                lastBlank = inserted;
                 error.Text = string.Empty;
                 RenderSteps(position, focusGoal: true);
             }
 
-            add.Click += (_, _) => InsertBlankAt(steps.Count);
+            add.Click += (_, _) =>
+            {
+                if (add.IsLoaded) InsertBlankAt(steps.Count);
+            };
+            undoBlank.Click += (_, _) =>
+            {
+                if (!RangeVisitCurrent() || !undoBlank.IsLoaded || lastBlank is not { } ticket) return;
+                lastBlank = null;
+                if (!ticket.TryUndo(steps))
+                {
+                    UpdateBlankUndo();
+                    error.Text = T("The blank step changed or is now used. Nothing was removed.",
+                        "Il passaggio vuoto è cambiato o è in uso. Non è stato rimosso nulla.");
+                    return;
+                }
+                error.Text = T("Blank step removed from the draft. Other edits were kept.",
+                    "Passaggio vuoto rimosso dalla bozza. Le altre modifiche sono rimaste.");
+                RenderSteps(Math.Min(ticket.Position, steps.Count - 1), focusGoal: true);
+            };
             undoRangeCopy.Click += (_, _) =>
             {
                 if (!RangeVisitCurrent() || lastRangeCopy is not { } ticket) return;
@@ -4033,6 +4073,7 @@ namespace PaRuX.Views
             panel.Children.Add(undoPriorityChange);
             panel.Children.Add(undoDuplicate);
             panel.Children.Add(undoFollowUp);
+            panel.Children.Add(undoBlank);
             panel.Children.Add(rangeActions);
             panel.Children.Add(undoRangeCopy);
             panel.Children.Add(undoRangeMove);

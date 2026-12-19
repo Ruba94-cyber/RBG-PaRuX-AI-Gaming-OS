@@ -1,3 +1,9 @@
+## 2026-12-19 — PRX-AUTO: undo the exact blank insertion within the live draft
+
+The linked workflow editor service, contract fixtures and actual source-wiring regressions passed 40/40. The equivalent baseline passed 29/30 comparable checks with missing wiring; ten direct cases did not apply before this feature. Native WinUI and interactive editor NOT RUN; no workflow dispatch, save or permission change.
+
+Base `b6faf29`.
+
 ## 2026-12-19 — BIC-16: keep incompatible publisher tasks out of text maintenance proposals
 
 Exact maintenance ranking, linked task/capability helpers and injected hardware inventory passed 36/36 versus 31/36 on the exact baseline. All five negative cases reproduced the issue, with ordinary eligible models retained. Live publisher/network, model load, RTX and promotion NOT RUN; AUTO authority unchanged.
