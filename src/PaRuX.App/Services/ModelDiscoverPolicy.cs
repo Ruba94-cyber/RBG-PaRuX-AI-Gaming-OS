@@ -713,7 +713,10 @@ public static class ModelDiscoverPolicy
                 ? Text(" To check one installed file separately, open its Discover card and choose Check measured speed.",
                     " Per verificare separatamente un file installato, apri la scheda in Scopri e scegli Verifica velocità misurata.")
                 : string.Empty;
-            admitted = true;
+            // The generic explanation is safe to show, but an orphaned or
+            // contradictory recovery must not settle a reviewed batch.
+            admitted = recovery is not null
+                || response is { EvidenceRecovery: null, EvidenceRecoveryChallengerKey: null };
             return noWinner + (recovery is null ? reason : " " + recovery) + guidance + noChange;
         }
         if (response.Disposition is not ("NoWinner" or "ReviewOnly") || response.Items is not { } rows

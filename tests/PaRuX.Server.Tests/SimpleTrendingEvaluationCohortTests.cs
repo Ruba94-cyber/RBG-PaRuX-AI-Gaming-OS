@@ -770,6 +770,58 @@ public sealed class SimpleTrendingEvaluationCohortTests
     }
 
     [Theory]
+    [InlineData("foreign-key")]
+    [InlineData("orphaned-key")]
+    [InlineData("wrong-need")]
+    [InlineData("extra-incumbent-key")]
+    [InlineData("exact-incumbent")]
+    [InlineData("exact-challenger")]
+    public async Task Shortlist_recovery_must_bind_before_an_empty_refusal_settles_the_batch(string shape)
+    {
+        var f = new Fixture(1);
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("batch_complete", await f.Check());
+        string challenger = Assert.Single(f.Jobs.Values).CandidateKey;
+        f.Comparison = new("NoWinner", "quality_insufficient_runs", [], null, null, null, null)
+        {
+            EvidenceRecovery = shape switch
+            {
+                "orphaned-key" => null,
+                "wrong-need" => new("challenger", "completed_performance"),
+                "exact-incumbent" or "extra-incumbent-key" => new("incumbent", "fresh_quality_runs"),
+                _ => new("challenger", "fresh_quality_runs")
+            },
+            EvidenceRecoveryChallengerKey = shape switch
+            {
+                "exact-incumbent" => null,
+                "foreign-key" => new string('f', 64),
+                _ => challenger
+            }
+        };
+
+        string? text = await f.Compare();
+        if (shape is "exact-incumbent" or "exact-challenger")
+        {
+            Assert.Contains("fresh-process quality runs", text);
+            Assert.False(f.Batch.CanCompare);
+        }
+        else
+        {
+            Assert.Null(text);
+            Assert.True(f.Batch.CanCompare);
+            Assert.Null(await f.Compare(false));
+            Assert.Equal(1, f.CompareCount);
+            f.Comparison = null;
+            Assert.Contains("No winner", await f.Compare());
+            Assert.False(f.Batch.CanCompare);
+            Assert.Equal(2, f.CompareCount);
+        }
+        Assert.Null(f.Batch.RecommendationReview);
+        Assert.Single(f.Starts);
+    }
+
+    [Theory]
     [InlineData("comparison_core_changed")]
     [InlineData("trending_cohort_changed")]
     [InlineData("not_current_trending_cohort")]

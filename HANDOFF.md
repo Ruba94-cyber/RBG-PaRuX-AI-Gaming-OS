@@ -1,3 +1,9 @@
+## 2026-12-19 — Keep a reviewed comparison open after malformed recovery evidence
+
+Actual linked shortlist and cohort policies with xUnit and inert responses passed 95/95 versus 91/95 on the exact original baseline. The four malformed recovery shapes no longer consume the bounded explicit same-file check; exact incumbent and challenger recovery outcomes remain valid. No additional evaluation or adoption starts. Live Core, model measurements and native Windows NOT RUN.
+
+Base `c17500a`.
+
 ## 2026-12-19 — Bind snapshot deletion to its reviewed Settings visit and Core
 
 Actual extracted deletion sender and receipt reader with inert HTTP, xUnit and wiring passed 31/31 versus 27/31 on the original baseline. The transport refuses a changed Core or retired visit before dispatch, and Settings observes both Data category departure paths independently of restore. No real snapshots, process identity attestation or native Windows were exercised.
