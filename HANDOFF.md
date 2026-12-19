@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-16: require a whole declared event stream for local candidate timing
+
+Exact HTTP admission and bounded candidate parser passed 158/158 versus 151/158, using inert response fixtures. Buffered quality, AUTO and real runtime behavior are not changed by the measurement receipt policy. Live inference, GPU and Windows NOT RUN.
+
+Base `09ef4a0`.
+
 ## 2026-12-19 — Corporate audit: record external text provider configuration outcomes
 
 Exact Corporate middleware, route contexts and existing project/media/chat audit controls passed 36/36 versus 31/36. Authorization, connectivity and remote-policy behavior are unchanged. Real Core, persistent audit storage, provider and Windows NOT RUN.

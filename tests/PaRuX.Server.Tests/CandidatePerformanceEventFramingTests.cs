@@ -678,6 +678,60 @@ public sealed class CandidatePerformanceEventFramingTests
         Assert.Equal(tokenCount, (await ReadBoundedCaptureAsync(captured)).GeneratedTokens);
     }
 
+    [Theory]
+    [InlineData(202, "text/event-stream", null, false)]
+    [InlineData(206, "text/event-stream", null, false)]
+    [InlineData(200, "text/event-stream", null, true)]
+    [InlineData(200, null, null, false)]
+    [InlineData(200, "application/json", null, false)]
+    [InlineData(200, "text/event-stream", "text/event-stream", false)]
+    [InlineData(200, "text/event-stream, application/json", null, false)]
+    public async Task Invalid_http_stream_envelopes_cannot_open_an_otherwise_valid_measurement(
+        int status, string? contentType, string? duplicate, bool withRange)
+    {
+        using var content = new ObservedPerformanceContent(Capture(Stop));
+        if (contentType is not null) Assert.True(content.Headers.TryAddWithoutValidation("Content-Type", contentType));
+        if (duplicate is not null) Assert.True(content.Headers.TryAddWithoutValidation("Content-Type", duplicate));
+        if (withRange) Assert.True(content.Headers.TryAddWithoutValidation("Content-Range", "bytes 0-15/100"));
+        using var response = new HttpResponseMessage((System.Net.HttpStatusCode)status) { Content = content };
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            LlamaTextQualitySession.ReadPerformanceHttpResponseAsync(response, Alias,
+                System.Diagnostics.Stopwatch.StartNew(), CancellationToken.None));
+        Assert.Equal("stream_invalid", PerformanceStreamException.CodeOf(error));
+        Assert.Equal(0, content.OpenCount);
+    }
+
+    [Theory]
+    [InlineData("text/event-stream")]
+    [InlineData("Text/Event-Stream; charset=utf-8")]
+    public async Task A_declared_whole_stream_still_uses_the_bounded_measurement_parser(string contentType)
+    {
+        using var content = new ObservedPerformanceContent(Capture(Stop));
+        Assert.True(content.Headers.TryAddWithoutValidation("Content-Type", contentType));
+        using var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content };
+        var result = await LlamaTextQualitySession.ReadPerformanceHttpResponseAsync(response, Alias,
+            System.Diagnostics.Stopwatch.StartNew(), CancellationToken.None);
+        Assert.Equal(49, result.GeneratedTokens);
+        Assert.Equal(1, content.OpenCount);
+    }
+
+    private sealed class ObservedPerformanceContent(string capture) : HttpContent
+    {
+        public int OpenCount { get; private set; }
+
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context)
+        {
+            OpenCount++;
+            return stream.WriteAsync(System.Text.Encoding.UTF8.GetBytes(capture)).AsTask();
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
     private static async Task<TextPerformanceCompletion> ReadBoundedCaptureAsync(string capture)
     {
         using var content = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(capture));

@@ -666,11 +666,28 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
         var timer = Stopwatch.StartNew();
         using HttpResponseMessage response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
             cancellationToken).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode) throw new IOException("Local performance runtime request failed.");
-        await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        var measured = await ReadPerformanceResponseAsync(stream, _alias, timer, cancellationToken).ConfigureAwait(false);
+        var measured = await ReadPerformanceHttpResponseAsync(response, _alias, timer, cancellationToken).ConfigureAwait(false);
         if (_requireColdChildPeer && _process.HasExited) throw new CandidateColdChildTransport.Refusal();
         return measured;
+    }
+
+    internal static async Task<TextPerformanceCompletion> ReadPerformanceHttpResponseAsync(HttpResponseMessage response,
+        string alias, Stopwatch timer, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!response.IsSuccessStatusCode) throw new IOException("Local performance runtime request failed.");
+
+        // Valid-looking SSE bytes cannot establish a full measurement from a
+        // partial response or an undeclared/differently declared representation.
+        var headers = response.Content.Headers.NonValidated;
+        if (response.StatusCode != HttpStatusCode.OK || headers.Contains("Content-Range")
+            || !headers.TryGetValues("Content-Type", out var mediaTypes) || mediaTypes.Count != 1
+            || !System.Net.Http.Headers.MediaTypeHeaderValue.TryParse(mediaTypes.Single(), out var mediaType)
+            || !string.Equals(mediaType.MediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase))
+            throw PerformanceStreamException.Create("stream_invalid", "Local performance response was not a complete event stream.");
+
+        await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        return await ReadPerformanceResponseAsync(stream, alias, timer, cancellationToken).ConfigureAwait(false);
     }
 
     internal static async Task<TextPerformanceCompletion> ReadPerformanceResponseAsync(Stream stream, string alias,
