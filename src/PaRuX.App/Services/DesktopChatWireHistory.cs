@@ -29,6 +29,22 @@ namespace PaRuX.Services
             request.PresetId = null;
         }
 
+        internal static bool IsAdmittedPrivateReplyFrame(string data)
+        {
+            try
+            {
+                using var frame = JsonDocument.Parse(data);
+                if (frame.RootElement.ValueKind != JsonValueKind.Object) return false;
+                foreach (JsonProperty field in frame.RootElement.EnumerateObject())
+                    if (string.Equals(field.Name, "parux_event", StringComparison.OrdinalIgnoreCase)) return false;
+                return true;
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
         internal static bool IsShareable(Conversation? conversation) =>
             conversation is { IsIncognito: false } && !string.IsNullOrEmpty(conversation.Id);
 

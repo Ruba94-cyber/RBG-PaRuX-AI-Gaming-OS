@@ -1,3 +1,9 @@
+## 2026-12-19 — Desktop Incognito: do not admit shared reply control frames
+
+Actual linked private-frame policy and desktop source-wiring checks passed 23/23 versus 14/23 with equivalent pre-feature admission. Malformed escaped Unicode receives the same fixed local refusal; ordinary response controls stay on their original lane. The Core's current private relay does not inject shared controls. Actual HTTP, WinUI and physical phone-PC pairing NOT RUN.
+
+Base `6734040`.
+
 ## 2026-12-19 — Normal Chat video: center the selection on the current playhead
 
 Actual range and path helper with focused source-wiring checks passed 38/38 versus 33/38 with the equivalent unchanged-base harness. If the full range does not fit, the marks remain unchanged. Actual WinUI, player, media export and full build NOT RUN.

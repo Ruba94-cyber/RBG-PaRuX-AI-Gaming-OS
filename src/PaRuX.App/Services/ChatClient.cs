@@ -350,7 +350,7 @@ namespace PaRuX.Services
 
             // The upstream model never sees this header. A provider-supplied SSE
             // control, including a legacy selectionBasis, cannot upgrade this reply.
-            string? routeProof = resp.Headers.TryGetValues(ChatModelSelectionBasisWire.VerifiedReplyHeader, out var proofValues)
+            string? routeProof = !incognito && resp.Headers.TryGetValues(ChatModelSelectionBasisWire.VerifiedReplyHeader, out var proofValues)
                 ? ChatModelRouteInfo.ReadVerifiedReplyHeader(proofValues) : null;
             string? announcedRoute = null;
             bool routeAnnounced = false;
@@ -381,75 +381,89 @@ namespace PaRuX.Services
                     break;
                 }
 
-                // Ordinary token frames carry no parux_event marker; skip the five control-event JSON parses for them.
-                bool isControlEvent = data.Contains("\"parux_event\"", StringComparison.Ordinal);
-
-                ChatModelRouteInfo? modelRoute = isControlEvent ? TryExtractModelRouted(data) : null;
-                if (modelRoute != null)
+                // A private reply may carry model text and usage, never a shared Core control.
+                // Refuse the turn before any ordinary routing, context, or handoff callback.
+                if (incognito && !DesktopChatWireHistory.IsAdmittedPrivateReplyFrame(data))
                 {
-                    if (routeAnnounced) routeProof = null; // A later announcement cannot reuse the original proof.
-                    routeAnnounced = true;
-                    announcedRoute = data;
-                    modelRoute = modelRoute.WithoutTurnBoundSelection();
-                    if (onProvenance != null && ChatProvenance.TryParseModelRouted(data, modelRoute) is { } routedBy)
-                        onProvenance(routedBy);
-                    ModelRouted?.Invoke(modelRoute);
-                    continue;
+                    bool italian = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "it";
+                    throw new LocalAiException(italian
+                        ? "Risposta in incognito non confermata: lo stream locale non corrisponde al formato privato."
+                        : "Incognito reply not confirmed: the local stream did not match the private format.");
                 }
 
-                if (isControlEvent && onProvenance != null
-                    && data.Contains(ChatModelSelectionBasisWire.VerifiedReplyEvent, StringComparison.Ordinal)
-                    && ChatModelRouteInfo.TryParseVerifiedUpgrade(data, announcedRoute, routeProof) is { } verified)
+                if (!incognito)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    routeProof = null; // One-use and only the private reply receives the evidence.
-                    onProvenance(ChatProvenance.FromVerifiedLocalReply(verified));
-                    continue;
-                }
+                    // Ordinary token frames carry no parux_event marker; skip the five control-event JSON parses for them.
+                    bool isControlEvent = data.Contains("\"parux_event\"", StringComparison.Ordinal);
 
-                // cloud_fallback names the provider that actually answered, which the earlier model_routed event could not
-                // know. Only the provenance is taken from it; the answer text follows as ordinary deltas.
-                if (data.Contains("cloud_fallback", StringComparison.Ordinal)
-                    && ChatProvenance.TryParseCloudFallback(data) is { } cloudBy)
-                {
-                    routeProof = null;
-                    onProvenance?.Invoke(cloudBy);
-                    continue;
-                }
+                    ChatModelRouteInfo? modelRoute = isControlEvent ? TryExtractModelRouted(data) : null;
+                    if (modelRoute != null)
+                    {
+                        if (routeAnnounced) routeProof = null; // A later announcement cannot reuse the original proof.
+                        routeAnnounced = true;
+                        announcedRoute = data;
+                        modelRoute = modelRoute.WithoutTurnBoundSelection();
+                        if (onProvenance != null && ChatProvenance.TryParseModelRouted(data, modelRoute) is { } routedBy)
+                            onProvenance(routedBy);
+                        ModelRouted?.Invoke(modelRoute);
+                        continue;
+                    }
 
-                if (data.Contains("computer_use_handoff", StringComparison.Ordinal)
-                    && TryExtractComputerUseHandoff(data) is { } handoffTask)
-                {
-                    onComputerUseHandoff?.Invoke(handoffTask);
-                    continue;
-                }
+                    if (isControlEvent && onProvenance != null
+                        && data.Contains(ChatModelSelectionBasisWire.VerifiedReplyEvent, StringComparison.Ordinal)
+                        && ChatModelRouteInfo.TryParseVerifiedUpgrade(data, announcedRoute, routeProof) is { } verified)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        routeProof = null; // One-use and only the private reply receives the evidence.
+                        onProvenance(ChatProvenance.FromVerifiedLocalReply(verified));
+                        continue;
+                    }
 
-                if (isControlEvent && IsSwitchedToUncensoredEvent(data))
-                {
-                    routeProof = null;
-                    if (onSwitchedToUncensored != null) onSwitchedToUncensored();
-                    continue;
-                }
+                    // cloud_fallback names the provider that actually answered, which the earlier model_routed event could not
+                    // know. Only the provenance is taken from it; the answer text follows as ordinary deltas.
+                    if (data.Contains("cloud_fallback", StringComparison.Ordinal)
+                        && ChatProvenance.TryParseCloudFallback(data) is { } cloudBy)
+                    {
+                        routeProof = null;
+                        onProvenance?.Invoke(cloudBy);
+                        continue;
+                    }
 
-                List<string>? ragSources = isControlEvent ? TryExtractRagSources(data) : null;
-                if (ragSources != null)
-                {
-                    if (onRagSources != null) onRagSources(ragSources);
-                    continue;
-                }
+                    if (data.Contains("computer_use_handoff", StringComparison.Ordinal)
+                        && TryExtractComputerUseHandoff(data) is { } handoffTask)
+                    {
+                        onComputerUseHandoff?.Invoke(handoffTask);
+                        continue;
+                    }
 
-                string? compacted = isControlEvent ? TryExtractContextCompacted(data) : null;
-                if (compacted != null)
-                {
-                    if (onContextCompacted != null) onContextCompacted(compacted);
-                    continue;
-                }
+                    if (isControlEvent && IsSwitchedToUncensoredEvent(data))
+                    {
+                        routeProof = null;
+                        if (onSwitchedToUncensored != null) onSwitchedToUncensored();
+                        continue;
+                    }
 
-                (string? displayName, string? mode) skillSelected = isControlEvent ? TryExtractSkillSelected(data) : (null, null);
-                if (skillSelected.displayName != null)
-                {
-                    if (onSkillSelected != null) onSkillSelected(skillSelected.displayName ?? "General", skillSelected.mode ?? "auto");
-                    continue;
+                    List<string>? ragSources = isControlEvent ? TryExtractRagSources(data) : null;
+                    if (ragSources != null)
+                    {
+                        if (onRagSources != null) onRagSources(ragSources);
+                        continue;
+                    }
+
+                    string? compacted = isControlEvent ? TryExtractContextCompacted(data) : null;
+                    if (compacted != null)
+                    {
+                        if (onContextCompacted != null) onContextCompacted(compacted);
+                        continue;
+                    }
+
+                    (string? displayName, string? mode) skillSelected = isControlEvent ? TryExtractSkillSelected(data) : (null, null);
+                    if (skillSelected.displayName != null)
+                    {
+                        if (onSkillSelected != null) onSkillSelected(skillSelected.displayName ?? "General", skillSelected.mode ?? "auto");
+                        continue;
+                    }
+
                 }
 
                 string? reasoningFragment = ExtractReasoning(data);

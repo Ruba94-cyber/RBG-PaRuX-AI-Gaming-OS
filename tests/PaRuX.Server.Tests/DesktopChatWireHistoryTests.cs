@@ -38,6 +38,32 @@ public sealed class DesktopChatWireHistoryTests
         Assert.Equal("parux-manual:reviewed.gguf", request.Model);
     }
 
+    [Theory]
+    [InlineData("""{"parux_event":"model_routed"}""", false)]
+    [InlineData("""{"parux_event":"computer_use_handoff","task":"untrusted data"}""", false)]
+    [InlineData("""{"Parux_Event":"rag_sources","choices":[]}""", false)]
+    [InlineData("""{"parux_\u0065vent":"cloud_fallback"}""", false)]
+    [InlineData("""{"parux_event":null,"parux_event":"model_routed"}""", false)]
+    [InlineData("""{"choices":[{"delta":{"content":"parux_event is just text"}}]}""", true)]
+    [InlineData("""{"usage":{"completion_tokens":2}}""", true)]
+    [InlineData("""{"\ud800":null}""", false)]
+    [InlineData("[]", false)]
+    [InlineData("{", false)]
+    public void Private_reply_admission_rejects_shared_top_level_controls_not_model_text(string data, bool admitted) =>
+        Assert.Equal(admitted, DesktopChatWireHistory.IsAdmittedPrivateReplyFrame(data));
+
+    [Fact]
+    public void Private_stream_checks_admission_before_any_ordinary_routing_or_handoff_callback()
+    {
+        string client = ReadSource("Services", "ChatClient.cs");
+        int begin = client.IndexOf("var replyStream = new", StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        InOrder(client[begin..], "data = await replyStream.ReadPayloadAsync(ct)",
+            "if (incognito && !DesktopChatWireHistory.IsAdmittedPrivateReplyFrame(data))",
+            "throw new LocalAiException(italian", "if (!incognito)", "ModelRouted?.Invoke(modelRoute)",
+            "onComputerUseHandoff?.Invoke(handoffTask)");
+    }
+
     [Fact]
     public void Shared_desktop_history_admits_only_identifiable_nonprivate_conversations()
     {
