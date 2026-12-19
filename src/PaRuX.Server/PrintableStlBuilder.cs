@@ -270,8 +270,17 @@ internal static class PrintableStlBuilder
         // one, before either display rounding or the current output scaling.
         float unscaledHeight = size.Z;
         size.Z *= heightScale;
-        if (heightScale != 1 && size.Z > MaximumSizeMm)
+        // The input bounds allow sampling slack. Measure the actual
+        // binary32 output coordinates before accepting any of its axes.
+        Vector3 outputMin = PrintableStlTopology.OutputPoint(min, shift, heightScale);
+        Vector3 outputMax = PrintableStlTopology.OutputPoint(max, shift, heightScale);
+        double width = (double)outputMax.X - outputMin.X;
+        double depth = (double)outputMax.Y - outputMin.Y;
+        double height = (double)outputMax.Z - outputMin.Z;
+        if (heightScale != 1 && height > MaximumSizeMm)
             return (null, "the revised object would be taller than 200 mm");
+        if (width > MaximumSizeMm || depth > MaximumSizeMm || height > MaximumSizeMm)
+            return (null, "the final mesh exceeds 200 mm on one or more axes");
 
         // Validate the final, shifted coordinates that are actually written to binary STL, not only
         // the pre-decimation marching surface. A failure is fed back to the design retry loop.

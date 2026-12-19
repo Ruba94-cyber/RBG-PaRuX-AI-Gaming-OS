@@ -1,3 +1,9 @@
+## 2026-12-19 — Enforce exact final STL dimensions on all axes
+
+Actual linked STL builder and topology with decoded binary fixtures passed 4/4 versus 1/4 on the exact original baseline; twelve existing topology and shape regressions separately passed. The existing height-specific revision refusal remains. No slicer, printer, live Chat or Windows run.
+
+Base `a580957`.
+
 ## 2026-12-19 — Require terminal case evidence for general-chat reliability
 
 Actual extracted production cohort and reliability predicates linked with the exact suite and Contracts passed 5/5 versus 2/5 on the exact original baseline. The new full service test rows were not run in the full project. Review readability and attempt counts are unchanged; no inference or Windows run.
