@@ -248,15 +248,20 @@ public sealed class PlayniteTvConnectionGate
         // Confirm it only on an unambiguous second read of this exact observation.
         // In particular, a different selected TV appearing now must not cause
         // Desktop to launch using the result it received before seeing that TV.
+        // The unidentified endpoint may disappear a sample after the selected
+        // identity first appears. Require the relocation ambiguity check at
+        // every observation that qualifies the same appearance.
+        bool unidentifiedEndpointsStillPresent = previousUnidentified.IsSubsetOf(activeEndpoints);
         if (confirmFirstRead is not null)
-            return canLaunch && ReferenceEquals(confirmFirstRead, priorConfirmation) && newDisplays.Length == 0
+            return canLaunch && unidentifiedEndpointsStillPresent
+                && ReferenceEquals(confirmFirstRead, priorConfirmation) && newDisplays.Length == 0
                 && Matches(snapshot, confirmFirstRead) ? confirmFirstRead : null;
 
         if (newDisplays.Length > 1 || (newDisplays.Length == 1 && candidate != null))
             return null;
         if (candidate != null)
         {
-            if (canLaunch && selectedActive.Any(d => _ids.Equals(d.DisplayId, candidate.DisplayId)
+            if (canLaunch && unidentifiedEndpointsStillPresent && selectedActive.Any(d => _ids.Equals(d.DisplayId, candidate.DisplayId)
                 && _ids.Equals(d.StableId, candidate.StableDisplayId)))
                 return _lastConfirmation = candidate;
             return null;
@@ -266,7 +271,7 @@ public sealed class PlayniteTvConnectionGate
         // same screen re-enumerating. Consume the ambiguous arrival as present.
         if (canLaunch && newDisplays.Length == 1
             && !previousUnidentified.Contains(newDisplays[0].DisplayId)
-            && previousUnidentified.IsSubsetOf(activeEndpoints))
+            && unidentifiedEndpointsStillPresent)
         {
             _candidate = new(newDisplays[0].DisplayId, newDisplays[0].StableId);
             _appearanceAt = now;

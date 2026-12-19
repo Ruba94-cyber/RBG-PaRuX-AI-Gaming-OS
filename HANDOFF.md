@@ -1,3 +1,9 @@
+## 2026-12-19 — Recheck unidentified endpoints through TV hot-plug confirmation
+
+Actual linked Contracts and xUnit gate tests passed 83/83 versus 79/83 on the exact original baseline. The four targeted cases cover late disappearance or inactivity at either corroborating read. No game, process launch, display or native Windows run.
+
+Base `436a1d6`.
+
 ## 2026-12-19 — Require a reported runner build for measured Fast selection
 
 Actual linked production selector, model file metadata, adapter and GGUF contracts, with xUnit and disposable local file observations, passed 40/40 versus 38/40 on the exact original baseline. The measured result remains historical; no model, runner, GPU, Windows or AUTO authority was exercised.

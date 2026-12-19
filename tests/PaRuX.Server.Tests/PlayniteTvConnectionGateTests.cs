@@ -260,6 +260,50 @@ public sealed class PlayniteTvConnectionGateTests
         Assert.Equal(new PlayniteConnectedTvLaunchRequest("tv", Tv), gate.Observe(true, selected, connected, true));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Late_loss_of_an_unidentified_endpoint_cannot_confirm_the_selected_tv(bool finalRead, bool inactive)
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var companion = Display("unknown-companion", null);
+        var tv = Display("tv", Tv);
+        var connected = Snapshot(companion, tv);
+        var relocated = inactive ? Snapshot(tv, companion with { Width = 0 }) : Snapshot(tv);
+        Assert.Null(gate.Observe(true, selected, Snapshot(companion), false));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+
+        PlayniteConnectedTvLaunchRequest? witness = finalRead
+            ? Assert.IsType<PlayniteConnectedTvLaunchRequest>(gate.Observe(true, selected, connected, true))
+            : null;
+        Assert.Null(gate.Observe(true, selected, relocated, true, confirmFirstRead: witness));
+        Assert.Null(gate.Observe(true, selected, relocated, true, confirmFirstRead: witness));
+        Assert.Null(gate.Observe(true, selected, relocated, true));
+
+        // Do not permanently disarm an exact later connection.
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, Snapshot(tv), true));
+        Assert.Equal(new PlayniteConnectedTvLaunchRequest("tv", Tv), gate.Observe(true, selected, Snapshot(tv), true));
+    }
+
+    [Fact]
+    public void An_identified_companion_may_leave_before_final_confirmation()
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var companion = Display("companion", Other);
+        var tv = Display("tv", Tv);
+        var connected = Snapshot(companion, tv);
+        Assert.Null(gate.Observe(true, selected, Snapshot(companion), false));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        var witness = Assert.IsType<PlayniteConnectedTvLaunchRequest>(gate.Observe(true, selected, connected, true));
+        Assert.Same(witness, gate.Observe(true, selected, Snapshot(tv), true, confirmFirstRead: witness));
+    }
+
     [Fact]
     public void Starts_once_only_after_two_matching_new_observations_and_rearms_after_disconnect()
     {
