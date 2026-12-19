@@ -1,3 +1,9 @@
+## 2026-12-19 — Require terminal case evidence for general-chat reliability
+
+Actual extracted production cohort and reliability predicates linked with the exact suite and Contracts passed 5/5 versus 2/5 on the exact original baseline. The new full service test rows were not run in the full project. Review readability and attempt counts are unchanged; no inference or Windows run.
+
+Base `53f5ce2`.
+
 ## 2026-12-19 — Require consistent stored policy for expired-grant confirmation
 
 Actual linked Contracts and xUnit active/expired action class tests passed 78/78 versus 75/78 on the exact original baseline. The three newly refused joins disagree on explicit blocks, default blocks or unmatched stored rules. Existing write authority and server routes are unchanged. No real device, HTTP, UI or native Windows run.

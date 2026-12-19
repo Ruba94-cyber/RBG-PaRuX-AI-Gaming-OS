@@ -1643,6 +1643,11 @@ internal sealed partial class CandidateEvidenceService
         if (profile.Capability != CandidateGeneralChatQualitySuite.Capability)
             return item.Cases.All(result => !result.Critical || result.Outcome == "pass");
 
+        // A wrong answer may count as an ordinary case failure, but only
+        // after a natural finish. Missing, invalid and error terminals cannot
+        // be reclassified as wrong answers by the aggregate case counters.
+        if (item.Cases.Any(result => result.FinishReason != "stop")) return false;
+
         Dictionary<string, CandidateQualityCaseResult> results = item.Cases.ToDictionary(result => result.CaseId,
             StringComparer.Ordinal);
         return item.PassCount >= profile.MinimumRunPassCount

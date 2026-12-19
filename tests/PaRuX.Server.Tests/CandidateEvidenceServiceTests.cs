@@ -538,6 +538,32 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         Assert.True(cohort.MeetsMinimumRunCount);
     }
 
+    [Theory]
+    [InlineData("stop", 1)]
+    [InlineData("missing", 0)]
+    [InlineData("invalid", 0)]
+    [InlineData("error", 0)]
+    public async Task GeneralChatReliabilityRequiresNaturalTerminalEvenForWrongAnswer(string finish, int successes)
+    {
+        CandidateEvidenceIdentity identity = (await Snapshot())!;
+        CandidateQualityEvidence attempt = GeneralChatQuality(identity);
+        CandidateQualityCaseResult wrongAnswer = attempt.Cases.First(result => !result.Critical);
+        wrongAnswer.Outcome = "fail";
+        wrongAnswer.FinishReason = finish;
+        attempt.PassCount--;
+        attempt.FailCount++;
+        _store.AddQuality(attempt);
+
+        CandidateQualityReliabilityCohort cohort = _service.BuildQualityReliabilityCohort(
+            identity, GeneralChatEnvironment(), minimumQualityPassRateBasisPoints: 9000, minimumQualityRunCount: 5);
+
+        Assert.Equal(1, cohort.AttemptCount);
+        Assert.Equal(successes, cohort.SuccessfulRunCount);
+        Assert.True(cohort.AccountingComplete);
+        Assert.False(cohort.MeetsMinimumRunCount);
+        Assert.Null(cohort.ReliabilityBasisPoints);
+    }
+
     [Fact]
     public async Task LegacyOrUnscopedAttemptMakesReliabilityAccountingIncomplete()
     {
