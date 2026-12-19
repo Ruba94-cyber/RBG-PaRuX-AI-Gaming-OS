@@ -1,3 +1,9 @@
+## 2026-12-19 — Require a reported runner build for measured Fast selection
+
+Actual linked production selector, model file metadata, adapter and GGUF contracts, with xUnit and disposable local file observations, passed 40/40 versus 38/40 on the exact original baseline. The measured result remains historical; no model, runner, GPU, Windows or AUTO authority was exercised.
+
+Base `4463989`.
+
 ## 2026-12-19 — Keep explicit private histories off the Android shelf
 
 Actual Kotlin DTO and serializer with JUnit plus the exact API-to-view wiring passed 6/6; the original direct-list decoder passed 1/5 comparable behavior cases. Existing exact retained-document opening passed 10/10. No live Retrofit request, Android SDK build, phone pairing, restart or portable export was exercised.

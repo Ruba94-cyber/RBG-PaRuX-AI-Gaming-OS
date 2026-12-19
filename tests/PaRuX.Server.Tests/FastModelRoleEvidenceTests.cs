@@ -32,6 +32,7 @@ public sealed class FastModelRoleEvidenceTests : IDisposable
         ModelPath = model.FilePath, SizeBytes = model.SizeBytes, ObservedModelWriteUtc = model.LastWriteTimeUtc,
         ObservedInputFileStamp = ModelBenchmarkInput.ReadSingleFileObservation(new FileInfo(model.FilePath)),
         LastMeasuredUtc = model.LastWriteTimeUtc.AddDays(1), Backend = "CUDA", HardwareKey = "CUDA | Fixture GPU",
+        ReportedBenchBuild = "llama-bench-v1:77777777:1100",
         CompletedRunCount = 1, AverageTokensPerSecond = rate, MeasuredGeneratedTokens = 128, MeasuredRepetitions = 3
     };
 
@@ -100,6 +101,8 @@ public sealed class FastModelRoleEvidenceTests : IDisposable
 
     [Theory]
     [InlineData("unknown")]
+    [InlineData("legacy-builds")]
+    [InlineData("blank-builds")]
     [InlineData("device")]
     [InlineData("backend")]
     [InlineData("workload")]
@@ -137,6 +140,8 @@ public sealed class FastModelRoleEvidenceTests : IDisposable
         switch (variation)
         {
             case "unknown": observations.Remove(smallSaved); break;
+            case "legacy-builds": smallSaved.ReportedBenchBuild = fastSaved.ReportedBenchBuild = null; break;
+            case "blank-builds": smallSaved.ReportedBenchBuild = fastSaved.ReportedBenchBuild = " "; break;
             case "device": fastSaved.HardwareKey = "CUDA | Other GPU"; break;
             case "backend": fastSaved.Backend = "Vulkan"; break;
             case "workload": fastSaved.MeasuredGeneratedTokens = 64; break;

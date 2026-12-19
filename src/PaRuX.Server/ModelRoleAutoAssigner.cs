@@ -206,6 +206,9 @@ public static class ModelRoleAutoAssigner
                 || !string.Equals(row.HardwareKey, hardware, StringComparison.OrdinalIgnoreCase)
                 || !IsSameOrdinaryFileObservation(model, row.ObservedInputFileStamp))
                 return fallback;
+            // An absent build label is not evidence that two measurements used
+            // the same runner. Legacy rates remain available for inspection.
+            if (string.IsNullOrWhiteSpace(row.ReportedBenchBuild)) return fallback;
             if (winner.SavedRate is null) cohortBuild = row.ReportedBenchBuild;
             else if (!string.Equals(cohortBuild, row.ReportedBenchBuild, StringComparison.Ordinal)) return fallback;
             if (winner.SavedRate is not double previous || observed > previous)
