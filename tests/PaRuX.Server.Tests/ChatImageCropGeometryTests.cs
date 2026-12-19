@@ -16,6 +16,21 @@ public sealed class ChatImageCropGeometryTests
     }
 
     [Fact]
+    public void Cancelled_region_mask_and_composition_stop_before_pixel_work()
+    {
+        const int size = 8;
+        var area = new ChatImageCropBounds(0, 0, 4, 4);
+        byte[] source = new byte[size * size * 4];
+        byte[] rendered = Enumerable.Repeat((byte)255, source.Length).ToArray();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.Throws<OperationCanceledException>(() => ChatImageRegionPixels.BuildMask(size, size, area, true, cts.Token));
+        Assert.Throws<OperationCanceledException>(() => ChatImageRegionPixels.Compose(source, size, size,
+            rendered, size, size, area, false, null, cts.Token));
+        Assert.All(source, pixel => Assert.Equal(0, pixel));
+    }
+
+    [Fact]
     public void Region_mask_and_compositor_touch_only_the_exact_reviewed_pixels()
     {
         const int width = 8, height = 8;

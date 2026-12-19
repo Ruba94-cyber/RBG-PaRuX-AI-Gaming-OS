@@ -85,7 +85,10 @@ public sealed partial class ChatView
                     return;
                 }
             }
-            byte[] mask = await EncodePreviewPngAsync(lassoMask ?? ChatImageRegionPixels.BuildMask(width, height, area, oval), width, height);
+            byte[] maskPixels = lassoMask ?? await Task.Run(
+                () => ChatImageRegionPixels.BuildMask(width, height, area, oval, cts.Token), cts.Token);
+            if (!Eligible()) return;
+            byte[] mask = await EncodePreviewPngAsync(maskPixels, width, height);
             cts.Token.ThrowIfCancellationRequested();
             if (!Eligible()) return;
             if (image.Length > 20 * 1024 * 1024 || mask.Length > 4 * 1024 * 1024)
@@ -117,8 +120,12 @@ public sealed partial class ChatView
                 throw new InvalidDataException("The local job returned an unsupported image.");
             var pixels = await decoded.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
                 new BitmapTransform(), ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
-            byte[] composed = ChatImageRegionPixels.Compose(original, width, height, pixels.DetachPixelData(),
-                (int)decoded.PixelWidth, (int)decoded.PixelHeight, area, oval, lassoMask);
+            if (!Eligible()) return;
+            byte[] rendered = pixels.DetachPixelData();
+            int renderedWidth = (int)decoded.PixelWidth, renderedHeight = (int)decoded.PixelHeight;
+            byte[] composed = await Task.Run(
+                () => ChatImageRegionPixels.Compose(original, width, height, rendered,
+                    renderedWidth, renderedHeight, area, oval, lassoMask, cts.Token), cts.Token);
             png = await EncodeVerifiedPremultipliedPngCopyAsync(composed, width, height, Eligible, cts.Token);
         }
         catch (OperationCanceledException)

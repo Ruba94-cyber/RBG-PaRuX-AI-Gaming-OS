@@ -115,7 +115,11 @@ public sealed class ChatImageCropOrientationContractTests
         InOrder(crop, "ChatImageCropGeometry.CopyBgra(original, width, height, area)",
             "EncodeVerifiedPremultipliedPngCopyAsync(crop, area.Width, area.Height, scope.IsCurrent, ct)",
             "session.SaveImageCropAsync(owner, source, selectedPath, png, area");
-        InOrder(region, "ChatImageRegionPixels.Compose(original", "area, oval, lassoMask)",
+        InOrder(region, "byte[] maskPixels = lassoMask ?? await Task.Run(",
+            "ChatImageRegionPixels.BuildMask(width, height, area, oval, cts.Token), cts.Token)",
+            "if (!Eligible()) return;", "EncodePreviewPngAsync(maskPixels, width, height)",
+            "byte[] composed = await Task.Run(", "ChatImageRegionPixels.Compose(original",
+            "area, oval, lassoMask, cts.Token), cts.Token)",
             "EncodeVerifiedPremultipliedPngCopyAsync(composed, width, height, Eligible, cts.Token)",
             "new MemoryStream(png, writable: false)", "await scope.ShowAsync(approve)",
             "session.SaveImageCropAsync(owner, source, sourcePath, png, area, regionEdit: true");

@@ -1,3 +1,9 @@
+## 2026-12-19 — Keep image-region preparation and composition cancellable
+
+Linked pixel and ownership/wiring checks passed 24/24 versus 22/24 with an ignored-token baseline adapter. This does not change original pixels outside the region, copy-only review/save, or the existing lasso mask routine. Actual WinUI, WIC, real generation and native cancel timing NOT RUN.
+
+Base `7ccf9bc`.
+
 ## 2026-12-19 — Verify the served candidate alias before quality measurement
 
 Exact model-list readiness parser replay with inert payloads passed 8/8 versus 2/8 before the change. The owned runner does not accept conflicting fields, duplicated exact aliases, malformed rows or an error envelope as startup evidence. Live llama, networking, candidate promotion and native Windows NOT RUN. AUTO unchanged.

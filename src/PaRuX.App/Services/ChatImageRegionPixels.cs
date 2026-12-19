@@ -85,13 +85,20 @@ internal static class ChatImageRegionPixels
         return changed;
     }
 
-    internal static byte[] BuildMask(int width, int height, ChatImageCropBounds area, bool oval = false)
+    internal static byte[] BuildMask(int width, int height, ChatImageCropBounds area, bool oval = false, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         if (!Supports(width, height, area)) throw new ArgumentOutOfRangeException(nameof(area));
         var result = new byte[width * height * 4];
-        for (int i = 3; i < result.Length; i += 4) result[i] = 255;
+        for (int y = 0; y < height; y++)
+        {
+            ct.ThrowIfCancellationRequested();
+            for (int i = y * width * 4 + 3, end = (y + 1) * width * 4; i < end; i += 4)
+                result[i] = 255;
+        }
         for (int y = area.Y; y < area.Y + area.Height; y++)
         {
+            ct.ThrowIfCancellationRequested();
             if (!oval)
             {
                 result.AsSpan((y * width + area.X) * 4, area.Width * 4).Fill(255);
@@ -100,6 +107,7 @@ internal static class ChatImageRegionPixels
             for (int x = area.X; x < area.X + area.Width; x++)
                 if (InOval(area, x, y)) result.AsSpan((y * width + x) * 4, 4).Fill(255);
         }
+        ct.ThrowIfCancellationRequested();
         return result;
     }
 
@@ -156,8 +164,9 @@ internal static class ChatImageRegionPixels
     }
 
     internal static byte[] Compose(ReadOnlySpan<byte> original, int width, int height,
-        ReadOnlySpan<byte> rendered, int renderedWidth, int renderedHeight, ChatImageCropBounds area, bool oval = false, byte[]? lassoMask = null)
+        ReadOnlySpan<byte> rendered, int renderedWidth, int renderedHeight, ChatImageCropBounds area, bool oval = false, byte[]? lassoMask = null, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         if (!Supports(width, height, area) || original.Length != checked(width * height * 4)
             || (lassoMask is not null && (oval || lassoMask.Length != original.Length))
             || renderedWidth is < 8 or > 4096 || renderedHeight is < 8 or > 4096
@@ -168,6 +177,7 @@ internal static class ChatImageRegionPixels
         byte[] composed = original.ToArray();
         for (int y = area.Y; y < area.Y + area.Height; y++)
         {
+            ct.ThrowIfCancellationRequested();
             int fromY = Math.Clamp((int)(((y + 0.5) * renderedHeight) / height), 0, renderedHeight - 1);
             for (int x = area.X; x < area.X + area.Width; x++)
             {
@@ -177,6 +187,7 @@ internal static class ChatImageRegionPixels
                     .CopyTo(composed.AsSpan((y * width + x) * 4, 4));
             }
         }
+        ct.ThrowIfCancellationRequested();
         return composed;
     }
 
