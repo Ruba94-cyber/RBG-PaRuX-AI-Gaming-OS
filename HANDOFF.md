@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-09: align and strengthen the reviewed single-repository handoff contract
+
+The exact existing Python source checks reproduced two failures because they required the obsolete ownership-only condition (4/6). The corrected checks require the additional destination guard and reviewed path at dispatch, passing 7/7 without touching production code. Inert source mutations confirmed that removing the destination guard or dropping the reviewed path makes the contract fail. Native WinUI and any Apply or Undo operation NOT RUN.
+
+Base `745d4d0`.
+
 ## 2026-12-19 — Playnite: make partial library import outcomes visible
 
 The linked DTO/outcome policy and actual source-wiring checks passed 16/16, including reviewed preview regressions. The exact baseline passed 4/5 comparable checks; 11 direct policy cases did not apply before the API existed. Native WinUI, actual Playnite import, covers and launch NOT RUN.

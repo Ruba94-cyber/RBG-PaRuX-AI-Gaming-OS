@@ -11,6 +11,12 @@ VIEW = (
 )
 
 
+APPLY_DISPATCH_GATES = {
+    "MultiRepositoryApplyService": r"!IsCurrent\(\)",
+    "CodeWorktreeApplyService": r"!IsCurrent\(\) \|\| !DestinationStillCurrent\(\)",
+}
+
+
 class NativeCodingHandoffLocalizationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -46,10 +52,10 @@ class NativeCodingHandoffLocalizationTests(unittest.TestCase):
         self.assertIn("session.ConversationChanged += ownership.Invalidate;", apply)
         self.assertIn("session.ConversationChanged -= ownership.Invalidate;", apply)
         self.assertIn("await confirmation.ShowAsync();\n                if (!IsCurrent()) return;", apply)
-        for service in ("MultiRepositoryApplyService", "CodeWorktreeApplyService"):
+        for service, gate in APPLY_DISPATCH_GATES.items():
             self.assertRegex(
                 apply,
-                rf"if \(!IsCurrent\(\)\) return;\s+\w+ result = await {service}\.ApplyAsync\(",
+                rf"if \({gate}\) return;\s+\w+ result = await {service}\.ApplyAsync\(",
             )
         self.assertEqual(apply.count("applied = result.Success;\n                    if (!IsCurrent()) return;"), 2)
         self.assertEqual(
@@ -80,11 +86,23 @@ class NativeCodingHandoffLocalizationTests(unittest.TestCase):
         self.assertIn("all reviewed changes across all repositories", apply)
         self.assertIn("selection.FormatSingleRepositoryConfirmation(targetName, isShadow)", apply)
         self.assertIn("selection.HasFiles ? selection.AcceptedPaths : null, taskId: taskId", apply)
-        for service in ("MultiRepositoryApplyService", "CodeWorktreeApplyService"):
+        for service, gate in APPLY_DISPATCH_GATES.items():
             self.assertRegex(
                 apply,
-                rf"if \(!SelectionStillCurrent\(\)\) return;\s+if \(!IsCurrent\(\)\) return;\s+\w+ result = await {service}\.ApplyAsync\(",
+                rf"if \(!SelectionStillCurrent\(\)\) return;\s+if \({gate}\) return;\s+\w+ result = await {service}\.ApplyAsync\(",
             )
+
+    def test_single_repository_apply_passes_the_original_reviewed_destination(self):
+        apply = self.source.split("private async Task ApplyReviewedChangesAsync", 1)[1]
+        apply = apply.split("private async Task UndoAppliedChangesAsync", 1)[0]
+        self.assertIn("AgentRepositoryApplyAuthority.MatchesReviewedDestination(reviewedCardWorkspace,", apply)
+        self.assertIn("message.CodeWorkspacePath, reviewedOriginal, currentOriginal)", apply)
+        self.assertRegex(
+            apply,
+            r"if \(!IsCurrent\(\) \|\| !DestinationStillCurrent\(\)\) return;\s+"
+            r"CodeApplyResult result = await CodeWorktreeApplyService\.ApplyAsync\("
+            r"[^;]*?reviewedOriginalPath: reviewedOriginal\);",
+        )
 
     def test_existing_full_file_undo_is_bound_to_exact_typed_offer_and_chat(self):
         undo = self.source.split("private async Task UndoAppliedChangesAsync", 1)[1]
