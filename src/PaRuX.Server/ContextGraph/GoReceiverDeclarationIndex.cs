@@ -260,9 +260,24 @@ internal static class GoReceiverDeclarationIndex
             return ReadWrittenVariableType(tokens, line, ref i, ct, depth + 1);
         }
         if (!IsMemberName(token)) return false;
-        if (!TakeWrittenTypeToken(tokens, line, ref i, ".")) return true;
-        if (i >= tokens.Count || tokens[i].Line != line || !IsMemberName(tokens[i])) return false;
-        i++;
+        if (TakeWrittenTypeToken(tokens, line, ref i, "."))
+        {
+            if (i >= tokens.Count || tokens[i].Line != line || !IsMemberName(tokens[i])) return false;
+            i++;
+        }
+        // A named type may carry type arguments. This projects the variable
+        // name only; it neither resolves the type nor validates constraints.
+        if (TakeWrittenTypeToken(tokens, line, ref i, "["))
+        {
+            for (int arguments = 1; ; arguments++)
+            {
+                if (arguments > 16 || !ReadWrittenVariableType(tokens, line, ref i, ct, depth + 1))
+                    return false;
+                if (TakeWrittenTypeToken(tokens, line, ref i, "]")) break;
+                if (!TakeWrittenTypeToken(tokens, line, ref i, ",")) return false;
+                if (TakeWrittenTypeToken(tokens, line, ref i, "]")) break;
+            }
+        }
         return true;
     }
 

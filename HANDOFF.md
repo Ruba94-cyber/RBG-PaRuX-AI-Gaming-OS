@@ -1,3 +1,9 @@
+## 2026-12-19 — Index saved Go generic variable declarations
+
+Linked parser and real disposable SQLite SavedRepoSymbolReader passed 52/52 versus 50/52 on the original baseline. The Go-only declaration projection epoch is advanced. Warm projection integration test extended, not run; LSP, WinUI and 50,000-file acceptance NOT RUN.
+
+Base `22b2d34`.
+
 ## 2026-12-19 — Keep independent controller observations after a failed provider probe
 
 The manual diagnostic publishes the surviving provider result without exposing exception text. The linked managed diagnostic and wiring passed 14/14 versus 11/14 on the original baseline. Native HID, WinUI and Playnite NOT RUN. Navigation and start rules are unchanged.

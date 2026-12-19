@@ -462,13 +462,44 @@ public sealed class GoReceiverNavigationTests
     }
 
     [Fact]
+    public void Package_go_generic_variables_use_only_exact_declaration_name_lines()
+    {
+        var rows = GoReceiverDeclarationIndex.Read(
+        [
+            "package fixture",
+            "var Store pkg.Map[string, *Object]",
+            "var Array []pkg.Box[pkg.Item[uint64]]",
+            "var (",
+            "    Before,",
+            "    After chan<- pkg.Box[int,] = nil",
+            "    Other int",
+            "    Empty pkg.Box[]",
+            "    Double pkg.Box[int][byte]",
+            "    Extra pkg.Box[int extra]",
+            "    Commas pkg.Box[int,,byte]",
+            "    TooMany Box[" + string.Join(",", Enumerable.Repeat("int", 17)) + "]",
+            "    TooDeep " + string.Concat(Enumerable.Repeat("Box[", 18)) + "int" + new string(']', 18),
+            ")",
+            "func inside() { var Hidden pkg.Box[int] }",
+        ], default);
+        Assert.Equal(new[]
+        {
+            ("var Store", "var Store", 2),
+            ("var Array", "var Array", 3),
+            ("var Before", "var Before", 5),
+            ("var After", "var After", 6),
+            ("var Other", "var Other", 7),
+        }, rows);
+    }
+
+    [Fact]
     public void Unchanged_go_variable_epoch_backfills_and_withdraws_only_exact_saved_locations()
     {
         using var sandbox = new TemporaryStore();
         string repo = sandbox.Repo, state = sandbox.State;
         const string relative = "counters.go";
         string path = Path.Combine(repo, relative);
-        File.WriteAllText(path, "package fixture\ntype Codec struct{}\nvar PublicCount int\nvar (\n    Current = defaultCount()\n    Sends chan<- [2]int\n)\n");
+        File.WriteAllText(path, "package fixture\ntype Codec struct{}\nvar PublicCount int\nvar (\n    Current = defaultCount()\n    Sends chan<- [2]int\n    Generic pkg.Box[int]\n)\n");
         File.WriteAllText(Path.Combine(repo, "other.cs"), "class Retained {}");
         var graph = new ContextGraphStore(state);
         var index = new RepoIndexService(graph) { GitHistoryEvidenceProviderForTest = _ =>
@@ -486,12 +517,13 @@ public sealed class GoReceiverNavigationTests
         var relation = graph.CreateRelation(new CreateContextRelationRequest
             { FromEntityId = note.Id, ToEntityId = codec, RelationType = "USES", Source = "owner" });
         Assert.True(graph.DeleteEntity(Assert.Single(graph.ListEntities("symbol"), item => item.Name == "var Sends").Id));
+        Assert.True(graph.DeleteEntity(Assert.Single(graph.ListEntities("symbol"), item => item.Name == "var Generic").Id));
         using (var sqlite = new SqliteConnection(new SqliteConnectionStringBuilder
             { DataSource = Path.Combine(state, "semantic-index-v2.db"), Pooling = false }.ToString()))
         {
             sqlite.Open();
             using var command = sqlite.CreateCommand();
-            command.CommandText = "UPDATE semantic_go_projection SET epoch=8 WHERE alias='fixture';";
+            command.CommandText = "UPDATE semantic_go_projection SET epoch=9 WHERE alias='fixture';";
             Assert.Equal(1, command.ExecuteNonQuery());
         }
 
@@ -509,6 +541,7 @@ public sealed class GoReceiverNavigationTests
         Assert.Equal(new SavedRepoSymbol("var PublicCount", relative, 3), Assert.Single(Read("PublicCount").Symbols));
         Assert.Equal(new SavedRepoSymbol("var Current", relative, 5), Assert.Single(Read("Current").Symbols));
         Assert.Equal(new SavedRepoSymbol("var Sends", relative, 6), Assert.Single(Read("Sends").Symbols));
+        Assert.Equal(new SavedRepoSymbol("var Generic", relative, 7), Assert.Single(Read("Generic").Symbols));
         Assert.Contains(graph.ListEntities("file"), item => item.Id == file);
         Assert.Contains(graph.ListEntities("symbol"), item => item.Id == codec);
         Assert.Contains(graph.ListEntities("symbol"), item => item.Id == existing);
@@ -521,6 +554,7 @@ public sealed class GoReceiverNavigationTests
         Assert.Equal(1, Assert.Single(reopened.Sync(request).Repositories).ChangedFiles);
         Assert.Empty(Read("Current").Symbols);
         Assert.Empty(Read("Sends").Symbols);
+        Assert.Empty(Read("Generic").Symbols);
         Assert.Equal(new SavedRepoSymbol("var Updated", relative, 4), Assert.Single(Read("Updated").Symbols));
     }
 
