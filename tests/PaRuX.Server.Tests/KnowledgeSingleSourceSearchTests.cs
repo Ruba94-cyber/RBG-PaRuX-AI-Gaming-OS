@@ -44,6 +44,53 @@ public sealed class KnowledgeSingleSourceSearchTests : IDisposable
     }
 
     [Fact]
+    public async Task Compatibility_search_rejects_an_index_projection_from_another_root()
+    {
+        var (_, index, service, first, second) = await IndexTwoFoldersAsync();
+        using (service)
+        {
+            Assert.True((await index.IndexFolderAsync(first, Path.Combine(_root, "second"))).Indexed > 0);
+            Assert.Null(service.SearchSingleSource(first, "PARUX_SECOND_90", KnowledgeSearchMode.Exact, 10));
+            Assert.Equal("second.txt", Assert.Single(
+                service.SearchSingleSource(second, "PARUX_SECOND_90", KnowledgeSearchMode.Exact, 10)!).FileName);
+        }
+    }
+
+    [Fact]
+    public async Task Compatibility_search_does_not_publish_after_a_disable_and_reenable_during_reranking()
+    {
+        RagStore? store = null;
+        string? sourceId = null;
+        int calls = 0;
+        var reranker = new TestReranker(() =>
+        {
+            if (++calls != 1) return;
+            store!.SetSourceEnabled(sourceId!, false);
+            store.SetSourceEnabled(sourceId!, true);
+        });
+        var (rag, _, service, first, _) = await IndexTwoFoldersAsync(reranker);
+        store = rag;
+        sourceId = first;
+        using (service)
+        {
+            Assert.Null(service.SearchSingleSource(first, "first source readiness", KnowledgeSearchMode.Auto, 10));
+            Assert.Equal(1, calls);
+            Assert.NotEmpty(service.SearchSingleSource(first, "first source readiness", KnowledgeSearchMode.Auto, 10)!);
+        }
+    }
+
+    private sealed class TestReranker(Action run) : IRetrievalRerankerProvider
+    {
+        public RetrievalRerankerIdentity Identity => new("synthetic", "offline-fixture", "1");
+        public bool IsAvailable => true;
+        public IReadOnlyList<float?> TryScoreBatch(string query, IReadOnlyList<string> documents)
+        {
+            run();
+            return documents.Select(_ => (float?)1f).ToArray();
+        }
+    }
+
+    [Fact]
     public async Task Disabled_and_unrecognized_sources_do_not_broaden_an_exact_lookup()
     {
         var (rag, index, service, first, second) = await IndexTwoFoldersAsync();
@@ -79,19 +126,21 @@ public sealed class KnowledgeSingleSourceSearchTests : IDisposable
         }
     }
 
-    private async Task<(RagStore Rag, KnowledgeIndex Index, KnowledgeJobService Service, string First, string Second)> IndexTwoFoldersAsync()
+    private async Task<(RagStore Rag, KnowledgeIndex Index, KnowledgeJobService Service, string First, string Second)> IndexTwoFoldersAsync(IRetrievalRerankerProvider? reranker = null)
     {
         string firstPath = Path.Combine(_root, "first");
         string secondPath = Path.Combine(_root, "second");
         Directory.CreateDirectory(firstPath);
         Directory.CreateDirectory(secondPath);
         File.WriteAllText(Path.Combine(firstPath, "first.txt"), "PARUX_SCOPE_42 readiness from the first source.");
+        if (reranker is not null)
+            File.WriteAllText(Path.Combine(firstPath, "first-extra.txt"), "Other first source readiness procedure.");
         File.WriteAllText(Path.Combine(secondPath, "second.txt"), "PARUX_SCOPE_42 PARUX_SECOND_90 from the second source.");
 
         var rag = new RagStore(new EmbeddingService(Path.Combine(_root, "embedding")), Path.Combine(_root, "rag"));
         string first = rag.AddSource(firstPath).Id;
         string second = rag.AddSource(secondPath).Id;
-        var index = new KnowledgeIndex(Path.Combine(_root, "index.db"), new KnowledgeIndexOptions { ThrottleMilliseconds = 0 });
+        var index = new KnowledgeIndex(Path.Combine(_root, "index.db"), new KnowledgeIndexOptions { ThrottleMilliseconds = 0 }, reranker: reranker) { GamingActive = () => false };
         await index.IndexFolderAsync(first, firstPath);
         await index.IndexFolderAsync(second, secondPath);
         var service = new KnowledgeJobService(rag, new KnowledgeSettingsStore(Path.Combine(_root, "settings.json")),

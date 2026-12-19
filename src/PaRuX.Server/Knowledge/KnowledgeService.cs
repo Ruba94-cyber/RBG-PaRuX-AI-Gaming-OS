@@ -290,11 +290,8 @@ public sealed partial class KnowledgeJobService : IDisposable
     {
         ct.ThrowIfCancellationRequested();
         if (!IsExplicitSearchSourceId(sourceId)) return null;
-        if (!_sources.IsEnabledSource(sourceId)) return null;
-        IReadOnlyList<KnowledgeHit> hits = Index.Search(query, mode, Math.Clamp(topK, 1, 50), [sourceId], ct);
-        ct.ThrowIfCancellationRequested();
-        // A source removed or disabled while a search was running must not return stale results.
-        return _sources.IsEnabledSource(sourceId) ? hits : null;
+        return _sources.WithExactDocumentSource<IReadOnlyList<KnowledgeHit>>(sourceId,
+            folder => SearchInsideRegisteredFolder(sourceId, folder, query, mode, topK, ct), ct);
     }
 
     internal IReadOnlyList<KnowledgeHit>? SearchReviewedSource(string sourceId, string registration, string query,
@@ -302,21 +299,25 @@ public sealed partial class KnowledgeJobService : IDisposable
     {
         ct.ThrowIfCancellationRequested();
         if (!IsExplicitSearchSourceId(sourceId)) return null;
-        return _sources.WithReviewedDocumentSource<IReadOnlyList<KnowledgeHit>>(sourceId, registration, folder =>
+        return _sources.WithReviewedDocumentSource<IReadOnlyList<KnowledgeHit>>(sourceId, registration,
+            folder => SearchInsideRegisteredFolder(sourceId, folder, query, mode, topK, ct), ct);
+    }
+
+    private IReadOnlyList<KnowledgeHit>? SearchInsideRegisteredFolder(string sourceId, string folder, string query,
+        KnowledgeSearchMode mode, int topK, CancellationToken ct)
+    {
+        if (!Path.IsPathFullyQualified(folder)) return null;
+        var hits = Index.Search(query, mode, Math.Clamp(topK, 1, 50), [sourceId], ct);
+        foreach (var hit in hits)
         {
-            if (!Path.IsPathFullyQualified(folder)) return null;
-            var hits = Index.Search(query, mode, Math.Clamp(topK, 1, 50), [sourceId], ct);
-            foreach (var hit in hits)
-            {
-                // A retained projection from a different registered root must not be published.
-                if (!Path.IsPathFullyQualified(hit.FilePath)) return null;
-                string relative = Path.GetRelativePath(folder, hit.FilePath);
-                if (relative is "." or ".." || Path.IsPathRooted(relative)
-                    || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-                    || relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal)) return null;
-            }
-            return hits;
-        }, ct);
+            // A retained projection from a different registered root must not be published.
+            if (!Path.IsPathFullyQualified(hit.FilePath)) return null;
+            string relative = Path.GetRelativePath(folder, hit.FilePath);
+            if (relative is "." or ".." || Path.IsPathRooted(relative)
+                || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                || relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal)) return null;
+        }
+        return hits;
     }
 
     // Progress<T> posts callbacks asynchronously; a late callback can overwrite

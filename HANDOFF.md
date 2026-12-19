@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-08: keep single-folder search bound to one exact registration
+
+Linked production source-read and indexed retrieval replay with real disposable SQLite passed 6/6 versus 4/6 on the unchanged base, including stale root and disable/re-enable during reranking. Path containment is lexical, not a filesystem identity proof; registry changes conservatively retire the read. Actual HTTP, Windows, ONNX and full build NOT RUN.
+
+Base `313fd15`.
+
 ## 2026-12-19 — BIC-16: refuse ambiguous publisher listings for the selected vision projector
 
 Exact linked planner, grouper and manifest checks passed 8/8 versus 4/8 on the unchanged base, covering repeated projector rows in both input orders and an unrelated duplicate. No provider HTTP, actual download, Windows, GPU or full build was run. AUTO is unchanged.

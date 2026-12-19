@@ -52,7 +52,7 @@ public sealed partial class RagStore
     }
 
     /// <summary>
-    /// Read one reviewed registration without holding a SQLite transaction or the store gate
+    /// Read one exact enabled registration without holding a SQLite transaction or the store gate
     /// during the search. Recheck on the same connection so even a disable/re-enable or
     /// remove/recreate committed by another connection cannot masquerade as an unchanged row.
     /// </summary>
@@ -61,6 +61,16 @@ public sealed partial class RagStore
     {
         ct.ThrowIfCancellationRequested();
         if (!ReviewedDocumentSearchScope.IsCanonicalFingerprint(fingerprint)) return null;
+        return WithExactDocumentSource(sourceId, fingerprint, search, ct);
+    }
+
+    internal T? WithExactDocumentSource<T>(string sourceId, Func<string, T?> search, CancellationToken ct)
+        where T : class => WithExactDocumentSource(sourceId, null, search, ct);
+
+    private T? WithExactDocumentSource<T>(string sourceId, string? fingerprint,
+        Func<string, T?> search, CancellationToken ct) where T : class
+    {
+        ct.ThrowIfCancellationRequested();
         using var connection = Open();
         long ReadVersion()
         {
@@ -68,27 +78,30 @@ public sealed partial class RagStore
             command.CommandText = "PRAGMA data_version;";
             return (long)command.ExecuteScalar()!;
         }
-        string? ReadFolder()
+        EnabledRegistration? ReadRegistration()
         {
             using var command = connection.CreateCommand();
             command.CommandText = "SELECT folder_path, added_utc FROM rag_sources WHERE id = $id AND enabled <> 0;";
             command.Parameters.AddWithValue("$id", sourceId);
             using var reader = command.ExecuteReader();
-            if (!reader.Read() || reader.IsDBNull(0) || reader.IsDBNull(1)
-                || !DateTime.TryParseExact(reader.GetString(1), "O", System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.RoundtripKind, out DateTime addedUtc)) return null;
-            string folder = reader.GetString(0);
-            return !reader.Read() && ReviewedDocumentSearchScope.Fingerprint(sourceId, folder, addedUtc) == fingerprint
-                ? folder : null;
+            if (!reader.Read() || reader.IsDBNull(0) || reader.IsDBNull(1)) return null;
+            var registration = new EnabledRegistration(sourceId, reader.GetString(0), reader.GetString(1));
+            return reader.Read() ? null : registration;
         }
 
         long version = ReadVersion();
-        string? folder = ReadFolder();
+        EnabledRegistration? before = ReadRegistration();
         ct.ThrowIfCancellationRequested();
-        if (folder is null || ReadVersion() != version) return null;
-        T? result = search(folder);
+        if (before is null || ReadVersion() != version) return null;
+        if (fingerprint is not null &&
+            (!DateTime.TryParseExact(before.AddedUtc, "O", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.RoundtripKind, out DateTime addedUtc) ||
+            ReviewedDocumentSearchScope.Fingerprint(sourceId, before.Folder, addedUtc) != fingerprint))
+            return null;
+
+        T? result = search(before.Folder);
         ct.ThrowIfCancellationRequested();
-        return result is not null && ReadVersion() == version && ReadFolder() == folder && ReadVersion() == version
+        return result is not null && ReadVersion() == version && ReadRegistration() == before && ReadVersion() == version
             ? result : null;
     }
 }
