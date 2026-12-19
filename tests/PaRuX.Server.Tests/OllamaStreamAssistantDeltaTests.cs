@@ -27,6 +27,13 @@ public sealed class OllamaStreamAssistantDeltaTests
     [InlineData(true, """{"delta":{"content":"partial","refusal":"provider-only explanation"},"finish_reason":"stop"}""")]
     [InlineData(false, """{"delta":{"content":"","audio":{"data":"AA=="}},"finish_reason":"stop"}""")]
     [InlineData(false, """{"delta":{"content":"partial","Refusal":null},"finish_reason":"stop"}""")]
+    [InlineData(false, """{"text":"legacy output","finish_reason":"stop"}""")]
+    [InlineData(true, """{"text":"legacy extra output","delta":{"content":"visible"},"finish_reason":"stop"}""")]
+    [InlineData(false, """{"message":{"role":"assistant","content":"buffered output"},"finish_reason":"stop"}""")]
+    [InlineData(true, """{"message":{"role":"assistant","content":"buffered extra output"},"delta":{"content":"visible"},"finish_reason":"stop"}""")]
+    [InlineData(false, """{"text":123,"delta":{"content":"visible"},"finish_reason":"stop"}""")]
+    [InlineData(true, """{"Text":null,"delta":{"content":"visible"},"finish_reason":"stop"}""")]
+    [InlineData(false, """{"Message":null,"delta":{"content":"visible"},"finish_reason":"stop"}""")]
     public async Task Malformed_selected_delta_cannot_become_visible_or_certify_a_native_completion(bool generate, string choice)
     {
         using var output = new MemoryStream();
@@ -63,7 +70,7 @@ public sealed class OllamaStreamAssistantDeltaTests
         string events = Event("""{"delta":{"role":"assistant"}}""")
             + Event("""{"delta":{"content":null,"role":null,"refusal":"","audio":null}}""")
             + Event("""{"delta":{"content":"","provider_extra":"ignored"}}""")
-            + Event("""{"delta":null}""")
+            + Event("""{"delta":null,"text":"","message":null}""")
             + Event("""{"delta":{}}""")
             + Event("""{"delta":{"content":"caffè","reasoning_content":"ragionamento","provider_extra":{"label":"inert"}}}""")
             + Event("""{"finish_reason":"stop"}""")

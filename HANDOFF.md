@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-05: do not certify replies with unrepresentable alternate output
+
+Linked actual native Ollama translator/pump and tool proposal paths passed 117/117 versus 110/117 on the exact baseline. Seven added cases refuse malformed or substantive alternate output before publishing the affected frame or success receipt. Provider, real clients, live inference and native Windows NOT RUN.
+
+Base `cfaf81f`.
+
 ## 2026-12-19 — Playnite Return: require recent idle observations before early support-app cleanup
 
 The exact watcher and policy replay with injected time passed 46/46 versus 43/46 on baseline watcher logic. A long polling gap, slow status read and regressed clock no longer authorize early cleanup using an old observation. Actual Playnite, processes, timers, support apps and native Windows NOT RUN.

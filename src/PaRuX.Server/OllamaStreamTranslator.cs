@@ -399,6 +399,15 @@ internal sealed class OllamaStreamTranslator : Stream
                 if (choice.ValueKind != JsonValueKind.Object)
                     throw new IOException(ProviderStreamError);
                 EnsureUniqueStructure(choice, allowAmbiguousReason: true);
+                // This reply can represent only streamed assistant deltas, not
+                // legacy completion text or buffered assistant messages. Do not
+                // discard a second output channel and then report native success.
+                JsonElement legacyText = ReadCanonicalProperty(choice, "text");
+                JsonElement bufferedMessage = ReadCanonicalProperty(choice, "message");
+                if (bufferedMessage.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)
+                    || (legacyText.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)
+                        && !(legacyText.ValueKind == JsonValueKind.String && legacyText.GetString() == string.Empty)))
+                    throw new IOException(ProviderStreamError);
                 if (includeLogprobs) logprobs = OllamaLogprobs.Read(choice, requestedTopLogprobs);
                 (doneReason, doneReasonInvalid) = ReadFinishReason(choice);
                 if (IsExplicitFailureReason(doneReason)
