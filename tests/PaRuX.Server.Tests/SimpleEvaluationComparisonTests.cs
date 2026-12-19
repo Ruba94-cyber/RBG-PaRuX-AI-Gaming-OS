@@ -36,7 +36,7 @@ public sealed class SimpleEvaluationComparisonTests
     private static CandidateEvaluationJobStatus Status(SimpleCandidateEvaluation.Receipt receipt) => new()
     {
         JobId = Job, CandidateKey = receipt.CandidateKey, Status = "Completed", Phase = "Done",
-        QualityStatus = "Completed", PerformanceStatus = "Completed",
+        QualityStatus = "Completed", PerformanceStatus = "Completed", QualityInvocationId = new('e', 32),
         PerformanceWorkloadId = CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
         PerformanceWorkloadVersion = CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion,
         StartedUtc = Now.AddSeconds(1), CompletedUtc = Now.AddSeconds(2),
@@ -63,6 +63,9 @@ public sealed class SimpleEvaluationComparisonTests
     [InlineData("performance-failed")]
     [InlineData("wrong-workload")]
     [InlineData("old-workload")]
+    [InlineData("missing-quality-invocation")]
+    [InlineData("empty-quality-invocation")]
+    [InlineData("noncanonical-quality-invocation")]
     public void InexactOrUnfinishedResultDoesNotOpenComparison(string change)
     {
         var (_, _, receipt) = Fixture();
@@ -84,6 +87,9 @@ public sealed class SimpleEvaluationComparisonTests
             case "performance-failed": status.PerformanceStatus = "Unavailable"; break;
             case "wrong-workload": status.PerformanceWorkloadId = "parux.other.performance"; break;
             case "old-workload": status.PerformanceWorkloadVersion--; break;
+            case "missing-quality-invocation": status.QualityInvocationId = null; break;
+            case "empty-quality-invocation": status.QualityInvocationId = new('0', 32); break;
+            case "noncanonical-quality-invocation": status.QualityInvocationId = new('E', 32); break;
         }
         Assert.Null(SimpleEvaluationComparison.Capture(receipt, status, DateTime.UtcNow));
     }
@@ -115,6 +121,8 @@ public sealed class SimpleEvaluationComparisonTests
     [InlineData("changed-view", 1, 0)]
     [InlineData("changed-job-during-comparison", 2, 1)]
     [InlineData("changed-workload-during-comparison", 2, 1)]
+    [InlineData("changed-invocation", 1, 0)]
+    [InlineData("changed-invocation-during-comparison", 2, 1)]
     [InlineData("lost-owner-during-final-check", 2, 1)]
     [InlineData("exact", 2, 1)]
     public async Task ConfirmedHandoffRechecksExactCompletedJobAndOnlyComparesItsPinnedFile(
@@ -135,6 +143,8 @@ public sealed class SimpleEvaluationComparisonTests
             reads++;
             if (condition == "changed-job") status.CompletedUtc = Now.AddSeconds(8);
             if (condition == "changed-workload") status.PerformanceWorkloadVersion--;
+            if (condition == "changed-invocation" || condition == "changed-invocation-during-comparison" && reads == 2)
+                status.QualityInvocationId = new('f', 32);
             // Round-trip the same summary shape used by the persisted/API receipt.
             status = System.Text.Json.JsonSerializer.Deserialize<CandidateEvaluationJobStatus>(
                 System.Text.Json.JsonSerializer.Serialize(status))!;

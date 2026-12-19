@@ -295,6 +295,8 @@ public sealed partial class ModelHubView
             "La valutazione si è conclusa prima dell’interruzione. Il gruppo non proseguirà."),
         "batch_no_winner_power" => T("No winner. The evaluation stopped because external power could not be confirmed. No further run or comparison was requested.",
             "Nessun vincitore. La valutazione si è fermata perché non è stato possibile confermare l’alimentazione esterna. Nessun’altra prova o confronto richiesti."),
+        "batch_no_winner_duplicate_quality" => T("No winner. Core reported the same quality run for two evaluations. The duplicate did not count; no further run or comparison was requested.",
+            "Nessun vincitore. Core ha riportato la stessa prova di qualità per due valutazioni. Il duplicato non è stato contato; nessun’altra prova o confronto richiesto."),
         "batch_no_winner_quality" => T("No winner. The evaluation did not pass the required quality checks. No further run or comparison was requested.",
             "Nessun vincitore. La valutazione non ha superato le verifiche di qualità richieste. Nessun’altra prova o confronto richiesti."),
         "batch_no_winner_performance" => T("No winner. The evaluation did not complete its performance measurement. No further run or comparison was requested.",

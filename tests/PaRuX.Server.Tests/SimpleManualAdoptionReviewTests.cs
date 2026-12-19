@@ -12,6 +12,7 @@ public sealed class SimpleManualAdoptionReviewTests
     private static readonly string Digest = new('b', 64);
     private static readonly string Revision = new('c', 40);
     private static readonly string Job = new('d', 32);
+    private static readonly string QualityInvocation = new('a', 32);
     private static readonly CandidatePairRecommendationProofWitness Witness = new(new string('e', 64),
         new string('f', 64), "incumbent.gguf", new string('1', 40), new(new string('2', 64), 512));
     private static readonly GeneralChatCandidateReview File = new(
@@ -21,11 +22,11 @@ public sealed class SimpleManualAdoptionReviewTests
         Clock.UtcDateTime, false, false, null);
     private static readonly SimpleCandidateEvaluation.Receipt Receipt = new(Job, Candidate, Peer) { ReviewedCandidate = File };
     private static readonly SimpleEvaluationComparison Completed = new(Receipt, File, Clock.AddMinutes(-5).UtcDateTime,
-        Clock.AddMinutes(-1).UtcDateTime);
+        Clock.AddMinutes(-1).UtcDateTime, QualityInvocation);
 
     private static CandidateEvaluationJobStatus JobStatus() => new()
     {
-        CandidateKey = Candidate, JobId = Job, Status = "Completed", Phase = "Done",
+        CandidateKey = Candidate, JobId = Job, Status = "Completed", Phase = "Done", QualityInvocationId = QualityInvocation,
         QualityStatus = "Completed", PerformanceStatus = "Completed",
         PerformanceWorkloadId = CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
         PerformanceWorkloadVersion = CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion,
@@ -125,6 +126,7 @@ public sealed class SimpleManualAdoptionReviewTests
     [InlineData("active-pin-absent", "unavailable", 0)]
     [InlineData("inactive-pin-present", "unavailable", 0)]
     [InlineData("no-job", "review_changed", 0)]
+    [InlineData("other-quality-invocation", "review_changed", 0)]
     [InlineData("no-performance-stage", "review_changed", 0)]
     [InlineData("other-core", "review_changed", 0)]
     [InlineData("retired", "unavailable", 1)]
@@ -152,6 +154,7 @@ public sealed class SimpleManualAdoptionReviewTests
                 ActiveManagedFileName = "same.gguf", ActiveRevision = Revision }; break;
             case "inactive-pin-present": f.Recommendation = Ready() with { ActivePublisherPin = new(Digest, 1024) }; break;
             case "no-job": f.Status.JobId = "replacement"; break;
+            case "other-quality-invocation": f.Status.QualityInvocationId = new('b', 32); break;
             case "no-performance-stage": f.Status.PerformanceStatus = null; break;
             case "other-core": f.Observed = Peer with { ProcessId = 77 }; break;
             case "retired": f.DuringRead = () => f.Owns = false; break;

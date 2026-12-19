@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-16: bind each credited quality execution to its exact invocation
+
+Actual linked Simple comparison, manual adoption and cohort checks passed 180/180 versus 172/180 using the same pre-change constructor shape. Native WinUI, live jobs, real models, GPU and full build NOT RUN. AUTO and candidate file custody are unchanged.
+
+Base `162ca15`.
+
 ## 2026-12-19 — BIC-08: index EPUB chapter alternatives without shifting citations
 
 Production EPUB extraction, HTML parsing and citation projection passed 25/25 focused tests against disposable archives versus 24/25 on the unchanged base. The W3C EPUB 3.3 manifest fallback chain is bounded and ambiguous, cyclic or unusable chains do not publish text or shift subsequent chapter citations. Existing indexed copies need re-indexing. Native Windows Documents and live RAG NOT RUN.

@@ -106,7 +106,10 @@ public sealed class SimpleTrendingEvaluationCohortTests
             job.Status = status;
             job.Phase = "Done";
             if (status == "Completed")
+            {
                 job.QualityStatus = job.PerformanceStatus = "Completed";
+                job.QualityInvocationId = "e" + job.JobId[1..];
+            }
             job.CompletedUtc = Now.AddSeconds(50);
         }
 
@@ -517,6 +520,30 @@ public sealed class SimpleTrendingEvaluationCohortTests
             f.Observed = Peer;
             Assert.Equal("accepted", await f.Start());
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_new_job_cannot_credit_an_already_counted_quality_run(bool crossFile)
+    {
+        var f = new Fixture(crossFile ? [0, 1] : [0], true);
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("next_ready", await f.Check());
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        var first = f.Jobs.Values.First();
+        var last = f.Jobs.Values.Last();
+        Assert.NotEqual(first.JobId, last.JobId);
+        last.QualityInvocationId = first.QualityInvocationId;
+        Assert.Equal("batch_no_winner_duplicate_quality", await f.Check());
+        Assert.Equal(1, f.Batch.CompletedRuns);
+        Assert.Null(f.Batch.Next);
+        Assert.False(f.Batch.Waiting);
+        Assert.False(f.Batch.CanCompare);
+        Assert.Null(await f.Compare());
+        Assert.Equal(0, f.CompareCount);
     }
 
     [Fact]

@@ -179,6 +179,13 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
             if (SimpleEvaluationComparison.Capture(receipt, status, observedUtc) is { } completed)
             {
                 _pending = null;
+                // A distinct job acknowledgment is not proof of a fresh quality execution.
+                if (currentForCredit && _completed.Exists(previous =>
+                    previous.QualityInvocationId == completed.QualityInvocationId))
+                {
+                    _blocked = true;
+                    return "batch_no_winner_duplicate_quality";
+                }
                 if (currentForCredit) _completed.Add(completed);
                 if (stopDispatched)
                 {

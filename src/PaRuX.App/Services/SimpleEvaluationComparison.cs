@@ -9,7 +9,7 @@ namespace PaRuX.Services;
 
 /// <summary>A completed run opens a review of saved measurements, never a recommendation.</summary>
 internal sealed record SimpleEvaluationComparison(SimpleCandidateEvaluation.Receipt Receipt,
-    GeneralChatCandidateReview File, DateTime StartedUtc, DateTime CompletedUtc)
+    GeneralChatCandidateReview File, DateTime StartedUtc, DateTime CompletedUtc, string QualityInvocationId)
 {
     internal static SimpleEvaluationComparison? Capture(SimpleCandidateEvaluation.Receipt receipt,
         CandidateEvaluationJobStatus? status, DateTime nowUtc)
@@ -18,6 +18,8 @@ internal sealed record SimpleEvaluationComparison(SimpleCandidateEvaluation.Rece
             || !receipt.Matches(status) || status is not { Status: "Completed", Phase: "Done", ErrorCode: null,
                 QualityStatus: "Completed", PerformanceStatus: "Completed",
                 StartedUtc: { Kind: DateTimeKind.Utc } start, CompletedUtc: { Kind: DateTimeKind.Utc } end }
+            || status.QualityInvocationId is not string invocation
+            || !Guid.TryParseExact(invocation, "N", out Guid id) || id == Guid.Empty || invocation != id.ToString("N")
             || status.Capability != CandidateEvaluationScope.GeneralChatCapability
             || status.QualityProfileVersion != CandidateEvaluationScope.GeneralChatQualityProfileVersion
             || status.QualitySuiteId != CandidateEvaluationScope.GeneralChatSuiteId
@@ -27,7 +29,7 @@ internal sealed record SimpleEvaluationComparison(SimpleCandidateEvaluation.Rece
             || status.PerformanceWorkloadVersion != CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion
             || nowUtc.Kind != DateTimeKind.Utc || start <= DateTime.UnixEpoch || end < start || end > nowUtc)
             return null;
-        return new(receipt, file, start, end);
+        return new(receipt, file, start, end, invocation);
     }
 
     internal sealed record StatusRead(CandidateEvaluationJobStatus? Status,
