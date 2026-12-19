@@ -23,6 +23,8 @@ public sealed class SimpleTrendingEvaluationCohortTests
         internal IReadOnlyList<CandidateUtilityComparisonRequest>? Compared;
         internal int Checks, CompareCount;
         internal CandidateMeasuredShortlistRead? Comparison;
+        internal DateTime ObservedUtc = Now.AddMinutes(1);
+        internal DateTime? ClockAfterComparison;
         internal bool RetireDuringComparison, ReuseJobId, ChangeFirstReceiptDuringComparison, LosePostComparisonReceipt;
 
         internal Fixture(params int[] selected) : this(selected, false) { }
@@ -80,6 +82,8 @@ public sealed class SimpleTrendingEvaluationCohortTests
             (receipt, _) =>
             {
                 Checks++;
+                if (CompareCount > 0 && ClockAfterComparison is { } advanced)
+                    ObservedUtc = advanced;
                 if (DropStatus) throw new InvalidOperationException("inert at-rest receipt read failure");
                 var status = Jobs[receipt.JobId];
                 if (ReplacePrevious) status.JobId = new('8', 32);
@@ -98,7 +102,7 @@ public sealed class SimpleTrendingEvaluationCohortTests
                 return Task.FromResult(new CandidateMeasuredShortlistRead("NoWinner",
                     TimeBudget ? "shortlist_time_budget_exceeded" : "quality_insufficient_runs",
                     [], null, null, null, null));
-            }, () => Now.AddMinutes(1));
+            }, () => ObservedUtc);
 
         internal void Terminal(string status)
         {
@@ -338,6 +342,8 @@ public sealed class SimpleTrendingEvaluationCohortTests
 
     [Theory]
     [InlineData("qualified")]
+    [InlineData("expired positive")]
+    [InlineData("expires during receipt replay")]
     [InlineData("tie")]
     [InlineData("outside")]
     [InlineData("changed digest")]
@@ -357,7 +363,7 @@ public sealed class SimpleTrendingEvaluationCohortTests
         Assert.Null(f.Batch.RecommendationReview);
 
         string first = new('a', 64), second = new('b', 64), reference = new('c', 64);
-        var verified = new DateTimeOffset(Now.AddMinutes(1));
+        var verified = new DateTimeOffset(outcome == "expired positive" ? Now.AddMinutes(-2) : Now.AddMinutes(1));
         var leader = new CandidateMeasuredShortlistRow(second, false, 32, verified, true)
         {
             ReviewedPublisherPin = new(outcome == "changed digest" ? new string('d', 64) : second, 1024)
@@ -377,6 +383,7 @@ public sealed class SimpleTrendingEvaluationCohortTests
         f.ChangeFirstReceiptDuringComparison = outcome == "first receipt changed during comparison";
         f.RetireDuringComparison = outcome == "retired";
 
+        if (outcome == "expires during receipt replay") f.ClockAfterComparison = Now.AddMinutes(3).AddTicks(1);
         var summary = await f.Compare();
         if (f.ChangeFirstReceiptDuringComparison)
         {
@@ -384,7 +391,19 @@ public sealed class SimpleTrendingEvaluationCohortTests
             Assert.False(f.Batch.CanCompare);
             Assert.Equal(1, f.CompareCount);
         }
-        if (outcome == "qualified")
+        if (outcome is "expired positive" or "expires during receipt replay")
+        {
+            Assert.Null(summary);
+            Assert.True(f.Batch.CanCompare);
+            Assert.Equal(1, f.CompareCount);
+            f.ClockAfterComparison = null;
+            var fresh = new DateTimeOffset(f.ObservedUtc);
+            f.Comparison = f.Comparison! with { VerifiedUtc = fresh };
+            Assert.NotNull(await f.Compare());
+            Assert.NotNull(f.Batch.RecommendationReview);
+            Assert.Equal(2, f.CompareCount);
+        }
+        if (outcome is "qualified" or "expired positive" or "expires during receipt replay")
         {
             var review = Assert.IsType<SimpleEvaluationComparison>(f.Batch.RecommendationReview);
             Assert.Equal("b.gguf", review.File.File.LocalFile.FileName);

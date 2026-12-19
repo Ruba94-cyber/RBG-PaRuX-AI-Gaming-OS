@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-16: keep expired comparisons historical and preserve the existing explicit reread
+
+Exact linked measured shortlist policy, Simple cohort and related regression checks passed 380/380. The earlier baseline reproduced three initial-read failures and the intermediate fix reproduced the distinct late-expiry failure (379/380). The receipt clock remains independent of job readback. Native WinUI, Core providers, GPU and full build NOT RUN; AUTO is unchanged.
+
+Base `abf6859`.
+
 ## 2026-12-19 — Normal Chat image crop: swap only the selected rectangle's dimensions
 
 Actual geometry and cropped-pixel copy with focused source-wiring checks passed 25/25 versus 18/25 on the unchanged base with the equivalent harness. The source remains intact; cover, oval, lasso, active drag and stale selections cannot use the action. WinUI, WIC, user-file save and full build NOT RUN.

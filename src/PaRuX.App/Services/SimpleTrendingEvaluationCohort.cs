@@ -229,18 +229,30 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
                 return null;
             bool timedOut = false;
             string? candidateKey = null;
+            DateTimeOffset? verifiedUtc = null;
             string? summary = await readReview.CompareAsync(true, () => Current(ports, owns, ct),
                 async (requests, token) =>
                 {
                     var response = await ports.Compare(Review.Peer, requests, token);
                     timedOut = response.ReasonCode == "shortlist_time_budget_exceeded";
+                    verifiedUtc = response.VerifiedUtc;
                     return response;
-                }, italian, ct, key => candidateKey = key, requireAdmittedResult: true);
+                }, italian, ct, key => candidateKey = key, requireAdmittedResult: true, utcNow: ports.NowUtc);
             if (timedOut || summary is null || !Current(ports, owns, ct)) return null;
             // The comparison attests saved evidence, not the exact jobs credited
             // to this batch. Re-observe every receipt before showing the result
             // or handing a job to the independent manual review.
-            if (await RecheckCompletedReceiptsAsync(ports, owns, ct) is not null) return null;
+            if (await RecheckCompletedReceiptsAsync(ports, owns, ct) is not null || !Current(ports, owns, ct))
+                return null;
+            // Keep the original result's window: observing the exact jobs again
+            // cannot renew the time of the independently verified comparison.
+            if (candidateKey is not null)
+            {
+                DateTime now = ports.NowUtc();
+                if (now.Kind != DateTimeKind.Utc ||
+                    !DiscoverMeasuredShortlistScope.IsManualReviewFresh(verifiedUtc, new DateTimeOffset(now)))
+                    return null;
+            }
 
             _comparisonDelivered = true;
             // This receipt only opens the existing independent manual proof

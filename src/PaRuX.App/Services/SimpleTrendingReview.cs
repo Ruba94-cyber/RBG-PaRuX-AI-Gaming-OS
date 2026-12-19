@@ -123,7 +123,8 @@ internal sealed class SimpleTrendingReview
 
     internal async Task<string?> CompareAsync(bool confirmed, Func<bool> ownsReview,
         Func<IReadOnlyList<CandidateUtilityComparisonRequest>, CancellationToken, Task<CandidateMeasuredShortlistRead>> read,
-        bool italian, CancellationToken ct, Action<string>? reviewCandidate = null, bool requireAdmittedResult = false)
+        bool italian, CancellationToken ct, Action<string>? reviewCandidate = null, bool requireAdmittedResult = false,
+        Func<DateTime>? utcNow = null)
     {
         if (_rows.Length is < 1 or > 2 || !confirmed || !ownsReview() || ct.IsCancellationRequested
             || Interlocked.Exchange(ref _consumed, 1) != 0)
@@ -136,6 +137,9 @@ internal sealed class SimpleTrendingReview
         }).ToArray();
         var response = await CandidateUtilityReadFence.ReadAsync(cancel => read(requests, cancel), ct, ownsReview);
         if (response is null) return null;
+        DateTime clock = utcNow?.Invoke() ?? DateTime.UtcNow;
+        if (clock.Kind != DateTimeKind.Utc) return null;
+        DateTimeOffset observed = new(clock);
         if (response.ReasonCode is "comparison_core_changed" or "trending_cohort_changed" or "not_current_trending_cohort"
             or "comparison_scope_changed" or "trending_publisher_pin_mismatch" or "publisher_pin_unavailable"
             or "installed_candidate_unavailable" or "comparison_identity_changed")
@@ -147,11 +151,11 @@ internal sealed class SimpleTrendingReview
             return response is { Disposition: "NoWinner", Items.Count: 0, ReviewCandidateKey: null,
                 VerifiedUtc: null, WorkloadId: null, WorkloadVersion: null,
                 EvidenceRecovery: null, EvidenceRecoveryChallengerKey: null }
-                ? ModelDiscoverPolicy.MeasuredShortlistText(response, requests, DateTimeOffset.UtcNow, italian)
+                ? ModelDiscoverPolicy.MeasuredShortlistText(response, requests, observed, italian)
                 : requireAdmittedResult ? null : Unconfirmed(italian);
         }
         string summary = ModelDiscoverPolicy.MeasuredShortlistText(
-            response, requests, DateTimeOffset.UtcNow, italian, out string? admittedCandidate, out bool admitted);
+            response, requests, observed, italian, out string? admittedCandidate, out bool admitted);
         // Fallback copy is not a delivered result for a batch. Keep the existing
         // explicitly confirmed, limited read recovery available for malformed replies.
         if (requireAdmittedResult && !admitted) return null;

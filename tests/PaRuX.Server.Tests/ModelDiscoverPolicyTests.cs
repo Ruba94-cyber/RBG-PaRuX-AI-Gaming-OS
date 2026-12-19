@@ -537,6 +537,42 @@ public sealed class ModelDiscoverPolicyTests
         Assert.Contains("admittedLeader is null ? null : review.VerifiedUtc", view);
     }
 
+    [Theory]
+    [InlineData(120, false, true)]
+    [InlineData(121, false, false)]
+    [InlineData(30, true, false)]
+    public void Measured_shortlist_does_not_deliver_a_review_after_its_authority_window(
+        int ageSeconds, bool alternateOffset, bool fresh)
+    {
+        string challenger = new('a', 64), incumbent = new('b', 64);
+        var now = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+        DateTimeOffset verified = now.AddSeconds(-ageSeconds);
+        if (alternateOffset) verified = verified.ToOffset(TimeSpan.FromHours(1));
+        CandidateUtilityComparisonRequest[] selected = [new(challenger, "chosen.gguf")
+        {
+            ReviewedPublisherSha256 = new('1', 64), ReviewedPublisherSizeBytes = 10
+        }];
+        var first = new CandidateMeasuredShortlistRow(challenger, false, 12, verified.AddSeconds(-2), true)
+        {
+            ReviewedPublisherPin = CandidateUtilityReviewedPublisherPin.FromRequest(selected[0])
+        };
+        var second = new CandidateMeasuredShortlistRow(incumbent, true, 10, verified.AddSeconds(-1), false);
+        var result = new CandidateMeasuredShortlistRead("ReviewOnly", "one_meets_policy_for_review",
+            [first, second], verified, CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion, challenger);
+
+        string text = ModelDiscoverPolicy.MeasuredShortlistText(result, selected, now, false, out var leader, out bool admitted);
+        Assert.Equal(fresh, admitted);
+        Assert.Equal(fresh ? challenger : null, leader);
+        Assert.Contains("Historical decode measurements", text);
+        if (!fresh)
+        {
+            Assert.StartsWith("No winner.", text);
+            Assert.Contains("Reopen the comparison", text);
+            Assert.DoesNotContain("Eligible for human review", text);
+        }
+    }
+
     [Fact]
     public void Measured_shortlist_presents_only_exact_historical_results()
     {

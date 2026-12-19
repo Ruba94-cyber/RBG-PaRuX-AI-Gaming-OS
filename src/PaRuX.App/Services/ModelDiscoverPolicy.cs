@@ -754,8 +754,9 @@ public static class ModelDiscoverPolicy
             return noWinner + unavailable + noChange;
 
         // Offer a handoff for review only after admitting the exact measured rows and their pins.
-        admitted = true;
-        reviewCandidateKey = reviewable ? rows[0].CandidateKey : null;
+        bool expiredReview = reviewable && !DiscoverMeasuredShortlistScope.IsManualReviewFresh(verified, now);
+        admitted = !expiredReview;
+        reviewCandidateKey = reviewable && !expiredReview ? rows[0].CandidateKey : null;
 
         // Interpret only the already verified ordered rows. Empty or contradictory
         // receipts must never acquire a diagnosis from a row that was not admitted.
@@ -804,7 +805,11 @@ public static class ModelDiscoverPolicy
             return label + ": " + DisplayRate(row)
                 + " tok/s (" + row.MeasuredUtc.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture) + margin + ")";
         }
-        return (reviewable ? Text("Eligible for human review only.", "Idoneo solo alla revisione umana.") : noWinner + measuredReason)
+        string outcome = expiredReview
+            ? noWinner + Text(" This comparison is no longer current. Reopen the comparison before reviewing a model.",
+                " Il confronto non è più attuale. Riapri il confronto prima di esaminare un modello.")
+            : reviewable ? Text("Eligible for human review only.", "Idoneo solo alla revisione umana.") : noWinner + measuredReason;
+        return outcome
             + Text(" Historical decode measurements", " Misure storiche della velocità di generazione")
             + " (" + verified.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture) + "): "
             + string.Join("; ", rows.Select(Entry)) + "." + noChange;
