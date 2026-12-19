@@ -137,6 +137,57 @@ public static class PaRuXCompetitiveTargetFixture
             "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n" +
             "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":3,\"total_tokens\":43," +
             "\"prompt_tokens_details\":{\"cached_tokens\":0}}}\n\n";
+    private const int ResponseBudget = 4 * 1024 * 1024;
+
+    private sealed class UnknownLengthProbeStream : MemoryStream
+    {
+        public UnknownLengthProbeStream(byte[] body) : base(body) { }
+        public override bool CanSeek => false;
+        public int Received { get; private set; }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            token.ThrowIfCancellationRequested();
+            int read = base.Read(buffer.Span);
+            Received += read;
+            return new ValueTask<int>(read);
+        }
+    }
+
+    private static bool BudgetRefused(PaRuXBenchResult result) =>
+        !result.Success && !result.Comparable && !result.VisibleTimingComplete
+        && result.WinnerCompletionTokens == 0
+        && result.InconclusiveReason == "configured benchmark target exceeded the response byte budget"
+        && result.Error == "Benchmark response exceeded 4194304 bytes.";
+
+    public static bool DeclaredOversizeIsNeverRead()
+    {
+        var content = new ProbeContent(ExactFrames);
+        content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
+        content.Headers.ContentLength = ResponseBudget + 1;
+        var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content };
+        return BudgetRefused(Invoke(response)) && content.Reads == 0;
+    }
+
+    public static bool UnknownLengthHasExactEnd(int extra)
+    {
+        byte[] body = new byte[ResponseBudget + extra];
+        Array.Fill(body, (byte)'x');
+        byte[] frames = Encoding.UTF8.GetBytes(ExactFrames);
+        frames.CopyTo(body, 0);
+        // A trailing unterminated SSE comment never changes the receipt.
+        body[frames.Length] = (byte)':';
+        using (var stream = new UnknownLengthProbeStream(body))
+        {
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(stream) };
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
+            var result = Invoke(response);
+            return extra == 0
+                ? stream.Received == ResponseBudget && HasComparableReceipt(result)
+                : stream.Received == ResponseBudget + 1 && BudgetRefused(result);
+        }
+    }
+
     public static bool ChecksEventStreamMediaType(string[] values, bool accepted)
     {
         var content = new ProbeContent(ExactFrames);
@@ -291,6 +342,9 @@ $cases = [ordered]@{
     'success-body stream acquisition cannot outlive the benchmark deadline' = [PaRuXCompetitiveTargetFixture]::ContentStreamAcquisitionIsBounded()
     'a stalled success-body line cannot certify a win' = [PaRuXCompetitiveTargetFixture]::ContentLineReadIsBounded()
     'direct exact receipt remains comparable' = [PaRuXCompetitiveTargetFixture]::RetainsDirectReceipt()
+    'declared oversized success body is never read' = [PaRuXCompetitiveTargetFixture]::DeclaredOversizeIsNeverRead()
+    'unknown-length success remains comparable at the exact byte limit' = [PaRuXCompetitiveTargetFixture]::UnknownLengthHasExactEnd(0)
+    'unknown-length oversized tail cannot certify a winner' = [PaRuXCompetitiveTargetFixture]::UnknownLengthHasExactEnd(1024)
     'mixed-case event stream with a media parameter stays comparable' = [PaRuXCompetitiveTargetFixture]::ChecksEventStreamMediaType(@('Text/Event-Stream; charset=utf-8'), $true)
     'missing media type cannot certify an otherwise exact stream' = [PaRuXCompetitiveTargetFixture]::ChecksEventStreamMediaType(@(), $false)
     'JSON media type cannot certify an otherwise exact stream' = [PaRuXCompetitiveTargetFixture]::ChecksEventStreamMediaType(@('application/json'), $false)

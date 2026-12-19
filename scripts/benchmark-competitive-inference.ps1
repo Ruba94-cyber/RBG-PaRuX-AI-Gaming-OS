@@ -432,6 +432,46 @@ internal sealed class PaRuXVisibleFrameClock
 
 public static class PaRuXCompetitiveHttpBench
 {
+    // This bounded synthetic workload requests at most 4096 output tokens.
+    // A generous fixed allowance includes framing, usage and diagnostic bytes,
+    // while capping unterminated lines and the retained stream at high concurrency.
+    private const int MaximumResponseBytes = 4 * 1024 * 1024;
+
+    private sealed class ResponseBudgetExceeded : IOException { }
+
+    private sealed class ResponseBudgetStream : Stream
+    {
+        private readonly Stream input;
+        private int remaining = MaximumResponseBytes;
+
+        public ResponseBudgetStream(Stream input) => this.input = input;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        private int Account(int count)
+        {
+            if (count > remaining) throw new ResponseBudgetExceeded();
+            remaining -= count;
+            return count;
+        }
+
+        // At the limit one additional byte distinguishes exact EOF from a
+        // truncated prefix. Never let the decoder observe that extra byte.
+        public override int Read(byte[] buffer, int offset, int count) =>
+            Account(input.Read(buffer, offset, Math.Min(count, remaining + 1)));
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default) =>
+            Account(await input.ReadAsync(buffer.Slice(0, Math.Min(buffer.Length, remaining + 1)), token)
+                .ConfigureAwait(false));
+    }
+
     private static readonly Regex PromptTokens = new Regex("\\\"prompt_tokens\\\"\\s*:\\s*(\\d+)", RegexOptions.Compiled);
     private static readonly Regex CompletionTokens = new Regex("\\\"completion_tokens\\\"\\s*:\\s*(\\d+)", RegexOptions.Compiled);
     private static readonly Regex ReasoningTokens = new Regex("\\\"reasoning_tokens\\\"\\s*:\\s*(\\d+)", RegexOptions.Compiled);
@@ -532,11 +572,14 @@ public static class PaRuXCompetitiveHttpBench
                             return result;
                         }
 
+                        if (response.Content.Headers.ContentLength > MaximumResponseBytes)
+                            throw new ResponseBudgetExceeded();
+
                         // Allow an optional UTF-8 preamble, but never switch encodings
                         // or repair invalid bytes that could corrupt benchmark evidence.
                         using (Stream stream = await response.Content.ReadAsStreamAsync(timeout.Token)
                             .WaitAsync(timeout.Token).ConfigureAwait(false))
-                        using (var reader = new StreamReader(stream,
+                        using (var reader = new StreamReader(new ResponseBudgetStream(stream),
                             new UTF8Encoding(encoderShouldEmitUTF8Identifier: true, throwOnInvalidBytes: true),
                             detectEncodingFromByteOrderMarks: false))
                         {
@@ -630,6 +673,11 @@ public static class PaRuXCompetitiveHttpBench
                     result.InconclusiveReason = null;
                 }
                 return result;
+            }
+            catch (ResponseBudgetExceeded)
+            {
+                result.InconclusiveReason = "configured benchmark target exceeded the response byte budget";
+                result.Error = "Benchmark response exceeded " + MaximumResponseBytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + " bytes.";
             }
             catch (OperationCanceledException)
             {

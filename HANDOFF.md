@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-03: bound the full benchmark SSE body
+
+Actual benchmark transport with inert handlers passed 28/28 versus 26/28 exact baseline. The cell/campaign regression replay passed 267/267. Exact-limit EOF remains eligible; unknown over-limit trailing bytes invalidate an otherwise complete receipt. Real provider, network benchmark, GPU timing and native Windows NOT RUN.
+
+Base `6af7a42`.
+
 ## 2026-12-19 — BIC-16: keep a single-evaluation comparison current through delivery
 
 Deterministic linked comparison regressions passed 136/136 versus 134/136 on baseline control flow with the same test clock. The unmodified exact baseline reproduced the expiry with the real clock (133/134 versus 134/134 after). Real Model Hub, Core, Windows and inference NOT RUN; AUTO unchanged.
