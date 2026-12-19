@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-06: align Discover keyboard search with its online action
+
+The actual handler statements replayed with inert WinUI/focus doubles and source wiring passed 24/24 versus 2/24 on the exact baseline. This demonstrates handler dispatch and key consumption only; downstream online checks remain. Real WinUI keyboard, DPI and network search NOT RUN.
+
+Base `a7e43be`.
+
 ## 2026-12-19 — PRX-AUTO: undo the exact blank insertion within the live draft
 
 The linked workflow editor service, contract fixtures and actual source-wiring regressions passed 40/40. The equivalent baseline passed 29/30 comparable checks with missing wiring; ten direct cases did not apply before this feature. Native WinUI and interactive editor NOT RUN; no workflow dispatch, save or permission change.

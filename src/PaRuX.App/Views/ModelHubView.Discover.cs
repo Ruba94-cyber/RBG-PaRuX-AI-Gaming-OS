@@ -121,10 +121,7 @@ namespace PaRuX.Views
                 RetireDiscoverOnlineSearch();
                 RenderDiscover(retainVisibleSpeed: true);
             };
-            _discoverSearch.KeyDown += async (_, e) =>
-            {
-                if (e.Key == Windows.System.VirtualKey.Enter) await DiscoverSearchOnlineAsync();
-            };
+            _discoverSearch.KeyDown += OnDiscoverSearchKeyDown;
             _discoverSearchButton.Content = T("Search online", "Cerca online");
             AutomationProperties.SetAutomationId(_discoverSearchButton, "ModelHub_Discover_Search_Button");
             _discoverSearchButton.Click += async (_, _) => await DiscoverSearchOnlineAsync();
@@ -1353,6 +1350,28 @@ namespace PaRuX.Views
             _discoverOnlineRequest.Invalidate();
             _discoverSearching = false;
             if (endVisit) _discoverOnlineVisit = new object();
+        }
+
+        private async void OnDiscoverSearchKeyDown(object sender, KeyRoutedEventArgs e)
+        {
+            if (e.Handled || e.Key != Windows.System.VirtualKey.Enter || e.KeyStatus.WasKeyDown
+                || !OwnsDiscoverOnlineView() || XamlRoot is not { } root
+                || !ReferenceEquals(sender, _discoverSearch) || !_discoverSearch.IsLoaded || !_discoverSearch.IsEnabled
+                || !ReferenceEquals(_discoverSearch.XamlRoot, root) || !ReferenceEquals(FocusManager.GetFocusedElement(root), _discoverSearch)
+                || !_discoverSearchButton.IsLoaded || !_discoverSearchButton.IsEnabled
+                || !ReferenceEquals(_discoverSearchButton.XamlRoot, root)
+                || !_discoverInternetKnown || !_discoverInternetOn || _discoverSearching
+                || string.IsNullOrWhiteSpace(_discoverSearch.Text)) return;
+
+            static bool Down(Windows.System.VirtualKey key) =>
+                (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+                    & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
+            if (Down(Windows.System.VirtualKey.Control) || Down(Windows.System.VirtualKey.Shift)
+                || Down(Windows.System.VirtualKey.Menu) || Down(Windows.System.VirtualKey.LeftWindows)
+                || Down(Windows.System.VirtualKey.RightWindows)) return;
+
+            e.Handled = true;
+            await DiscoverSearchOnlineAsync();
         }
 
         private async Task DiscoverSearchOnlineAsync()
