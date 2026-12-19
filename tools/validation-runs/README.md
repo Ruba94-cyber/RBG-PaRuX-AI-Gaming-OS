@@ -20,12 +20,36 @@ receipts and does not start PaRuX.
 
 Environment: `PARUX_WORK` = a working folder containing `pylib` (pip --target install of onnxruntime, tokenizers, numpy, huggingface_hub), `retrieval-eval/passages.json` (written by the opt-in test `Dump_passages_for_offline_retrieval_evaluation`) and `office-samples/questions.json`. Optional `retrieval-eval/private-questions.json` holds questions about files that must not be published.
 
-## Manual integration acceptance (main)
+## Owner handoff: start with one read-only command
 
-From a trusted Windows x64 development machine with the .NET 10 SDK pinned in `global.json` and Windows/WinUI build prerequisites installed, run:
+From the checkout root, this command prints a metadata-only inventory to the
+terminal without launching PaRuX or Playnite, building, installing, downloading,
+pairing a phone, or requesting elevation:
 
 ```powershell
-pwsh -NoProfile -File tools/validation-runs/verify-main-local.ps1 -FullSuite -SandboxSmoke
+pwsh -NoProfile -File tools/validation-runs/get-acceptance-prerequisites.ps1 -HardwareProfilePreflight -NativeDpiPreflight
+```
+
+Check the Windows, .NET SDK, Playnite Fullscreen and DPI artifact observations
+in the result before selecting a validation lane. Adapter class and reported
+eGPU link are not game or GPU-performance evidence. Keep any saved output local;
+the inventory is not a test result and cannot turn a native `NOT RUN` into a pass.
+
+| When ready | Use |
+|---|---|
+| Run exact-source Windows build and automated regressions | Use the single opt-in command below. It restores project dependencies and runs the existing full server diagnostic through its throttled runner. Do not start a second validation or run anything else heavy concurrently. |
+| Record paired-phone Incognito observations | See [the paired-device procedure](#verify-incognito-on-the-paired-windows-pc-and-android-device). The assessor's `--template` option prints a blank form without opening either client. Complete it only from actual authorized synthetic observations. |
+| Exercise real hardware or an installer | Run the owner-authorized native check separately: TV/HDR, Playnite/game/controller, eGPU/FPS, separate clean Corporate PC, or MSI lifecycle. The commands in this handoff do not grant any of those permissions or collect those results. |
+
+## Manual integration acceptance (main)
+
+Only when build/restore and the selected local tests are authorized, run this
+from a clean checkout on trusted native Windows x64 with the .NET 10 SDK pinned
+in `global.json` and the Windows/WinUI build prerequisites installed. Replace
+the placeholder with the full 40-character commit SHA you intend to verify:
+
+```powershell
+pwsh -NoProfile -File tools/validation-runs/verify-main-local.ps1 -ExactSourceCommit '<reviewed-commit-sha>' -FullSuite -SandboxSmoke
 ```
 
 Use native x64 PowerShell on Windows AMD64. The runner uses [Windows process and native OS architecture](https://learn.microsoft.com/en-us/windows/win32/api/wow64apiset/nf-wow64apiset-iswow64process2), not environment variables; unverified architecture, ARM64 and WOW/emulated PowerShell are refused before a run receipt is created. This architecture check does not attest physical hardware or replace the separate native acceptance lanes.
@@ -172,6 +196,14 @@ history and search together. Each archive absence item is `FAIL` if any named
 origin's private turn appears in the inspected archive; mark it `PASS` only with
 both ordinary controls present in that same archive. Schema 1 and 2 records
 preserve reported outcomes but cannot complete the expanded check.
+
+Print a current-schema blank form first. It contains empty build identifiers
+and only `NOT RUN` outcomes. Copy it into a new local file; never submit the
+unfilled form or reuse the illustrative identifiers below.
+
+```powershell
+python tools/validation-runs/assess-paired-incognito.py --template
+```
 
 ```powershell
 Get-Content -Raw -LiteralPath 'paired-incognito-summary.json' | python tools/validation-runs/assess-paired-incognito.py

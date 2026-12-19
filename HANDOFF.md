@@ -1,3 +1,9 @@
+## 2026-12-19 — Clarify the Windows owner acceptance entry point
+
+The existing validation README records one read-only inventory command, one explicit exact-commit automated run and the blank paired Incognito form. Hardware and phone observations remain separate. Existing hardware-profile checks, five negative/scope assertions on the documented portable preflight and all 14 paired-assessor tests passed. No Windows build, restore, physical device, installer or acceptance run.
+
+Base `2dedf7f`.
+
 ## 2026-12-19 — Index saved Go generic variable declarations
 
 Linked parser and real disposable SQLite SavedRepoSymbolReader passed 52/52 versus 50/52 on the original baseline. The Go-only declaration projection epoch is advanced. Warm projection integration test extended, not run; LSP, WinUI and 50,000-file acceptance NOT RUN.
