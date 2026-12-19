@@ -696,6 +696,33 @@ public sealed class SimpleTrendingEvaluationCohortTests
         Assert.Null(await f.Compare());
     }
 
+    [Theory]
+    [InlineData("missing measured rows")]
+    [InlineData("contradictory empty refusal")]
+    public async Task Malformed_shortlist_is_not_delivered_and_only_allows_an_explicit_read_retry(string failure)
+    {
+        var f = new Fixture(1);
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("batch_complete", await f.Check());
+        f.Comparison = new(failure == "missing measured rows" ? "ReviewOnly" : "NoWinner",
+            failure == "missing measured rows" ? "one_meets_policy_for_review" : "quality_insufficient_runs",
+            [], new DateTimeOffset(Now), null, null, null);
+
+        Assert.Null(await f.Compare());
+        Assert.Null(f.Batch.RecommendationReview);
+        Assert.True(f.Batch.CanCompare);
+        Assert.Null(await f.Compare(false));
+        Assert.Equal(1, f.CompareCount);
+
+        f.Comparison = null;
+        Assert.Contains("No winner", await f.Compare());
+        Assert.False(f.Batch.CanCompare);
+        Assert.Equal(2, f.CompareCount);
+        Assert.Single(f.Starts);
+        Assert.Null(await f.Compare());
+    }
+
     [Fact]
     public async Task RepeatedTransportLossDoesNotAllowUnboundedReadAttempts()
     {

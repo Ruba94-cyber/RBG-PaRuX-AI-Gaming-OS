@@ -622,9 +622,15 @@ public static class ModelDiscoverPolicy
 
     internal static string MeasuredShortlistText(CandidateMeasuredShortlistRead response,
         IReadOnlyList<CandidateUtilityComparisonRequest> challengers, DateTimeOffset now, bool italian,
-        out string? reviewCandidateKey)
+        out string? reviewCandidateKey) =>
+        MeasuredShortlistText(response, challengers, now, italian, out reviewCandidateKey, out _);
+
+    internal static string MeasuredShortlistText(CandidateMeasuredShortlistRead response,
+        IReadOnlyList<CandidateUtilityComparisonRequest> challengers, DateTimeOffset now, bool italian,
+        out string? reviewCandidateKey, out bool admitted)
     {
         reviewCandidateKey = null;
+        admitted = false;
         string Text(string en, string it) => italian ? it : en;
         string noWinner = Text("No winner.", "Nessun vincitore.");
         string noChange = Text(" No activation, recommendation or routing change.", " Nessuna attivazione, raccomandazione o modifica dell'instradamento.");
@@ -707,6 +713,7 @@ public static class ModelDiscoverPolicy
                 ? Text(" To check one installed file separately, open its Discover card and choose Check measured speed.",
                     " Per verificare separatamente un file installato, apri la scheda in Scopri e scegli Verifica velocità misurata.")
                 : string.Empty;
+            admitted = true;
             return noWinner + (recovery is null ? reason : " " + recovery) + guidance + noChange;
         }
         if (response.Disposition is not ("NoWinner" or "ReviewOnly") || response.Items is not { } rows
@@ -747,6 +754,7 @@ public static class ModelDiscoverPolicy
             return noWinner + unavailable + noChange;
 
         // Offer a handoff for review only after admitting the exact measured rows and their pins.
+        admitted = true;
         reviewCandidateKey = reviewable ? rows[0].CandidateKey : null;
 
         // Interpret only the already verified ordered rows. Empty or contradictory

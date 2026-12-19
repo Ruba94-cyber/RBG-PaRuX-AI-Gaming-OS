@@ -228,7 +228,7 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
                     var response = await ports.Compare(Review.Peer, requests, token);
                     timedOut = response.ReasonCode == "shortlist_time_budget_exceeded";
                     return response;
-                }, italian, ct, key => candidateKey = key);
+                }, italian, ct, key => candidateKey = key, requireAdmittedResult: true);
             if (timedOut || summary is null || !Current(ports, owns, ct)) return null;
             // The comparison attests saved evidence, not the exact jobs credited
             // to this batch. Re-observe every receipt before showing the result

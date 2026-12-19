@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-16: preserve explicit retry after an invalid shortlist result
+
+Actual client batch, review and presenter passed 164/164 focused checks versus 162/164. No additional evaluation, automatic retry or authority change. Live Core, native WinUI and RTX performance NOT RUN.
+
+Base `491e6302c`.
+
 ## 2026-12-19 — BIC-08: keep unsupported EPUB resources out of chapter citations
 
 Actual EPUB and HTML extractors with disposable ZIP fixtures passed 17/17 versus 13/17. Supported chapter media and legacy missing declarations are retained. Windows, actual reindexing and live RAG NOT RUN.

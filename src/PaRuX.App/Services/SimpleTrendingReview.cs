@@ -123,7 +123,7 @@ internal sealed class SimpleTrendingReview
 
     internal async Task<string?> CompareAsync(bool confirmed, Func<bool> ownsReview,
         Func<IReadOnlyList<CandidateUtilityComparisonRequest>, CancellationToken, Task<CandidateMeasuredShortlistRead>> read,
-        bool italian, CancellationToken ct, Action<string>? reviewCandidate = null)
+        bool italian, CancellationToken ct, Action<string>? reviewCandidate = null, bool requireAdmittedResult = false)
     {
         if (_rows.Length is < 1 or > 2 || !confirmed || !ownsReview() || ct.IsCancellationRequested
             || Interlocked.Exchange(ref _consumed, 1) != 0)
@@ -148,10 +148,13 @@ internal sealed class SimpleTrendingReview
                 VerifiedUtc: null, WorkloadId: null, WorkloadVersion: null,
                 EvidenceRecovery: null, EvidenceRecoveryChallengerKey: null }
                 ? ModelDiscoverPolicy.MeasuredShortlistText(response, requests, DateTimeOffset.UtcNow, italian)
-                : Unconfirmed(italian);
+                : requireAdmittedResult ? null : Unconfirmed(italian);
         }
         string summary = ModelDiscoverPolicy.MeasuredShortlistText(
-            response, requests, DateTimeOffset.UtcNow, italian, out string? admittedCandidate);
+            response, requests, DateTimeOffset.UtcNow, italian, out string? admittedCandidate, out bool admitted);
+        // Fallback copy is not a delivered result for a batch. Keep the existing
+        // explicitly confirmed, limited read recovery available for malformed replies.
+        if (requireAdmittedResult && !admitted) return null;
         if (admittedCandidate is not null && ownsReview() && !ct.IsCancellationRequested)
             reviewCandidate?.Invoke(admittedCandidate);
         return summary;
