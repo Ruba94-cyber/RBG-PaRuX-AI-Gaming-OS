@@ -1,3 +1,9 @@
+## 2026-12-20 — Require a complete GGUF set for beginner offers
+
+Actual extracted publisher inventory and guide predicates with the GGUF filename parser and model Contracts passed 16/16 versus 11/16 on the exact original baseline. Five added in-tree guide/picker/handoff cases were not run in the full test project. The authoritative quant plan and consent are unchanged. No live publisher, download or Windows run.
+
+Base `67efa28`.
+
 ## 2026-12-20 — Reject invalid normalization in selected GLB geometry
 
 Actual linked GLB converter, preview, viewport, topology and selected scene xUnit tests passed 67/67 versus 63/67 on the exact original baseline. The Khronos glTF 2.0 accessor reference defines the Boolean property and excludes true for FLOAT and UNSIGNED_INT (https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#accessornormalized). Selected geometry preserves the original bytes. No native preview, copy, save or Windows run.

@@ -377,6 +377,8 @@ namespace PaRuX.Services
             // model directory. Distinct publisher directories or case spellings
             // cannot turn the same local filename into independent evidence.
             var localNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var partIndexes = new HashSet<int>();
+            string? setKey = null, setDirectory = null;
             foreach (RecommendedModelPublisherFile pin in files)
             {
                 if (pin == null || string.IsNullOrWhiteSpace(pin.Path)
@@ -386,8 +388,22 @@ namespace PaRuX.Services
                     || pin.SizeBytes <= 0 || pin.SizeBytes > bytesLeft
                     || !IsSha256(pin.Sha256))
                     return false;
-                string fileName = pin.Path[(pin.Path.LastIndexOf('/') + 1)..];
+                int slash = pin.Path.LastIndexOf('/');
+                string fileName = pin.Path[(slash + 1)..];
                 if (fileName.Length == 0 || !localNames.Add(fileName)) return false;
+                // Matching byte totals do not establish that the pins represent
+                // one runnable file or all numbered members of one split set.
+                if (GgufFileNaming.TryParseSplitPart(fileName, out var part))
+                {
+                    if (part.Total != files.Count || !partIndexes.Add(part.Index)) return false;
+                    string directory = slash < 0 ? string.Empty : pin.Path[..slash];
+                    setKey ??= part.SetKey;
+                    setDirectory ??= directory;
+                    if (!string.Equals(setKey, part.SetKey, StringComparison.OrdinalIgnoreCase)
+                        || !string.Equals(setDirectory, directory, StringComparison.OrdinalIgnoreCase))
+                        return false;
+                }
+                else if (files.Count != 1) return false;
                 bytesLeft -= pin.SizeBytes;
             }
             return bytesLeft == 0;

@@ -317,6 +317,30 @@ public sealed class FirstModelRecommendationPresenterTests
         Assert.Same(model, Assert.Single(AutoSetupModelPicker.RankedCandidates(advice, new DateTimeOffset(HintNow))));
     }
 
+    [Theory]
+    [InlineData("quant/model-00002-of-00002.gguf", null)]
+    [InlineData("quant/model.gguf", "quant/other.gguf")]
+    [InlineData("quant/model-00001-of-00002.gguf", "other/model-00002-of-00002.gguf")]
+    [InlineData("quant/model-00001-of-00002.gguf", "quant/other-00002-of-00002.gguf")]
+    [InlineData("quant/model-00001-of-00003.gguf", "quant/model-00003-of-00003.gguf")]
+    public void Exact_byte_totals_do_not_make_incomplete_or_unrelated_parts_a_guided_offer(string first, string? second)
+    {
+        FirstModelCandidate model = Hint("fixture/incomplete", "discovered");
+        model.Model.ProviderFiles =
+            [new() { Path = first, SizeBytes = second is null ? Gb : Gb / 2, Sha256 = new string('a', 64) }];
+        if (second is not null)
+            model.Model.ProviderFiles.Add(new() { Path = second, SizeBytes = Gb / 2, Sha256 = new string('b', 64) });
+        var advice = new FirstModelAdvice
+        {
+            DiscoveryFirst = true, CatalogFreshness = "live", DiscoveryLastSuccessUtc = HintNow.AddMinutes(-5),
+            Candidates = [model]
+        };
+        Assert.Empty(FirstModelRecommendationPresenter.PickDiscoveryHints(advice, HintNow));
+        Assert.Empty(AutoSetupModelPicker.RankedCandidates(advice, new DateTimeOffset(HintNow)));
+        var handoff = new FirstModelRecommendationPresenter.DisplayedHandoff(advice, model, corporate: false, HintNow);
+        Assert.Equal(FirstModelRecommendationPresenter.FirstModelHandoff.Browse, handoff.Action);
+    }
+
     [Fact]
     public void Offline_keeps_dated_cached_browsing_without_promoting_a_seed()
     {
