@@ -9,6 +9,25 @@ public sealed class CodingSavedDiffSearchTests
         $"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n" + body;
 
     [Fact]
+    public void Sole_matching_file_gets_an_exact_shortcut_only_from_all_saved_files()
+    {
+        var snapshot = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(
+            File("one.cs", "@@ -1 +1 @@\n-old\n+other\n")
+            + File("two.cs", "@@ -1 +1 @@\n-before\n+needle\n"))!;
+        var result = snapshot.SearchChangedLines("needle")!;
+        Assert.Equal(2, result.MatchingFileScope(-1, currentScope: 0, scopeCount: 3));
+        Assert.Null(result.MatchingFileScope(-1, currentScope: 2, scopeCount: 3));
+        Assert.Null(result.MatchingFileScope(-1, currentScope: 0, scopeCount: 2));
+        Assert.Null(snapshot.SearchChangedLines("absent")!.MatchingFileScope(-1, 0, 3));
+        var both = snapshot.SearchChangedLines("e")!;
+        Assert.Equal(2, both.MatchingFiles.Count);
+        Assert.Null(both.MatchingFileScope(-1, 0, 3));
+        Assert.Equal(1, both.MatchingFileScope(0, 0, 3));
+        Assert.Equal(2, both.MatchingFileScope(1, 0, 3));
+        Assert.Null(both.MatchingFileScope(2, 0, 3));
+    }
+
+    [Fact]
     public void Opt_in_case_insensitive_search_preserves_scope_paging_and_exact_rows()
     {
         string many = string.Concat(Enumerable.Repeat("+Needle\n", 129));

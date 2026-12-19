@@ -1032,6 +1032,7 @@ namespace PaRuX.Views
                 matchingFiles.Items.Clear();
                 matchingFiles.Visibility = narrow.Visibility = Visibility.Collapsed;
                 narrow.IsEnabled = widen.IsEnabled = false;
+                narrow.Content = T("Show matches in selected file", "Mostra risultati nel file selezionato");
                 widen.Visibility = Visibility.Collapsed;
                 find.IsEnabled = query.Text.Length > 0;
             }
@@ -1093,7 +1094,13 @@ namespace PaRuX.Views
                             : T("No added or removed line matches this text.", "Nessuna riga aggiunta o rimossa corrisponde al testo.");
                 else
                 {
-                    if (found.MatchingFiles.Count > 1)
+                    if (found.MatchingFileScope(-1, fileScope.SelectedIndex, fileScope.Items.Count) is not null)
+                    {
+                        narrow.Content = T("Show the matching file", "Mostra il file corrispondente");
+                        narrow.Visibility = Visibility.Visible;
+                        narrow.IsEnabled = true;
+                    }
+                    else if (fileScope.SelectedIndex == 0 && found.MatchingFiles.Count > 1)
                     {
                         foreach (var file in found.MatchingFiles)
                             matchingFiles.Items.Add($"{file.FileLabel} ({file.Total})");
@@ -1107,17 +1114,14 @@ namespace PaRuX.Views
             matchingFiles.SelectionChanged += (_, _) =>
             {
                 if (!OwnsPanel()) return;
-                int index = matchingFiles.SelectedIndex;
-                narrow.IsEnabled = panel.IsExpanded && fileScope.SelectedIndex == 0
-                    && found is not null && index >= 0 && index < found.MatchingFiles.Count;
+                narrow.IsEnabled = panel.IsExpanded
+                    && found?.MatchingFileScope(matchingFiles.SelectedIndex, fileScope.SelectedIndex, fileScope.Items.Count) is not null;
             };
             narrow.Click += (_, _) =>
             {
                 if (!OwnsPanel() || !panel.IsExpanded || fileScope.SelectedIndex != 0 || !narrow.IsEnabled
-                    || found is null || matchingFiles.SelectedIndex < 0
-                    || matchingFiles.SelectedIndex >= found.MatchingFiles.Count) return;
-                int exactScope = found.MatchingFiles[matchingFiles.SelectedIndex].ScopeIndex;
-                if (exactScope <= 0 || exactScope >= fileScope.Items.Count) return;
+                    || found?.MatchingFileScope(matchingFiles.SelectedIndex, fileScope.SelectedIndex, fileScope.Items.Count)
+                        is not int exactScope) return;
                 // This only changes the existing saved snapshot picker. Its
                 // handler clears stale results before rerunning the same search.
                 fileScope.SelectedIndex = exactScope;

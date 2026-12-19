@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-09: narrow an all-files search directly to its only matching file
+
+Actual saved-diff planner/reader and source-wiring checks passed 49/49. The exact baseline passed 47/48 comparable checks; one API-only case was inapplicable before this feature. Native WinUI, project reads and Apply NOT RUN.
+
+Base `f62af6a`.
+
 ## 2026-12-19 — Chat GLB: refuse selected geometry that would be partially decoded
 
 Actual converter and LocalGlbPreview with benign GLB bytes passed 58/58 versus 52/58 on the exact baseline. Fixtures cover sparse position/index replacements and incomplete triangle cardinalities, with valid and inactive controls. Native WinUI, actual file export and printing NOT RUN.

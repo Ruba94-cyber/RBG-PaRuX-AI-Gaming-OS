@@ -131,7 +131,14 @@ public sealed class CodingSavedDiffSearchWiringTests
         int selectScope = search.IndexOf("fileScope.SelectedIndex = exactScope;", narrow, StringComparison.Ordinal);
         Assert.True(narrow >= 0 && selectScope > narrow);
         Assert.Contains("!OwnsPanel() || !panel.IsExpanded || fileScope.SelectedIndex != 0", search[narrow..selectScope]);
-        Assert.Contains("found.MatchingFiles[matchingFiles.SelectedIndex].ScopeIndex", search[narrow..selectScope]);
+        Assert.Contains("found?.MatchingFileScope(matchingFiles.SelectedIndex, fileScope.SelectedIndex, fileScope.Items.Count)",
+            search[narrow..selectScope]);
+        int sole = search.IndexOf("found.MatchingFileScope(-1, fileScope.SelectedIndex, fileScope.Items.Count) is not null", StringComparison.Ordinal);
+        int several = search.IndexOf("found.MatchingFiles.Count > 1", StringComparison.Ordinal);
+        Assert.True(sole > match && several > sole);
+        Assert.Contains("Show the matching file", search[sole..several]);
+        Assert.Contains("narrow.IsEnabled = true;", search[sole..several]);
+        Assert.DoesNotContain("matchingFiles.Items.Add", search[sole..several]);
         Assert.Contains("if (fileScope.SelectedIndex == exactScope) FindMatches();", search[selectScope..]);
         int context = search.IndexOf("contextButton.Click", StringComparison.Ordinal);
         int toggleResolve = search.IndexOf("RenderMatchContext(found.Results[selected]);", context, StringComparison.Ordinal);

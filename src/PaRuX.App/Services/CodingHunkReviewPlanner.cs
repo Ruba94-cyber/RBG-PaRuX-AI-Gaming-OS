@@ -784,6 +784,17 @@ namespace PaRuX.Services
             internal bool HasEarlierPage => FirstOffset > 0;
             internal bool HasLaterPage => FirstOffset + Results.Count < Total;
 
+            // The one matching file needs no additional picker choice. In
+            // all other cases require the displayed explicit selection.
+            internal int? MatchingFileScope(int selectedIndex, int currentScope, int scopeCount)
+            {
+                if (currentScope != 0 || scopeCount <= 2) return null;
+                int index = MatchingFiles.Count == 1 ? 0 : selectedIndex;
+                if (index < 0 || index >= MatchingFiles.Count) return null;
+                int scope = MatchingFiles[index].ScopeIndex;
+                return scope > 0 && scope < scopeCount ? scope : null;
+            }
+
             internal bool CanGoToMatch(string text) => ParseMatchNumber(text) is not null;
 
             internal (SavedDiffSearchResult Page, int Index)? GoToMatch(string text)
