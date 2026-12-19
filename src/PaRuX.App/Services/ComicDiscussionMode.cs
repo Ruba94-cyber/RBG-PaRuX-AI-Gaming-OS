@@ -87,18 +87,8 @@ internal static class ComicSavedPanelReview
 
     internal static StoryTextChange[]? CompareStoryText(Conversation live, Conversation durable, ChatMessage liveMarker)
     {
-        if (ReadExactDraft(live, durable, liveMarker) is not { } current
-            || durable.Messages.LastOrDefault(row => row.MessageId == liveMarker.MessageId) is not { } saved
-            || liveMarker.CharacterStoryPromptEditId != saved.CharacterStoryPromptEditId
-            || liveMarker.ComicStoryBatchFields != saved.ComicStoryBatchFields
-            || ComicPreviousDraft.ResolveMarker(live, liveMarker, requireUnchangedPinEvent: true) is not { } livePrior
-            || ComicPreviousDraft.ResolveMarker(durable, saved, requireUnchangedPinEvent: true) is not { } savedPrior
-            || !Unique(live, livePrior.MessageId!) || !Unique(durable, savedPrior.MessageId!)
-            || livePrior.IsStreaming || livePrior.IsError || savedPrior.IsStreaming || savedPrior.IsError
-            || !ComicStoryChat.MatchesRequestDraft(livePrior.ComicStory, savedPrior.ComicStory))
-            return null;
-
-        var previous = savedPrior.ComicStory!;
+        if (ReadExactRevision(live, durable, liveMarker) is not { } exact) return null;
+        var (current, previous) = exact;
         var changes = new List<StoryTextChange>(3);
         Add(ComicStoryTextField.Title, previous.Title, current.Title);
         Add(ComicStoryTextField.Narrative, previous.Narrative, current.Narrative);
@@ -109,6 +99,26 @@ internal static class ComicSavedPanelReview
         {
             if (before != after) changes.Add(new(field, before, after));
         }
+    }
+
+    internal static ComicPreviousDraft.PanelTextComparison? ComparePreviousPanel(Conversation live,
+        Conversation durable, ChatMessage liveMarker, int number) =>
+        ReadExactRevision(live, durable, liveMarker) is { } exact
+            ? ComicPreviousDraft.ComparePanelText(exact.Current, exact.Previous, number) : null;
+
+    private static (ComicStoryDraft Current, ComicStoryDraft Previous)? ReadExactRevision(Conversation live,
+        Conversation durable, ChatMessage liveMarker)
+    {
+        if (ReadExactDraft(live, durable, liveMarker) is not { } current
+            || durable.Messages.LastOrDefault(row => row.MessageId == liveMarker.MessageId) is not { } saved
+            || liveMarker.CharacterStoryPromptEditId != saved.CharacterStoryPromptEditId
+            || liveMarker.ComicStoryBatchFields != saved.ComicStoryBatchFields
+            || ComicPreviousDraft.ResolveMarker(live, liveMarker, requireUnchangedPinEvent: true) is not { } livePrior
+            || ComicPreviousDraft.ResolveMarker(durable, saved, requireUnchangedPinEvent: true) is not { } savedPrior
+            || !ComicStoryChat.MatchesRequestDraft(livePrior.ComicStory, savedPrior.ComicStory))
+            return null;
+
+        return (current, savedPrior.ComicStory!);
     }
 
     private static (ComicStoryPanel First, ComicStoryPanel? Second)? ReadExact(Conversation live,
@@ -157,7 +167,7 @@ internal static class ComicPreviousDraft
 
     internal static ChatMessage? ResolveMarker(Conversation owner, ChatMessage current, bool requireUnchangedPinEvent)
     {
-        if (owner.IsIncognito || !IsOwnedDraft(owner, current)
+        if (owner.IsIncognito || current.IsStreaming || current.IsError || !IsOwnedDraft(owner, current)
             || current.MessageId is not { } currentId || !LocalStoryboardRenderArchive.IsCanonicalId(currentId)
             || current.CharacterStoryPromptEditId is not { } previousId || previousId == currentId
             || !LocalStoryboardRenderArchive.IsCanonicalId(previousId)
@@ -170,8 +180,8 @@ internal static class ComicPreviousDraft
         for (int i = owner.Messages.Count - 1; i >= 0; i--)
         {
             ChatMessage message = owner.Messages[i];
-            if (message.MessageId == currentId) currentMatches++;
-            if (message.MessageId == previousId) previousMatches++;
+            if (string.Equals(message.MessageId, currentId, StringComparison.OrdinalIgnoreCase)) currentMatches++;
+            if (string.Equals(message.MessageId, previousId, StringComparison.OrdinalIgnoreCase)) previousMatches++;
             if (requireUnchangedPinEvent && prior is null && message.Role == "user"
                 && message.CharacterReferenceAction is ChatCharacterReferencePolicy.Pin or ChatCharacterReferencePolicy.Clear
                 && ChatCharacterReferencePolicy.IsOwnedBy(owner, message))
@@ -186,7 +196,7 @@ internal static class ComicPreviousDraft
         }
 
         if (!sawCurrent || currentMatches != 1 || previousMatches != 1
-            || prior is null || prior.MessageId != previousId
+            || prior is null || prior.IsStreaming || prior.IsError || prior.MessageId != previousId
             || prior.CharacterStoryLifecycleParentId != current.CharacterStoryLifecycleParentId
             || prior.CharacterReferenceDigest != current.CharacterReferenceDigest
             || prior.ComicStory is not { } previous || !ComicDraftRevisionShape.Matches(previous, currentDraft, current.ComicStoryBatchFields))

@@ -46,24 +46,9 @@ public sealed partial class ChatSession
     // Read-only preparation for the owning desktop composer. No transcript rows,
     // persisted notices, or model requests are created, including in private Chat.
     internal ComicPreviousDraft.PanelTextComparison? ReadPreviouslySavedComicPanel(Conversation owner, int number)
-    {
-        string ownerId = owner.Id;
-        long revision = ConversationRevision;
-        bool Current() => ReferenceEquals(owner, Conversation) && owner.Id == ownerId && !owner.IsIncognito
-            && ConversationRevision == revision && !GamingManager.Current.IsActive && !IsBusy && !_characterIntake;
-        lock (_persistGate)
-        {
-            if (!Current() || number < 1 || number > ComicStoryDraft.MaximumPanels
-                || LatestComicDraft(owner) is not { } target || CaptureComicDraft(target) is null
-                || HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId) is not { } checkpoint
-                || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
-                || LatestComicDraft(checkpoint.Conversation) is not { } saved || saved.MessageId != target.MessageId)
-                return null;
-            var previous = ComicPreviousDraft.Resolve(checkpoint.Conversation, saved, requireUnchangedPinEvent: true);
-            var comparison = ComicPreviousDraft.ComparePanelText(saved.ComicStory, previous, number);
-            return Current() && CaptureComicDraft(target) is not null ? comparison : null;
-        }
-    }
+        => number is >= 1 and <= ComicStoryDraft.MaximumPanels
+            ? ReadSavedComicStory(owner, (live, saved, target) => ComicSavedPanelReview.ComparePreviousPanel(live, saved, target, number))
+            : null;
 
     internal ComicSavedPanelReview.StoryReading? ReadCurrentSavedComicStory(Conversation owner) =>
         ReadSavedComicStory(owner, ComicSavedPanelReview.ReadStory);

@@ -1,3 +1,9 @@
+## 2026-12-19 — Keep previous comic panel comparison on exact saved drafts
+
+Actual extracted production policies, draft contracts and xUnit/source wiring passed 104/104. The exact baseline passed 95/102 comparable checks; two fixed-only cases replayed exact panel comparison. No model or renderer was dispatched. Native WinUI, SQLite inspection and actual saved restore NOT RUN.
+
+Base `de4309a`.
+
 ## 2026-12-19 — Reject range metadata in pinned model HEAD responses
 
 Actual extracted production validator and xUnit with inert HTTP passed 10/10 versus 7/10 on the exact original baseline. The repository adds three transport regression cases for direct or followed HEAD; full integration suite NOT RUN. No live publisher, download, model authority, or native Windows run.

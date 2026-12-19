@@ -99,6 +99,12 @@ public sealed class ComicPreviousPanelFieldTests
     [InlineData("incognito")]
     [InlineData("duplicate predecessor")]
     [InlineData("duplicate current")]
+    [InlineData("alias predecessor")]
+    [InlineData("alias current")]
+    [InlineData("failed predecessor")]
+    [InlineData("streaming predecessor")]
+    [InlineData("failed current")]
+    [InlineData("streaming current")]
     [InlineData("newer draft")]
     [InlineData("competing predecessor")]
     [InlineData("different reference")]
@@ -113,6 +119,18 @@ public sealed class ComicPreviousPanelFieldTests
             case "incognito": owner.IsIncognito = true; break;
             case "duplicate predecessor": owner.Messages.Add(new() { MessageId = prior.MessageId }); break;
             case "duplicate current": owner.Messages.Add(new() { MessageId = current.MessageId }); break;
+            case "alias predecessor":
+                current.CharacterStoryPromptEditId = prior.MessageId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+                owner.Messages.Add(new() { MessageId = prior.MessageId.ToUpperInvariant() });
+                break;
+            case "alias current":
+                current.MessageId = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+                owner.Messages.Add(new() { MessageId = current.MessageId.ToUpperInvariant() });
+                break;
+            case "failed predecessor": prior.IsError = true; break;
+            case "streaming predecessor": prior.IsStreaming = true; break;
+            case "failed current": current.IsError = true; break;
+            case "streaming current": current.IsStreaming = true; break;
             case "newer draft": owner.Messages.Add(Marker(owner, current.ComicStory!, current.MessageId)); break;
             case "competing predecessor":
                 owner.Messages.Insert(1, Marker(owner, current.ComicStory!.EditPanel(3,
@@ -133,6 +151,25 @@ public sealed class ComicPreviousPanelFieldTests
                 break;
         }
         Assert.Null(ComicPreviousDraft.Resolve(owner, current, requireUnchangedPinEvent: true));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Previous_panel_review_uses_both_exact_owned_snapshots(bool changedOnDisk)
+    {
+        var (live, _, current) = Build();
+        Conversation saved = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(live))!;
+        if (changedOnDisk)
+            saved.Messages[0].ComicStory = saved.Messages[0].ComicStory!.EditPanel(2, ComicPanelField.Caption, "Another caption.");
+        var result = ComicSavedPanelReview.ComparePreviousPanel(live, saved, current, 2);
+        if (changedOnDisk) Assert.Null(result);
+        else
+        {
+            Assert.NotNull(result);
+            Assert.Equal("The tide turns.", result.Previous.Caption);
+            Assert.Equal("A gentle swell.", result.Current.Caption);
+        }
     }
 
     [Fact]

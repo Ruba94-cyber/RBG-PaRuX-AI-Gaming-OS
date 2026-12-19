@@ -118,6 +118,19 @@ public sealed class ComicSavedStoryComparisonTests
         Assert.DoesNotContain("SendAsync", dialog);
     }
 
+    [Fact]
+    public void Previous_panel_review_uses_the_same_read_only_saved_history_boundary()
+    {
+        string service = Read("Services", "ChatSession.ComicDiscussionMode.cs");
+        int start = service.IndexOf("ReadPreviouslySavedComicPanel(", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string previous = service[start..service.IndexOf("ReadCurrentSavedComicStory(", start, StringComparison.Ordinal)];
+        Assert.Contains("ReadSavedComicStory(owner", previous);
+        Assert.Contains("ComicSavedPanelReview.ComparePreviousPanel(live, saved, target, number)", previous);
+        Assert.DoesNotContain("CaptureNamedStoryboardCheckpoint", previous);
+        Assert.Contains("CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true)", service);
+    }
+
     private static string Read(string folder, string file)
     {
         string path = Path.Combine("src", "PaRuX.App", folder, file);
