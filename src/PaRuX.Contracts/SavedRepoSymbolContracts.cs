@@ -195,6 +195,9 @@ public static class SavedRepoSymbolSearchPolicy
         {
             "not_indexed" or "unavailable" => result.Symbols.Count == 0 && !result.Truncated,
             "indexed" => (!result.Truncated || result.Symbols.Count == MaximumResults) &&
+                // Core emits distinct display locations for an exact file. Reject duplicates
+                // before enabling copy, sorting or restoring this response.
+                (exactRelativePath is null || result.Symbols.Distinct().Count() == result.Symbols.Count) &&
                 result.Symbols.All(row => row != null && IsSafeName(row.Name) && IsSafeRelativePath(row.RelativePath)
                     && (exactRelativePath is null || row.RelativePath == exactRelativePath)
                     && (query.Length == 0 || row.Name.Contains(query, StringComparison.OrdinalIgnoreCase))

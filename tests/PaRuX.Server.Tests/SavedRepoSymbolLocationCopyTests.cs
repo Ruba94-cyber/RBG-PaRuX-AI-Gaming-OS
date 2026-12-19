@@ -5,6 +5,28 @@ namespace PaRuX.Server.Tests;
 
 public sealed class SavedRepoSymbolLocationCopyTests
 {
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(false, 7)]
+    [InlineData(true, 7)]
+    public void Exact_file_refuses_duplicate_saved_destinations(bool filtered, int? line)
+    {
+        const string key = "selected";
+        const string path = "src/Worker.cs";
+        string query = filtered ? "Run" : "";
+        var row = new SavedRepoSymbol("Run", path, line);
+        var duplicate = new SavedRepoSymbolSearchResult(SavedRepoSymbolSearchPolicy.ScopeTag(key),
+            "indexed", [row, row with { }], false, path) { FileQuery = filtered ? query : null };
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(duplicate, key, query, path, filtered));
+        if (!filtered)
+        {
+            Assert.Null(SavedRepoSymbolSearchPolicy.RestoreFileOutline(duplicate, key, path));
+            Assert.Null(SavedRepoSymbolSearchPolicy.OutlineInIndexedLineOrder(duplicate, duplicate, key, path));
+        }
+        var overloads = duplicate with { Symbols = [row, row with { IndexedLine = 8 }, row with { Name = "run" }] };
+        Assert.True(SavedRepoSymbolSearchPolicy.ConfirmsResult(overloads, key, query, path, filtered));
+    }
+
     [Fact]
     public void Outline_uses_exact_selected_row_even_with_an_identical_symbol_in_another_file()
     {

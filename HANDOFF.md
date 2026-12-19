@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-10: reject duplicate saved symbol destinations in an exact file
+
+Compiled exact admission, restore, sorting and existing Desktop wiring checks passed 30/30 versus 27/30. The repository-wide reply is unchanged. Native WinUI, LSP and the 50k benchmark NOT RUN.
+
+Base `fce8a63c1`.
+
 ## 2026-12-19 — BIC-16: recognize exact cold-cache diagnostic refusals
 
 Exact client service, attested route response decoder and view-source checks passed 32/32 versus 25/32 using inert HTTP responses. Lost or ambiguous admission remains unknown, without retry. Live Core, native WinUI and inference NOT RUN.
