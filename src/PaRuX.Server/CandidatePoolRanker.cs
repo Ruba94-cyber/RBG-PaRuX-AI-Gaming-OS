@@ -52,10 +52,10 @@ public static class CandidatePoolRanker
     public static CandidateEvidenceDto RankByQuality(IReadOnlyList<CandidateEvidenceDto> candidates) =>
         candidates
             .OrderByDescending(c => c.HardwareCompatible != false)
-            .ThenByDescending(c => c.IntelligenceScore.HasValue)
-            .ThenByDescending(c => c.IntelligenceScore ?? 0)
-            .ThenByDescending(c => c.CapabilityScore.HasValue)
-            .ThenByDescending(c => c.CapabilityScore ?? 0)
+            .ThenByDescending(c => UsableQuality(c.IntelligenceScore).HasValue)
+            .ThenByDescending(c => UsableQuality(c.IntelligenceScore) ?? 0)
+            .ThenByDescending(c => UsableQuality(c.CapabilityScore).HasValue)
+            .ThenByDescending(c => UsableQuality(c.CapabilityScore) ?? 0)
             .ThenByDescending(c => c.ParameterBillions ?? 0)
             .ThenByDescending(c => RoutingSpeed(c) ?? 0)
             .ThenBy(c => c.FileName, StringComparer.OrdinalIgnoreCase)
@@ -105,12 +105,11 @@ public static class CandidatePoolRanker
             .First();
     }
 
-    private static double ScoringQuality(CandidateEvidenceDto candidate)
-    {
-        static double? Usable(double? value) =>
-            value is { } score && double.IsFinite(score) && score >= 0 ? score : null;
-        return Usable(candidate.IntelligenceScore) ?? Usable(candidate.CapabilityScore) ?? 0;
-    }
+    private static double? UsableQuality(double? value) =>
+        value is { } score && double.IsFinite(score) && score >= 0 ? score : null;
+
+    private static double ScoringQuality(CandidateEvidenceDto candidate) =>
+        UsableQuality(candidate.IntelligenceScore) ?? UsableQuality(candidate.CapabilityScore) ?? 0;
 
     private sealed record Weights(double Quality, double Performance, double Compatibility, double Loaded)
     {

@@ -1,3 +1,9 @@
+## 2026-12-19 — Ignore unusable scores in Quality model advice
+
+The linked candidate ranker and DTO replay passed 65/65 versus 60/65 on the exact parent. The replay uses an inert equivalent default factory and omits the unrelated estimator case. Existing Smart and Auto score validation is reused without changing their behavior or any selection authority. Native measurements and Windows NOT RUN.
+
+Base `20db735`.
+
 ## 2026-12-19 — Index written parenthesized Go variable types
 
 Linked parser and real disposable SQLite SavedRepoSymbolReader passed 52/52 versus 50/52 on the original baseline. Only the Go projection epoch advances. Warm reindex integration was extended but not run. Native WinUI, compiler/LSP and 50,000-file benchmark NOT RUN.

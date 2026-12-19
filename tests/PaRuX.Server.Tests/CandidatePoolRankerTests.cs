@@ -433,6 +433,29 @@ public sealed class CandidatePoolRankerTests
         Assert.Same(valid, CandidatePoolRanker.Rank(new[] { malformed, valid }, mode, "reasoning"));
     }
 
+    [Theory]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    [InlineData(double.NaN)]
+    [InlineData(-1)]
+    public void Quality_does_not_rank_invalid_intelligence_as_observed(double invalid)
+    {
+        var malformed = Candidate("a-unusable.gguf", intelligence: invalid, capability: 0.1);
+        var valid = Candidate("z-valid.gguf", capability: 0.8);
+        var unknown = Candidate("a-unknown.gguf", intelligence: null);
+        Assert.Same(valid, CandidatePoolRanker.Rank([malformed, valid, unknown], RouteMode.Quality));
+        Assert.Same(unknown, CandidatePoolRanker.Rank(
+            [Candidate("z-invalid.gguf", intelligence: invalid), unknown], RouteMode.Quality));
+    }
+
+    [Fact]
+    public void Quality_ignores_nonfinite_capability_as_a_tiebreaker()
+    {
+        var malformed = Candidate("a-invalid.gguf", intelligence: 0.8, capability: double.PositiveInfinity);
+        var valid = Candidate("z-valid.gguf", intelligence: 0.8, capability: 0.6);
+        Assert.Same(valid, CandidatePoolRanker.Rank([malformed, valid], RouteMode.Quality));
+    }
+
     [Fact]
     public void Ranking_is_deterministic_across_repeated_calls_with_identical_evidence()
     {
