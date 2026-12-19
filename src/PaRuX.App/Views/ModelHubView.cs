@@ -4961,11 +4961,16 @@ namespace PaRuX.Views
         {
             foreach (IGrouping<string, CandidateEvaluationJobStatus> group in history
                 .Where(status => IsSafeCandidateKey(status.CandidateKey)
-                    && Guid.TryParseExact(status.JobId, "N", out _)
+                    && Guid.TryParseExact(status.JobId, "N", out Guid id) && id != Guid.Empty
+                    && status.JobId == id.ToString("N")
                     && status.StartedUtc.Kind == DateTimeKind.Utc)
                 .GroupBy(status => status.CandidateKey, StringComparer.Ordinal))
             {
-                CandidateEvaluationJobStatus incoming = group.OrderByDescending(status => status.StartedUtc).First();
+                var newest = group.OrderByDescending(status => status.StartedUtc).Take(2).ToArray();
+                // Start time is the ordering witness, not the list order or JobId.
+                // Keep the existing observation if the latest row is ambiguous.
+                if (newest.Length == 2 && newest[0].StartedUtc == newest[1].StartedUtc) continue;
+                CandidateEvaluationJobStatus incoming = newest[0];
                 bool replaceExisting = true;
                 if (_candidateJobStatuses.TryGetValue(group.Key, out CandidateEvaluationJobStatus? current))
                 {

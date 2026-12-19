@@ -1,3 +1,9 @@
+## 2026-12-19 — Keep local status when newest evaluation history is ambiguous
+
+Actual extracted Advanced history reconciliation and status DTO with an inert status sink, xUnit and wiring passed 7/7 versus 1/7 on the exact original baseline. This does not retry or cancel any run, change start admission or infer a new status from ambiguous evidence. Native WinUI, live Core and Windows NOT RUN.
+
+Base `df43442`.
+
 ## 2026-12-19 — Keep expanded workflow goals distinct from review metadata
 
 Actual linked editor, Contracts, expansion, xUnit and exact source wiring passed 46/46 versus 42/46 on the exact original baseline. The preview keeps authored label separators from appearing as review rows and preserves literal expanded goal text. No queue, runtime, routing or external activity. Native WinUI and Windows NOT RUN.
