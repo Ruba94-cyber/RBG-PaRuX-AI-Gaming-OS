@@ -85,6 +85,37 @@ public sealed class HuggingFaceCheckpointResolverTests
             "owner/name", file, Detail(extra: ",{\"rfilename\":\"" + file + "\"}")));
     }
 
+    [Theory]
+    [InlineData("3999999999", null)]
+    [InlineData("0", null)]
+    [InlineData("\"4000000000\"", null)]
+    [InlineData(null, "\"bad-oid\"")]
+    [InlineData(null, "\"1111111111111111111111111111111111111111111111111111111111111111\"")]
+    [InlineData(null, "1234")]
+    public async Task ResolveAsync_refuses_conflicting_selected_checkpoint_pin_claims(string? size, string? oid)
+    {
+        const string file = "unet/model-fp8.safetensors";
+        string listing = Detail().Replace("\"size\":4000000000,\"lfs\"", "\"size\":" + (size ?? "4000000000") + ",\"lfs\"",
+            StringComparison.Ordinal);
+        if (oid is not null)
+            listing = listing.Replace("\"sha256\":", "\"oid\":" + oid + ",\"sha256\":", StringComparison.Ordinal);
+        var handler = new FakeHandler { Body = listing };
+        using var http = new HttpClient(handler);
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            new HuggingFaceCheckpointResolver(http).ResolveAsync("owner/name", file, default));
+        Assert.Contains("contradictory size or digest", error.Message);
+    }
+
+    [Fact]
+    public void Matching_redundant_digest_or_null_size_leave_exact_lfs_identity_unchanged()
+    {
+        string listing = Detail().Replace("\"size\":4000000000,\"lfs\"", "\"size\":null,\"lfs\"", StringComparison.Ordinal)
+            .Replace("\"sha256\":", "\"oid\":\"" + Digest.ToUpperInvariant() + "\",\"sha256\":", StringComparison.Ordinal);
+        var actual = HuggingFaceCheckpointResolver.BuildResolution("owner/name", "unet/model-fp8.safetensors", listing);
+        Assert.Equal(4_000_000_000L, actual.SizeBytes);
+        Assert.Equal(Digest, actual.Sha256);
+    }
+
     [Fact]
     public void Garbage_listing_is_refused() =>
         Assert.Throws<InvalidDataException>(() => HuggingFaceCheckpointResolver.BuildResolution("o/n", "m.safetensors", "<html>"));

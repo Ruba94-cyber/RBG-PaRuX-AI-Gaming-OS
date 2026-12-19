@@ -103,6 +103,15 @@ public sealed class HuggingFaceCheckpointResolver
         if (lfs?.Size is not > 0 || !VerifiedDownload.IsValidSha256(lfs.Sha256))
             throw new InvalidDataException("The current publisher listing did not provide both an exact LFS size and SHA-256. No download can start.");
         long size = lfs.Size.Value;
+        // A selected file with inconsistent publisher claims is not one
+        // exact reviewed artifact. Omitted/null redundant fields remain valid.
+        if (files[0].Size.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)
+                && (files[0].Size.ValueKind != JsonValueKind.Number
+                    || !files[0].Size.TryGetInt64(out long listedSize) || listedSize != size)
+            || lfs.Oid.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)
+                && (lfs.Oid.ValueKind != JsonValueKind.String
+                    || !string.Equals(lfs.Oid.GetString(), lfs.Sha256, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("The selected checkpoint listing reports contradictory size or digest claims. No download can start.");
 
         string fileName = filePath[(filePath.LastIndexOf('/') + 1)..];
         string url = "https://huggingface.co/" + repoId + "/resolve/" + revision + "/"
@@ -138,6 +147,7 @@ public sealed class HuggingFaceCheckpointResolver
     private sealed class HfFile
     {
         [JsonPropertyName("rfilename")] public string RFilename { get; set; } = string.Empty;
+        [JsonPropertyName("size")] public JsonElement Size { get; set; }
         [JsonPropertyName("lfs")] public HfLfs? Lfs { get; set; }
     }
 
@@ -145,6 +155,7 @@ public sealed class HuggingFaceCheckpointResolver
     {
         [JsonPropertyName("size")] public long? Size { get; set; }
         [JsonPropertyName("sha256")] public string? Sha256 { get; set; }
+        [JsonPropertyName("oid")] public JsonElement Oid { get; set; }
     }
 
     private sealed class HfCard { [JsonPropertyName("license")] public JsonElement License { get; set; } }

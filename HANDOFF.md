@@ -1,3 +1,9 @@
+## 2026-12-19 — Media catalogue: reconcile redundant selected checkpoint identity claims
+
+The exact checkpoint resolver passed 37/37 linked cases versus 31/37 on the unchanged base with inert HTTP and a recorded publisher fixture. Hugging Face's official client distinguishes Git blob OID from LFS OID; only the nested LFS OID is compared. Live publisher, download, runtime, native Windows and full build NOT RUN.
+
+Base `421ae65`.
+
 ## 2026-12-19 — BIC-08: keep single-folder search bound to one exact registration
 
 Linked production source-read and indexed retrieval replay with real disposable SQLite passed 6/6 versus 4/6 on the unchanged base, including stale root and disable/re-enable during reranking. Path containment is lexical, not a filesystem identity proof; registry changes conservatively retire the read. Actual HTTP, Windows, ONNX and full build NOT RUN.
