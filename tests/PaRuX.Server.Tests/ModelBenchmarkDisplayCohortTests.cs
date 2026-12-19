@@ -37,6 +37,37 @@ public sealed class ModelBenchmarkDisplayCohortTests
         Assert.Equal(30, summary.AverageTokensPerSecond);
     }
 
+    [Theory]
+    [InlineData("device")]
+    [InlineData("workload")]
+    [InlineData("build")]
+    [InlineData("same-cohort")]
+    public void Tied_latest_timestamps_cannot_choose_between_different_speed_cohorts(string difference)
+    {
+        var older = Observation(1, 21);
+        var left = Observation(3, 30);
+        var right = Observation(3, 34, tokens: difference == "workload" ? 64 : 128,
+            key: difference == "device" ? "CUDA | alternate" : "CUDA | fixture");
+        right.Id += "-other";
+        if (difference == "build") right.ReportedBenchBuild = "llama-bench-v1:11111111:1023";
+
+        var summary = ModelBenchmarkService.DescribeSavedSpeed(Path, "Fixture", 16, Start, Start.AddHours(5),
+            FileStamp, [right, left, older]);
+
+        Assert.Same(right, summary.LastRun);
+        if (difference == "same-cohort")
+        {
+            Assert.Equal(3, summary.CompletedRunCount);
+            Assert.Equal((30 + 34 + 21) / 3d, summary.AverageTokensPerSecond!.Value, 10);
+        }
+        else
+        {
+            Assert.Equal(0, summary.CompletedRunCount);
+            Assert.Null(summary.LastMeasuredUtc);
+            Assert.Null(summary.AverageTokensPerSecond);
+        }
+    }
+
     [Fact]
     public void Display_uses_latest_completed_comparable_workload_not_latest_attempt()
     {

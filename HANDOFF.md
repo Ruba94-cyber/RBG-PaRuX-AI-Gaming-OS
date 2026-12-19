@@ -1,3 +1,9 @@
+## 2026-12-19 — Do not choose a benchmark cohort by arbitrary run ID
+
+The exact historical summary method with current contracts and disposable file stamps passed 36/36 versus 33/36 on the parent. The harness stubs unrelated usage labeling. Same-cohort ties still aggregate; no current speed, authority or platform acceptance is inferred. Native Windows and real comparison NOT RUN.
+
+Base `168d021`.
+
 ## 2026-12-19 — Index named Rust const and static locations
 
 The actual extracted Rust lexical matcher passed the named-declaration fixture versus a failure on the original baseline. The new witness schema passed standalone SQLite checks; the complete warm reprojection test was added but not run. Existing Rust topology remains separate; no compiler, LSP, native UI or 50,000-file acceptance.

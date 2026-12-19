@@ -327,18 +327,26 @@ public sealed class ModelBenchmarkService : IModelDownloadCompletionHandler
             && run.GeneratedTokens > 0 && run.Repetitions > 0 && Known(run.Backend) && Known(run.HardwareKey)
             && IsUtc(run.StartedUtc) && run.StartedUtc > writeUtc && run.CompletedUtc is DateTime completed
             && IsUtc(completed) && completed >= run.StartedUtc && completed <= observedUtc;
-        ModelBenchmarkRun? latest = runs.Where(Measured).OrderByDescending(run => run.CompletedUtc)
-            .ThenByDescending(run => run.StartedUtc).ThenBy(run => run.Id, StringComparer.Ordinal).FirstOrDefault();
+        var measured = runs.Where(Measured).ToArray();
+        ModelBenchmarkRun? latest = measured.OrderByDescending(run => run.CompletedUtc)
+            .ThenByDescending(run => run.StartedUtc).FirstOrDefault();
         if (latest is null) return summary;
+
+        bool SameCohort(ModelBenchmarkRun run) => run.Backend == latest.Backend && run.HardwareKey == latest.HardwareKey
+            && run.GeneratedTokens == latest.GeneratedTokens && run.Repetitions == latest.Repetitions
+            && string.Equals(run.ReportedBenchBuild, latest.ReportedBenchBuild, StringComparison.Ordinal);
+
+        // A run ID is not a chronology witness. When the newest timestamps
+        // tie across cohorts, do not choose a benchmark context arbitrarily.
+        if (measured.Any(run => run.CompletedUtc == latest.CompletedUtc && run.StartedUtc == latest.StartedUtc
+            && !SameCohort(run))) return summary;
 
         // Only these workload/device fields were actually captured. Do not treat
         // them as proof of the current driver, executable or file contents.
         double mean = 0;
-        foreach (var run in runs)
+        foreach (var run in measured)
         {
-            if (!Measured(run) || run.Backend != latest.Backend || run.HardwareKey != latest.HardwareKey
-                || run.GeneratedTokens != latest.GeneratedTokens || run.Repetitions != latest.Repetitions
-                || !string.Equals(run.ReportedBenchBuild, latest.ReportedBenchBuild, StringComparison.Ordinal)) continue;
+            if (!SameCohort(run)) continue;
             mean += (run.TokensPerSecond!.Value - mean) / ++summary.CompletedRunCount;
         }
         summary.AverageTokensPerSecond = mean;
