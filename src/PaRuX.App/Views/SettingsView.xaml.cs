@@ -187,7 +187,10 @@ namespace PaRuX.Views
 
             IReadOnlyList<string> categories = AvailableSettingsCategories;
             if (!categories.Contains(_selectedSettingsCategory, StringComparer.Ordinal))
+            {
+                if (_selectedSettingsCategory == "Data") _backupSnapshotDeletionCategoryVisit++;
                 _selectedSettingsCategory = categories.FirstOrDefault() ?? "General";
+            }
             foreach (string category in categories)
             {
                 // Long names (Italian "Generazione multimediale", "Gaming e condivisione IA") wrap instead of being cut off.
@@ -364,7 +367,11 @@ namespace PaRuX.Views
                 _benchmarkReviewVisit++;
                 RetireBenchmarkTargetDisplay();
             }
-            if (_selectedSettingsCategory == "Data" && category != "Data") RetireBackupExport();
+            if (_selectedSettingsCategory == "Data" && category != "Data")
+            {
+                _backupSnapshotDeletionCategoryVisit++;
+                RetireBackupExport();
+            }
             if (_selectedSettingsCategory == "Your PC apps" && category != "Your PC apps") _localSourceView.Retire();
             _selectedSettingsCategory = category;
             if (category != "Advanced")
@@ -1348,21 +1355,46 @@ namespace PaRuX.Views
             return await dialog.ShowAsync();
         }
 
+        private bool _backupSnapshotDeletionInProgress;
+        private long _backupSnapshotDeletionCategoryVisit;
+
         private async void ClearSafetySnapshots_Click(object sender, RoutedEventArgs e)
         {
+            if (_backupSnapshotDeletionInProgress) return;
             RetireBackupExport();
+            XamlRoot? origin = XamlRoot;
+            int revision = _backupRestoreViewRevision;
+            long categoryVisit = _backupSnapshotDeletionCategoryVisit;
+            bool corporate = CorporateMode.IsActive;
+            bool IsCurrent() => origin != null && IsLoaded && Visibility == Visibility.Visible
+                && ReferenceEquals(XamlRoot, origin) && revision == _backupRestoreViewRevision
+                && _selectedSettingsCategory == "Data" && categoryVisit == _backupSnapshotDeletionCategoryVisit
+                && CorporateMode.IsActive == corporate;
+            if (!IsCurrent()) return;
+
+            _backupSnapshotDeletionInProgress = true;
             try
             {
+                WorkflowQueueIdentity core = PaRuXServerController.TryReadReviewedCoreIdentity()
+                    ?? throw new BackupRestoreReviewRetiredException();
                 var confirm = BackupRestoreDecisionPresenter.ConfirmClearSafetySnapshots();
-                if (await ShowBackupDialogAsync(confirm) != ContentDialogResult.Primary) return;
+                if (await ShowBackupDialogAsync(confirm) != ContentDialogResult.Primary || !IsCurrent()) return;
 
-                int removed = await BackupClient.Current.ClearSafetySnapshotsAsync(CancellationToken.None);
+                int removed = await BackupClient.Current.ClearSafetySnapshotsReviewedAsync(core, IsCurrent, CancellationToken.None);
+                if (!IsCurrent()) return;
                 var outcome = BackupRestoreDecisionPresenter.SafetySnapshotDeletionSucceeded(removed);
                 ShowBackupStatus(outcome.Body);
                 await ShowBackupDialogAsync(outcome);
             }
+            catch (BackupRestoreReviewRetiredException)
+            {
+                if (IsCurrent()) ShowBackupStatus(T(
+                    "The reviewed local Core is no longer available. No deletion was requested.",
+                    "Il Core locale esaminato non è più disponibile. Non è stata inviata alcuna richiesta di eliminazione."));
+            }
             catch (BackupSnapshotDeletionUnconfirmedException)
             {
+                if (!IsCurrent()) return;
                 var outcome = BackupRestoreDecisionPresenter.SafetySnapshotDeletionUnconfirmed();
                 ShowBackupStatus(outcome.Body);
                 await ShowBackupDialogAsync(outcome);
@@ -1370,10 +1402,12 @@ namespace PaRuX.Views
             catch (Exception ex)
             {
                 Log.Write("ClearSafetySnapshots failed: " + ex.GetType().Name);
+                if (!IsCurrent()) return;
                 var failure = BackupRestoreDecisionPresenter.SafetySnapshotDeletionFailed(errorMessage: null);
                 ShowBackupStatus(failure.Body);
                 await ShowBackupDialogAsync(failure);
             }
+            finally { _backupSnapshotDeletionInProgress = false; }
         }
 
         private async void ExportBackup_Click(object sender, RoutedEventArgs e) =>

@@ -115,6 +115,56 @@ public sealed class BackupSnapshotDeletionReceiptTests
         Assert.DoesNotContain("private reply", ex.ToString(), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("current", 1)]
+    [InlineData("changed Core", 0)]
+    [InlineData("retired visit", 0)]
+    [InlineData("retired during observation", 0)]
+    public async Task OnlyTheReviewedCoreAndVisitMayDispatchSnapshotDeletion(string state, int expected)
+    {
+        WorkflowQueueIdentity reviewed = new(new Uri("http://localhost:1040/"), "inert-owner-token", 5, 6, 7, "inert-image", "inert-bootstrap");
+        using var handler = new InertHandler(() => Reply(200, "{\"removed\":2}"));
+        using var client = new HttpClient(handler);
+        bool owns = state != "retired visit";
+        WorkflowQueueIdentity? Observe()
+        {
+            if (state == "retired during observation") owns = false;
+            return state == "changed Core" ? reviewed with { ProcessStartUtcTicks = 99 } : reviewed;
+        }
+        var result = BackupClient.SendReviewedSnapshotDeletionAsync(reviewed, Observe, () => owns, client, default);
+        if (expected == 0) await Assert.ThrowsAsync<BackupRestoreReviewRetiredException>(() => result);
+        else Assert.Equal(2, await result);
+        Assert.Equal(expected, handler.Calls);
+    }
+
+    [Fact]
+    public void SettingsBindsTheDialogToAnAlreadyRunningCoreAndRetiresTheVisit()
+    {
+        const string relative = "src/PaRuX.App/Views/SettingsView.xaml.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root!.FullName, relative));
+        int from = view.IndexOf("private async void ClearSafetySnapshots_Click", StringComparison.Ordinal);
+        int to = view.IndexOf("private async void ExportBackup_Click", from, StringComparison.Ordinal);
+        string handler = view[from..to];
+        int core = handler.IndexOf("TryReadReviewedCoreIdentity()", StringComparison.Ordinal);
+        int dialog = handler.IndexOf("await ShowBackupDialogAsync(confirm)", StringComparison.Ordinal);
+        int dispatch = handler.IndexOf("ClearSafetySnapshotsReviewedAsync(core, IsCurrent", StringComparison.Ordinal);
+        Assert.True(core >= 0 && dialog > core && dispatch > dialog);
+        Assert.Contains("revision == _backupRestoreViewRevision", handler);
+        Assert.Contains("_selectedSettingsCategory == \"Data\" && categoryVisit == _backupSnapshotDeletionCategoryVisit", handler);
+        Assert.Contains("CorporateMode.IsActive == corporate", handler);
+        int picker = view.IndexOf("private void SelectSettingsCategory", StringComparison.Ordinal);
+        int pickerAssign = view.IndexOf("_selectedSettingsCategory = category;", picker, StringComparison.Ordinal);
+        Assert.Contains("_selectedSettingsCategory == \"Data\" && category != \"Data\"", view[picker..pickerAssign]);
+        Assert.Contains("_backupSnapshotDeletionCategoryVisit++;", view[picker..pickerAssign]);
+        int rail = view.IndexOf("private void BuildSettingsCategoryRail", StringComparison.Ordinal);
+        int railAssign = view.IndexOf("_selectedSettingsCategory = categories.FirstOrDefault()", rail, StringComparison.Ordinal);
+        Assert.Contains("if (_selectedSettingsCategory == \"Data\") _backupSnapshotDeletionCategoryVisit++;", view[rail..railAssign]);
+        Assert.DoesNotContain("ClearSafetySnapshotsAsync(", handler);
+    }
+
     private static HttpResponseMessage Reply(int status, string body) => new((HttpStatusCode)status)
     {
         Content = new StringContent(body, Encoding.UTF8, "application/json")

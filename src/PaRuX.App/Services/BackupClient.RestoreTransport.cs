@@ -96,6 +96,20 @@ namespace PaRuX.Services
 
         internal const int MaximumSnapshotDeletionReceiptBytes = 4096;
 
+        internal static async Task<int> SendReviewedSnapshotDeletionAsync(
+            WorkflowQueueIdentity core, Func<WorkflowQueueIdentity?> readIdentity,
+            Func<bool> ownsReview, HttpMessageInvoker transport, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            using var request = new HttpRequestMessage(HttpMethod.Delete,
+                new Uri(core.Endpoint, "/api/v1/backup/safety-snapshots"));
+            request.Headers.Add("X-PaRuX-Token", core.OwnerToken);
+            if (!ownsReview() || readIdentity() != core || !ownsReview())
+                throw new BackupRestoreReviewRetiredException();
+            try { return await SendSnapshotDeletionForReceiptAsync(transport, request, ct).ConfigureAwait(false); }
+            catch (PaRuX.Server.PeerAttestationException) { throw new BackupSnapshotDeletionUnconfirmedException(); }
+        }
+
         internal static async Task<int> SendSnapshotDeletionForReceiptAsync(
             HttpMessageInvoker transport, HttpRequestMessage request, CancellationToken ct)
         {

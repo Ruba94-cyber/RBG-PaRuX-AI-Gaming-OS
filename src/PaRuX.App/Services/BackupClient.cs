@@ -44,12 +44,16 @@ namespace PaRuX.Services
         }
 
         /// <summary>Deletes the automatic pre-restore safety snapshots. Returns how many were removed.</summary>
-        public async Task<int> ClearSafetySnapshotsAsync(CancellationToken ct)
+        internal async Task<int> ClearSafetySnapshotsReviewedAsync(
+            WorkflowQueueIdentity core, Func<bool> ownsReview, CancellationToken ct)
         {
-            ServerBootstrap bootstrap = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
-            using var request = new HttpRequestMessage(HttpMethod.Delete, bootstrap.Endpoint.TrimEnd('/') + "/api/v1/backup/safety-snapshots");
-            request.Headers.Add("X-PaRuX-Token", bootstrap.Token);
-            return await SendSnapshotDeletionForReceiptAsync(Http, request, ct).ConfigureAwait(false);
+            using var client = new HttpClient(CreateReviewedCoreHandler(core, ct))
+            {
+                Timeout = TimeSpan.FromMinutes(30),
+                MaxResponseContentBufferSize = MaximumSnapshotDeletionReceiptBytes
+            };
+            return await SendReviewedSnapshotDeletionAsync(core, PaRuXServerController.TryReadReviewedCoreIdentity,
+                ownsReview, client, ct).ConfigureAwait(false);
         }
 
         /// <summary>Uploads a backup archive and restores it. Destructive on the server/desktop

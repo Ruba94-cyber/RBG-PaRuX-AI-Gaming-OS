@@ -1,3 +1,9 @@
+## 2026-12-19 — Bind snapshot deletion to its reviewed Settings visit and Core
+
+Actual extracted deletion sender and receipt reader with inert HTTP, xUnit and wiring passed 31/31 versus 27/31 on the original baseline. The transport refuses a changed Core or retired visit before dispatch, and Settings observes both Data category departure paths independently of restore. No real snapshots, process identity attestation or native Windows were exercised.
+
+Base `55a3d15`.
+
 ## 2026-12-19 — Apply the native vector-width rule to legacy embeddings
 
 Actual extracted production legacy handler, native result translator, ASP.NET result objects and xUnit with inert embedding responses passed 31/31 versus 28/31 on the exact original baseline. The fixtures exercised exact, short and wide vectors without changing valid values. No wrong-width result was observed from a real engine. Real ONNX, external clients and native Windows NOT RUN.
