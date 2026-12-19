@@ -174,9 +174,10 @@ public sealed class CreateVideoJobReviewTests
         }, default);
         Assert.Equal(sends ? CreateVideoJobReview.StopResult.Requested : CreateVideoJobReview.StopResult.NotSent, result);
         Assert.Equal(sends ? 1 : 0, stops);
-        Assert.True(review.StopAttempted);
-        Assert.Equal(CreateVideoJobReview.StopResult.NotSent, await review.StopAsync(() => true, () => Core,
-            (_, _, _) => throw new InvalidOperationException("Do not retry"), (_, _, _) => throw new InvalidOperationException(), default));
+        Assert.Equal(sends, review.StopAttempted);
+        if (sends)
+            Assert.Equal(CreateVideoJobReview.StopResult.NotSent, await review.StopAsync(() => true, () => Core,
+                (_, _, _) => throw new InvalidOperationException("Do not retry"), (_, _, _) => throw new InvalidOperationException(), default));
     }
 
     [Theory]
@@ -221,6 +222,46 @@ public sealed class CreateVideoJobReviewTests
         response.SetResult(replacedAfterDispatch);
         Assert.Equal(CreateVideoJobReview.StopResult.Unconfirmed, await first);
         Assert.Equal(1, stops);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Read_only_failure_does_not_spend_a_later_explicit_stop(bool throws)
+    {
+        var review = Assert.IsType<CreateVideoJobReview>(CreateVideoJobReview.Capture(Bootstrap(), Core, Core, Accepted()));
+        var unavailable = review.StopAsync(() => true, () => Core, (_, _, _) =>
+            throws ? Task.FromException<CreateVideoJobReview.StatusResponse?>(new HttpRequestException())
+                : Task.FromResult<CreateVideoJobReview.StatusResponse?>(null),
+            (_, _, _) => throw new InvalidOperationException("No POST during missing status"), default);
+        if (throws) await Assert.ThrowsAsync<HttpRequestException>(() => unavailable);
+        else Assert.Equal(CreateVideoJobReview.StopResult.NotSent, await unavailable);
+        Assert.False(review.StopAttempted);
+
+        int stops = 0;
+        var result = await review.StopAsync(() => true, () => Core,
+            (_, _, _) => Task.FromResult<CreateVideoJobReview.StatusResponse?>(new(Id, "video", "running")),
+            (_, _, _) => { stops++; return Task.FromResult(true); }, default);
+        Assert.Equal(CreateVideoJobReview.StopResult.Requested, result);
+        Assert.True(review.StopAttempted);
+        Assert.Equal(1, stops);
+    }
+
+    [Fact]
+    public async Task Waiting_for_status_serializes_stop_and_a_throwing_post_spends_it()
+    {
+        var review = Assert.IsType<CreateVideoJobReview>(CreateVideoJobReview.Capture(Bootstrap(), Core, Core, Accepted()));
+        var status = new TaskCompletionSource<CreateVideoJobReview.StatusResponse?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<CreateVideoJobReview.StopResult> first = review.StopAsync(() => true, () => Core,
+            (_, _, _) => status.Task, (_, _, _) => throw new HttpRequestException(), default);
+        Assert.False(review.StopAttempted);
+        Assert.Equal(CreateVideoJobReview.StopResult.NotSent, await review.StopAsync(() => true, () => Core,
+            (_, _, _) => throw new InvalidOperationException("No competing preflight"), (_, _, _) => throw new InvalidOperationException(), default));
+        status.SetResult(new(Id, "video", "queued"));
+        await Assert.ThrowsAsync<HttpRequestException>(() => first);
+        Assert.True(review.StopAttempted);
+        Assert.Equal(CreateVideoJobReview.StopResult.NotSent, await review.StopAsync(() => true, () => Core,
+            (_, _, _) => throw new InvalidOperationException("No retry after POST"), (_, _, _) => throw new InvalidOperationException(), default));
     }
 
     private sealed class CancelResponseHandler(HttpContent content) : HttpMessageHandler
@@ -307,6 +348,8 @@ public sealed class CreateVideoJobReviewTests
         string stopView = view.Split("private async Task StopInterruptedVideoAsync()", StringSplitOptions.None)[1];
         Assert.Contains("review.StopAsync(OwnsReview, PaRuXServerController.TryReadReviewedCoreIdentity", stopView);
         Assert.Contains("MediaJobClient.ReadReviewedVideoJobAsync, MediaJobClient.StopReviewedVideoJobAsync, lifetime.Token", stopView);
+        Assert.Contains("var result = CreateVideoJobReview.StopResult.NotSent;", stopView);
+        Assert.Contains("if (review.StopAttempted) result = CreateVideoJobReview.StopResult.Unconfirmed;", stopView);
         Assert.Contains("Cancellation was requested. Check this job to confirm whether it stopped.", stopView);
         Assert.DoesNotContain("Core confirmed cancellation", stopView);
         string client = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/MediaJobClient.cs"));

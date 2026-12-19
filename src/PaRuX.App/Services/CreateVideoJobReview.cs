@@ -10,8 +10,10 @@ internal sealed class CreateVideoJobReview
 {
     internal sealed record StatusResponse(string? Id, string? Type, string? Status);
     internal enum StopResult { NotSent, Unconfirmed, Requested }
-    private int _stopAttempted;
-    internal bool StopAttempted => Volatile.Read(ref _stopAttempted) != 0;
+    private const int CheckingStop = 1;
+    private const int StopMayHaveDispatched = 2;
+    private int _stopState;
+    internal bool StopAttempted => Volatile.Read(ref _stopState) == StopMayHaveDispatched;
 
     internal static bool IsStoppable(string? status) => status is "queued" or "running";
 
@@ -41,17 +43,25 @@ internal sealed class CreateVideoJobReview
         Func<WorkflowQueueIdentity, string, CancellationToken, Task<StatusResponse?>> get,
         Func<WorkflowQueueIdentity, string, CancellationToken, Task<bool>> stop, CancellationToken ct)
     {
-        // Claim the explicit attempt before rereading. A doubtful response
-        // never gives this receipt another cancellation POST.
         if (ct.IsCancellationRequested || !ownsVisit() || readIdentity() != Core
-            || Interlocked.CompareExchange(ref _stopAttempted, 1, 0) != 0) return StopResult.NotSent;
+            || Interlocked.CompareExchange(ref _stopState, CheckingStop, 0) != 0) return StopResult.NotSent;
 
-        string? status = await ReadAsync(ownsVisit, readIdentity, get, ct);
-        if (!IsStoppable(status) || ct.IsCancellationRequested || !ownsVisit() || readIdentity() != Core)
-            return StopResult.NotSent;
+        try
+        {
+            string? status = await ReadAsync(ownsVisit, readIdentity, get, ct);
+            if (!IsStoppable(status) || ct.IsCancellationRequested || !ownsVisit() || readIdentity() != Core)
+                return StopResult.NotSent;
 
-        bool accepted = await stop(Core, Id, ct);
-        return accepted && !ct.IsCancellationRequested && ownsVisit() && readIdentity() == Core
-            ? StopResult.Requested : StopResult.Unconfirmed;
+            // A read-only preflight cannot have stopped this job. Once the
+            // reviewed transport is invoked, even a lost reply spends Stop.
+            Volatile.Write(ref _stopState, StopMayHaveDispatched);
+            bool accepted = await stop(Core, Id, ct);
+            return accepted && !ct.IsCancellationRequested && ownsVisit() && readIdentity() == Core
+                ? StopResult.Requested : StopResult.Unconfirmed;
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _stopState, 0, CheckingStop);
+        }
     }
 }

@@ -122,14 +122,17 @@ public sealed partial class CreateWorkspaceView
             && ReferenceEquals(_interruptedVideoJob, review) && ReferenceEquals(_videoJobReviewRead, lifetime);
         _videoJobReviewText.Text = T("Rechecking the original video before requesting cancellation…",
             "Verifica del video originale prima di richiedere l’annullamento…");
-        var result = CreateVideoJobReview.StopResult.Unconfirmed;
+        var result = CreateVideoJobReview.StopResult.NotSent;
         try
         {
             result = await review.StopAsync(OwnsReview, PaRuXServerController.TryReadReviewedCoreIdentity,
                 MediaJobClient.ReadReviewedVideoJobAsync, MediaJobClient.StopReviewedVideoJobAsync, lifetime.Token);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException
-            or IOException or InvalidOperationException or LocalAiException or UnauthorizedAccessException) { }
+            or IOException or InvalidOperationException or LocalAiException or UnauthorizedAccessException)
+        {
+            if (review.StopAttempted) result = CreateVideoJobReview.StopResult.Unconfirmed;
+        }
         finally
         {
             if (OwnsReview())

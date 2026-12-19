@@ -1,3 +1,9 @@
+## 2026-12-19 — Keep a video Stop available after a failed status-only preflight
+
+Actual Create Video recovery service, Contracts and cancellation helpers with inert HTTP passed 33/33 versus 24/33 on the exact original baseline. The regression covers missing or failed status, serialized preflight and no redispatch after an ambiguous cancellation. No live Core, renderer, sockets or native WinUI. Native Windows NOT RUN.
+
+Base `3316766`.
+
 ## 2026-12-19 — Keep the selected saved-diff record when widening search
 
 Actual linked planner and wiring plus extracted WinUI handlers with inert controls passed 51 checks. The exact baseline passed 48 and failed two comparable checks, with one new planner check fixed-only. The handler replay kept match 131 of 131 and its context rather than jumping to the first file. No project file, Git operation or native Windows run.
