@@ -138,6 +138,11 @@ namespace PaRuX.Services
             RuntimeAcceleratorProfile? profile = status.AcceleratorProfile;
             if (profile != null)
             {
+                // A normalized CPU profile does not make conflicting physical
+                // observations agree. Capture the standalone evidence before
+                // clearing its unattributed counters.
+                if (!profile.GpuPresent && ConfirmsNoPhysicalAdapter(status))
+                    snapshot.GpuInventoryConflict = snapshot.GpuAvailable && snapshot.GpuUsageMeasured;
                 snapshot.GpuBackendEligible = profile.AcceleratorEligible;
                 // If DXGI inventory failed, a genuine nvidia-smi reading still
                 // proves physical presence (not executable backend eligibility).

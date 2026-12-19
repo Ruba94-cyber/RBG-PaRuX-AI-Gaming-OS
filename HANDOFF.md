@@ -1,3 +1,9 @@
+## 2026-12-19 — Report conflicting GPU observations with a CPU profile
+
+Actual managed hardware mapper, fit logic and contracts passed 62/62 versus 60/62 on the original baseline. The two complete-inventory conflict cases change the display conclusion only; genuine no-GPU observations and CPU fallback retain their behavior. Native DXGI, NVIDIA, AMD/Intel and eGPU NOT RUN.
+
+Base `97b92be`.
+
 ## 2026-12-19 — Match beginner download review to observed storage limits
 
 The linked Discover policy and view wiring passed 304/304 versus 301/304 on the original baseline with an ignored optional storage argument. Both the initial suggestion and the post-await action consult the same existing disk preflight. There is no reservation or transfer change. Native UI, physical storage, network and AUTO NOT RUN.

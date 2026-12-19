@@ -290,6 +290,41 @@ public sealed class ResourceHardwareSnapshotMapperTests
         Assert.Equal(ModelFit.CpuRamOnly, ModelFitClassifier.Classify(Model(), state));
     }
 
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    public void Cpu_profile_does_not_hide_conflicting_standalone_gpu_evidence(
+        bool sampled, bool softwareOnly, bool conflict)
+    {
+        var state = new ResourceSnapshot
+        {
+            CoreHardwareProbeAttempted = true, RamAvailable = true, RamTotalMb = 16 * 1024
+        };
+        var cli = ResourceHardwareSnapshotMapper.ReadNvidiaSample("Standalone adapter, 1024, 8192, 41");
+        Assert.NotNull(cli);
+        if (sampled) cli.PopulateStandalone(state);
+        var status = new RuntimeManagerHardwareStatus
+        {
+            GpuInventoryAvailable = true, GpuInventorySource = "dxgi",
+            GpuAdapters = softwareOnly ? [new() { Index = 0, IsSoftware = true }] : [],
+            AcceleratorProfile = new() { GpuPresent = false, AcceleratorEligible = false, Backend = "cpu" }
+        };
+
+        ResourceHardwareSnapshotMapper.Apply(state, status, sampled ? cli : null);
+
+        Assert.Equal(conflict, state.GpuInventoryConflict);
+        Assert.False(state.GpuAvailable);
+        Assert.False(state.GpuUsageMeasured);
+        Assert.Equal(0, state.VramUsedMb);
+        Assert.Equal(0, state.VramTotalMb);
+        Assert.Contains(conflict ? "GPU observations disagree" : "No GPU detected",
+            ResourceHardwareSnapshotMapper.DescribeGpu(state));
+        Assert.Empty(ResourceHardwareSnapshotMapper.DescribeDedicatedUsage(state, false));
+        Assert.Equal(ModelFit.CpuRamOnly, ModelFitClassifier.Classify(Model(), state));
+    }
+
     private static RuntimeManagerHardwareStatus NvidiaInventory(int matches = 1, string source = "dxgi", bool complete = true) =>
         new()
         {
