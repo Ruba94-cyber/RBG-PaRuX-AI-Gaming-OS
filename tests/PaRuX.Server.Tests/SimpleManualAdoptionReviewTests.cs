@@ -265,6 +265,34 @@ public sealed class SimpleManualAdoptionReviewTests
     }
 
     [Theory]
+    [InlineData("already-expired", false)]
+    [InlineData("expires-during-final-checks", false)]
+    [InlineData("clock-regresses-during-final-checks", false)]
+    [InlineData("exact-boundary", true)]
+    public async Task Preparation_requires_fresh_pair_evidence_until_positive_review_is_ready(string timing, bool ready)
+    {
+        var f = new Fixture { Now = Clock.AddSeconds(119) };
+        if (timing == "already-expired") f.Now = Clock.AddMinutes(2).AddTicks(1);
+        int reads = 0;
+        f.DuringRecommendationRead = () =>
+        {
+            if (++reads != 2) return;
+            f.Now = timing switch
+            {
+                "clock-regresses-during-final-checks" => Clock.AddSeconds(118),
+                "expires-during-final-checks" => Clock.AddMinutes(2).AddTicks(1),
+                _ => Clock.AddMinutes(2)
+            };
+        };
+        var flow = new SimpleManualAdoptionReview(Completed);
+        var result = await flow.PrepareAsync(f.Ports, () => f.Owns, default);
+        Assert.Equal(ready, result.Match is not null);
+        Assert.Equal(ready ? "review_ready" : "review_expired", result.Reason);
+        Assert.Equal(timing == "already-expired" ? 1 : 2, reads);
+        Assert.Equal(0, f.Sends);
+    }
+
+    [Theory]
     [InlineData("boundary", true)]
     [InlineData("expired-during-read", false)]
     [InlineData("clock-regressed-during-read", false)]

@@ -110,6 +110,12 @@ public sealed partial class ModelHubView
                 CloseButtonText = T("Not now", "Non ora"), DefaultButton = ContentDialogButton.Close
             };
             AutomationProperties.SetAutomationId(dialog, "ModelHub_Start_ConfirmManualRecommendation");
+            if (!SimpleManualAdoptionReview.ReviewIsFresh(review.Speed.VerifiedUtc, DateTimeOffset.UtcNow))
+            {
+                result.Text = DescribeSimpleAdoptionGate("review_expired");
+                return;
+            }
+
             if (await dialog.ShowAsync() != ContentDialogResult.Primary)
             {
                 if (CanShow()) result.Text = T("No recommendation requested.", "Nessuna raccomandazione richiesta.");

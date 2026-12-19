@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-16: do not ask for consent on expired recommendation evidence
+
+The exact linked manual-adoption review tests passed 64/64 versus 61/64 on the exact baseline, covering already expired evidence, expiry during final exact reads, backward clock movement and the precise deadline. The final dialog gate was reviewed in source. Native WinUI, live comparison, physical GPU and promotion NOT RUN.
+
+Base `c0e0902`.
+
 ## 2026-12-19 — Android Incognito: do not replay one-shot turns on route failure
 
 The linked Android interceptor, ChatStreamClient and EndpointRouter passed 24/24 Kotlin/JUnit tests with OkHttp and synthetic loopback endpoints. The exact baseline passed 23/24; it retried the private POST on the alternate address. Actual Android, paired Core, TLS tunnel and full build NOT RUN.

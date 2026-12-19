@@ -72,15 +72,23 @@ internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison comp
                 Interpretation: "configured_policy_margin_met_requires_human_review", ManualPinReason: null,
                 RecommendationProofStatus: "available", RecommendationProofWitness: { } witness, DecodeSpeed: { } speed }
             || pair.ReviewedPublisherPin != CandidateUtilityReviewedPublisherPin.FromRequest(request)
-            || !ValidWitness(witness) || speed.VerifiedUtc.Offset != TimeSpan.Zero
-            || speed.CandidateRecordedUtc.Offset != TimeSpan.Zero || speed.ReferenceRecordedUtc.Offset != TimeSpan.Zero
-            || ModelDiscoverPolicy.VerifiedPairSpeedText(speed, ports.Now(), false) is null)
+            || !ValidWitness(witness)
+            || speed.CandidateRecordedUtc.Offset != TimeSpan.Zero || speed.ReferenceRecordedUtc.Offset != TimeSpan.Zero)
+            return new(null, "unavailable");
+        DateTimeOffset pairedAt = ports.Now();
+        if (!ReviewIsFresh(speed.VerifiedUtc, pairedAt)) return new(null, "review_expired");
+        if (ModelDiscoverPolicy.VerifiedPairSpeedText(speed, pairedAt, false) is null)
             return new(null, "unavailable");
 
         var current = await CandidateUtilityReadFence.ReadAsync(token => ports.ReadRecommendation(Peer, token), ct, Current);
         // Recommendation state and the completed job are separate reads. A current
         // recommendation snapshot must not hide a changed completion receipt.
         if (current != state || !await IsExactJobAsync()) return new(null, "review_changed");
+        // Finish the exact status checks before presenting time-limited consent.
+        // Another read can exhaust the deadline but cannot renew it.
+        DateTimeOffset readyAt = ports.Now();
+        if (readyAt < pairedAt || !ReviewIsFresh(speed.VerifiedUtc, readyAt))
+            return new(null, "review_expired");
         return new(new(state!, witness, speed), "review_ready");
     }
 
@@ -158,7 +166,7 @@ internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison comp
         return new("unknown");
     }
 
-    private static bool ReviewIsFresh(DateTimeOffset verifiedAt, DateTimeOffset now) =>
+    internal static bool ReviewIsFresh(DateTimeOffset verifiedAt, DateTimeOffset now) =>
         verifiedAt.Offset == TimeSpan.Zero && now.Offset == TimeSpan.Zero &&
         verifiedAt > DateTimeOffset.UnixEpoch && verifiedAt <= now && now - verifiedAt <= ReviewLifetime;
 
