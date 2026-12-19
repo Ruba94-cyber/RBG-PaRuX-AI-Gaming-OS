@@ -372,9 +372,19 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
             }
         }
 
+        bool inDocumentBody = false;
         while (xr.Read() && !sink.Exhausted)
         {
             sink.Ct.ThrowIfCancellationRequested();
+            // The package body is a direct child of office:document-content.
+            // Styles and other sibling metadata must not become searchable text or consume slide numbers.
+            if (xr.Depth == 1 && xr.NamespaceURI == NsOffice && xr.LocalName == "body")
+            {
+                if (xr.NodeType == XmlNodeType.Element) inDocumentBody = !xr.IsEmptyElement;
+                else if (xr.NodeType == XmlNodeType.EndElement) inDocumentBody = false;
+                continue;
+            }
+            if (!inDocumentBody) continue;
             if (excludedSubtreeDepth >= 0)
             {
                 if (xr.NodeType == XmlNodeType.EndElement && xr.Depth == excludedSubtreeDepth)

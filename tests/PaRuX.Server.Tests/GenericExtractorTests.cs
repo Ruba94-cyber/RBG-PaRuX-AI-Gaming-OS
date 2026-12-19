@@ -280,6 +280,30 @@ public sealed class GenericExtractorTests : IDisposable
         Assert.Equal(new[] { "Default visible slide", "Explicit visible slide" }, doc.Segments.Select(segment => segment.Text));
     }
 
+
+    [Fact]
+    public void Odf_package_metadata_does_not_supply_text_or_consume_slide_ordinals()
+    {
+        const string ns = """
+            xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+            xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+            xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+            """;
+        string path = P("slide-body.odp");
+        WriteZip(path, ("content.xml", $"""
+            <office:document-content {ns}>
+              <office:automatic-styles><draw:page><text:p>Stored style text</text:p></draw:page></office:automatic-styles>
+              <office:body><office:presentation><draw:page><text:p>Visible slide text</text:p></draw:page></office:presentation></office:body>
+              <office:scripts><text:p>Stored script text</text:p></office:scripts>
+            </office:document-content>
+            """));
+
+        var doc = StructuredDocumentExtractor.Extract(path);
+        var segment = Assert.Single(doc.Segments);
+        Assert.Equal("Visible slide text", segment.Text);
+        Assert.Equal(1, segment.Position.Slide);
+    }
+
     [Fact]
     public void Odt_headings_ods_sheets_and_odp_slides()
     {

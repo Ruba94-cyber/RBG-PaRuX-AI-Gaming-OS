@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-08: index OpenDocument body text and keep visible slide ordinals
+
+The linked OpenDocument parser and sink passed 8/8 on benign ZIP inputs versus 7/8 on the exact baseline, where sibling style or script markup entered results and shifted the visible slide to ordinal two. ODT, ODS and existing slide controls remained green. Native Office and live RAG NOT RUN.
+
+Base `3d345f6`.
+
 ## 2026-12-19 — BIC-16: preserve owner withdrawal at the fresh Candidate queue boundary
 
 Actual catalog/Ignore and exact local admission with disposable JSON plus production source-wiring checks passed 5/5 versus 1/5 on the equivalent baseline direct-enqueue branch. The transfer task is scheduled outside the catalog gate. Full download runtime, live publisher, Windows and actual transfers NOT RUN; AUTO authority unchanged.
