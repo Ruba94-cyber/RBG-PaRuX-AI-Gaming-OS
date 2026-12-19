@@ -59,6 +59,7 @@ namespace PaRuX.Views
         private readonly DiscoveredBrowseReveal<DiscoverTask> _discoverReveal = new();
         private bool _discoverInternetOn;
         private bool _discoverInternetKnown;
+        private bool _discoverInternetReadFailed;
         private DispatcherTimer? _discoverPoll;
         private bool _discoverPollBusy;
         private bool _discoverSearching;
@@ -463,7 +464,10 @@ namespace PaRuX.Views
         {
             if (!_discoverInternetKnown)
             {
-                _discoverOnlineNote.Text = T("Checking the Internet switch…", "Controllo l'interruttore Internet…");
+                _discoverOnlineNote.Text = _discoverInternetReadFailed
+                    ? T("The Internet switch could not be verified. Installed models and the saved catalogue remain available.",
+                        "Non è stato possibile verificare l’interruttore Internet. I modelli installati e il catalogo salvato restano disponibili.")
+                    : T("Checking the Internet switch…", "Controllo l’interruttore Internet…");
                 _discoverSearchButton.IsEnabled = false;
             }
             else if (_discoverInternetOn)
@@ -533,7 +537,7 @@ namespace PaRuX.Views
                 go.IsEnabled = false;
                 try
                 {
-                    bool confirmedOn;
+                    bool? confirmedOn;
                     try
                     {
                         // This admission read is local and never starts a stopped Core.
@@ -542,14 +546,13 @@ namespace PaRuX.Views
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
-                        confirmedOn = false;
+                        confirmedOn = null;
                     }
                     if (!OwnsReview()) return;
 
-                    _discoverInternetKnown = true;
-                    _discoverInternetOn = confirmedOn;
+                    SetDiscoverInternetObservation(confirmedOn);
                     RenderDiscoverOnlineNote();
-                    if (!confirmedOn || !ReferenceEquals(pick, DiscoverHeroPick()))
+                    if (confirmedOn != true || !ReferenceEquals(pick, DiscoverHeroPick()))
                     {
                         RenderDiscoverHero();
                         return;
@@ -1393,16 +1396,21 @@ namespace PaRuX.Views
             await _discoverOnlineRequest.RunAsync(
                 async ct =>
                 {
-                    bool internetOn = await ReadDiscoverInternetAsync(ct);
+                    bool? internetOn = await ReadDiscoverInternetAsync(ct);
                     ct.ThrowIfCancellationRequested();
-                    if (!internetOn || !OwnsQuery()) return (internetOn, Results: (List<ModelSearchResult>?)null);
+                    if (internetOn != true || !OwnsQuery()) return (internetOn, Results: (List<ModelSearchResult>?)null);
                     return (internetOn, Results: await ModelDownloadClient.Current.SearchAsync(lease.Query, 24, ct));
                 },
                 result =>
                 {
-                    _discoverInternetKnown = true;
-                    _discoverInternetOn = result.internetOn;
-                    if (result.Results is not { } models) return;
+                    SetDiscoverInternetObservation(result.internetOn);
+                    if (result.Results is not { } models)
+                    {
+                        feedback = result.internetOn == false
+                            ? T("Search not sent: the Internet switch is off.", "Ricerca non inviata: l’interruttore Internet è disattivato.")
+                            : T("Search not sent: the Internet switch could not be verified.", "Ricerca non inviata: non è stato possibile verificare l’interruttore Internet.");
+                        return;
+                    }
                     if (!_discoverOnline.Publish(lease, _discoverSearch.Text ?? string.Empty, models)) return;
                     if (models.Count == 0)
                         feedback = T("Nothing found online for that. Try fewer or different words.", "Nessun risultato online. Prova con meno parole o parole diverse.");
@@ -1418,11 +1426,18 @@ namespace PaRuX.Views
                 OwnsQuery);
         }
 
-        private static async Task<bool> ReadDiscoverInternetAsync(CancellationToken ct)
+        private void SetDiscoverInternetObservation(bool? enabled)
+        {
+            _discoverInternetKnown = enabled.HasValue;
+            _discoverInternetOn = enabled == true;
+            _discoverInternetReadFailed = !enabled.HasValue;
+        }
+
+        private static async Task<bool?> ReadDiscoverInternetAsync(CancellationToken ct)
         {
             try { return (await InternetClient.Current.GetStatusAsync(ct)).Enabled; }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch { return false; }
+            catch { return null; }
         }
 
         // ---- Live progress -----------------------------------------------------------------------------------------------
@@ -1430,12 +1445,11 @@ namespace PaRuX.Views
         private async Task RefreshDiscoverInternetForVisitAsync(object visit)
         {
             object check = _discoverInternetCheck = new object();
-            bool online = await ReadDiscoverInternetAsync(CancellationToken.None);
+            bool? online = await ReadDiscoverInternetAsync(CancellationToken.None);
             if (!OwnsDiscoverOnlineView() || !ReferenceEquals(visit, _discoverOnlineVisit)
                 || !ReferenceEquals(check, _discoverInternetCheck) || _discoverSearching) return;
-            _discoverInternetKnown = true;
-            _discoverInternetOn = online;
-            if (!online) RetireDiscoverOnlineSearch();
+            SetDiscoverInternetObservation(online);
+            if (online != true) RetireDiscoverOnlineSearch();
             RenderDiscover();
         }
 

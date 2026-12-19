@@ -31,9 +31,22 @@ public sealed class DiscoverSearchKeyboardWiringTests
         string view = ReadView();
         Assert.Contains("_discoverSearchButton.Click += async (_, _) => await DiscoverSearchOnlineAsync();", view);
         int start = view.IndexOf("private async Task DiscoverSearchOnlineAsync", StringComparison.Ordinal);
-        int end = view.IndexOf("private static async Task<bool> ReadDiscoverInternetAsync", start, StringComparison.Ordinal);
+        int end = view.IndexOf("private static async Task<bool?> ReadDiscoverInternetAsync", start, StringComparison.Ordinal);
         InOrder(view[start..end], "query.Length == 0 || !OwnsDiscoverOnlineView()", "ReadDiscoverInternetAsync(ct)",
-            "if (!internetOn || !OwnsQuery())", "ModelDownloadClient.Current.SearchAsync");
+            "if (internetOn != true || !OwnsQuery())", "ModelDownloadClient.Current.SearchAsync");
+    }
+
+    [Fact]
+    public void Search_refusal_distinguishes_confirmed_off_from_unavailable_status()
+    {
+        string view = ReadView();
+        int start = view.IndexOf("private async Task DiscoverSearchOnlineAsync", StringComparison.Ordinal);
+        int end = view.IndexOf("private async Task RefreshDiscoverInternetForVisitAsync", start, StringComparison.Ordinal);
+        string search = view[start..end];
+        InOrder(search, "SetDiscoverInternetObservation(result.internetOn)", "result.internetOn == false",
+            "Search not sent: the Internet switch is off.", "Search not sent: the Internet switch could not be verified.",
+            "_discoverInternetKnown = enabled.HasValue;", "_discoverInternetOn = enabled == true;",
+            "_discoverInternetReadFailed = !enabled.HasValue;", "catch { return null; }");
     }
 
     private static void InOrder(string content, params string[] snippets)
