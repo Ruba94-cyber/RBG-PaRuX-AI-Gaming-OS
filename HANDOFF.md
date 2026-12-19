@@ -1,3 +1,9 @@
+## 2026-12-19 — Goal workflows: identify the selected step in local Run Review
+
+Focused editor, expansion and extracted picker replay passed 31/31; three equivalent UI/wiring regressions reproduce on the unchanged base, where the new helper-only case is not applicable. Native WinUI, workflows and execution NOT RUN.
+
+Base `f6d10be`.
+
 ## 2026-12-19 — BIC-16: require a whole declared event stream for local candidate timing
 
 Exact HTTP admission and bounded candidate parser passed 158/158 versus 151/158, using inert response fixtures. Buffered quality, AUTO and real runtime behavior are not changed by the measurement receipt policy. Live inference, GPU and Windows NOT RUN.

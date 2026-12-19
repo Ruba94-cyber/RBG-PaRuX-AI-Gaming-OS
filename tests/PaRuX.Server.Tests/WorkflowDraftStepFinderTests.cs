@@ -19,6 +19,42 @@ public sealed class WorkflowDraftStepFinderTests
     };
 
     [Fact]
+    public void Read_only_run_picker_labels_authored_steps_without_exposing_other_fields()
+    {
+        var existing = Saved();
+        existing.Steps[0].Name = "Collect\nnotes\u202e";
+        existing.Steps[1].Name = existing.Steps[0].Name;
+        Assert.Equal("Step 1 · Collect notes", WorkflowStepEditor.RunPreviewStepLabel(existing.Steps[0], 0, false));
+        Assert.Equal("Passaggio 2 · Collect notes", WorkflowStepEditor.RunPreviewStepLabel(existing.Steps[1], 1, true));
+        Assert.Equal("Step 4", WorkflowStepEditor.RunPreviewStepLabel(existing.Steps[3], 3, false));
+        Assert.Equal("Collect\nnotes\u202e", existing.Steps[0].Name);
+        existing.Steps[0].Name = new string('x', 99) + "📄extra";
+        Assert.Equal("Step 1 · " + new string('x', 99) + "…",
+            WorkflowStepEditor.RunPreviewStepLabel(existing.Steps[0], 0, false));
+        existing.Steps[0].Name = new string((char)0xd800, 1);
+        Assert.Equal("Step 1", WorkflowStepEditor.RunPreviewStepLabel(existing.Steps[0], 0, false));
+        existing.Steps[0].Name = new string('x', 4097);
+        Assert.Equal("Step 1", WorkflowStepEditor.RunPreviewStepLabel(existing.Steps[0], 0, false));
+    }
+
+    [Fact]
+    public void Read_only_run_picker_routes_the_labeled_item_by_its_original_ordinal()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "WorkflowWorkspaceView.cs"));
+        int a = view.IndexOf("Workflows_RunPreviewStep_ComboBox", StringComparison.Ordinal);
+        int b = view.IndexOf("previewControls.Children.Add(", a, StringComparison.Ordinal);
+        Assert.True(a >= 0 && b > a);
+        string preview = view[a..b];
+        Assert.Contains("choose.Items.Add(WorkflowStepEditor.RunPreviewStepLabel(reviewedSteps[i], i, UiText.IsItalian));", preview);
+        Assert.Contains("if (!ownsPreview()) return;", preview);
+        Assert.Contains("PreviewRunStep(workflow, choose.SelectedIndex, input.Text)", preview);
+        Assert.DoesNotContain("WorkflowClient", preview);
+    }
+
+    [Fact]
     public void Explicit_role_search_is_local_and_tracks_the_requested_role_at_the_exact_ordinal()
     {
         var draft = WorkflowStepEditor.Copy(Saved().Steps);

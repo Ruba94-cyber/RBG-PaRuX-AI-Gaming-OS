@@ -4325,7 +4325,7 @@ namespace PaRuX.Views
                 var choose = new ComboBox { Header = T("Step to preview", "Passaggio da visualizzare") };
                 AutomationProperties.SetAutomationId(choose, "Workflows_RunPreviewStep_ComboBox");
                 for (int i = 0; i < reviewedSteps.Count; i++)
-                    choose.Items.Add(T("Step ", "Passaggio ") + (i + 1));
+                    choose.Items.Add(WorkflowStepEditor.RunPreviewStepLabel(reviewedSteps[i], i, UiText.IsItalian));
                 choose.SelectedIndex = 0;
                 var preview = new Button { Content = T("Preview expanded goal", "Anteprima obiettivo con input") };
                 AutomationProperties.SetAutomationId(preview, "Workflows_RunPreview_Button");

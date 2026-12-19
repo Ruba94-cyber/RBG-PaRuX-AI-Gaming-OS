@@ -498,30 +498,39 @@ internal static class WorkflowStepEditor
     internal const int MaximumStepFinderQuery = 80;
     private const int MaximumFinderTitle = 4096;
 
+    // Labels are hints for the existing ordinal-based read-only preview.
+    internal static string RunPreviewStepLabel(WorkflowStepTemplate? step, int index, bool italian)
+    {
+        string number = (italian ? "Passaggio " : "Step ") + (index + 1);
+        if (step?.Name is not { Length: > 0 and <= MaximumFinderTitle } name || !CanEncodeLiteralText(name))
+            return number;
+        string title = OneLineStepTitle(name);
+        return title.Length == 0 ? number : number + " · " + title;
+    }
+
+    private static string OneLineStepTitle(string title)
+    {
+        const int limit = 100;
+        // The finder prefixes this label with the trusted step ordinal and may
+        // append a role. Keep literal titles from introducing another visual row
+        // or changing the direction of those adjacent fields.
+        string display = string.Create(title.Length, title, static (target, source) =>
+        {
+            for (int i = 0; i < source.Length; i++)
+            {
+                char c = source[i];
+                target[i] = char.IsControl(c) || c is '\u061c' or '\u200e' or '\u200f'
+                    or >= '\u2028' and <= '\u202e' or >= '\u2066' and <= '\u2069' ? ' ' : c;
+            }
+        }).Trim();
+        if (display.Length <= limit) return display;
+        int cut = char.IsHighSurrogate(display[limit - 1]) ? limit - 1 : limit;
+        return display[..cut] + "…";
+    }
+
     internal sealed record DraftStepMatch(int Index, WorkflowStepTemplate Step, string Title, string? RequestedRole = null)
     {
-        internal string DisplayTitle
-        {
-            get
-            {
-                const int limit = 100;
-                // The finder prefixes this label with the trusted step ordinal and may
-                // append a role. Keep literal titles from introducing another visual row
-                // or changing the direction of those adjacent fields.
-                string display = string.Create(Title.Length, Title, static (target, title) =>
-                {
-                    for (int i = 0; i < title.Length; i++)
-                    {
-                        char c = title[i];
-                        target[i] = char.IsControl(c) || c is '\u061c' or '\u200e' or '\u200f'
-                            or >= '\u2028' and <= '\u202e' or >= '\u2066' and <= '\u2069' ? ' ' : c;
-                    }
-                }).Trim();
-                if (display.Length <= limit) return display;
-                int cut = char.IsHighSurrogate(display[limit - 1]) ? limit - 1 : limit;
-                return display[..cut] + "…";
-            }
-        }
+        internal string DisplayTitle => OneLineStepTitle(Title);
 
         internal bool IsCurrent(IReadOnlyList<WorkflowStepTemplate> steps) => Index >= 0 && Index < steps.Count
             && ReferenceEquals(steps[Index], Step) && string.Equals(steps[Index].Name ?? string.Empty, Title, StringComparison.Ordinal)
