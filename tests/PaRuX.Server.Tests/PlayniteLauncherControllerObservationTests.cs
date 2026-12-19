@@ -78,6 +78,48 @@ public sealed class PlayniteLauncherControllerObservationTests
     }
 
     [Fact]
+    public void Raw_inventory_fault_keeps_observed_XInput_slots_without_throwing()
+    {
+        int rawReads = 0;
+        string text = PlayniteLauncherControllerObservation.DescribeBoth(
+            slot => slot == 1 ? 0u : 1167u,
+            () => { rawReads++; throw new InvalidOperationException("private native detail"); }, En);
+        Assert.Equal(1, rawReads);
+        Assert.Contains("XInput slots detected: 2.", text);
+        Assert.Contains("Windows raw controller availability could not be verified.", text);
+        Assert.DoesNotContain("private native detail", text);
+    }
+
+    [Fact]
+    public void Later_XInput_probe_fault_keeps_observed_slots_and_reads_raw_inventory_once()
+    {
+        int slots = 0, rawReads = 0;
+        string text = PlayniteLauncherControllerObservation.DescribeBoth(
+            slot =>
+            {
+                slots++;
+                if (slot == 2) throw new InvalidOperationException("private native detail");
+                return slot == 1 ? 0u : 1167u;
+            },
+            () => { rawReads++; return (1, true); }, En);
+        Assert.Equal(3, slots);
+        Assert.Equal(1, rawReads);
+        Assert.Contains("XInput slots detected: 2. Some slots could not be checked.", text);
+        Assert.Contains("Windows raw controllers detected for PaRuX: 1.", text);
+        Assert.DoesNotContain("private native detail", text);
+    }
+
+    [Fact]
+    public void First_XInput_probe_fault_does_not_infer_absence_from_a_raw_positive()
+    {
+        string text = PlayniteLauncherControllerObservation.DescribeBoth(
+            _ => throw new InvalidOperationException("private native detail"), () => (1, true), En);
+        Assert.Contains("XInput controller availability could not be verified.", text);
+        Assert.Contains("Windows raw controllers detected for PaRuX: 1.", text);
+        Assert.DoesNotContain("No XInput controllers", text);
+    }
+
+    [Fact]
     public void Launcher_checks_only_from_its_existing_settings_and_clears_a_retired_observation()
     {
         string launcher = Read("Views", "PlayniteLauncherSurface.cs");

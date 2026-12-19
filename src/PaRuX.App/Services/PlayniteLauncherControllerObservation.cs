@@ -17,7 +17,15 @@ internal static class PlayniteLauncherControllerObservation
         Func<(int Count, bool Complete)>? readRawInventory, Func<string, string, string> t)
     {
         string xinput = DescribeSlots(readSlot, t, includeLegacyScope: false);
-        (int count, bool complete) = readRawInventory is null ? (0, false) : readRawInventory();
+        (int count, bool complete) = (0, false);
+        if (readRawInventory is not null)
+        {
+            try { (count, complete) = readRawInventory(); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // A failed raw inventory is unknown, not an XInput failure.
+            }
+        }
         string raw = count is < 0 or > 16 || (count == 0 && !complete)
             ? t("Windows raw controller availability could not be verified.", "Impossibile verificare la disponibilità dei controller raw di Windows.")
             : count == 0
@@ -38,7 +46,7 @@ internal static class PlayniteLauncherControllerObservation
         {
             uint result;
             try { result = readSlot(slot); }
-            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 break;
             }

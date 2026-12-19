@@ -1,3 +1,9 @@
+## 2026-12-19 — Keep independent controller observations after a failed provider probe
+
+The manual diagnostic publishes the surviving provider result without exposing exception text. The linked managed diagnostic and wiring passed 14/14 versus 11/14 on the original baseline. Native HID, WinUI and Playnite NOT RUN. Navigation and start rules are unchanged.
+
+Base `baa0af9`.
+
 ## 2026-12-19 — Require the saved evaluation writer's exact job identifier
 
 The ledger admits only the writer's nonempty lowercase N-format job ID; malformed records remain untouched. Linked real JSON save and reload: 10/10 versus 8/10 on the exact parent. No evaluation, runtime, native Windows or authority change.
