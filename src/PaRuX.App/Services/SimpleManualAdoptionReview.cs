@@ -36,9 +36,12 @@ internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison comp
         string? protocol = await ports.Capability(Peer, ct);
         if (!Current()) return new(null, "review_changed");
         if (protocol != ReviewedProofPromotionRequest.ProtocolV1) return new(null, "unsupported");
-        var job = await CandidateUtilityReadFence.ReadAsync(token => ports.ReadJob(Peer, completed.Receipt, token), ct, Current);
-        if (SimpleEvaluationComparison.Capture(completed.Receipt, job, ports.Now().UtcDateTime) != completed)
-            return new(null, "review_changed");
+        async Task<bool> IsExactJobAsync()
+        {
+            var job = await CandidateUtilityReadFence.ReadAsync(token => ports.ReadJob(Peer, completed.Receipt, token), ct, Current);
+            return SimpleEvaluationComparison.Capture(completed.Receipt, job, ports.Now().UtcDateTime) == completed;
+        }
+        if (!await IsExactJobAsync()) return new(null, "review_changed");
         var state = await CandidateUtilityReadFence.ReadAsync(token => ports.ReadRecommendation(Peer, token), ct, Current);
         if (state is not null && state.ExactReadbackProtocol != CandidateRecommendationStatusResponse.ExactReadbackProtocolV1)
             return new(null, "unsupported");
@@ -63,7 +66,7 @@ internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison comp
                 return new(null, "unavailable");
             var unchanged = await CandidateUtilityReadFence.ReadAsync(
                 token => ports.ReadRecommendation(Peer, token), ct, Current);
-            return new(null, unchanged == state ? "no_winner" : "review_changed");
+            return new(null, unchanged == state && await IsExactJobAsync() ? "no_winner" : "review_changed");
         }
         if (pair is not { Disposition: "CandidateMeetsReferenceMargin", ReasonCode: "candidate_meets_reference_margin",
                 Interpretation: "configured_policy_margin_met_requires_human_review", ManualPinReason: null,
@@ -75,7 +78,9 @@ internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison comp
             return new(null, "unavailable");
 
         var current = await CandidateUtilityReadFence.ReadAsync(token => ports.ReadRecommendation(Peer, token), ct, Current);
-        if (current != state) return new(null, "review_changed");
+        // Recommendation state and the completed job are separate reads. A current
+        // recommendation snapshot must not hide a changed completion receipt.
+        if (current != state || !await IsExactJobAsync()) return new(null, "review_changed");
         return new(new(state!, witness, speed), "review_ready");
     }
 

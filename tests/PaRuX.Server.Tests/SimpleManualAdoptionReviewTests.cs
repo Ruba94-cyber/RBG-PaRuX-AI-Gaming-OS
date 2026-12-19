@@ -120,6 +120,48 @@ public sealed class SimpleManualAdoptionReviewTests
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Changed_completion_after_pair_read_cannot_open_an_outcome(
+        bool noWinner, bool removed)
+    {
+        var f = new Fixture();
+        if (noWinner)
+            f.Comparison = Pair() with { Disposition = "NoWinner",
+                ReasonCode = "candidate_does_not_meet_reference_margin",
+                Interpretation = "no_candidate_recommendation",
+                RecommendationProofStatus = null, RecommendationProofWitness = null };
+        f.DuringRead = () =>
+        {
+            if (removed) f.Status.Status = "Interrupted";
+            else f.Status.QualityInvocationId = new('b', 32);
+        };
+        var flow = new SimpleManualAdoptionReview(Completed);
+        var preparation = await flow.PrepareAsync(f.Ports, () => f.Owns, default);
+        Assert.Null(preparation.Match);
+        Assert.Equal("review_changed", preparation.Reason);
+        Assert.Equal(1, f.PairReads);
+        Assert.Equal(0, f.Sends);
+    }
+
+    [Fact]
+    public async Task Changed_completion_during_confirmation_cannot_dispatch()
+    {
+        var f = new Fixture();
+        var flow = new SimpleManualAdoptionReview(Completed);
+        var preparation = await flow.PrepareAsync(f.Ports, () => f.Owns, default);
+        Assert.NotNull(preparation.Match);
+        f.DuringRead = () => f.Status.QualityInvocationId = new('b', 32);
+        var outcome = await flow.ConfirmAsync(preparation.Match, true, f.Ports, () => f.Owns, default);
+        Assert.Equal("not_sent", outcome.State);
+        Assert.Equal("review_changed", outcome.Reason);
+        Assert.Equal(2, f.PairReads);
+        Assert.Equal(0, f.Sends);
+    }
+
+    [Theory]
     [InlineData("no-capability", "unsupported", 0)]
     [InlineData("legacy-readback", "unsupported", 0)]
     [InlineData("future-readback", "unsupported", 0)]

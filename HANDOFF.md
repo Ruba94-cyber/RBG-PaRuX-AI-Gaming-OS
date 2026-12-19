@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-16: recheck the exact completed job after manual adoption evidence reads
+
+Linked production Simple comparison, adoption and cohort checks passed 185/185 versus 180/185. Changed or missing completion after pair read refuses both settled outcomes, and a change during confirmation prevents dispatch. The bounded reads are not atomic; native WinUI, provider, GPU and full build NOT RUN. AUTO and candidate file custody remain unchanged.
+
+Base `3849704`.
+
 ## 2026-12-19 — Normal Chat: reopen the current saved comic story as text
 
 Focused parser, saved/live ownership, projection and source-wiring replay passed 54/54. Against the unchanged base, 39 existing cases passed and the new UI wiring check reproduced the missing route; 14 method-level cases did not apply before the new interface existed. Actual WinUI, Windows saved history and rendering NOT RUN.
