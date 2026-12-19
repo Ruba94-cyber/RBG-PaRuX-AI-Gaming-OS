@@ -177,6 +177,29 @@ public sealed class PlayniteLauncherTvObservationTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Legacy_status_does_not_publish_presence_or_absence_from_aliased_topology(bool targetPresent)
+    {
+        var observation = new PlayniteLauncherTvObservation();
+        var selection = PlayniteLauncherTvObservation.Capture([], false, "DISPLAY1", [new("DISPLAY1", "tv")]);
+        observation.UpdateSelection(selection);
+        observation.CompleteProbe(observation.BeginProbe()!, selection, Snapshot(Display()));
+        Assert.Equal("connected", observation.ForSelection(selection));
+        Assert.NotNull(observation.ModeDetailForSelection(selection, (en, _) => en));
+
+        var first = Display("DISPLAY2", "TST0001-000000000002");
+        var alias = Display("display2", "TST0001-000000000003");
+        observation.CompleteProbe(observation.BeginProbe()!, selection,
+            targetPresent ? Snapshot(Display(), first, alias) : Snapshot(first, alias));
+
+        Assert.Equal("unknown", observation.ForSelection(selection));
+        Assert.Null(observation.ModeDetailForSelection(selection, (en, _) => en));
+        observation.CompleteProbe(observation.BeginProbe()!, selection, Snapshot(first));
+        Assert.Equal("absent", observation.ForSelection(selection));
+    }
+
+    [Theory]
     [InlineData("single", "connected")]
     [InlineData("missing", "absent")]
     [InlineData("role", "unknown")]

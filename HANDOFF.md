@@ -1,3 +1,9 @@
+## 2026-12-19 — Playnite Launcher: report ambiguous TV inventory as unknown
+
+Actual Launcher observation with exact display contracts passed 30/30 versus 28/30, with stale mode details suppressed and normal status recovered on unique inventory. Native Windows, Playnite and hot-plug NOT RUN.
+
+Base `2f1649448`.
+
 ## 2026-12-19 — BIC-16: preserve explicit retry after an invalid shortlist result
 
 Actual client batch, review and presenter passed 164/164 focused checks versus 162/164. No additional evaluation, automatic retry or authority change. Live Core, native WinUI and RTX performance NOT RUN.

@@ -100,7 +100,14 @@ internal sealed class PlayniteLauncherTvObservation
         {
             if (ticket.Selection.LegacyId is { } id)
             {
-                if (ticket.Selection.LegacyAssigned)
+                // Endpoint-only selections have no stable hardware identity to
+                // disambiguate a reused Windows alias during enumeration.
+                // Keep the legacy status as conservative as remembered TVs.
+                if (ticket.Selection.LegacyAssigned && !snapshot.Displays
+                    .Where(row => row.Width > 0 && row.Height > 0
+                        && ConsoleDisplaySelectionPolicy.ValidDisplayId(row.DisplayId))
+                    .GroupBy(row => row.DisplayId, StringComparer.OrdinalIgnoreCase)
+                    .Any(group => group.Count() > 1))
                 {
                     var rows = snapshot.Displays.Where(row => string.Equals(row.DisplayId, id, StringComparison.OrdinalIgnoreCase))
                         .Take(2).ToArray();
