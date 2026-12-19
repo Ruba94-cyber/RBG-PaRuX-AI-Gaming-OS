@@ -1,3 +1,9 @@
+## 2026-12-19 — Normal Chat image crop: swap only the selected rectangle's dimensions
+
+Actual geometry and cropped-pixel copy with focused source-wiring checks passed 25/25 versus 18/25 on the unchanged base with the equivalent harness. The source remains intact; cover, oval, lasso, active drag and stale selections cannot use the action. WinUI, WIC, user-file save and full build NOT RUN.
+
+Base `805165e`.
+
 ## 2026-12-19 — Corporate audit: copy the filtered verified recent review as redacted text
 
 Actual linked recent and earlier audit projection and source-wiring checks passed 72/72 versus 69/72 on the unchanged base with the equivalent harness. The explicit local action emits no actor, subject, detail or hash and does not change permissions. Native Corporate, WinUI and Windows clipboard NOT RUN.

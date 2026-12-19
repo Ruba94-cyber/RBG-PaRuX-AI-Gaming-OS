@@ -68,6 +68,17 @@ internal static class ChatImageCropGeometry
             ? area with { X = (width - area.Width) / 2, Y = (height - area.Height) / 2 }
             : null;
 
+    // Swap only the selected dimensions. Keep the center to the nearest pixel
+    // wherever possible, translating at an edge without changing the new size.
+    internal static ChatImageCropBounds? SwapSelectionDimensions(int width, int height, ChatImageCropBounds area)
+    {
+        if (!IsInside(width, height, area) || area.Height > width || area.Width > height) return null;
+        return new(
+            Math.Clamp(area.X + (area.Width - area.Height) / 2, 0, width - area.Height),
+            Math.Clamp(area.Y + (area.Height - area.Width) / 2, 0, height - area.Width),
+            area.Height, area.Width);
+    }
+
     // Largest exact ratio representable in whole source pixels. On odd remainders,
     // the left/top margins use floor, so the two margins differ by at most one pixel.
     internal static ChatImageCropBounds? CenteredAspect(int width, int height, int ratioWidth, int ratioHeight)

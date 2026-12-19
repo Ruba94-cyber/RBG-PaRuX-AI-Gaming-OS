@@ -6,6 +6,63 @@ namespace PaRuX.Server.Tests;
 public sealed class ChatImageCropMoveTests
 {
     [Theory]
+    [InlineData(30, 20, 10, 8, 8, 4, 12, 6)]
+    [InlineData(30, 20, 10, 8, 7, 4, 11, 7)]
+    [InlineData(30, 20, 28, 12, 2, 8, 22, 15)]
+    [InlineData(30, 20, 0, 0, 8, 2, 3, 0)]
+    public void Swapping_dimensions_preserves_area_and_keeps_the_center_when_possible(
+        int width, int height, int left, int top, int columns, int rows, int x, int y)
+    {
+        var original = new ChatImageCropBounds(left, top, columns, rows);
+        Assert.Equal(new ChatImageCropBounds(x, y, rows, columns), Swap(width, height, original));
+    }
+
+    [Fact]
+    public void Swap_refuses_an_invalid_or_unfittable_rectangle_and_leaves_a_square_unchanged()
+    {
+        Assert.Null(Swap(12, 5, new(0, 0, 6, 2)));
+        Assert.Null(Swap(5, 12, new(0, 0, 2, 6)));
+        Assert.Null(Swap(12, 5, new(-1, 0, 3, 2)));
+        Assert.Equal(new ChatImageCropBounds(8, 1, 3, 3), Swap(12, 5, new(8, 1, 3, 3)));
+    }
+
+    [Fact]
+    public void Swap_only_changes_the_exact_rectangle_passed_to_the_existing_crop_copy()
+    {
+        byte[] source = Enumerable.Range(0, 100).Select(value => (byte)value).ToArray();
+        byte[] original = source.ToArray();
+        var crop = Swap(5, 5, new(0, 2, 3, 1));
+        Assert.Equal(new ChatImageCropBounds(1, 1, 1, 3), crop);
+        Assert.Equal(source[24..28].Concat(source[44..48]).Concat(source[64..68]),
+            ChatImageCropGeometry.CopyBgra(source, 5, 5, crop!.Value));
+        Assert.Equal(original, source);
+    }
+
+    [Fact]
+    public void Swap_checks_the_settled_owned_rectangle_and_never_saves_from_the_control()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.ImageCrop.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = view.IndexOf("swapSelectionDimensions.Click +=", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string action = view[start..view.IndexOf("centerSelection.Click +=", start, StringComparison.Ordinal)];
+        Assert.Contains("opaqueCover || pointerId.HasValue || !CanMoveSelection()", action);
+        Assert.Contains("current != selected", action);
+        Assert.Contains("swapped == current", action);
+        Assert.Contains("SetFields(swapped);", action);
+        Assert.Contains("Select(ReadFields());", action);
+        Assert.DoesNotContain("Save", action);
+        Assert.DoesNotContain("await ", action);
+        Assert.Contains("if (!opaqueCover) content.Children.Add(swapSelectionDimensions);", view);
+    }
+
+    private static ChatImageCropBounds? Swap(int width, int height, ChatImageCropBounds area) =>
+        ChatImageCropGeometry.SwapSelectionDimensions(width, height, area);
+
+    [Theory]
     [InlineData(9, 8, 2, 3, 3, 2)]
     [InlineData(8, 9, 2, 3, 3, 3)]
     [InlineData(2, 3, 2, 3, 0, 0)]

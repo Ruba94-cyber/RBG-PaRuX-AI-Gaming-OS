@@ -211,6 +211,16 @@ public sealed partial class ChatView
                 T("Moves the current rectangle to the image center without resizing or saving it.",
                     "Sposta il rettangolo corrente al centro dell’immagine senza ridimensionarlo né salvarlo."));
             if (!opaqueCover) content.Children.Add(centerSelection);
+            var swapSelectionDimensions = new Button
+            {
+                Content = T("Swap rectangle width and height", "Scambia larghezza e altezza del rettangolo"),
+                IsEnabled = false
+            };
+            AutomationProperties.SetAutomationId(swapSelectionDimensions, "Chat_ImageCrop_SwapSelectionDimensions");
+            AutomationProperties.SetHelpText(swapSelectionDimensions,
+                T("Keeps the selection near its center and shifts it inward if needed. No pixels rotate and nothing is saved.",
+                    "Mantiene la selezione vicino al suo centro e la sposta verso l’interno se serve. Non ruota i pixel e non salva nulla."));
+            if (!opaqueCover) content.Children.Add(swapSelectionDimensions);
             content.Children.Add(exact);
             var grayscaleRectangle = new Button
             {
@@ -276,6 +286,15 @@ public sealed partial class ChatView
                     || ChatImageCropGeometry.CenteredCustomAspect(width, height, customAspect.Text) is not { } area)
                     return;
                 SetFields(area);
+                Select(ReadFields());
+            };
+            swapSelectionDimensions.Click += (_, _) =>
+            {
+                if (opaqueCover || pointerId.HasValue || !CanMoveSelection()
+                    || ReadFields() is not { } current || current != selected
+                    || ChatImageCropGeometry.SwapSelectionDimensions(width, height, current) is not { } swapped
+                    || swapped == current) return;
+                SetFields(swapped);
                 Select(ReadFields());
             };
             centerSelection.Click += (_, _) =>
@@ -600,6 +619,10 @@ public sealed partial class ChatView
                 centerSelection.IsEnabled = !opaqueCover && !pointerId.HasValue && customAspect.IsEnabled
                     && area is { } current && ChatImageCropGeometry.CenterSelection(width, height, current) is { } centered
                     && centered != current;
+                swapSelectionDimensions.IsEnabled = !opaqueCover && !pointerId.HasValue && customAspect.IsEnabled
+                    && area is { } swappable
+                    && ChatImageCropGeometry.SwapSelectionDimensions(width, height, swappable) is { } swapped
+                    && swapped != swappable;
                 // Keep the checked state while its own pointer move is active.
                 moveSelection.IsEnabled = area.HasValue && !useOval && !useLasso
                     && !pointerId.HasValue && !GamingManager.Current.IsActive;
