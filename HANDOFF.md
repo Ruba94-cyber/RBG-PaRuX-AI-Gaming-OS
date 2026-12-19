@@ -1,3 +1,9 @@
+## 2026-12-20 — Record the approved Corporate local identity scope
+
+The first Windows Corporate release now has an explicit local named-account scope, separate from ordinary connectors and existing device/session roles. This updates planning only; no accounts, authentication, sessions or grants were provisioned or changed. Native Corporate account acceptance NOT RUN.
+
+Base `c6626f8`.
+
 ## 2026-12-20 — Withhold paid usage for a zero prompt count
 
 Actual compiled response reader and inert HTTP passed 12/12 versus 10/12 on the exact original baseline. The new TaskRunner theory rows were not run in the full test project. No provider, API cost or Windows run.

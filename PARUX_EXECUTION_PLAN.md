@@ -176,7 +176,7 @@ their stated acceptance, and do not reuse an unrelated device result.
 ## 4. Not implemented (MISSING)
 
 1. Security: existing plugin identifiers and versions must now be ordinary portable leaf names. This is a naming guard, not a proof of owned destinations or rollback. The existing read-only plugin inspector now derives digest and permissions from one bounded ZIP snapshot. Exact reviewed installation must still be bound through mutation, isolated staging, owner-safe non-replacement and rollback; the proposed route is not exposed. Unconditional server-side signature/provenance enforcement and independent event-level effect receipts (UAI-07; worker, direct Chat agent and returned bare-launch dispatch observations tracked in section 3); OS-level egress confinement of the browser
-   (UAI-06); complete Corporate user administration and remaining audit coverage (role transitions tracked in section 3).
+   (UAI-06); complete Corporate user administration and remaining audit coverage (role transitions tracked in section 3). The approved first Windows release requires named local accounts with secure enrollment, explicit role assignment, session revocation, local recovery and attributable audit. Prove role and recovery behavior while offline and without changing existing device/session grants. Enterprise SSO is outside this release; local account implementation remains MISSING and native acceptance NOT RUN.
 2. Public account linking for optional Microsoft 365 and Google connectors: an ordinary user connects their own
    accounts from PaRuX through the system browser and provider consent, with exact least-privilege scopes, a
    verifiable account identity, independent profile state, and a working disconnect/revocation path. The
@@ -223,6 +223,9 @@ regression tests, production integration, failure/recovery and real evidence.
 model "busy" with a visible notice (2026-12-06); version 5.0.0 (2026-12-06); goal-automation probe hosts `all3dp.com`,
 `hackaday.com`, `www.printables.com`, `www.tomshardware.com`, drafting never publishes; release 5.0.0 with the owner-only checks listed as NOT RUN (2026-12-07);
 both local read-only and optional account linking for ordinary users (2026-12-08).
+For the first Windows Corporate release, use named local human accounts (2026-12-20). Enterprise SSO is outside this release.
+The human identity model is separate from device and session roles; the existing roles do not authenticate a person.
+Ordinary optional account linking remains unchanged.
 The owner reaffirmed the five Gaming choices on 2026-12-08: Playnite provides the library and Console frontend, while PaRuX
 keeps the existing integrated launch/handoff, display switch/topology, controller setup/profiles/remapping/diagnostics and local
 game guide. Emulator registry/discovery remains backend-only. Hide only the obsolete native TV pad navigation editor; the stored
@@ -238,7 +241,6 @@ The Console/TV and Windows sign-in selectors now share a validated save for the 
 2. Provider-specific OAuth publisher registration, real account validation and any external write scopes are separate from the approved connector strategy.
 3. Default public research hosts for goal-driven automation and the scope of anything outward-facing.
 4. Enabling BIC-16 AUTO, any UAC/MSI action or game launch, and Linux/macOS implementation require fresh owner approval.
-5. Corporate human-user identities for the first Windows release: choose named local accounts, both local accounts and enterprise SSO, or enterprise SSO alone. Device/session roles are not human identities. Recommendation, pending owner choice: named local accounts first, with revocation, recovery and local audit; SSO later.
 
 ## Linux/macOS feasibility (no implementation)
 
