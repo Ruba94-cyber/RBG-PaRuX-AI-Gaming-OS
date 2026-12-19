@@ -147,11 +147,50 @@ public sealed class GlbSelectedSceneTests
         Assert.Throws<InvalidDataException>(() => GlbMeshConverter.ParseGlb(source));
     }
 
-    private static byte[] MakeGlb(string scenes, string nodes, string primitive = "")
+    [Theory]
+    [InlineData("""{"primitives":[{"attributes":{"POSITION":0},"indices":null}]}""")]
+    [InlineData("""{"primitives":[{"attributes":{"POSITION":0},"indices":"1"}]}""")]
+    [InlineData("""{"primitives":[{"attributes":{"POSITION":0},"indices":2147483648}]}""")]
+    [InlineData("""{"primitives":[{"attributes":{"POSITION":0,"NORMAL":null}}]}""")]
+    [InlineData("""{"primitives":[{"attributes":{"POSITION":0},"mode":null}]}""")]
+    [InlineData("""{"primitives":[{"attributes":{"POSITION":0},"mode":7}]}""")]
+    [InlineData("""{"primitives":null}""")]
+    [InlineData("""{"primitives":[]}""")]
+    [InlineData("""{}""")]
+    public void Malformed_selected_primitive_cannot_guess_or_omit_geometry(string secondMesh)
+    {
+        byte[] source = MakeGlb(""" "scenes":[{"nodes":[0,1]}], """,
+            """ "nodes":[{"mesh":0},{"mesh":1}], """, extraMesh: "," + secondMesh);
+        byte[] unchanged = source.ToArray();
+        Assert.Throws<InvalidDataException>(() => LocalGlbPreview.Read(source));
+        Assert.Throws<InvalidDataException>(() => GlbMeshConverter.ParseGlb(source));
+        Assert.Equal(unchanged, source);
+    }
+
+    [Fact]
+    public void Omitted_fields_keep_valid_default_triangles_but_inactive_invalid_mesh_is_ignored()
+    {
+        byte[] source = MakeGlb(""" "scene":0,"scenes":[{"nodes":[0,1]},{"nodes":[2]}], """,
+            """ "nodes":[{"mesh":0},{"mesh":1},{"mesh":2}], """,
+            extraMesh: """,{"primitives":[{"attributes":{"POSITION":0}}]},{}""");
+        Assert.Equal(2, LocalGlbPreview.Read(source).TriangleCount);
+        Assert.Equal(2, GlbMeshConverter.ParseGlb(source).TriangleCount);
+    }
+
+    [Fact]
+    public void Scene_less_explicit_null_index_preserves_legacy_sequential_geometry()
+    {
+        byte[] source = MakeGlb("", """ "nodes":[{"mesh":1}], """,
+            extraMesh: """,{"primitives":[{"attributes":{"POSITION":0},"indices":null}]}""");
+        Assert.Equal(1, LocalGlbPreview.Read(source).TriangleCount);
+        Assert.Equal(1, GlbMeshConverter.ParseGlb(source).TriangleCount);
+    }
+
+    private static byte[] MakeGlb(string scenes, string nodes, string primitive = "", string extraMesh = "")
     {
         byte[] json = Encoding.UTF8.GetBytes($$"""
             {"asset":{"version":"2.0"},{{scenes}}{{nodes}}
-            "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1{{primitive}}}]}],
+            "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1{{primitive}}}]}{{extraMesh}}],
             "buffers":[{"byteLength":44}],"bufferViews":[{"buffer":0,"byteLength":36},
             {"buffer":0,"byteOffset":36,"byteLength":6}],
             "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},

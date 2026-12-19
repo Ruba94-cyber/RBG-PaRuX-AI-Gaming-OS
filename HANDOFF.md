@@ -1,3 +1,9 @@
+## 2026-12-19 — Chat GLB: refuse malformed selected geometry without guessing defaults
+
+The actual managed converter and local preview with benign GLB byte fixtures passed 51/51 versus 42/51 exact base. The nine regressions distinguish wrong or partial geometry and the expected refusal. Original bytes and scene-less compatibility were preserved. Native WinUI, actual export and printing NOT RUN.
+
+Base `5969aac`.
+
 ## 2026-12-19 — BIC-16: require a whole bounded publisher response for managed updates
 
 The exact linked managed update source, revision store and Internet admission passed 8/8 with inert handlers and disposable files versus 2/8 on the exact baseline. All six refused scenarios left no revision offer. Live publisher/network, Windows and actual downloads NOT RUN; AUTO authority unchanged.

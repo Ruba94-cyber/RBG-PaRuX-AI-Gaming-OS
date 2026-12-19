@@ -161,13 +161,20 @@ public static class GlbMeshConverter
             ? materialList : default;
         bool hasAnyExplicitNormals = false;
 
+        bool hasSelectedScene = root.TryGetProperty("scenes", out _);
         List<(int? NodeIndex, int MeshIndex, Matrix4x4 Transform)> instances = CollectMeshInstances(root, meshesEl.GetArrayLength());
 
         foreach ((int? nodeIndex, int meshIndex, Matrix4x4 worldTransform) in instances)
         {
             JsonElement meshEl = meshesEl[meshIndex];
-            if (!meshEl.TryGetProperty("primitives", out JsonElement primitivesEl) || primitivesEl.ValueKind != JsonValueKind.Array)
+            if (hasSelectedScene && meshEl.ValueKind != JsonValueKind.Object)
+                throw InvalidSelectedPrimitive();
+            if (!meshEl.TryGetProperty("primitives", out JsonElement primitivesEl) || primitivesEl.ValueKind != JsonValueKind.Array
+                || (hasSelectedScene && primitivesEl.GetArrayLength() == 0))
+            {
+                if (hasSelectedScene) throw InvalidSelectedPrimitive();
                 continue;
+            }
 
             bool hasNormalMatrix = Matrix4x4.Invert(worldTransform, out Matrix4x4 invTransform);
             Matrix4x4 normalMatrix = hasNormalMatrix ? Matrix4x4.Transpose(invTransform) : Matrix4x4.Identity;
@@ -178,12 +185,14 @@ public static class GlbMeshConverter
             for (int primitiveIndex = 0; primitiveIndex < primitivesEl.GetArrayLength(); primitiveIndex++)
             {
                 JsonElement prim = primitivesEl[primitiveIndex];
-                int mode = prim.TryGetProperty("mode", out JsonElement modeEl) && modeEl.ValueKind == JsonValueKind.Number
-                    ? modeEl.GetInt32()
-                    : ModeTriangles;
+                if (hasSelectedScene && prim.ValueKind != JsonValueKind.Object)
+                    throw InvalidSelectedPrimitive();
+                int mode = ReadOptionalPrimitiveInteger(prim, "mode", hasSelectedScene) ?? ModeTriangles;
+                if (hasSelectedScene && mode is < 0 or > ModeTriangleFan)
+                    throw InvalidSelectedPrimitive();
                 if (mode is not (ModeTriangles or ModeTriangleStrip or ModeTriangleFan))
                     continue;
-                if (root.TryGetProperty("scenes", out _) && prim.TryGetProperty("targets", out _))
+                if (hasSelectedScene && prim.TryGetProperty("targets", out _))
                     throw new InvalidDataException("A selected GLB mesh uses unsupported morph targets.");
 
                 if (!prim.TryGetProperty("attributes", out JsonElement attrs) || attrs.ValueKind != JsonValueKind.Object)
@@ -198,18 +207,18 @@ public static class GlbMeshConverter
                     throw new InvalidDataException($"Mesh exceeds maximum supported vertex count ({MaxVertices:N0}).");
 
                 Vector3[]? normals = null;
-                if (attrs.TryGetProperty("NORMAL", out JsonElement normAccIdxEl) && normAccIdxEl.ValueKind == JsonValueKind.Number)
+                if (ReadOptionalPrimitiveInteger(attrs, "NORMAL", hasSelectedScene) is { } normalAccessor)
                 {
-                    normals = ReadVec3FloatAccessor(normAccIdxEl.GetInt32(), accessorsEl, accessorCount, bufferViewsEl, bufferViewCount, buffers);
+                    normals = ReadVec3FloatAccessor(normalAccessor, accessorsEl, accessorCount, bufferViewsEl, bufferViewCount, buffers);
                     if (normals.Length != positions.Length)
                         throw new InvalidDataException("Mesh NORMAL accessor count does not match POSITION count.");
                     hasAnyExplicitNormals = true;
                 }
 
                 int[] rawIndices;
-                if (prim.TryGetProperty("indices", out JsonElement idxAccEl) && idxAccEl.ValueKind == JsonValueKind.Number)
+                if (ReadOptionalPrimitiveInteger(prim, "indices", hasSelectedScene) is { } indexAccessor)
                 {
-                    rawIndices = ReadScalarIndexAccessor(idxAccEl.GetInt32(), positions.Length, accessorsEl, accessorCount, bufferViewsEl, bufferViewCount, buffers);
+                    rawIndices = ReadScalarIndexAccessor(indexAccessor, positions.Length, accessorsEl, accessorCount, bufferViewsEl, bufferViewCount, buffers);
                 }
                 else
                 {
@@ -358,6 +367,19 @@ public static class GlbMeshConverter
         }
         return result;
     }
+
+    // Missing fields keep their glTF defaults. A supplied malformed value is
+    // different: guessing a mode or sequential indices can change the surface.
+    private static int? ReadOptionalPrimitiveInteger(JsonElement owner, string key, bool strict)
+    {
+        if (!owner.TryGetProperty(key, out JsonElement value)) return null;
+        if (!strict) return value.ValueKind == JsonValueKind.Number ? value.GetInt32() : null;
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int parsed)) return parsed;
+        throw InvalidSelectedPrimitive();
+    }
+
+    private static InvalidDataException InvalidSelectedPrimitive() =>
+        new("The selected GLB mesh has an invalid primitive description.");
 
     private static List<(int? NodeIndex, int MeshIndex, Matrix4x4 Transform)> CollectMeshInstances(JsonElement root, int meshCount)
     {
