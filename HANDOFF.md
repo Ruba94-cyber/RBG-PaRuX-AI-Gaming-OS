@@ -1,3 +1,9 @@
+## 2026-12-20 — Preserve explicit discovery refresh outcomes
+
+Actual linked receipt xUnit passed 14/14; an extracted actual client replay with inert HTTP passed 6/6 versus 4/6 on the exact original generic client. Onboarding reads advice after typed outcomes and distinguishes cooldown, partial refresh and unavailable metadata. No actual Core, WinUI, publisher request or runtime was exercised by these checks.
+
+Base `6d444bb`.
+
 ## 2026-12-20 — Widen bounded Hugging Face Trending discovery
 
 Actual linked publisher provider, selection service, catalog store and xUnit passed 47/47 versus 44/47 on the exact original contract. The tests keep exact original rank through 16 and stop before additional metadata. Separate replay of direct Hugging Face metadata identified the Meta Q4 and Unsloth IQ3_M artifacts as candidates; no model bytes, inference, promotion or native Windows run. A downgraded older reader can reject the newly extended cache, which must be rebuilt.

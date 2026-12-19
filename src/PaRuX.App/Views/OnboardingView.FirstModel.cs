@@ -434,8 +434,21 @@ namespace PaRuX.Views
             try
             {
                 ModelDiscoveryRefreshResult result = await ModelDownloadClient.Current.RefreshDiscoveryAsync(cts.Token);
-                if (result.Outcome != "refreshed")
-                    outcome = T("Discovery did not complete. ", "Ricerca non completata. ");
+                outcome = result.Outcome switch
+                {
+                    "refreshed" when result.ReasonCode is "catalogue_feeds_unavailable" or
+                        "catalogue_capacity_limited" or "catalogue_feeds_and_capacity_limited"
+                        => T("Only part of public discovery was refreshed. ", "La ricerca pubblica è stata aggiornata solo in parte. "),
+                    "refreshed" => null,
+                    "cooldown" => T("Checked recently; no new request was made. ", "Già verificato di recente; nessuna nuova richiesta. "),
+                    "offline" or "cancelled_internet_off"
+                        => T("No new online metadata confirmed. ", "Nessun nuovo metadato online confermato. "),
+                    "skipped" when result.ReasonCode == "gaming_active"
+                        => T("Discovery paused during Gaming. ", "Ricerca sospesa durante il Gaming. "),
+                    "failed" when result.ErrorCode == "observation_clock_unconfirmed"
+                        => T("Check time not confirmed; check this PC’s clock. ", "Orario della verifica non confermato: controlla l’orologio del PC. "),
+                    _ => T("Discovery did not complete. ", "Ricerca non completata. ")
+                };
                 if (!cts.IsCancellationRequested)
                     await RefreshFirstModelAdviceAsync();
             }

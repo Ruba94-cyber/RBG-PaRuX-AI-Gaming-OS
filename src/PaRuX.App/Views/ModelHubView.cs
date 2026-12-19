@@ -1893,7 +1893,8 @@ namespace PaRuX.Views
                 ModelDiscoveryRefreshResult result =
                     await ModelDownloadClient.Current.RefreshDiscoveryAsync(CancellationToken.None);
                 if (string.Equals(result.Outcome, "gaming_active", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(result.ErrorCode, "gaming_active", StringComparison.OrdinalIgnoreCase))
+                    || string.Equals(result.ErrorCode, "gaming_active", StringComparison.OrdinalIgnoreCase)
+                    || (result.Outcome == "skipped" && result.ReasonCode == "gaming_active"))
                 {
                     _discoveryRefreshPausedReason = DiscoveryRefreshStatusPresenter.DefaultPausedReason;
                 }
@@ -1915,6 +1916,9 @@ namespace PaRuX.Views
                         ? "Il catalogo dei candidati è stato controllato di recente; nessuna nuova richiesta effettuata."
                         : "Candidate catalog was checked recently; no new request was made.",
                     "offline" or "cancelled_internet_off" => DiscoveryOfflineMessage,
+                    "skipped" when result.ReasonCode == "gaming_active" => StartItalian
+                        ? "Ricerca sospesa durante il Gaming; nessuna nuova richiesta."
+                        : "Discovery paused during Gaming; no new request was made.",
                     "failed" when result.ErrorCode == "observation_clock_unconfirmed" => DiscoveryClockUnconfirmedMessage,
                     "failed" => (StartItalian ? "Aggiornamento dei metadati dei candidati non riuscito (" : "Candidate metadata refresh failed (")
                         + LimitDisplay(result.ErrorCode, 40)

@@ -128,8 +128,17 @@ namespace PaRuX.Services
             SendAsync<ModelDiscoveryCatalog>(HttpMethod.Get, "/api/v1/models/discovery", null, ct);
 
         /// <summary>Refreshes public model metadata only after an explicit user action.</summary>
-        public Task<ModelDiscoveryRefreshResult> RefreshDiscoveryAsync(CancellationToken ct) =>
-            SendAsync<ModelDiscoveryRefreshResult>(HttpMethod.Post, "/api/v1/models/discovery/refresh", new { }, ct);
+        public async Task<ModelDiscoveryRefreshResult> RefreshDiscoveryAsync(CancellationToken ct)
+        {
+            ServerBootstrap server = await PaRuXServerController.Current.EnsureRunningAsync(null, ct)
+                .ConfigureAwait(false);
+            using var request = new HttpRequestMessage(HttpMethod.Post,
+                server.Endpoint.TrimEnd('/') + "/api/v1/models/discovery/refresh");
+            request.Headers.Add("X-PaRuX-Token", server.Token);
+            request.Content = JsonContent.Create(new { });
+            using HttpResponseMessage response = await Http.SendAsync(request, ct).ConfigureAwait(false);
+            return await ModelDiscoveryRefreshReceipt.ReadAsync(response, ct).ConfigureAwait(false);
+        }
 
         /// <summary>Checks only the named public repositories. A cooldown or fetch failure is a
         /// typed outcome from Core, so the view can preserve its existing catalog.</summary>

@@ -176,6 +176,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ChatProvenance.cs" Link="Chat\ChatProvenance.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatModelRouteExplanationBuilder.cs" Link="Chat\ChatModelRouteExplanationBuilder.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CandidateEvaluationStatusText.cs" Link="ModelHub\CandidateEvaluationStatusText.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\ModelDiscoveryRefreshReceipt.cs" Link="ModelHub\ModelDiscoveryRefreshReceipt.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\DiscoveryRefreshStatusPresenter.cs" Link="ModelHub\DiscoveryRefreshStatusPresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MediaDiscoverTransfer.cs" Link="ModelHub\MediaDiscoverTransfer.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\RecommendationRollbackReview.cs" Link="ModelHub\RecommendationRollbackReview.cs" />
