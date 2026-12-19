@@ -1,5 +1,6 @@
 using System;
 using System.Net;
+using System.Collections.Generic;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
@@ -126,6 +127,48 @@ internal sealed class SimpleCandidateEvaluation(GeneralChatCandidateReview candi
         {
             return unconfirmed;
         }
+    }
+
+    internal const int MaximumStatusResponseBytes = 16_384;
+    private static readonly Dictionary<string, string> KnownStatusFields = BuildKnownStatusFields();
+
+    private static Dictionary<string, string> BuildKnownStatusFields()
+    {
+        var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var property in typeof(CandidateEvaluationJobStatus).GetProperties())
+        {
+            string canonical = JsonNamingPolicy.CamelCase.ConvertName(property.Name);
+            fields.Add(canonical, canonical);
+        }
+        return fields;
+    }
+
+    internal static async Task<CandidateEvaluationJobStatus> ReadStatusResponseAsync(HttpResponseMessage response,
+        CancellationToken ct)
+    {
+        if (response.StatusCode != HttpStatusCode.OK
+            || response.Content.Headers.ContentLength is > MaximumStatusResponseBytes
+            || !string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
+            throw new JsonException("Core did not confirm this evaluation status.");
+        // The reviewed HTTP client also caps its body buffer before dispatch.
+        byte[] bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        if (bytes.Length > MaximumStatusResponseBytes)
+            throw new JsonException("Core did not confirm this evaluation status.");
+        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 16 });
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new JsonException("Core did not confirm this evaluation status.");
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonProperty property in root.EnumerateObject())
+        {
+            // New extension metadata is harmless. A second spelling of an
+            // existing field must never settle or qualify the reviewed run.
+            if (KnownStatusFields.TryGetValue(property.Name, out string? canonical)
+                && (!property.NameEquals(canonical) || !seen.Add(canonical)))
+                throw new JsonException("Core returned ambiguous evaluation status fields.");
+        }
+        return root.Deserialize<CandidateEvaluationJobStatus>(JsonSerializerOptions.Web)
+            ?? throw new JsonException("Core did not confirm this evaluation status.");
     }
 
     private static bool IsCanonicalJobId(string? value) =>

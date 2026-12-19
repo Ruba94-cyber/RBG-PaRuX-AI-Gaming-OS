@@ -48,6 +48,61 @@ public sealed class SimpleEvaluationComparisonTests
     };
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reviewed_status_wire_accepts_production_names_and_harmless_extensions(bool extension)
+    {
+        var receipt = Fixture().Receipt;
+        var expected = Status(receipt);
+        using var wire = System.Net.Http.Json.JsonContent.Create(expected);
+        string json = await wire.ReadAsStringAsync();
+        if (extension) json = "{\"extension\":{\"JobId\":\"ignored\"}," + json[1..];
+        using var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        {
+            Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
+        };
+        var actual = await SimpleCandidateEvaluation.ReadStatusResponseAsync(response, default);
+        Assert.NotNull(SimpleEvaluationComparison.Capture(receipt, actual, Now.AddMinutes(2)));
+        Assert.Equal(expected.JobId, actual.JobId);
+    }
+
+    [Theory]
+    [InlineData("\"jobId\":\"wrong\",")]
+    [InlineData("\"JobId\":\"wrong\",")]
+    [InlineData("\"qualityStatus\":\"Failed\",")]
+    [InlineData("\"qualitySuiteVersion\":999,")]
+    [InlineData("\"completedUtc\":null,")]
+    [InlineData("\"decodeTokensPerSecond\":1,")]
+    [InlineData("\"STATUS\":\"Cancelled\",")]
+    public async Task Reviewed_status_wire_refuses_duplicate_or_case_aliased_evidence(string ambiguous)
+    {
+        var receipt = Fixture().Receipt;
+        using var wire = System.Net.Http.Json.JsonContent.Create(Status(receipt));
+        string json = await wire.ReadAsStringAsync();
+        using var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        {
+            Content = new StringContent("{" + ambiguous + json[1..], System.Text.Encoding.UTF8, "application/json")
+        };
+        await Assert.ThrowsAsync<System.Text.Json.JsonException>(
+            () => SimpleCandidateEvaluation.ReadStatusResponseAsync(response, default));
+    }
+
+    [Fact]
+    public void Reviewed_status_and_stop_read_the_same_bounded_exact_status_wire()
+    {
+        const string relative = "src/PaRuX.App/Views";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !Directory.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        foreach (string file in new[] { "SimpleCandidateEvaluation", "SimpleTrendingEvaluationCohort" })
+        {
+            string view = File.ReadAllText(Path.Combine(root!.FullName, relative, "ModelHubView." + file + ".cs"));
+            Assert.Contains("maximumResponseBytes: SimpleCandidateEvaluation.MaximumStatusResponseBytes", view);
+            Assert.Contains("readResponse: SimpleCandidateEvaluation.ReadStatusResponseAsync", view);
+        }
+    }
+
+    [Theory]
     [InlineData("running")]
     [InlineData("failed")]
     [InlineData("job")]

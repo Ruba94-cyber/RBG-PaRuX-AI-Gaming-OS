@@ -249,7 +249,8 @@ public sealed partial class ModelHubView
         SimpleCandidateEvaluation.Receipt receipt, CancellationToken ct) =>
         MediaCheckpointsClient.SendReviewedAsync<CandidateEvaluationJobStatus>(receipt.Peer,
             "/api/v1/models/evaluation-jobs/" + receipt.JobId, null, ct, method: HttpMethod.Get,
-            maximumResponseBytes: 16384, timeout: TimeSpan.FromSeconds(10));
+            maximumResponseBytes: SimpleCandidateEvaluation.MaximumStatusResponseBytes, timeout: TimeSpan.FromSeconds(10),
+            readResponse: SimpleCandidateEvaluation.ReadStatusResponseAsync);
 
     private void RenderSimpleEvaluationStop()
     {

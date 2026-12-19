@@ -1,3 +1,9 @@
+## 2026-12-19 — Refuse ambiguous Simple evaluation status and Stop replies
+
+Actual linked policies, reviewed wire reader, Contracts and inert responses passed 272/272 versus 264/272 on the original baseline. The canonical camel-case response qualifies the same result and unrelated extension metadata stays compatible. No authority, transport destination or Stop lifecycle changes. Native Windows and live Core NOT RUN.
+
+Base `907b283`.
+
 ## 2026-12-19 — Keep a video Stop available after a failed status-only preflight
 
 Actual Create Video recovery service, Contracts and cancellation helpers with inert HTTP passed 33/33 versus 24/33 on the exact original baseline. The regression covers missing or failed status, serialized preflight and no redispatch after an ambiguous cancellation. No live Core, renderer, sockets or native WinUI. Native Windows NOT RUN.
