@@ -1,3 +1,9 @@
+## 2026-12-20 — Define acceptance for Corporate local human accounts
+
+The canonical plan separates local human identity and session authorization from the current desktop, device and web transports. It records offline enrollment, role, revocation, recovery, storage, backup and audit evidence required before any route is enabled. Seven plan contracts passed. No identity code, account, permission, native Windows or Corporate acceptance was run.
+
+Base `b177065`.
+
 ## 2026-12-20 — Refresh public metadata before explicit Settings advice
 
 Actual linked recommendation coordinator, model discovery Contracts and xUnit passed 16/16, including scope retirement, sequence, cooldown, denied/offline access and matching observation. The changed Settings XAML parsed and its exact source wiring was verified. The baseline has no explicit Settings advice refresh lane. No native Windows, WinUI, Hugging Face or model evaluation was run.
