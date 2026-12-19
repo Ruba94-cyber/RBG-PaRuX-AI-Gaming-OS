@@ -220,6 +220,7 @@ internal sealed class PlayniteImportPanel : StackPanel
         if (_busy || !IsLoaded || PlaynitePreviewSearch.IsActive(_search.Text)
             || _reviewedReceipt is not { } receipt) return;
         int visit = _visit;
+        int reviewedEligible = _previewRows.Count(game => game.Importable);
         _busy = true;
         _reviewedReceipt = null;
         _import.IsEnabled = false;
@@ -228,10 +229,12 @@ internal sealed class PlayniteImportPanel : StackPanel
         {
             var response = await GamingLibraryClient.Current.ImportReviewedPlayniteLibraryAsync(receipt);
             if (!IsLoaded || visit != _visit) return;
-            if (!response.Succeeded || response.Value is not { } result)
+            if (!response.Succeeded || response.Value is not { } result
+                || PlayniteImportOutcome.From(result, reviewedEligible) is not { } outcome)
             {
                 _summary.Text = T("The import could not be confirmed. Check your PaRuX library and look for the Playnite library again before retrying.",
                     "Non è stato possibile confermare l'importazione. Controlla la libreria PaRuX e cerca di nuovo la libreria Playnite prima di riprovare.");
+                await _refreshLibrary();
                 return;
             }
             int covers = 0;
@@ -240,6 +243,11 @@ internal sealed class PlayniteImportPanel : StackPanel
             _summary.Text = T(
                 $"Imported {result.Imported} games with {covers} covers ({result.AlreadyInLibrary} were already in PaRuX, {result.Skipped} skipped). Playnite was not changed and nothing was started.",
                 $"Importati {result.Imported} giochi con {covers} copertine ({result.AlreadyInLibrary} erano già in PaRuX, {result.Skipped} saltati). Playnite non è stato modificato e nulla è stato avviato.");
+            int coverFailures = outcome.CoverOffers - covers;
+            if (outcome.CoreIssues > 0 || coverFailures > 0)
+                _summary.Text += "\n" + T(
+                    $"Some items need attention: {outcome.CoreIssues} issues importing games or their details, {coverFailures} covers not copied. Check your PaRuX library.",
+                    $"Alcuni elementi richiedono attenzione: {outcome.CoreIssues} problemi con giochi o relativi dettagli, {coverFailures} copertine non copiate. Controlla la libreria PaRuX.");
             ClearPreview();
             await _refreshLibrary();
         }

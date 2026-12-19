@@ -1,3 +1,9 @@
+## 2026-12-19 — Playnite: make partial library import outcomes visible
+
+The linked DTO/outcome policy and actual source-wiring checks passed 16/16, including reviewed preview regressions. The exact baseline passed 4/5 comparable checks; 11 direct policy cases did not apply before the API existed. Native WinUI, actual Playnite import, covers and launch NOT RUN.
+
+Base `5f6711e`.
+
 ## 2026-12-19 — BIC-03: bound the full benchmark SSE body
 
 Actual benchmark transport with inert handlers passed 28/28 versus 26/28 exact baseline. The cell/campaign regression replay passed 267/267. Exact-limit EOF remains eligible; unknown over-limit trailing bytes invalidate an otherwise complete receipt. Real provider, network benchmark, GPU timing and native Windows NOT RUN.

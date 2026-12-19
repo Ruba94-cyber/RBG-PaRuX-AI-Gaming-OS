@@ -30,6 +30,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\..\src\PaRuX.App\Services\PlaynitePreviewSearch.cs" Link="PlaynitePreviewSearch.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\PlayniteImportOutcome.cs" Link="PlayniteImportOutcome.cs" />
     <Compile Include="..\PaRuX.UITests\Infrastructure\PrintableStlAcceptance.cs" Link="Linked\PrintableStlAcceptance.cs" />
     <Compile Include="..\..\tools\PaRuX.VirtualPadSim\PadScript.cs" Link="Linked\PadScript.cs" />
     <!-- The portable launcher (root PaRuX.exe of the layered ZIPs): its logic is exercised here with a stand-in app. -->
