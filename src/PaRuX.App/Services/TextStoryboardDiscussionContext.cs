@@ -92,7 +92,8 @@ internal sealed record TextStoryboardDiscussionContext(string ConversationId, st
             || ReadTextStoryboard(saved).Active is not { } board || NumberedScene(board, request.Ordinal) is not { } scene
             || !UniqueOwnedMarker(saved, board.ScopeId, StoryTextStart)
             || (board.ReopenedById is not null && !UniqueOwnedMarker(saved, board.ReopenedById, StoryReopen))
-            || !UniqueOwnedMarker(saved, scene.Id, StoryScene) || !UniqueOwnedMarker(saved, scene.RevisionId, StoryScene, StoryEdit)
+            || !UniqueOwnedMarker(saved, scene.Id, StoryScene, StoryInsert)
+            || (scene.RevisionId != scene.Id && !UniqueOwnedMarker(saved, scene.RevisionId, StoryEdit, StoryTextUndoPromptEdit))
             || ExactStoryboardSceneFields(scene.Id, scene.Title, scene.Still, scene.Motion) is null)
             return null;
         string boardRevision = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
@@ -109,11 +110,12 @@ internal sealed record TextStoryboardDiscussionContext(string ConversationId, st
         ChatMessage? match = null;
         foreach (ChatMessage entry in owner.Messages)
         {
-            if (entry.MessageId != id) continue;
+            if (!string.Equals(entry.MessageId, id, StringComparison.OrdinalIgnoreCase)) continue;
             if (match is not null) return false;
             match = entry;
         }
-        return match is { Role: "user", Attachments.Count: 0, CharacterReferenceDigest: null }
+        return match is { Role: "user", IsStreaming: false, IsError: false, Attachments.Count: 0, CharacterReferenceDigest: null }
+            && match.MessageId == id
             && match.CharacterReferenceOwnerId == owner.Id
             && (match.CharacterReferenceAction == action || (alternate is not null && match.CharacterReferenceAction == alternate));
     }

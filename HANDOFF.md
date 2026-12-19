@@ -1,3 +1,9 @@
+## 2026-12-19 — Discuss inserted and restored storyboard scenes in normal Chat
+
+Actual linked storyboard discussion, projection and editor policies passed 40/40 versus 32/40 on the exact original baseline. The same saved scene fields are bound after insert, duplicate and prompt Undo, while ambiguous, streaming or failed ownership markers remain unavailable. Unrelated dependencies were inert; native history, WinUI, live model calls and rendering NOT RUN.
+
+Base `dc277f7`.
+
 ## 2026-12-19 — Distinguish unavailable Simple preflight from an unknown start
 
 Actual extracted Simple view handler, linked evaluation policy, Contracts and inert transport passed 64/64 versus 62/64 on the exact original baseline. The capability read cannot start a job; once start transport is invoked, unknown results still require reconciliation. No live Core, authority or native WinUI work. Native Windows NOT RUN.

@@ -66,6 +66,40 @@ public sealed class TextStoryboardDiscussionContextTests
     }
 
     [Theory]
+    [InlineData("insert")]
+    [InlineData("duplicate")]
+    [InlineData("undo")]
+    [InlineData("insert-edit")]
+    [InlineData("insert-undo")]
+    public void Discusses_exact_saved_scene_after_supported_editor_operations(string operation)
+    {
+        Conversation owner = Fixture();
+        switch (operation)
+        {
+            case "insert" or "insert-edit" or "insert-undo":
+                Apply(owner, new("insert", "Bridge|Wet planks|Pan right", 2));
+                break;
+            case "duplicate":
+                Apply(owner, new("duplicate", "", 1, 2));
+                break;
+        }
+        var original = ReadTextStoryboard(owner).Active!.Scenes[1];
+        if (operation is "undo" or "insert-edit" or "insert-undo")
+            Apply(owner, new("edit", "Storm|A rough sea|Tilt down", 2));
+        if (operation is "undo" or "insert-undo")
+            Apply(owner, new("undo-prompt-edit", ""));
+        Conversation saved = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(owner))!;
+        var scene = ReadTextStoryboard(saved).Active!.Scenes[1];
+        var context = Assert.IsType<TextStoryboardDiscussionContext>(
+            TextStoryboardDiscussionContext.Prepare(owner, saved, Request, 3, 3, false));
+        Assert.Equal((scene.Id, scene.RevisionId, scene.Title, scene.Still, scene.Motion),
+            (context.SceneId, context.SceneRevision, context.Title, context.Still, context.Motion));
+        Assert.Equal(operation == "insert-edit" ? "Storm" : original.Title, context.Title);
+        if (operation is "undo" or "insert-edit" or "insert-undo")
+            Assert.NotEqual(original.RevisionId, context.SceneRevision);
+    }
+
+    [Theory]
     [InlineData("rotate-order")]
     [InlineData("new-other-revision")]
     [InlineData("new-chosen-revision")]
@@ -74,6 +108,9 @@ public sealed class TextStoryboardDiscussionContextTests
     [InlineData("private")]
     [InlineData("attachment")]
     [InlineData("duplicate-id")]
+    [InlineData("alias-id")]
+    [InlineData("incomplete-marker")]
+    [InlineData("failed-marker")]
     [InlineData("new-pin")]
     public void Changed_or_ambiguous_context_loses_the_exact_witness(string mutation)
     {
@@ -89,6 +126,15 @@ public sealed class TextStoryboardDiscussionContextTests
             case "private": owner.IsIncognito = true; break;
             case "attachment": owner.Messages[^1].Attachments.Add(new ChatAttachment()); break;
             case "duplicate-id": owner.Messages.Add(new ChatMessage { MessageId = current.SceneRevision }); break;
+            case "alias-id":
+                var scene = owner.Messages[^1];
+                scene.MessageId = "abcdef00000000000000000000000001";
+                current = TextStoryboardDiscussionContext.Capture(owner, Request)!;
+                Assert.NotNull(current);
+                owner.Messages.Add(new ChatMessage { MessageId = current.SceneRevision.ToUpperInvariant() });
+                break;
+            case "incomplete-marker": owner.Messages[^1].IsStreaming = true; break;
+            case "failed-marker": owner.Messages[^1].IsError = true; break;
             case "new-pin": owner.Messages.Add(new ChatMessage { Role = "user", MessageId = Id(),
                 CharacterReferenceAction = Pin, CharacterReferenceOwnerId = owner.Id, CharacterReferenceDigest = new string('b',64) }); break;
         }
