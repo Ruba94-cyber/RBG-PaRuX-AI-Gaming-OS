@@ -32,7 +32,9 @@ public sealed class MediaIdleReleaseService
         Guid ObservationScope = default, long? Cycle = null, bool? ImageCycle = null,
         // A quiescent explicit-start observation is not a job cycle, release, or measurement.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        long? ExplicitIdleStartTransition = null);
+        long? ExplicitIdleStartTransition = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? NotAttemptedReason = null);
 
     internal sealed record AssistantReleaseAttempt(bool? Confirmed,
         Func<CancellationToken, Task<AssistantReleaseAttempt>>? RetryBeforeStop = null,
@@ -127,7 +129,7 @@ public sealed class MediaIdleReleaseService
             if (owner == OwnedMediaRuntimeReplaced)
             {
                 _status = new IdleReleaseStatus("not-released", "The owned media runtime changed; no release was admitted for the prior media job.",
-                    _hooks.UtcNow(), ObservationScope: _observationScope);
+                    _hooks.UtcNow(), ObservationScope: _observationScope, NotAttemptedReason: "runtime-replaced");
                 return;
             }
             if (explicitStartWithoutPendingJob)
@@ -233,7 +235,7 @@ public sealed class MediaIdleReleaseService
     private bool IsCurrent(CancellationTokenSource timer) { lock (_gate) return ReferenceEquals(_timer, timer); }
 
     private void Publish(CancellationTokenSource timer, string state, string message,
-        bool? cachedModelsReleased = null, bool? assistantUnloaded = null)
+        bool? cachedModelsReleased = null, bool? assistantUnloaded = null, string? notAttemptedReason = null)
     {
         lock (_gate)
         {
@@ -244,9 +246,10 @@ public sealed class MediaIdleReleaseService
             {
                 state = "skipped";
                 message = GamingInterruptedObservation;
+                notAttemptedReason = null;
             }
             _status = new IdleReleaseStatus(state, message, _hooks.UtcNow(), cachedModelsReleased, assistantUnloaded,
-                _observationScope, _status.Cycle, _status.ImageCycle);
+                _observationScope, _status.Cycle, _status.ImageCycle, NotAttemptedReason: notAttemptedReason);
         }
         Trace.TraceInformation("Media idle release: " + state + " - " + message);
     }
@@ -305,12 +308,15 @@ public sealed class MediaIdleReleaseService
                     Publish(timer, "not-released",
                         admission.Outcome == MediaExecutionCoordinator.IdleReleaseAdmission.Superseded
                             ? "New media work superseded the idle timer; no media release was attempted."
-                            : "A media worker owns quarantined GPU state; no idle release was attempted.");
+                            : "A media worker owns quarantined GPU state; no idle release was attempted.",
+                        notAttemptedReason: admission.Outcome == MediaExecutionCoordinator.IdleReleaseAdmission.Superseded
+                            ? "superseded" : "worker-quarantined");
                     return;
                 }
                 if (attempt == BusyRetryCount)
                 {
-                    Publish(timer, "not-released", "Other GPU work did not become idle; no media release was attempted.");
+                    Publish(timer, "not-released", "Other GPU work did not become idle; no media release was attempted.",
+                        notAttemptedReason: "gpu-busy");
                     return;
                 }
 

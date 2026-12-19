@@ -1,3 +1,9 @@
+## 2026-12-19 — Media idle status: explain when no release was attempted
+
+Linked production coordinator, idle service, JSON observation and presenter checks passed 124/124 versus 110/124 using an equivalent baseline without the new DTO field. No action, retries or scheduling policy changed. Native WinUI, Windows VRAM and full build NOT RUN.
+
+Base `e57eb04`.
+
 ## 2026-12-19 — Managed model updates: enforce the sampled byte budget on unknown-length streams
 
 Focused logic and actual staging with inert admission, storage budget and HTTP plus disposable files passed 23/23, including nine staging cases versus four of nine on the unchanged base. Crossing, empty or short streams cannot complete. Native storage, live Hugging Face, Windows and full build NOT RUN. AUTO remains unchanged.

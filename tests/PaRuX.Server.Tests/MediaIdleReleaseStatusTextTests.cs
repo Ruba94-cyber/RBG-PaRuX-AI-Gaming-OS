@@ -1,3 +1,4 @@
+using PaRuX.Server;
 using PaRuX.Services;
 using Xunit;
 
@@ -77,6 +78,47 @@ public sealed class MediaIdleReleaseStatusTextTests
         Assert.Equal("No media idle cleanup is pending.", MediaIdleReleaseStatusText.Present(new("idle", null, null, null, Scope), false));
         Assert.Equal("Media work is running.", MediaIdleReleaseStatusText.Present(new("busy", Observed, null, null, Scope), false));
         Assert.Contains("nothing is confirmed yet", MediaIdleReleaseStatusText.Present(new("armed", Observed, null, null, Scope), false));
+    }
+
+    [Theory]
+    [InlineData("runtime-replaced", "The media runtime changed.")]
+    [InlineData("superseded", "New media work replaced the idle cycle.")]
+    [InlineData("worker-quarantined", "A media worker was isolated.")]
+    [InlineData("gpu-busy", "Other GPU work remained active.")]
+    public void Exact_no_attempt_reason_does_not_look_like_a_failed_or_confirmed_unload(string reason, string expected)
+    {
+        string actual = MediaIdleReleaseStatusText.Present(
+            new("not-released", Observed, null, null, Scope, reason), false);
+        Assert.StartsWith("Idle cleanup was not attempted. ", actual);
+        Assert.Contains(expected, actual);
+        Assert.Contains("VRAM was not measured.", actual);
+        Assert.DoesNotContain("exited", actual);
+        Assert.EndsWith("Recorded: 2026-12-15 02:00:00 UTC.", actual);
+    }
+
+    [Theory]
+    [InlineData("not-released", null, null, "unknown")]
+    [InlineData("not-released", false, null, "gpu-busy")]
+    [InlineData("idle", null, null, "runtime-replaced")]
+    [InlineData("released", true, true, "runtime-replaced")]
+    public void Invalid_no_attempt_reason_cannot_override_the_other_fields(
+        string state, bool? cache, bool? assistant, string reason) =>
+        Assert.Equal("Idle cleanup status unavailable.",
+            MediaIdleReleaseStatusText.Present(new(state, Observed, cache, assistant, Scope, reason), false));
+
+    [Fact]
+    public void Producer_receipt_round_trips_into_the_current_media_status_reader()
+    {
+        var settings = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var original = new MediaIdleReleaseService.IdleReleaseStatus("not-released", "ignored producer text",
+            Observed, ObservationScope: Scope, NotAttemptedReason: "gpu-busy");
+        string wire = System.Text.Json.JsonSerializer.Serialize(original, settings);
+        var returned = System.Text.Json.JsonSerializer.Deserialize<MediaIdleReleaseObservation>(wire, settings);
+        string actual = MediaIdleReleaseStatusText.Present(returned, true);
+        Assert.StartsWith("Il rilascio dopo inattività non è stato tentato.", actual);
+        Assert.DoesNotContain("ignored producer text", actual);
+        Assert.DoesNotContain("notAttemptedReason", System.Text.Json.JsonSerializer.Serialize(
+            original with { NotAttemptedReason = null }, settings));
     }
 
     [Fact]

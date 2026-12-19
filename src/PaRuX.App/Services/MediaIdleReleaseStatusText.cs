@@ -4,7 +4,7 @@ using System.Globalization;
 namespace PaRuX.Services;
 
 internal sealed record MediaIdleReleaseObservation(string? State, DateTime? AtUtc,
-    bool? CachedModelsReleased, bool? AssistantUnloaded, Guid ObservationScope);
+    bool? CachedModelsReleased, bool? AssistantUnloaded, Guid ObservationScope, string? NotAttemptedReason = null);
 
 /// <summary>Report an operation observation, never inferred memory or current residency.</summary>
 internal static class MediaIdleReleaseStatusText
@@ -15,10 +15,10 @@ internal static class MediaIdleReleaseStatusText
         string unavailable = Text("Idle cleanup status unavailable.", "Stato di rilascio dopo inattività non disponibile.");
         if (row is null || row.ObservationScope == Guid.Empty) return unavailable;
         bool? cache = row.CachedModelsReleased, assistant = row.AssistantUnloaded;
-        if (row.State == "idle" && cache is null && assistant is null)
+        if (row.State == "idle" && cache is null && assistant is null && row.NotAttemptedReason is null)
             return Text("No media idle cleanup is pending.", "Nessun rilascio dopo inattività in attesa.");
         if (row.AtUtc is not { Kind: DateTimeKind.Utc } observed || observed == default) return unavailable;
-        if (cache is null && assistant is null)
+        if (cache is null && assistant is null && row.NotAttemptedReason is null)
         {
             if (row.State == "busy") return Text("Media work is running.", "Elaborazione multimediale in corso.");
             if (row.State == "armed")
@@ -29,6 +29,21 @@ internal static class MediaIdleReleaseStatusText
         // time, a countdown, or proof of the assistant's current residency.
         string AtRecordedTime() => Text(" Recorded: ", " Osservazione registrata: ")
             + observed.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture) + ".";
+        if (row.NotAttemptedReason is { } reason)
+        {
+            if (row.State != "not-released" || cache is not null || assistant is not null) return unavailable;
+            string? why = reason switch
+            {
+                "runtime-replaced" => Text("The media runtime changed.", "Il runtime multimediale è cambiato."),
+                "superseded" => Text("New media work replaced the idle cycle.", "Una nuova elaborazione multimediale ha sostituito il ciclo di inattività."),
+                "worker-quarantined" => Text("A media worker was isolated.", "Un processo multimediale era in quarantena."),
+                "gpu-busy" => Text("Other GPU work remained active.", "Altre elaborazioni sulla GPU erano ancora in corso."),
+                _ => null
+            };
+            return why is null ? unavailable
+                : Text("Idle cleanup was not attempted. ", "Il rilascio dopo inattività non è stato tentato. ")
+                  + why + " " + Text("VRAM was not measured.", "La VRAM non è stata misurata.") + AtRecordedTime();
+        }
         if (row.State == "skipped")
             return Text("Idle cleanup was skipped or interrupted; passive memory recovery is unconfirmed.",
                 "Rilascio dopo inattività saltato o interrotto; recupero passivo della memoria non confermato.") + AtRecordedTime();

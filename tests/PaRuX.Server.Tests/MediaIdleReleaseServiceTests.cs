@@ -134,6 +134,7 @@ public sealed class MediaIdleReleaseServiceTests
             Assert.Equal(0, rig.FreeCalls);
             Assert.Equal(0, rig.AssistantCalls);
             Assert.Equal("not-released", rig.Service.Snapshot().State);
+            Assert.Equal("runtime-replaced", rig.Service.Snapshot().NotAttemptedReason);
             Assert.Null(rig.Service.Snapshot().CachedModelsReleased);
         }
         else
@@ -795,6 +796,7 @@ public sealed class MediaIdleReleaseServiceTests
         Assert.Equal(0, rig.AssistantCalls);
         var status = rig.Service.Snapshot();
         Assert.Equal("not-released", status.State);
+        Assert.Equal("gpu-busy", rig.Service.Snapshot().NotAttemptedReason);
         Assert.Null(status.CachedModelsReleased);
         Assert.Null(status.AssistantUnloaded);
     }
@@ -831,6 +833,7 @@ public sealed class MediaIdleReleaseServiceTests
         oldExpiry.SetResult();
         await rig.Service.WhenIdleForTests();
         Assert.Equal("not-released", rig.Service.Snapshot().State);
+        Assert.Equal("superseded", rig.Service.Snapshot().NotAttemptedReason);
         Assert.Null(rig.Service.Snapshot().CachedModelsReleased);
         Assert.Equal(0, rig.FreeCalls);
         Assert.Equal(0, rig.AssistantCalls);
@@ -854,6 +857,7 @@ public sealed class MediaIdleReleaseServiceTests
         await rig.Service.WhenIdleForTests();
         Assert.Single(rig.Delays);
         Assert.Equal("not-released", rig.Service.Snapshot().State);
+        Assert.Equal("worker-quarantined", rig.Service.Snapshot().NotAttemptedReason);
         Assert.Null(rig.Service.Snapshot().AssistantUnloaded);
         Assert.Equal(0, rig.FreeCalls);
         Assert.Equal(0, rig.AssistantCalls);
@@ -888,6 +892,7 @@ public sealed class MediaIdleReleaseServiceTests
 
         Assert.Equal(1, rig.FreeCalls);
         Assert.Equal("not-released", rig.Service.Snapshot().State);
+        Assert.Null(rig.Service.Snapshot().NotAttemptedReason);
         Assert.Single(rig.Delays);
     }
 
