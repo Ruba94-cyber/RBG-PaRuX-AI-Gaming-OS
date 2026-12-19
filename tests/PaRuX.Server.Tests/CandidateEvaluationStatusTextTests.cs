@@ -111,6 +111,42 @@ public sealed class CandidateEvaluationStatusTextTests
     }
 
     [Theory]
+    [InlineData("Running", "Performance", "Completed", null, null)]
+    [InlineData("Interrupted", "Done", "Completed", null, null)]
+    [InlineData("Failed", "Done", "Completed", "Failed", 1)]
+    [InlineData("Cancelled", "Done", "Completed", "Completed", 3)]
+    [InlineData("Completed", "Done", "Completed", "Completed", null)]
+    [InlineData("Completed", "Done", "Completed", "Completed", 0)]
+    [InlineData("Completed", "Done", "Failed", "Completed", 3)]
+    [InlineData("Completed", "Performance", "Completed", "Completed", 3)]
+    public void A_launch_description_is_not_a_completed_measurement_receipt(string state, string phase,
+        string quality, string? performance, int? repetitions)
+    {
+        var status = new CandidateEvaluationJobStatus
+        {
+            Status = state, Phase = phase, QualityStatus = quality, PerformanceStatus = performance,
+            Repetitions = repetitions, EvaluationLaunchFingerprint = "ld1:fixture"
+        };
+        Assert.Contains("completed measurements are not confirmed", CandidateEvaluationStatusText.FormatLaunch(status));
+        Assert.Contains("misurazioni complete non confermate", CandidateEvaluationStatusText.FormatLaunch(status, italian: true));
+        Assert.DoesNotContain("measured under", CandidateEvaluationStatusText.FormatLaunch(status));
+    }
+
+    [Fact]
+    public void A_completed_matching_receipt_keeps_the_existing_launch_evidence()
+    {
+        var status = new CandidateEvaluationJobStatus
+        {
+            Status = "Completed", Phase = "Done", QualityStatus = "Completed", PerformanceStatus = "Completed",
+            Repetitions = 3, EvaluationLaunchFingerprint = "ld1:fixture", RequestParity = "fixture-v1"
+        };
+        Assert.Contains("measured under the actual AUTO launch ld1:fixture with fixture-v1",
+            CandidateEvaluationStatusText.FormatLaunch(status));
+        status.EvaluationLaunchRefusal = "quality_performance_launch_mismatch";
+        Assert.DoesNotContain(" · measured under", CandidateEvaluationStatusText.FormatLaunch(status));
+    }
+
+    [Theory]
     [InlineData(CandidateEvaluationScope.ReasoningDiagnosticCapability, CandidateEvaluationScope.ReasoningDiagnosticSuiteId,
         CandidateEvaluationScope.ReasoningDiagnosticProfileId, "Reasoning")]
     [InlineData(CandidateEvaluationScope.CodingDiagnosticCapability, CandidateEvaluationScope.CodingDiagnosticSuiteId,

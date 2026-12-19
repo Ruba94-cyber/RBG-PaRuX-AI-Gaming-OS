@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-16: do not report a launch description as completed measurement
+
+The actual formatter and its related xUnit/source contracts passed 24/24 compared with 16/24 on the exact baseline. Eight incomplete or incoherent stage cases no longer claim measured performance. Native WinUI, live GPU measurement or model promotion NOT RUN; AUTO authority unchanged.
+
+Base `147d5c5`.
+
 ## 2026-12-19 — BIC-08: keep Document Chat evidence inside its exact registered source
 
 The actual linked Document Chat planner, index and source guard with disposable SQLite passed 8/8 versus 7/8 on the exact baseline. Stale same-ID index entries from another root no longer supply hits or citations, while selecting the legitimate source still works. Actual HTTP, model submission, ONNX, native WinUI and Windows aliases NOT RUN.

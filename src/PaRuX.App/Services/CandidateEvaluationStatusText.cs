@@ -90,6 +90,13 @@ internal static class CandidateEvaluationStatusText
         if (!string.IsNullOrEmpty(status.EvaluationLaunchRefusal))
             return " · not measured under the actual AUTO launch: " + CandidateReasonText.Explain(status.EvaluationLaunchRefusal);
         if (string.IsNullOrEmpty(status.EvaluationLaunchFingerprint)) return string.Empty;
+        // Core records the launch description as soon as the quality stage
+        // returns. It can survive a failed, interrupted or never run performance
+        // stage; it is not itself a receipt that both stages were completed.
+        if (status is not { Status: "Completed", Phase: "Done", QualityStatus: "Completed",
+                PerformanceStatus: "Completed", Repetitions: > 0 })
+            return italian ? " · configurazione di avvio registrata; misurazioni complete non confermate"
+                : " · launch configuration recorded; completed measurements are not confirmed";
         string shortId = status.EvaluationLaunchFingerprint.Length > 19
             ? status.EvaluationLaunchFingerprint[..19] : status.EvaluationLaunchFingerprint;
         return " · measured under the actual AUTO launch " + shortId
