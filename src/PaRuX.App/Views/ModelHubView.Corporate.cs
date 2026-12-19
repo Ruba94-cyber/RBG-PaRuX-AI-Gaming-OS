@@ -86,12 +86,13 @@ namespace PaRuX.Views
                     && recheck.IsLoaded && Visibility == Visibility.Visible && _activeTab == ModelHubTab.Start
                     && ReferenceEquals(origin, XamlRoot) && ReferenceEquals(origin, recheck.XamlRoot);
                 if (!Owns()) return;
-                string root = PaRuXDataRoot.Path;
                 pending = true;
                 recheck.IsEnabled = false;
                 readiness.Text = it ? "Verifica locale dei file in corso…" : "Checking offline files…";
                 try
                 {
+                    // Corporate storage selection itself can fail before the inspection starts.
+                    string root = PaRuXDataRoot.Path;
                     var observed = await Task.Run(() => CorporateOfflineReadiness.Inspect(root));
                     if (Owns()) readiness.Text = observed.ToStatusText(it);
                 }

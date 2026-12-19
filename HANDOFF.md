@@ -1,3 +1,9 @@
+## 2026-12-19 — Recover when the Corporate offline data root cannot be resolved
+
+Exact extracted file-check handler with inert WinUI and root observation passed 8/8 versus 4/8 on the original baseline. Ordinary successful and failed inspections preserve their existing behavior. Corporate storage policy and Settings are unchanged. Native WinUI, clean or managed Windows and real ACL checks NOT RUN.
+
+Base `9f24c45`.
+
 ## 2026-12-19 — Keep image-region preparation and composition cancellable
 
 Linked pixel and ownership/wiring checks passed 24/24 versus 22/24 with an ignored-token baseline adapter. This does not change original pixels outside the region, copy-only review/save, or the existing lasso mask routine. Actual WinUI, WIC, real generation and native cancel timing NOT RUN.

@@ -154,7 +154,14 @@ public sealed class CorporateLiteSourceContractTests
         string contract = Read("src", "PaRuX.Contracts", "CorporateOfflineReadiness.cs");
         Assert.Contains("ModelHub_Corporate_OfflineReadiness_Status", ui, StringComparison.Ordinal);
         Assert.Contains("ModelHub_Corporate_OfflineReadiness_Recheck", ui, StringComparison.Ordinal);
-        Assert.Contains("string root = PaRuXDataRoot.Path;", ui, StringComparison.Ordinal);
+        int check = ui.IndexOf("async Task CheckFilesAsync()", StringComparison.Ordinal);
+        Assert.True(check >= 0);
+        int start = ui.IndexOf("try", check, StringComparison.Ordinal);
+        int root = ui.IndexOf("string root = PaRuXDataRoot.Path;", check, StringComparison.Ordinal);
+        int inspect = ui.IndexOf("CorporateOfflineReadiness.Inspect(root)", check, StringComparison.Ordinal);
+        int handled = ui.IndexOf("catch (Exception", check, StringComparison.Ordinal);
+        Assert.True(start > check && root > start && inspect > root && handled > inspect,
+            "Corporate data root selection and inspection must share the same recovery path.");
         Assert.Contains("CorporateOfflineReadiness.Inspect(root)", ui, StringComparison.Ordinal);
         Assert.Contains("not a functional test", contract, StringComparison.Ordinal);
         Assert.DoesNotContain("HttpClient", contract, StringComparison.Ordinal);
