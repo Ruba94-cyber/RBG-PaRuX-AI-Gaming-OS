@@ -17,6 +17,36 @@ public sealed class OllamaBufferedAssistantEnvelopeTests
         Assert.True(wire.RootElement.GetProperty("done").GetBoolean());
     }
 
+    [Theory]
+    [InlineData(false, """ "text":"private alternate output" """)]
+    [InlineData(true, """ "text":"private alternate output" """)]
+    [InlineData(false, """ "delta":{"content":"private alternate output"} """)]
+    [InlineData(true, """ "delta":{"content":"private alternate output"} """)]
+    [InlineData(false, """ "text":42 """)]
+    [InlineData(true, """ "delta":[] """)]
+    [InlineData(false, """ "Text":null """)]
+    [InlineData(true, """ "delta":null,"Delta":null """)]
+    [InlineData(true, """ "delta":null,"delta":null """)]
+    public void Buffered_reply_does_not_drop_an_alternate_choice_channel(bool generate, string field)
+    {
+        string body = "{\"choices\":[{\"message\":{\"content\":\"partial\"}," + field + "}]}";
+        var wrapped = Assert.Throws<TargetInvocationException>(() => Render(body, generate));
+        var error = Assert.IsType<OllamaCompatibilityEndpoints.OllamaCompatibilityException>(wrapped.InnerException);
+        Assert.DoesNotContain("private alternate output", error.Message);
+    }
+
+    [Theory]
+    [InlineData(false, """ "text":null,"delta":null """)]
+    [InlineData(true, """ "text":"","delta":null """)]
+    public void Empty_choice_placeholders_do_not_hide_the_buffered_answer(bool generate, string field)
+    {
+        string body = "{\"choices\":[{\"message\":{\"content\":\"answer\"}," + field + "}]}";
+        using JsonDocument wire = JsonDocument.Parse(Render(body, generate));
+        Assert.True(wire.RootElement.GetProperty("done").GetBoolean());
+        var reply = generate ? wire.RootElement.GetProperty("response") : wire.RootElement.GetProperty("message").GetProperty("content");
+        Assert.Equal("answer", reply.GetString());
+    }
+
     private static readonly MethodInfo Frame = typeof(OllamaCompatibilityEndpoints)
         .GetMethod("FrameFromOpenAi", BindingFlags.NonPublic | BindingFlags.Static)!;
 

@@ -1,3 +1,9 @@
+## 2026-12-19 — Refuse unrepresentable buffered Ollama choice channels
+
+The linked buffered Chat/Generate frame with usage, structured output and stream regressions passed 101/101 versus 92/101 on the original baseline. Ordinary buffered assistant and null or empty text placeholders remain compatible. Live Ollama SDK/provider, native runtime and Windows NOT RUN.
+
+Base `b2cce99`.
+
 ## 2026-12-19 — Reject malformed explicit layouts in selected GLB geometry
 
 Linked preview and conversion against benign GLB fixtures passed 62/62 versus 58/62 on the exact parent. Defaults are still available where fields are omitted, and the legacy scene-less path is unchanged. Native WinUI, renderer and exact saved copy NOT RUN.

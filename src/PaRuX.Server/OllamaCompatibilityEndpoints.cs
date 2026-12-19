@@ -1254,6 +1254,15 @@ public static class OllamaCompatibilityEndpoints
             throw new OllamaCompatibilityException("local model returned an unexpected OpenAI response shape");
 
         JsonElement choice = choices[0];
+        // The native response can represent the buffered assistant message only.
+        // Do not discard another output channel and then report native success.
+        JsonElement legacyText = ReadResponseProperty(choice, "text", canonicalOnly: true);
+        JsonElement streamedDelta = ReadResponseProperty(choice, "delta", canonicalOnly: true);
+        if (streamedDelta.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)
+            || (legacyText.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)
+                && !(legacyText.ValueKind == JsonValueKind.String && legacyText.GetRawText().Length == 2)))
+            throw new OllamaCompatibilityException("local model returned a buffered choice with an unrepresentable output channel");
+
         JsonElement message = ReadResponseProperty(choice, "message", canonicalOnly: true);
         JsonElement role = ReadResponseProperty(message, "role", canonicalOnly: true);
         JsonElement text = ReadResponseProperty(message, "content", canonicalOnly: true);
