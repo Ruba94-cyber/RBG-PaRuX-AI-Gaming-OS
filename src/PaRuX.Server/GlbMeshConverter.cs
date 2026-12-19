@@ -668,6 +668,11 @@ public static class GlbMeshConverter
         // the base view would silently change the selected shape or winding.
         if (selectedScene && acc.TryGetProperty("sparse", out _))
             throw new InvalidDataException("A selected GLB mesh uses an unsupported sparse accessor.");
+        // Selected geometry is decoded as FLOAT vectors or raw integer indices.
+        // Neither can use normalization, and an explicit flag must be Boolean.
+        if (selectedScene && acc.TryGetProperty("normalized", out JsonElement normalization)
+            && normalization.ValueKind != JsonValueKind.False)
+            throw new InvalidDataException("A selected GLB geometry accessor has invalid normalization.");
         if (!acc.TryGetProperty("bufferView", out JsonElement bvIdxEl) || bvIdxEl.ValueKind != JsonValueKind.Number)
             throw new InvalidDataException("Accessor is missing 'bufferView'.");
         int bvIdx = bvIdxEl.GetInt32();

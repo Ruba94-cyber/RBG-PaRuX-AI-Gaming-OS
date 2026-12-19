@@ -1,3 +1,9 @@
+## 2026-12-20 — Reject invalid normalization in selected GLB geometry
+
+Actual linked GLB converter, preview, viewport, topology and selected scene xUnit tests passed 67/67 versus 63/67 on the exact original baseline. The Khronos glTF 2.0 accessor reference defines the Boolean property and excludes true for FLOAT and UNSIGNED_INT (https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#accessornormalized). Selected geometry preserves the original bytes. No native preview, copy, save or Windows run.
+
+Base `82576fd`.
+
 ## 2026-12-19 — Require coherent DXGI inventory for NVIDIA usage attribution
 
 Actual linked resource mapper, fit logic, Contracts and xUnit passed 67/67 versus 63/67 on the exact original baseline. The four targeted cases cover invalid or duplicated inventory ordinals and invalid system-memory counters. Native NVIDIA, DXGI and Windows NOT RUN.

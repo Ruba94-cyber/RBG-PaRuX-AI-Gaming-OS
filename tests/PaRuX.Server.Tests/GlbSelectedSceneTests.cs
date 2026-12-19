@@ -234,8 +234,35 @@ public sealed class GlbSelectedSceneTests
         Assert.Throws<InvalidDataException>(() => GlbMeshConverter.ParseGlb(source));
     }
 
+    [Theory]
+    [InlineData(true, "true")]
+    [InlineData(false, "true")]
+    [InlineData(true, "\"false\"")]
+    [InlineData(false, "null")]
+    public void Selected_geometry_refuses_invalid_accessor_normalization(bool position, string value)
+    {
+        string flag = ",\"normalized\":" + value;
+        byte[] source = MakeGlb(""" "scene":0,"scenes":[{"nodes":[0]}], """, TwoNodes,
+            positionLayout: position ? flag : "", indexLayout: position ? "" : flag);
+        byte[] unchanged = source.ToArray();
+        Assert.Throws<InvalidDataException>(() => LocalGlbPreview.Read(source));
+        Assert.Throws<InvalidDataException>(() => GlbMeshConverter.ParseGlb(source));
+        Assert.Equal(unchanged, source);
+    }
+
+    [Fact]
+    public void Selected_geometry_accepts_explicit_false_accessor_normalization()
+    {
+        const string flag = ""","normalized":false""";
+        byte[] source = MakeGlb(""" "scene":0,"scenes":[{"nodes":[0]}], """, TwoNodes,
+            positionLayout: flag, indexLayout: flag);
+        Assert.Equal(1, LocalGlbPreview.Read(source).TriangleCount);
+        Assert.Equal(1, GlbMeshConverter.ParseGlb(source).TriangleCount);
+    }
+
     private static byte[] MakeGlb(string scenes, string nodes, string primitive = "", string extraMesh = "",
-        int indexCount = 3, bool sparsePosition = false, bool sparseIndex = false, string positionLayout = "", string positionView = "")
+        int indexCount = 3, bool sparsePosition = false, bool sparseIndex = false, string positionLayout = "", string positionView = "",
+        string indexLayout = "")
     {
         const string sparse = ""","sparse":{"count":1,"indices":{"bufferView":2,"componentType":5123},"values":{"bufferView":3}}""";
         int binaryLength = sparseIndex || sparsePosition ? 60 : 44;
@@ -248,7 +275,7 @@ public sealed class GlbSelectedSceneTests
             "buffers":[{"byteLength":{{binaryLength}}}],"bufferViews":[{"buffer":0,"byteLength":36{{positionView}}},
             {"buffer":0,"byteOffset":36,"byteLength":{{indexCount * 2}}}{{extraViews}}],
             "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"{{positionLayout}}{{(sparsePosition ? sparse : "")}}},
-            {"bufferView":1,"componentType":5123,"count":{{indexCount}},"type":"SCALAR"{{(sparseIndex ? sparse : "")}}}]}
+            {"bufferView":1,"componentType":5123,"count":{{indexCount}},"type":"SCALAR"{{indexLayout}}{{(sparseIndex ? sparse : "")}}}]}
             """);
         int jsonLength = (json.Length + 3) & ~3;
         byte[] result = new byte[28 + jsonLength + binaryLength];
