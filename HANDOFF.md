@@ -1,3 +1,9 @@
+## 2026-12-19 — Reject malformed explicit layouts in selected GLB geometry
+
+Linked preview and conversion against benign GLB fixtures passed 62/62 versus 58/62 on the exact parent. Defaults are still available where fields are omitted, and the legacy scene-less path is unchanged. Native WinUI, renderer and exact saved copy NOT RUN.
+
+Base `40a8991`.
+
 ## 2026-12-19 — Keep exact Notebook text and citation coordinates
 
 The linked Notebook parser and extraction sink passed 2/2 versus 0/2 on the original baseline. The cases compare scalar and fragment layouts, split CRLF, matched headings and offsets, and bounded prefix truncation. Actual SQLite rescan, Windows and live RAG NOT RUN.

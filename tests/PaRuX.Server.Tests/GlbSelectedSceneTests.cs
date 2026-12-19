@@ -221,8 +221,21 @@ public sealed class GlbSelectedSceneTests
         Assert.Equal(1, GlbMeshConverter.ParseGlb(source).TriangleCount);
     }
 
+    [Theory]
+    [InlineData(""", "byteOffset":"0" """, "")]
+    [InlineData("", """, "byteOffset":null """)]
+    [InlineData("", """, "byteStride":false """)]
+    [InlineData("", """, "byteStride":0 """)]
+    public void Selected_geometry_does_not_default_malformed_explicit_layout(string accessor, string view)
+    {
+        byte[] source = MakeGlb(""" "scenes":[{"nodes":[0]}], """, """ "nodes":[{"mesh":0}], """,
+            positionLayout: accessor, positionView: view);
+        Assert.Throws<InvalidDataException>(() => LocalGlbPreview.Read(source));
+        Assert.Throws<InvalidDataException>(() => GlbMeshConverter.ParseGlb(source));
+    }
+
     private static byte[] MakeGlb(string scenes, string nodes, string primitive = "", string extraMesh = "",
-        int indexCount = 3, bool sparsePosition = false, bool sparseIndex = false)
+        int indexCount = 3, bool sparsePosition = false, bool sparseIndex = false, string positionLayout = "", string positionView = "")
     {
         const string sparse = ""","sparse":{"count":1,"indices":{"bufferView":2,"componentType":5123},"values":{"bufferView":3}}""";
         int binaryLength = sparseIndex || sparsePosition ? 60 : 44;
@@ -232,9 +245,9 @@ public sealed class GlbSelectedSceneTests
         byte[] json = Encoding.UTF8.GetBytes($$"""
             {"asset":{"version":"2.0"},{{scenes}}{{nodes}}
             "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1{{primitive}}}]}{{extraMesh}}],
-            "buffers":[{"byteLength":{{binaryLength}}}],"bufferViews":[{"buffer":0,"byteLength":36},
+            "buffers":[{"byteLength":{{binaryLength}}}],"bufferViews":[{"buffer":0,"byteLength":36{{positionView}}},
             {"buffer":0,"byteOffset":36,"byteLength":{{indexCount * 2}}}{{extraViews}}],
-            "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"{{(sparsePosition ? sparse : "")}}},
+            "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"{{positionLayout}}{{(sparsePosition ? sparse : "")}}},
             {"bufferView":1,"componentType":5123,"count":{{indexCount}},"type":"SCALAR"{{(sparseIndex ? sparse : "")}}}]}
             """);
         int jsonLength = (json.Length + 3) & ~3;

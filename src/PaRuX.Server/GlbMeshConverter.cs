@@ -677,6 +677,9 @@ public static class GlbMeshConverter
         int count = acc.TryGetProperty("count", out JsonElement countEl) && countEl.ValueKind == JsonValueKind.Number
             ? countEl.GetInt32()
             : -1;
+        if (selectedScene && acc.TryGetProperty("byteOffset", out JsonElement explicitOffset)
+            && (explicitOffset.ValueKind != JsonValueKind.Number || !explicitOffset.TryGetInt64(out _)))
+            throw new InvalidDataException("A selected GLB accessor has an invalid byte offset.");
         long accOffset = acc.TryGetProperty("byteOffset", out JsonElement aoEl) && aoEl.ValueKind == JsonValueKind.Number
             ? aoEl.GetInt64()
             : 0;
@@ -694,6 +697,11 @@ public static class GlbMeshConverter
         if (bufferIndex < 0 || bufferIndex >= buffers.Count)
             throw new InvalidDataException("BufferView references an out-of-range buffer.");
 
+        if (selectedScene && ((bv.TryGetProperty("byteOffset", out JsonElement explicitViewOffset)
+                && (explicitViewOffset.ValueKind != JsonValueKind.Number || !explicitViewOffset.TryGetInt64(out _)))
+            || (bv.TryGetProperty("byteStride", out JsonElement explicitStride)
+                && (explicitStride.ValueKind != JsonValueKind.Number || !explicitStride.TryGetInt32(out int step) || step <= 0))))
+            throw new InvalidDataException("A selected GLB buffer view has an invalid byte offset or stride.");
         long bvOffset = bv.TryGetProperty("byteOffset", out JsonElement bvoEl) && bvoEl.ValueKind == JsonValueKind.Number
             ? bvoEl.GetInt64()
             : 0;
