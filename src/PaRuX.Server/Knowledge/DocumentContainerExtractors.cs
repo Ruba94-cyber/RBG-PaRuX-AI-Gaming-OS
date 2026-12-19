@@ -582,7 +582,11 @@ internal sealed class EpubExtractor : StreamExtractor
             .Where(item => item.Attribute("id") != null)
             .GroupBy(item => item.Attribute("id")!.Value, StringComparer.Ordinal)
             .Where(group => group.Count() == 1 && group.First().Attribute("href") != null)
-            .ToDictionary(group => group.Key, group => group.Single().Attribute("href")!.Value, StringComparer.Ordinal);
+            .ToDictionary(group => group.Key, group =>
+            {
+                XElement item = group.Single();
+                return (Href: item.Attribute("href")!.Value, MediaType: item.Attribute("media-type")?.Value);
+            }, StringComparer.Ordinal);
         string? outer = sink.Prefix;
         long perEntryCap = Math.Clamp(sink.Limits.MaxCharacters * 8, 4L * 1024 * 1024, 256L * 1024 * 1024);
         try
@@ -607,8 +611,13 @@ internal sealed class EpubExtractor : StreamExtractor
                 if (chapter >= MaxChapters) { sink.Truncated = true; break; }
                 chapter++; // Retain the physical spine slot even when its link is skipped.
                 string? id = itemref.Attribute("idref")?.Value;
-                if (id == null || !manifest.TryGetValue(id, out string? href)) continue;
-                string rel = Uri.UnescapeDataString(href.Split('#')[0]).Replace('\\', '/');
+                if (id == null || !manifest.TryGetValue(id, out var item)) continue;
+                // The chapter reader interprets HTML only. Retain the physical slot for
+                // unsupported publication resources and preserve legacy undeclared types.
+                if (item.MediaType is { } mediaType
+                    && !mediaType.Equals("application/xhtml+xml", StringComparison.OrdinalIgnoreCase)
+                    && !mediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase)) continue;
+                string rel = Uri.UnescapeDataString(item.Href.Split('#')[0]).Replace('\\', '/');
                 string? path = ArchiveExtractor.Normalize(opfDir.Length > 0 ? opfDir + "/" + rel : rel);
                 if (path == null || !byName.TryGetValue(path, out ZipArchiveEntry? entry) || entry is null) continue;
                 sink.Prefix = (outer == null ? "" : outer + " > ") + "Chapter " + chapter;

@@ -1,3 +1,9 @@
+## 2026-12-19 — BIC-08: keep unsupported EPUB resources out of chapter citations
+
+Actual EPUB and HTML extractors with disposable ZIP fixtures passed 17/17 versus 13/17. Supported chapter media and legacy missing declarations are retained. Windows, actual reindexing and live RAG NOT RUN.
+
+Base `1406d6842`.
+
 ## 2026-12-19 — BIC-06: keep modified and repeated keys out of palette admission
 
 Actual handler replay with inert controls passed 24/24 versus 4/24, and focused filtering/wiring checks passed 6/6 versus 5/6. Native WinUI, IME, keyboard, Narrator and DPI NOT RUN.

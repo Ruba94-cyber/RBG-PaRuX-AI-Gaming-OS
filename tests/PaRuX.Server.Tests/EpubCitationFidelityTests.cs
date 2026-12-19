@@ -115,6 +115,28 @@ public sealed class EpubCitationFidelityTests
     }
 
     [Theory]
+    [InlineData("image/svg+xml")]
+    [InlineData("application/pdf")]
+    [InlineData("application/x-dtbook+xml")]
+    [InlineData("")]
+    public void Unsupported_declared_spine_media_cannot_be_indexed_as_html(string mediaType)
+    {
+        string package = Package($"""
+            <item id="asset" href="asset.xhtml" media-type="{mediaType}"/>
+            <item id="xhtml" href="chapter.xhtml" media-type="application/xhtml+xml"/>
+            <item id="html" href="legacy.html" media-type="Text/HTML"/>
+            """, "asset", "xhtml", "html");
+        using var stream = Book(package, ("Text/asset.xhtml", "<p>Not attributable as chapter text.</p>"),
+            ("Text/chapter.xhtml", GoodChapter), ("Text/legacy.html", "<h1>Legacy heading</h1><p>Legacy text.</p>"));
+
+        var doc = Read(stream);
+
+        Assert.DoesNotContain("Not attributable as chapter text.", doc.FullText);
+        Assert.Equal(new[] { "Chapter 2 > Verified heading", "Chapter 3 > Legacy heading" },
+            doc.Segments.Select(segment => segment.Position.Heading));
+    }
+
+    [Theory]
     [InlineData("<manifest/>")]
     [InlineData("<spine/>")]
     public void Duplicate_package_sections_are_refused_before_any_text_is_published(string duplicate)
