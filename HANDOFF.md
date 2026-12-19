@@ -1,3 +1,9 @@
+## 2026-12-19 — Gaming performance: enforce 30 seconds in the FPS timestamp corroboration
+
+The actual CLI with synthetic receipt-bound PresentMon CSVs passed 58/58 versus 57/58 on the exact baseline. Equal and longer timestamp spans stayed eligible; a span just below 30 seconds now fails physical evidence admission even when the interval sum is 30 seconds. Actual PresentMon, game, GPU and Windows NOT RUN.
+
+Base `516b07f`.
+
 ## 2026-12-19 — BIC-16: do not infer Automatic from an ambiguous owner preference
 
 Actual linked routing preference, backup mirror and Manual pin checks with real disposable files passed 8/8 versus 2/8 exact base. The six ambiguous or invalid cases remain untouched on disk and report unreadable choice. Native Settings, actual model routing and promotion NOT RUN; AUTO authority unchanged.

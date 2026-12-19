@@ -440,6 +440,34 @@ class EvaluateGamingFpsTests(unittest.TestCase):
                 finally:
                     self.root, self.manifest, self.data = original_root, original_manifest, original_data
 
+    def test_timestamp_corroboration_tolerance_cannot_relax_physical_minimum(self):
+        self.declare_attempts(requested=30, frame_ms=30)
+        record = self.data["pairs"][0]["parux"]
+        capture = self.root / record["path"]
+        receipt_file = capture.with_name("receipt.json")
+        receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
+        with capture.open(newline="", encoding="utf-8-sig") as stream:
+            rows = list(csv.reader(stream))
+        last = Decimal(rows[-1][-1])
+        for offset, result_code in (("0", 0), ("0.000005", 0), ("-0.000005", 2)):
+            with self.subTest(offset=offset):
+                # The reported interval sum remains exactly 30 s. The last
+                # timestamp can disagree by 0.005 ms within the CSV tolerance.
+                rows[-1][-1] = str(last + Decimal(offset))
+                with capture.open("w", newline="", encoding="utf-8-sig") as stream:
+                    csv.writer(stream).writerows(rows)
+                record["sha256"] = hashlib.sha256(capture.read_bytes()).hexdigest()
+                receipt["capture"].update(sizeBytes=capture.stat().st_size, sha256=record["sha256"])
+                receipt_file.write_text(json.dumps(receipt), encoding="utf-8")
+
+                self.assertEqual(0, self.invoke()[0])
+                code, result = self.invoke(None, "--physical-acceptance", *self.prepared_candidate_args())
+                self.assertEqual(result_code, code)
+                if result_code:
+                    self.assertEqual("INVALID", result["status"])
+                    self.assertIn("less than 30 measured seconds in its present timestamp span", result["error"])
+                    self.assertNotIn("pairs", result)
+
     def test_physical_acceptance_does_not_borrow_duration_from_another_chain_or_the_first_row(self):
         self.declare_attempts(requested=30, frame_ms=30)
         candidate = self.data["pairs"][0]["parux"]

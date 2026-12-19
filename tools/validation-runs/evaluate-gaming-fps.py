@@ -269,8 +269,13 @@ def decode_csv(data, application, chosen, minimum_duration_ms=MIN_DURATION_MS, *
     intervals = len(samples)
     require(intervals >= MIN_INTERVALS and elapsed >= minimum_duration_ms, "selected chain capture is too short")
     if require_timeline:
-        require(abs(1000 * (previous_time - first_time) - elapsed) <= V1_TIMESTAMP_TOLERANCE_MS,
+        timestamp_span_ms = 1000 * (previous_time - first_time)
+        require(abs(timestamp_span_ms - elapsed) <= V1_TIMESTAMP_TOLERANCE_MS,
                 "selected-chain summed intervals do not match the timestamp span")
+        # Corroboration tolerates representation differences, not a shorter
+        # physical measurement. The independent timeline must meet the same minimum.
+        require(timestamp_span_ms >= MIN_DURATION_MS,
+                "selected chain has less than 30 measured seconds in its present timestamp span")
     drift = {"within_capture_drift": within_capture_drift(samples, elapsed)} if include_drift else {}
     samples.sort()
 
