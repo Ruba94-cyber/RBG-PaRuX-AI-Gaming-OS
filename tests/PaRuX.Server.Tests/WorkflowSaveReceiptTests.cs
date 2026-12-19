@@ -89,6 +89,33 @@ public sealed class WorkflowSaveReceiptTests
         Assert.False(WorkflowStepEditor.ConfirmsSavedVersion(request, parent, receipt));
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(5)]
+    public void Matching_malformed_graphs_are_not_save_confirmation(int badIndex)
+    {
+        var request = Request();
+        request.Steps[0].DependsOnStepIndexes = [badIndex];
+        var receipt = Receipt(request);
+        receipt.Steps[2].DependsOnStepIndexes = [1, 0];
+        Assert.False(WorkflowStepEditor.ConfirmsSavedVersion(request, Parent, receipt));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Noncanonical_new_id_or_matching_invalid_goal_cannot_confirm_save(bool badId)
+    {
+        var request = Request();
+        if (!badId) request.Steps[0].Goal = " ";
+        var receipt = Receipt(request);
+        if (badId) receipt.Id = receipt.Id.ToUpperInvariant();
+        receipt.Steps[2].DependsOnStepIndexes = [1, 0];
+        Assert.False(WorkflowStepEditor.ConfirmsSavedVersion(request, Parent, receipt));
+    }
+
     [Fact]
     public void Workflow_dialog_requires_exact_receipt_before_success_and_displays_only_the_submitted_snapshot_on_failure()
     {

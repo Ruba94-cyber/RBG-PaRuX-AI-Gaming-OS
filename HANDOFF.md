@@ -1,3 +1,9 @@
+## 2026-12-19 — Reject impossible workflow save receipts
+
+Actual linked editor and Contracts with xUnit and exact save handler source wiring passed 20/20 versus 14/20 on the exact original baseline. The six new checks cover malformed edges, blank goals and noncanonical new revision IDs. Valid duplicate-edge normalization and legacy predecessors remain supported; no save dispatch, native WinUI or Windows run.
+
+Base `b76c313`.
+
 ## 2026-12-19 — Require whole responses for reviewed evaluation receipts
 
 Actual linked single/cohort policies, start and status readers, Contracts, extracted handler seams and xUnit passed 285/285 versus 278/285 on the exact original baseline. The seven cases cover incomplete framing for both accepted and refused start responses and the existing status/stop reader. No live Core, HTTP, native WinUI or Windows run.

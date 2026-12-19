@@ -854,7 +854,7 @@ internal static class WorkflowStepEditor
     // A parseable success response is not enough to confirm the submitted revision.
     internal static bool ConfirmsSavedVersion(CreateWorkflowRequest submitted, WorkflowDto? previous, WorkflowDto? receipt)
     {
-        if (receipt is null || !Guid.TryParseExact(receipt.Id, "N", out var id) || id == Guid.Empty
+        if (receipt is null || !IsCanonicalWorkflowId(receipt.Id)
             || previous is { VersionNumber: < 1 or int.MaxValue } || (previous is not null && string.IsNullOrWhiteSpace(previous.Id))
             || string.Equals(receipt.Id, previous?.Id, StringComparison.OrdinalIgnoreCase)
             || !string.Equals(submitted.PreviousVersionId, previous?.Id, StringComparison.Ordinal)
@@ -869,6 +869,8 @@ internal static class WorkflowStepEditor
         {
             if (input[i] is not { DependsOnStepIndexes: { } original } step
                 || output[i] is not { DependsOnStepIndexes: { } saved } version
+                || !ValidRunDependencies(original, i) || !ValidRunDependencies(saved, i)
+                || string.IsNullOrWhiteSpace(step.Goal) || step.Goal.Length > MaximumGoalCharacters
                 || !string.Equals(step.Name, version.Name, StringComparison.Ordinal)
                 || !string.Equals(step.Goal, version.Goal, StringComparison.Ordinal)
                 || !string.Equals(step.Role, version.Role, StringComparison.Ordinal)
@@ -882,16 +884,16 @@ internal static class WorkflowStepEditor
     // treating the body as proof of execution or enabling a second submission.
     internal static bool ConfirmsLegacyQueue(string workflowId, int expectedSteps, WorkflowRunResult? receipt)
     {
-        if (expectedSteps is < 1 or > MaximumSteps || !IsCanonicalId(workflowId)
+        if (expectedSteps is < 1 or > MaximumSteps || !IsCanonicalWorkflowId(workflowId)
             || receipt is null || !string.Equals(receipt.WorkflowId, workflowId, StringComparison.Ordinal)
             || receipt.CreatedTaskIds is not { } ids || ids.Count != expectedSteps)
             return false;
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        return ids.All(id => IsCanonicalId(id) && seen.Add(id));
-
-        static bool IsCanonicalId(string? id) =>
-            Guid.TryParseExact(id, "N", out var value) && value != Guid.Empty && id == value.ToString("N");
+        return ids.All(id => IsCanonicalWorkflowId(id) && seen.Add(id));
     }
+
+    private static bool IsCanonicalWorkflowId(string? id) =>
+        Guid.TryParseExact(id, "N", out var value) && value != Guid.Empty && id == value.ToString("N");
 
     internal static IReadOnlyList<int> DirectDependentIndexes(IReadOnlyList<WorkflowStepTemplate> steps, int index)
     {
