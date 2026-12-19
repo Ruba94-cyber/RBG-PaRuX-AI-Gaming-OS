@@ -957,6 +957,12 @@ public sealed class SmartRouterService : IRoleRouter
             ? BindRankedRouteEvidence(result, fellBack ? fallbackRankedCandidate : selectedEvidence)
             : null;
 
+        bool regularFitRanking = mode is (RouteMode.Quality or RouteMode.LowVram) && !exactForced && !scopedForce
+            && !scopedPreferApplied && !recommendedApplied;
+        CandidateEvidenceDto? fitRankedEvidence = regularFitRanking
+            ? BindRankedRouteEvidence(result, fellBack ? fallbackRankedCandidate : selectedEvidence)
+            : null;
+
         if (selectedEvidence == null && result.ModelPath != null)
         {
             selectedEvidence = candidates.FirstOrDefault(candidate => PathsEqual(candidate.FilePath, result.ModelPath));
@@ -986,12 +992,14 @@ public sealed class SmartRouterService : IRoleRouter
         stopwatch.Stop();
         CandidateEvidenceDto? reportedEvidence = mode == RouteMode.Smart ? smartEvidence : selectedEvidence;
         if (regularPerformance) reportedEvidence = performanceEvidence;
+        if (regularFitRanking) reportedEvidence = fitRankedEvidence;
         string? smartOutcomeNote = mode == RouteMode.Smart && !scopedForce && !scopedPreferApplied && !exactForced
             ? DescribeUnverifiedSmartEvidence(result, smartEvidence) : null;
         string selectionReason = scopedForce ? "explicit_user_scoped_force_fresh_exact_candidate"
             : scopedPreferApplied ? "explicit_user_scoped_prefer_fresh_exact_candidate"
             : recommendedApplied ? ChatModelSelectionBasisWire.LegacyRecommendationReason
             : smartOutcomeNote ?? (regularPerformance ? DescribeUnverifiedPerformanceEvidence(result, performanceEvidence) : null)
+            ?? (regularFitRanking ? DescribeUnverifiedFitRankingEvidence(result, fitRankedEvidence, mode) : null)
             ?? (ExplainSelection(
             mode, requestedRole, exactRegisteredForced, exactManagedForced,
             candidatesConsidered, reportedEvidence, autoProfile, requiredIntelligence,
@@ -1425,6 +1433,16 @@ public sealed class SmartRouterService : IRoleRouter
         !result.Success ? "PERFORMANCE did not confirm a local model for this operation."
         : matched is null ? "The runtime supplied a model without matching ranked evidence. PERFORMANCE cannot report a ranking winner for this operation."
         : null;
+
+    internal static string? DescribeUnverifiedFitRankingEvidence(RuntimeLoadResult result,
+        CandidateEvidenceDto? matched, string mode)
+    {
+        string label = mode == RouteMode.LowVram ? "LOW_VRAM" : "QUALITY";
+        return !result.Success ? label + " did not confirm a local model for this operation."
+            : matched is null ? "The runtime supplied a model without matching ranked evidence. "
+                + label + " cannot report a ranking winner for this operation."
+            : null;
+    }
 
     internal static string DescribePerformanceFallback(CandidateEvidenceDto selected)
     {

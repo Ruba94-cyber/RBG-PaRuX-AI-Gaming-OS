@@ -1,3 +1,9 @@
+## 2026-12-19 — Smart Routing: bind fit ranking evidence to the exact runtime outcome
+
+Linked production ranking helpers and actual source-wiring checks passed 22/22. On the unchanged base, 17/18 comparable checks passed and four new direct helper cases were inapplicable before the API existed. Native runtime, measured GPU behavior and full build NOT RUN.
+
+Base `c53bdaf`.
+
 ## 2026-12-19 — BIC-11: price the same normalized provider payload in estimated token counts
 
 Exact response and budget methods with a real in-memory ASP.NET context passed 9/9 versus 4/9, including five baseline false admissions at the old estimate limit. A positive tokenizer result remains authoritative. Provider, network server, Windows and full build NOT RUN.

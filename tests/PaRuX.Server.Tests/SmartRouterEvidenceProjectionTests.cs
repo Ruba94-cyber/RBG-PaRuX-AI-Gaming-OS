@@ -86,6 +86,53 @@ public sealed class SmartRouterEvidenceProjectionTests
     }
 
     [Theory]
+    [InlineData(RouteMode.Quality, false, "ranked.gguf")]
+    [InlineData(RouteMode.Quality, true, "configured.gguf")]
+    [InlineData(RouteMode.LowVram, false, "ranked.gguf")]
+    [InlineData(RouteMode.LowVram, true, "configured.gguf")]
+    public void Fit_ranking_receipt_refuses_proposed_metrics_without_a_matching_success(
+        string mode, bool success, string returnedPath)
+    {
+        var ranked = new CandidateEvidenceDto
+        {
+            FileName = "ranked.gguf", FilePath = "ranked.gguf", IsCurrentAssignment = false, IntelligenceScore = 0.6
+        };
+        var runtime = new RuntimeLoadResult
+        {
+            Success = success, Role = "standard", Message = "fixture", ModelPath = returnedPath
+        };
+        var evidence = SmartRouterService.BindRankedRouteEvidence(runtime, ranked);
+        Assert.Null(evidence);
+        string label = mode == RouteMode.LowVram ? "LOW_VRAM" : "QUALITY";
+        string explanation = Assert.IsType<string>(
+            SmartRouterService.DescribeUnverifiedFitRankingEvidence(runtime, evidence, mode));
+        Assert.Contains(label, explanation);
+        Assert.Contains(success ? "without matching ranked evidence" : "did not confirm a local model", explanation);
+        Assert.DoesNotContain("0.6", explanation);
+
+        runtime.Success = true;
+        runtime.ModelPath = ranked.FilePath;
+        Assert.Same(ranked, SmartRouterService.BindRankedRouteEvidence(runtime, ranked));
+        Assert.Null(SmartRouterService.DescribeUnverifiedFitRankingEvidence(runtime, ranked, mode));
+    }
+
+    [Fact]
+    public void Actual_fit_rank_receipt_binds_before_any_configured_role_lookup()
+    {
+        string router = ReadRouter(out _);
+        int start = router.IndexOf("bool regularFitRanking", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        int lookup = router.IndexOf("if (selectedEvidence == null && result.ModelPath != null)", start, StringComparison.Ordinal);
+        Assert.True(lookup > start);
+        string gate = router[start..lookup];
+        Assert.Contains("mode is (RouteMode.Quality or RouteMode.LowVram) && !exactForced && !scopedForce", gate);
+        Assert.Contains("&& !scopedPreferApplied && !recommendedApplied;", gate);
+        Assert.Contains("BindRankedRouteEvidence(result, fellBack ? fallbackRankedCandidate : selectedEvidence)", gate);
+        Assert.Contains("if (regularFitRanking) reportedEvidence = fitRankedEvidence;", router);
+        Assert.Contains("DescribeUnverifiedFitRankingEvidence(result, fitRankedEvidence, mode)", router);
+    }
+
+    [Theory]
     [InlineData(true, 4096L)]
     [InlineData(true, 0L)]
     [InlineData(false, 4096L)]
@@ -117,7 +164,7 @@ public sealed class SmartRouterEvidenceProjectionTests
     }
 
     [Fact]
-    public void Actual_route_binds_smart_evidence_after_role_fallback_and_keeps_other_modes_unchanged()
+    public void Actual_route_binds_smart_evidence_after_role_fallback()
     {
         string router = ReadRouter(out DirectoryInfo root);
         Assert.Contains("evidence => selectedEvidence = fallbackRankedCandidate = evidence", router);
