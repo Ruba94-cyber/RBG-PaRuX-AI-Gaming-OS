@@ -1,3 +1,9 @@
+## 2026-12-19 — Keep ignored HTML content out of visible citations
+
+Actual linked HTML extractor and extraction sink passed 3/3 versus 1/3 on the exact original baseline. The same updated helper passed 7/7 existing multipart EML regressions. Standalone HTML records can refresh on an explicit rescan without changing the container epochs. Live SQLite rescan, RAG and native Windows NOT RUN.
+
+Base `c65695d`.
+
 ## 2026-12-19 — Explain confirmed Internet OFF separately from an unavailable observation
 
 Actual extracted Discover search and admission handlers with inert status and provider passed 3/3 versus 1/3 on the exact original baseline. The keyboard handler and xUnit wiring replay separately passed 25/25. An uncertain or OFF status causes no publisher request; the enabled path and offline catalogue remain available. No live Core, publisher access, consent or native Windows run.

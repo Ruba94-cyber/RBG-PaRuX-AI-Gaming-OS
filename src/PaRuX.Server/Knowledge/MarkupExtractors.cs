@@ -225,7 +225,9 @@ internal sealed class HtmlExtractor : StreamExtractor
     };
     private static readonly Regex Spaces = new(@"[ \t\r\n\u00a0]+", RegexOptions.Compiled);
 
-    public override string Name => "html";
+    internal const string PriorName = "html";
+    internal const string CurrentName = "html-raw-boundary-v2";
+    public override string Name => CurrentName;
     protected override IReadOnlySet<string> Extensions => Exts;
 
     public override void Read(Stream stream, string fileName, ExtractionSink sink)
@@ -337,9 +339,17 @@ internal sealed class HtmlExtractor : StreamExtractor
             char ch = char.ToLowerInvariant((char)c);
             if (ch == close[matched]) matched++;
             else matched = ch == close[0] ? 1 : 0;
-            if (matched == close.Length) break;
+            if (matched != close.Length) continue;
+            // A longer tag name is not an end tag for this ignored element.
+            // Leave its next character unread so a later exact end tag can match.
+            if (r.Peek() is '>' or '/' or ' ' or '\t' or '\r' or '\n' or '\f')
+            {
+                while ((c = r.Read()) >= 0 && c != '>')
+                    if ((++counter & 0xFFFF) == 0) sink.Ct.ThrowIfCancellationRequested();
+                return;
+            }
+            matched = 0;
         }
-        while ((c = r.Read()) >= 0 && c != '>') { }
     }
 }
 
