@@ -56,13 +56,17 @@ internal static class CandidateUtilityComparisonEvaluator
 
         string? candidateQualityFailure = QualityFailure(candidate, policy!);
         string? referenceQualityFailure = QualityFailure(referenceCandidate, policy!);
+        const string insufficientRuns = "quality_insufficient_runs";
+        // Missing runs are recovery guidance only when neither side has a
+        // prior non-recoverable result. Otherwise a run on the other side
+        // cannot resolve this comparison.
+        if (candidateQualityFailure is not null and not insufficientRuns)
+            return NoWinner(candidateQualityFailure);
+        if (referenceQualityFailure is not null and not insufficientRuns)
+            return NoWinner(referenceQualityFailure);
         if (candidateQualityFailure is not null || referenceQualityFailure is not null)
-        {
-            string reason = candidateQualityFailure ?? referenceQualityFailure!;
-            return reason == "quality_insufficient_runs"
-                ? InsufficientEvidence(reason, "fresh_quality_runs", candidateQualityFailure == reason, referenceQualityFailure == reason)
-                : NoWinner(reason);
-        }
+            return InsufficientEvidence(insufficientRuns, "fresh_quality_runs",
+                candidateQualityFailure == insufficientRuns, referenceQualityFailure == insufficientRuns);
         // Speed can never buy back task quality: a challenger that clears the floor but is measurably less
         // reliable than the incumbent is not an improvement, however fast it is.
         if ((candidate.Quality.ReliabilityBasisPoints ?? 0) < (referenceCandidate.Quality.ReliabilityBasisPoints ?? 0))

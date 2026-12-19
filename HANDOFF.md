@@ -1,3 +1,9 @@
+## 2026-12-19 — Do not mask quality refusals with fresh-run recovery
+
+Actual extracted comparison and quality predicates with policy, Contracts and xUnit passed 7/7 versus 5/7 on the exact original baseline. The targeted checks cover simultaneous insufficient counts and hard refusals on opposite sides. No performance comparison, dispatch, inference or Windows run.
+
+Base `39ff901`.
+
 ## 2026-12-19 — Enforce exact final STL dimensions on all axes
 
 Actual linked STL builder and topology with decoded binary fixtures passed 4/4 versus 1/4 on the exact original baseline; twelve existing topology and shape regressions separately passed. The existing height-specific revision refusal remains. No slicer, printer, live Chat or Windows run.

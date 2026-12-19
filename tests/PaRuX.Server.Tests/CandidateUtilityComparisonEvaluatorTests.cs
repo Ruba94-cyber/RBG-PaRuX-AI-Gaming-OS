@@ -33,6 +33,32 @@ public sealed class CandidateUtilityComparisonEvaluatorTests
     }
 
     [Theory]
+    [InlineData("challenger", "accounting")]
+    [InlineData("incumbent", "accounting")]
+    [InlineData("challenger", "environment")]
+    [InlineData("incumbent", "environment")]
+    public void Missing_runs_do_not_mask_the_other_sides_quality_refusal(string insufficient, string refusal)
+    {
+        var challenger = Subject(Identity("candidate"), 10000, 100);
+        var incumbent = Subject(Identity("reference"), 10000, 100);
+        CandidateUtilityComparisonSubject Missing(CandidateUtilityComparisonSubject item) =>
+            item with { Quality = item.Quality with { AttemptCount = 1, MeetsMinimumRunCount = false } };
+        CandidateUtilityComparisonSubject HardFailure(CandidateUtilityComparisonSubject item) => refusal == "accounting"
+            ? item with { Quality = item.Quality with { AccountingComplete = false } }
+            : item with { Quality = item.Quality with { Environment = null } };
+        bool challengerInsufficient = insufficient == "challenger";
+        var result = CandidateUtilityComparisonEvaluator.Compare(Policy(),
+            challengerInsufficient ? Missing(challenger) : HardFailure(challenger),
+            challengerInsufficient ? HardFailure(incumbent) : Missing(incumbent));
+
+        Assert.Equal(CandidateUtilityComparisonDisposition.NoWinner, result.Disposition);
+        Assert.Equal(refusal == "accounting" ? "quality_accounting_incomplete" : "quality_environment_mismatch",
+            result.ReasonCode);
+        Assert.Null(result.EvidenceRecovery);
+        Assert.Null(result.DecodeSpeed);
+    }
+
+    [Theory]
     [InlineData(80, 128, 1, 20, true)]
     [InlineData(80, 128, 20, 20, true)]
     [InlineData(64, 128, 20, 20, false)]
