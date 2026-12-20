@@ -16,13 +16,17 @@ public sealed partial class ChatSession
         if (target == null)
         {
             bool resize = PrintableHoleRevision.IsLatestBoreResizeIntent(text);
-            if (!resize && !PrintableHoleRevision.IsRemoveLatestBore(text)) return null;
+            bool move = PrintableHoleRevision.IsLatestBoreMoveIntent(text);
+            if (!resize && !move && !PrintableHoleRevision.IsRemoveLatestBore(text)) return null;
             // This exact edit never falls back to a model or to a different historical STL.
             var command = new ChatMessage { Role = "user", Content = text.Trim(), Route = RouterService.Label(RouteKind.PrintableModel) };
             var notice = new ChatMessage
             {
                 Role = "assistant", IsError = true,
-                Content = resize
+                Content = move
+                    ? T("To move the last added through hole, use the immediate editable STL and enter X and Y in mm from its bounding box center. No change was made.",
+                        "Per spostare l’ultimo foro passante aggiunto, usa l’ultimo STL modificabile e indica X e Y in mm dal centro dell’ingombro. Non ho modificato nulla.")
+                    : resize
                     ? T("To resize the last added through hole, use the immediate editable STL and a diameter from 4 to 20 mm with at most one decimal place. No change was made.",
                         "Per ridimensionare l’ultimo foro passante aggiunto, usa l’ultimo STL modificabile e un diametro da 4 a 20 mm con al massimo una cifra decimale. Non ho modificato nulla.")
                     : T("No editable STL is the immediate result in this chat. Select its STL edit action to remove its last added through hole. No change was made.",
@@ -129,6 +133,12 @@ public sealed partial class ChatSession
         {
             "revision_receipt_required" => T(result.Error, "Seleziona uno STL con il file originale verificato. Nessuna modifica effettuata."),
             "revision_receipt_changed" => T(result.Error, "La geometria salvata non riproduce lo STL selezionato. Nessuna copia creata."),
+            "hole_move_invalid_position" => T(result.Error, "Indica X e Y in mm dal centro dell’ingombro dello STL."),
+            "hole_move_unavailable" => T(result.Error, "Non ho potuto confermare l’ultimo foro passante su questo STL di riferimento."),
+            "hole_move_unchanged" => T(result.Error, "L’ultimo foro passante è già in questa posizione. Nessuna copia creata."),
+            "hole_move_overlap" => T(result.Error, "La nuova posizione è troppo vicina a quella precedente per verificare lo spostamento. Nessuna copia creata."),
+            "hole_move_clearance" => T(result.Error, "Non ho potuto verificare lo stesso foro nella nuova posizione. Nessuna copia creata."),
+            "hole_move_unverified" => T(result.Error, "Non ho potuto verificare lo spostamento e il ripristino del materiale. Nessuna copia creata."),
             _ => result.Error
         };
         return result;

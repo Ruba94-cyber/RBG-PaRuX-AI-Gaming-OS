@@ -57,7 +57,8 @@ public sealed class PrintableSourceReceiptTests
         Assert.NotNull(root);
         string app = File.ReadAllText(Path.Combine(root.FullName, appPath));
         Assert.Contains("VerifyGeneratedReceipt", app);
-        Assert.Contains("DesignAsync(instruction, ct, recipe, receipt)", app);
+        Assert.Contains("DesignAsync(source.Instruction, ct,", app);
+        Assert.Contains("source.Recipe, source.Sha256)", app);
         string core = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.Server/Program.cs"));
         Assert.Contains("designer.ReviseBoundAsync(request.Prompt, recipe, request.PreviousStlSha256, linked.Token)", core);
     }

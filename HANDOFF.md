@@ -1,3 +1,9 @@
+## 2026-12-20 — Move the last verified through hole in a saved reference STL
+
+Actual managed STL and Chat binding: 6 passed, plus 6 inherited focused bore/receipt/routing checks. A raised synthetic two-bore 72 by 8 reference phone stand moved X=16 to X=6 at Y=-25, byte-matched an independent expected recipe, preserved the previous bore/exterior/ground/original and undid to the exact earlier output. No continuous printability claim. Windows/WinUI, slicer/printer, physical fit and full suite: NOT RUN.
+
+Integration range base `ae35720`.
+
 ## 2026-12-20 — Keep the 4B idle release on the exact assistant from the completed media job
 
 Linked coordinator, passive-release and status regressions: 170 passed versus 158 inherited. The dedicated role is in-memory and false by default; no new model/process start or authority. Real Windows/GPU/RTX memory return, native process exit and full build: NOT RUN.

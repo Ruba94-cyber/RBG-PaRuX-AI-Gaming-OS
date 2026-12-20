@@ -55,6 +55,54 @@ internal static class PrintableBoreEvidence
         return original.All(hit => hit) && !revised.Take(openingRayCount).Any(hit => hit) && revised.Skip(openingRayCount).All(hit => hit);
     }
 
+    internal static bool PreservesExteriorBounds(PrintableMesh before, PrintableMesh after, CancellationToken ct)
+    {
+        if (before.WorldCenter != after.WorldCenter) return false;
+        // The response's rounded dimensions are insufficient for a bound edit.
+        // Build already requires a flat bed contact patch in each serialized mesh.
+        var (oldMin, oldMax) = Bounds(before, ct);
+        var (newMin, newMax) = Bounds(after, ct);
+        return oldMin.Z == 0 && oldMin == newMin && oldMax == newMax;
+    }
+
+    private static (Vector3 Min, Vector3 Max) Bounds(PrintableMesh mesh, CancellationToken ct)
+    {
+        Vector3 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
+        for (int face = 0; face < mesh.Triangles; face++)
+        {
+            if ((face & 1023) == 0) ct.ThrowIfCancellationRequested();
+            for (int vertex = 0; vertex < 3; vertex++)
+            {
+                int offset = 84 + 50 * face + 12 * (1 + vertex);
+                Vector3 point = new(BinaryPrimitives.ReadSingleLittleEndian(mesh.Stl.AsSpan(offset, 4)),
+                    BinaryPrimitives.ReadSingleLittleEndian(mesh.Stl.AsSpan(offset + 4, 4)),
+                    BinaryPrimitives.ReadSingleLittleEndian(mesh.Stl.AsSpan(offset + 8, 4)));
+                min = Vector3.Min(min, point);
+                max = Vector3.Max(max, point);
+            }
+        }
+        return (min, max);
+    }
+
+    // Vertical rays inside the previously verified opening should now meet material.
+    // This is a sampled observation, not a continuous clearance or printability claim.
+    internal static bool ObservesMaterialAtFormerOpening(PrintableMesh mesh, Vector2 center,
+        double diameter, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!double.IsFinite(diameter) || diameter is < 4 or > 20
+            || !float.IsFinite(center.X) || !float.IsFinite(center.Y)) return false;
+        Vector2 relative = center - mesh.WorldCenter;
+        float inner = (float)(diameter * 0.5 - 0.35);
+        Vector2[] rays =
+        [
+            new(0.113f, 0.071f), new(inner, 0.043f), new(-inner, 0.071f),
+            new(0.071f, inner), new(0.043f, -inner)
+        ];
+        for (int i = 0; i < rays.Length; i++) rays[i] += relative;
+        return Hits(mesh.Stl, rays, ct).All(hit => hit);
+    }
+
     private static bool[] Hits(byte[] stl, Vector2[] points, CancellationToken ct)
     {
         var result = new bool[points.Length];

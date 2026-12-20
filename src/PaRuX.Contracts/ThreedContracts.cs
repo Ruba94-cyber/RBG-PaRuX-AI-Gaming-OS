@@ -268,8 +268,37 @@ public static partial class PrintableHoleRevision
         return true;
     }
 
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"^(?:move the last added through[- ]hole to|sposta l['’]ultimo foro passante aggiunto a) x=(?<x>[+-]?[0-9]{1,2}(?:[.,][0-9])?) y=(?<y>[+-]?[0-9]{1,2}(?:[.,][0-9])?) mm$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex MoveLatestInstruction();
+
+    public static bool IsLatestBoreMoveIntent(string? instruction)
+    {
+        if (instruction is not { Length: > 0 and <= 80 } || instruction.Any(char.IsControl)) return false;
+        string text = instruction.Trim().TrimEnd('.', '!').Trim();
+        return text.Equals("move the last added through hole", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("move the last added through-hole", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("sposta l’ultimo foro passante aggiunto", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("sposta l'ultimo foro passante aggiunto", StringComparison.OrdinalIgnoreCase)
+            || text.StartsWith("move the last added through hole to ", StringComparison.OrdinalIgnoreCase)
+            || text.StartsWith("move the last added through-hole to ", StringComparison.OrdinalIgnoreCase)
+            || text.StartsWith("sposta l’ultimo foro passante aggiunto a ", StringComparison.OrdinalIgnoreCase)
+            || text.StartsWith("sposta l'ultimo foro passante aggiunto a ", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool TryMoveLatestBore(string? instruction, out double x, out double y)
+    {
+        x = y = 0;
+        if (!IsLatestBoreMoveIntent(instruction)) return false;
+        var match = MoveLatestInstruction().Match(instruction!.Trim().TrimEnd('.', '!').Trim());
+        return match.Success && TryNumber(match.Groups["x"].Value, out x)
+            && TryNumber(match.Groups["y"].Value, out y) && Math.Abs(x) <= 90 && Math.Abs(y) <= 90;
+    }
+
     public static bool IsSupportedRevision(string? instruction) =>
-        PrintableHeightRevision.IsSupported(instruction) || IsRemoveLatestBore(instruction) || TryResizeLatestBore(instruction, out _) || TryParse(instruction, out _);
+        PrintableHeightRevision.IsSupported(instruction) || IsRemoveLatestBore(instruction) || TryResizeLatestBore(instruction, out _)
+            || TryMoveLatestBore(instruction, out _, out _) || TryParse(instruction, out _);
 }
 
 public sealed class ThreedExportResponse

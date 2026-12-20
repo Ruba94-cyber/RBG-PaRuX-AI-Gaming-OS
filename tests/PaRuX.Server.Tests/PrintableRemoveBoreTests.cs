@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using PaRuX.Contracts;
+using PaRuX.Models;
+using PaRuX.Services;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -156,6 +158,119 @@ public sealed class PrintableRemoveBoreTests
         Assert.False(PrintableHoleRevision.TryParse(resize, out _));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             service.ReviseBoundAsync(resize, source.RecipeJson!, Digest(source), new CancellationToken(true)));
+    }
+
+    [Fact]
+    public async Task Move_reopens_the_exact_raised_stand_at_a_disjoint_offset_without_changing_the_other_hole()
+    {
+        const string move = "Sposta l’ultimo foro passante aggiunto a X=6 Y=-25 mm";
+        var service = Local();
+        var originalRecipe = Reference(Stand) with { HeightScale = 1.10 };
+        var first = await service.ReviseAsync("Add a 5 mm through hole at X=-16 Y=-25 mm", originalRecipe.Serialize(), default);
+        Assert.True(first.ErrorCode == "", first.Error);
+        var source = await service.ReviseAsync("Add a 5 mm through hole at X=16 Y=-25 mm", first.RecipeJson!, default);
+        Assert.True(source.ErrorCode == "", source.Error);
+        string sourceBytes = source.StlBase64;
+        string digest = Digest(source);
+        var expected = await service.ReviseAsync("Add a 5 mm through hole at X=6 Y=-25 mm", first.RecipeJson!, default);
+        Assert.True(expected.ErrorCode == "", expected.Error);
+
+        var moved = await service.ReviseBoundAsync(move, source.RecipeJson!, digest, default);
+        Assert.True(moved.ErrorCode == "", moved.Error);
+        Assert.Equal(expected.StlBase64, moved.StlBase64);
+        Assert.Equal(expected.RecipeJson, moved.RecipeJson);
+        Assert.NotEqual(sourceBytes, moved.StlBase64);
+        Assert.Equal(sourceBytes, source.StlBase64);
+        Assert.Equal(digest, Digest(source));
+        Assert.Equal(0f, GroundZ(moved.StlBase64));
+        Assert.Equal((source.WidthMm, source.DepthMm, source.HeightMm), (moved.WidthMm, moved.DepthMm, moved.HeightMm));
+
+        var oldRecipe = PrintableRecipe.Read(source.RecipeJson!)!;
+        var newRecipe = PrintableRecipe.Read(moved.RecipeJson!)!;
+        Assert.Equal(oldRecipe.Parts[..^1], newRecipe.Parts[..^1]);
+        Assert.Equal(oldRecipe.Parts[^1].Width, newRecipe.Parts[^1].Width);
+        Assert.Equal(oldRecipe.HeightScale, newRecipe.HeightScale);
+        var restored = await service.ReviseBoundAsync(Remove, moved.RecipeJson!, Digest(moved), default);
+        Assert.True(restored.ErrorCode == "", restored.Error);
+        Assert.Equal(first.StlBase64, restored.StlBase64);
+    }
+
+    [Fact]
+    public async Task Move_never_dispatches_a_model_or_replaces_the_original_without_receipt_and_clearance()
+    {
+        const string move = "Move the last added through hole to X=6 Y=-25 mm";
+        var service = Local();
+        Assert.Equal("revision_target_required", (await service.DesignAsync(move, default)).ErrorCode);
+        var bare = await service.DesignAsync(Stand, default);
+        Assert.Equal("hole_move_unavailable", (await service.ReviseBoundAsync(move, bare.RecipeJson!, Digest(bare), default)).ErrorCode);
+        var first = await service.ReviseAsync("Add a 5 mm through hole at X=-16 Y=-25 mm", bare.RecipeJson!, default);
+        Assert.True(first.ErrorCode == "", first.Error);
+        var source = await service.ReviseAsync("Add a 5 mm through hole at X=16 Y=-25 mm", first.RecipeJson!, default);
+        Assert.True(source.ErrorCode == "", source.Error);
+        string exact = Digest(source);
+        foreach (var (command, digest, error) in new[]
+        {
+            (move, (string?)null, "revision_receipt_required"),
+            (move, Digest(bare), "revision_receipt_changed"),
+            ("Move the last added through hole to X=16 Y=-25 mm", exact, "hole_move_unchanged"),
+            ("Move the last added through hole to X=15 Y=-25 mm", exact, "hole_move_overlap"),
+            ("Move the last added through hole to X=-16 Y=-25 mm", exact, "hole_move_clearance"),
+            ("Move the last added through hole to X=90 Y=90 mm", exact, "hole_move_clearance"),
+            ("Move the last added through hole to X=6 Y=-25", exact, "hole_move_invalid_position"),
+            ("Move the last added through hole to X=6", exact, "hole_move_invalid_position"),
+            ("Move the last added through hole to X=6 Y=-25 cm", exact, "hole_move_invalid_position"),
+            ("Move the last added through hole to X=6 Y=-25 mm and resize it", exact, "hole_move_invalid_position")
+        })
+        {
+            var refusal = await service.ReviseAsync(command, source.RecipeJson!, default, digest);
+            Assert.Equal(error, refusal.ErrorCode);
+            Assert.Empty(refusal.StlBase64);
+        }
+        Assert.Equal(exact, Digest(source));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.ReviseBoundAsync(move, source.RecipeJson!, exact, new CancellationToken(true)));
+    }
+
+    [Theory]
+    [InlineData("Move the last added through hole to X=6 Y=-25 mm", true)]
+    [InlineData("Sposta l'ultimo foro passante aggiunto a X=6,5 Y=-25 mm.", true)]
+    [InlineData("Move the last added through hole to X=6 Y=-25", false)]
+    [InlineData("Move the last added through hole to X=6 Y=-25 mm and enlarge it", false)]
+    public void Move_chat_binding_only_accepts_complete_units_and_the_exact_immediate_receipt(string command, bool accepted)
+    {
+        var owner = new Conversation();
+        var target = new ChatMessage
+        {
+            Role = "assistant", MessageId = Guid.NewGuid().ToString("N"),
+            PrintableRecipeOwnerId = owner.Id, PrintableRecipeJson = "synthetic recipe",
+            PrintableStlSha256 = new('a', 64),
+            Attachments = [new ChatAttachment { MediaType = "model/stl", LocalPath = "synthetic.stl" }]
+        };
+        owner.Messages.Add(target);
+        var plan = ChatPrintableRevisionPolicy.InspectFollowUp(owner, command);
+        Assert.Equal(accepted, ReferenceEquals(target, plan.Target));
+        if (!accepted) return;
+        Assert.False(plan.NeedsPosition);
+        Assert.Null(plan.ResolvedInstruction);
+        string notice = ChatPrintableRevisionPolicy.DescribeCompletedRevision(command, (en, _) => en);
+        Assert.Contains("bounding box center", notice);
+        Assert.Contains("diameter is unchanged", notice);
+        var request = new ChatMessage
+        {
+            Role = "user", Content = command,
+            PrintableRecipeOwnerId = owner.Id, PrintableRevisionTargetId = target.MessageId
+        };
+        var reply = new ChatMessage { Role = "assistant" };
+        owner.Messages.Add(request);
+        owner.Messages.Add(reply);
+        var captured = ChatPrintableRevisionPolicy.CaptureRevisionSource(owner, 2, request, reply);
+        Assert.NotNull(captured);
+        Assert.True(captured.Matches(owner, 2));
+        Assert.False(captured.Matches(owner, 3));
+        Assert.False(captured.Matches(new Conversation { Messages = [.. owner.Messages] }, 2));
+        target.PrintableStlSha256 = new('b', 64);
+        Assert.False(captured.Matches(owner, 2));
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(owner, command).Target);
     }
 
     private static float GroundZ(string stlBase64)

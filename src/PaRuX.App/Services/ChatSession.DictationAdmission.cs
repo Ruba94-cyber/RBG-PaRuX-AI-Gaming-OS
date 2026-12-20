@@ -70,6 +70,7 @@ public sealed partial class ChatSession
                 || ModalityIntent.Classify(text) is not null
                 || PrintableHoleRevision.IsRemoveLatestBore(text)
                 || PrintableHoleRevision.IsLatestBoreResizeIntent(text)
+                || PrintableHoleRevision.IsLatestBoreMoveIntent(text)
                 || ChatPrintableRevisionPolicy.InspectFollowUp(owner, text).Target is not null) return false;
 
             request = new ChatMessage { Role = "user", Content = text, Route = RouterService.Label(route) };
