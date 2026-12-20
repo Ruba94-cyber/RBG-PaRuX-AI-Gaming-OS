@@ -737,7 +737,7 @@ internal sealed partial class CandidateEvidenceService
         CandidateUtilityComparisonResult result = await CompareCandidateCoreAsync(
             policy, candidateKey, candidateManagedFileName, active.CandidateKey, active.ManagedFileName,
             qualityEnvironment, performanceEnvironment, active, cancellationToken, includeDecodeSpeed,
-            reviewedPublisherPin).ConfigureAwait(false);
+            reviewedPublisherPin, requireCurrentPositiveEvidence: reviewedPublisherPin is not null).ConfigureAwait(false);
 
         (bool finalHealthy, string? finalPath) = await activeSource.ReadAsync(cancellationToken).ConfigureAwait(false);
         if (!finalHealthy || !PathsEqual(activePath!, finalPath)
@@ -748,6 +748,8 @@ internal sealed partial class CandidateEvidenceService
         if (reviewedPublisherPin is not null
             && !IsReviewedComparisonPublisherPinCurrent(candidateKey, candidateManagedFileName, reviewedPublisherPin))
             return NoUtilityWinner("comparison_reviewed_pin_changed");
+        if (result.PositiveEvidenceLedger is not null && !IsCurrentPositiveComparisonEvidence(result, cancellationToken))
+            return NoUtilityWinner("comparison_evidence_changed_during_comparison");
         return result with
         {
             DecodeSpeed = ReadCurrentComparisonDecodeSpeed(result, cancellationToken),
@@ -772,7 +774,7 @@ internal sealed partial class CandidateEvidenceService
             DateTime now = _utcNow();
             return now.Kind == DateTimeKind.Utc && now >= observation.VerifiedUtc.UtcDateTime
                 && IsCurrentDecodeSubject(expected.Challenger) && IsCurrentDecodeSubject(expected.Incumbent)
-                && CaptureDecodeLedgerDigest(expected, _ledger.Load()) == expected.ScopeDigest ? observation : null;
+                && CaptureComparisonLedgerDigest(expected, _ledger.Load()) == expected.ScopeDigest ? observation : null;
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
             or InvalidOperationException or ArgumentException or NotSupportedException)
@@ -780,11 +782,32 @@ internal sealed partial class CandidateEvidenceService
         finally { Monitor.Exit(CandidateEvidenceMetadataGate.SyncRoot); }
     }
 
+    // Margin evidence is independent from whether advisory decode speed was
+    // available. This is a bounded, non-waiting ledger observation only.
+    internal bool IsCurrentPositiveComparisonEvidence(CandidateUtilityComparisonResult result, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (result.Disposition != CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin
+            || result.PositiveEvidenceLedger is not { } expected
+            || !Monitor.TryEnter(CandidateEvidenceMetadataGate.SyncRoot))
+            return false;
+        try
+        {
+            bool current = CaptureComparisonLedgerDigest(expected, _ledger.Load()) == expected.ScopeDigest;
+            ct.ThrowIfCancellationRequested();
+            return current;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
+            or InvalidOperationException or ArgumentException or NotSupportedException)
+        { return false; }
+        finally { Monitor.Exit(CandidateEvidenceMetadataGate.SyncRoot); }
+    }
+
     private bool IsCurrentDecodeSubject(CandidateEvidenceIdentity identity)
         => IsManagedFilePathCurrent(identity.ManagedFileName, identity.SizeBytes)
             && IsProvenanceSnapshotCurrent(identity) && HasVerifiedPublisherPin(identity);
 
-    private static string? CaptureDecodeLedgerDigest(CandidateDecodeLedgerWitness witness, CandidateEvidenceLedger ledger)
+    private static string? CaptureComparisonLedgerDigest(CandidateComparisonLedgerWitness witness, CandidateEvidenceLedger ledger)
     {
         if (CandidateEvidenceStore.QualityAccountingWasBounded(ledger)
             || CandidateEvidenceStore.PerformanceAccountingWasBounded(ledger)
@@ -1214,7 +1237,7 @@ internal sealed partial class CandidateEvidenceService
         CandidateEvaluationEnvironment performanceEnvironment,
         CandidateEvidenceIdentity? prevalidatedReference,
         CancellationToken cancellationToken, bool includeDecodeSpeed = false,
-        CandidateUtilityReviewedPublisherPin? reviewedPublisherPin = null)
+        CandidateUtilityReviewedPublisherPin? reviewedPublisherPin = null, bool requireCurrentPositiveEvidence = false)
     {
         if (!CandidateEvaluationProfileCatalog.TryResolveCapability(policy?.Capability, out CandidateEvaluationProfileDefinition profile))
             return NoUtilityWinner("unsupported_evidence_scope");
@@ -1304,36 +1327,50 @@ internal sealed partial class CandidateEvidenceService
             observed is { } utc ? new DateTimeOffset(utc) : null);
         if (!IsProvenanceSnapshotCurrent(candidate) || !IsProvenanceSnapshotCurrent(reference))
             return NoUtilityWinner("candidate_or_reference_identity_changed_during_comparison");
-        if (comparison.DecodeSpeed is { } observation)
+        bool positiveNeedsLedger = requireCurrentPositiveEvidence && profile.ActualLaunchScope
+            && comparison.Disposition == CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin;
+        if (positiveNeedsLedger || comparison.DecodeSpeed is not null)
         {
-            // Optional, bounded metadata checks only; never queue or reread either model for the advisory result.
-            if (!Monitor.TryEnter(CandidateEvidenceMetadataGate.SyncRoot))
-                return comparison with { DecodeSpeed = null };
+            // Both result publications use the same narrow witness. The policy
+            // margin cannot inherit speed's optionality when its ledger retires.
+            if (!Monitor.TryEnter(CandidateEvidenceMetadataGate.SyncRoot)) return UnconfirmedLedger();
             try
             {
-                var witness = new CandidateDecodeLedgerWitness(candidate, reference,
-                    CandidateProofEnvironment.From(qualityEnvironment), CandidateProofEnvironment.From(performanceEnvironment),
-                    string.Empty);
-                string? measuredLedger = CaptureDecodeLedgerDigest(witness, ledger);
-                if (cancellationToken.IsCancellationRequested
-                    || !IsCurrentDecodeSubject(candidate) || !IsCurrentDecodeSubject(reference)
-                    || measuredLedger is null || measuredLedger != CaptureDecodeLedgerDigest(witness, _ledger.Load()))
-                    return comparison with { DecodeSpeed = null };
-                // Keep the entire observation interval ordered, even if a clock adjustment
-                // leaves both measurements earlier than the final (now reversed) time.
-                DateTime verifiedUtc = _utcNow();
-                if (verifiedUtc.Kind != DateTimeKind.Utc || verifiedUtc < observation.VerifiedUtc.UtcDateTime)
-                    return comparison with { DecodeSpeed = null };
-                comparison = comparison with
+                cancellationToken.ThrowIfCancellationRequested();
+                var witness = new CandidateComparisonLedgerWitness(candidate, reference,
+                    CandidateProofEnvironment.From(qualityEnvironment),
+                    CandidateProofEnvironment.From(performanceEnvironment), string.Empty);
+                string? comparedLedger = CaptureComparisonLedgerDigest(witness, ledger);
+                if (comparedLedger is null || comparedLedger != CaptureComparisonLedgerDigest(witness, _ledger.Load()))
+                    return UnconfirmedLedger();
+                witness = witness with { ScopeDigest = comparedLedger };
+                if (positiveNeedsLedger) comparison = comparison with { PositiveEvidenceLedger = witness };
+                if (comparison.DecodeSpeed is { } observation)
                 {
-                    DecodeSpeed = observation with { VerifiedUtc = new DateTimeOffset(verifiedUtc) },
-                    DecodeSpeedLedger = witness with { ScopeDigest = measuredLedger }
-                };
+                    if (!IsCurrentDecodeSubject(candidate) || !IsCurrentDecodeSubject(reference))
+                        return comparison with { DecodeSpeed = null };
+                    // A reversed clock cannot establish the advisory range even
+                    // while the actual policy margin retained its ledger witness.
+                    DateTime verifiedUtc = _utcNow();
+                    if (verifiedUtc.Kind != DateTimeKind.Utc || verifiedUtc < observation.VerifiedUtc.UtcDateTime)
+                        return comparison with { DecodeSpeed = null };
+                    comparison = comparison with
+                    {
+                        DecodeSpeed = observation with { VerifiedUtc = new DateTimeOffset(verifiedUtc) },
+                        DecodeSpeedLedger = witness
+                    };
+                }
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
-            { return comparison with { DecodeSpeed = null }; }
+            {
+                return comparison.PositiveEvidenceLedger is null
+                    ? UnconfirmedLedger() : comparison with { DecodeSpeed = null };
+            }
             finally { Monitor.Exit(CandidateEvidenceMetadataGate.SyncRoot); }
         }
+        CandidateUtilityComparisonResult UnconfirmedLedger() => positiveNeedsLedger
+            ? NoUtilityWinner("comparison_evidence_changed_during_comparison")
+            : comparison with { DecodeSpeed = null };
         return comparison;
     }
 

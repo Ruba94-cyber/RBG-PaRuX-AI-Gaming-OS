@@ -1081,6 +1081,12 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         }
         if (lateWrite is "legacy-unreviewed" or "future-unrelated-quality" or "quality-at-fence")
             Assert.Equal(CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin, result.Disposition);
+        if (lateWrite is "active-read-matching-failure" or "active-read-matching-quality")
+        {
+            Assert.Equal(CandidateUtilityComparisonDisposition.NoWinner, result.Disposition);
+            Assert.Equal("comparison_evidence_changed_during_comparison", result.ReasonCode);
+            Assert.Null(result.EvidenceRecovery);
+        }
         if (lateWrite.StartsWith("response-", StringComparison.Ordinal))
         {
             ChangeAfterComparison();
@@ -2111,6 +2117,131 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
                 CancellationToken.None)).ReasonCode);
     }
 
+    [Theory]
+    [InlineData(true, "challenger-performance", false)]
+    [InlineData(true, "incumbent-quality", false)]
+    [InlineData(true, "unrelated-candidate", true)]
+    [InlineData(true, "other-runtime", true)]
+    [InlineData(false, "challenger-performance", false)]
+    [InlineData(false, "incumbent-quality", false)]
+    [InlineData(false, "unrelated-candidate", true)]
+    [InlineData(false, "other-runtime", true)]
+    public async Task Positive_margin_without_optional_speed_is_published_only_for_the_exact_reviewed_ledger(
+        bool changeDuringSecondActiveRead, string changed, bool expectedPositive)
+    {
+        ModelDiscoveryCandidate activeCandidate = AddComparisonCandidate("org/active", "active.gguf");
+        ModelDiscoveryCandidate unrelated = AddComparisonCandidate("org/unrelated", "unrelated.gguf");
+        CandidateEvidenceIdentity challenger = (await Snapshot())!;
+        CandidateEvidenceIdentity incumbent = (await _service.TryCaptureSnapshotAsync(
+            activeCandidate.Key, "active.gguf", CancellationToken.None))!;
+        CandidateEvidenceIdentity other = (await _service.TryCaptureSnapshotAsync(
+            unrelated.Key, "unrelated.gguf", CancellationToken.None))!;
+        Pin(challenger);
+        Pin(incumbent);
+        SeedGeneralChatComparisonEvidence(challenger, incumbent);
+
+        void ReviseLedger()
+        {
+            if (changed == "challenger-performance")
+            {
+                var failed = Performance(challenger);
+                failed.ExecutionStatus = "Failed";
+                failed.Completed = false;
+                _store.AddPerformance(failed);
+            }
+            else
+            {
+                var attempt = GeneralChatQuality(changed == "unrelated-candidate" ? other : incumbent);
+                if (changed == "other-runtime")
+                    attempt.Environment = GeneralChatEnvironment();
+                if (changed == "other-runtime") attempt.Environment!.RuntimeFingerprint = "text-cuda:b99999";
+                attempt.RecordedUtc = Now;
+                attempt.Cases[0].Outcome = "fail";
+                attempt.PassCount--;
+                attempt.FailCount++;
+                _store.AddQuality(attempt);
+            }
+        }
+
+        string path = Path.Combine(_models, incumbent.ManagedFileName);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var lastActiveReadEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishActiveRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var source = new FakeActiveTextModelIdentitySource(path)
+        {
+            BeforeReturning = async (count, ct) =>
+            {
+                if (count != 2 || !changeDuringSecondActiveRead) return;
+                lastActiveReadEntered.TrySetResult();
+                await finishActiveRead.Task.WaitAsync(ct);
+            }
+        };
+        Task<CandidateUtilityComparisonResult> comparison = _service.CompareCandidateToActiveReferenceCandidateAsync(
+            GeneralChatUtilityPolicy(), challenger.CandidateKey, challenger.ManagedFileName,
+            GeneralChatEnvironment(), PerformanceEnvironment(), source, timeout.Token,
+            expectedDecodeReferencePath: path, expectedDecodeReference: incumbent,
+            reviewedPublisherPin: new(challenger.LocalSha256, challenger.SizeBytes));
+        if (changeDuringSecondActiveRead)
+        {
+            await lastActiveReadEntered.Task.WaitAsync(timeout.Token);
+            Assert.False(comparison.IsCompleted);
+            ReviseLedger();
+            finishActiveRead.TrySetResult();
+        }
+        CandidateUtilityComparisonResult result = await comparison.WaitAsync(timeout.Token);
+        Assert.Null(result.DecodeSpeed);
+        if (changeDuringSecondActiveRead)
+        {
+            Assert.Equal(expectedPositive ? CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin
+                : CandidateUtilityComparisonDisposition.NoWinner, result.Disposition);
+            if (!expectedPositive) Assert.Equal("comparison_evidence_changed_during_comparison", result.ReasonCode);
+            return;
+        }
+
+        Assert.Equal(CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin, result.Disposition);
+        var completeRecalibration = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<CandidateUtilityComparisonResponse> publication = PublishAfterRecalibrationAsync();
+        Assert.False(publication.IsCompleted);
+        ReviseLedger();
+        completeRecalibration.TrySetResult();
+        CandidateUtilityComparisonResponse final = await publication.WaitAsync(timeout.Token);
+        Assert.Equal(expectedPositive ? "CandidateMeetsReferenceMargin" : "NoWinner", final.Disposition);
+        if (!expectedPositive) Assert.Equal("comparison_evidence_changed_during_comparison", final.ReasonCode);
+        Assert.Null(final.DecodeSpeed);
+        Assert.False(final.PromotionPerformed || final.IsRecommendation || final.RoutingChanged);
+        return;
+
+        async Task<CandidateUtilityComparisonResponse> PublishAfterRecalibrationAsync()
+        {
+            await completeRecalibration.Task.WaitAsync(timeout.Token);
+            var launch = new TextLaunchBinding(
+                new ExpectedPeerIdentity(8, 10, Path.Combine(_root, "fixture-runtime")),
+                TextLaunchDescriptor.Create("text-cuda", ["--model", path, "--ctx-size", "4096"],
+                    new Dictionary<string, string>()).Descriptor!);
+            var response = new CandidateUtilityComparisonResponse(result.Disposition.ToString(), result.ReasonCode,
+                "general_chat", true, false, false, false, "requires_human_review");
+            CandidateProofIdentity reference = CandidateProofIdentity.From(incumbent);
+            return CandidatePairPositivePublication.AtPublication(response, new(launch, 3, () => false),
+                reference, result.VerifiedActiveReference, path, launch.Descriptor!.Fingerprint,
+                () => launch, () => 3, () => false, () => true, () => true, () => true, match => match == reference,
+                () => _service.IsCurrentPositiveComparisonEvidence(result, timeout.Token), source, timeout.Token);
+        }
+
+        void Pin(CandidateEvidenceIdentity identity)
+        {
+            ModelDiscoveryCatalog catalog = _catalog.Load();
+            ModelDiscoveryCandidate item = catalog.Candidates.Single(candidate => candidate.Key == identity.CandidateKey);
+            item.DeclaredSha256 = identity.LocalSha256;
+            item.DeclaredSizeBytes = identity.SizeBytes;
+            _catalog.Save(catalog);
+            ModelDownloadProvenance provenance = ModelDownloadProvenanceManifestStore.Get(_models, identity.ManagedFileName)!;
+            provenance.ExpectedSha256 = identity.LocalSha256;
+            provenance.IntegrityStatus = "verified";
+            provenance.FileLastWriteUtc = File.GetLastWriteTimeUtc(Path.Combine(_models, identity.ManagedFileName));
+            ModelDownloadProvenanceManifestStore.Upsert(_models, identity.ManagedFileName, provenance);
+        }
+    }
+
     private async Task<CandidateUtilityComparisonResult> CompareActive(FakeActiveTextModelIdentitySource source) =>
         await _service.CompareCandidateToActiveReferenceCandidateAsync(UtilityPolicy(), _candidate.Key,
             "model.gguf", Environment(), PerformanceEnvironment(), source, CancellationToken.None);
@@ -2177,11 +2308,13 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         public bool Valid { get; set; } = true;
         public bool ChangeOnSecondRead { get; set; }
         public Action<int>? OnRead { get; set; }
+        public Func<int, CancellationToken, Task>? BeforeReturning { get; init; }
         public async Task<(bool Healthy, string? ActivePath)> ReadAsync(CancellationToken cancellationToken)
         {
             await Task.Yield();
             _reads++;
             OnRead?.Invoke(_reads);
+            if (BeforeReturning is not null) await BeforeReturning(_reads, cancellationToken);
             return (Healthy, ChangeOnSecondRead && _reads > 1 ? Path.Combine(Path.GetTempPath(), "changed.gguf") : path);
         }
         public bool IsSameLiveModel(string activePath, string expectedSha256, bool healthy) => Valid && healthy

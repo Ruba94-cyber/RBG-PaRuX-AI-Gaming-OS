@@ -1,3 +1,9 @@
+## 2026-12-20 — Retire a positive model comparison when its exact evidence changes
+
+An actual-launch positive comparison observes the same bounded scoped ledger after the incumbent identity awaits and again after endpoint recalibration and any optional witness work. A retired or unavailable scope becomes NoWinner, independently of optional speed; unrelated scope and legacy negatives retain existing behavior. Whole Server semantic verification used an unrelated offline JS type-only stub, and the actual Core evidence/store and final publication tests passed 160 versus 153 on unchanged comparable source. Windows, actual processes, inference and promotion remain NOT RUN.
+
+Integration range base `f990eb4`.
+
 ## 2026-12-20 — Confirm only an already committed disabled Corporate enrollment
 
 A short-lived one-use local readback is offered only for the exact submitted enrollment on its original attested Core and installation. It contains no named account or credential data and performs no additional store write, retry, enable or sign-in. Older Core and absent receipts remain honestly unconfirmed. Actual scoped mapped ASP.NET and SQLite passed 72 versus 70 on the exact baseline, with 14 exact view callbacks and 12 transport checks. Real names, passwords, production store, Windows DPAPI/ACL and WinUI remain NOT RUN.

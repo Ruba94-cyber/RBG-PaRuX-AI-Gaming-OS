@@ -13,7 +13,8 @@ internal static class CandidatePairPositivePublication
         CandidateProofIdentity? verifiedReference, string? referencePath, string plannedConfiguration,
         Func<TextLaunchBinding?> readLaunch, Func<long> readRoutingRevision, Func<bool> gamingActive,
         Func<bool> ownsReview, Func<bool> policyCurrent, Func<bool> challengerCurrent,
-        Func<CandidateProofIdentity, bool> referenceCurrent, IActiveTextModelIdentitySource active, CancellationToken ct)
+        Func<CandidateProofIdentity, bool> referenceCurrent, Func<bool> evidenceCurrent,
+        IActiveTextModelIdentitySource active, CancellationToken ct)
     {
         if (reviewedScope is null || response.Disposition != "CandidateMeetsReferenceMargin") return response;
 
@@ -48,6 +49,14 @@ internal static class CandidatePairPositivePublication
                 if (reviewedScope.RoutingRevision != readRoutingRevision())
                     return Refuse("comparison_environment_changed_during_comparison");
                 if (GamingLost()) return Refuse("gaming_active");
+                if (!evidenceCurrent()) return Refuse("comparison_evidence_changed_during_comparison");
+                // The scoped ledger read may take time: retain all existing
+                // terminal guards after that last evidence observation.
+                if (GamingLost()) return Refuse("gaming_active");
+                if (reviewedScope.RoutingRevision != readRoutingRevision())
+                    return Refuse("comparison_environment_changed_during_comparison");
+                if (!ReferenceEquals(reviewedScope.Launch, readLaunch()))
+                    return Refuse("active_runtime_changed_during_comparison");
                 ct.ThrowIfCancellationRequested();
                 return ownsReview() ? response : Refuse("comparison_scope_changed");
             }

@@ -15,12 +15,13 @@ internal sealed record CandidateUtilityComparisonResult(
     string ReasonCode,
     CandidateDecodeSpeedComparison? DecodeSpeed = null)
 {
-    internal CandidateDecodeLedgerWitness? DecodeSpeedLedger { get; init; }
+    internal CandidateComparisonLedgerWitness? DecodeSpeedLedger { get; init; }
+    internal CandidateComparisonLedgerWitness? PositiveEvidenceLedger { get; init; }
     internal CandidateProofIdentity? VerifiedActiveReference { get; init; }
     internal CandidateComparisonEvidenceRecovery? EvidenceRecovery { get; init; }
 }
 
-internal sealed record CandidateDecodeLedgerWitness(
+internal sealed record CandidateComparisonLedgerWitness(
     CandidateEvidenceIdentity Challenger,
     CandidateEvidenceIdentity Incumbent,
     CandidateProofEnvironment Quality,

@@ -42,6 +42,7 @@ public sealed class CandidatePairPositivePublicationTests
     [InlineData("retired_gaming_epoch", "gaming_active")]
     [InlineData("retired_policy", "comparison_policy_changed_during_comparison")]
     [InlineData("retired_challenger", "comparison_reviewed_pin_changed")]
+    [InlineData("retired_ledger", "comparison_evidence_changed_during_comparison")]
     [InlineData("retired_review", "comparison_scope_changed")]
     public async Task Evaluation_retired_while_awaiting_cannot_publish_margin_speed_or_proof(string change, string expected)
     {
@@ -67,6 +68,7 @@ public sealed class CandidatePairPositivePublicationTests
             case "retired_gaming_epoch": fixture.GamingRetired = true; break;
             case "retired_policy": fixture.Policy = false; break;
             case "retired_challenger": fixture.Challenger = false; break;
+            case "retired_ledger": fixture.Evidence = false; break;
             case "retired_review": fixture.Owns = false; break;
         }
         lastExistingAwait.SetResult();
@@ -111,7 +113,7 @@ public sealed class CandidatePairPositivePublicationTests
         internal CandidateProofIdentity? Verified = Reference;
         internal TextLaunchBinding? CurrentLaunch = Launch(PathA, 8);
         internal bool Gaming, GamingRetired, Policy = true, Challenger = true, ReferenceCurrent = true,
-            Live = true, Owns = true;
+            Live = true, Owns = true, Evidence = true;
         internal long RoutingRevision = 3;
         internal string Configuration;
         internal Action? DuringLiveCheck;
@@ -138,7 +140,7 @@ public sealed class CandidatePairPositivePublicationTests
             CandidatePairPositivePublication.AtPublication(response ?? Positive, legacy ? null : _scope,
                 Reference, Verified, PathA, Configuration, () => CurrentLaunch, () => RoutingRevision,
                 () => Gaming, () => Owns, () => Policy, () => Challenger,
-                value => value == Reference && ReferenceCurrent, this, ct);
+                value => value == Reference && ReferenceCurrent, () => Evidence, this, ct);
 
         public Task<(bool Healthy, string? ActivePath)> ReadAsync(CancellationToken cancellationToken) =>
             throw new InvalidOperationException("The final fence never adds a new runtime status read.");
