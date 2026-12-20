@@ -53,6 +53,46 @@ public sealed class RuntimeTokenCountBasisTests
         Assert.Equal(12, measured.Count("retry this text"));
     }
 
+    [Theory]
+    [InlineData("partial")]
+    [InlineData("range")]
+    [InlineData("short-body")]
+    [InlineData("long-body")]
+    [InlineData("ambiguous-length")]
+    public async Task Incomplete_tokenizer_envelopes_do_not_certify_or_cache_an_exact_planning_count(string shape)
+    {
+        using HttpResponseMessage invalid = Tokens(4);
+        int bodyBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(new { tokens = new[] { 0, 1, 2, 3 } }));
+        switch (shape)
+        {
+            case "partial": invalid.StatusCode = HttpStatusCode.PartialContent; break;
+            case "range": invalid.Content.Headers.ContentRange = new(0, bodyBytes - 1, bodyBytes * 2); break;
+            case "short-body": invalid.Content.Headers.ContentLength = bodyBytes + 1; break;
+            case "long-body": invalid.Content.Headers.ContentLength = bodyBytes - 1; break;
+            case "ambiguous-length":
+                Assert.True(invalid.Content.Headers.TryAddWithoutValidation("Content-Length", "20, 20"));
+                break;
+        }
+        int attempts = 0;
+        var handler = new TokenizeHandler(_ => Interlocked.Increment(ref attempts) == 1 ? invalid : Tokens(4));
+        using var http = new HttpClient(handler);
+        var cache = new RecordingTokenCountCache();
+        var counter = new RuntimeTokenCounter(http, cache);
+        string[] input = ["retry this text"];
+
+        var rejected = await counter.PrepareWithBasisAsync(
+            "http://fixture", "model", StableIdentity, input, CancellationToken.None);
+        Assert.Equal(RuntimeTokenCounter.CountBasis.Estimated, rejected.Basis);
+        Assert.Empty(cache.Writes);
+
+        var measured = await counter.PrepareWithBasisAsync(
+            "http://fixture", "model", StableIdentity, input, CancellationToken.None);
+        Assert.Equal(RuntimeTokenCounter.CountBasis.Tokenizer, measured.Basis);
+        Assert.Equal(12, measured.Count(input[0]));
+        Assert.Single(cache.Writes);
+        Assert.Equal(2, handler.Requests);
+    }
+
     [Fact]
     public async Task Partly_estimated_basis_is_returned_on_the_context_window_plan()
     {

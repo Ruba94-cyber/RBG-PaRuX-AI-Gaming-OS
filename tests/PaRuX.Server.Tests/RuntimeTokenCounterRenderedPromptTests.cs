@@ -203,6 +203,45 @@ public sealed class RuntimeTokenCounterRenderedPromptTests
         Assert.False(content.Finished);
     }
 
+    [Theory]
+    [InlineData("partial", false, false)]
+    [InlineData("accepted", false, false)]
+    [InlineData("range", false, false)]
+    [InlineData("raw-range", false, false)]
+    [InlineData("malformed-length", false, false)]
+    [InlineData("repeated-length", false, false)]
+    [InlineData("short-body", true, false)]
+    [InlineData("long-body", true, false)]
+    [InlineData("exact", true, true)]
+    [InlineData("unadvertised", true, true)]
+    public async Task A_rendered_count_requires_a_whole_framed_success(
+        string shape, bool readsBody, bool expectedCount)
+    {
+        const int bodyBytes = 128;
+        using var content = new ChunkedContent(bodyBytes, false);
+        var status = shape switch
+        {
+            "partial" => HttpStatusCode.PartialContent,
+            "accepted" => HttpStatusCode.Accepted,
+            _ => HttpStatusCode.OK
+        };
+        switch (shape)
+        {
+            case "range": content.Headers.ContentRange = new(0, bodyBytes - 1, bodyBytes * 2); break;
+            case "raw-range": Assert.True(content.Headers.TryAddWithoutValidation("Content-Range", "invalid")); break;
+            case "malformed-length": Assert.True(content.Headers.TryAddWithoutValidation("Content-Length", "bad")); break;
+            case "repeated-length":
+                Assert.True(content.Headers.TryAddWithoutValidation("Content-Length", new[] { "128", "128" }));
+                break;
+            case "short-body": content.Headers.ContentLength = bodyBytes + 1; break;
+            case "long-body": content.Headers.ContentLength = bodyBytes - 1; break;
+            case "exact": content.Headers.ContentLength = bodyBytes; break;
+        }
+        using var http = new HttpClient(new ContentHandler(content, status));
+        Assert.Equal(expectedCount ? 321 : (int?)null, await Invoke(new RuntimeTokenCounter(http), CancellationToken.None));
+        Assert.Equal(readsBody ? bodyBytes : 0, content.BytesAttempted);
+    }
+
     [Fact]
     public async Task Declared_large_reply_is_rejected_before_the_content_is_read()
     {
@@ -275,10 +314,10 @@ public sealed class RuntimeTokenCounterRenderedPromptTests
         counter.TryCountRenderedChatPromptAsync(LocalRuntimeService.CurrentManagedProviderEndpoint,
             new JsonObject { ["messages"] = new JsonArray() }, ct);
 
-    private sealed class ContentHandler(HttpContent content) : HttpMessageHandler
+    private sealed class ContentHandler(HttpContent content, HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+            Task.FromResult(new HttpResponseMessage(status) { Content = content });
     }
 
     private sealed class ChunkedContent(int size, bool declared) : HttpContent

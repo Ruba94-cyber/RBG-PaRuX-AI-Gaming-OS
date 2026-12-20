@@ -1,5 +1,7 @@
 ﻿﻿using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
+using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -270,13 +272,15 @@ public sealed class RuntimeTokenCounter
                 static late => late.Dispose()).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             int maximum = (int)Math.Min(MaximumRenderedTokenResponseBytes, _http.MaxResponseContentBufferSize);
-            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > maximum) return null;
+            if (!TryReadWholeCountHeader(response, maximum, out long? declaredLength)) return null;
 
             // Do not ask HttpContent for a string or a stream backed by its full buffered body.
             // Copy directly into a fixed-capacity sink and enforce the cap even without a length.
             using var output = new RenderedCountBuffer(maximum, ct);
             await AwaitRenderedCountAsync(response.Content.CopyToAsync(output, ct), ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
+
+            if (declaredLength is long length && output.Count != length) return null;
 
             // Let HttpContent apply the same charset/BOM rules, only to bytes already inside the cap.
             using var bounded = new ByteArrayContent(output.Buffer, 0, output.Count);
@@ -573,10 +577,11 @@ public sealed class RuntimeTokenCounter
                 request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             int maximum = (int)Math.Min(MaximumTextTokenResponseBytes, _http.MaxResponseContentBufferSize);
-            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > maximum) return 0;
+            if (!TryReadWholeCountHeader(response, maximum, out long? declaredLength)) return 0;
             using var output = new BoundedTextTokenBuffer(maximum, ct);
             await response.Content.CopyToAsync(output, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
+            if (declaredLength is long length && output.Length != length) return 0;
             using var bounded = new ByteArrayContent(output.GetBuffer(), 0, (int)output.Length);
             bounded.Headers.ContentType = response.Content.Headers.ContentType;
             using JsonDocument document = JsonDocument.Parse(await bounded.ReadAsStringAsync(ct).ConfigureAwait(false),
@@ -625,6 +630,28 @@ public sealed class RuntimeTokenCounter
             Write(buffer, offset, count);
             return Task.CompletedTask;
         }
+    }
+
+    private static bool TryReadWholeCountHeader(HttpResponseMessage response, int maximum, out long? length)
+    {
+        length = null;
+        if (response.StatusCode != HttpStatusCode.OK || response.Headers.NonValidated.Contains("Content-Range")
+            || response.Content.Headers.NonValidated.Contains("Content-Range"))
+            return false;
+        if (response.Content.Headers.NonValidated.TryGetValues("Content-Length", out var rawLengths))
+        {
+            if (rawLengths.Count != 1
+                || !long.TryParse(rawLengths.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out long declared))
+                return false;
+            length = declared;
+        }
+        else
+        {
+            // Known-length in-memory content can compute its size even without
+            // a wire header. Chunked/unadvertised bodies remain supported.
+            length = response.Content.Headers.ContentLength;
+        }
+        return length is null || length >= 0 && length <= maximum;
     }
 
     // An HTTP success status is only transport evidence. A contradictory

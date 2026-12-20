@@ -1,3 +1,9 @@
+## 2026-12-20 — Require whole framed llama tokenizer count replies
+
+Actual linked RuntimeTokenCounter, local port projection, rendered reuse and three focused xUnit suites passed 108/108 versus 95/108 on the exact original production baseline. Five previously accepted planning cases could create an exact cache entry and eight rendered cases could report an exact final prompt count despite contradictory framing. Both routes require whole bounded transport; verified unadvertised-length bodies and existing charset handling, estimates and cancellation remain supported. No live process, model, provider or Windows run.
+
+Base `d4bad20`.
+
 ## 2026-12-20 — Keep Playnite return polling passive when Core stops
 
 Actual linked passive transport and established return decisions/wiring passed 93/93 versus 86/93 on the exact original production path. The background return watch no longer starts or recovers Core just to check that Playnite exited. A bounded read from the already authenticated running Core still uses the existing launcher epoch; rejected observations cannot confirm closure. Explicit mode Switch keeps its existing live read; support cleanup, TV launch and controller paths are unchanged. The two host-specific reviewed Switch fixture rows were not part of this harness. Actual Core or Playnite processes, focus, TV, controller and Windows remain NOT RUN.
