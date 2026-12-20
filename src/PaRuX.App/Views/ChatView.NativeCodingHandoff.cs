@@ -1284,6 +1284,32 @@ namespace PaRuX.Views
                 Orientation = Orientation.Horizontal, Spacing = 6, Children = { previousRows, nextRows }
             };
             var rowsView = new ScrollViewer { MaxHeight = 250, Content = records };
+            var rowsLabel = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            var compare = AutoId(new ToggleSwitch
+            {
+                Header = T("Compare saved before and after", "Confronta prima e dopo salvati")
+            }, "Chat_CodingTask_SavedDiff_CompareHunk");
+            TextBlock Side(string id) => AutoId(new TextBlock
+            {
+                IsTextSelectionEnabled = false, TextWrapping = TextWrapping.Wrap, FontFamily = records.FontFamily
+            }, id);
+            var beforeText = Side("Chat_CodingTask_SavedDiff_BeforeHunk");
+            var afterText = Side("Chat_CodingTask_SavedDiff_AfterHunk");
+            var comparisonCaption = AutoId(new TextBlock { TextWrapping = TextWrapping.Wrap },
+                "Chat_CodingTask_SavedDiff_CompareStatus");
+            AutomationProperties.SetLiveSetting(comparisonCaption, AutomationLiveSetting.Polite);
+            var sides = new StackPanel
+            {
+                Spacing = 6,
+                Children =
+                {
+                    new TextBlock { Text = T("Before (old side)", "Prima (lato precedente)") },
+                    beforeText,
+                    new TextBlock { Text = T("After (new side)", "Dopo (lato successivo)") },
+                    afterText
+                }
+            };
+            var comparisonView = new ScrollViewer { MaxHeight = 220, Content = sides };
             var panel = AutoId(new Expander
             {
                 Header = T("Review saved hunks", "Esamina i blocchi salvati"),
@@ -1293,8 +1319,8 @@ namespace PaRuX.Views
                     Spacing = 6,
                     Children =
                     {
-                        summary, hunkButtons, rowButtons,
-                        rowsView
+                        summary, hunkButtons, compare, comparisonCaption, comparisonView,
+                        rowsLabel, rowButtons, rowsView
                     }
                 }
             }, "Chat_CodingTask_SavedDiff_HunkReview");
@@ -1303,8 +1329,38 @@ namespace PaRuX.Views
             bool OwnsPanel()
             {
                 if (ownsVisit()) return true;
+                Render(null, false);
                 retire();
                 return false;
+            }
+
+            void RenderComparison()
+            {
+                // A failed or retired selection must clear both sides rather than retain one old side.
+                beforeText.Text = afterText.Text = comparisonCaption.Text = string.Empty;
+                comparisonView.Visibility = comparisonCaption.Visibility = Visibility.Collapsed;
+                compare.Visibility = current is null ? Visibility.Collapsed : Visibility.Visible;
+                rowsView.Visibility = rowsLabel.Visibility = current is null ? Visibility.Collapsed : Visibility.Visible;
+                previousRows.IsEnabled = current?.HasEarlierRecords == true;
+                nextRows.IsEnabled = current?.HasLaterRecords == true;
+                rowButtons.Visibility = previousRows.IsEnabled || nextRows.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
+                if (!compare.IsOn || current is not { } exact) return;
+
+                comparisonCaption.Visibility = Visibility.Visible;
+                if (snapshot.CompareHunk(exact, fileScope.SelectedIndex) is not { } result)
+                {
+                    comparisonCaption.Text = T("This complete hunk cannot be compared here. The original saved records are still available below.",
+                        "Non è possibile confrontare qui tutto il blocco. Le righe salvate originali restano disponibili sotto.");
+                    return;
+                }
+                beforeText.Text = FormatSavedHunkSide(result.Before);
+                afterText.Text = FormatSavedHunkSide(result.After);
+                comparisonCaption.Text = T("Complete saved hunk, not live files. Each side has its own line numbers and saved line endings.",
+                    "Blocco salvato completo, non file attuali. Ogni lato mantiene i propri numeri e fine riga salvati.");
+                comparisonView.ChangeView(null, 0, null);
+                comparisonView.Visibility = Visibility.Visible;
+                rowsView.Visibility = rowsLabel.Visibility = rowButtons.Visibility = Visibility.Collapsed;
+                previousRows.IsEnabled = nextRows.IsEnabled = false;
             }
 
             void Render(CodingHunkReviewPlanner.SavedDiffHunkReviewPage? page, bool visible)
@@ -1313,14 +1369,11 @@ namespace PaRuX.Views
                 rowsView.ChangeView(null, 0, null);
                 previousHunk.IsEnabled = page?.HasEarlierHunk == true;
                 nextHunk.IsEnabled = page?.HasLaterHunk == true;
-                previousRows.IsEnabled = page?.HasEarlierRecords == true;
-                nextRows.IsEnabled = page?.HasLaterRecords == true;
                 hunkButtons.Visibility = page is { HunkCount: > 1 } ? Visibility.Visible : Visibility.Collapsed;
-                rowButtons.Visibility = page is { } rows && (rows.HasEarlierRecords || rows.HasLaterRecords)
-                    ? Visibility.Visible : Visibility.Collapsed;
                 if (page is null)
                 {
-                    records.Text = string.Empty;
+                    records.Text = rowsLabel.Text = string.Empty;
+                    RenderComparison();
                     summary.Text = !visible ? string.Empty
                         : snapshot.NavigationFiles is not null && fileScope.SelectedIndex <= 0
                             ? T("Choose one file from the saved snapshot.", "Scegli un file dello snapshot salvato.")
@@ -1333,11 +1386,12 @@ namespace PaRuX.Views
                     $"Blocco {page.HunkNumber}/{page.HunkCount} · +{page.Additions} / −{page.Removals} modifiche")
                     + "\n" + T(
                         $"Saved ranges: −{page.OldStart},{page.OldCount} +{page.NewStart},{page.NewCount}",
-                        $"Intervalli salvati: −{page.OldStart},{page.OldCount} +{page.NewStart},{page.NewCount}")
-                    + "\n" + T(
+                        $"Intervalli salvati: −{page.OldStart},{page.OldCount} +{page.NewStart},{page.NewCount}");
+                rowsLabel.Text = T(
                         $"Records {page.FirstRecord}–{page.FirstRecord + page.Rows.Count - 1} of {page.RecordCount}",
                         $"Righe {page.FirstRecord}–{page.FirstRecord + page.Rows.Count - 1} di {page.RecordCount}");
                 records.Text = FormatSavedDiffContext(page.Rows);
+                RenderComparison();
             }
 
             void Reset(bool expanded)
@@ -1354,7 +1408,13 @@ namespace PaRuX.Views
 
             panel.Expanding += (_, _) => Reset(expanded: true);
             panel.Collapsed += (_, _) => Reset(expanded: false);
+            panel.Unloaded += (_, _) => Render(null, false);
             fileScope.SelectionChanged += (_, _) => Reset(panel.IsExpanded);
+            compare.Toggled += (_, _) =>
+            {
+                if (!OwnsPanel() || !panel.IsExpanded) return;
+                RenderComparison();
+            };
             previousHunk.Click += (_, _) => Move(previousHunk, hunk: true, forward: false);
             nextHunk.Click += (_, _) => Move(nextHunk, hunk: true, forward: true);
             previousRows.Click += (_, _) => Move(previousRows, hunk: false, forward: false);
@@ -1362,6 +1422,16 @@ namespace PaRuX.Views
             Render(null, false);
             return panel;
         }
+
+        private static string FormatSavedHunkSide(IReadOnlyList<CodingHunkReviewPlanner.SavedDiffSideLine> rows) =>
+            rows.Count == 0 ? T("No lines on this side of the hunk.", "Nessuna riga su questo lato del blocco.")
+            : string.Join("\n", rows.Select(line =>
+                FormatSavedDiffLineNumber(line.Line) + " | " + line.EscapedSource + "  " + (line.Ending switch
+                {
+                    CodingHunkReviewPlanner.SavedDiffLineEnding.CrLf => @"\r\n",
+                    CodingHunkReviewPlanner.SavedDiffLineEnding.Lf => @"\n",
+                    _ => T("[no final newline]", "[senza fine riga finale]")
+                })));
 
         private static string FormatSavedDiffContext(IReadOnlyList<CodingHunkReviewPlanner.SavedDiffContextLine> entries, bool reportedLines = false) =>
             T("Old line | New line | Saved record", "Vecchia riga | Nuova riga | Riga salvata") + "\n"
@@ -1544,7 +1614,9 @@ namespace PaRuX.Views
                     snapshotContent.Children.Insert(1, searchPanel);
                     snapshotContent.Children.Insert(2, BuildSavedDiffSourceLineLocator(snapshot, fileScope, Current, Retire));
                     snapshotContent.Children.Insert(3, BuildSavedDiffHunkReview(snapshot, fileScope,
-                        () => !hunkReviewClosed && Current(), () => { if (!hunkReviewClosed) Retire(); }));
+                        () => !hunkReviewClosed && Current() && !lifetime.IsCancellationRequested
+                            && PaRuXServerController.TryReadReviewedCoreIdentity() == peer,
+                        () => { if (!hunkReviewClosed) Retire(); }));
                 }
                 if (Current() && !lifetime.IsCancellationRequested
                     && PaRuXServerController.TryReadReviewedCoreIdentity() == peer) await dialog.ShowAsync();

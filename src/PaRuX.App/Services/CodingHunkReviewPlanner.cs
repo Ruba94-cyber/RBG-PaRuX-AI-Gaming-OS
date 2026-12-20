@@ -830,6 +830,11 @@ namespace PaRuX.Services
             internal bool HasLaterRecords => FirstRecord + Rows.Count - 1 < RecordCount;
         }
 
+        internal enum SavedDiffLineEnding { Lf, CrLf, Missing }
+        internal sealed record SavedDiffSideLine(int Line, string EscapedSource, SavedDiffLineEnding Ending);
+        internal sealed record SavedDiffHunkComparison(
+            IReadOnlyList<SavedDiffSideLine> Before, IReadOnlyList<SavedDiffSideLine> After);
+
         internal sealed class SavedDiffSnapshot
         {
             internal const int MaximumSearchResults = 128;
@@ -958,6 +963,44 @@ namespace PaRuX.Services
                 if (forward ? !page.HasLaterRecords : !page.HasEarlierRecords) return null;
                 int offset = current.RecordOffset + (forward ? MaximumHunkReviewRows : -MaximumHunkReviewRows);
                 return PublishHunkReview(current with { RecordOffset = offset });
+            }
+
+            internal const int MaximumComparisonRecords = 48;
+            private const int MaximumComparisonCharacters = 12_000;
+
+            internal SavedDiffHunkComparison? CompareHunk(SavedDiffHunkReviewPage page, int activeFileScope)
+            {
+                if (!_hunkReviewLocations.TryGetValue(page, out var current) || current.FileScope != activeFileScope)
+                    return null;
+                HunkReviewFrame frame = current.FileHunks[current.HunkOffset];
+                if (frame.Rows.Count > MaximumComparisonRecords) return null;
+
+                var before = new List<SavedDiffSideLine>(frame.Hunk.OldCount);
+                var after = new List<SavedDiffSideLine>(frame.Hunk.NewCount);
+                int budget = MaximumComparisonCharacters;
+                foreach (var row in frame.Rows)
+                {
+                    if (EscapeRecord(frame.Hunk.Text.AsSpan(row.Offset, row.Length)) is not { Length: > 0 } readable)
+                        return null;
+                    string source = readable[1..]; // Only the already-admitted Git record marker is removed.
+                    var ending = row.HasNoFinalNewline ? SavedDiffLineEnding.Missing
+                        : frame.Hunk.HasExplicitCrLf ? SavedDiffLineEnding.CrLf : SavedDiffLineEnding.Lf;
+                    if (row.OldLine is int old)
+                    {
+                        budget -= source.Length;
+                        before.Add(new(old, source, ending));
+                    }
+                    if (row.NewLine is int next)
+                    {
+                        budget -= source.Length;
+                        after.Add(new(next, source, ending));
+                    }
+                    if (budget < 0) return null;
+                }
+                // Compare coordinates from each independently admitted side; no
+                // line-to-line correspondence is claimed for a replacement run.
+                return before.Count == frame.Hunk.OldCount && after.Count == frame.Hunk.NewCount
+                    ? new(before.AsReadOnly(), after.AsReadOnly()) : null;
             }
 
             private SavedDiffHunkReviewPage PublishHunkReview(HunkReviewLocation location)

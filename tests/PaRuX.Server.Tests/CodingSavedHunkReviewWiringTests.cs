@@ -23,6 +23,12 @@ public sealed class CodingSavedHunkReviewWiringTests
         Assert.Contains("panel.Collapsed += (_, _) => Reset(expanded: false);", hunk);
         Assert.Contains("current = page;", hunk);
         Assert.Contains("Render(expanded ? snapshot.BeginHunkReview(fileScope.SelectedIndex) : null, expanded);", hunk);
+        Assert.Contains("snapshot.CompareHunk(exact, fileScope.SelectedIndex)", hunk);
+        Assert.Contains("beforeText.Text = afterText.Text = comparisonCaption.Text = string.Empty;", hunk);
+        Assert.Contains("panel.Unloaded += (_, _) => Render(null, false);", hunk);
+        Assert.Contains("if (!OwnsPanel() || !panel.IsExpanded) return;", hunk);
+        Assert.Contains("IsTextSelectionEnabled = false", hunk);
+        Assert.DoesNotContain("Clipboard", hunk);
         Assert.DoesNotContain("Apply", hunk);
         Assert.DoesNotContain("ReadAllText", hunk);
         Assert.DoesNotContain("RunGit", hunk);
@@ -32,6 +38,8 @@ public sealed class CodingSavedHunkReviewWiringTests
         int create = dialog.IndexOf("BuildSavedDiffHunkReview(snapshot, fileScope,", StringComparison.Ordinal);
         Assert.True(check >= 0 && create > check);
         Assert.Contains("dialog.Closed += (_, _) => hunkReviewClosed = true;", dialog[..create]);
-        Assert.Contains("() => !hunkReviewClosed && Current(), () => { if (!hunkReviewClosed) Retire(); }", dialog[create..]);
+        Assert.Contains("() => !hunkReviewClosed && Current() && !lifetime.IsCancellationRequested", dialog[create..]);
+        Assert.Contains("&& PaRuXServerController.TryReadReviewedCoreIdentity() == peer", dialog[create..]);
+        Assert.Contains("() => { if (!hunkReviewClosed) Retire(); }", dialog[create..]);
     }
 }
