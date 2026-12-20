@@ -28,8 +28,16 @@ internal static class GoalResearchScheduleView
 
     internal static GoalResearchScheduleDetails? Read(GoalResearchApprovalStore approvals,
         GoalResearchScheduleStore schedules, string revision) =>
-        approvals.Read(revision) is { } approval
-            ? Details(approval, schedules.Read(revision), approvals.ReadDraftRecipe(revision), schedules.ObjectsDirectory(revision)) : null;
+        ReadForOwnerReview(approvals, schedules, revision)?.Details;
+
+    internal static (GoalResearchScheduleDetails Details, long PolicyRevision)? ReadForOwnerReview(
+        GoalResearchApprovalStore approvals, GoalResearchScheduleStore schedules, string revision)
+    {
+        if (approvals.Read(revision) is not { } approval) return null;
+        var state = schedules.Read(revision);
+        return (Details(approval, state, approvals.ReadDraftRecipe(revision), schedules.ObjectsDirectory(revision)),
+            state?.PolicyRevision ?? 0);
+    }
 
     internal static GoalResearchScheduleDetails? SetEnabled(GoalResearchApprovalStore approvals,
         GoalResearchScheduleStore schedules, string revision, SetGoalResearchScheduleRequest? request)

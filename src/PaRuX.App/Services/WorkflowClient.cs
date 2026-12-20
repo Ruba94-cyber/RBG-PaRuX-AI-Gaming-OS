@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using System.Globalization;
 using System.Collections.Generic;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -100,10 +102,45 @@ namespace PaRuX.Services
             SendReviewedScheduleAsync<GoalResearchScheduleDetails>(peer, HttpMethod.Get,
                 GoalSchedules + "/" + Uri.EscapeDataString(revision), null, ct);
 
-        internal Task<GoalResearchScheduleDetails> SetGoalResearchScheduleReviewedAsync(WorkflowQueueIdentity peer,
-            string revision, SetGoalResearchScheduleRequest request, CancellationToken ct) =>
-            SendReviewedScheduleAsync<GoalResearchScheduleDetails>(peer, HttpMethod.Put,
-                GoalSchedules + "/" + Uri.EscapeDataString(revision), request, ct);
+        internal sealed record GoalResearchPolicyReview(GoalResearchScheduleDetails Details, long? PolicyRevision);
+
+        internal Task<GoalResearchPolicyReview> GetGoalResearchPolicyReviewAsync(WorkflowQueueIdentity peer,
+            string revision, CancellationToken ct) =>
+            SendReviewedScheduleAsync<GoalResearchPolicyReview>(peer, HttpMethod.Get,
+                GoalSchedules + "/" + Uri.EscapeDataString(revision), null, ct,
+                readResponse: async (response, token) =>
+                {
+                    if (response.Headers.NonValidated.Contains("Content-Range") || response.Content.Headers.ContentEncoding.Count != 0)
+                        throw new LocalAiException("The schedule policy review is unavailable.");
+                    var details = await ReviewedAuditHttpBody.ReadAsync<GoalResearchScheduleDetails>(
+                        response, 2 * 1024 * 1024, token).ConfigureAwait(false);
+                    long? verified = null;
+                    if (response.Headers.CacheControl?.NoStore == true
+                        && response.Headers.TryGetValues(ReviewedGoalResearchScheduleChange.RevisionHeader, out var values))
+                    {
+                        string[] header = values.Take(2).ToArray();
+                        if (header is [{ } text] && long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long value)
+                            && value >= 0 && value.ToString(CultureInfo.InvariantCulture) == text)
+                            verified = value;
+                    }
+                    return new(details, verified);
+                });
+
+        internal Task<ReviewedGoalResearchScheduleReceipt> SetGoalResearchScheduleReviewedAsync(WorkflowQueueIdentity peer,
+            string revision, ReviewedGoalResearchScheduleChange request, CancellationToken ct) =>
+            SendReviewedScheduleAsync<ReviewedGoalResearchScheduleReceipt>(peer, HttpMethod.Put,
+                GoalSchedules + "/" + Uri.EscapeDataString(revision) + ReviewedGoalResearchScheduleChange.RouteSuffix,
+                request, ct, maximumResponseBytes: ReviewedGoalResearchScheduleReceipt.MaximumResponseBytes,
+                readResponse: async (response, token) =>
+                {
+                    if (response.Headers.CacheControl?.NoStore != true || response.Headers.NonValidated.Contains("Content-Range")
+                        || response.Content.Headers.ContentEncoding.Count != 0)
+                        throw new LocalAiException("The schedule policy outcome could not be confirmed.");
+                    var result = await ReviewedAuditHttpBody.ReadAsync<ReviewedGoalResearchScheduleReceipt>(response,
+                        ReviewedGoalResearchScheduleReceipt.MaximumResponseBytes, token).ConfigureAwait(false);
+                    return result.Matches(revision, request) ? result
+                        : throw new LocalAiException("The schedule policy outcome could not be confirmed.");
+                });
 
         public Task<RemoteAccessStatus> GetPairedPhonesAsync(CancellationToken ct) =>
             SendAsync<RemoteAccessStatus>(HttpMethod.Get, "/api/v1/remote/status", null, ct);

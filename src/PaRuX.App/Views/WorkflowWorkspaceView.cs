@@ -676,14 +676,15 @@ namespace PaRuX.Views
                 if (!IsCurrentVisit() || selected != ContentDialogResult.Primary || !CanReviewSelection()) return;
                 var selectedApproval = entries[list.SelectedIndex].Approval;
                 var revision = selectedApproval.Revision;
-                GoalResearchScheduleDetails details;
+                WorkflowClient.GoalResearchPolicyReview policy;
                 using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(visitLifetime.Token))
                 {
                     deadline.CancelAfter(TimeSpan.FromSeconds(15));
-                    details = await WorkflowClient.Current.GetGoalResearchScheduleReviewedAsync(reviewPeer, revision, deadline.Token);
+                    policy = await WorkflowClient.Current.GetGoalResearchPolicyReviewAsync(reviewPeer, revision, deadline.Token);
                     deadline.Token.ThrowIfCancellationRequested();
                 }
                 if (!IsCurrentVisit()) return;
+                GoalResearchScheduleDetails details = policy.Details;
                 if (PaRuXServerController.TryReadReviewedCoreIdentity() != reviewPeer
                     || !GoalResearchSavedCollectionPresenter.MatchesReviewedApproval(selectedApproval, details.Overview))
                     throw new InvalidOperationException(T("The reviewed schedule state could not be confirmed.", "Impossibile confermare lo stato della pianificazione selezionata."));
@@ -700,6 +701,9 @@ namespace PaRuX.Views
                 Add(T($"Every {approval.IntervalMinutes} min; up to {approval.Scope.MaxPages} pages.",
                     $"Ogni {approval.IntervalMinutes} min; fino a {approval.Scope.MaxPages} pagine."));
                 Add(ScheduleState(overview));
+                if (policy.PolicyRevision is null)
+                    Add(T("This Core cannot confirm a reviewed schedule change. Pause and Enable are unavailable in this review.",
+                        "Questo Core non può confermare una modifica verificata. Pausa e Attiva non sono disponibili in questa revisione."));
                 if (details.OwnerDraft is { } recipe)
                 {
                     Add(T("Private goal: ", "Obiettivo privato: ") + recipe.PrivateGoal);
@@ -801,6 +805,7 @@ namespace PaRuX.Views
                     Title = T("Review recurring research", "Rivedi la ricerca ricorrente"),
                     Content = new ScrollViewer { Content = panel, MaxHeight = 400 },
                     PrimaryButtonText = overview.Enabled ? T("Pause future runs", "Metti in pausa") : T("Enable schedule", "Attiva pianificazione"),
+                    IsPrimaryButtonEnabled = policy.PolicyRevision.HasValue,
                     SecondaryButtonText = T("Paired phone…", "Telefono associato…"),
                     CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close, XamlRoot = reviewRoot
                 };
@@ -1068,15 +1073,28 @@ namespace PaRuX.Views
                     await ManageGoalSchedulePhoneAsync(approval, overview.LocalDraft);
                     return;
                 }
-                if (action != ContentDialogResult.Primary) return;
-                using var changeDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                if (action != ContentDialogResult.Primary || policy.PolicyRevision is not long observedPolicyRevision) return;
+                using var changeDeadline = CancellationTokenSource.CreateLinkedTokenSource(visitLifetime.Token);
+                changeDeadline.CancelAfter(TimeSpan.FromSeconds(15));
                 bool enable = !overview.Enabled;
-                var saved = await WorkflowClient.Current.SetGoalResearchScheduleReviewedAsync(reviewPeer, revision,
-                    new SetGoalResearchScheduleRequest(enable, ConfirmEnable: enable), changeDeadline.Token);
+                var proposed = new ReviewedGoalResearchScheduleChange(observedPolicyRevision, overview.Enabled,
+                    overview.ActiveRunId, overview.LastSettledRunId, overview.WaitingToResume, overview.StopRequested,
+                    enable, ConfirmEnable: enable);
+                var result = await WorkflowClient.Current.SetGoalResearchScheduleReviewedAsync(reviewPeer, revision,
+                    proposed, changeDeadline.Token);
                 if (!IsCurrentVisit()) return;
-                if (!GoalResearchSavedCollectionPresenter.MatchesAvailableRevision(revision, saved.Overview) || saved.Overview.Enabled != enable)
+                if (!result.Matches(revision, proposed))
                     throw new InvalidOperationException(T("The saved state could not be confirmed.", "Impossibile confermare lo stato salvato."));
-                _status.Text = ScheduleState(saved.Overview);
+                _status.Text = result.Outcome switch
+                {
+                    ReviewedGoalResearchScheduleReceipt.Applied => enable
+                        ? T("Schedule enabled. Existing execution and Stop rules still apply.",
+                            "Pianificazione attivata. Le regole di esecuzione e di stop restano invariate.")
+                        : T("Future runs paused. This did not stop an active run.", "Esecuzioni future in pausa. Nessuna esecuzione in corso è stata fermata."),
+                    ReviewedGoalResearchScheduleReceipt.NoChange => T("No change was needed.", "Non era necessaria alcuna modifica."),
+                    _ => T("The schedule changed after your review. Nothing was changed by this request; reopen Scheduled research.",
+                        "La pianificazione è cambiata dopo la revisione. Questa richiesta non ha modificato nulla: riapri Ricerche pianificate.")
+                };
             }
             catch (Exception)
             {

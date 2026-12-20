@@ -1,3 +1,9 @@
+## 2026-12-20 — Apply only the exact reviewed Scheduled Research policy change
+
+The owner-only reviewed policy command is bound to the exact persisted policy revision, enabled state, active and settled run, parked state and Stop under the existing schedule lease. The result distinguishes accepted, true no-op and changed without mutation. Older Core without the capability remains read-only in this Desktop review; legacy and Android behaviors retain their rules. Actual mapped route and private file store passed 58 checks versus 55 inherited; 14 client and 77 run, Stop and view callbacks passed. Live network, research, model, Windows and Gaming remain NOT RUN.
+
+Integration range base `6b9f79b`.
+
 ## 2026-12-20 — Review and admit exact guided text weights without a Vision projector
 
 The guided public Standard flow presents exact text shards under one attested Core, confirms positive scope on the separate reviewed plan and start, and replans the immutable full tree without queuing a companion. The scoped anonymous transport does not consult the Hub token, and distinct staging and the existing destination lock separate it from legacy partials. The actual Server caller graph compiled with an unrelated offline JS index signature stub; focused replay passed 323 checks versus 288 inherited and seven actual compiled-service inert cases passed including concurrent legacy isolation. Hosted route, live Hugging Face, Windows UI, GPU, actual recommendation and owned model use remain NOT RUN. AUTO remains off.

@@ -161,7 +161,7 @@ public sealed class GoalResearchExactRunWatchTests
         string view = File.ReadAllText(Path.Combine(root.FullName, relative));
         int selected = view.IndexOf("var selectedApproval = entries[list.SelectedIndex].Approval;", StringComparison.Ordinal);
         Assert.True(selected >= 0);
-        int details = view.IndexOf("GetGoalResearchScheduleReviewedAsync(reviewPeer, revision, deadline.Token)", selected, StringComparison.Ordinal);
+        int details = view.IndexOf("GetGoalResearchPolicyReviewAsync(reviewPeer, revision, deadline.Token)", selected, StringComparison.Ordinal);
         int visit = view.IndexOf("if (!IsCurrentVisit()) return;", details, StringComparison.Ordinal);
         int peer = view.IndexOf("PaRuXServerController.TryReadReviewedCoreIdentity() != reviewPeer", visit, StringComparison.Ordinal);
         int approval = view.IndexOf("MatchesReviewedApproval(selectedApproval, details.Overview)", peer, StringComparison.Ordinal);

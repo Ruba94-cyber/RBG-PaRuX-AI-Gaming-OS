@@ -157,8 +157,11 @@ public sealed class GoalResearchStopObservationPresenterTests
         int detailCheck = view.IndexOf("MatchesReviewedApproval(selectedApproval, details.Overview)", StringComparison.Ordinal);
         int controls = view.IndexOf("Title = T(\"Review recurring research", StringComparison.Ordinal);
         int mutation = view.IndexOf("SetGoalResearchScheduleReviewedAsync(reviewPeer, revision,", controls, StringComparison.Ordinal);
-        int confirmation = view.IndexOf("MatchesAvailableRevision(revision, saved.Overview)", mutation, StringComparison.Ordinal);
+        int confirmation = view.IndexOf("result.Matches(revision, proposed)", mutation, StringComparison.Ordinal);
         Assert.True(detailCheck >= 0 && controls > detailCheck && mutation > controls && confirmation > mutation);
+        Assert.Contains("IsPrimaryButtonEnabled = policy.PolicyRevision.HasValue", view[controls..mutation]);
+        Assert.Contains("policy.PolicyRevision is not long observedPolicyRevision", view[controls..mutation]);
+        Assert.Contains("overview.ActiveRunId, overview.LastSettledRunId, overview.WaitingToResume, overview.StopRequested", view[controls..mutation]);
         Assert.Contains("PresentParkedSchedule(overview,", view);
         int poll = view.IndexOf("checkRun.Click +=", StringComparison.Ordinal);
         int retain = view.IndexOf("RetainStopEvidence(stopAttempted, revision, runId, latest)", poll, StringComparison.Ordinal);
@@ -504,7 +507,7 @@ public sealed class GoalResearchStopObservationPresenterTests
         int retire = view.IndexOf("void RetireReview()", method, StringComparison.Ordinal);
         int hook = view.IndexOf("RegisterPropertyChangedCallback(VisibilityProperty", method, StringComparison.Ordinal);
         int listRead = view.IndexOf("await WorkflowClient.Current.ListGoalResearchSchedulesReviewedAsync", method, StringComparison.Ordinal);
-        int firstDetail = view.IndexOf("await WorkflowClient.Current.GetGoalResearchScheduleReviewedAsync", method, StringComparison.Ordinal);
+        int firstDetail = view.IndexOf("await WorkflowClient.Current.GetGoalResearchPolicyReviewAsync", method, StringComparison.Ordinal);
         Assert.True(method >= 0 && retire > method && hook > retire && listRead > hook && firstDetail > listRead && firstDetail < begin);
         Assert.Contains("reviewRetired = true;", view[retire..hook]);
         Assert.Contains("visitLifetime.Cancel();", view[retire..hook]);

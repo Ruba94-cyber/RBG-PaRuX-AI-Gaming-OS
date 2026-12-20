@@ -25,7 +25,8 @@ internal sealed record GoalResearchScheduleState(
     GoalResearchCollectionReceipt? StagedCollection = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchDraftCheckpoint? StagedDraft = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ParkedForAvailability = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchExtractionCheckpoint? StagedExtraction = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchExtractionCheckpoint? StagedExtraction = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long PolicyRevision = 0);
 
 /// <summary>Private recurring schedule and claim journal. A live filesystem lease ties
 /// completion and orphan recovery to the exact run; this store does not dispatch work.</summary>
@@ -95,6 +96,27 @@ internal sealed class GoalResearchScheduleStore
         WithSchedule(revision, create: enabled, (approval, state) =>
             ChangeEnabled(approval, state ?? new(Schema, revision, false, null, null, null), enabled, default));
 
+    internal ReviewedGoalResearchScheduleReceipt SetEnabledReviewed(string revision,
+        ReviewedGoalResearchScheduleChange request, CancellationToken ct)
+    {
+        if (!request.IsValid()) throw new InvalidGoalResearchRequestException("Review the current schedule policy before changing it.");
+        ct.ThrowIfCancellationRequested();
+        return WithSchedule<ReviewedGoalResearchScheduleReceipt>(revision, create: request.Enabled && !request.ObservedEnabled, (approval, state) =>
+        {
+            ct.ThrowIfCancellationRequested();
+            state ??= new(Schema, revision, false, null, null, null);
+            if (state.PolicyRevision != request.ObservedPolicyRevision || state.Enabled != request.ObservedEnabled
+                || state.ActiveRun?.RunId != request.ActiveRunId || state.LastSettledRun?.RunId != request.LastSettledRunId
+                || state.ParkedForAvailability != request.WaitingToResume || state.StopRequestedRunId.HasValue != request.StopRequested)
+                return new(revision, ReviewedGoalResearchScheduleReceipt.ReviewChanged, null, null);
+
+            if (state.Enabled == request.Enabled)
+                return new(revision, ReviewedGoalResearchScheduleReceipt.NoChange, state.Enabled, state.PolicyRevision);
+            var changed = ChangeEnabled(approval, state, request.Enabled, ct);
+            return new(revision, ReviewedGoalResearchScheduleReceipt.Applied, changed.Enabled, changed.PolicyRevision);
+        });
+    }
+
     internal static bool IsDeviceId(string? value) =>
         value is { Length: 32 } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')
         && Guid.TryParseExact(value, "N", out var id) && id != Guid.Empty;
@@ -148,9 +170,11 @@ internal sealed class GoalResearchScheduleStore
     {
         ct.ThrowIfCancellationRequested();
         if (state.Enabled == enabled) return state; // Retrying enable must not move the next due time.
+        if (state.PolicyRevision == long.MaxValue) throw InvalidState();
         var changed = state with
         {
             Enabled = enabled,
+            PolicyRevision = state.PolicyRevision + 1,
             NextDueUtc = enabled ? _clock.GetUtcNow().AddMinutes(approval.IntervalMinutes) : null,
         };
         // Pausing prevents new claims, but does not assert an in-flight run has stopped.
@@ -688,7 +712,7 @@ internal sealed class GoalResearchScheduleStore
         GoalResearchScheduleState? state;
         try { state = JsonSerializer.Deserialize<GoalResearchScheduleState>(bytes); }
         catch (JsonException) { throw InvalidState(); }
-        if (state is null || state.Schema != Schema || state.Revision != revision ||
+        if (state is null || state.Schema != Schema || state.Revision != revision || state.PolicyRevision < 0 ||
             state.Enabled != state.NextDueUtc.HasValue || state.NextDueUtc == default(DateTimeOffset) ||
             state.PairedDeviceId is not null && !IsDeviceId(state.PairedDeviceId) ||
             state.StopRequestedRunId is { } stopId && (stopId == Guid.Empty || stopId != state.ActiveRun?.RunId) ||

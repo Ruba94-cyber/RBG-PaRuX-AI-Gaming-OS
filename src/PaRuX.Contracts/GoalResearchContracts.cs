@@ -66,6 +66,44 @@ public static class GoalResearchCheckpointNames
 /// <summary>Exact revision is taken from the route. An omitted Enabled value is not a pause.</summary>
 public sealed record SetGoalResearchScheduleRequest(bool? Enabled, bool ConfirmEnable);
 
+/// <summary>One Desktop review of the policy and the exact schedule run seen in the dialog.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal sealed record ReviewedGoalResearchScheduleChange(
+    [property: JsonRequired] long ObservedPolicyRevision, [property: JsonRequired] bool ObservedEnabled,
+    [property: JsonRequired] Guid? ActiveRunId, [property: JsonRequired] Guid? LastSettledRunId,
+    [property: JsonRequired] bool WaitingToResume, [property: JsonRequired] bool StopRequested,
+    [property: JsonRequired] bool Enabled, [property: JsonRequired] bool ConfirmEnable)
+{
+    internal const string RevisionHeader = "X-PaRuX-Schedule-Policy-Revision";
+    internal const string RouteSuffix = "/reviewed-policy";
+    internal const int MaximumRequestBytes = 512;
+
+    internal bool IsValid() => ObservedPolicyRevision >= 0
+        && ActiveRunId != Guid.Empty && LastSettledRunId != Guid.Empty
+        && (ActiveRunId is not null || !WaitingToResume && !StopRequested)
+        && ConfirmEnable == Enabled;
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal sealed record ReviewedGoalResearchScheduleReceipt(string Revision, string Outcome, bool? Enabled, long? PolicyRevision)
+{
+    internal const string Applied = "applied";
+    internal const string NoChange = "no-change";
+    internal const string ReviewChanged = "review-changed";
+    internal const int MaximumResponseBytes = 384;
+
+    internal bool Matches(string revision, ReviewedGoalResearchScheduleChange request) =>
+        string.Equals(Revision, revision, StringComparison.Ordinal) && (Outcome switch
+        {
+            Applied => request.Enabled != request.ObservedEnabled && Enabled == request.Enabled
+                && request.ObservedPolicyRevision < long.MaxValue && PolicyRevision == request.ObservedPolicyRevision + 1,
+            NoChange => request.Enabled == request.ObservedEnabled && Enabled == request.Enabled
+                && PolicyRevision == request.ObservedPolicyRevision,
+            ReviewChanged => Enabled is null && PolicyRevision is null,
+            _ => false
+        });
+}
+
 public sealed record GoalResearchSavedCollection(Guid RunId, DateTimeOffset SavedUtc, GoalResearchBatchResult Result);
 
 /// <summary>StlPath is a printable file on the PC; it is sent to the Desktop owner only.</summary>

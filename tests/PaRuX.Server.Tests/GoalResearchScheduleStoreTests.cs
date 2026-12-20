@@ -1,4 +1,12 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using PaRuX.Contracts;
+using PaRuX.Server;
 using PaRuX.Server.Workflow;
 using Xunit;
 
@@ -31,6 +39,149 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
         Assert.Throws<InvalidGoalResearchRequestException>(() => Open().SetEnabled(new string('f', 64), true));
         Assert.True(Open().SetEnabled(approval.Revision, true).Enabled);
         Assert.Null(Open().Read(Approve(120).Revision));
+    }
+
+    [Fact]
+    public void Reviewed_schedule_policy_survives_restart_and_refuses_a_same_boolean_aba()
+    {
+        var approval = Approve();
+        string id = approval.Revision;
+        var store = Open();
+        var legacyRead = GoalResearchScheduleView.ReadForOwnerReview(Approvals, store, id)!.Value;
+        Assert.Equal(0, legacyRead.PolicyRevision);
+        Assert.False(legacyRead.Details.Overview.Enabled);
+        var old = new ReviewedGoalResearchScheduleChange(0, false, null, null, false, false, true, true);
+        Assert.True(store.SetEnabled(id, true).Enabled);
+        Assert.False(Open().SetEnabled(id, false).Enabled);
+        var restarted = Open();
+        var refused = restarted.SetEnabledReviewed(id, old, default);
+        Assert.Equal(ReviewedGoalResearchScheduleReceipt.ReviewChanged, refused.Outcome);
+        Assert.True(refused.Matches(id, old));
+        Assert.False(restarted.Read(id)!.Enabled);
+
+        var current = old with { ObservedPolicyRevision = 2 };
+        var accepted = restarted.SetEnabledReviewed(id, current, default);
+        Assert.Equal(ReviewedGoalResearchScheduleReceipt.Applied, accepted.Outcome);
+        Assert.True(accepted.Matches(id, current));
+        var after = Open().Read(id)!;
+        Assert.Equal(3, after.PolicyRevision);
+        Assert.True(after.Enabled);
+        Assert.Null(after.ActiveRun); // The policy action does not claim or dispatch a run.
+
+        _clock.Now = _clock.Now.AddMinutes(2);
+        var idempotent = current with { ObservedPolicyRevision = 3, ObservedEnabled = true };
+        Assert.Equal(ReviewedGoalResearchScheduleReceipt.NoChange, Open().SetEnabledReviewed(id, idempotent, default).Outcome);
+        Assert.Equal(3, GoalResearchScheduleView.ReadForOwnerReview(Approvals, restarted, id)!.Value.PolicyRevision);
+        Assert.Equal(after.NextDueUtc, Open().Read(id)!.NextDueUtc);
+        Assert.Equal(ReviewedGoalResearchScheduleReceipt.ReviewChanged, restarted.SetEnabledReviewed(id, current, default).Outcome);
+
+        // A pre-upgrade record has no policy field. It remains readable and
+        // its first real policy change starts counting rather than migrating on read.
+        string path = Path.Combine(ScheduleDirectory, id + ".json");
+        var oldWire = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        Assert.True(oldWire.Remove("PolicyRevision"));
+        File.WriteAllText(path, oldWire.ToJsonString());
+        var upgraded = Open().Read(id)!;
+        Assert.True(upgraded.Enabled);
+        Assert.Equal(0, upgraded.PolicyRevision);
+        var pause = new ReviewedGoalResearchScheduleChange(0, true, null, null, false, false, false, false);
+        Assert.Equal(ReviewedGoalResearchScheduleReceipt.Applied, Open().SetEnabledReviewed(id, pause, default).Outcome);
+        Assert.Equal(1, Open().Read(id)!.PolicyRevision);
+    }
+
+    [Fact]
+    public void Reviewed_enable_cannot_inherit_a_parked_run_or_undo_exact_stop_after_restart()
+    {
+        string id = Approvals.ApproveDraft(new(new("public trends", ["one.example.com"], 4), 60, true),
+            new(1, "Fixture draft", 3), true).Revision;
+        var store = Open();
+        store.SetEnabled(id, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        GoalResearchRunClaim parked;
+        var page = new GoalResearchPage("https://one.example.com/example", "Fixture", "Fixture text", false, _clock.Now);
+        using (var run = store.TryClaim(id, allowLocalDraft: true)!)
+        {
+            parked = run.Claim;
+            Assert.True(run.TryStageCollection(new([page], 1, 0, 0, 0)));
+            Assert.True(run.TryParkForAvailability());
+        }
+        store.SetEnabled(id, false);
+        var exact = new ReviewedGoalResearchScheduleChange(2, false, parked.RunId, null, true, false, true, true);
+        Assert.Equal(ReviewedGoalResearchScheduleReceipt.ReviewChanged, Open().SetEnabledReviewed(id,
+            exact with { ActiveRunId = Guid.NewGuid() }, default).Outcome);
+        Assert.Equal(ReviewedGoalResearchScheduleReceipt.ReviewChanged, Open().SetEnabledReviewed(id,
+            exact with { WaitingToResume = false }, default).Outcome);
+        Assert.Null(Open().TryClaim(id, allowLocalDraft: true));
+        Assert.Equal(ReviewedGoalResearchScheduleReceipt.Applied, Open().SetEnabledReviewed(id, exact, default).Outcome);
+        var beforeExecution = Open().Read(id)!;
+        Assert.Equal(parked, beforeExecution.ActiveRun);
+        Assert.True(beforeExecution.ParkedForAvailability);
+        Assert.Equal(page, Assert.Single(beforeExecution.StagedCollection!.Result.Pages));
+        using (var resumed = Open().TryClaim(id, allowLocalDraft: true)!)
+        {
+            Assert.Equal(parked, resumed.Claim);
+            Assert.Equal(page, Assert.Single(resumed.RecoveredCollection!.Pages));
+            Assert.True(resumed.TryParkForAvailability());
+        }
+        Open().SetEnabled(id, false);
+        var reviewed = exact with { ObservedPolicyRevision = 4 };
+        Assert.True(Open().RequestRunStop(id, parked.RunId, null, default));
+        Assert.Equal(ReviewedGoalResearchScheduleReceipt.ReviewChanged, Open().SetEnabledReviewed(id, reviewed, default).Outcome);
+        var persisted = Open().Read(id)!;
+        Assert.Equal(parked.RunId, persisted.StopRequestedRunId);
+        Assert.False(persisted.Enabled);
+        Open().ReconcileInterruptedRun(id, stoppedOnly: true);
+        Assert.Equal(ReviewedGoalResearchScheduleReceipt.ReviewChanged, Open().SetEnabledReviewed(id, reviewed, default).Outcome);
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, Open().Read(id)!.LastOutcome);
+        Assert.Null(Open().TryClaim(id, allowLocalDraft: true));
+    }
+
+    [Fact]
+    public async Task Actual_schedule_policy_route_is_bounded_owner_only_and_returns_scoped_outcomes()
+    {
+        string id = Approve().Revision;
+        var store = Open();
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddSingleton(store);
+        await using var core = builder.Build();
+        core.MapReviewedGoalResearchSchedulePolicy();
+        var endpoint = Assert.Single(((IEndpointRouteBuilder)core).DataSources.SelectMany(s => s.Endpoints).OfType<RouteEndpoint>());
+        Assert.EndsWith("/reviewed-policy", endpoint.RoutePattern.RawText);
+        var command = new ReviewedGoalResearchScheduleChange(0, false, null, null, false, false, true, true);
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        string payload = JsonSerializer.Serialize(command, json);
+        Assert.Equal(403, (await Invoke(payload, localOwner: false)).Status);
+        Assert.Equal(400, (await Invoke(payload.PadRight(513))).Status);
+        Assert.Equal(400, (await Invoke(payload.Replace("\"activeRunId\":null,", ""))).Status);
+        Assert.Equal(400, (await Invoke(payload.Insert(payload.Length - 1, ",\"enabled\":false"))).Status);
+        Assert.Null(store.Read(id));
+
+        var accepted = await Invoke(payload);
+        Assert.Equal(200, accepted.Status);
+        Assert.Equal("no-store", accepted.Cache);
+        var yes = JsonSerializer.Deserialize<ReviewedGoalResearchScheduleReceipt>(accepted.Body, json)!;
+        Assert.True(yes.Matches(id, command));
+        Assert.Equal(ReviewedGoalResearchScheduleReceipt.Applied, yes.Outcome);
+        var stale = JsonSerializer.Deserialize<ReviewedGoalResearchScheduleReceipt>((await Invoke(payload)).Body, json)!;
+        Assert.Equal(ReviewedGoalResearchScheduleReceipt.ReviewChanged, stale.Outcome);
+        Assert.True(stale.Matches(id, command));
+
+        async Task<(int Status, string Body, string Cache)> Invoke(string body, bool localOwner = true)
+        {
+            using var result = new MemoryStream();
+            var ctx = new DefaultHttpContext { RequestServices = core.Services };
+            ctx.Connection.RemoteIpAddress = IPAddress.Loopback;
+            ctx.Items["PaRuXOwner"] = localOwner ? "desktop" : "device:fixture";
+            ctx.Request.Method = HttpMethods.Put;
+            ctx.Request.RouteValues["revision"] = id;
+            ctx.Request.ContentType = "application/json";
+            ctx.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body));
+            ctx.Request.ContentLength = ctx.Request.Body.Length;
+            ctx.Response.Body = result;
+            ctx.SetEndpoint(endpoint);
+            await endpoint.RequestDelegate!(ctx);
+            return (ctx.Response.StatusCode, Encoding.UTF8.GetString(result.ToArray()), ctx.Response.Headers.CacheControl.ToString());
+        }
     }
 
     [Fact]

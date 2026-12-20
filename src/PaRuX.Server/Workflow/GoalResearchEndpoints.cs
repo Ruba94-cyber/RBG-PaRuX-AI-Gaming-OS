@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using PaRuX.Contracts;
 
 namespace PaRuX.Server.Workflow;
@@ -120,8 +122,14 @@ internal static class GoalResearchEndpoints
             (string revision, GoalResearchApprovalStore approvals, GoalResearchScheduleStore schedules, HttpContext context) =>
         {
             context.Response.Headers.CacheControl = "no-store";
-            return ScheduleResponse(() => GoalResearchScheduleView.Read(approvals, schedules, revision) is { } details
-                ? Results.Ok(details) : Results.NotFound());
+            return ScheduleResponse(() =>
+            {
+                if (GoalResearchScheduleView.ReadForOwnerReview(approvals, schedules, revision) is not { } reviewed)
+                    return Results.NotFound();
+                context.Response.Headers[ReviewedGoalResearchScheduleChange.RevisionHeader] =
+                    reviewed.PolicyRevision.ToString(CultureInfo.InvariantCulture);
+                return Results.Ok(reviewed.Details);
+            });
         }).RequireDesktopOwner();
         app.MapPut("/api/v1/workflows/goal-research/schedules/{revision}",
             (string revision, SetGoalResearchScheduleRequest request, GoalResearchApprovalStore approvals,
@@ -131,6 +139,7 @@ internal static class GoalResearchEndpoints
             return ScheduleResponse(() => GoalResearchScheduleView.SetEnabled(approvals, schedules, revision, request) is { } details
                 ? Results.Ok(details) : Results.NotFound());
         }).RequireDesktopOwner();
+        app.MapReviewedGoalResearchSchedulePolicy();
         app.MapPost("/api/v1/workflows/goal-research/schedules/{revision}/stop",
             (string revision, StopGoalResearchRunRequest request, GoalResearchApprovalStore approvals,
                 GoalResearchScheduleStore schedules, HttpContext ctx) =>
@@ -138,6 +147,53 @@ internal static class GoalResearchEndpoints
             ctx.Response.Headers.CacheControl = "no-store";
             return ScheduleResponse(() => RequestStop(approvals, schedules, revision, request.RunId, null, ctx.RequestAborted));
         }).RequireDesktopOwner();
+    }
+
+    internal static void MapReviewedGoalResearchSchedulePolicy(this WebApplication app)
+    {
+        app.MapPut("/api/v1/workflows/goal-research/schedules/{revision}" + ReviewedGoalResearchScheduleChange.RouteSuffix,
+            (string revision, GoalResearchScheduleStore schedules, HttpContext context) =>
+                ChangeReviewedSchedulePolicyAsync(revision, schedules, context)).RequireDesktopOwner()
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(ReviewedGoalResearchScheduleChange.MaximumRequestBytes));
+    }
+
+    private static readonly JsonSerializerOptions SchedulePolicyWire = new(JsonSerializerDefaults.Web)
+    {
+        AllowDuplicateProperties = false,
+        PropertyNameCaseInsensitive = false,
+        MaxDepth = 2
+    };
+
+    private static async Task<IResult> ChangeReviewedSchedulePolicyAsync(string revision,
+        GoalResearchScheduleStore schedules, HttpContext context)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        HttpRequest input = context.Request;
+        CancellationToken ct = context.RequestAborted;
+        const int cap = ReviewedGoalResearchScheduleChange.MaximumRequestBytes;
+        if (!input.HasJsonContentType() || input.ContentLength is <= 0 or > cap) return Results.BadRequest();
+
+        var body = new byte[cap + 1];
+        int length = 0;
+        ReviewedGoalResearchScheduleChange? change;
+        try
+        {
+            while (length < body.Length)
+            {
+                int read = await input.Body.ReadAsync(body.AsMemory(length), ct);
+                if (read == 0) break;
+                length += read;
+            }
+            if (length is 0 or > cap || input.ContentLength is long declared && declared != length)
+                return Results.BadRequest();
+            change = JsonSerializer.Deserialize<ReviewedGoalResearchScheduleChange>(body.AsSpan(0, length), SchedulePolicyWire);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException) { return Results.BadRequest(); }
+        if (change?.IsValid() != true) return Results.BadRequest();
+        if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        ct.ThrowIfCancellationRequested();
+        return ScheduleResponse(() => Results.Ok(schedules.SetEnabledReviewed(revision, change, ct)));
     }
 
     internal const string MobileSchedules = "/api/v2/mobile/research-schedules";
