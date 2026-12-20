@@ -112,6 +112,7 @@ namespace PaRuX.Views
                 ClearInterruptedVideoReview();
             }
             if (_selectedMode == "Gallery" && selected != "Gallery") ++_galleryVideoStartVisit;
+            if (_selectedMode == "Workflows" && selected != "Workflows") RetireLoraSearch();
             if (_selectedMode == "Edit" && selected != "Edit")
             {
                 ++_editVisit;

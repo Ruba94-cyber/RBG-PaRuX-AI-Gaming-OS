@@ -23,6 +23,14 @@ namespace PaRuX.Services
         public const string LoraInstalledList = "Create_Lora_Installed";
         public const string LoraInstallConfirm = "Create_Lora_InstallConfirm";
 
+        internal static bool IsPlainSearchEnter(bool enter, bool handled, bool repeat, bool hasModifiers) =>
+            enter && !handled && !repeat && !hasModifiers;
+
+        internal static bool IsCurrentSearchInput(bool live, long currentModeVisit, long modeVisit,
+            long currentInputVisit, long inputVisit, string currentQuery, string query, bool currentNsfw, bool includeNsfw) =>
+            live && currentModeVisit == modeVisit && currentInputVisit == inputVisit
+            && string.Equals(currentQuery, query, StringComparison.Ordinal) && currentNsfw == includeNsfw;
+
         public static string ImportStatus(bool ok, string? workflowType, int parameterCount,
             IReadOnlyList<string> errors, IReadOnlyList<string> warnings, bool verified)
         {

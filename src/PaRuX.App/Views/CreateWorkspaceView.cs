@@ -139,6 +139,7 @@ namespace PaRuX.Views
             Unloaded += (_, _) =>
             {
                 _createLoaded = false;
+                RetireLoraSearch();
                 ++_videoStartPickerRequest;
                 ++_videoInputVisit;
                 MarkUnfinishedVideoReviewRetired();
@@ -175,6 +176,7 @@ namespace PaRuX.Views
             // Retire pending work without clearing an already selected reference.
             if (Visibility != Visibility.Visible)
             {
+                RetireLoraSearch();
                 ++_videoStartPickerRequest;
                 ++_videoInputVisit;
                 MarkUnfinishedVideoReviewRetired();

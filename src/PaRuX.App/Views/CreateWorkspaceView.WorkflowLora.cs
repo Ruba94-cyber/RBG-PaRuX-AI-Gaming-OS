@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using PaRuX.Contracts;
 using PaRuX.Services;
 using Windows.Storage.Pickers;
@@ -31,6 +32,8 @@ namespace PaRuX.Views
         private readonly ComboBox _importedTemplates = new ComboBox { MinWidth = 260, PlaceholderText = T("Imported workflows", "Workflow importati") };
         private readonly TextBox _importedPrompt = new TextBox { PlaceholderText = T("Prompt (used if the workflow has a prompt setting)", "Prompt (usato se il workflow ha un'impostazione del prompt)"), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 48 };
         private readonly Dictionary<string, (string Type, bool NeedsImage)> _importedInfo = new();
+        private CancellationTokenSource? _activeLoraSearch;
+        private long _loraSearchInputVisit;
         private readonly TextBox _loraSearch = new TextBox { PlaceholderText = T("Search LoRAs on CivitAI", "Cerca LoRA su CivitAI") };
         private readonly CheckBox _loraNsfw = new CheckBox { Content = T("Include NSFW results", "Includi risultati NSFW"), IsChecked = false };
         private readonly StackPanel _loraResults = new StackPanel { Spacing = 6 };
@@ -59,14 +62,15 @@ namespace PaRuX.Views
 
             panel.Children.Add(new TextBlock { Text = T("LoRA", "LoRA"), FontSize = 12, Opacity = 0.72, Margin = new Thickness(0, 8, 0, 0) });
             AutomationProperties.SetAutomationId(_loraSearch, CreateWorkflowLoraPresenter.LoraSearchBox);
+            AutomationProperties.SetName(_loraSearch, T("Search LoRAs on CivitAI", "Cerca LoRA su CivitAI"));
             AutomationProperties.SetAutomationId(_loraResults, CreateWorkflowLoraPresenter.LoraResultList);
             AutomationProperties.SetAutomationId(_loraInstalled, CreateWorkflowLoraPresenter.LoraInstalledList);
             var search = new Button { Content = T("Search", "Cerca") };
             search.Click += async (_, _) => await SearchLorasAsync();
-            _loraSearch.KeyDown += async (_, e) =>
-            {
-                if (e.Key == Windows.System.VirtualKey.Enter) await SearchLorasAsync();
-            };
+            _loraSearch.KeyDown += async (sender, e) => await HandleLoraSearchEnterAsync(sender, e, search);
+            _loraSearch.TextChanged += (_, _) => RetireLoraSearch();
+            _loraNsfw.Checked += (_, _) => RetireLoraSearch();
+            _loraNsfw.Unchecked += (_, _) => RetireLoraSearch();
             panel.Children.Add(_loraSearch);
             panel.Children.Add(_loraNsfw);
             panel.Children.Add(search);
@@ -221,18 +225,63 @@ namespace PaRuX.Views
             catch (Exception) { /* advisory list */ }
         }
 
+        private bool IsLoraWorkspaceLive() => _createLoaded && IsLoaded
+            && Visibility == Visibility.Visible && _selectedMode == "Workflows";
+
+        private bool IsLoraSearchReady() => IsLoraWorkspaceLive() && _activeLoraSearch is null;
+
+        private void RetireLoraSearch()
+        {
+            ++_loraSearchInputVisit;
+            _activeLoraSearch?.Cancel();
+            _loraResults.Children.Clear();
+            _loraStatus.Text = string.Empty;
+        }
+
+        private async Task HandleLoraSearchEnterAsync(object sender, KeyRoutedEventArgs e, Button searchButton)
+        {
+            if (!IsLoraSearchReady() || XamlRoot is not { } root
+                || !ReferenceEquals(sender, _loraSearch) || !_loraSearch.IsLoaded || !_loraSearch.IsEnabled
+                || !ReferenceEquals(_loraSearch.XamlRoot, root) || !ReferenceEquals(FocusManager.GetFocusedElement(root), _loraSearch)
+                || !searchButton.IsLoaded || !searchButton.IsEnabled || !ReferenceEquals(searchButton.XamlRoot, root)
+                || string.IsNullOrWhiteSpace(_loraSearch.Text)) return;
+            static bool Down(Windows.System.VirtualKey key) =>
+                (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+                    & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
+            if (!CreateWorkflowLoraPresenter.IsPlainSearchEnter(e.Key == Windows.System.VirtualKey.Enter,
+                e.Handled, e.KeyStatus.WasKeyDown, Down(Windows.System.VirtualKey.Control)
+                    || Down(Windows.System.VirtualKey.Shift) || Down(Windows.System.VirtualKey.Menu)
+                    || Down(Windows.System.VirtualKey.LeftWindows) || Down(Windows.System.VirtualKey.RightWindows))) return;
+
+            e.Handled = true;
+            await SearchLorasAsync();
+        }
+
         private async Task SearchLorasAsync()
         {
+            if (!IsLoraSearchReady()) return;
+            string q = _loraSearch.Text.Trim();
+            if (q.Length == 0) { _loraStatus.Text = T("Enter a search first.", "Inserisci prima una ricerca."); return; }
+            bool includeNsfw = _loraNsfw.IsChecked == true;
+            // The input epoch also distinguishes an A→B→A sequence within the same mode.
+            long inputVisit = ++_loraSearchInputVisit, modeVisit = _createModeVisit;
+            bool CurrentInput() => CreateWorkflowLoraPresenter.IsCurrentSearchInput(IsLoraWorkspaceLive(),
+                _createModeVisit, modeVisit, _loraSearchInputVisit, inputVisit, _loraSearch.Text.Trim(), q,
+                _loraNsfw.IsChecked == true, includeNsfw);
+
+            using var search = new CancellationTokenSource();
+            _activeLoraSearch = search;
+            bool Current() => ReferenceEquals(_activeLoraSearch, search) && !search.IsCancellationRequested && CurrentInput();
+            string Unavailable() => T("Search failed: the catalogue is not reachable.", "Ricerca non riuscita: il catalogo non è raggiungibile.");
             try
             {
-                string q = _loraSearch.Text.Trim();
-                if (q.Length == 0) { _loraStatus.Text = T("Enter a search first.", "Inserisci prima una ricerca."); return; }
-                _loraStatus.Text = T("Searching…", "Ricerca in corso…");
-                string nsfw = _loraNsfw.IsChecked == true ? "true" : "false";
-                var (ok, page) = await SendAsync(HttpMethod.Get,
-                    "/api/v1/media/loras/search?q=" + Uri.EscapeDataString(q) + "&includeNsfw=" + nsfw, null, CancellationToken.None);
-                if (!ok) { _loraStatus.Text = T("Search failed: ", "Ricerca non riuscita: ") + ErrorOf(page, T("the catalogue is not reachable.", "il catalogo non è raggiungibile.")); return; }
                 _loraResults.Children.Clear();
+                _loraStatus.Text = T("Searching…", "Ricerca in corso…");
+                var (ok, page) = await SendAsync(HttpMethod.Get,
+                    "/api/v1/media/loras/search?q=" + Uri.EscapeDataString(q) + "&includeNsfw=" + (includeNsfw ? "true" : "false"), null, search.Token);
+                if (!Current()) return;
+                if (!ok) { _loraStatus.Text = Unavailable(); return; }
+                var results = new List<StackPanel>();
                 foreach (JsonElement item in page.GetProperty("items").EnumerateArray())
                 {
                     string modelId = item.GetProperty("modelId").GetString() ?? "";
@@ -251,14 +300,23 @@ namespace PaRuX.Views
                         var install = new Button { Content = T("Install…", "Installa…") };
                         string versionId = version.GetProperty("versionId").GetString() ?? "";
                         string fileId = file.GetProperty("fileId").GetString() ?? "";
-                        install.Click += async (_, _) => await InstallLoraAsync(q, modelId, versionId, fileId);
+                        install.Click += async (_, _) =>
+                        {
+                            if (CurrentInput()) await InstallLoraAsync(q, modelId, versionId, fileId);
+                        };
                         line.Children.Add(install);
-                        _loraResults.Children.Add(line);
+                        results.Add(line);
                     }
                 }
+                if (!Current()) return;
+                foreach (StackPanel line in results) _loraResults.Children.Add(line);
                 _loraStatus.Text = _loraResults.Children.Count == 0 ? T("No LoRAs found.", "Nessuna LoRA trovata.") : _loraResults.Children.Count + T(" file(s) found. Nothing is downloaded until you confirm.", " file trovati. Nulla viene scaricato finché non confermi.");
             }
-            catch (Exception ex) { _loraStatus.Text = T("Search failed: ", "Ricerca non riuscita: ") + ex.Message; }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (Current()) _loraStatus.Text = Unavailable();
+            }
+            finally { if (ReferenceEquals(_activeLoraSearch, search)) _activeLoraSearch = null; }
         }
 
         private async Task InstallLoraAsync(string query, string modelId, string versionId, string fileId)
