@@ -1,3 +1,9 @@
+## 2026-12-20 — Preserve incomplete text feed coverage for unidentified rows
+
+Actual linked Hugging Face discovery, catalogue persistence, Trending witness and presentation passed 131/131 versus 126/131 on the exact original provider. Null, missing, aliased, duplicated and undecodable identity fields cannot certify whole Trending coverage despite a verified neighboring model. Valid repeated repository identities still deduplicate and verified empty feeds remain complete. No live publisher, model inference, download or Windows was run.
+
+Base `aab80dd`.
+
 ## 2026-12-20 — Preserve raw Rust declaration names in incremental indexing
 
 Actual linked repository indexing, incremental semantic projection and SQLite graph passed 18/18 versus 15/18 on the exact original baseline. The [Rust Reference](https://doc.rust-lang.org/reference/identifiers.html#raw-identifiers) excludes the r# prefix from the semantic identifier. Saved signatures and physical lines remain exact, malformed raw names cannot become r, and the previous declaration epoch refreshes only Rust inputs without replacing the existing file or ordinary symbol rows. The scoped replay reported dependency version-unification warnings from its fixture assembly references. Rust compiler/LSP, native Windows, and performance tests were not run.

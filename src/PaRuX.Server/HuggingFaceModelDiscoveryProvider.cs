@@ -114,21 +114,30 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
 
                 var seenRepositories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 ModelDiscoveryFetchException? firstDetailFailure = null;
+                bool incompleteFeed = false;
                 int feedPosition = 0;
                 foreach (JsonElement item in feed.RootElement.EnumerateArray().Take(limit))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     feedPosition++;
                     if (ModelDiscoveryIdentity.RepeatsAnyMember(item, ["id"]) || HasNoncanonicalField(item, ["id"]))
+                    {
+                        incompleteFeed = true;
                         continue;
+                    }
                     string? repoId;
                     try { repoId = ReadString(item, "id", 193); }
                     catch (ModelDiscoveryFetchException ex) when (ex.Code == "invalid_unicode")
                     {
-                        // This row cannot name a repository; keep other observations in the feed.
+                        incompleteFeed = true;
                         continue;
                     }
-                    if (!ModelDiscoveryIdentity.IsSafeRepoId(repoId) || !seenRepositories.Add(repoId!)) continue;
+                    if (!ModelDiscoveryIdentity.IsSafeRepoId(repoId))
+                    {
+                        incompleteFeed = true;
+                        continue;
+                    }
+                    if (!seenRepositories.Add(repoId!)) continue;
                     if (!detailsByRepo.TryGetValue(repoId!, out List<ModelDiscoveryCandidate>? repoCandidates))
                     {
                         repoCandidates = new List<ModelDiscoveryCandidate>();
@@ -165,6 +174,9 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 // of an empty cohort. Independently admitted rows still keep their labels.
                 if (repositories.Count == 0 && firstDetailFailure is not null)
                     throw firstDetailFailure;
+                // Keep independently verified rows browseable, but a bounded result with
+                // unidentified positions cannot attest complete coverage of this feed.
+                if (incompleteFeed) unavailableCohorts.Add(label);
                 succeededCohorts++;
             }
             catch (ModelDiscoveryFetchException ex) when (ex.Code is not ("rate_limited" or "redirect_rejected"

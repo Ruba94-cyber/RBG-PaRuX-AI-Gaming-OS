@@ -410,6 +410,43 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
     }
 
     [Theory]
+    [InlineData("null", true)]
+    [InlineData("{}", true)]
+    [InlineData("{\"ID\":\"org/other\"}", true)]
+    [InlineData("{\"id\":\"org/other\",\"id\":\"org/conflict\"}", true)]
+    [InlineData("{\"id\":\"org/\\ud800\"}", true)]
+    [InlineData("{\"id\":\"org/covered\"}", false)]
+    public async Task Unidentified_trending_position_does_not_certify_the_rest_of_the_feed(
+        string firstRow, bool incomplete)
+    {
+        using var online = ModelNetworkPolicy.OverrideForTests(false);
+        var handler = new RecordingHandler(request =>
+            request.RequestUri!.Query.Contains("sort=trendingScore&", StringComparison.Ordinal)
+                ? new HttpResponseMessage(HttpStatusCode.OK)
+                    { Content = new StringContent("[" + firstRow + ",{\"id\":\"org/covered\"}]") }
+                : Reply(request, new() { ["downloads"] = ["org/covered"] }));
+        using var http = new HttpClient(handler);
+        DateTime now = new(2026, 12, 10, 10, 0, 0, DateTimeKind.Utc);
+        var store = new ModelDiscoveryCatalogStore(_directory);
+        var service = new ModelDiscoveryService(new HuggingFaceModelDiscoveryProvider(http), store, () => now)
+            { GroupNoticeRoot = _directory };
+
+        ModelDiscoveryRefreshResult result = await service.RefreshAsync(CancellationToken.None);
+        Assert.Equal("refreshed", result.Outcome);
+        Assert.Equal(incomplete ? "catalogue_feeds_unavailable" : null, result.ReasonCode);
+        Assert.Equal(incomplete ? new List<string> { "trending" } : null, result.UnavailableCohorts);
+        ModelDiscoveryCatalog saved = store.Load();
+        Assert.Equal(incomplete ? new[] { "trending" } : Array.Empty<string>(), saved.UnavailableBroadCohorts);
+        ModelDiscoveryCandidate covered = Assert.Single(saved.Candidates);
+        Assert.Equal("org/covered", covered.RepoId);
+        Assert.Equal("active", covered.Disposition);
+        Assert.Equal(new[] { "popular", "trending" }, covered.DiscoveryCohorts);
+        Assert.Equal(incomplete ? 2 : 1, covered.TrendingFeedPosition);
+        Assert.Equal(incomplete ? null : now, ModelDiscoveryObservation.CurrentBroadObservation(saved, now));
+        Assert.Single(handler.Requests, uri => uri.Contains("blobs=true", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData("unavailable", false, true)]
     [InlineData("malformed", false, true)]
     [InlineData("unavailable", true, false)]
