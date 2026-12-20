@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep the fixed MiniLM check on its exact named Operator session
+
+Exact Desktop callback stand-ins: 12 passed versus 3 on the unchanged base; actual linked in-process ASP.NET routes and protected temporary SQLite with a synthetic file observer: 17 passed. Sign-out remains available during the check. Native Windows, real accounts, actual fixed asset and Corporate readiness: NOT RUN.
+
+Integration range base `d353798`.
+
 ## 2026-12-20 — Preview fixed backup categories from the exact selected held archive
 
 Linked bounded ZIP, matching manifest, local pre/post custody and existing restore decision regressions: 101 passed versus 75 inherited. Additional metadata does not inspect member contents other than the bounded manifest, follow uncertain paths or reopen a replacement. Real Windows file handles, SMB/recall behavior, real archives and actual restore: NOT RUN.

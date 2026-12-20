@@ -1689,6 +1689,41 @@ public sealed partial class CorporateNamedAccountReviewTests
         Assert.Equal(5, vault.ReadOwnerAudit(owner, 10)!.Entries.Count);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_fixed_file_observation_cannot_revalidate_an_exact_session_revoked_after_the_probe(bool signOut)
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        var named = PromoteNamed(vault, sandbox, "Operator Fixture");
+        _ = PromoteNamed(vault, sandbox, "Other Operator");
+        int probes = 0;
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open, mapHumanSignIn: true,
+            observeEmbedding: (_, _) => { probes++; return "present"; });
+
+        string exact = HumanReply(await SignInFromList(app, "Operator Fixture")).Capability!;
+        string sibling = HumanReply(await SignInFromList(app, "Other Operator")).Capability!;
+        var reviewed = EmbeddingReply(await Embedding(app, EmbeddingRequest(exact)));
+        Assert.Equal("present", EmbeddingReply(await Embedding(app, EmbeddingRequest(exact, reviewed.Review))).State);
+        Assert.Equal(1, probes);
+        Assert.Equal("active", HumanReply(await Human(app, SessionCommand("status", exact))).State);
+
+        if (signOut)
+            Assert.Equal("signed-out", HumanReply(await Human(app, SessionCommand("sign-out", exact))).State);
+        else
+            Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Revoke(owner, new(sandbox.InstallationId(), 6),
+                named.Id, named.SessionGeneration).Outcome);
+
+        var retired = HumanReply(await Human(app, SessionCommand("status", exact)));
+        Assert.Equal("unavailable", retired.State);
+        Assert.Null(retired.Capability);
+        Assert.Equal("active", HumanReply(await Human(app, SessionCommand("status", sibling))).State);
+        Assert.Equal(1, probes); // Status never re-reads or claims anything about the fixed file.
+    }
+
     [Fact]
     public async Task A_review_cannot_transfer_to_a_sibling_or_supersede_a_revoked_named_operator()
     {

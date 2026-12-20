@@ -18,17 +18,28 @@ public sealed partial class SettingsView
     {
         var retired = _namedDesktopSession;
         _namedDesktopSession = null;
+        retired?.RetireOperations();
         retired?.CloseHistory?.Invoke();
     }
 
     // Per card and attested peer, never reflected into ordinary settings or app sessions.
     private sealed class NamedDesktopSession(AuditReviewVisit.Read visit, WorkflowQueueIdentity peer, string capability)
     {
+        private readonly CancellationTokenSource _operations = new();
+        internal CancellationToken OperationToken => _operations.Token;
         internal AuditReviewVisit.Read Visit { get; } = visit;
         internal WorkflowQueueIdentity Peer { get; } = peer;
         internal string Capability { get; } = capability;
         internal Action? CloseHistory { get; set; }
         internal bool OperatorHint { get; set; } // Presentation only; Core always checks the live role.
+        internal bool EmbeddingCheckActive { get; set; } // Allows the exact account to sign out while its check is pending.
+
+        internal void RetireOperations()
+        {
+            try { _operations.Cancel(); }
+            catch (AggregateException) { } // A retired UI callback cannot retain the named account card.
+            finally { _operations.Dispose(); }
+        }
     }
 
 
@@ -564,14 +575,21 @@ public sealed partial class SettingsView
     private async Task CheckNamedEmbeddingAssetAsync(Button refresh, TextBlock status, Func<XamlRoot?> visibleRoot,
         Func<bool> owns, NamedDesktopSession session)
     {
-        bool OwnsSession() => owns() && ReferenceEquals(_namedDesktopSession, session) && !session.Visit.Token.IsCancellationRequested;
+        if (!refresh.IsEnabled || !session.OperatorHint || visibleRoot() is not { } root
+            || !owns() || !ReferenceEquals(_namedDesktopSession, session) || session.Visit.Token.IsCancellationRequested)
+            return;
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(session.OperationToken, session.Visit.Token);
+        bool OwnsSession() => !operation.IsCancellationRequested && owns() && session.OperatorHint
+            && ReferenceEquals(_namedDesktopSession, session) && ReferenceEquals(visibleRoot(), root);
         bool Current() => OwnsSession() && PaRuXServerController.TryReadReviewedCoreIdentity() == session.Peer && OwnsSession();
-        if (!refresh.IsEnabled || !session.OperatorHint || visibleRoot() is not { } root || !Current()) return;
+        if (!Current()) return;
         refresh.IsEnabled = false;
+        session.EmbeddingCheckActive = true;
+        status.Text = T("Reviewing the local file check…", "Verifica preliminare del controllo del file locale…");
         try
         {
             var reviewed = await OwnerRecordsClient.Current.ReviewOrRunNamedEmbeddingAssetAtPeerAsync(
-                session.Peer, session.Capability, null, session.Visit.Token);
+                session.Peer, session.Capability, null, operation.Token);
             if (!Current()) return;
             if (reviewed.State != CorporateNamedEmbeddingAssetCheck.Ready || reviewed.Review is not string nonce)
             {
@@ -590,10 +608,47 @@ public sealed partial class SettingsView
                 PrimaryButtonText = T("Run local check", "Esegui controllo locale"),
                 CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
             };
-            if (!Current() || await dialog.ShowAsync() != ContentDialogResult.Primary || !Current()) return;
-            var result = await OwnerRecordsClient.Current.ReviewOrRunNamedEmbeddingAssetAtPeerAsync(
-                session.Peer, session.Capability, nonce, session.Visit.Token);
+            bool showing = false;
+            ContentDialogResult choice;
+            // Both session and visit retirement originate on this Settings UI.
+            using (operation.Token.Register(() =>
+            {
+                if (!showing) return;
+                try { dialog.Hide(); }
+                catch (InvalidOperationException) { } // WinUI may already have retired this root.
+            }))
+            {
+                if (!Current()) return;
+                showing = true;
+                try { choice = await dialog.ShowAsync(); }
+                finally { showing = false; }
+            }
             if (!Current()) return;
+            if (choice != ContentDialogResult.Primary)
+            {
+                status.Text = T("Local file check was not run.", "Il controllo del file locale non è stato eseguito.");
+                return;
+            }
+
+            var result = await OwnerRecordsClient.Current.ReviewOrRunNamedEmbeddingAssetAtPeerAsync(
+                session.Peer, session.Capability, nonce, operation.Token);
+            if (!Current()) return;
+            if (result.State is CorporateNamedEmbeddingAssetCheck.Present or CorporateNamedEmbeddingAssetCheck.Missing
+                or CorporateNamedEmbeddingAssetCheck.Incomplete)
+            {
+                // A fixed-file receipt can arrive after this named grant was retired in Core.
+                // Recheck the exact existing capability once before showing the observation.
+                string active = await OwnerRecordsClient.Current.CheckOrEndNamedHumanAtPeerAsync(session.Peer,
+                    CorporateNamedHumanSignIn.Status, session.Capability, operation.Token);
+                if (!Current()) return;
+                if (active != CorporateNamedHumanSignIn.Active)
+                {
+                    status.Text = T("Named sign-in could not be confirmed after the check. No file result is shown.",
+                        "Login nominativo non confermato dopo il controllo. Nessun esito del file è mostrato.");
+                    return;
+                }
+            }
+
             status.Text = result.State switch
             {
                 CorporateNamedEmbeddingAssetCheck.Present
@@ -613,13 +668,20 @@ public sealed partial class SettingsView
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (OwnsSession())
+            if (Current())
                 status.Text = T("The check could not be confirmed on the same Core. Nothing was retried.",
                     "Impossibile confermare il controllo sullo stesso Core. Nessun nuovo tentativo.");
         }
         finally
         {
-            if (owns() && !session.Visit.Token.IsCancellationRequested) refresh.IsEnabled = true;
+            session.EmbeddingCheckActive = false;
+            if (owns() && !session.Visit.Token.IsCancellationRequested && ReferenceEquals(_namedDesktopSession, session))
+            {
+                if (OwnsSession() && !Current())
+                    status.Text = T("The local Core changed. Review the current named account before trying again.",
+                        "Il Core locale è cambiato. Verifica l’account nominativo attuale prima di riprovare.");
+                refresh.IsEnabled = true;
+            }
         }
     }
 
@@ -628,7 +690,7 @@ public sealed partial class SettingsView
     {
         bool SameVisit() => owns() && !session.Visit.Token.IsCancellationRequested;
         bool Exact() => SameVisit() && ReferenceEquals(_namedDesktopSession, session);
-        if (!refresh.IsEnabled || !Exact()) return;
+        if (!Exact() || (!refresh.IsEnabled && !(end && session.EmbeddingCheckActive))) return;
         refresh.IsEnabled = false;
         if (end)
         {
