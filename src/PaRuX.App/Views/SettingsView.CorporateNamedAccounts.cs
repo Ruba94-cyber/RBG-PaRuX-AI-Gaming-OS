@@ -19,6 +19,7 @@ public sealed partial class SettingsView
         internal AuditReviewVisit.Read Visit { get; } = visit;
         internal WorkflowQueueIdentity Peer { get; } = peer;
         internal string Capability { get; } = capability;
+        internal bool OperatorHint { get; set; } // Presentation only; Core always checks the live role.
     }
 
 
@@ -203,6 +204,13 @@ public sealed partial class SettingsView
                 end.Click += async (_, _) => await CheckOrEndNamedSessionAsync(button, status, Owns, session, end: true,
                     RefreshNamedSessionControls);
                 sessionControls.Children.Add(access);
+                if (session.OperatorHint)
+                {
+                    var history = new Button { Content = T("Review my security history", "Verifica la mia cronologia di sicurezza") };
+                    history.Click += async (_, _) => await ShowOwnNamedSecurityHistoryAsync(button, status, VisibleRoot, Owns,
+                        session, RefreshNamedSessionControls);
+                    sessionControls.Children.Add(history);
+                }
                 sessionControls.Children.Add(check);
                 sessionControls.Children.Add(end);
             }
@@ -337,6 +345,8 @@ public sealed partial class SettingsView
                     $"Account nominativo verificato: {name} · {ItalianRole()}. I permessi nel resto di PaRuX non cambiano.");
                 string EnglishRole() => role == CorporateNamedAccountReview.Viewer ? "Viewer" : "Operator";
                 string ItalianRole() => role == CorporateNamedAccountReview.Viewer ? "Lettore" : "Operatore";
+                session.OperatorHint = role == CorporateNamedAccountReview.Operator;
+                renderSession();
                 return;
             }
             _namedDesktopSession = null;
@@ -349,6 +359,79 @@ public sealed partial class SettingsView
             _namedDesktopSession = null;
             status.Text = T("Your named role could not be verified on the same Core. Nothing was retried.",
                 "Impossibile verificare il ruolo nominativo sullo stesso Core. Nessun nuovo tentativo.");
+            renderSession();
+        }
+        finally
+        {
+            if (owns() && !session.Visit.Token.IsCancellationRequested) refresh.IsEnabled = true;
+        }
+    }
+
+    private async Task ShowOwnNamedSecurityHistoryAsync(Button refresh, TextBlock status, Func<XamlRoot?> visibleRoot,
+        Func<bool> owns, NamedDesktopSession session, Action renderSession)
+    {
+        bool OwnsSession() => owns() && ReferenceEquals(_namedDesktopSession, session) && !session.Visit.Token.IsCancellationRequested;
+        bool OnPeer() => PaRuXServerController.TryReadReviewedCoreIdentity() == session.Peer;
+        if (!refresh.IsEnabled || !session.OperatorHint || visibleRoot() is not { } root || !OwnsSession()) return;
+        refresh.IsEnabled = false;
+        try
+        {
+            if (!OnPeer() || !OwnsSession()) throw new LocalAiException("Named sign-in Core changed.");
+            var history = await OwnerRecordsClient.Current.ReadNamedHumanOwnSecurityHistoryAtPeerAsync(session.Peer,
+                session.Capability, session.Visit.Token);
+            if (!OwnsSession()) return;
+            if (!OnPeer() || !OwnsSession()) throw new LocalAiException("Named sign-in Core changed.");
+            if (!history.IsDisplayable() || history.State != CorporateNamedHumanSecurityHistory.Reviewed)
+            {
+                session.OperatorHint = false;
+                status.Text = T("Your security history could not be verified. Check your current role again.",
+                    "Impossibile verificare la tua cronologia di sicurezza. Controlla di nuovo il tuo ruolo attuale.");
+                renderSession();
+                return;
+            }
+
+            var entries = new StackPanel();
+            entries.Children.Add(new TextBlock
+            {
+                Text = history.Events.Count == 0
+                    ? T("No events for your account in the reviewed window.", "Nessun evento per il tuo account nella finestra verificata.")
+                    : T("Recent security events for your account only. The reviewed window is limited; this is not a complete audit.",
+                        "Eventi di sicurezza recenti del tuo solo account. La finestra verificata è limitata: non è un audit completo."),
+                TextWrapping = TextWrapping.Wrap
+            });
+            foreach (var row in history.Events)
+            {
+                string label = row.Action switch
+                {
+                    CorporateNamedHumanSecurityEvent.Enrolled => T("Account enrolled", "Account creato"),
+                    CorporateNamedHumanSecurityEvent.AccessChanged => T("Saved access changed", "Accesso salvato modificato"),
+                    CorporateNamedHumanSecurityEvent.SessionsRevoked => T("Prior sessions revoked", "Sessioni precedenti revocate"),
+                    _ => T("Credential replaced", "Credenziale sostituita")
+                };
+                entries.Children.Add(Line($"{row.EventUtc.ToLocalTime():g} · {label}"));
+            }
+            var dialog = new ContentDialog
+            {
+                XamlRoot = root, Title = T("My security history", "La mia cronologia di sicurezza"),
+                Content = new ScrollViewer { Content = entries, MaxHeight = 325 },
+                CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close
+            };
+            if (!OnPeer() || !OwnsSession()) return;
+            // Visit retirement originates from this Settings UI. Scrub an open
+            // private dialog as well as preventing a delayed result from opening it.
+            using var retirement = session.Visit.Token.Register(() =>
+            {
+                entries.Children.Clear();
+                dialog.Hide();
+            });
+            if (OnPeer() && OwnsSession()) await dialog.ShowAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!OwnsSession()) return;
+            session.OperatorHint = false;
+            status.Text = T("Your security history could not be verified on the same Core. Nothing was retried.",
+                "Impossibile verificare la cronologia sullo stesso Core. Nessun nuovo tentativo.");
             renderSession();
         }
         finally

@@ -1,3 +1,9 @@
+## 2026-12-20 — Show own security history to named Corporate operators
+
+Actual linked real SQLite, owner-route regressions and Settings callback replays passed 259/259. The named Operator's exact role and generation precede any audit payload opening on this lane. Only that account's safe event labels and UTC times within the bounded retained window are returned. The audit is explicitly not complete, and corruption remains unavailable. Viewer, bare owner transport, stale roles, other accounts and replaced Core/card cannot obtain this projection; the existing full owner audit route is unchanged. No native Windows WinUI, physical ACL/DPAPI, or real account data was used.
+
+Integration range base `8b619b2`.
+
 ## 2026-12-20 — Index C++ inline implementation files
 
 Actual linked SQLite, full and incremental index replay passed 14/14 versus 10/14 on the original code. Exact template and inline file additions, same importer identity, nested-to-root includes, declaration line edits, fresh rebuild parity and deletions were verified for the three allowed suffixes. The legacy and current index otherwise preserve existing guarded topology behavior; no expanded extensionless guesses, automated test command discovery or generic .inc indexing. Native Windows, compiler/LSP and the 50,000-file performance campaign remain NOT RUN.

@@ -240,32 +240,74 @@ internal sealed class CorporateHumanAccountVault
             using var db = OpenExisting();
             using var read = db.BeginTransaction(deferred: true);
             State state = ReadState(db, read);
-            long revision = state.Registry.Revision;
+            var events = ReadVerifiedAuditWindow(db, read, state, limit);
             long first = state.FirstRetainedAuditRevision;
-            using var command = db.CreateCommand();
-            command.Transaction = read;
-            command.CommandText = """
-                SELECT revision, CASE WHEN length(payload) <= $cap THEN payload END
-                FROM owner_audit ORDER BY revision DESC LIMIT $limit;
-                """;
-            command.Parameters.AddWithValue("$limit", limit);
-            command.Parameters.AddWithValue("$cap", MaximumAuditText);
-            using var rows = command.ExecuteReader();
-            var events = new List<CorporateHumanOwnerAudit>();
-            while (rows.Read())
-            {
-                if (rows.IsDBNull(1) || rows.GetInt64(0) != revision - events.Count) return null;
-                string? plain = _protector.Unprotect(AuditPurpose(rows.GetInt64(0)), rows.GetString(1));
-                if (plain is null || JsonSerializer.Deserialize<CorporateHumanOwnerAudit>(plain, Wire) is not { } entry
-                    || entry.Revision != rows.GetInt64(0) || entry.Actor != OwnerActor
-                    || !Enum.IsDefined(entry.Action) || !Enum.IsDefined(entry.Role)
-                    || entry.SessionGeneration < 1 || entry.EventUtc.Offset != TimeSpan.Zero) return null;
-                events.Add(entry);
-            }
-            return Authorized(owner) && events.Count == Math.Min(revision - first + 1, limit)
-                ? new(revision, first, first - 1, events.AsReadOnly()) : null;
+            return Authorized(owner) && events is not null
+                ? new(state.Registry.Revision, first, first - 1, events.AsReadOnly()) : null;
         }
         catch (Exception ex) when (Unavailable(ex)) { return null; }
+    }
+
+    internal CorporateNamedHumanSecurityHistory? ReadNamedOwnSecurityHistory(HttpContext owner, CorporateHumanCredentialWitness identity)
+    {
+        if (!Authorized(owner) || identity.Installation != _installationId || identity.Role != CorporateHumanRole.Operator)
+            return null;
+        try
+        {
+            using var db = OpenExisting();
+            using var read = db.BeginTransaction(deferred: true);
+            State state = ReadState(db, read);
+            // Confirm the authenticated account and its current Operator generation
+            // in the actual audit snapshot before opening any audit event payloads.
+            if (!state.Registry.Accounts.TryGetValue(identity.AccountId, out var current)
+                || !current.Enabled || current.Role != CorporateHumanRole.Operator
+                || current.SessionGeneration != identity.Generation || !Authorized(owner))
+                return null;
+
+            // Inspect at most the newest 100 retained rows. Only the exact human's
+            // records may leave the vault. No count, revision, or timestamp for others.
+            var window = ReadVerifiedAuditWindow(db, read, state, limit: 100);
+            if (window is null || !Authorized(owner)) return null;
+            var own = window.Where(entry => entry.AccountId == identity.AccountId)
+                .Take(CorporateNamedHumanSecurityHistory.MaximumEvents)
+                .Select(entry => new CorporateNamedHumanSecurityEvent(entry.Action switch
+                {
+                    CorporateHumanAuditAction.EnrollDisabled => CorporateNamedHumanSecurityEvent.Enrolled,
+                    CorporateHumanAuditAction.ChangeAccess => CorporateNamedHumanSecurityEvent.AccessChanged,
+                    CorporateHumanAuditAction.RevokeSessions => CorporateNamedHumanSecurityEvent.SessionsRevoked,
+                    CorporateHumanAuditAction.ResetCredential => CorporateNamedHumanSecurityEvent.CredentialReset,
+                    _ => throw NewUnavailable()
+                }, entry.EventUtc)).ToArray();
+            return Authorized(owner) ? new(CorporateNamedHumanSecurityHistory.Reviewed, own) : null;
+        }
+        catch (Exception ex) when (Unavailable(ex)) { return null; }
+    }
+
+    private List<CorporateHumanOwnerAudit>? ReadVerifiedAuditWindow(SqliteConnection db, SqliteTransaction read,
+        State state, int limit)
+    {
+        long revision = state.Registry.Revision, first = state.FirstRetainedAuditRevision;
+        using var command = db.CreateCommand();
+        command.Transaction = read;
+        command.CommandText = """
+            SELECT revision, CASE WHEN length(payload) <= $cap THEN payload END
+            FROM owner_audit ORDER BY revision DESC LIMIT $limit;
+            """;
+        command.Parameters.AddWithValue("$limit", limit);
+        command.Parameters.AddWithValue("$cap", MaximumAuditText);
+        using var rows = command.ExecuteReader();
+        var events = new List<CorporateHumanOwnerAudit>();
+        while (rows.Read())
+        {
+            if (rows.IsDBNull(1) || rows.GetInt64(0) != revision - events.Count) return null;
+            string? plain = _protector.Unprotect(AuditPurpose(rows.GetInt64(0)), rows.GetString(1));
+            if (plain is null || JsonSerializer.Deserialize<CorporateHumanOwnerAudit>(plain, Wire) is not { } entry
+                || entry.Revision != rows.GetInt64(0) || entry.Actor != OwnerActor
+                || !Enum.IsDefined(entry.Action) || !Enum.IsDefined(entry.Role)
+                || entry.SessionGeneration < 1 || entry.EventUtc.Offset != TimeSpan.Zero) return null;
+            events.Add(entry);
+        }
+        return events.Count == Math.Min(revision - first + 1, limit) ? events : null;
     }
 
     internal CorporateHumanVaultResult Enroll(HttpContext owner, CorporateHumanReviewStamp review,

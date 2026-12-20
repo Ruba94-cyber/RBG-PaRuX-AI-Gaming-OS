@@ -20,6 +20,9 @@ internal static class CorporateNamedHumanSignInEndpoints
         MarkPrivate(app.MapPost(CorporateNamedHumanOwnAccess.Route,
             (Func<HttpContext, Task<IResult>>)(context => ReadOwnAccessAsync(context, authority))));
 
+        MarkPrivate(app.MapPost(CorporateNamedHumanSecurityHistory.Route,
+            (Func<HttpContext, Task<IResult>>)(context => ReadOwnSecurityHistoryAsync(context, authority))));
+
         static void MarkPrivate(RouteHandlerBuilder route) => route.AddEndpointFilter((invocation, next) =>
         {
             invocation.HttpContext.Response.Headers.CacheControl = "no-store";
@@ -86,6 +89,19 @@ internal static class CorporateNamedHumanSignInEndpoints
         var current = authority.ReadDesktopOwnAccess(context, own.Capability);
         if (!authority.ObserveOwnerTransportScope(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
         return Results.Ok(current ?? new(CorporateNamedHumanOwnAccess.Unavailable, null, null));
+    }
+
+    private static async Task<IResult> ReadOwnSecurityHistoryAsync(HttpContext context, CorporateHumanSessionAuthority authority)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!authority.ObserveOwnerTransportScope(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        object? request = await ReadExactAsync(context.Request, context.RequestAborted, ownAccess: true);
+        if (!authority.ObserveOwnerTransportScope(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        if (request is not CorporateNamedHumanOwnAccessRequest own) return Results.BadRequest();
+
+        var current = authority.ReadDesktopOwnSecurityHistory(context, own.Capability);
+        if (!authority.ObserveOwnerTransportScope(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        return Results.Ok(current ?? new(CorporateNamedHumanSecurityHistory.Unavailable, []));
     }
 
     private static IResult Reply(string state, string? capability = null) =>

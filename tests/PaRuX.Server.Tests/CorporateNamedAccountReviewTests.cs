@@ -1068,6 +1068,11 @@ public sealed class CorporateNamedAccountReviewTests
         await dispatch(own);
         Assert.Equal(401, own.Response.StatusCode);
         Assert.Equal("no-store", own.Response.Headers.CacheControl.ToString());
+        var history = Principal(null);
+        history.Request.Path = CorporateNamedHumanSecurityHistory.Route;
+        await dispatch(history);
+        Assert.Equal(401, history.Response.StatusCode);
+        Assert.Equal("no-store", history.Response.Headers.CacheControl.ToString());
         var ordinary = Principal(null);
         ordinary.Request.Path = "/api/v2/roles";
         await dispatch(ordinary);
@@ -1417,6 +1422,214 @@ public sealed class CorporateNamedAccountReviewTests
             new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         Assert.True(current.IsDisplayable());
         return current;
+    }
+
+    [Fact]
+    public async Task Operator_receives_only_own_sealed_security_events_while_viewer_and_bare_owner_do_not_read_audit()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        var namedOperator = PromoteNamed(vault, sandbox, "Operator Fixture");
+        var viewer = EnableNamed(vault, sandbox, "Viewer Fixture");
+        string installation = sandbox.InstallationId();
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.ResetCredential(owner,
+            new(installation, 5), namedOperator.Id, namedOperator.SessionGeneration, "synthetic history replacement").Outcome);
+        int reads = 0, auditOpens = 0;
+        var protection = new ObserveNamedAuditRead(sandbox.Protector, () => auditOpens++);
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () =>
+        {
+            reads++;
+            return new(sandbox.Package, sandbox.Server, protection, () => true, () => "fixture-owner");
+        }, mapHumanSignIn: true);
+        string viewerGrant = HumanReply(await SignInFromList(app, "Viewer Fixture")).Capability!;
+        string operatorGrant = HumanReply(await SignInFromList(app, "Operator Fixture", "synthetic history replacement")).Capability!;
+        int before = reads;
+        foreach (string cap in new[] { viewerGrant, new string('A', 64) })
+        {
+            var refusal = HistoryReply(await OwnHistory(app, OwnCommand(cap)));
+            Assert.Equal("unavailable", refusal.State);
+            Assert.Empty(refusal.Events);
+        }
+        Assert.Equal(before, reads); // No vault consultation/metadata for Viewer or bare owner.
+        Assert.Equal(0, auditOpens);
+        var reply = await OwnHistory(app, OwnCommand(operatorGrant));
+        var history = HistoryReply(reply);
+        Assert.Equal("reviewed", history.State);
+        Assert.Equal(new[] { "credential-reset", "access-changed", "access-changed", "enrolled" }, history.Events.Select(row => row.Action));
+        Assert.All(history.Events, row => Assert.Equal(TimeSpan.Zero, row.EventUtc.Offset));
+        Assert.Equal(6, auditOpens); // Existing complete bounded protected window verified, not returned.
+        foreach (string hidden in new[] { "Viewer Fixture", "Operator Fixture", installation, namedOperator.Id, viewer.Id,
+                     viewerGrant, operatorGrant, "revision", "generation", "actor", "synthetic history replacement",
+                     ReadSyntheticVerifier(sandbox, namedOperator.Id) })
+            Assert.DoesNotContain(hidden, reply.Body, StringComparison.OrdinalIgnoreCase);
+        var persisted = vault.ReadOwnerAudit(owner, 10)!;
+        Assert.Equal(6, persisted.Entries.Count);
+        Assert.Contains(persisted.Entries, entry => entry.AccountId == viewer.Id);
+        Assert.DoesNotContain(persisted.Entries, entry => entry.Action == CorporateHumanAuditAction.RevokeSessions);
+    }
+
+    [Fact]
+    public async Task Own_history_is_bounded_and_reports_empty_when_all_own_events_are_older_than_the_reviewed_window()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        var named = PromoteNamed(vault, sandbox, "Operator Fixture");
+        var other = EnableNamed(vault, sandbox, "Other Fixture");
+        string installation = sandbox.InstallationId();
+        long revision = 5, generation = named.SessionGeneration;
+        for (int i = 0; i < 30; i++)
+            Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Revoke(owner, new(installation, revision++),
+                named.Id, generation++).Outcome);
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open, mapHumanSignIn: true);
+        string token = HumanReply(await SignInFromList(app, "Operator Fixture")).Capability!;
+        var bounded = HistoryReply(await OwnHistory(app, OwnCommand(token)));
+        Assert.Equal(CorporateNamedHumanSecurityHistory.MaximumEvents, bounded.Events.Count);
+        Assert.All(bounded.Events, row => Assert.Equal("sessions-revoked", row.Action));
+        generation = other.SessionGeneration;
+        for (int i = 0; i < 101; i++)
+            Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Revoke(owner, new(installation, revision++),
+                other.Id, generation++).Outcome);
+        var noOwnRows = HistoryReply(await OwnHistory(app, OwnCommand(token)));
+        Assert.Equal("reviewed", noOwnRows.State);
+        Assert.Empty(noOwnRows.Events);
+        Assert.Equal(100, vault.ReadOwnerAudit(owner, 100)!.Entries.Count);
+    }
+
+    [Fact]
+    public async Task Demoted_or_revoked_operators_never_open_the_audit_window_via_old_capability()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        var named = PromoteNamed(vault, sandbox, "Operator Fixture");
+        int auditOpens = 0;
+        var protection = new ObserveNamedAuditRead(sandbox.Protector, () => auditOpens++);
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () =>
+            new(sandbox.Package, sandbox.Server, protection, () => true, () => "fixture-owner"), mapHumanSignIn: true);
+        string old = HumanReply(await SignInFromList(app, "Operator Fixture")).Capability!;
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.ChangeAccess(owner, new(sandbox.InstallationId(), 3),
+            named.Id, named.SessionGeneration, CorporateHumanRole.Viewer, true).Outcome);
+        Assert.Equal("unavailable", HistoryReply(await OwnHistory(app, OwnCommand(old))).State);
+        Assert.Equal(0, auditOpens);
+        var current = vault.ReadReviewedAccounts(owner)!.Accounts[named.Id];
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.ChangeAccess(owner, new(sandbox.InstallationId(), 4),
+            named.Id, current.SessionGeneration, CorporateHumanRole.Operator, true).Outcome);
+        Assert.Equal("unavailable", HistoryReply(await OwnHistory(app, OwnCommand(old))).State);
+        string renewed = HumanReply(await SignInFromList(app, "Operator Fixture")).Capability!;
+        current = vault.ReadReviewedAccounts(owner)!.Accounts[named.Id];
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Revoke(owner, new(sandbox.InstallationId(), 5),
+            named.Id, current.SessionGeneration).Outcome);
+        Assert.Equal("unavailable", HistoryReply(await OwnHistory(app, OwnCommand(renewed))).State);
+        Assert.Equal(0, auditOpens);
+    }
+
+    [Fact]
+    public async Task Corrupt_protected_audit_does_not_return_partial_events_or_alter_owner_error()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        _ = PromoteNamed(vault, sandbox, "Operator Fixture");
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open, mapHumanSignIn: true);
+        string token = HumanReply(await SignInFromList(app, "Operator Fixture")).Capability!;
+        using (var db = new Microsoft.Data.Sqlite.SqliteConnection(
+            new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = sandbox.Database, Pooling = false }.ConnectionString))
+        {
+            db.Open();
+            using var update = db.CreateCommand();
+            update.CommandText = "UPDATE owner_audit SET payload = $payload WHERE revision=2";
+            update.Parameters.AddWithValue("$payload", "synthetic invalid sealed audit payload");
+            Assert.Equal(1, update.ExecuteNonQuery());
+        }
+        var unavailable = HistoryReply(await OwnHistory(app, OwnCommand(token)));
+        Assert.Equal("unavailable", unavailable.State);
+        Assert.Empty(unavailable.Events);
+        Assert.Null(vault.ReadOwnerAudit(owner, 10));
+        Assert.Equal("active", HumanReply(await Human(app, SessionCommand("status", token))).State);
+    }
+
+    [Theory]
+    [InlineData("web:fixture", "127.0.0.1", true)]
+    [InlineData("device:fixture", "127.0.0.1", true)]
+    [InlineData("apikey:fixture", "127.0.0.1", true)]
+    [InlineData("desktop", "192.0.2.1", true)]
+    [InlineData("desktop", "127.0.0.1", false)]
+    public async Task Own_history_requires_owner_transport_and_never_uses_ordinary_lanes(string principal, string remote, bool corporate)
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => corporate, () => throw new InvalidOperationException(), mapHumanSignIn: true);
+        var denied = await OwnHistory(app, OwnCommand(new string('F', 64)), Principal(principal, remote));
+        Assert.Equal(403, denied.Status);
+        Assert.Empty(denied.Body);
+        Assert.Equal("no-store", denied.Cache);
+    }
+
+    [Fact]
+    public async Task Own_history_rejects_account_actor_role_or_range_selectors()
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () => throw new InvalidOperationException(), mapHumanSignIn: true);
+        string capability = new string('A', 64);
+        foreach (var untrusted in new[] { JsonSerializer.Serialize(new { capability, actor = "owner" }),
+                     JsonSerializer.Serialize(new { capability, role = "operator" }),
+                     JsonSerializer.Serialize(new { capability, account = "Other Fixture" }),
+                     JsonSerializer.Serialize(new { capability, limit = 100 }), OwnCommand(capability).PadRight(257) })
+        {
+            var response = await OwnHistory(app, untrusted);
+            Assert.Equal(400, response.Status);
+            Assert.Empty(response.Body);
+            Assert.Equal("no-store", response.Cache);
+        }
+    }
+
+    private sealed class ObserveNamedAuditRead(ISecretProtector inner, Action onRead) : ISecretProtector
+    {
+        public string Description => inner.Description;
+        public string Protect(string purpose, string plaintext) => inner.Protect(purpose, plaintext);
+        public string? Unprotect(string purpose, string blob)
+        {
+            if (purpose.Contains(":audit:", StringComparison.Ordinal)) onRead();
+            return inner.Unprotect(purpose, blob);
+        }
+    }
+
+    private static CorporateHumanAccount PromoteNamed(CorporateHumanAccountVault vault, Sandbox sandbox, string name)
+    {
+        var named = EnableNamed(vault, sandbox, name);
+        var owner = Principal("desktop");
+        long revision = vault.ReadReviewedAccounts(owner)!.Revision;
+        var promoted = vault.ChangeAccess(owner, new(sandbox.InstallationId(), revision), named.Id,
+            named.SessionGeneration, CorporateHumanRole.Operator, true);
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, promoted.Outcome);
+        return promoted.Account!;
+    }
+
+    private static async Task<(int Status, string Body, string Cache)> OwnHistory(WebApplication app, string payload,
+        HttpContext? context = null)
+    {
+        context ??= Principal("desktop");
+        var result = await Post(app, CorporateNamedHumanSecurityHistory.Route, payload, context);
+        return (result.Status, result.Body, context.Response.Headers.CacheControl.ToString());
+    }
+
+    private static CorporateNamedHumanSecurityHistory HistoryReply((int Status, string Body, string Cache) reply)
+    {
+        Assert.Equal(200, reply.Status);
+        Assert.Equal("no-store", reply.Cache);
+        using var json = JsonDocument.Parse(reply.Body);
+        Assert.Equal(new[] { "state", "events" }, json.RootElement.EnumerateObject().Select(field => field.Name));
+        foreach (var item in json.RootElement.GetProperty("events").EnumerateArray())
+            Assert.Equal(new[] { "action", "eventUtc" }, item.EnumerateObject().Select(field => field.Name));
+        var history = JsonSerializer.Deserialize<CorporateNamedHumanSecurityHistory>(reply.Body,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Assert.True(history.IsDisplayable());
+        return history;
     }
 
     private static void AssertReview(string body, string expectedState)

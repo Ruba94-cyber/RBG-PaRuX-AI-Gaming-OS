@@ -102,8 +102,13 @@ internal sealed class CorporateHumanSessionAuthority(Func<bool> corporate,
         ReadAtNamedUse(host, ResolveDesktopTransport(host, capability), CorporateHumanRole.Viewer,
             (issuer, identity, current) => issuer.ReadNamedOwnAccess(host, identity, current));
 
+    internal CorporateNamedHumanSecurityHistory? ReadDesktopOwnSecurityHistory(HttpContext host, string capability) =>
+        ReadAtNamedUse(host, ResolveDesktopTransport(host, capability), CorporateHumanRole.Operator,
+            (issuer, identity, current) => issuer.ReadNamedOwnSecurityHistory(host, identity, current), retireOnUnavailable: false);
+
     private T? ReadAtNamedUse<T>(HttpContext host, SessionHandle? handle, CorporateHumanRole required,
-        Func<CorporateHumanInstallationBootstrap, CorporateHumanCredentialWitness, Func<bool>, T?> read) where T : class
+        Func<CorporateHumanInstallationBootstrap, CorporateHumanCredentialWitness, Func<bool>, T?> read,
+        bool retireOnUnavailable = true) where T : class
     {
         if (!Allowed(host) || handle is null || required is not (CorporateHumanRole.Viewer or CorporateHumanRole.Operator))
             return null;
@@ -127,7 +132,10 @@ internal sealed class CorporateHumanSessionAuthority(Func<bool> corporate,
                 && _sessions.TryGetValue(handle, out var latest) && ReferenceEquals(latest, entry);
         }
         if (issuer is not null && read(issuer, entry.Identity, Current) is { } result && Current()) return result;
-        lock (_gate) _sessions.Remove(handle);
+        // A corrupt audit projection must not itself end or alter a human
+        // session; any later action still checks the exact durable witness.
+        if (retireOnUnavailable)
+            lock (_gate) _sessions.Remove(handle);
         return null;
     }
 

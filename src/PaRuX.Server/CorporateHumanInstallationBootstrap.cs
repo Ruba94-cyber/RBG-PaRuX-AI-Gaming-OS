@@ -311,6 +311,18 @@ internal sealed class CorporateHumanInstallationBootstrap
         catch (Exception ex) when (Unavailable(ex)) { return null; }
     }
 
+    internal CorporateNamedHumanSecurityHistory? ReadNamedOwnSecurityHistory(HttpContext owner,
+        CorporateHumanCredentialWitness identity, Func<bool> stillConfigured)
+    {
+        try
+        {
+            var bound = BindNamedVault(owner, stillConfigured);
+            if (bound?.Vault.ReadNamedOwnSecurityHistory(owner, identity) is not { } own) return null;
+            return bound.Vault.IsCurrentNamedHuman(owner, identity) ? own : null;
+        }
+        catch (Exception ex) when (Unavailable(ex)) { return null; }
+    }
+
     internal (EnrollmentReview? Review, bool Duplicate) ReviewEnrollment(HttpContext owner, string displayName, CorporateHumanRole role)
     {
         try
