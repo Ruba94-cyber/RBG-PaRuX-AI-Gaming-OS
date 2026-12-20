@@ -269,6 +269,30 @@ public static class PaRuXCompetitiveTargetFixture
             && result.InconclusiveReason == "configured benchmark target did not return a whole HTTP 200 response";
     }
 
+    public static bool ChecksDeclaredLength(string mode, bool expected)
+    {
+        var content = new ProbeContent(ExactFrames);
+        content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
+        long count = Encoding.UTF8.GetByteCount(ExactFrames);
+        switch (mode)
+        {
+            case "short": content.Headers.ContentLength = count - 1; break;
+            case "long": content.Headers.ContentLength = count + 1; break;
+            case "exact": content.Headers.ContentLength = count; break;
+            case "invalid": content.Headers.TryAddWithoutValidation("Content-Length", "invalid"); break;
+            case "duplicate":
+                content.Headers.TryAddWithoutValidation("Content-Length", new[] { count.ToString(), count.ToString() });
+                break;
+            case "missing": break;
+            default: throw new InvalidOperationException("Unrecognized fixture.");
+        }
+        var result = Invoke(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content });
+        if (expected) return HasComparableReceipt(result);
+        return !result.Success && !result.Comparable && !result.VisibleTimingComplete
+            && result.WinnerCompletionTokens == 0
+            && (mode != "invalid" && mode != "duplicate" || content.Reads == 0);
+    }
+
     public static bool ContentStreamAcquisitionIsBounded()
     {
         var content = new PendingStreamContent();
@@ -341,6 +365,12 @@ $cases = [ordered]@{
     '200 with Content-Range cannot supply a whole benchmark receipt' = [PaRuXCompetitiveTargetFixture]::RefusesNonWholeSuccess(200, $true)
     'success-body stream acquisition cannot outlive the benchmark deadline' = [PaRuXCompetitiveTargetFixture]::ContentStreamAcquisitionIsBounded()
     'a stalled success-body line cannot certify a win' = [PaRuXCompetitiveTargetFixture]::ContentLineReadIsBounded()
+    'body length: short' = [PaRuXCompetitiveTargetFixture]::ChecksDeclaredLength('short', $false)
+    'body length: long' = [PaRuXCompetitiveTargetFixture]::ChecksDeclaredLength('long', $false)
+    'body length: exact' = [PaRuXCompetitiveTargetFixture]::ChecksDeclaredLength('exact', $true)
+    'body length: invalid' = [PaRuXCompetitiveTargetFixture]::ChecksDeclaredLength('invalid', $false)
+    'body length: duplicate' = [PaRuXCompetitiveTargetFixture]::ChecksDeclaredLength('duplicate', $false)
+    'body length: missing' = [PaRuXCompetitiveTargetFixture]::ChecksDeclaredLength('missing', $true)
     'direct exact receipt remains comparable' = [PaRuXCompetitiveTargetFixture]::RetainsDirectReceipt()
     'declared oversized success body is never read' = [PaRuXCompetitiveTargetFixture]::DeclaredOversizeIsNeverRead()
     'unknown-length success remains comparable at the exact byte limit' = [PaRuXCompetitiveTargetFixture]::UnknownLengthHasExactEnd(0)

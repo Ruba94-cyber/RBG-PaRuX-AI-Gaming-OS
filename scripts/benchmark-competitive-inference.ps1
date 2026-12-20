@@ -445,6 +445,7 @@ public static class PaRuXCompetitiveHttpBench
         private int remaining = MaximumResponseBytes;
 
         public ResponseBudgetStream(Stream input) => this.input = input;
+        public int BytesRead => MaximumResponseBytes - remaining;
         public override bool CanRead => true;
         public override bool CanSeek => false;
         public override bool CanWrite => false;
@@ -572,14 +573,24 @@ public static class PaRuXCompetitiveHttpBench
                             return result;
                         }
 
-                        if (response.Content.Headers.ContentLength > MaximumResponseBytes)
+                        long? declaredLength = null;
+                        if (response.Content.Headers.NonValidated.TryGetValues("Content-Length", out var lengths))
+                        {
+                            if (lengths.Count != 1 || !long.TryParse(lengths.Single(),
+                                System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+                                out long length))
+                                throw new InvalidDataException("Invalid benchmark response length.");
+                            declaredLength = length;
+                        }
+                        if (declaredLength > MaximumResponseBytes)
                             throw new ResponseBudgetExceeded();
 
                         // Allow an optional UTF-8 preamble, but never switch encodings
                         // or repair invalid bytes that could corrupt benchmark evidence.
                         using (Stream stream = await response.Content.ReadAsStreamAsync(timeout.Token)
                             .WaitAsync(timeout.Token).ConfigureAwait(false))
-                        using (var reader = new StreamReader(new ResponseBudgetStream(stream),
+                        using (var bounded = new ResponseBudgetStream(stream))
+                        using (var reader = new StreamReader(bounded,
                             new UTF8Encoding(encoderShouldEmitUTF8Identifier: true, throwOnInvalidBytes: true),
                             detectEncodingFromByteOrderMarks: false))
                         {
@@ -610,6 +621,8 @@ public static class PaRuXCompetitiveHttpBench
                                     if (fragment.Groups[1].Value.Length > 0) reasoningObserved = true;
                                 }
                             }
+                            if (declaredLength.HasValue && declaredLength.Value != bounded.BytesRead)
+                                throw new InvalidDataException("Benchmark response length did not match the body.");
                         }
                     }
                 }

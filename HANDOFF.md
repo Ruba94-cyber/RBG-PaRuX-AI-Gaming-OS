@@ -1,3 +1,9 @@
+## 2026-12-20 — Verify declared SSE length before scoring competitive inference
+
+Actual linked PowerShell/C# competitive inference transport passed 34/34 versus 30/34 on the exact original baseline. The cell evidence regression passed 270/270. A valid-looking terminal SSE receipt cannot certify a win if the declared length is contradictory, malformed or duplicated; matching and unknown lengths remain compatible. Inert HTTP only; no live provider, model inference, hardware, competitors or native Windows were exercised.
+
+Base `2f2074a`.
+
 ## 2026-12-20 — Clear finding diff filters without losing the selected block
 
 Actual linked snapshot parsing, finding policy and exact filter event handlers passed 66/66 compared with 64/66 on the exact original baseline. The original dropped a selected block when the synchronous control events rendered an intermediate filter combination. Clear now rebuilds once from the complete reset and preserves the current block; retired views remain unchanged. The event replay used inert controls; WinUI, Git and project files were not exercised.
