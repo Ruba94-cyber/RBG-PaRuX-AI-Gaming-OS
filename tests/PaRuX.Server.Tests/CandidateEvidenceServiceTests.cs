@@ -1111,6 +1111,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData("noncanonical-runtime-tag", "ReviewOnly", "one_meets_policy_for_review")]
     [InlineData("winner", "ReviewOnly", "one_meets_policy_for_review")]
     [InlineData("tie", "NoWinner", "measured_throughput_tied")]
     [InlineData("latency-miss", "NoWinner", "no_unique_policy_qualified_leader")]
@@ -1192,6 +1193,8 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         CandidateUtilityPolicyDefinition policy = GeneralChatUtilityPolicy();
         policy.HardwareFingerprint = quality.HardwareFingerprint;
         policy.BinaryFingerprint = quality.BinaryFingerprint;
+        if (scenario != "noncanonical-runtime-tag")
+            policy.RuntimeFingerprint = quality.RuntimeFingerprint = performance.RuntimeFingerprint = "text-cuda:b12345";
         var identities = new List<CandidateEvidenceIdentity> { challenger, incumbent };
         if (second is not null) identities.Add(second);
         foreach (CandidateEvidenceIdentity identity in identities)
@@ -1428,6 +1431,10 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             selection, fence, CancellationToken.None, ScopeStillCurrent, trending);
         Assert.Equal(disposition, result.Disposition);
         Assert.Equal(reason, result.ReasonCode);
+        if (result.Items.Count == 0 || scenario == "noncanonical-runtime-tag")
+            Assert.Null(result.HistoricalRuntime);
+        else
+            Assert.Equal(new CandidateMeasuredRuntime("text-cuda", 12345), result.HistoricalRuntime);
         if (scenario == "quality-and-performance-gaps")
         {
             Assert.Null(result.ReviewCandidateKey);
@@ -1452,7 +1459,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             return;
         }
         Assert.Null(result.EvidenceRecoveryItems);
-        if (scenario is "winner" or "tie" or "complete-cohort" or "same-cache-fraction" or "trending-match" or "latency-miss" or "stable-adapter")
+        if (scenario is "winner" or "noncanonical-runtime-tag" or "tie" or "complete-cohort" or "same-cache-fraction" or "trending-match" or "latency-miss" or "stable-adapter")
         {
             Assert.Equal(identities.Count, result.Items.Count);
             Assert.Equal(new DateTimeOffset(Now), result.VerifiedUtc);
@@ -1463,8 +1470,10 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             var wire = new JsonSerializerOptions(JsonSerializerDefaults.Web);
             var desktop = Assert.IsType<PaRuX.Services.CandidateMeasuredShortlistRead>(
                 JsonSerializer.Deserialize<PaRuX.Services.CandidateMeasuredShortlistRead>(JsonSerializer.Serialize(result, wire), wire));
-            Assert.Contains("tok/s", PaRuX.Services.ModelDiscoverPolicy.MeasuredShortlistText(
-                desktop, selection, Now, italian: false));
+            string summary = PaRuX.Services.ModelDiscoverPolicy.MeasuredShortlistText(desktop, selection, Now, italian: false);
+            Assert.Contains("tok/s", summary);
+            if (scenario == "noncanonical-runtime-tag") Assert.DoesNotContain("Runtime recorded", summary);
+            else Assert.Contains("Runtime recorded in the text tests: CUDA b12345. This does not verify active runtime compatibility, offload, or Vision support.", summary);
             var older = desktop with { Items = desktop.Items!.Select(row => row with { ReviewedPublisherPin = null }).ToArray() };
             Assert.DoesNotContain("tok/s", PaRuX.Services.ModelDiscoverPolicy.MeasuredShortlistText(
                 older, selection, Now, italian: false));

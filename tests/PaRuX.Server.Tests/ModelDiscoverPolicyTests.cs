@@ -616,6 +616,85 @@ public sealed class ModelDiscoverPolicyTests
     }
 
     [Theory]
+    [InlineData("{\"backend\":\"text-cuda\",\"buildNumber\":12345}", true)]
+    [InlineData("{\"backend\":\"text-vulkan\",\"buildNumber\":12345}", true)]
+    [InlineData("{\"backend\":\"text-cuda\",\"buildNumber\":0}", false)]
+    [InlineData("{\"backend\":\"text-cuda\",\"buildNumber\":1000000000}", false)]
+    [InlineData("{\"backend\":\"text-cuda\",\"buildNumber\":\"12345\"}", false)]
+    [InlineData("{\"backend\":\"text-cuda\",\"buildNumber\":12345,\"buildNumber\":12346}", false)]
+    [InlineData("{\"backend\":\"text-cuda\",\"Backend\":\"text-vulkan\",\"buildNumber\":12345}", false)]
+    [InlineData("{\"backend\":\"text-cuda\",\"buildNumber\":12345,\"path\":\"a path\"}", false)]
+    [InlineData("{\"backend\":\"other-engine\",\"buildNumber\":12345}", false)]
+    [InlineData("null", false)]
+    public void Shortlist_displays_only_bounded_historical_runtime_and_preserves_existing_outcome(string receipt, bool show)
+    {
+        string challenger = new('a', 64), incumbent = new('b', 64);
+        var now = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+        CandidateUtilityComparisonRequest[] selected = [new(challenger, "chosen.gguf")
+        {
+            ReviewedPublisherSha256 = new('1', 64), ReviewedPublisherSizeBytes = 10
+        }];
+        var first = new CandidateMeasuredShortlistRow(challenger, false, 12, now.AddSeconds(-2), true)
+        {
+            ReviewedPublisherPin = CandidateUtilityReviewedPublisherPin.FromRequest(selected[0])
+        };
+        var second = new CandidateMeasuredShortlistRow(incumbent, true, 10, now.AddSeconds(-1), false);
+        using var doc = System.Text.Json.JsonDocument.Parse(receipt);
+        var result = new CandidateMeasuredShortlistRead("ReviewOnly", "one_meets_policy_for_review",
+            [first, second], now, CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion, challenger)
+        {
+            HistoricalRuntime = doc.RootElement.Clone()
+        };
+        string report = ModelDiscoverPolicy.MeasuredShortlistText(result, selected, now, false, out var leader, out bool admitted);
+        Assert.True(admitted);
+        Assert.Equal(challenger, leader);
+        Assert.Contains("12 tok/s", report);
+        Assert.Equal(show, report.Contains("Runtime recorded in the text tests:", StringComparison.Ordinal));
+        if (show) Assert.Contains("does not verify active runtime compatibility, offload, or Vision support", report);
+        Assert.DoesNotContain("Runtime recorded", ModelDiscoverPolicy.MeasuredShortlistText(
+            result with { Items = [first with { ReviewedPublisherPin = null }, second] }, selected, now, false));
+        Assert.DoesNotContain("Runtime recorded", ModelDiscoverPolicy.MeasuredShortlistText(result, selected, now.AddMinutes(3), false));
+    }
+
+    [Theory]
+    [InlineData("whole")]
+    [InlineData("legacy")]
+    [InlineData("partial")]
+    [InlineData("duplicate-envelope")]
+    [InlineData("wrong-length")]
+    public async Task Whole_shortlist_receipt_keeps_historical_runtime_optional_and_refuses_ambiguous_envelopes(string shape)
+    {
+        const string known = """
+        {"disposition":"ReviewOnly","reasonCode":"one_meets_policy_for_review","items":[
+          {"candidateKey":"one","reference":false,"decodeTokensPerSecond":12,"measuredUtc":"2026-12-08T11:59:58Z","meetsPolicyMargin":true,
+           "reviewedPublisherPin":{"sha256":"abc","sizeBytes":10}},
+          {"candidateKey":"two","reference":true,"decodeTokensPerSecond":10,"measuredUtc":"2026-12-08T11:59:59Z","meetsPolicyMargin":false}],
+          "verifiedUtc":"2026-12-08T12:00:00Z","workloadId":"text","workloadVersion":1,"reviewCandidateKey":"one"}
+        """;
+        const string runtime = ""","historicalRuntime":{"backend":"text-cuda","buildNumber":12345}""";
+        string json = known;
+        if (shape != "legacy")
+            json = json[..^1] + runtime + (shape == "duplicate-envelope" ? runtime : string.Empty) + "}";
+        using var response = new System.Net.Http.HttpResponseMessage(shape == "partial"
+            ? System.Net.HttpStatusCode.PartialContent : System.Net.HttpStatusCode.OK)
+        {
+            Content = new System.Net.Http.StringContent(json, System.Text.Encoding.UTF8, "application/json")
+        };
+        if (shape == "wrong-length") response.Content.Headers.ContentLength = 1;
+        Task<CandidateMeasuredShortlistRead> Read() => CandidateManualChatReview.ReadWholeReviewedReplyAsync<CandidateMeasuredShortlistRead>(
+            response, 16 * 1024, "Core did not confirm the measured shortlist.", CancellationToken.None);
+        if (shape == "whole")
+            Assert.Equal(12345, (await Read()).HistoricalRuntime?.GetProperty("buildNumber").GetInt32());
+        else if (shape == "legacy")
+            Assert.Null((await Read()).HistoricalRuntime);
+        else if (shape == "duplicate-envelope")
+            await Assert.ThrowsAsync<System.Text.Json.JsonException>(Read);
+        else
+            await Assert.ThrowsAsync<InvalidDataException>(Read);
+    }
+
+    [Theory]
     [InlineData(120, false, true)]
     [InlineData(121, false, false)]
     [InlineData(30, true, false)]

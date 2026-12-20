@@ -97,6 +97,9 @@ public sealed record CandidateUtilityPolicyConfigurationRequest(
     int? MinimumCompletionLatencyMarginBasisPoints,
     string? QualityProfileId = null);
 
+/// <summary>Historical build used by both matched text-test stages. No runtime or routing authority.</summary>
+public sealed record CandidateMeasuredRuntime(string Backend, int BuildNumber);
+
 /// <summary>Manual request to compare stored evidence for one exact managed Candidate.</summary>
 public sealed record CandidateUtilityComparisonRequest(string CandidateKey, string ManagedFileName)
 {

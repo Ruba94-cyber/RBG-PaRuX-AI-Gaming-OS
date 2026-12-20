@@ -1,3 +1,9 @@
+## 2026-12-20 — Show verified historical runtime builds in measured text results
+
+Linked Core shortlist with real held files and ledger: 59 passed; linked Desktop presentation and bounded reply parser: 352 passed. Added response-only backend/build with no paths, fingerprints or host identifiers. Native WinUI, sockets, deployed runtime, Windows, model execution and GPU: NOT RUN.
+
+Integration range base `5fe4c40`.
+
 ## 2026-12-20 — Check exact staged update files without installing
 
 Linked cache/staging and inert update transport: 94 passed versus 82 inherited baseline; exact desktop callback stand-in: 13 passed. Future installation still re-verifies and requires its separate explicit approval. Native Windows custody/UI, real certificates, UAC, actual MSI and signed installer lifecycle: NOT RUN.

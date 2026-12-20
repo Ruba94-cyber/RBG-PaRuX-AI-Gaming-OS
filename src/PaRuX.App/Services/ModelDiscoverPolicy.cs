@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.Json;
 using PaRuX.Contracts;
 using PaRuX.Intelligence;
 
@@ -245,6 +246,7 @@ public sealed record CandidateMeasuredShortlistRead(string Disposition, string R
     public CandidateComparisonEvidenceRecovery? EvidenceRecovery { get; init; }
     public string? EvidenceRecoveryChallengerKey { get; init; }
     public IReadOnlyList<CandidateShortlistEvidenceGap>? EvidenceRecoveryItems { get; init; }
+    public JsonElement? HistoricalRuntime { get; init; }
 }
 
 /// <summary>
@@ -850,7 +852,36 @@ public static class ModelDiscoverPolicy
         return outcome
             + Text(" Historical decode measurements", " Misure storiche della velocità di generazione")
             + " (" + verified.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture) + "): "
-            + string.Join("; ", rows.Select(Entry)) + "." + noChange;
+            + string.Join("; ", rows.Select(Entry)) + "."
+            + (admitted ? HistoricalShortlistRuntimeText(response.HistoricalRuntime, italian) : string.Empty) + noChange;
+    }
+
+    private static string HistoricalShortlistRuntimeText(JsonElement? evidence, bool italian)
+    {
+        if (evidence is not { ValueKind: JsonValueKind.Object } record) return string.Empty;
+        string? backend = null;
+        int? build = null;
+        try
+        {
+            foreach (JsonProperty property in record.EnumerateObject())
+            {
+                if (property.NameEquals("backend") && backend is null && property.Value.ValueKind == JsonValueKind.String)
+                    backend = property.Value.GetString();
+                else if (property.NameEquals("buildNumber") && build is null
+                    && property.Value.ValueKind == JsonValueKind.Number && property.Value.TryGetInt32(out int number))
+                    build = number;
+                else return string.Empty;
+            }
+        }
+        catch (InvalidOperationException) { return string.Empty; }
+
+        if (build is not (> 0 and <= 999_999_999 and int verifiedBuild) || backend is not ("text-cuda" or "text-vulkan"))
+            return string.Empty;
+        string runtime = (backend == "text-cuda" ? "CUDA" : "Vulkan") + " b"
+            + verifiedBuild.ToString(CultureInfo.InvariantCulture);
+        return (italian ? " Runtime registrato nelle prove di testo: " : " Runtime recorded in the text tests: ") + runtime
+            + (italian ? ". Non verifica la compatibilità del runtime attivo, l’offload o la modalità Vision."
+                : ". This does not verify active runtime compatibility, offload, or Vision support.");
     }
 
     internal static string? ComparisonEvidenceRecoveryText(string reason, CandidateComparisonEvidenceRecovery? evidence,

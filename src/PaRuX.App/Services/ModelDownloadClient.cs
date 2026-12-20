@@ -404,7 +404,9 @@ namespace PaRuX.Services
             DateTimeOffset requestedUtc = DateTimeOffset.UtcNow;
             CandidateMeasuredShortlistRead response = await MediaCheckpointsClient.SendReviewedAsync<CandidateMeasuredShortlistRead>(
                 reviewedCore, "/api/v1/models/candidate-utility/measured-shortlist" + (trending ? "?cohort=trending" : string.Empty),
-                challengers, ct, maximumResponseBytes: 16 * 1024, timeout: TimeSpan.FromSeconds(35)).ConfigureAwait(false);
+                challengers, ct, maximumResponseBytes: 16 * 1024, timeout: TimeSpan.FromSeconds(35),
+                readResponse: (reply, token) => CandidateManualChatReview.ReadWholeReviewedReplyAsync<CandidateMeasuredShortlistRead>(
+                    reply, 16 * 1024, "Core did not confirm the measured shortlist.", token)).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             return PaRuXServerController.TryReadReviewedCoreIdentity() == reviewedCore
                 ? ModelDiscoverPolicy.BindShortlistVerificationToRead(response, requestedUtc, DateTimeOffset.UtcNow)

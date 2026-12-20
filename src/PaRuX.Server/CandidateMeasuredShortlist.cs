@@ -22,6 +22,9 @@ internal sealed record CandidateMeasuredShortlistResult(string Disposition, stri
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<CandidateShortlistEvidenceGap>? EvidenceRecoveryItems { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CandidateMeasuredRuntime? HistoricalRuntime { get; init; }
+
     internal static CandidateMeasuredShortlistResult Refuse(string reason) => new("NoWinner", reason, []);
 
     internal static CandidateMeasuredShortlistResult RefuseWithoutDecode(
@@ -43,6 +46,30 @@ internal sealed record CandidateMeasuredShortlistResult(string Disposition, stri
 internal sealed partial class CandidateEvidenceService
 {
     private const long ShortlistMaximumAggregateBytes = 16L * 1024 * 1024 * 1024;
+
+    internal static CandidateMeasuredRuntime? ReadShortlistHistoricalRuntime(CandidateProofEnvironment quality,
+        CandidateProofEnvironment performance, TextLaunchDescriptor launch, CandidateLaunchHost? host)
+    {
+        if (host is null || host.Backend is not ("text-cuda" or "text-vulkan")
+            || launch.Backend != host.Backend || quality.RuntimeFingerprint != host.RuntimeFingerprint
+            || performance.RuntimeFingerprint != host.RuntimeFingerprint
+            || !CandidateLaunchScope.Check(quality, performance, launch, launch.ModelPath, host).Admissible)
+            return null;
+        string prefix = host.Backend + ":b";
+        if (!host.RuntimeFingerprint.StartsWith(prefix, StringComparison.Ordinal)) return null;
+        ReadOnlySpan<char> digits = host.RuntimeFingerprint.AsSpan(prefix.Length);
+        if (digits.Length is < 1 or > 9 || digits[0] == '0') return null;
+        int build = 0;
+        foreach (char digit in digits)
+        {
+            if (!char.IsAsciiDigit(digit)) return null;
+            build = build * 10 + digit - '0';
+        }
+        // Only a bounded build number and known backend leave this scope. The
+        // fingerprint, binary manifest, host and file identities remain private.
+        return new(host.Backend, build);
+    }
+
 
     internal static bool ValidShortlistSelection(IReadOnlyList<CandidateUtilityComparisonRequest> selection) =>
         selection.Count is 1 or 2
@@ -291,7 +318,10 @@ internal sealed partial class CandidateEvidenceService
                         : !uniqueLeader ? "measured_throughput_tied"
                         : eligible.Length > 1 ? "multiple_policy_qualified" : "no_unique_policy_qualified_leader";
                     return new(review is not null ? "ReviewOnly" : "NoWinner", reason, ordered, verified,
-                        profile.PerformanceWorkloadId, profile.PerformanceWorkloadVersion, review);
+                        profile.PerformanceWorkloadId, profile.PerformanceWorkloadVersion, review)
+                    {
+                        HistoricalRuntime = ReadShortlistHistoricalRuntime(qualityScope, performanceScope, live, host)
+                    };
                 }) ?? CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
             }
             finally { Monitor.Exit(CandidateEvidenceMetadataGate.SyncRoot); }
