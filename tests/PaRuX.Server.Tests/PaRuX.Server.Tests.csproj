@@ -423,6 +423,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ChatImageRegionPixels.cs" Link="Media\ChatImageRegionPixels.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatVideoRangePolicy.cs" Link="Media\ChatVideoRangePolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatVideoNativeCancellation.cs" Link="Media\ChatVideoNativeCancellation.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\StoryClipRecoveryBody.cs" Link="Media\StoryClipRecoveryBody.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\StoryExportBody.cs" Link="Media\StoryExportBody.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModelBadgePresenter.cs" Link="ModelHub\ModelBadgePresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MediaSetupPresenter.cs" Link="Media\MediaSetupPresenter.cs" />

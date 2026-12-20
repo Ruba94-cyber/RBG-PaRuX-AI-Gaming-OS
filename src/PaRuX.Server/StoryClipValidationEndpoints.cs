@@ -23,6 +23,48 @@ internal static class StoryClipValidationEndpoints
         }
     }
 
+    internal static async Task<IResult> Recover(HttpContext context, MediaJobService jobs)
+    {
+        if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return Forbidden();
+        if (!context.Request.HasJsonContentType()) return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+        const int cap = 1024;
+        if (context.Request.ContentLength is > cap) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
+            byte[] body = new byte[cap + 1];
+            int total = await context.Request.Body.ReadAtLeastAsync(body, body.Length, throwOnEndOfStream: false,
+                cancellationToken: deadline.Token);
+            if (total > cap) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+            var request = JsonSerializer.Deserialize<StoryClipRecoveryRequest>(body.AsSpan(0, total),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web)
+                {
+                    AllowDuplicateProperties = false,
+                    PropertyNameCaseInsensitive = false,
+                    UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+                    MaxDepth = 3
+                });
+            if (!StoryClipProvenance.ValidRecovery(request)) return Results.BadRequest();
+            if (await jobs.RecoverStoryClipAsync(request!, deadline.Token) is not { } recovered) return Results.NotFound();
+            context.Response.RegisterForDispose(recovered.Stream);
+            context.Response.Headers["Cache-Control"] = "no-store";
+            context.Response.Headers["X-PaRuX-Story-SHA256"] = recovered.Witness.Sha256;
+            context.Response.Headers["X-PaRuX-Story-Job"] = request!.JobId;
+            context.Response.ContentLength = recovered.Witness.SizeBytes;
+            return Results.Stream(recovered.Stream, recovered.Witness.MediaType);
+        }
+        catch (JsonException) { return Results.BadRequest(); }
+        catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+        {
+            return Results.StatusCode(StatusCodes.Status408RequestTimeout);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
     internal static async Task<IResult> ProvisionRuntime(HttpContext context)
     {
         if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return Forbidden();

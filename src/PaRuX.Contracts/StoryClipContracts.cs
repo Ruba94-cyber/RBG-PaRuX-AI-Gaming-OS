@@ -23,3 +23,9 @@ public sealed record StoryNarratedExportRequest(StoryClipCheckRequest Selection,
     public const int MaximumNarrationBytes = 4 * 1024 * 1024;
     public const int MaximumJsonBytes = 6 * 1024 * 1024;
 }
+
+/// <summary>Recover one completed clip without submitting or restarting a media job.</summary>
+public sealed record StoryClipRecoveryRequest(string ScopeId, string JobId, string RevisionId, string StartImageSha256)
+{
+    public const long MaximumBytes = 128L * 1024 * 1024;
+}

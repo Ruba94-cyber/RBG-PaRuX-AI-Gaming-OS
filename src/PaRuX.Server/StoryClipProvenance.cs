@@ -56,29 +56,95 @@ internal static class StoryClipProvenance
         {
             await using var stream = new FileStream(path!, FileMode.Open, FileAccess.Read, FileShare.Read,
                 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            if (stream.Length != output.SizeBytes) return false;
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            byte[] buffer = new byte[64 * 1024];
-            await stream.ReadExactlyAsync(buffer.AsMemory(0, 12), ct).ConfigureAwait(false);
-            if (!IsVideoHeader(buffer.AsSpan(0, 12), output.MediaType)) return false;
-            hash.AppendData(buffer.AsSpan(0, 12));
-            if (stage != null) await stage.WriteAsync(buffer.AsMemory(0, 12), ct).ConfigureAwait(false);
-            long remaining = output.SizeBytes - 12;
-            while (remaining > 0)
-            {
-                int read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length)), ct).ConfigureAwait(false);
-                if (read == 0) return false;
-                hash.AppendData(buffer.AsSpan(0, read));
-                if (stage != null) await stage.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-                remaining -= read;
-            }
-            return await stream.ReadAsync(buffer.AsMemory(0, 1), ct).ConfigureAwait(false) == 0
-                && CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(output.Sha256));
+            return await VerifyOpenAsync(output, stream, ct, stage).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
         {
             return false;
         }
+    }
+
+    internal static bool ValidRecovery(StoryClipRecoveryRequest? request) => request is not null
+        && IsId(request.ScopeId) && IsId(request.JobId) && IsId(request.RevisionId) && IsHash(request.StartImageSha256);
+
+    internal static StoryCoreOutput? SelectRecovery(IEnumerable<MediaJobRecord> records, StoryClipRecoveryRequest request)
+    {
+        if (!ValidRecovery(request)) return null;
+        MediaJobRecord[] matches = records.Where(row => EqualsId(row.Id, request.JobId)).Take(2).ToArray();
+        if (matches is not [var record] || record.StoryClip?.Output is not { MediaType: "video/mp4" } output
+            || !IsHash(output.Sha256) || output.SizeBytes is < 24 or > StoryClipRecoveryRequest.MaximumBytes
+            || !Matches(record.StoryClip, record.Owner, record.Type, record.Status, request.ScopeId,
+                new(request.JobId, request.RevisionId, request.StartImageSha256, output.Sha256))) return null;
+        return output;
+    }
+
+    internal static async Task<(FileStream Stream, StoryCoreOutput Witness)?> RecoverCurrentAsync(
+        Func<IEnumerable<MediaJobRecord>> readJournal, StoryClipRecoveryRequest request, string outputRoot, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!ValidRecovery(request) || SelectRecovery(readJournal(), request) is not { } witness
+            || await OpenVerifiedRecoveryAsync(witness, outputRoot, ct).ConfigureAwait(false) is not { } stream) return null;
+        bool transfer = false;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            // The held bytes came from the exact selected record. Re-read the durable journal
+            // before transfer so a concurrently replaced or removed receipt cannot be served.
+            if (SelectRecovery(readJournal(), request) != witness) return null;
+            ct.ThrowIfCancellationRequested();
+            transfer = true;
+            return (stream, witness);
+        }
+        finally
+        {
+            if (!transfer) await stream.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    internal static async Task<FileStream?> OpenVerifiedRecoveryAsync(StoryCoreOutput output, string outputRoot, CancellationToken ct)
+    {
+        if (!TryOwnedOutput(output.Path, outputRoot, output.MediaType, out string? path)) return null;
+        FileStream? stream = null;
+        try
+        {
+            stream = new FileStream(path!, FileMode.Open, FileAccess.Read, FileShare.Read,
+                64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (!await VerifyOpenAsync(output, stream, ct, stage: null).ConfigureAwait(false)) return null;
+            stream.Position = 0;
+            FileStream held = stream;
+            stream = null;
+            return held;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+        finally
+        {
+            if (stream is not null) await stream.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<bool> VerifyOpenAsync(StoryCoreOutput output, FileStream stream, CancellationToken ct, Stream? stage)
+    {
+        if (stream.Length != output.SizeBytes) return false;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer = new byte[64 * 1024];
+        await stream.ReadExactlyAsync(buffer.AsMemory(0, 12), ct).ConfigureAwait(false);
+        if (!IsVideoHeader(buffer.AsSpan(0, 12), output.MediaType)) return false;
+        hash.AppendData(buffer.AsSpan(0, 12));
+        if (stage != null) await stage.WriteAsync(buffer.AsMemory(0, 12), ct).ConfigureAwait(false);
+        long remaining = output.SizeBytes - 12;
+        while (remaining > 0)
+        {
+            int read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length)), ct).ConfigureAwait(false);
+            if (read == 0) return false;
+            hash.AppendData(buffer.AsSpan(0, read));
+            if (stage != null) await stage.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+            remaining -= read;
+        }
+        return await stream.ReadAsync(buffer.AsMemory(0, 1), ct).ConfigureAwait(false) == 0
+            && CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(output.Sha256));
     }
 
     internal static bool EqualsId(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);

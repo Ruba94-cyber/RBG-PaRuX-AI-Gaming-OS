@@ -554,10 +554,10 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
         internal static TrackedStoryboardClipCommit? SaveTrackedStoryboardClip(Conversation owner,
             NamedStoryboardCheckpoint checkpoint, ChatCharacterReferencePolicy.Storyboard board,
             string requestId, string replyId, string jobId, long imageLimit, ChatAttachment clip, string digest,
-            string description, Func<bool> ownsVisit)
+            string description, Func<bool> ownsVisit, bool recovering = false)
         {
-            bool ExactTail(Conversation chat) => ChatCharacterReferencePolicy.IsRunningOwnedStoryboardClipTail(
-                chat, board, requestId, replyId, jobId, imageLimit);
+            bool ExactTail(Conversation chat) => ChatCharacterReferencePolicy.IsOwnedStoryboardClipTail(
+                chat, board, requestId, replyId, jobId, imageLimit, recovering);
             if (!ownsVisit() || !ExactTail(owner) || !ExactTail(checkpoint.Conversation)
                 || !ChatCharacterReferencePolicy.IsDigest(digest) || !ChatCharacterReferencePolicy.IsVideoOutput(clip.MediaType)
                 || clip.SizeBytes is < 12 or > ChatCharacterReferencePolicy.MaximumStoryClipBytes
@@ -576,7 +576,7 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             finished.IsStreaming = false;
             ChatMediaJobReconciler.ApplyCompleted(finished, clip, jobId, description);
             bool saved = SaveCore(candidate, localCheckpoint: true, checkpoint, (_, durable) =>
-                ownsVisit() && ExactTail(owner) && ExactTail(durable), retainSupersededPath: false);
+                ownsVisit() && ExactTail(owner) && ExactTail(durable), retainSupersededPath: false, confirmExactWrite: recovering ? ownsVisit : null);
             return saved ? new(finished, candidate.UpdatedUtc) : null;
         }
 

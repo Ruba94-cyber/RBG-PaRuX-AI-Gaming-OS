@@ -375,6 +375,13 @@ public sealed class MediaJobService
         return selected;
     }
 
+    internal async Task<(FileStream Stream, StoryCoreOutput Witness)?> RecoverStoryClipAsync(
+        StoryClipRecoveryRequest request, CancellationToken ct)
+    {
+        return _store is null ? null : await StoryClipProvenance.RecoverCurrentAsync(
+            _store.Load, request, LocalAiPaths.ComfyOutputRoot, ct).ConfigureAwait(false);
+    }
+
     internal async Task<StoryClipCheckResult?> VerifyStoryClipsAsync(StoryClipCheckRequest request, CancellationToken ct,
         string? outputRootOverride = null)
     {

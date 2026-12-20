@@ -26,6 +26,8 @@ public sealed class StoryClipProvenanceTests : IDisposable
         context.Items["PaRuXOwner"] = owner;
         IResult result = await StoryClipValidationEndpoints.Validate(context, null!);
         Assert.Equal(403, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        IResult recovery = await StoryClipValidationEndpoints.Recover(context, null!);
+        Assert.Equal(403, Assert.IsAssignableFrom<IStatusCodeHttpResult>(recovery).StatusCode);
         IResult assembly = await StoryClipValidationEndpoints.Assemble(context, null!);
         Assert.Equal(403, Assert.IsAssignableFrom<IStatusCodeHttpResult>(assembly).StatusCode);
         IResult narrated = await StoryClipValidationEndpoints.AssembleNarrated(context, null!);

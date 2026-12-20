@@ -284,6 +284,11 @@ internal static class ChatCharacterReferencePolicy
         @"^(?:animate storyboard scene (?<number>-?[0-9]+)|anima la scena (?<number>-?[0-9]+) dello storyboard)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    internal const string RecoverStoryboardClip = "recover-clip";
+    private static readonly Regex RecoverClipFollowUp = new(
+        @"^(?:recover the clip for storyboard scene (?<number>-?[0-9]+)|recupera la clip della scena (?<number>-?[0-9]+) dello storyboard)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static readonly Regex CheckSceneFollowUp = new(
         @"^(?:check storyboard scene (?<number>-?[0-9]+)|controlla la scena (?<number>-?[0-9]+) dello storyboard)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -409,6 +414,10 @@ internal static class ChatCharacterReferencePolicy
         if (show.Success)
             return TrySceneNumber(show.Groups["number"].Value, out int sceneToShow)
                 ? FormattableString.Invariant($"show-scene {sceneToShow}") : "invalid";
+        Match recover = RecoverClipFollowUp.Match(text);
+        if (recover.Success)
+            return TrySceneNumber(recover.Groups["number"].Value, out int sceneToRecover)
+                ? FormattableString.Invariant($"{RecoverStoryboardClip} {sceneToRecover}") : "invalid";
         Match check = CheckSceneFollowUp.Match(text);
         if (check.Success)
             return TrySceneNumber(check.Groups["number"].Value, out int sceneToCheck)
@@ -1744,7 +1753,11 @@ internal static class ChatCharacterReferencePolicy
     }
 
     internal static bool IsRunningOwnedStoryboardClipTail(Conversation chat, Storyboard expected,
-        string requestId, string replyId, string jobId, long imageLimit)
+        string requestId, string replyId, string jobId, long imageLimit) =>
+        IsOwnedStoryboardClipTail(chat, expected, requestId, replyId, jobId, imageLimit, recovering: false);
+
+    internal static bool IsOwnedStoryboardClipTail(Conversation chat, Storyboard expected,
+        string requestId, string replyId, string jobId, long imageLimit, bool recovering)
     {
         if (chat.IsIncognito || chat.Messages.Count < 2 || !MatchesRenderStoryboard(chat, expected)
             || !LocalStoryboardRenderArchive.IsCanonicalId(requestId) || !LocalStoryboardRenderArchive.IsCanonicalId(replyId)
@@ -1752,13 +1765,26 @@ internal static class ChatCharacterReferencePolicy
         ChatMessage request = chat.Messages[^2], reply = chat.Messages[^1];
         if (request.MessageId != requestId || reply.MessageId != replyId
             || chat.Messages.Count(m => m.MessageId == requestId || m.MessageId == replyId) != 2
-            || !ChatMediaJobReconciler.NeedsReconcile(reply) || reply.MediaJobKind != "video"
+            || (recovering ? reply.MediaJobState is not (ChatMediaJobReconciler.StoryboardUnconfirmed or ChatMediaJobReconciler.Running)
+                : !ChatMediaJobReconciler.NeedsReconcile(reply)) || reply.MediaJobKind != "video"
             || reply.MediaJobId != jobId || reply.IsError || reply.MediaChainVideoPending || reply.Attachments.Count != 0
             || reply.CharacterReferenceDigest is not null || reply.CharacterStoryScopeId != expected.ScopeId
             || expected.Scenes.Where(scene => scene.RevisionId == reply.CharacterStorySceneId).Take(2).ToArray() is not [var target])
             return false;
         var (still, digest, _) = ResolveLiveStoryboardStill(chat, expected, target, imageLimit);
         return still is not null && ReferenceEquals(ResolveLiveStoryboardClip(chat, expected, target, still, digest, out _), reply);
+    }
+
+    internal static StoryboardVideoDispatch? CaptureInterruptedStoryboardClip(Conversation chat, Storyboard board,
+        int sceneNumber, long imageLimit)
+    {
+        if (chat.IsIncognito || chat.Messages.Count < 2) return null;
+        ChatMessage request = chat.Messages[^2], reply = chat.Messages[^1];
+        if (reply.MediaJobId is not { } job || request.MessageId is not { } requestId || reply.MessageId is not { } replyId
+            || NumberedScene(board, sceneNumber)?.RevisionId != reply.CharacterStorySceneId
+            || !IsOwnedStoryboardClipTail(chat, board, requestId, replyId, job, imageLimit, recovering: true))
+            return null;
+        return CaptureStoryboardVideoDispatch(chat, board, request, reply, imageLimit);
     }
 
     private static StillSelection ResolveStoryboardStill(Conversation chat, Storyboard board, Scene scene, long limit,
@@ -1983,7 +2009,7 @@ internal static class ChatCharacterReferencePolicy
             if (range.Length == 2 && TrySceneNumber(range[0], out int first) && TrySceneNumber(range[1], out int last) && first < last)
                 return new(command, string.Empty, first, last);
         }
-        if ((command is "show-scene" or "check-scene" or "assemble-narrated-except") && !input.Any(char.IsControl) && TrySceneNumber(value, out int sceneToShow))
+        if ((command is "show-scene" or "check-scene" or "assemble-narrated-except" or RecoverStoryboardClip) && !input.Any(char.IsControl) && TrySceneNumber(value, out int sceneToShow))
             return new(command, string.Empty, sceneToShow);
         if ((command is "image" or "video" or "narration" or "narration-clear" or "narration-restore" or "narration-restore-previous" or "remove") && TrySceneNumber(value, out int number))
             return new(command, string.Empty, number);

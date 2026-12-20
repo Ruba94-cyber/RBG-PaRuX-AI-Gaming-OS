@@ -1,3 +1,9 @@
+## 2026-12-20 — Recover an exact completed storyboard clip after interruption
+
+Actual linked in-process owner route, strict raw transport framing, exact peer retirement, reopened SQLite and persisted Core journal, held MP4 inspection and Story guard replay passed 96/96. Three composite Linux FFmpeg fixtures verify that an existing completed scoped job can supply the exact saved scene clip followed by reordered silent/narrated exports; a competing durable update or changed journal witness blocks adoption. The explicit current-chat action checks the same saved still, clip scope, revision and job; Core is already running and connected-socket attestation is mandatory before the owner token is used. It neither restarts work nor probes arbitrary jobs. Physical Windows TCP ownership, WinUI, model/character rendering, GPU and managed codec/runtime remain NOT RUN.
+
+Integration range base `a32a087`.
+
 ## 2026-12-20 — Add read-only Standard candidate file integrity check
 
 Actual linked persisted catalogue, publisher provenance, held local-file read, desktop-only route and strict response parser passed 39/39. Offline fixtures cover match, same-size modification, scope, managed path and lane, exact successful JSON HTTP 200 framing and wrong lengths/ranges, no inference or sockets. Gaming, busy and timeout do not certify evidence; the read is explicitly scoped to one current card and the same attested Core. It creates no download, selection, runtime receipt or AUTO authority and is not accepted as proof of which file a runtime opens. The control and route were absent on the exact original path. Native WinUI, Windows attestation and loader/file custody, explicit same-value intent supersession, live publisher and GPU remain NOT RUN.

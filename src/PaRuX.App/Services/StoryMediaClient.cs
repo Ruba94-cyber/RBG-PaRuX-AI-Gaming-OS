@@ -79,6 +79,73 @@ internal static class StoryMediaClient
         catch (JsonException) { return false; }
     }
 
+    internal static async Task<bool> RecoverClipAsync(WorkflowQueueIdentity peer, StoryClipRecoveryRequest selection,
+        Func<ChatAttachment, string, bool> commit, Func<bool> ownsVisit, CancellationToken ct)
+    {
+        bool OwnsPeer() => !ct.IsCancellationRequested && ownsVisit()
+            && PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
+
+        if (!OwnsPeer()) return false;
+        using var client = new HttpClient(PaRuX.Server.AttestedLoopbackHttp.CreateHandler(
+            endpoint => endpoint.Port == peer.Endpoint.Port && OwnsPeer()
+                ? new[] { new PaRuX.Server.ExpectedPeerIdentity(peer.ProcessId, peer.ProcessStartUtcTicks, peer.ImagePath) }
+                : Array.Empty<PaRuX.Server.ExpectedPeerIdentity>(),
+            allowUnattestedWhenPlatformUnsupported: false)) { Timeout = TimeSpan.FromMinutes(2) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(peer.Endpoint, "/api/v1/media/story-clips/recover"))
+        {
+            Content = JsonContent.Create(selection)
+        };
+        request.Headers.Add("X-PaRuX-Token", peer.OwnerToken);
+        if (!OwnsPeer()) return false;
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (StoryClipRecoveryBody.ReadReceipt(response, selection.JobId, OwnsPeer) is not { } receipt) return false;
+        long length = receipt.Length;
+        string digest = receipt.Digest;
+
+        string folder = AppPaths.GeneratedVideosDir;
+        StoryNarrationWav.RequireOrdinaryWindowsStagePath(folder, directory: true);
+        StorageQuotaService.EnsureCapacity(length);
+        string id = Guid.NewGuid().ToString("N");
+        string partial = Path.Combine(folder, id + ".story.partial");
+        string final = Path.Combine(folder, id + ".mp4");
+        string? owned = null;
+        try
+        {
+            await using (var stage = new FileStream(partial, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
+                64 * 1024, FileOptions.Asynchronous | FileOptions.RandomAccess))
+            {
+                owned = partial;
+                if (!await StoryClipRecoveryBody.CopyAsync(response, stage, receipt, OwnsPeer, ct).ConfigureAwait(false))
+                    return false;
+                stage.Flush(flushToDisk: true);
+            }
+            if (!OwnsPeer()) return false;
+            StoryNarrationWav.RequireOrdinaryWindowsStagePath(partial, directory: false);
+            File.Move(partial, final);
+            owned = final;
+            await using var held = StoryNarrationWav.OpenOrdinaryWindowsStageRead(final);
+            if (held.Length != length || !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                await System.Security.Cryptography.SHA256.HashDataAsync(held, ct).ConfigureAwait(false), Convert.FromHexString(digest))
+                || !OwnsPeer() || !commit(new ChatAttachment { Id = id, LocalPath = final, FileName = "story-clip.mp4",
+                    MediaType = "video/mp4", SizeBytes = length, MediaJobId = selection.JobId }, digest)) return false;
+            owned = null;
+            return true;
+        }
+        finally
+        {
+            if (owned is not null)
+            {
+                try
+                {
+                    StoryNarrationWav.RequireOrdinaryWindowsStagePath(owned, directory: false);
+                    File.Delete(owned);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
+            }
+        }
+
+    }
+
     internal static Task<ChatAttachment> AssembleAsync(StoryClipCheckRequest selection, CancellationToken ct) =>
         AssembleCoreAsync("assemble", selection, requireNarration: false, ct);
 
