@@ -1,3 +1,9 @@
+## 2026-12-20 — Index competitive report rows without changing evidence semantics
+
+Report materialization now groups original row references once by stack, context and concurrency. The exact ordered output matches the previous linear selector for valid, empty, mixed invalid-phase and duplicate-slot cells. The 311 focused production-linked evidence tests passed. Seven alternating synthetic 4128-row, 72-cell full-report pairs reduced median from 5.432 to 2.031 seconds and p95 from 8.010 to 2.741 seconds, with old-versus-old jitter measured separately; wide and ordinary report bytes matched. These are reporting costs only; providers, model throughput, Windows and physical comparisons remain NOT RUN.
+
+Integration range base `fa5c6d7`.
+
 ## 2026-12-20 — Use the selected single Vulkan device when estimating model fit
 
 The existing Vulkan launch plan selects one device and does not request multi-GPU splitting. Model Hub and startup estimates now match that lane without changing automation, download review, or actual launch. Exact client estimator, advisory rendering and Startup tests passed 87 versus 82 on unchanged production, including AMD and Intel, external sibling and zero live headroom controls. Existing CUDA and legacy paths retain their supported behavior. Real Windows DXGI/PDH, AMD, Intel, eGPU, UI and model loading remain NOT RUN.

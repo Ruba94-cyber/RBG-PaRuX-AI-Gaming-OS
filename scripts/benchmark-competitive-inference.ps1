@@ -1296,7 +1296,25 @@ function Get-PairedTailLatency($rows) {
     }
 }
 
+# Index references to the original rows once, in collection order. The
+# earlier CSV remains the untouched source; duplicate or invalid phase rows
+# still reach the exact same cell gates, with no sorting or deduplication.
+function Get-CompetitiveCellRowIndex($rows) {
+    $groups = [Collections.Generic.Dictionary[string,Collections.Generic.List[object]]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($row in $rows) {
+        $key = '{0}/{1}/{2}' -f $row.stack,$row.contextTargetTokens,$row.concurrency
+        $group = $null
+        if (-not $groups.TryGetValue($key, [ref]$group)) {
+            $group = [Collections.Generic.List[object]]::new()
+            $groups.Add($key, $group)
+        }
+        $group.Add($row)
+    }
+    return ,$groups
+}
+
 $cells=New-Object System.Collections.Generic.List[object]
+$cellRowIndex = Get-CompetitiveCellRowIndex $all
 foreach($context in $ContextTargets){
     foreach($c in $Concurrency){
         $stats=@{}
@@ -1304,7 +1322,9 @@ foreach($context in $ContextTargets){
         $warmups=@{}
         $knownPhaseOnly = $true
         foreach($stack in @('PaRuX','Competitor')){
-            $stackCell=@($all|Where-Object{$_.stack -eq $stack -and $_.contextTargetTokens -eq $context -and $_.concurrency -eq $c})
+            $key = '{0}/{1}/{2}' -f $stack,$context,$c
+            $stackCell = $null
+            if (-not $cellRowIndex.TryGetValue($key, [ref]$stackCell)) { $stackCell = @() }
             $sample=@($stackCell|Where-Object{$_.phase -ceq 'measurement'})
             $samples[$stack] = $sample
             $warmups[$stack] = @($stackCell|Where-Object{$_.phase -ceq 'warmup'})

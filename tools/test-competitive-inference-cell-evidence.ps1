@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 $tokens = $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Source, [ref]$tokens, [ref]$errors)
 if ($errors.Count -ne 0) { throw ('Benchmark source parse failed: ' + $errors[0].Message) }
-$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','New-PairingEvidenceIssue','Get-PairedCellEvidenceIssue','Get-ClientBatchOverlapIssue','Test-FrozenPromptDigest','Test-FirstVisiblePrefix','Get-ReferenceVisibleOutput','Get-FrozenPromptDigests','Get-EndpointPairingCode','Normalize-Endpoint','Test-ComparableCellRow','New-ContextPrompt','Get-ContextPromptShape','Get-ReferenceSequenceLength','Assert-CompetitiveWorkloadSchedule','Write-CompetitiveEvidenceFile','Get-AdmittedGateMetrics','Get-PairedTailLatency')
+$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','New-PairingEvidenceIssue','Get-PairedCellEvidenceIssue','Get-ClientBatchOverlapIssue','Test-FrozenPromptDigest','Test-FirstVisiblePrefix','Get-ReferenceVisibleOutput','Get-FrozenPromptDigests','Get-EndpointPairingCode','Normalize-Endpoint','Test-ComparableCellRow','New-ContextPrompt','Get-ContextPromptShape','Get-ReferenceSequenceLength','Assert-CompetitiveWorkloadSchedule','Write-CompetitiveEvidenceFile','Get-AdmittedGateMetrics','Get-PairedTailLatency','Get-CompetitiveCellRowIndex')
 foreach ($fn in $ast.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $names
@@ -413,6 +413,59 @@ function Cohort([int]$runs = 2, [int]$parallel = 2) {
         }
     }
 }
+
+# Compare the actual indexed block with the full pre-index linear selection,
+# not a second hand-written evaluator. Build one interleaved fixture that can
+# rank one cell while preserving missing, phase and duplicate-slot diagnoses.
+$indexedBuilder = $build
+$keyLookup = @'
+$key = '{0}/{1}/{2}' -f $stack,$context,$c
+            $stackCell = $null
+            if (-not $cellRowIndex.TryGetValue($key, [ref]$stackCell)) { $stackCell = @() }
+'@.TrimEnd()
+if (-not $build.ToString().Contains($keyLookup)) { throw 'Indexed cell lookup not found in the report.' }
+$linearBuilder = [scriptblock]::Create($build.ToString().Replace('$cellRowIndex = Get-CompetitiveCellRowIndex $all', '').Replace($keyLookup,
+    '$stackCell=@($all|Where-Object{$_.stack -eq $stack -and $_.contextTargetTokens -eq $context -and $_.concurrency -eq $c})'))
+
+function Check-IndexedCellReport {
+    $ContextTargets = @(8192, 32768, 65536); $Concurrency = @(2, 1)
+    $MaxOutputTokens = 512; $RunsPerCell = 2; $WarmupRuns = 1
+    $PaRuXModel = 'parux-fixture'; $CompetitorModel = 'competitor-fixture'
+    $frozenPromptDigests = Get-FrozenPromptDigests $ContextTargets $MaxOutputTokens
+    $all = [Collections.Generic.List[object]]::new()
+    foreach ($stack in @('paRuX', 'Competitor')) {
+        foreach ($target in @(65536, 32768, 8192)) {
+            foreach ($phase in @('measurement', 'warmup')) {
+                $runs = if ($phase -ceq 'warmup') { 1 } else { 2 }
+                foreach ($run in 1..$runs) {
+                    foreach ($slot in @(2, 1)) {
+                        $item = Row $stack $run $slot 2 $phase
+                        $item.contextTargetTokens = $target
+                        $item.promptContentSha256 = $frozenPromptDigests[$target]
+                        if ($target -eq 32768 -and $phase -ceq 'warmup' -and $stack -ieq 'PaRuX' -and $slot -eq 1) {
+                            $item.phase = 'unknown-phase'
+                        }
+                        if ($target -eq 65536 -and $phase -ceq 'measurement' -and $stack -ieq 'PaRuX' -and $slot -eq 1) {
+                            $item.requestIndex = 2
+                        }
+                        $all.Add($item)
+                    }
+                }
+            }
+        }
+    }
+    $candidate = @(& $indexedBuilder)
+    $linear = @(& $linearBuilder)
+    if ((ConvertTo-Json -InputObject $candidate -Depth 16 -Compress) -cne
+        (ConvertTo-Json -InputObject $linear -Depth 16 -Compress) -or $candidate.Count -ne 6 -or
+        -not $candidate[0].paRuXWin -or $candidate[1].pairingEvidence.measurement.code -cne 'unexpected_slot_count' -or
+        $candidate[2].pairingEvidence.warmup.code -cne 'unexpected_request_phase' -or
+        $candidate[4].pairingEvidence.measurement.code -cne 'duplicate_slot') {
+        throw 'Indexed materialization changed the ordered cell report or its evidence admission.'
+    }
+}
+Check-IndexedCellReport
+$clockChecks++
 
 $failed = $clockFailures; $passed = $clockChecks
 function Check($case, $all, $wantWin, $wantInconclusive, $RunsPerCell = 2, $parallel = 2, $wantTie = $false, $MaxOutputTokens = 512, $WarmupRuns = 0, $conditioning = $null,
