@@ -1220,6 +1220,116 @@ public sealed class FirstModelAdvisorTests
             candidate.Reason.Contains("of video memory", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Theory]
+    [InlineData(false, 10, "Intel Iris Xe Graphics", 10)]
+    [InlineData(true, 10, "Intel Iris Xe Graphics", 10)]
+    [InlineData(false, 4, "AMD Radeon 780M Graphics", 4)]
+    [InlineData(true, 4, "AMD Radeon 780M Graphics", 4)]
+    [InlineData(false, 0, "AMD Radeon 780M Graphics", 0)]
+    public void First_advice_and_model_hub_use_same_RAM_bounded_Vulkan_UMA_aperture(
+        bool reverse, int availableGiB, string selectedName, int expectedGiB)
+    {
+        var largeReservation = new GpuAdapterStatus
+        {
+            Name = "AMD Radeon 780M Graphics", VendorId = 0x1002, Index = 4,
+            DedicatedVideoMemoryBytes = 12 * Gb, SharedSystemMemoryBytes = 4 * Gb
+        };
+        var ampleShared = new GpuAdapterStatus
+        {
+            Name = "Intel Iris Xe Graphics", VendorId = 0x8086, Index = 1,
+            DedicatedVideoMemoryBytes = Gb, SharedSystemMemoryBytes = 12 * Gb
+        };
+        var status = new RuntimeManagerStatus
+        {
+            RamTotalBytes = 32 * Gb, RamAvailableBytes = availableGiB * Gb,
+            Backends = [new() { Backend = "text-vulkan", Installed = true }]
+        };
+        var inventory = new GpuInventoryStatus
+        {
+            Available = true, Source = "dxgi",
+            Adapters = reverse ? [ampleShared, largeReservation] : [largeReservation, ampleShared]
+        };
+        var profile = RuntimeHardwareProfileResolver.Resolve(status, inventory);
+        Assert.Equal(selectedName, profile.AdapterName);
+        Assert.True(profile.UsesSharedSystemMemoryAsPrimary);
+        Assert.Equal(0L, profile.DedicatedVideoMemoryBytes);
+        Assert.Equal(12 * Gb, largeReservation.DedicatedVideoMemoryBytes); // Raw inventory stays diagnostic.
+        string basename = "Local-7B-Q4_K_M";
+        var local = new ManagedModelInfo
+        {
+            FileName = basename + ".gguf", FilePath = "/fixture/" + basename + ".gguf", SizeBytes = 6 * Gb
+        };
+        FirstModelAdvice advice = FirstModelAdvisor.Advise(status, inventory, [local]);
+        Assert.Equal(expectedGiB * Gb, advice.VramBytes); // This legacy field is the one shared RAM pool here.
+        Assert.Contains(selectedName, advice.HardwareSummary, StringComparison.Ordinal);
+
+        var otherOrder = new GpuInventoryStatus
+        {
+            Available = true, Source = "dxgi", Adapters = inventory.Adapters.AsEnumerable().Reverse().ToList()
+        };
+        FirstModelAdvice reordered = FirstModelAdvisor.Advise(status, otherOrder, [local]);
+        Assert.Equal(advice.HardwareSummary, reordered.HardwareSummary);
+        Assert.Equal(advice.RecommendedId, reordered.RecommendedId);
+        Assert.Equal(advice.Candidates.Select(item => (item.Model.Id, item.Suitability)),
+            reordered.Candidates.Select(item => (item.Model.Id, item.Suitability)));
+
+        var appHardware = new RuntimeManagerHardwareStatus
+        {
+            RamTotalBytes = status.RamTotalBytes, RamAvailableBytes = status.RamAvailableBytes,
+            GpuAdapters = inventory.Adapters, GpuInventoryAvailable = inventory.Available,
+            GpuInventorySource = inventory.Source,
+            AcceleratorProfile = new RuntimeAcceleratorProfile
+            {
+                GpuPresent = profile.GpuPresent, AcceleratorEligible = profile.AcceleratorEligible,
+                Backend = profile.Backend, Vendor = profile.Vendor, AdapterName = profile.AdapterName,
+                DedicatedVideoMemoryBytes = profile.DedicatedVideoMemoryBytes,
+                SharedSystemMemoryLimitBytes = profile.SharedSystemMemoryLimitBytes,
+                SystemRamBytes = profile.SystemRamBytes, UsableSystemRamBytes = profile.UsableSystemRamBytes,
+                SharedMemoryPrimary = profile.SharedMemoryPrimary, InventorySource = profile.InventorySource
+            }
+        };
+        var fit = PaRuX.Services.ModelHardwareFitEstimator.Estimate(6 * Gb, appHardware);
+        Assert.Equal(expectedGiB * Gb, fit.PreferredGpuMemoryLimitBytes);
+        Assert.Equal(0L, fit.PreferredGpuDedicatedBytes);
+        Assert.Equal(0L, fit.TotalDedicatedGpuBytes);
+        var candidate = Assert.Single(advice.Candidates, item => item.Model.Id == "local:" + basename);
+        Assert.Equal(expectedGiB == 10 ? nameof(ModelSuitability.FitsOnGpu) : nameof(ModelSuitability.TooLarge),
+            candidate.Suitability);
+        Assert.Equal(expectedGiB == 10 ? PaRuX.Services.ModelFitVerdict.Fits : PaRuX.Services.ModelFitVerdict.Big,
+            PaRuX.Services.ModelHardwareFitEstimator.EstimateForOnboarding(6 * Gb, appHardware));
+    }
+
+    [Theory]
+    [InlineData("dxgi", null, 0x10DEu, true)]
+    [InlineData("dxgi", null, 0x1002u, true)]
+    [InlineData("dxgi", null, 0u, false)]
+    [InlineData("fallback", null, 0u, true)]
+    [InlineData("dxgi", "incomplete", 0u, true)]
+    public void Vulkan_advice_does_not_promote_unclassified_memory_over_a_verified_shared_aperture(
+        string source, string? error, uint vendor, bool legacyOrDedicated)
+    {
+        var shared = new GpuAdapterStatus
+        {
+            Name = "AMD Radeon 780M", VendorId = 0x1002,
+            DedicatedVideoMemoryBytes = 12 * Gb, SharedSystemMemoryBytes = 16 * Gb
+        };
+        var other = new GpuAdapterStatus
+        {
+            Name = "Physical fixture", VendorId = vendor, DedicatedVideoMemoryBytes = 6 * Gb
+        };
+        var status = new RuntimeManagerStatus
+        {
+            RamTotalBytes = 32 * Gb, RamAvailableBytes = 12 * Gb,
+            Backends = [new() { Backend = "text-vulkan", Installed = true }]
+        };
+        var inventory = new GpuInventoryStatus { Available = true, Source = source, Error = error, Adapters = [shared, other] };
+
+        var profile = RuntimeHardwareProfileResolver.Resolve(status, inventory);
+        Assert.Equal(legacyOrDedicated ? other.Name : shared.Name, profile.AdapterName);
+        Assert.Equal(legacyOrDedicated ? 6 * Gb : 0L, profile.DedicatedVideoMemoryBytes);
+        Assert.Equal(!legacyOrDedicated, profile.UsesSharedSystemMemoryAsPrimary);
+    }
+
     [Fact]
     public void First_run_advice_reports_a_physical_GPU_without_claiming_it_is_executable()
     {

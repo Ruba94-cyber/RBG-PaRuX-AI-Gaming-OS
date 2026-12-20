@@ -107,13 +107,46 @@ public static class RuntimeHardwareProfileResolver
             if (selected != null) backendName = "text-cuda";
         }
 
-        // Vulkan is vendor-neutral. Prefer a genuinely discrete adapter, then the largest
-        // shared-memory aperture. This avoids selecting a tiny iGPU reservation merely because it
-        // is non-zero when a real discrete Vulkan adapter is also present.
+        // A genuine dedicated adapter keeps precedence. For UMA the
+        // firmware's reported "dedicated" reservation is not another pool:
+        // rank only the shared aperture this same host can conservatively use.
         if (selected == null && vulkanInstalled)
         {
-            selected = hardwareAdapters
-                .OrderByDescending(adapter => IsLikelyDiscrete(adapter))
+            long usableRam = ConservativeUsableSystemRamBytes(systemRamBytes);
+            if (status.RamAvailableBytes is long liveRam && liveRam >= 0 && liveRam <= systemRamBytes)
+                usableRam = Math.Min(usableRam, liveRam);
+
+            if (inventory is { Available: true, Source: "dxgi", Error: null } && usableRam > 0)
+            {
+                selected = hardwareAdapters.Select(adapter =>
+                    (Adapter: adapter, Aperture: GpuMemoryTopology.IsSharedMemoryPrimary(adapter)
+                        ? Math.Min(Math.Max(0, adapter.SharedSystemMemoryBytes), usableRam) : 0))
+                    .Where(row => row.Aperture > 0)
+                    .OrderByDescending(row => row.Aperture)
+                    // Equal bounded apertures get a stable display choice, not
+                    // a capacity advantage from firmware reservation or ordinal.
+                    .ThenBy(row => row.Adapter.Name, StringComparer.OrdinalIgnoreCase)
+                    .Select(row => row.Adapter)
+                    .FirstOrDefault();
+
+                if (selected != null)
+                {
+                    GpuAdapterStatus? discrete = hardwareAdapters
+                        .Where(adapter => adapter.VendorId is NvidiaVendorId or AmdVendorId or IntelVendorId
+                            && IsLikelyDiscrete(adapter))
+                        .OrderByDescending(adapter => adapter.DedicatedVideoMemoryBytes)
+                        .ThenByDescending(adapter => adapter.SharedSystemMemoryBytes)
+                        .ThenBy(adapter => adapter.Name, StringComparer.OrdinalIgnoreCase)
+                        .FirstOrDefault();
+                    selected = discrete ?? selected;
+                }
+            }
+
+            // Do not infer a better device from unresolved or incomplete
+            // observations. Keep existing compatibility selection when there
+            // is no qualified shared aperture to compare.
+            selected ??= hardwareAdapters
+                .OrderByDescending(IsLikelyDiscrete)
                 .ThenByDescending(adapter => adapter.DedicatedVideoMemoryBytes)
                 .ThenByDescending(adapter => adapter.SharedSystemMemoryBytes)
                 .FirstOrDefault();

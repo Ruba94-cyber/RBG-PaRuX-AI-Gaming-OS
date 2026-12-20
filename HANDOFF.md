@@ -1,3 +1,9 @@
+## 2026-12-20 — Rank Windows integrated Vulkan fit by real shared aperture
+
+Actual linked normalized Core profile, first-model advice and desktop Onboarding fit replays passed 98/98 versus 95/98 on the original code. Reversed rows yield the same advice for the observed UMA cases; current RAM pressure caps usable shared memory. Unclassified inventory cannot outrank the admitted shared alternative, and incomplete or zero evidence cannot certify extra capacity. Recognized discrete and CUDA behavior are preserved, with no change to ordinal launch selection. Native Windows DXGI, GPU/eGPU, driver and real inference remain NOT RUN.
+
+Integration range base `92261b7`.
+
 ## 2026-12-20 — Add throttled native Corporate synthetic acceptance
 
 The linked managed regression replay passed 271/271 and the portable exact no-skip TRX proof replay passed 8/8; existing throttle tests passed. Four native test cases compile in the linked harness but are deliberately excluded there, so they remain NOT RUN. The new opt-in lane runs only the exact methods in fresh buckets using the shared throttle with at most two CPUs and one test thread, and requires pre-restored dependencies, a clean Release checkout, native Windows AMD64, non-elevated PowerShell and non-redirected fixed local NTFS temp. Missing optional offline or reparse support is explicitly BLOCKED (exit 3); available cases continue. The synthetic authority and file fixtures do not certify actual Windows package, WinUI, sockets, real accounts or full release acceptance.
