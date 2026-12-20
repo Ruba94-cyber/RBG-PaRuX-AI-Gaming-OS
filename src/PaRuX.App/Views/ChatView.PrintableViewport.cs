@@ -587,7 +587,7 @@ public sealed partial class ChatView
         void PlaceRulerPoint(double x, double y)
         {
             if (!CanSelectRulerPoint()) return;
-            if (scene.PickOrthographicProjected(axisView, width, height, (float)zoom.Value, x, y, pan) is not { } location)
+            if (scene.PickOrthographicProjected(axisView, width, height, (float)zoom.Value, x, y, pan, includeRasterEdge: true) is not { } location)
             {
                 measurement.Text = T("Choose a point inside the model’s projected bounds.",
                     "Scegli un punto dentro i limiti della proiezione del modello.");

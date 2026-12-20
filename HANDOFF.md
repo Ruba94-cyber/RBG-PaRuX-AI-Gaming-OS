@@ -1,3 +1,9 @@
+## 2026-12-20 — Allow the projected STL ruler to select rendered edge pixels
+
+Actual linked STL rasterizer, projected picker and source wiring passed 38/38 versus 36/38 on the exact original implementation. Both outward-rounded edge pixels previously refused selection, while a pixel farther out and the hole placement picker remain strict. No native Windows, AI generation, slicer or printer run.
+
+Base `1aedbd6`.
+
 ## 2026-12-20 — Require a whole reply for saved-scene discussion
 
 Actual linked Desktop storyboard discussion receipt and contracts passed 13/13 versus 7/13 on the exact original baseline. Valid and malformed range declarations, contradictory lengths, duplicate lengths and malformed lengths cannot certify an otherwise matching reply; complete bounded replies still work with or without a matching Content-Length. No real HTTP socket, Core, inference or Windows run.

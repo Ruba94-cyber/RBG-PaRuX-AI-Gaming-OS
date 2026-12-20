@@ -465,7 +465,7 @@ internal sealed class PrintableStlViewport
 
     /// <summary>Offsets in the displayed XY, XZ or YZ plane; not a surface hit test.</summary>
     internal (double X, double Y)? PickOrthographicProjected(AxisView? elevation,
-        int width, int height, float zoom, double pixelX, double pixelY, Vector2 pan = default)
+        int width, int height, float zoom, double pixelX, double pixelY, Vector2 pan = default, bool includeRasterEdge = false)
     {
         var limits = elevation switch
         {
@@ -482,9 +482,13 @@ internal sealed class PrintableStlViewport
         if (!float.IsFinite(scale) || scale <= 0) return null;
         pan = ClampPan(width, height, pan);
         double x = (pixelX - width / 2.0 - pan.X) / scale, y = (height / 2.0 + pan.Y - pixelY) / scale;
-        if (Math.Abs(x) > limits.X / 2 || Math.Abs(y) > limits.Y / 2)
+        double halfX = limits.X / 2.0, halfY = limits.Y / 2.0;
+        // A rendered edge can round outward by half a raster pixel. This
+        // read-only ruler allowance never extends the measured model bounds.
+        double tolerance = includeRasterEdge ? 0.5 / scale : 0;
+        if (Math.Abs(x) > halfX + tolerance || Math.Abs(y) > halfY + tolerance)
             return null;
-        return (x, y);
+        return (Math.Clamp(x, -halfX, halfX), Math.Clamp(y, -halfY, halfY));
     }
 
     internal readonly record struct RevisionReviewSelection(bool Hole, Vector2? PickedCenter)

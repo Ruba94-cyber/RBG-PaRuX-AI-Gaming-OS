@@ -125,6 +125,29 @@ public sealed class PrintableStlElevationRulerTests
         }
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(1)]
+    public void The_ruler_accepts_the_rendered_edge_pixel_without_measuring_outside_the_mesh(int sign)
+    {
+        const int width = 128, height = 96;
+        const float zoom = 1.02f;
+        var scene = PrintableStlViewport.Read(Cuboid());
+        var pan = new Vector2(7, -9);
+        var view = PrintableStlViewport.AxisView.Front;
+        var frame = new byte[width * height * 4];
+        scene.RenderAxisInto(view, frame, width, height, zoom, pan);
+        var projected = scene.ProjectOrthographic(width, height, zoom, new(sign * 15, 2), pan);
+        int x = (int)MathF.Round(projected.X), y = (int)MathF.Round(projected.Y);
+        Assert.NotEqual((byte)28, frame[(y * width + x) * 4]);
+        Assert.Null(scene.PickOrthographicProjected(view, width, height, zoom, x, y, pan));
+
+        var edge = scene.PickOrthographicProjected(view, width, height, zoom, x, y, pan, includeRasterEdge: true);
+        Assert.NotNull(edge);
+        Assert.Equal(sign * 15.0, edge.Value.X);
+        Assert.Null(scene.PickOrthographicProjected(view, width, height, zoom, x + sign, y, pan, includeRasterEdge: true));
+    }
+
     [Fact]
     public void Unrelated_views_discard_points_and_the_contextual_flip_never_dispatches_an_edit()
     {
@@ -148,7 +171,7 @@ public sealed class PrintableStlElevationRulerTests
         Assert.Contains("closed || !CanSelectRulerPoint()", flip);
         Assert.Contains("SetView(horizontal, opposite.HasValue ? -89 : 0, resetFraming: false, axis: opposite);", flip);
         Assert.DoesNotContain("ShowPrintableRevisionAsync", flip);
-        Assert.Contains("scene.PickOrthographicProjected(axisView", view);
+        Assert.Contains("scene.PickOrthographicProjected(axisView, width, height, (float)zoom.Value, x, y, pan, includeRasterEdge: true)", view);
         Assert.Contains("Projected {axes} only, not a surface measurement.", view);
         Assert.Contains("if (rulerSelection.ProjectedInclinationDegrees() is { } angle)", view);
         Assert.Contains("Projected angle to horizontal {axes[0]} axis: {degrees}", view);
