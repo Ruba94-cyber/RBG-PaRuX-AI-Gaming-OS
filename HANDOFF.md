@@ -1,3 +1,9 @@
+## 2026-12-20 — Make synthetic saved-symbol lookup comparisons reproducible
+
+The actual opt-in benchmark and disabled skip contract passed with real SQLite on d91637a and its pre-change baseline fb2f862. All four query fingerprints, counts and truncation matched across 20 measured reads per query per revision. Sequential p50 before to after: rare 328.396 to 152.429 ms, none 324.255 to 158.157 ms, narrow 323.295 to 152.717 ms and common 427.658 to 367.983 ms. p95 improved for rare and no-result but rose from 487.627 to 538.836 ms for narrow and from 557.924 to 846.335 ms for common; this mixed single-host observation is not a stable-tail or native claim. Windows, actual indexing and competitors were not run.
+
+Base `d7ea6f1`.
+
 ## 2026-12-20 — Keep broad model advice stale after a scoped refresh
 
 Actual linked FirstModelAdvisor, text inventory and policy xUnit passed 12/12 versus 10/12 on the exact original baseline. A scoped success after broad failure cannot produce a live general download recommendation or appear among the proposed starter alternatives; installed fallback and pinned metadata display remain. No live Hugging Face, download, native WinUI or inference run.
