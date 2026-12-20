@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
@@ -158,6 +159,86 @@ public sealed class BackupExportReceiptTests
         {
             await Assert.ThrowsAsync<LocalAiException>(() => BackupClient.SendExportToStageAsync(client, request, stage, default, limit));
             Assert.True(stage.Length <= limit);
+        }
+    }
+
+    [Theory]
+    [InlineData("missing-directory")]
+    [InlineData("directory-signature")]
+    [InlineData("directory-offset")]
+    [InlineData("directory-size")]
+    [InlineData("separate-disks")]
+    [InlineData("different-counts")]
+    [InlineData("inconsistent-directory-count")]
+    public async Task Matching_zip_magic_and_http_length_are_not_enough_to_offer_a_broken_directory(string fault)
+    {
+        byte[] zip = CreateZip(false);
+        int end = zip.Length - 22;
+        int directory = (int)BinaryPrimitives.ReadUInt32LittleEndian(zip.AsSpan(end + 16));
+        switch (fault)
+        {
+            case "missing-directory":
+                zip = [.. zip.AsSpan(0, directory), .. zip.AsSpan(end)];
+                break;
+            case "directory-signature": zip[directory + 2] ^= 0xFF; break;
+            case "directory-offset": zip[end + 16]++; break;
+            case "directory-size": zip[end + 12]--; break;
+            case "separate-disks": zip[end + 4] = 1; break;
+            case "different-counts": zip[end + 8] = 2; break;
+            case "inconsistent-directory-count": zip[end + 8] = zip[end + 10] = 2; break;
+        }
+        await AssertArchiveResponseAsync(zip, accepted: false);
+    }
+
+    [Fact]
+    public async Task Real_zip64_archive_with_maximum_comment_requires_its_exact_locator()
+    {
+        // Use the actual .NET writer at its classic entry-count boundary, without
+        // allocating multi-gigabyte staged bytes or invoking a backup import.
+        using var output = new MemoryStream();
+        using (var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            zip.Comment = new string('x', ushort.MaxValue);
+            for (int i = 0; i < ushort.MaxValue; i++)
+                zip.CreateEntry(i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        byte[] bytes = output.ToArray();
+        int locator = bytes.Length - ushort.MaxValue - 22 - 20;
+        Assert.Equal(0x07064b50U, BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(locator)));
+        await AssertArchiveResponseAsync(bytes, accepted: true);
+
+        bytes[locator + 8] ^= 1;
+        await AssertArchiveResponseAsync(bytes, accepted: false);
+    }
+
+    private static async Task AssertArchiveResponseAsync(byte[] wire, bool accepted)
+    {
+        using var client = Client((_, _) =>
+        {
+            var content = new ByteArrayContent(wire);
+            content.Headers.ContentType = new("application/zip");
+            content.Headers.ContentLength = wire.LongLength;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        });
+        using var bufferRequest = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1/api/v2/backup/export");
+        using var streamRequest = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1/api/v2/backup/export");
+        using var stage = new MemoryStream();
+        if (accepted)
+        {
+            Assert.Equal(wire, await BackupClient.SendExportForArchiveAsync(client, bufferRequest, default));
+            Assert.Equal(wire.LongLength, await BackupClient.SendExportToStageAsync(client, streamRequest, stage, default));
+            Assert.Equal(wire.LongLength, stage.Position);
+            Assert.Equal(wire, stage.ToArray());
+        }
+        else
+        {
+            Exception? buffered = await Record.ExceptionAsync(() =>
+                BackupClient.SendExportForArchiveAsync(client, bufferRequest, default));
+            Exception? streamed = await Record.ExceptionAsync(() =>
+                BackupClient.SendExportToStageAsync(client, streamRequest, stage, default));
+            Assert.True(buffered is LocalAiException && streamed is LocalAiException,
+                $"Expected refusal in both export paths; buffered={buffered?.GetType().Name ?? "admitted"}, "
+                + $"streamed={streamed?.GetType().Name ?? "admitted"}.");
         }
     }
 

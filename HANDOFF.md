@@ -1,3 +1,9 @@
+## 2026-12-20 — Validate backup export directory framing before saving
+
+Actual .NET ZipArchive output and linked Desktop export receipt/transport passed 37/37 versus 29/37 on the exact original path. Both buffered bytes and the held private file stage now require consistent single-disk directory bounds and counts plus the first central directory signature, with tested maximum archive comments and the ZIP64 count boundary. Reads are bounded to the archive envelope, with no inflation or archive entry enumeration. This is not CRC, content or restore validation. Live Core, owner data, actual backup restore and Windows remain NOT RUN.
+
+Base `258e077`.
+
 ## 2026-12-20 — Validate reference benchmark delta shapes before crediting evidence
 
 Actual PowerShell reference SSE/accounting replay passed 121/121 versus 111/121 on the exact original production baseline; neighboring production competitive cell and winner gates passed 270/270. Non-object deltas, malformed reasoning and falsey malformed tool fields can no longer qualify exact comparative evidence. Shape-correct empty tool placeholders and otherwise valid visible text remain intact. No providers, inference, reference-device timing or Windows performance comparisons were run.
