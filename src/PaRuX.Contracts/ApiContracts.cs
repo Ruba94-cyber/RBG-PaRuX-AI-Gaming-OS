@@ -523,7 +523,7 @@ public sealed class FirstModelCandidate
     public string Reason { get; set; } = string.Empty;
     public int Rank { get; set; }
     /// <summary>Null when the model has no known runtime requirement; otherwise "Satisfied" |
-    /// "NeedsRuntimeUpdate" | "NeedsUserAction". A needing state means the installed llama.cpp cannot load it.</summary>
+    /// "NeedsRuntimeUpdate" | "NeedsUserAction" | "Unverified". An advisory observation is not native load proof.</summary>
     public string? RuntimeRequirementState { get; set; }
     public string? RuntimeRequirementMessage { get; set; }
     /// <summary>"high" | "medium" | "low" | "unknown".</summary>
@@ -536,7 +536,7 @@ public sealed class FirstModelCandidate
     /// <summary>"ok" | "tight" | "not_enough_space" | "quota_exceeded" | "unknown".</summary>
     public string DiskStatus { get; set; } = "unknown";
     public string? DiskMessage { get; set; }
-    /// <summary>"ready" | "installable" | "store_requires_locate" | "needs_runtime_update" | "needs_user_action" | "unavailable".</summary>
+    /// <summary>"ready" | "installable" | "store_requires_locate" | "needs_runtime_update" | "needs_user_action" | "runtime_unverified" | "unavailable".</summary>
     public string BackendAvailability { get; set; } = "ready";
     public string? BackendMessage { get; set; }
     /// <summary>"permissive" | "review_required" | "undeclared" | "gated".</summary>

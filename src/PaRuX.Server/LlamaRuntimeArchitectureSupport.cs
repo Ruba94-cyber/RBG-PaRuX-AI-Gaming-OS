@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.RegularExpressions;
+using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
@@ -44,26 +45,68 @@ public static class LlamaRuntimeArchitectureSupport
         bool scanned = false, incomplete = false;
         foreach (string file in CandidateFiles(directory))
         {
-            string? identity = Identity(file);
-            if (identity is null) { incomplete = true; continue; }
-            string cacheKey = identity + "|" + name;
-            if (!Cache.TryGetValue(cacheKey, out bool found))
-            {
-                bool? observed = ContainsName(file, name);
-                // Failed reads cannot rule out support and must not poison
-                // the memo for the same binary after access is restored.
-                if (observed is not bool complete || Identity(file) != identity)
-                {
-                    incomplete = true;
-                    continue;
-                }
-                found = complete;
-                Cache.TryAdd(cacheKey, found);
-            }
+            bool? found = ObserveName(file, name);
+            if (found is null) { incomplete = true; continue; }
             scanned = true;
-            if (found) return RuntimeArchitectureSupport.Listed;
+            if (found == true) return RuntimeArchitectureSupport.Listed;
         }
         return scanned && !incomplete ? RuntimeArchitectureSupport.NotListed : RuntimeArchitectureSupport.Unknown;
+    }
+
+    internal static bool IsCanonicalArchitecture(string? architecture) =>
+        architecture is not null && architecture == architecture.Trim() && ValidName.IsMatch(architecture);
+
+    // Only the canonical core file beside this exact configured executable can
+    // provide package-level evidence for a starter. This is not child load proof.
+    internal static RuntimeArchitectureSupport ObserveCanonicalStarterPackage(string? executable, string? architecture,
+        Func<string, FileAttributes>? readAttributes = null)
+    {
+        readAttributes ??= File.GetAttributes;
+        if (string.IsNullOrWhiteSpace(executable) || string.IsNullOrWhiteSpace(architecture)) return RuntimeArchitectureSupport.Unknown;
+        string name = architecture.Trim().ToLowerInvariant();
+        if (!IsCanonicalArchitecture(name)) return RuntimeArchitectureSupport.Unknown;
+        try
+        {
+            executable = CorporateModelImportPolicy.GetApprovedLocalPath(executable);
+            if (executable is null
+                || !string.Equals(Path.GetFileName(executable), "llama-server.exe", StringComparison.OrdinalIgnoreCase))
+                return RuntimeArchitectureSupport.Unknown;
+            string directory = Path.GetDirectoryName(executable)!;
+            string core = Path.Combine(directory, "llama.dll");
+            const FileAttributes nonOrdinary = CorporatePackagePathObservation.UnavailableLocalPath | FileAttributes.Directory;
+            bool IsOrdinaryPackage() =>
+                CorporatePackagePathObservation.InspectDirectoryChain(directory, readAttributes) == DirectoryObservation.Ordinary
+                && (readAttributes(executable) & nonOrdinary) == 0
+                && (readAttributes(core) & nonOrdinary) == 0;
+            if (!IsOrdinaryPackage()) return RuntimeArchitectureSupport.Unknown;
+            var file = new FileInfo(core);
+            if (file.Length is < MinimumBinaryBytes or > 256 * 1024 * 1024) return RuntimeArchitectureSupport.Unknown;
+            string? executableIdentity = Identity(executable);
+            if (executableIdentity is null) return RuntimeArchitectureSupport.Unknown;
+            bool? listed = ObserveName(core, name);
+            if (!IsOrdinaryPackage() || Identity(executable) != executableIdentity) return RuntimeArchitectureSupport.Unknown;
+            return listed switch
+            {
+                true => RuntimeArchitectureSupport.Listed,
+                false => RuntimeArchitectureSupport.NotListed,
+                null => RuntimeArchitectureSupport.Unknown
+            };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        { return RuntimeArchitectureSupport.Unknown; }
+    }
+
+    private static bool? ObserveName(string path, string name)
+    {
+        string? identity = Identity(path);
+        if (identity is null) return null;
+        string key = identity + "|" + name;
+        if (Cache.TryGetValue(key, out bool cached)) return Identity(path) == identity ? cached : null;
+        bool? observed = ContainsName(path, name);
+        // Failed reads cannot rule out support and must not poison later observations.
+        if (observed is not bool complete || Identity(path) != identity) return null;
+        Cache.TryAdd(key, complete);
+        return complete;
     }
 
     public static void InvalidateCache() => Cache.Clear();

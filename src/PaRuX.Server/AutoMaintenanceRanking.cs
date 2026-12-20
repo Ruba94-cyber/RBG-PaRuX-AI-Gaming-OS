@@ -28,6 +28,27 @@ internal static class InstalledRuntimeResolver
         }
         return null;
     }
+
+    // A detected CUDA package is not evidence that a different installed
+    // backend would be selected. Keep the existing update resolver separate.
+    internal static InstalledRuntime? ResolveForStarter(IReadOnlyList<ComponentStatus> components, Func<string, string?> activeTag)
+    {
+        var detected = components.Where(x => x.Detected && x.Id is
+            "llama-server-cuda" or "llama-server-vulkan" or "llama-server-cpu").Take(2).ToArray();
+        if (detected.Length == 0) return null;
+        if (detected.Length > 1)
+            return new(null, ComponentOwnership.SYSTEM_DETECTED) { AmbiguousAdvicePackage = true };
+        ComponentStatus component = detected[0];
+        string? backend = component.Id switch
+        {
+            "llama-server-cuda" => "text-cuda",
+            "llama-server-vulkan" => "text-vulkan",
+            _ => null
+        };
+        bool managed = component.Ownership == ComponentOwnership.PARUX_MANAGED;
+        return new(managed && backend is not null ? activeTag(backend) : null, component.Ownership, component.Path)
+        { UniqueManagedAdvicePackage = managed };
+    }
 }
 
 /// <summary>Pure ranking of discovery candidates against the current hardware. It states its criterion

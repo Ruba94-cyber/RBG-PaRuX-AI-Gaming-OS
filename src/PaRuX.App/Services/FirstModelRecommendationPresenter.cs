@@ -143,7 +143,7 @@ namespace PaRuX.Services
                 && advice is { OfflineMode: false, CatalogFreshness: "live" }
                 && candidate is { IsInstalled: false, LicenseStatus: "permissive",
                     Suitability: "FitsOnGpu" or "SplitWithRam" or "CpuOnly" }
-                && candidate.RuntimeRequirementState is not ("NeedsRuntimeUpdate" or "NeedsUserAction")
+                && candidate.RuntimeRequirementState is not ("NeedsRuntimeUpdate" or "NeedsUserAction" or "Unverified")
                 && HasDownloadCapacity(candidate)
                 && candidate.Model is { ContentProfileId: ModelContentProfileIds.Standard, RequiredBackend: "text" } model
                 && model.CapabilityIds?.Contains(ModelCapabilityIds.GeneralChat, StringComparer.Ordinal) == true
@@ -279,6 +279,10 @@ namespace PaRuX.Services
                 return italian
                     ? "Le opzioni Chat standard osservate superano la memoria stimata per questo PC. Cerca un modello più piccolo nel Model Hub."
                     : "The observed Standard Chat options exceed the estimated memory available on this PC. Look for a smaller model in Model Hub.";
+            if (standardChat.All(candidate => candidate.RuntimeRequirementState is "Unverified"))
+                return italian
+                    ? "La compatibilità del motore non è stata verificata per le opzioni Chat standard osservate. Puoi consultarle nel Model Hub."
+                    : "Runtime compatibility was not verified for the observed Standard Chat options. You can still review them in Model Hub.";
             if (standardChat.All(candidate => candidate.RuntimeRequirementState is "NeedsRuntimeUpdate" or "NeedsUserAction"))
                 return italian
                     ? "Le opzioni Chat standard osservate richiedono un aggiornamento o una modifica del motore. Controlla i dettagli nel Model Hub."

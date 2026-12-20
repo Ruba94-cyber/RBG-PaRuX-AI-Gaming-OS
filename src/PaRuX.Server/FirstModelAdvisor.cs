@@ -670,9 +670,12 @@ public static class FirstModelAdvisor
     private static FirstModelCandidate ApplyRuntimeRequirement(
         FirstModelCandidate candidate, InstalledRuntime? runtime, bool isStoreEdition)
     {
-        ModelRuntimeAssessment a = ModelRuntimeRequirements.Evaluate(
-            candidate.Model.HuggingFaceRepoId, candidate.Model.Architecture, runtime?.BuildTag,
-            runtime?.Ownership ?? ComponentOwnership.SYSTEM_DETECTED, runtime?.Directory);
+        ModelRuntimeAssessment a = ModelRuntimeRequirements.EvaluateForStarter(
+            candidate.Model.HuggingFaceRepoId, candidate.Model.Architecture, runtime,
+            exactDeclaredArchitecture: candidate.Model is
+            {
+                SourceKind: "discovered", PublicUngatedVerified: true, ProviderRevision: not null, ProviderFiles.Count: > 0
+            });
         if (a.Verdict == RuntimeRequirementVerdict.NotApplicable) return candidate;
 
         candidate.RuntimeRequirementState = a.Verdict.ToString();
@@ -680,7 +683,12 @@ public static class FirstModelAdvisor
 
         candidate.RuntimeRequirementMessage = a.Message;
         candidate.Reason = a.Message + " " + candidate.Reason;
-        if (isStoreEdition && a.Verdict == RuntimeRequirementVerdict.NeedsRuntimeUpdate)
+        if (a.Verdict == RuntimeRequirementVerdict.Unverified)
+        {
+            candidate.BackendAvailability = "runtime_unverified";
+            candidate.BackendMessage = a.Message;
+        }
+        else if (isStoreEdition && a.Verdict == RuntimeRequirementVerdict.NeedsRuntimeUpdate)
         {
             candidate.BackendAvailability = "store_requires_locate";
             candidate.BackendMessage = "Microsoft Store edition: locate a newer compatible llama.cpp runtime (in-app runtime download disabled).";

@@ -11,7 +11,11 @@ namespace PaRuX.Server;
 public sealed record ModelRuntimeRequirement(string Architecture, Regex RepoPattern, int MinimumBuild, string Provenance, string DisplayName);
 
 /// <summary>The installed text runtime as far as a suitability check needs it.</summary>
-public sealed record InstalledRuntime(string? BuildTag, ComponentOwnership Ownership, string? Directory = null);
+public sealed record InstalledRuntime(string? BuildTag, ComponentOwnership Ownership, string? Directory = null)
+{
+    internal bool UniqueManagedAdvicePackage { get; init; }
+    internal bool AmbiguousAdvicePackage { get; init; }
+}
 
 public enum RuntimeRequirementVerdict
 {
@@ -21,7 +25,9 @@ public enum RuntimeRequirementVerdict
     /// <summary>The runtime is PaRuX-managed, so PaRuX may propose (not silently apply) an update.</summary>
     NeedsRuntimeUpdate,
     /// <summary>The runtime is user-managed or system-detected: tell the user, never modify it.</summary>
-    NeedsUserAction
+    NeedsUserAction,
+    /// <summary>Advisory package observations cannot establish runtime compatibility.</summary>
+    Unverified
 }
 
 public sealed record ModelRuntimeAssessment(
@@ -78,7 +84,42 @@ public static class ModelRuntimeRequirements
         // The installed build itself is the best evidence: it lists every architecture it can load, so this works
         // for model families that appear after this table was written.
         RuntimeArchitectureSupport dynamic = LlamaRuntimeArchitectureSupport.Check(runtimeDirectory, architecture);
-        ModelRuntimeRequirement? req = Find(repoId, architecture);
+        return EvaluateObservation(Find(repoId, architecture), architecture, installedBuildTag, ownership, dynamic);
+    }
+
+    // Only the default starter recommendation uses this stricter assessment.
+    // The string scan is an observation, never negative native loader proof.
+    internal static ModelRuntimeAssessment EvaluateForStarter(string? repoId, string? architecture, InstalledRuntime? runtime,
+        bool exactDeclaredArchitecture)
+    {
+        ModelRuntimeRequirement? requirement = Find(repoId, architecture);
+        bool hasExactArchitecture = exactDeclaredArchitecture && LlamaRuntimeArchitectureSupport.IsCanonicalArchitecture(architecture);
+        ModelRuntimeAssessment Unverified(string message) => new(RuntimeRequirementVerdict.Unverified, message, false);
+        if (runtime is { AmbiguousAdvicePackage: true })
+            return requirement is null && !hasExactArchitecture ? new(RuntimeRequirementVerdict.NotApplicable, string.Empty, false)
+                : Unverified("More than one text runtime was detected. Compatibility for the selected package has not been verified.");
+
+        // Do not scan support DLLs, sibling backends or unbound paths in starter advice.
+        RuntimeArchitectureSupport observed = runtime is { UniqueManagedAdvicePackage: true }
+            ? LlamaRuntimeArchitectureSupport.ObserveCanonicalStarterPackage(runtime.Directory, architecture)
+            : RuntimeArchitectureSupport.Unknown;
+        if (observed == RuntimeArchitectureSupport.NotListed)
+            return Unverified("The inspected runtime package did not list the reported architecture. Compatibility remains unverified, regardless of the advertised build number.");
+
+        // Keep the older advisory update path for a known, genuinely older build.
+        // For new architectures there is no version table to substitute for evidence.
+        if (observed == RuntimeArchitectureSupport.Unknown
+            && runtime is not null && (runtime.UniqueManagedAdvicePackage || !string.IsNullOrWhiteSpace(runtime.Directory))
+            && (requirement is null ? hasExactArchitecture
+                : TryParseBuild(runtime.BuildTag) is not int nominal || nominal >= requirement.MinimumBuild))
+            return Unverified("The configured runtime package could not be inspected with enough evidence to confirm the reported architecture.");
+        return EvaluateObservation(requirement, architecture, runtime?.BuildTag,
+            runtime?.Ownership ?? ComponentOwnership.SYSTEM_DETECTED, observed);
+    }
+
+    private static ModelRuntimeAssessment EvaluateObservation(ModelRuntimeRequirement? req, string? architecture,
+        string? installedBuildTag, ComponentOwnership ownership, RuntimeArchitectureSupport dynamic)
+    {
         if (dynamic == RuntimeArchitectureSupport.Listed)
             return new ModelRuntimeAssessment(RuntimeRequirementVerdict.Satisfied, string.Empty, false, req?.MinimumBuild,
                 "the installed runtime lists the " + architecture!.Trim() + " architecture");

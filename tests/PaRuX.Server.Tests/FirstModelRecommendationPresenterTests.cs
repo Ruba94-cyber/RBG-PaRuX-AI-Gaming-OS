@@ -342,6 +342,25 @@ public sealed class FirstModelRecommendationPresenterTests
     }
 
     [Fact]
+    public void An_unverified_runtime_cannot_be_promoted_by_a_stale_positive_rank_or_handoff()
+    {
+        FirstModelCandidate candidate = Hint("fixture/stale-rank", "discovered");
+        candidate.Model.Id = "stale-rank";
+        candidate.RuntimeRequirementState = "Unverified";
+        var advice = new FirstModelAdvice
+        {
+            DiscoveryFirst = true, CatalogFreshness = "live", DiscoveryLastSuccessUtc = HintNow.AddMinutes(-5),
+            Candidates = [candidate], RecommendedId = candidate.Model.Id
+        };
+        Assert.False(FirstModelStarterEligibility.CanRecommend(candidate));
+        Assert.Empty(FirstModelRecommendationPresenter.PickDiscoveryHints(advice, HintNow));
+        Assert.Empty(AutoSetupModelPicker.RankedCandidates(advice, new DateTimeOffset(HintNow)));
+        var handoff = new FirstModelRecommendationPresenter.DisplayedHandoff(advice, candidate, corporate: false, HintNow);
+        Assert.Equal(FirstModelRecommendationPresenter.FirstModelHandoff.Browse, handoff.Action);
+        Assert.Same(candidate, FirstModelRecommendationPresenter.ResolveSelection(advice, candidate.Model.Id).Candidate);
+    }
+
+    [Fact]
     public void Current_distinct_parts_are_both_browsable_and_eligible_for_guided_review()
     {
         FirstModelCandidate model = Hint("fixture/split", "discovered");

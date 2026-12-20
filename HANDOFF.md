@@ -1,3 +1,9 @@
+## 2026-12-20 — Do not recommend exact new architectures from an ambiguous runtime tag
+
+The default Starter, Model Hub and Onboarding exclude unverified exact architectures when installed package evidence is incomplete or ambiguous, instead of borrowing a sibling or asserting an update is needed. The ordinary local canonical core is a package observation only, not a loaded child. The whole Semantic Server compile with unrelated offline JS index signature stub and actual linked Core and App matrix passed: 285 checks, with 275 of 282 comparable checks passing on unchanged production and three new path guard checks. No actual Windows package startup, GPU inference, runtime load or authority change.
+
+Integration range base `65f4f86`.
+
 ## 2026-12-20 — Index competitive report rows without changing evidence semantics
 
 Report materialization now groups original row references once by stack, context and concurrency. The exact ordered output matches the previous linear selector for valid, empty, mixed invalid-phase and duplicate-slot cells. The 311 focused production-linked evidence tests passed. Seven alternating synthetic 4128-row, 72-cell full-report pairs reduced median from 5.432 to 2.031 seconds and p95 from 8.010 to 2.741 seconds, with old-versus-old jitter measured separately; wide and ordinary report bytes matched. These are reporting costs only; providers, model throughput, Windows and physical comparisons remain NOT RUN.

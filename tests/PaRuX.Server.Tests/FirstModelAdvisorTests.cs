@@ -619,6 +619,74 @@ public sealed class FirstModelAdvisorTests
     }
 
     [Theory]
+    [InlineData("absent", "b13035", "Unverified", false)]
+    [InlineData("auxiliary-only", "b13035", "Unverified", false)]
+    [InlineData("uninspectable", "b13035", "Unverified", false)]
+    [InlineData("uninspectable", "b10549", "NeedsRuntimeUpdate", false)]
+    [InlineData("canonical", "b10549", "Satisfied", true)]
+    [InlineData("multi", "b13035", "Unverified", false)]
+    [InlineData("novel-multi", "b13035", "Unverified", false)]
+    [InlineData("novel-uninspectable", "b13035", "Unverified", false)]
+    [InlineData("novel-canonical", "b13035", "Satisfied", true)]
+    [InlineData("novel-no-runtime", "b13035", null, true)]
+    [InlineData("legacy-multi", "b13035", null, true)]
+    [InlineData("legacy-uninspectable", "b13035", null, true)]
+    public void Guided_start_and_onboarding_consume_the_same_exact_runtime_observation(
+        string fixture, string nominalBuild, string? expectedState, bool eligible)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "parux-advice-runtime-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            void WriteFixture(string name, string token, int padding = 70_000)
+            {
+                using var held = File.Create(Path.Combine(root, name));
+                held.Write(new byte[padding]);
+                held.Write(System.Text.Encoding.ASCII.GetBytes("\0" + token + "\0"));
+            }
+            string? architecture = fixture.StartsWith("novel-", StringComparison.Ordinal) ? "fixturefuture"
+                : fixture.StartsWith("legacy-", StringComparison.Ordinal) ? null : "flint";
+            bool readable = !fixture.EndsWith("uninspectable", StringComparison.Ordinal);
+            WriteFixture("llama-server.exe", "server", readable ? 70_000 : 0);
+            if (readable) WriteFixture("llama.dll", fixture.EndsWith("canonical", StringComparison.Ordinal)
+                ? architecture! : "another-architecture");
+            if (fixture == "auxiliary-only") WriteFixture("llama-addon.dll", "flint");
+
+            var packages = new List<ComponentStatus>
+            {
+                new() { Id = "llama-server-cuda", Detected = true,
+                    Path = Path.Combine(root, "llama-server.exe"), Ownership = ComponentOwnership.PARUX_MANAGED }
+            };
+            if (fixture.EndsWith("multi", StringComparison.Ordinal))
+                packages.Add(new() { Id = "llama-server-vulkan", Detected = true,
+                    Path = Path.Combine(root, "other", "llama-server.exe"), Ownership = ComponentOwnership.PARUX_MANAGED });
+
+            if (fixture == "novel-no-runtime") packages.Clear();
+            var offer = PublishedRow("fixture/llama-8b", 'a');
+            offer.DeclaredArchitecture = architecture;
+            FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(offer),
+                runtime: InstalledRuntimeResolver.ResolveForStarter(packages, _ => nominalBuild));
+            FirstModelCandidate candidate = Assert.Single(advice.Candidates);
+            Assert.Equal(expectedState, candidate.RuntimeRequirementState);
+            Assert.Equal(eligible, advice.RecommendedId == candidate.Model.Id);
+            Assert.Equal(eligible, FirstModelStarterEligibility.CanRecommend(candidate));
+            Assert.Equal(eligible, PaRuX.Services.FirstModelRecommendationPresenter.PickDiscoveryHints(advice, PublishedDate).Contains(candidate));
+            Assert.Equal(eligible, PaRuX.Services.AutoSetupModelPicker.RankedCandidates(advice, new(PublishedDate)).Contains(candidate));
+            Assert.Equal(offer.RepoFilePath, Assert.Single(candidate.Model.ProviderFiles).Path);
+            Assert.Same(candidate, PaRuX.Services.FirstModelRecommendationPresenter.ResolveSelection(advice, candidate.Model.Id).Candidate);
+
+            if (expectedState == "Unverified")
+            {
+                Assert.Equal("runtime_unverified", candidate.BackendAvailability);
+                Assert.DoesNotContain("update", candidate.RuntimeRequirementMessage!, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains("not verified", PaRuX.Services.FirstModelRecommendationPresenter.NoModelDescription(advice, false, PublishedDate)!,
+                    StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Theory]
     [InlineData("LLAMA", "llama ", true, "llama")]
     [InlineData(null, null, true, null)]
     [InlineData("llama", "flint", false, null)]
@@ -992,11 +1060,11 @@ public sealed class FirstModelAdvisorTests
         new() { LastSuccessUtc = PublishedDate, Candidates = rows.ToList() };
 
     private static FirstModelAdvice DiscoveryFirstAdvice(bool offline, ModelDiscoveryCatalog? catalog,
-        IReadOnlyList<ManagedModelInfo>? installed = null) =>
+        IReadOnlyList<ManagedModelInfo>? installed = null, InstalledRuntime? runtime = null) =>
         FirstModelAdvisor.Advise(new FirstModelAdvisorContext
         {
             DiscoveryFirst = true, OfflineMode = offline, DiscoveryCatalog = catalog, Clock = new FixedAdviceClock(),
-            LocalModels = installed,
+            LocalModels = installed, Runtime = runtime,
             Status = new RuntimeManagerStatus { RamTotalBytes = 16 * Gb },
             Inventory = new GpuInventoryStatus { Available = true, Source = "test-no-gpu" },
             Catalog = [new RecommendedModel

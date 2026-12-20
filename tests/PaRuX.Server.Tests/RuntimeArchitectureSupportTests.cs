@@ -135,6 +135,28 @@ public sealed class RuntimeArchitectureSupportTests : IDisposable
         Assert.Equal(RuntimeRequirementVerdict.Satisfied, a.Verdict);
     }
 
+    [Theory]
+    [InlineData(FileAttributes.ReparsePoint)]
+    [InlineData(FileAttributes.Offline)]
+    [InlineData((FileAttributes)0x00400000)]
+    public void Starter_package_does_not_inspect_below_a_redirected_or_recall_ancestor(FileAttributes unsafeAttribute)
+    {
+        string package = Path.Combine(_dir, "runtime");
+        Directory.CreateDirectory(package);
+        string executable = Path.Combine(package, "llama-server.exe");
+        var visited = new List<string>();
+        FileAttributes Observe(string path)
+        {
+            visited.Add(path);
+            Assert.False(path.StartsWith(package, StringComparison.Ordinal));
+            return path == _dir ? FileAttributes.Directory | unsafeAttribute : FileAttributes.Directory;
+        }
+
+        Assert.Equal(RuntimeArchitectureSupport.Unknown,
+            LlamaRuntimeArchitectureSupport.ObserveCanonicalStarterPackage(executable, "fixturefuture", Observe));
+        Assert.Contains(_dir, visited);
+    }
+
     [Fact]
     public void Without_runtime_files_the_table_still_applies_exactly_as_before()
     {

@@ -9,7 +9,7 @@ public static class FirstModelStarterEligibility
 {
     public static bool CanRecommend(FirstModelCandidate? candidate) =>
         candidate is { Rank: > 0, Suitability: "FitsOnGpu" or "SplitWithRam" or "CpuOnly" }
-        && candidate.RuntimeRequirementState is not ("NeedsRuntimeUpdate" or "NeedsUserAction")
+        && candidate.RuntimeRequirementState is not ("NeedsRuntimeUpdate" or "NeedsUserAction" or "Unverified")
         && candidate.Model is { ContentProfileId: ModelContentProfileIds.Standard } model
         && model.CapabilityIds?.Contains(ModelCapabilityIds.GeneralChat, StringComparer.Ordinal) == true;
 }

@@ -3702,8 +3702,8 @@ app.MapGet("/api/v1/models/recommended/for-this-pc", async (
     try
     {
         IReadOnlyList<ComponentStatus> inv = await components.DiscoverAsync(ct);
-        installedRuntime = InstalledRuntimeResolver.Resolve(inv,
-            b => LocalAiPaths.GetActiveRuntimeBuildTag(b) ?? LocalAiPaths.DefaultRuntimeBuildTag(b))?.Runtime;
+        installedRuntime = InstalledRuntimeResolver.ResolveForStarter(inv,
+            b => LocalAiPaths.GetActiveRuntimeBuildTag(b) ?? LocalAiPaths.DefaultRuntimeBuildTag(b));
         comfyInstalled = inv.Any(c => c.Id == "comfyui" && c.Detected);
         speechInstalled = inv.Any(c => c.Id == "speech" && c.Detected);
         onnxRetrievalInstalled = inv.Any(c => c.Id is "embeddings" or "embeddings-e5" && c.Detected);
