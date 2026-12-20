@@ -14,9 +14,9 @@ namespace PaRuX.Server.Tests;
 /// runs the same six-language corpus with the actual opt-in TypeScript syntax worker.
 /// PARUX_BENCH_50K_MIXED_AST=1 enables both explicit TypeScript and Python fixture pipes.
 /// The default suite skips these resource-intensive measurements.
-/// Numbers (initial index time, incremental sync time, retrieval precision@k on planted symbols, managed
-/// memory) are written to the test output only. The test asserts correctness of counts, not speed, so it
-/// can never turn a measurement into a claim.
+/// The same post-churn bytes are then independently rebuilt in a fresh store, sequentially.
+/// Timings (including this fresh-state oracle), ranked results and graph parity are synthetic
+/// evidence only. A fresh SQLite store is not a cold OS cache or a speed claim.
 /// </summary>
 [Trait("Category", "Benchmark")]
 [Trait("Benchmark", "SemanticIndex50k")]
@@ -35,25 +35,26 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
 
     [BenchmarkOptInFact("PARUX_BENCH_50K")]
     public void Fifty_thousand_file_multi_language_repository_index_sync_and_retrieval_numbers()
-        => RunCohort(Extensions, "legacy-mixed-v3");
+        => RunCohort(Extensions, "legacy-mixed-v4");
 
     [BenchmarkOptInFact("PARUX_BENCH_50K_JS")]
     public void Fifty_thousand_file_mixed_JavaScript_AST_index_sync_and_retrieval_numbers()
-        => RunCohort(ExtensionsWithJavaScript, "js-ast-mixed-v3");
+        => RunCohort(ExtensionsWithJavaScript, "js-ast-mixed-v4");
 
     [BenchmarkOptInFact("PARUX_BENCH_50K_TS")]
     public void Fifty_thousand_file_mixed_TypeScript_AST_index_sync_and_retrieval_numbers()
-        => RunCohort(ExtensionsWithJavaScript, "ts-js-ast-mixed-v3", useTypeScript: true);
+        => RunCohort(ExtensionsWithJavaScript, "ts-js-ast-mixed-v4", useTypeScript: true);
 
     [BenchmarkOptInFact("PARUX_BENCH_50K_MIXED_AST")]
     public void Fifty_thousand_file_mixed_Python_and_TypeScript_AST_index_sync_and_retrieval_numbers()
-        => RunCohort(ExtensionsWithJavaScript, "py-ts-js-ast-mixed-v3", useTypeScript: true, usePython: true);
+        => RunCohort(ExtensionsWithJavaScript, "py-ts-js-ast-mixed-v4", useTypeScript: true, usePython: true);
 
     private void RunCohort(string[] extensions, string cohort, bool useTypeScript = false, bool usePython = false)
     {
         string suffix = Guid.NewGuid().ToString("N");
         string stateDir = Path.Combine(Path.GetTempPath(), "parux-bench50k-state-" + suffix);
         string repoDir = Path.Combine(Path.GetTempPath(), "parux-bench50k-repo-" + suffix);
+        string coldDir = Path.Combine(Path.GetTempPath(), "parux-bench50k-cold-" + suffix);
         Directory.CreateDirectory(stateDir);
         Directory.CreateDirectory(repoDir);
         try
@@ -193,6 +194,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             AssertImportRefresh(edited: true);
 
             int hitsAtK = 0, hitsAt1 = 0;
+            var rankedIncremental = new Dictionary<string, SemanticIndexSearchResponse>(StringComparer.Ordinal);
             Stopwatch search = Stopwatch.StartNew();
             foreach ((string symbol, string file) in planted)
             {
@@ -203,6 +205,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
                     MaxFiles = TopK,
                     MaxSymbols = TopK
                 });
+                rankedIncremental.Add(symbol, response);
                 var hits = SemanticIndexBenchmarkRetrieval.Score(response, "bench", file, symbol, TopK);
                 if (hits.AtK) hitsAtK++;
                 if (hits.At1) hitsAt1++;
@@ -248,6 +251,51 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
                 _output.WriteLine($"BENCH50K verifiedPythonPlants={pythonPlants.Length} pythonWorkerStarts={pythonWorkerStarts}");
             }
 
+            // Run one index at a time under the existing throttled suite's lock. The
+            // original state and final source bytes are untouched; baseline storage is
+            // separate, so ordering, stale rows and orphaned edges cannot hide in reuse.
+            foreach (string databaseName in new[] { "context-graph.db", "semantic-index-v2.db" })
+                SqlitePoolIsolation.ClearDatabasePools(Path.Combine(stateDir, databaseName));
+            ForceCollect();
+            Directory.CreateDirectory(coldDir);
+            var cold = new SemanticIndexV2Service(coldDir, new RepoIndexService(new ContextGraphStore(coldDir)));
+            int coldTypeScript = 0, coldPython = 0;
+            if (useTypeScript)
+                cold.TypeScriptSourceForTests = _ =>
+                {
+                    coldTypeScript++;
+                    return SemanticIndexTypeScriptProjectionTests.OpenVerifiedLocalPipe();
+                };
+            if (usePython)
+                cold.PythonSourceForTests = _ =>
+                {
+                    coldPython++;
+                    return SemanticIndexPythonProjectionTests.OpenVerifiedLocalPipe();
+                };
+            cold.Register(new RegisterSemanticRepositoryRequest { Alias = "bench", RepositoryRoot = repoDir });
+            clock.Restart();
+            var fresh = cold.Sync(new SemanticIndexSyncRequest { Aliases = new List<string> { "bench" } }).Repositories.Single();
+            clock.Stop();
+            long finalColdMs = clock.ElapsedMilliseconds;
+            Assert.True(fresh.FullRebuild);
+            Assert.Equal(FileCount, fresh.IndexedFiles);
+            Assert.Equal(useTypeScript ? 1 : 0, coldTypeScript);
+            Assert.Equal(usePython ? 1 : 0, coldPython);
+            var parity = SemanticIndexBenchmarkParity.Verify(stateDir, coldDir, FileCount);
+            foreach ((string symbol, var incrementalResults) in rankedIncremental)
+            {
+                var coldResults = cold.Search(new SemanticIndexSearchRequest
+                {
+                    Query = symbol,
+                    Aliases = new List<string> { "bench" },
+                    MaxFiles = TopK,
+                    MaxSymbols = TopK
+                });
+                Assert.True(SemanticIndexBenchmarkParity.MatchesSearch(incrementalResults, coldResults),
+                    "The final fresh index did not return the same ranked files, symbols and exact positions.");
+            }
+            _output.WriteLine($"BENCH50K finalColdIndexMs={finalColdMs} verifiedParityFiles={parity.ManifestFiles} verifiedParityEntities={parity.Entities} verifiedParityRelations={parity.Relations} verifiedParityTopology={parity.TopologyInputs} verifiedParitySearches={rankedIncremental.Count}");
+
             _output.WriteLine($"BENCH50K files={FileCount} cohort={cohort} languages={string.Join(",", extensions.Select(e => e[1..]))} generationMs={generation.ElapsedMilliseconds}");
             _output.WriteLine($"BENCH50K initialIndexMs={initialMs} indexed={initial.IndexedFiles}");
             _output.WriteLine($"BENCH50K verifiedChurnSymbols={symbolProbes.Count}");
@@ -260,11 +308,14 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
         }
         finally
         {
-            foreach (string databaseName in new[] { "context-graph.db", "semantic-index-v2.db" })
+            foreach (string store in new[] { stateDir, coldDir })
             {
-                try { SqlitePoolIsolation.ClearDatabasePools(Path.Combine(stateDir, databaseName)); } catch { }
+                foreach (string databaseName in new[] { "context-graph.db", "semantic-index-v2.db" })
+                {
+                    try { SqlitePoolIsolation.ClearDatabasePools(Path.Combine(store, databaseName)); } catch { }
+                }
+                try { Directory.Delete(store, recursive: true); } catch { }
             }
-            try { Directory.Delete(stateDir, recursive: true); } catch { }
             try { Directory.Delete(repoDir, recursive: true); } catch { }
         }
     }
