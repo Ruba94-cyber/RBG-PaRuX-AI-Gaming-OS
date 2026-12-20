@@ -88,6 +88,8 @@ public sealed partial class ChatSession
     private bool TryRestorePreviousComicDraft(ChatMessage target, ComicDiscussionMode? expectedDiscussion)
     {
         Conversation owner = Conversation;
+        if (ComicPanelSplit.HasSplitRequest(owner, target))
+            return TryCommitExactComicPanelSplit(target, split: null, incompatibleInput: false, expectedDiscussion);
         ChatMessage request, revision;
         bool discussionChanged = false;
         lock (_persistGate)

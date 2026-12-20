@@ -205,7 +205,7 @@ public sealed partial class ChatSession
                 "La discussione del fumetto è sospesa durante la modalità Gaming. Non è stato inviato nulla."), error: true);
             return Task.CompletedTask;
         }
-        var explicitComic = ComicStoryChat.Parse(trimmed);
+        var explicitComic = ComicStoryChat.ParseLiteralPanelSplit(text) ?? ComicStoryChat.Parse(trimmed);
         if (incompatibleInput || trimmed.StartsWith("/", StringComparison.Ordinal)
             || (explicitComic is not null && !explicitComic.Discuss && !explicitComic.RevisesSavedDraft)
             || ChatCharacterReferencePolicy.Parse(trimmed, RouteKind.ChatNormal, ChatCharacterReferencePolicy.HasPin(Conversation),

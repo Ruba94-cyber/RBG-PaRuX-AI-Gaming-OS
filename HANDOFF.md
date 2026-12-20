@@ -1,3 +1,9 @@
+## 2026-12-20 — Split a saved text-only comic panel into two exact authored beats
+
+Production-linked parser, draft, source wiring and actual isolated SQLite history: 64 passed versus 43 inherited. The same titled other conversation and existing media survive reopen and restore; a failed write or final visit retirement rolls back instead of publishing. No generation or history policy changes. Native Windows, WinUI and rendering: NOT RUN. Example: Split comic panel 2: First caption | Second caption | New image description.
+
+Integration range base `80451f3`.
+
 ## 2026-12-20 — Save the exact completed video after an interrupted Create wait
 
 Exact reviewed read, receipt, strict MP4 body and Windows-stage stand-ins: 61 passed; 33 inherited passed on the base. The exact saver also compiled against the real peer-attestation source. The current visit may retrieve one existing inline video and never regenerate or retry after an uncertain local save. Actual Windows peer, NTFS rename, WinUI and rendering: NOT RUN.

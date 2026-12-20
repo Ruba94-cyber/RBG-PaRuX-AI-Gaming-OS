@@ -174,6 +174,8 @@ internal static class ComicPreviousDraft
             || current.ComicStory is not { Panels: { } currentPanels } currentDraft || !currentDraft.IsValid(currentPanels.Length))
             return null;
 
+        bool recordedSplit = ComicPanelSplit.HasSplitRequest(owner, current);
+        requireUnchangedPinEvent |= recordedSplit;
         ChatMessage? prior = null;
         bool sawCurrent = false;
         int currentMatches = 0, previousMatches = 0;
@@ -199,7 +201,9 @@ internal static class ComicPreviousDraft
             || prior is null || prior.IsStreaming || prior.IsError || prior.MessageId != previousId
             || prior.CharacterStoryLifecycleParentId != current.CharacterStoryLifecycleParentId
             || prior.CharacterReferenceDigest != current.CharacterReferenceDigest
-            || prior.ComicStory is not { } previous || !ComicDraftRevisionShape.Matches(previous, currentDraft, current.ComicStoryBatchFields))
+            || prior.ComicStory is not { } previous
+            || !(recordedSplit ? ComicPanelSplit.MatchesRecordedSplit(owner, prior, current)
+                : ComicDraftRevisionShape.Matches(previous, currentDraft, current.ComicStoryBatchFields)))
             return null;
 
         return prior;

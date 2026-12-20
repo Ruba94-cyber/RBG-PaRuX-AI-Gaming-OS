@@ -17,6 +17,11 @@ public sealed partial class ChatSession
 {
     private async Task RunComicStoryAsync(ComicStoryCommand command, bool incompatibleInput, ComicDiscussionMode? discussionMode = null)
     {
+        if (command.SplitPanel is { } split)
+        {
+            TryCommitExactComicPanelSplit(target: null, split, incompatibleInput, discussionMode);
+            return;
+        }
         if (command.RestorePreviousDraft)
         {
             RestorePreviousComicDraftFromChat(incompatibleInput, discussionMode);
