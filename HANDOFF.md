@@ -1,3 +1,9 @@
+## 2026-12-20 — Bound Word extraction without publishing incomplete rows or misleading citations
+
+The managed OpenXML extractor now counts exact LF-based logical text and retains only complete paragraphs and rows within the configured maximum. Table segments can flush at row boundaries while preserving headings and citation offsets. Cold and warm SQLite/FTS replay passed 16 checks versus 8 on the same fixtures with baseline production, which could persist and find a refused row. No general cache invalidation; a fresh index or explicit rescan is needed for existing projections. Office, Windows UI and the archive worker remain NOT RUN.
+
+Integration range base `95003cf`.
+
 ## 2026-12-20 — Apply only the exact reviewed Scheduled Research policy change
 
 The owner-only reviewed policy command is bound to the exact persisted policy revision, enabled state, active and settled run, parked state and Stop under the existing schedule lease. The result distinguishes accepted, true no-op and changed without mutation. Older Core without the capability remains read-only in this Desktop review; legacy and Android behaviors retain their rules. Actual mapped route and private file store passed 58 checks versus 55 inherited; 14 client and 77 run, Stop and view callbacks passed. Live network, research, model, Windows and Gaming remain NOT RUN.

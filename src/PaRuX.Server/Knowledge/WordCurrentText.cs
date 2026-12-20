@@ -14,6 +14,37 @@ internal static class WordCurrentText
         return text.ToString();
     }
 
+    // Word paragraphs and cells keep the existing current-text projection
+    // and Trim semantics, but never concatenate beyond their remaining budget.
+    // A long trailing whitespace run alone does not make a short block partial.
+    internal static bool TryReadTrimmed(OpenXmlElement root, int limit, CancellationToken ct, out string value)
+    {
+        value = string.Empty;
+        var text = new StringBuilder();
+        int meaningfulLength = 0;
+        bool pendingWhitespaceExceedsLimit = false;
+        foreach (OpenXmlElement node in CurrentSubtree(root, ct))
+        {
+            if (node.HasChildren) continue;
+            ReadOnlySpan<char> leaf = node.InnerText.AsSpan();
+            if (meaningfulLength == 0) leaf = leaf.TrimStart();
+            int body = leaf.TrimEnd().Length;
+            if (body != 0)
+            {
+                if (pendingWhitespaceExceedsLimit || body > limit - text.Length) return false;
+                text.Append(leaf[..body]);
+                meaningfulLength = text.Length;
+            }
+            ReadOnlySpan<char> trailing = leaf[body..];
+            int available = limit - text.Length;
+            int keep = Math.Min(available, trailing.Length);
+            if (keep > 0) text.Append(trailing[..keep]);
+            pendingWhitespaceExceedsLimit |= keep < trailing.Length;
+        }
+        value = text.ToString(0, meaningfulLength);
+        return true;
+    }
+
     internal static IEnumerable<OpenXmlElement> CurrentSubtree(OpenXmlElement root, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();

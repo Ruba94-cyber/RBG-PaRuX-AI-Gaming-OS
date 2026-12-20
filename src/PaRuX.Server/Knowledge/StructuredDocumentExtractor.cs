@@ -267,7 +267,7 @@ internal sealed class WordExtractor : IDocumentExtractor
         var segments = new List<DocumentSegment>();
         var headings = new List<(int Level, string Text)>();
         var buffer = new StringBuilder();
-        long total = 0, offset = 0, sectionStart = 0;
+        long offset = 0, sectionStart = 0;
         bool truncated = false;
         using WordprocessingDocument document = WordprocessingDocument.Open(path, false);
         var styles = ReadParagraphStyles(document.MainDocumentPart, ct);
@@ -275,19 +275,37 @@ internal sealed class WordExtractor : IDocumentExtractor
         void Flush()
         {
             if (buffer.Length == 0) return;
-            segments.Add(new DocumentSegment(buffer.ToString().TrimEnd(),
+            // Each block has exactly one canonical separator. No platform
+            // line ending or trailing delimiter can distort citation offsets.
+            segments.Add(new DocumentSegment(buffer.ToString(0, buffer.Length - 1),
                 new DocumentPosition(Heading: headings.Count == 0 ? null : string.Join(" > ", headings.Select(heading => heading.Text)), CharOffset: sectionStart)));
             buffer.Clear();
+        }
+
+        int Remaining() => limits.MaxCharacters <= offset ? 0
+            : (int)Math.Min(int.MaxValue, limits.MaxCharacters - offset);
+
+        void Append(string text)
+        {
+            if (buffer.Length == 0) sectionStart = offset;
+            buffer.Append(text).Append('\n');
+            offset += (long)text.Length + 1;
+            // Prefer a complete paragraph or table row over splitting an
+            // authored field at the soft target segment boundary.
+            if (buffer.Length >= limits.SegmentCharacters) Flush();
         }
 
         IEnumerable<OpenXmlElement> blocks = document.MainDocumentPart?.Document?.Body?.ChildElements ?? Enumerable.Empty<OpenXmlElement>();
         foreach (OpenXmlElement block in blocks)
         {
             ct.ThrowIfCancellationRequested();
-            if (total >= limits.MaxCharacters) { truncated = true; break; }
             if (block is Paragraph paragraph)
             {
-                string text = WordCurrentText.Read(paragraph, ct).Trim();
+                if (!WordCurrentText.TryReadTrimmed(paragraph, Remaining(), ct, out string text))
+                {
+                    truncated = true;
+                    break;
+                }
                 if (text.Length == 0) continue;
                 int level = HeadingLevel(paragraph, styles);
                 if (level > 0)
@@ -295,27 +313,50 @@ internal sealed class WordExtractor : IDocumentExtractor
                     Flush();
                     while (headings.Count > 0 && headings[^1].Level >= level) headings.RemoveAt(headings.Count - 1);
                     headings.Add((level, text));
-                    sectionStart = offset;
                 }
-                if (buffer.Length == 0) sectionStart = offset;
-                buffer.AppendLine(text);
-                total += text.Length + 1; offset += text.Length + 1;
+                Append(text);
             }
             else if (block is DocumentFormat.OpenXml.Wordprocessing.Table table)
             {
                 foreach (TableRow row in table.Elements<TableRow>())
                 {
-                    string line = string.Join("\t", row.Elements<TableCell>().Select(c => WordCurrentText.Read(c, ct).Trim()));
-                    if (string.IsNullOrWhiteSpace(line)) continue;
-                    if (buffer.Length == 0) sectionStart = offset;
-                    buffer.AppendLine(line);
-                    total += line.Length + 1; offset += line.Length + 1;
+                    ct.ThrowIfCancellationRequested();
+                    if (!TryReadRow(row, Remaining(), ct, out string line))
+                    {
+                        truncated = true;
+                        break;
+                    }
+                    if (line.Length > 0) Append(line);
                 }
+                if (truncated) break;
             }
-            if (buffer.Length >= limits.SegmentCharacters) Flush();
         }
         Flush();
-        return new ExtractedDocument(path, segments.Count == 0 ? DocumentTier.MetadataOnly : DocumentTier.Structured, segments, truncated, null, Name);
+        string? note = truncated ? "Word extraction reached the configured text limit before admitting a complete paragraph or table row." : null;
+        return new ExtractedDocument(path, segments.Count == 0 ? DocumentTier.MetadataOnly : DocumentTier.Structured, segments, truncated, note, Name);
+    }
+
+    private static bool TryReadRow(TableRow row, int limit, CancellationToken ct, out string text)
+    {
+        var line = new StringBuilder();
+        int separators = 0;
+        text = string.Empty;
+        foreach (TableCell cell in row.Elements<TableCell>())
+        {
+            ct.ThrowIfCancellationRequested();
+            int available = Math.Max(0, limit - line.Length - separators);
+            if (!WordCurrentText.TryReadTrimmed(cell, available, ct, out string value)) return false;
+            if (value.Length != 0)
+            {
+                line.Append('\t', separators).Append(value);
+                separators = 0;
+            }
+            // Leading and interior empty cells keep their separators. Trailing
+            // empty columns provide no text and must not spend the row budget.
+            if (separators < int.MaxValue) separators++;
+        }
+        text = line.ToString();
+        return true;
     }
 
     private sealed record ParagraphStyleOutline(int? Level, string? Parent);
