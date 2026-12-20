@@ -1,5 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Text.Json;
 using PaRuX.Models;
 using PaRuX.Contracts;
@@ -57,14 +62,116 @@ namespace PaRuX.Services
             if (row.ValueKind != JsonValueKind.Object) return null;
             try
             {
-                if (!HasShareablePrivacyMarker(row, "isIncognito")) return null;
+                if (!HasShareablePrivacyMarker(row, "isIncognito") || !TryReadExactString(row, "id", out string id)
+                    || !IsPairedId(id)) return null;
                 var summary = row.Deserialize<ConversationSummary>(SummaryJson);
-                return string.IsNullOrEmpty(summary?.Id) ? null : summary;
+                return summary?.Id == id ? summary : null;
             }
             catch (Exception ex) when (ex is JsonException or InvalidOperationException)
             {
                 return null;
             }
+        }
+
+        // A legal shared upload is bounded by Core's 64 MiB request cap. Allow the
+        // small difference for its enclosing response identity and timestamps.
+        internal const int MaximumPairedDetailBytes = 64 * 1024 * 1024 + 4096;
+
+        internal static async Task<bool> TryPersistShareablePairedDetailAsync(HttpResponseMessage response,
+            string expectedId, Func<string, Conversation?> decode, Func<Conversation, bool> save, CancellationToken ct)
+        {
+            string? detail = await ReadShareablePairedDetailAsync(response, expectedId, ct).ConfigureAwait(false);
+            if (detail is null) return false;
+            Conversation? conversation = decode(detail);
+            if (!IsShareable(conversation) || conversation!.Id != expectedId) return false;
+            ct.ThrowIfCancellationRequested();
+            return save(conversation);
+        }
+
+        internal static async Task<string?> ReadShareablePairedDetailAsync(HttpResponseMessage response,
+            string expectedId, CancellationToken ct, int byteLimit = MaximumPairedDetailBytes)
+        {
+            ct.ThrowIfCancellationRequested();
+            HttpContent content = response.Content;
+            if (response.StatusCode != HttpStatusCode.OK || content.Headers.Contains("Content-Range")
+                || !string.Equals(content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase)
+                || !IsPairedId(expectedId) || byteLimit is <= 0 or > MaximumPairedDetailBytes)
+                return null;
+            long? declared = content.Headers.ContentLength;
+            if ((declared is null && content.Headers.Contains("Content-Length"))
+                || declared is <= 0 || declared > byteLimit) return null;
+            if (declared.HasValue && (!content.Headers.TryGetValues("Content-Length", out var lengths)
+                || !HasSingleContentLength(lengths, declared.Value))) return null;
+
+            try
+            {
+                await content.LoadIntoBufferAsync(byteLimit, ct).ConfigureAwait(false);
+                ReadOnlyMemory<byte> bytes = await content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                if (bytes.IsEmpty || bytes.Length > byteLimit || (declared is long count && count != bytes.Length)) return null;
+                using var envelope = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
+                string? detail = ReadShareablePairedDetail(envelope.RootElement, expectedId);
+                ct.ThrowIfCancellationRequested();
+                return detail;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or InvalidOperationException)
+            {
+                return null;
+            }
+        }
+
+        internal static string? ReadShareablePairedDetail(JsonElement envelope, string expectedId)
+        {
+            if (envelope.ValueKind != JsonValueKind.Object || !IsPairedId(expectedId)
+                || !HasShareablePrivacyMarker(envelope, "isIncognito")
+                || !TryReadExactString(envelope, "id", out string id) || id != expectedId
+                || !TryReadExactString(envelope, "documentJson", out string json))
+                return null;
+            try
+            {
+                using var document = JsonDocument.Parse(json);
+                JsonElement inner = document.RootElement;
+                return inner.ValueKind == JsonValueKind.Object
+                    && HasShareablePrivacyMarker(inner, nameof(Conversation.IsIncognito))
+                    && TryReadExactString(inner, nameof(Conversation.Id), out string innerId) && innerId == expectedId
+                    ? json : null;
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+
+        private static bool IsPairedId(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value) || value.Length > 256 || value is "." or ".."
+                || !string.Equals(value, value.Trim(), StringComparison.Ordinal)) return false;
+            foreach (char ch in value) if (char.IsControl(ch)) return false;
+            return true;
+        }
+
+        private static bool HasSingleContentLength(IEnumerable<string> values, long declared)
+        {
+            using var parts = values.GetEnumerator();
+            return parts.MoveNext()
+                && long.TryParse(parts.Current, System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out long count) && count == declared
+                && !parts.MoveNext();
+        }
+
+        private static bool TryReadExactString(JsonElement row, string canonicalName, out string value)
+        {
+            value = string.Empty;
+            bool found = false;
+            foreach (JsonProperty property in row.EnumerateObject())
+            {
+                if (!string.Equals(property.Name, canonicalName, StringComparison.OrdinalIgnoreCase)) continue;
+                if (found || !property.NameEquals(canonicalName) || property.Value.ValueKind != JsonValueKind.String
+                    || property.Value.GetString() is not { Length: > 0 } text) return false;
+                found = true;
+                value = text;
+            }
+            return found;
         }
 
         // Older Core or local archives can carry documents from before the store

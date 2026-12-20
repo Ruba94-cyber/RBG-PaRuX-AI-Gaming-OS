@@ -127,26 +127,22 @@ namespace PaRuX.Services
                         && existingUpdated >= summary.UpdatedUtc)
                         continue;
 
-                    using var getReq = new HttpRequestMessage(HttpMethod.Get, root + "/api/v1/conversations/" + summary.Id);
+                    using var detailDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    detailDeadline.CancelAfter(Http.Timeout);
+                    using var getReq = new HttpRequestMessage(HttpMethod.Get,
+                        root + "/api/v1/conversations/" + Uri.EscapeDataString(summary.Id));
                     getReq.Headers.Add("X-PaRuX-Token", server.Token);
-                    using HttpResponseMessage getResp = await Http.SendAsync(getReq, ct).ConfigureAwait(false);
-                    if (!getResp.IsSuccessStatusCode) continue;
-
-                    ConversationDocument? document = await getResp.Content
-                        .ReadFromJsonAsync<ConversationDocument>(cancellationToken: ct).ConfigureAwait(false);
-                    if (document == null || !DesktopChatWireHistory.HasShareablePrivacyMarker(document.DocumentJson)) continue;
-
-                    Conversation? conversation = HistoryStore.DeserializeDocument(document.DocumentJson);
-                    if (conversation == null || !DesktopChatWireHistory.IsShareable(conversation)
-                        || !string.Equals(conversation.Id, summary.Id, StringComparison.OrdinalIgnoreCase)) continue;
-
-                    if (HistoryStore.Save(conversation)) pulled++;
+                    using HttpResponseMessage getResp = await Http.SendAsync(getReq, HttpCompletionOption.ResponseHeadersRead,
+                        detailDeadline.Token).ConfigureAwait(false);
+                    if (await DesktopChatWireHistory.TryPersistShareablePairedDetailAsync(getResp, summary.Id,
+                        HistoryStore.DeserializeDocument, HistoryStore.Save, detailDeadline.Token).ConfigureAwait(false))
+                        pulled++;
                 }
                 return pulled;
             }
             catch (Exception ex)
             {
-                Log.Write("ConversationSyncClient.PullNewerAsync skipped (non-fatal): " + ex.Message);
+                Log.Write("ConversationSyncClient.PullNewerAsync skipped (non-fatal): " + ex.GetType().Name);
                 return 0;
             }
         }

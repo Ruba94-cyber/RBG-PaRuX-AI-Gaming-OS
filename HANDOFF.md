@@ -1,3 +1,9 @@
+## 2026-12-20 — Verify privacy and exact identity before paired desktop history import
+
+Production-linked exact download/admission and inert history callback tests: 69 passed (44 inherited); ordinary Android and Desktop payloads retain the positive path. No new requests, pairing authority, Android change or deletion. Actual Windows/Android pairing, transport, restart, native history and portable backup: NOT RUN.
+
+Integration range base `7c278f6`.
+
 ## 2026-12-20 — Separate incomplete repository checks from fresh ranked Trending evidence
 
 Linked full provider using inert Hugging Face payloads, exact catalog/store, observed Trending shortlist and metadata presenters: 156 passed versus 139 on the same baseline set; 13 C# files passed source syntax. Exact manual records and setup remain usable; no download or authority change. Live Hugging Face in this slice, actual inference, full test suite and native Windows/WinUI: NOT RUN.

@@ -97,6 +97,8 @@ public sealed class DesktopChatWireHistoryTests
     [InlineData("""{"id":"fixture","isIncognito":"false"}""", false)]
     [InlineData("""{"id":"fixture","isIncognit\u006f":true}""", false)]
     [InlineData("""{"id":"fixture","updatedUtc":"not-a-date"}""", false)]
+    [InlineData("""{"id":"fixture","ID":"fixture"}""", false)]
+    [InlineData("""{"Id":"fixture"}""", false)]
     [InlineData("""{"isIncognito":false}""", false)]
     [InlineData("null", false)]
     public void Paired_shelf_observes_privacy_before_decoding_a_summary(string json, bool admitted)
@@ -107,6 +109,113 @@ public sealed class DesktopChatWireHistoryTests
         if (admitted) Assert.Equal("fixture", summary!.Id);
     }
 
+    [Theory]
+    [InlineData("ordinary-mobile", true)]
+    [InlineData("ordinary-desktop", true)]
+    [InlineData("private-outer", false)]
+    [InlineData("unknown-outer-policy", false)]
+    [InlineData("aliased-private-outer", false)]
+    [InlineData("ambiguous-private-outer", false)]
+    [InlineData("private-inner", false)]
+    [InlineData("aliased-private-inner", false)]
+    [InlineData("outer-id-mismatch", false)]
+    [InlineData("aliased-outer-id", false)]
+    [InlineData("ambiguous-outer-id", false)]
+    [InlineData("inner-id-mismatch", false)]
+    [InlineData("ambiguous-inner-id", false)]
+    [InlineData("aliased-document", false)]
+    [InlineData("invalid-inner", false)]
+    public async Task Only_the_exact_ordinary_detail_can_call_the_existing_store(string scenario, bool accepted)
+    {
+        const string expected = "fixture";
+        string inner = """{"Id":"fixture","Messages":[{"Role":"user","Content":"synthetic"}]}""";
+        string outerId = expected, extra = "", key = "documentJson", idKey = "id";
+        switch (scenario)
+        {
+            case "ordinary-desktop": inner = inner.Insert(1, "\"IsIncognito\":false,"); extra = ",\"isIncognito\":false"; break;
+            case "private-outer": extra = ",\"isIncognito\":true"; break;
+            case "unknown-outer-policy": extra = ",\"isIncognito\":null"; break;
+            case "aliased-private-outer": extra = ",\"IsIncognito\":false"; break;
+            case "ambiguous-private-outer": extra = ",\"isIncognito\":true,\"isIncognito\":false"; break;
+            case "private-inner": inner = inner.Insert(1, "\"IsIncognito\":true,"); break;
+            case "aliased-private-inner": inner = inner.Insert(1, "\"isIncognito\":false,"); break;
+            case "outer-id-mismatch": outerId = "Fixture"; break;
+            case "aliased-outer-id": idKey = "ID"; break;
+            case "ambiguous-outer-id": extra = ",\"ID\":\"fixture\""; break;
+            case "inner-id-mismatch": inner = inner.Replace("fixture", "Fixture"); break;
+            case "ambiguous-inner-id": inner = inner.Insert(1, "\"id\":\"fixture\","); break;
+            case "aliased-document": key = "DocumentJson"; break;
+            case "invalid-inner": inner = "[]"; break;
+        }
+        using var response = PairedDetail("{" + $"\"{idKey}\":\"{outerId}\",\"{key}\":"
+            + System.Text.Json.JsonSerializer.Serialize(inner) + extra + "}");
+        int decoded = 0;
+        var store = new Dictionary<string, string>(StringComparer.Ordinal) { ["unrelated"] = "untouched" };
+        bool saved = await DesktopChatWireHistory.TryPersistShareablePairedDetailAsync(response, expected, raw =>
+        {
+            decoded++;
+            return System.Text.Json.JsonSerializer.Deserialize<Conversation>(raw);
+        }, item =>
+        {
+            store.Add(item.Id, Assert.Single(item.Messages).Content);
+            return true;
+        }, default);
+        Assert.Equal(accepted, saved);
+        Assert.Equal(accepted ? 1 : 0, decoded);
+        Assert.Equal(accepted, store.ContainsKey(expected));
+        if (accepted) Assert.Equal("synthetic", store[expected]);
+        Assert.Equal("untouched", store["unrelated"]);
+        Assert.Equal(accepted ? 2 : 1, store.Count);
+    }
+
+    [Theory]
+    [InlineData("complete", true)]
+    [InlineData("ranged", false)]
+    [InlineData("partial", false)]
+    [InlineData("wrong-type", false)]
+    [InlineData("short-declaration", false)]
+    [InlineData("duplicate-declaration", false)]
+    [InlineData("oversized", false)]
+    public async Task Only_whole_bounded_JSON_can_admit_an_ordinary_detail(string scenario, bool accepted)
+    {
+        const string body = """{"id":"fixture","documentJson":"{\"Id\":\"fixture\"}"}""";
+        using var response = PairedDetail(body);
+        switch (scenario)
+        {
+            case "ranged": response.Content.Headers.TryAddWithoutValidation("Content-Range", "bytes 0-4/5"); break;
+            case "partial": response.StatusCode = System.Net.HttpStatusCode.PartialContent; break;
+            case "wrong-type": response.Content.Headers.ContentType = new("text/plain"); break;
+            case "short-declaration": response.Content.Headers.ContentLength = 1; break;
+            case "duplicate-declaration":
+                response.Content.Headers.ContentLength = null;
+                response.Content.Headers.TryAddWithoutValidation("Content-Length", [body.Length.ToString(), "1"]);
+                break;
+        }
+        var result = await DesktopChatWireHistory.ReadShareablePairedDetailAsync(response, "fixture", default,
+            byteLimit: scenario == "oversized" ? 20 : 1000);
+        Assert.Equal(accepted, result is not null);
+    }
+
+    [Fact]
+    public async Task Cancellation_before_the_save_callback_does_not_write_a_retired_detail()
+    {
+        using var response = PairedDetail("""{"id":"fixture","documentJson":"{\"Id\":\"fixture\"}"}""");
+        using var cancel = new CancellationTokenSource();
+        int saves = 0;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => DesktopChatWireHistory.TryPersistShareablePairedDetailAsync(
+            response, "fixture", raw =>
+            {
+                cancel.Cancel();
+                return System.Text.Json.JsonSerializer.Deserialize<Conversation>(raw);
+            }, _ => { saves++; return true; }, cancel.Token));
+        Assert.Equal(0, saves);
+    }
+
+    private static System.Net.Http.HttpResponseMessage PairedDetail(string body) => new(System.Net.HttpStatusCode.OK)
+    {
+        Content = new System.Net.Http.StringContent(body, System.Text.Encoding.UTF8, "application/json")
+    };
+
     [Fact]
     public void Paired_desktop_refuses_private_summary_before_requesting_its_document()
     {
@@ -115,7 +224,9 @@ public sealed class DesktopChatWireHistoryTests
         Assert.True(begin >= 0);
         InOrder(sync[begin..], "ReadFromJsonAsync<List<JsonElement>>", "foreach (JsonElement row in summaries)",
             "DesktopChatWireHistory.ReadShareableSummary(row)", "if (summary == null) continue;",
-            "using var getReq", "HasShareablePrivacyMarker(document.DocumentJson)", "HistoryStore.Save(conversation)");
+            "using var getReq", "HttpCompletionOption.ResponseHeadersRead",
+            "DesktopChatWireHistory.TryPersistShareablePairedDetailAsync(getResp, summary.Id",
+            "HistoryStore.DeserializeDocument, HistoryStore.Save, detailDeadline.Token");
     }
 
     [Fact]
@@ -131,9 +242,12 @@ public sealed class DesktopChatWireHistoryTests
         Assert.Contains("if (incognito) DesktopChatWireHistory.ApplyIncognitoPolicy(payload);", client);
         Assert.Contains("if (!incognito) ApplyDocumentMention(payload, wire);", client);
         string sync = ReadSource("Services", "ConversationSyncClient.cs");
-        Assert.Contains("!DesktopChatWireHistory.IsShareable(conversation)", sync);
-        Assert.Contains("!DesktopChatWireHistory.HasShareablePrivacyMarker(document.DocumentJson)", sync);
-        Assert.Contains("if (HistoryStore.Save(conversation)) pulled++;", sync);
+        Assert.Contains("DesktopChatWireHistory.TryPersistShareablePairedDetailAsync(getResp, summary.Id", sync);
+        Assert.Contains("HistoryStore.DeserializeDocument, HistoryStore.Save, detailDeadline.Token", sync);
+        string wire = ReadSource("Services", "DesktopChatWireHistory.cs");
+        Assert.Contains("!HasShareablePrivacyMarker(envelope, \"isIncognito\")", wire);
+        Assert.Contains("HasShareablePrivacyMarker(inner, nameof(Conversation.IsIncognito))", wire);
+        Assert.Contains("return save(conversation);", wire);
     }
 
     [Fact]
