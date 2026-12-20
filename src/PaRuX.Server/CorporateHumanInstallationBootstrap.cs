@@ -323,6 +323,27 @@ internal sealed class CorporateHumanInstallationBootstrap
         catch (Exception ex) when (Unavailable(ex)) { return null; }
     }
 
+    internal CorporateNamedEmbeddingAssetCheck? CheckNamedEmbeddingAsset(HttpContext owner, CorporateHumanCredentialWitness identity,
+        Func<bool> stillConfigured, Func<string, CancellationToken, string> observe, CancellationToken ct)
+    {
+        try
+        {
+            if (identity.Role != CorporateHumanRole.Operator || ct.IsCancellationRequested
+                || Path.GetDirectoryName(_server) is not { } exactDataRoot
+                || BindNamedVault(owner, stillConfigured) is not { } bound
+                || !bound.Vault.IsCurrentNamedHuman(owner, identity) || !stillConfigured() || ct.IsCancellationRequested)
+                return null;
+
+            // _server is a child of the independently resolved installation's
+            // data root; no caller or view can substitute a probe destination.
+            string observation = observe(exactDataRoot, ct);
+            return CorporateNamedEmbeddingAssetCheck.IsObservation(observation) && !ct.IsCancellationRequested
+                && stillConfigured() && bound.Vault.IsCurrentNamedHuman(owner, identity)
+                ? new(observation, null) : null;
+        }
+        catch (Exception ex) when (Unavailable(ex) || ex is OperationCanceledException) { return null; }
+    }
+
     internal (EnrollmentReview? Review, bool Duplicate) ReviewEnrollment(HttpContext owner, string displayName, CorporateHumanRole role)
     {
         try

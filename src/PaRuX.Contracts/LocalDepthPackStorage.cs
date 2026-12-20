@@ -88,6 +88,37 @@ public static class LocalDepthPackStorage
         catch (Exception ex) when (IsReadFailure(ex)) { return true; }
     }
 
+    /// <summary>Observe only the length of the existing fixed Corporate MiniLM leaf.
+    /// No directory enumeration or content read; each path component is held locally
+    /// and recall, reparse, replacement and other file types are refused.</summary>
+    internal static string ObserveCorporateMiniLmFile(string approvedDataRoot, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows()) return CorporateNamedEmbeddingAssetCheck.Unconfirmed;
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            string embeddingDirectory = System.IO.Path.Combine(approvedDataRoot, "ai-runtimes", "embeddings");
+            using var directory = FolderLease.Open(embeddingDirectory, createMissing: false, ct);
+            ct.ThrowIfCancellationRequested();
+            using var file = OpenExact(System.IO.Path.Combine(directory.Path, "model.onnx"),
+                GenericRead, ShareRead, OpenExisting, directory: false);
+            ct.ThrowIfCancellationRequested();
+            long size = RandomAccess.GetLength(file);
+            ct.ThrowIfCancellationRequested();
+            return CorporateNamedEmbeddingAssetCheck.ClassifyLength(size);
+        }
+        catch (DepthPackException ex) when (IsMissingError(ex.NativeError))
+        {
+            ct.ThrowIfCancellationRequested();
+            return CorporateNamedEmbeddingAssetCheck.Missing;
+        }
+        catch (Exception ex) when (IsReadFailure(ex))
+        {
+            ct.ThrowIfCancellationRequested();
+            return CorporateNamedEmbeddingAssetCheck.Unconfirmed;
+        }
+    }
+
     private static bool IsFixedLocation(string requested)
     {
         if (!OperatingSystem.IsWindows()) return false;

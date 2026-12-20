@@ -202,6 +202,26 @@ namespace PaRuX.Services
             return result.IsDisplayable() ? result : throw new LocalAiException("Invalid own security history response.");
         }
 
+        internal async Task<CorporateNamedEmbeddingAssetCheck> ReviewOrRunNamedEmbeddingAssetAtPeerAsync(
+            WorkflowQueueIdentity peer, string capability, string? review, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(peer);
+            if (!CorporateNamedHumanSignIn.IsCapability(capability)
+                || (review is not null && !CorporateNamedAccountSetup.IsReview(review)))
+                throw new LocalAiException("Invalid named embedding asset check request.");
+            var reply = await ReadAuditAsync<CorporateNamedEmbeddingAssetCheck>(HttpMethod.Post, CorporateNamedEmbeddingAssetCheck.Route,
+                new CorporateNamedEmbeddingAssetRequest(capability, review), ct,
+                CorporateNamedEmbeddingAssetCheck.MaximumBytes, peer: peer, requireNoStore: true).ConfigureAwait(false);
+            bool valid = reply.State switch
+            {
+                CorporateNamedEmbeddingAssetCheck.Ready => review is null && CorporateNamedAccountSetup.IsReview(reply.Review),
+                CorporateNamedEmbeddingAssetCheck.Unavailable or CorporateNamedEmbeddingAssetCheck.Changed or CorporateNamedEmbeddingAssetCheck.Busy
+                    => reply.Review is null,
+                _ => review is not null && reply.Review is null && CorporateNamedEmbeddingAssetCheck.IsObservation(reply.State)
+            };
+            return valid ? reply : throw new LocalAiException("Invalid named embedding asset check response.");
+        }
+
         private static void RequireAuditPeer(WorkflowQueueIdentity? peer, CancellationToken ct)
         {
             if (peer is null) return; // Unpinned legacy owner records retain their existing behavior.

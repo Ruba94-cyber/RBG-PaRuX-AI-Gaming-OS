@@ -7,7 +7,8 @@ namespace PaRuX.Server;
 internal static class CorporateNamedAccountReviewEndpoints
 {
     internal static void MapCorporateNamedAccountReview(this WebApplication app, Func<bool>? corporate = null,
-        Func<CorporateHumanInstallationBootstrap?>? bootstrap = null, TimeProvider? clock = null, bool mapHumanSignIn = false)
+        Func<CorporateHumanInstallationBootstrap?>? bootstrap = null, TimeProvider? clock = null, bool mapHumanSignIn = false,
+        Func<string, CancellationToken, string>? observeEmbedding = null)
     {
         corporate ??= () => CorporateMode.IsActive;
         bootstrap ??= CorporateHumanInstallationBootstrap.ForCurrentWindowsInstallation;
@@ -22,7 +23,7 @@ internal static class CorporateNamedAccountReviewEndpoints
         var access = new CorporateNamedAccountAccessActions(corporate, bootstrap, clock ?? TimeProvider.System);
         app.MapGet(CorporateNamedAccountAccess.Route, (Func<HttpContext, IResult>)access.Read).RequireDesktopOwner();
         app.MapPost(CorporateNamedAccountAccess.Route, (Func<HttpContext, Task<IResult>>)access.RunAsync).RequireDesktopOwner();
-        if (mapHumanSignIn) app.MapCorporateNamedHumanSignIn(corporate, bootstrap, access.NamedSignInStamp, clock);
+        if (mapHumanSignIn) app.MapCorporateNamedHumanSignIn(corporate, bootstrap, access.NamedSignInStamp, clock, observeEmbedding);
     }
 
     private static IResult Read(HttpContext context, Func<bool> corporate,

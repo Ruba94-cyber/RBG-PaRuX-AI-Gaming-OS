@@ -210,6 +210,9 @@ public sealed partial class SettingsView
                     history.Click += async (_, _) => await ShowOwnNamedSecurityHistoryAsync(button, status, VisibleRoot, Owns,
                         session, RefreshNamedSessionControls);
                     sessionControls.Children.Add(history);
+                    var asset = new Button { Content = T("Check offline MiniLM model file", "Controlla il file offline del modello MiniLM") };
+                    asset.Click += async (_, _) => await CheckNamedEmbeddingAssetAsync(button, status, VisibleRoot, Owns, session);
+                    sessionControls.Children.Add(asset);
                 }
                 sessionControls.Children.Add(check);
                 sessionControls.Children.Add(end);
@@ -433,6 +436,68 @@ public sealed partial class SettingsView
             status.Text = T("Your security history could not be verified on the same Core. Nothing was retried.",
                 "Impossibile verificare la cronologia sullo stesso Core. Nessun nuovo tentativo.");
             renderSession();
+        }
+        finally
+        {
+            if (owns() && !session.Visit.Token.IsCancellationRequested) refresh.IsEnabled = true;
+        }
+    }
+
+    private async Task CheckNamedEmbeddingAssetAsync(Button refresh, TextBlock status, Func<XamlRoot?> visibleRoot,
+        Func<bool> owns, NamedDesktopSession session)
+    {
+        bool OwnsSession() => owns() && ReferenceEquals(_namedDesktopSession, session) && !session.Visit.Token.IsCancellationRequested;
+        bool Current() => OwnsSession() && PaRuXServerController.TryReadReviewedCoreIdentity() == session.Peer && OwnsSession();
+        if (!refresh.IsEnabled || !session.OperatorHint || visibleRoot() is not { } root || !Current()) return;
+        refresh.IsEnabled = false;
+        try
+        {
+            var reviewed = await OwnerRecordsClient.Current.ReviewOrRunNamedEmbeddingAssetAtPeerAsync(
+                session.Peer, session.Capability, null, session.Visit.Token);
+            if (!Current()) return;
+            if (reviewed.State != CorporateNamedEmbeddingAssetCheck.Ready || reviewed.Review is not string nonce)
+            {
+                status.Text = reviewed.State == CorporateNamedEmbeddingAssetCheck.Busy
+                    ? T("A package file check is already running.", "È già in corso un controllo del file del pacchetto.")
+                    : T("The file check could not be reviewed. Check your named role again.",
+                        "Impossibile verificare il controllo del file. Controlla di nuovo il tuo ruolo nominativo.");
+                return;
+            }
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = root, Title = T("Check the packaged MiniLM model file?", "Controllare il file del modello MiniLM del pacchetto?"),
+                Content = T("Checks only the size of the fixed local MiniLM file in this Corporate installation. Does not read file contents, start a model, download files or check the whole package.",
+                    "Controlla solo le dimensioni del file MiniLM previsto da questa installazione Corporate. Non legge il contenuto, non avvia modelli, non scarica file e non verifica l’intero pacchetto."),
+                PrimaryButtonText = T("Run local check", "Esegui controllo locale"),
+                CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
+            };
+            if (!Current() || await dialog.ShowAsync() != ContentDialogResult.Primary || !Current()) return;
+            var result = await OwnerRecordsClient.Current.ReviewOrRunNamedEmbeddingAssetAtPeerAsync(
+                session.Peer, session.Capability, nonce, session.Visit.Token);
+            if (!Current()) return;
+            status.Text = result.State switch
+            {
+                CorporateNamedEmbeddingAssetCheck.Present
+                    => T("Packaged MiniLM file is present and meets the minimum size. The model was not loaded.",
+                        "Il file MiniLM del pacchetto è presente e raggiunge la dimensione minima. Il modello non è stato caricato."),
+                CorporateNamedEmbeddingAssetCheck.Missing
+                    => T("The packaged MiniLM file was not found. No other files were checked.",
+                        "File MiniLM del pacchetto non trovato. Non sono stati verificati altri file."),
+                CorporateNamedEmbeddingAssetCheck.Incomplete
+                    => T("The packaged MiniLM file is smaller than the minimum expected size.",
+                        "Il file MiniLM del pacchetto è più piccolo della dimensione minima prevista."),
+                CorporateNamedEmbeddingAssetCheck.Busy
+                    => T("A package file check is already running.", "È già in corso un controllo del file del pacchetto."),
+                _ => T("The packaged MiniLM file could not be verified. No other locations were checked.",
+                    "Impossibile verificare il file MiniLM del pacchetto. Non sono state controllate altre posizioni.")
+            };
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (OwnsSession())
+                status.Text = T("The check could not be confirmed on the same Core. Nothing was retried.",
+                    "Impossibile confermare il controllo sullo stesso Core. Nessun nuovo tentativo.");
         }
         finally
         {

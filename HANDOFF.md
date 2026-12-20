@@ -1,3 +1,9 @@
+## 2026-12-20 — Check a fixed offline embedding asset for named Corporate operators
+
+Actual linked ASP.NET, SQLite, fixed length fixture and Settings callback replays passed 271/271. The one-use reviewed action is bound to the exact live Operator, current installation, same Core and card, and prevents overlapping checks. The production Windows lane checks one fixed MiniLM file using fixed-drive ancestor leases and a no-reparse/no-recall handle, and reads only file length. There is no requested path, enumeration, runtime, network or write. The ordinary owner package check keeps its prior semantics. Native Windows handles, actual protected package and WinUI remain NOT RUN.
+
+Integration range base `d8e91ae`.
+
 ## 2026-12-20 — Verify exact scope before shortlist rerun guidance
 
 Actual linked measured-shortlist, file identity, ledger and controlled inference-proof replay passed 56/56 versus 50/56 on the original code. Stale host, adapter, same-size same-time altered file, replaced launch, updated ledger and replaced review now preserve NoWinner without actionable recovery metadata. Positive single challenger and shared-incumbent rerun hints remain stable. Existing held-read validation is reused, with no second hash, activation, download or AUTO authority. Real Windows/GPU/inference and native shortlist remain NOT RUN.

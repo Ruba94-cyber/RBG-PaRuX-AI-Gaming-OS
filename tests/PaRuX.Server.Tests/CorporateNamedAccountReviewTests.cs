@@ -1632,6 +1632,170 @@ public sealed class CorporateNamedAccountReviewTests
         return history;
     }
 
+    [Theory]
+    [InlineData(-1, "missing")]
+    [InlineData(12, "incomplete")]
+    [InlineData(100000, "present")]
+    public async Task Named_operator_confirmation_checks_the_one_bound_file_length_without_mutation(long length, string expectedState)
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        _ = PromoteNamed(vault, sandbox, "Operator Fixture");
+        _ = EnableNamed(vault, sandbox, "Viewer Fixture");
+        string root = Path.GetDirectoryName(sandbox.Server)!;
+        string folder = Path.Combine(root, "ai-runtimes", "embeddings");
+        string namedFile = Path.Combine(folder, "model.onnx");
+        Directory.CreateDirectory(folder);
+        if (length >= 0)
+        {
+            using var fixture = File.Open(namedFile, FileMode.CreateNew);
+            fixture.SetLength(length);
+        }
+        int observed = 0;
+        var observer = (string approvedRoot, CancellationToken ct) =>
+        {
+            Assert.Equal(root, approvedRoot);
+            Assert.False(ct.IsCancellationRequested);
+            observed++;
+            try
+            {
+                using var fixture = new FileStream(namedFile, FileMode.Open, FileAccess.Read, FileShare.Read);
+                return CorporateNamedEmbeddingAssetCheck.ClassifyLength(fixture.Length);
+            }
+            catch (FileNotFoundException) { return CorporateNamedEmbeddingAssetCheck.Missing; }
+        };
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open, mapHumanSignIn: true, observeEmbedding: observer);
+        string viewerGrant = HumanReply(await SignInFromList(app, "Viewer Fixture")).Capability!;
+        string operatorGrant = HumanReply(await SignInFromList(app, "Operator Fixture")).Capability!;
+        Assert.Equal("unavailable", EmbeddingReply(await Embedding(app, EmbeddingRequest(viewerGrant))).State);
+        Assert.Equal("unavailable", EmbeddingReply(await Embedding(app, EmbeddingRequest(new string('F', 64)))).State);
+        var reviewed = EmbeddingReply(await Embedding(app, EmbeddingRequest(operatorGrant)));
+        Assert.Equal("ready", reviewed.State);
+        Assert.True(CorporateNamedAccountSetup.IsReview(reviewed.Review));
+        Assert.Equal(0, observed);
+        var result = await Embedding(app, EmbeddingRequest(operatorGrant, reviewed.Review));
+        Assert.Equal(expectedState, EmbeddingReply(result).State);
+        Assert.DoesNotContain(root, result.Body);
+        Assert.DoesNotContain("model.onnx", result.Body);
+        Assert.DoesNotContain("Fixture", result.Body);
+        Assert.DoesNotContain(operatorGrant, result.Body);
+        Assert.Equal("review-changed", EmbeddingReply(await Embedding(app,
+            EmbeddingRequest(operatorGrant, reviewed.Review))).State);
+        Assert.Equal(1, observed);
+        if (length < 0) Assert.False(File.Exists(namedFile));
+        else Assert.Equal(length, new FileInfo(namedFile).Length);
+        Assert.Equal(5, vault.ReadOwnerAudit(owner, 10)!.Entries.Count);
+    }
+
+    [Fact]
+    public async Task A_review_cannot_transfer_to_a_sibling_or_supersede_a_revoked_named_operator()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        var first = PromoteNamed(vault, sandbox, "First Operator");
+        _ = PromoteNamed(vault, sandbox, "Other Operator");
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open, mapHumanSignIn: true,
+            observeEmbedding: (_, _) => throw new InvalidOperationException("No fixed asset probe was authorized."));
+        string original = HumanReply(await SignInFromList(app, "First Operator")).Capability!;
+        string sibling = HumanReply(await SignInFromList(app, "Other Operator")).Capability!;
+        var reviewed = EmbeddingReply(await Embedding(app, EmbeddingRequest(original)));
+        Assert.Equal("review-changed", EmbeddingReply(await Embedding(app, EmbeddingRequest(sibling, reviewed.Review))).State);
+        string superseding = HumanReply(await SignInFromList(app, "First Operator")).Capability!;
+        Assert.Equal("review-changed", EmbeddingReply(await Embedding(app, EmbeddingRequest(superseding, reviewed.Review))).State);
+        var seeNext = EmbeddingReply(await Embedding(app, EmbeddingRequest(superseding)));
+        Assert.Equal("ready", seeNext.State);
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Revoke(owner, new(sandbox.InstallationId(), 6),
+            first.Id, first.SessionGeneration).Outcome);
+        Assert.Equal("unavailable", EmbeddingReply(await Embedding(app, EmbeddingRequest(superseding, seeNext.Review))).State);
+    }
+
+    [Fact]
+    public async Task A_cancelled_fixed_file_check_holds_no_overlap_until_its_underlying_operation_returns()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        _ = PromoteNamed(vault, sandbox, "Operator Fixture");
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        using var cancellation = new CancellationTokenSource();
+        int reads = 0;
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open, mapHumanSignIn: true, observeEmbedding: (_, token) =>
+        {
+            Interlocked.Increment(ref reads);
+            Assert.True(token.CanBeCanceled);
+            entered.Set();
+            Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+            token.ThrowIfCancellationRequested();
+            return "present";
+        });
+        string capability = HumanReply(await SignInFromList(app, "Operator Fixture")).Capability!;
+        var review = EmbeddingReply(await Embedding(app, EmbeddingRequest(capability)));
+        var aborting = Principal("desktop");
+        aborting.RequestAborted = cancellation.Token;
+        var pending = Task.Run(() => Embedding(app, EmbeddingRequest(capability, review.Review), aborting));
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+            cancellation.Cancel();
+            Assert.Equal("busy", EmbeddingReply(await Embedding(app, EmbeddingRequest(capability))).State);
+            Assert.Equal("busy", EmbeddingReply(await Embedding(app, EmbeddingRequest(capability, review.Review))).State);
+            Assert.Equal(1, Volatile.Read(ref reads));
+        }
+        finally { release.Set(); }
+        var cancelled = await pending;
+        Assert.Equal(403, cancelled.Status);
+        Assert.Empty(cancelled.Body);
+        Assert.Equal("review-changed", EmbeddingReply(await Embedding(app, EmbeddingRequest(capability, review.Review))).State);
+        Assert.Equal(1, reads);
+    }
+
+    [Fact]
+    public async Task Fixed_embedding_check_refuses_path_like_or_runtime_operands_and_does_not_certify_an_unsupported_platform()
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () => throw new InvalidOperationException(), mapHumanSignIn: true);
+        string capability = new string('A', 64);
+        foreach (var untrusted in new[] { JsonSerializer.Serialize(new { capability, review = (string?)null, path = "fixture" }),
+                     JsonSerializer.Serialize(new { capability, review = (string?)null, model = "fixture" }),
+                     JsonSerializer.Serialize(new { capability, review = (string?)null, start = true }),
+                     EmbeddingRequest(capability).PadRight(257) })
+        {
+            var refusal = await Embedding(app, untrusted);
+            Assert.Equal(400, refusal.Status);
+            Assert.Empty(refusal.Body);
+            Assert.Equal("no-store", refusal.Cache);
+        }
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal("unconfirmed", LocalDepthPackStorage.ObserveCorporateMiniLmFile(
+                Path.Combine(Path.GetTempPath(), "fixture-donotopen"), default));
+    }
+
+    private static string EmbeddingRequest(string capability, string? review = null) =>
+        JsonSerializer.Serialize(new { capability, review });
+
+    private static async Task<(int Status, string Body, string Cache)> Embedding(WebApplication app, string payload,
+        HttpContext? context = null)
+    {
+        context ??= Principal("desktop");
+        var result = await Post(app, CorporateNamedEmbeddingAssetCheck.Route, payload, context);
+        return (result.Status, result.Body, context.Response.Headers.CacheControl.ToString());
+    }
+
+    private static CorporateNamedEmbeddingAssetCheck EmbeddingReply((int Status, string Body, string Cache) reply)
+    {
+        Assert.Equal(200, reply.Status);
+        Assert.Equal("no-store", reply.Cache);
+        using var json = JsonDocument.Parse(reply.Body);
+        Assert.Equal(new[] { "state", "review" }, json.RootElement.EnumerateObject().Select(field => field.Name));
+        return JsonSerializer.Deserialize<CorporateNamedEmbeddingAssetCheck>(reply.Body,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+    }
+
     private static void AssertReview(string body, string expectedState)
     {
         using var json = JsonDocument.Parse(body);

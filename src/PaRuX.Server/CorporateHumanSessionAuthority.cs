@@ -106,6 +106,19 @@ internal sealed class CorporateHumanSessionAuthority(Func<bool> corporate,
         ReadAtNamedUse(host, ResolveDesktopTransport(host, capability), CorporateHumanRole.Operator,
             (issuer, identity, current) => issuer.ReadNamedOwnSecurityHistory(host, identity, current), retireOnUnavailable: false);
 
+    internal SessionHandle? ReviewDesktopOperatorOperation(HttpContext host, string capability) =>
+        ResolveDesktopTransport(host, capability) is { } handle && MayUse(host, handle, CorporateHumanRole.Operator) ? handle : null;
+
+    internal CorporateNamedEmbeddingAssetCheck? RunDesktopEmbeddingAssetCheck(HttpContext host, string capability,
+        SessionHandle reviewed, Func<string, CancellationToken, string> observe, CancellationToken ct)
+    {
+        var current = ResolveDesktopTransport(host, capability);
+        if (!ReferenceEquals(current, reviewed) || ct.IsCancellationRequested) return null;
+        return ReadAtNamedUse(host, current, CorporateHumanRole.Operator, (issuer, identity, live) =>
+            issuer.CheckNamedEmbeddingAsset(host, identity, () => !ct.IsCancellationRequested && live(), observe, ct),
+            retireOnUnavailable: false);
+    }
+
     private T? ReadAtNamedUse<T>(HttpContext host, SessionHandle? handle, CorporateHumanRole required,
         Func<CorporateHumanInstallationBootstrap, CorporateHumanCredentialWitness, Func<bool>, T?> read,
         bool retireOnUnavailable = true) where T : class

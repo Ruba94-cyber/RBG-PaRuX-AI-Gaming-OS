@@ -8,7 +8,7 @@ internal static class CorporateNamedHumanSignInEndpoints
 {
     internal static void MapCorporateNamedHumanSignIn(this WebApplication app, Func<bool> corporate,
         Func<CorporateHumanInstallationBootstrap?> bootstrap, Func<HttpContext, string, CorporateHumanReviewStamp?> selection,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null, Func<string, CancellationToken, string>? observeEmbedding = null)
     {
         // Instantiate inert memory only; no storage observation starts until explicit review and sign-in.
         var authority = new CorporateHumanSessionAuthority(corporate, bootstrap, clock);
@@ -22,6 +22,11 @@ internal static class CorporateNamedHumanSignInEndpoints
 
         MarkPrivate(app.MapPost(CorporateNamedHumanSecurityHistory.Route,
             (Func<HttpContext, Task<IResult>>)(context => ReadOwnSecurityHistoryAsync(context, authority))));
+
+        var embedding = new CorporateNamedOperatorEmbeddingActions(authority, clock ?? TimeProvider.System,
+            observeEmbedding ?? LocalDepthPackStorage.ObserveCorporateMiniLmFile);
+        MarkPrivate(app.MapPost(CorporateNamedEmbeddingAssetCheck.Route,
+            (Func<HttpContext, Task<IResult>>)(context => CheckEmbeddingAssetAsync(context, authority, embedding))));
 
         static void MarkPrivate(RouteHandlerBuilder route) => route.AddEndpointFilter((invocation, next) =>
         {
@@ -104,6 +109,20 @@ internal static class CorporateNamedHumanSignInEndpoints
         return Results.Ok(current ?? new(CorporateNamedHumanSecurityHistory.Unavailable, []));
     }
 
+    private static async Task<IResult> CheckEmbeddingAssetAsync(HttpContext context, CorporateHumanSessionAuthority authority,
+        CorporateNamedOperatorEmbeddingActions embedding)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!authority.ObserveOwnerTransportScope(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        object? request = await ReadExactAsync(context.Request, context.RequestAborted, embeddingCheck: true);
+        if (!authority.ObserveOwnerTransportScope(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        if (request is not CorporateNamedEmbeddingAssetRequest check) return Results.BadRequest();
+
+        var outcome = embedding.Run(context, check);
+        return authority.ObserveOwnerTransportScope(context)
+            ? Results.Ok(outcome) : Results.StatusCode(StatusCodes.Status403Forbidden);
+    }
+
     private static IResult Reply(string state, string? capability = null) =>
         Results.Ok(new CorporateNamedHumanSignIn(state, capability));
 
@@ -114,9 +133,10 @@ internal static class CorporateNamedHumanSignInEndpoints
         RespectRequiredConstructorParameters = true
     };
 
-    private static async Task<object?> ReadExactAsync(HttpRequest request, CancellationToken ct, bool ownAccess = false)
+    private static async Task<object?> ReadExactAsync(HttpRequest request, CancellationToken ct, bool ownAccess = false, bool embeddingCheck = false)
     {
-        int limit = ownAccess ? CorporateNamedHumanOwnAccess.MaximumRequestBytes : CorporateNamedHumanSignIn.MaximumRequestBytes;
+        int limit = embeddingCheck ? CorporateNamedEmbeddingAssetCheck.MaximumBytes
+            : ownAccess ? CorporateNamedHumanOwnAccess.MaximumRequestBytes : CorporateNamedHumanSignIn.MaximumRequestBytes;
         if (!request.HasJsonContentType() || request.ContentLength > limit) return null;
         byte[] buffer = new byte[limit + 1];
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -133,6 +153,12 @@ internal static class CorporateNamedHumanSignInEndpoints
             if (length == buffer.Length) return null;
             using var json = JsonDocument.Parse(buffer.AsMemory(0, length), new JsonDocumentOptions { MaxDepth = 2 });
             if (json.RootElement.ValueKind != JsonValueKind.Object) return null;
+            if (embeddingCheck)
+            {
+                var check = json.RootElement.Deserialize<CorporateNamedEmbeddingAssetRequest>(Wire);
+                return check is not null && CorporateNamedHumanSignIn.IsCapability(check.Capability)
+                    && (check.Review is null || CorporateNamedAccountSetup.IsReview(check.Review)) ? check : null;
+            }
             if (ownAccess)
             {
                 var requestForSelf = json.RootElement.Deserialize<CorporateNamedHumanOwnAccessRequest>(Wire);

@@ -26,6 +26,7 @@ public sealed record CorporateOfflineReadiness(
     internal RetrievalAssetObservation MmarcoAssets { get; init; }
     private enum ChatFileObservation { NotUsable, Plausible, Unconfirmed }
     internal const int MaximumLegacyStarterCandidates = 512;
+    internal const int MinimumMiniLmModelBytes = 100_000;
 
     public bool HasChatAssets => CpuRuntimePresent && ChatModelPresent;
     public bool HasDocumentAssets => HasChatAssets && (EmbeddingPresent || MultilingualEmbeddingPresent);
@@ -195,7 +196,7 @@ public sealed record CorporateOfflineReadiness(
             Path.Combine(dataRoot, "LocalAI", "runtime"), "llama-server.exe");
         string retrievalRoot = Path.Combine(dataRoot, "ai-runtimes");
         var embeddings = ObserveRetrievalBundle(Path.Combine(retrievalRoot, "embeddings"), readAttributes, readLength,
-            ("model.onnx", 100_000), ("vocab.txt", 1_000), ("config.json", 1), ("tokenizer_config.json", 1));
+            ("model.onnx", MinimumMiniLmModelBytes), ("vocab.txt", 1_000), ("config.json", 1), ("tokenizer_config.json", 1));
         var reranker = ObserveRetrievalBundle(Path.Combine(retrievalRoot, "reranker"), readAttributes, readLength,
             ("model.onnx", 100_000), ("vocab.txt", 1_000));
         var e5 = ObserveRetrievalBundle(Path.Combine(retrievalRoot, "embeddings-e5"), readAttributes, readLength,
