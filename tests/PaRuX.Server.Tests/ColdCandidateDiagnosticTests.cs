@@ -28,6 +28,95 @@ public sealed class ColdCandidateDiagnosticTests
         Id, Review.File.CandidateKey, ColdCandidateDiagnostic.Recipe, "Completed", Utc, Utc.AddMinutes(1), "ColdObserved", 3);
 
     [Theory]
+    [InlineData("retained", true)]
+    [InlineData("replaced-peer", false)]
+    [InlineData("changed-scope", false)]
+    [InlineData("wrong-file", false)]
+    [InlineData("wrong-revision", false)]
+    [InlineData("wrong-digest", false)]
+    [InlineData("wrong-size", false)]
+    [InlineData("future", false)]
+    [InlineData("running", false)]
+    [InlineData("inconsistent-negative", false)]
+    [InlineData("no-retained", true)]
+    [InlineData("conflicting-no-retained", false)]
+    public async Task Historical_read_will_not_rebind_or_supply_live_job_control(string scenario, bool accepted)
+    {
+        var diagnostic = new ColdCandidateDiagnostic(Review, Peer);
+        bool owns = true, replaced = false;
+        int reads = 0;
+        Task<CandidateColdHistoryResponse> Read(WorkflowQueueIdentity peer, string key, CandidateColdHistoryRequest request, CancellationToken _)
+        {
+            reads++;
+            Assert.Equal(Peer, peer);
+            Assert.Equal(Review.File.CandidateKey, key);
+            Assert.Equal(Review.File.LocalFile.FileName, request.ManagedFileName);
+            Assert.True(request.Pin.Matches(Review.File.Revision, Review.File.Sha256, Review.File.LocalFile.SizeBytes));
+            var observation = new CandidateColdHistoryObservation(key, request.ManagedFileName, request.Pin,
+                ColdCandidateDiagnostic.Recipe, Utc, "Completed", "ColdObserved", 3);
+            switch (scenario)
+            {
+                case "replaced-peer": replaced = true; break;
+                case "changed-scope": owns = false; break;
+                case "wrong-file": observation = observation with { ManagedFileName = "another.gguf" }; break;
+                case "wrong-revision": observation = observation with { Pin = request.Pin with { Revision = new('d', 40) } }; break;
+                case "wrong-digest": observation = observation with { Pin = request.Pin with { Sha256 = new('d', 64) } }; break;
+                case "wrong-size": observation = observation with { Pin = request.Pin with { SizeBytes = 9 } }; break;
+                case "future": observation = observation with { RecordedUtc = Utc.AddSeconds(2) }; break;
+                case "running": observation = observation with { TerminalStatus = "Running" }; break;
+                case "inconsistent-negative": observation = observation with { TerminalStatus = "Failed" }; break;
+                case "no-retained": return Task.FromResult(new CandidateColdHistoryResponse("no_retained_receipt"));
+                case "conflicting-no-retained": return Task.FromResult(new CandidateColdHistoryResponse("no_retained_receipt", observation));
+            }
+            return Task.FromResult(new CandidateColdHistoryResponse("retained_receipt", observation));
+        }
+        var result = await diagnostic.ReadHistoryAsync(() => owns, () => replaced ? Peer with { ProcessStartUtcTicks = 99 } : Peer,
+            Read, default, () => Utc);
+        Assert.Equal(accepted, result is not null);
+        Assert.Null(await diagnostic.ReadHistoryAsync(() => true, () => Peer, Read, default, () => Utc));
+        Assert.Equal(1, reads);
+    }
+
+    [Theory]
+    [InlineData("canonical", true)]
+    [InlineData("duplicate-pin", false)]
+    [InlineData("aliased-pin", false)]
+    [InlineData("extra", false)]
+    [InlineData("wrong-size", false)]
+    public void History_request_has_only_the_exact_reviewed_selector(string scenario, bool valid)
+    {
+        string pin = JsonSerializer.Serialize(new CandidateEvaluationReviewedPublisherPin(Review.File.Revision,
+            Review.File.Sha256, Review.File.LocalFile.SizeBytes), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        if (scenario == "wrong-size") pin = pin.Replace(":7", ":\"7\"", StringComparison.Ordinal);
+        string extra = scenario switch
+        { "duplicate-pin" => ",\"pin\":" + pin, "extra" => ",\"run\":true", _ => "" };
+        string field = scenario == "aliased-pin" ? "Pin" : "pin";
+        using JsonDocument body = JsonDocument.Parse("{\"managedFileName\":\"sample.gguf\",\"" + field + "\":" + pin + extra + "}");
+        Assert.Equal(valid, PaRuX.Server.CandidateColdDiagnosticWire.TryReadHistorySelection(body.RootElement, out _));
+    }
+
+    [Theory]
+    [InlineData("normal", true)]
+    [InlineData("ranged", false)]
+    [InlineData("partial", false)]
+    [InlineData("wrong-length", false)]
+    [InlineData("aliased-member", false)]
+    public async Task Historical_receipt_requires_complete_unambiguous_json(string scenario, bool accepted)
+    {
+        string body = scenario == "aliased-member" ? """{"Outcome":"no_retained_receipt","observation":null}"""
+            : """{"outcome":"no_retained_receipt","observation":null}""";
+        using var response = new System.Net.Http.HttpResponseMessage(scenario == "partial"
+            ? System.Net.HttpStatusCode.PartialContent : System.Net.HttpStatusCode.OK)
+        { Content = new System.Net.Http.StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+        if (scenario == "ranged") response.Content.Headers.ContentRange = new(0, body.Length - 1, body.Length * 2);
+        if (scenario == "wrong-length") response.Content.Headers.ContentLength = body.Length - 1;
+        if (accepted)
+            Assert.Equal("no_retained_receipt", (await ColdCandidateDiagnostic.ReadHistoryReplyAsync(response, default)).Outcome);
+        else
+            Assert.NotNull(await Record.ExceptionAsync(() => ColdCandidateDiagnostic.ReadHistoryReplyAsync(response, default)));
+    }
+
+    [Theory]
     [InlineData("old")]
     [InlineData("wrong-version")]
     [InlineData("not-confirmed")]

@@ -102,6 +102,41 @@ internal sealed class ColdCandidateDiagnostic(GeneralChatCandidateReview review,
         internal bool IsTerminal => State is "Completed" or "Cancelled" or "Failed" or "Unavailable";
     }
 
+    internal async Task<CandidateColdHistoryResponse?> ReadHistoryAsync(Func<bool> stillOwned,
+        Func<WorkflowQueueIdentity?> observe,
+        Func<WorkflowQueueIdentity, string, CandidateColdHistoryRequest, CancellationToken,
+            Task<CandidateColdHistoryResponse>> read, CancellationToken ct, Func<DateTime>? utcNow = null)
+    {
+        if (ct.IsCancellationRequested || !stillOwned() || observe() != peer || Interlocked.Exchange(ref _used, 1) != 0)
+            return null;
+        var file = review.File;
+        var pin = new CandidateEvaluationReviewedPublisherPin(file.Revision, file.Sha256, file.LocalFile.SizeBytes);
+        if (!pin.IsValid() || !CandidateUtilityReviewedPublisherPin.IsCanonical(file.CandidateKey, 1)) return null;
+        CandidateColdHistoryResponse result = await read(peer, file.CandidateKey, new(file.LocalFile.FileName, pin), ct);
+        if (ct.IsCancellationRequested || !stillOwned() || observe() != peer) return null;
+        if (result.Outcome != "retained_receipt")
+            return result is { Observation: null, Outcome: "no_retained_receipt" or "reviewed_file_changed"
+                or "history_unavailable" or "diagnostic_unavailable" } ? result : null;
+
+        var now = utcNow?.Invoke() ?? DateTime.UtcNow;
+        if (result.Observation is not { } entry || now.Kind != DateTimeKind.Utc
+            || entry.CandidateKey != file.CandidateKey || entry.ManagedFileName != file.LocalFile.FileName
+            || entry.Pin != pin || entry.PerformanceRecipe != Recipe
+            || entry.RecordedUtc.Kind != DateTimeKind.Utc || entry.RecordedUtc <= DateTime.UnixEpoch || entry.RecordedUtc > now)
+            return null;
+        return entry.TerminalStatus switch
+        {
+            "Completed" when entry.Repetitions == 3 && entry.CacheOutcome is "ColdObserved" or "ReuseObserved" or "Unknown" => result,
+            "Cancelled" or "Failed" or "Unavailable" when entry.Repetitions is >= 0 and <= 3
+                && entry.CacheOutcome == "NotCompleted" => result,
+            _ => null
+        };
+    }
+
+    internal static Task<CandidateColdHistoryResponse> ReadHistoryReplyAsync(HttpResponseMessage response, CancellationToken ct) =>
+        CandidateManualChatReview.ReadWholeReviewedReplyAsync<CandidateColdHistoryResponse>(response, 2048,
+            "Core did not confirm the retained cold diagnostic.", ct);
+
     internal async Task<StartOutcome?> StartAsync(Capability? capability, bool confirmed, Func<bool> stillOwned,
         Func<WorkflowQueueIdentity?> observe, Action markDispatched,
         Func<WorkflowQueueIdentity, string, StartRequest, CancellationToken, Task<StartReply>> send, CancellationToken ct)

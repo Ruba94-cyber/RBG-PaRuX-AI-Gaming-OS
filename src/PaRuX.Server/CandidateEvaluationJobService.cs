@@ -305,6 +305,9 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
 
     internal bool SupportsColdDiagnostic => _coldRunner is not null && _coldStore is not null;
 
+    internal bool ColdHistoryAllowed() => SupportsColdDiagnostic && !Volatile.Read(ref _disposed)
+        && !_stopping.IsCancellationRequested && !CorporateMode.IsActive && _isGamingActive?.Invoke() != true;
+
     internal CandidateColdJobStatus? ObserveCold(Guid id, bool cancel)
     {
         if (!SupportsColdDiagnostic || id == Guid.Empty) return null;

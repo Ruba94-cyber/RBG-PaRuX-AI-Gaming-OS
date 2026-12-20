@@ -62,10 +62,14 @@ internal static class CandidateManualChatReview
     internal const int MaximumIntentObservationBytes = 512;
     internal const int MaximumIntentWriteReceiptBytes = 2048;
 
-    internal static async Task<T> ReadSelectionIntentReplyAsync<T>(HttpResponseMessage response, int maximumBytes,
-        CancellationToken ct) where T : class
+    internal static Task<T> ReadSelectionIntentReplyAsync<T>(HttpResponseMessage response, int maximumBytes,
+        CancellationToken ct) where T : class =>
+        ReadWholeReviewedReplyAsync<T>(response, maximumBytes, "Core did not confirm the reviewed Chat selection intent.", ct);
+
+    internal static async Task<T> ReadWholeReviewedReplyAsync<T>(HttpResponseMessage response, int maximumBytes,
+        string message, CancellationToken ct) where T : class
     {
-        static InvalidDataException Unconfirmed() => new("Core did not confirm the reviewed Chat selection intent.");
+        InvalidDataException Unconfirmed() => new(message);
         ct.ThrowIfCancellationRequested();
         HttpContent content = response.Content;
         if (response.StatusCode != HttpStatusCode.OK

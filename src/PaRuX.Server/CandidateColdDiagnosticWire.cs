@@ -103,6 +103,47 @@ internal static class CandidateColdDiagnosticWire
         }
     }
 
+    internal static async Task<IResult> ReadHistoryAsync(string key, JsonElement body,
+        CandidateEvaluationJobService jobs, CandidateEvidenceService evidence, CandidateColdReceiptStore store,
+        HttpContext context, CancellationToken gamingCancellation)
+    {
+        if (!IsOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        context.Response.Headers.CacheControl = "no-store";
+        if (!ModelDiscoveryIdentity.IsSafeKey(key) || !TryReadHistorySelection(body, out var request))
+            return Results.BadRequest(new { error = "invalid_cold_history_selection" });
+
+        using var scope = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, gamingCancellation);
+        bool Current() => !scope.IsCancellationRequested && IsOwner(context) && jobs.ColdHistoryAllowed();
+        if (!Current()) return Results.Ok(new CandidateColdHistoryResponse("diagnostic_unavailable"));
+        try
+        {
+            CandidateColdHistoryResponse result = await evidence.ReadColdHistoryAsync(key, request, store, Current, scope.Token)
+                .ConfigureAwait(false);
+            context.RequestAborted.ThrowIfCancellationRequested();
+            return Results.Ok(Current() ? result : new CandidateColdHistoryResponse("diagnostic_unavailable"));
+        }
+        catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested && gamingCancellation.IsCancellationRequested)
+        { return Results.Ok(new CandidateColdHistoryResponse("diagnostic_unavailable")); }
+    }
+
+    internal static bool TryReadHistorySelection(JsonElement body, out CandidateColdHistoryRequest selection)
+    {
+        selection = null!;
+        if (body.ValueKind != JsonValueKind.Object || body.GetPropertyCount() != 2
+            || !body.TryGetProperty("managedFileName", out var name) || name.ValueKind != JsonValueKind.String
+            || name.GetString() is not { } file || !ExactTextModelProof.IsEligibleManagedFileName(file)
+            || !body.TryGetProperty("pin", out var pin) || pin.ValueKind != JsonValueKind.Object || pin.GetPropertyCount() != 3
+            || !pin.TryGetProperty("revision", out var revision) || revision.ValueKind != JsonValueKind.String
+            || !pin.TryGetProperty("sha256", out var sha) || sha.ValueKind != JsonValueKind.String
+            || !pin.TryGetProperty("sizeBytes", out var bytes) || bytes.ValueKind != JsonValueKind.Number
+            || !bytes.TryGetInt64(out long size) || size is < 1 or > 16L * 1024 * 1024 * 1024)
+            return false;
+        var publisher = new CandidateEvaluationReviewedPublisherPin(revision.GetString()!, sha.GetString()!, size);
+        if (!publisher.IsValid()) return false;
+        selection = new(file, publisher);
+        return true;
+    }
+
     internal static bool TryDecode(JsonElement body, JsonSerializerOptions json,
         out StartCandidateEvaluationJobRequest request, out bool cold)
     {

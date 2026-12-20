@@ -1,3 +1,9 @@
+## 2026-12-20 — Review exact historical cold diagnostics after reopening
+
+Actual linked private terminal store, held synthetic file, owner route and response replay passed 131/131: 89 inherited cases also pass on the original code and 42 are new. A retained terminal result requires a current exact publisher pin and bounded SHA/held-file revalidation, same reviewed Core and present scope. Tombstoned or purged, changed bytes/digest, corrupt, future or tied records cannot reappear. Only minimal historical data is projected; no timings, file paths, job controls, runtime proof, promotion or native performance. Actual Windows WinUI, sockets, real auth/runtime and physical acceptance remain NOT RUN.
+
+Integration range base `9ff4bc1`.
+
 ## 2026-12-20 — Bind storyboard montage to the same reviewed Core and durable scene
 
 Actual linked transport/header/body/optional-sync replays passed 55/55; actual linked SQLite selection and durability replays passed 61/61 versus 56/56 inherited on the original code. Silent and narrated requests use the same attested local Core. Exact whole response length, MP4 framing/tracks and digest are required. The Windows path stages a unique held file, no-clobber renames it, and on ordinary refused CAS attempts cleanup using only its owned handle. One durable local save occurs; existing opt-in sync waits for the handle to close, then rechecks bytes, current durable row, visit and peer. No general publication, rerender, or crash/distributed atomicity assertion. Native Windows handles, sockets, WinUI, FFmpeg execution, GPU rendering and actual sync remain NOT RUN.

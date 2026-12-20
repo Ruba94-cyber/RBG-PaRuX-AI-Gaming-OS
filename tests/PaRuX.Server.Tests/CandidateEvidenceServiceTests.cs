@@ -47,6 +47,146 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         WriteProvenance();
     }
 
+    [Theory]
+    [InlineData("anonymous")]
+    [InlineData("mobile")]
+    [InlineData("provider")]
+    [InlineData("desktop-through-tunnel")]
+    [InlineData("desktop-nonloopback")]
+    public async Task Cold_history_refuses_non_desktop_callers_before_opening_any_history(string owner)
+    {
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        context.Connection.RemoteIpAddress = owner == "desktop-nonloopback" ? System.Net.IPAddress.Parse("192.0.2.1")
+            : System.Net.IPAddress.Loopback;
+        if (owner.StartsWith("desktop", StringComparison.Ordinal)) context.Items["PaRuXOwner"] = "desktop";
+        else if (owner != "anonymous") context.Items["PaRuXOwner"] = owner;
+        if (owner == "desktop-through-tunnel") context.Items[PaRuX.Server.Tunnel.TunnelBoundaryMiddleware.ItemKey] = true;
+        var result = await CandidateColdDiagnosticWire.ReadHistoryAsync(_candidate.Key, default,
+            null!, null!, null!, context, default);
+        Assert.Equal(403, Assert.IsAssignableFrom<Microsoft.AspNetCore.Http.IStatusCodeHttpResult>(result).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("matched", "retained_receipt")]
+    [InlineData("latest-terminal-negative", "retained_receipt")]
+    [InlineData("wrong-file-current-pin", "reviewed_file_changed")]
+    [InlineData("changed-weight-same-length", "reviewed_file_changed")]
+    [InlineData("different-historical-identity", "no_retained_receipt")]
+    [InlineData("ambiguous-clock", "history_unavailable")]
+    [InlineData("contradictory-terminal", "history_unavailable")]
+    [InlineData("future-history", "history_unavailable")]
+    [InlineData("corrupt-history", "history_unavailable")]
+    [InlineData("disabled", "diagnostic_unavailable")]
+    [InlineData("retired-at-publication", "diagnostic_unavailable")]
+    [InlineData("none", "no_retained_receipt")]
+    [InlineData("purged-store", "no_retained_receipt")]
+    [InlineData("tombstoned-candidate", "reviewed_file_changed")]
+    [InlineData("new-verified-digest", "no_retained_receipt")]
+    public async Task Cold_history_recovers_one_retained_receipt_without_resuming_or_changing_stores(
+        string scenario, string expected)
+    {
+        const string model = "model.gguf";
+        var exact = Assert.IsType<CandidateEvidenceIdentity>(await _service.TryCaptureSnapshotAsync(_candidate.Key, model, default));
+        ModelDiscoveryCatalog catalog = _catalog.Load();
+        catalog.Candidates.Single().DeclaredSha256 = exact.LocalSha256;
+        catalog.Candidates.Single().DeclaredSizeBytes = exact.SizeBytes;
+        _catalog.Save(catalog);
+
+        var provenance = ModelDownloadProvenanceManifestStore.Get(_models, model)!;
+        provenance.ExpectedSha256 = exact.LocalSha256;
+        provenance.IntegrityStatus = "verified";
+        provenance.FileLastWriteUtc = File.GetLastWriteTimeUtc(Path.Combine(_models, model));
+        ModelDownloadProvenanceManifestStore.Upsert(_models, model, provenance);
+
+        var store = new CandidateColdReceiptStore(_state);
+        CandidateColdReceipt Receipt(CandidateEvidenceIdentity identity, DateTime at, string status = "Completed")
+        {
+            CandidatePerformanceEvidence evidence = Performance(identity);
+            foreach (var sample in evidence.Samples)
+            {
+                sample.CachedPromptTokens = 0;
+                sample.WholePromptTokens = sample.PromptTokens;
+            }
+            var recipe = CandidateColdPerformanceRecipe.V1;
+            return new(Guid.NewGuid(), at, recipe.Sha256, identity,
+                status == "Completed" ? recipe.BindEnvironment(evidence.Environment!) : null,
+                status, null, status == "Completed" ? evidence.Samples : []);
+        }
+        void Add(CandidateColdReceipt receipt) =>
+            Assert.True(store.TryAdd(receipt, () => true,
+                receipt.Status == "Completed" ? new CandidateColdPublicationGate() : null));
+
+        if (scenario == "different-historical-identity")
+        {
+            var different = JsonSerializer.Deserialize<CandidateEvidenceIdentity>(JsonSerializer.SerializeToUtf8Bytes(exact))!;
+            different.LocalSha256 = new('c', 64);
+            Add(Receipt(different, Now.AddSeconds(-1)));
+        }
+        else if (scenario == "future-history") Add(Receipt(exact, Now.AddSeconds(1)));
+        else if (scenario != "none") Add(Receipt(exact, Now.AddSeconds(-2)));
+
+        if (scenario == "latest-terminal-negative") Add(Receipt(exact, Now.AddSeconds(-1), "Cancelled"));
+        if (scenario == "contradictory-terminal")
+            Add(Receipt(exact, Now.AddSeconds(-1)) with { FailureReason = "internal_error" });
+        if (scenario == "ambiguous-clock") Add(Receipt(exact, Now.AddSeconds(-2), "Failed"));
+        string database = Path.Combine(_state, CandidateColdReceiptStore.FileName);
+        if (scenario == "corrupt-history") File.WriteAllText(database, "{invalid");
+        if (scenario == "changed-weight-same-length")
+        {
+            string file = Path.Combine(_models, model);
+            DateTime stamp = File.GetLastWriteTimeUtc(file);
+            File.WriteAllText(file, "payload-2");
+            File.SetLastWriteTimeUtc(file, stamp);
+        }
+        if (scenario == "purged-store") File.Delete(database);
+        if (scenario == "tombstoned-candidate")
+        {
+            catalog.Candidates.Single().Disposition = "ignored";
+            catalog.Candidates.Single().IgnoredUtc = Now;
+            _catalog.Save(catalog);
+        }
+        string currentlyReviewedSha = exact.LocalSha256;
+        if (scenario == "new-verified-digest")
+        {
+            string file = Path.Combine(_models, model);
+            byte[] replacement = Encoding.UTF8.GetBytes("payload-3");
+            File.WriteAllBytes(file, replacement);
+            currentlyReviewedSha = Convert.ToHexString(SHA256.HashData(replacement)).ToLowerInvariant();
+            catalog.Candidates.Single().DeclaredSha256 = currentlyReviewedSha;
+            provenance.ExpectedSha256 = provenance.ComputedSha256 = currentlyReviewedSha;
+            provenance.FileLastWriteUtc = File.GetLastWriteTimeUtc(file);
+            _catalog.Save(catalog);
+            ModelDownloadProvenanceManifestStore.Upsert(_models, model, provenance);
+        }
+        byte[]? before = File.Exists(database) ? File.ReadAllBytes(database) : null;
+        var request = new CandidateColdHistoryRequest(model, new(exact.Revision,
+            scenario == "wrong-file-current-pin" ? new('d', 64) : currentlyReviewedSha, exact.SizeBytes));
+        int observations = 0;
+        bool Scope() => scenario != "disabled" && (++observations < 4 || scenario != "retired-at-publication");
+
+        // Fresh service/store instances model reopening the owner review after a Core restart;
+        // no live job ID or route ownership data is supplied by the caller.
+        var reopened = new CandidateEvidenceService(_catalog, _store, _models, () => Now, () => _routingRevision);
+        CandidateColdHistoryResponse result = await reopened.ReadColdHistoryAsync(exact.CandidateKey, request,
+            new CandidateColdReceiptStore(_state), Scope, default);
+        Assert.Equal(expected, result.Outcome);
+        if (expected == "retained_receipt")
+        {
+            var observation = Assert.IsType<CandidateColdHistoryObservation>(result.Observation);
+            Assert.Equal(exact.CandidateKey, observation.CandidateKey);
+            Assert.Equal(request.Pin, observation.Pin);
+            Assert.Equal(scenario == "latest-terminal-negative" ? "NotCompleted" : "ColdObserved", observation.CacheOutcome);
+            Assert.Equal(scenario == "latest-terminal-negative" ? "Cancelled" : "Completed", observation.TerminalStatus);
+            var wire = JsonSerializer.SerializeToElement(observation, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            Assert.Equal(new[] { "cacheOutcome", "candidateKey", "managedFileName", "performanceRecipe", "pin",
+                "recordedUtc", "repetitions", "terminalStatus" }, wire.EnumerateObject().Select(field => field.Name)
+                .OrderBy(name => name, StringComparer.Ordinal));
+        }
+        else Assert.Null(result.Observation);
+        Assert.Equal(before, File.Exists(database) ? File.ReadAllBytes(database) : null);
+        Assert.Empty(_store.Load().Performance);
+    }
+
     [Fact]
     public void Managed_model_read_lease_rejects_missing_models_and_unsafe_names()
     {

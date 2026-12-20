@@ -107,6 +107,13 @@ internal sealed class CandidateColdReceiptStore
         lock (Gate) return Load().Receipts;
     }
 
+    internal IReadOnlyList<CandidateColdReceipt>? TryReadRetained()
+    {
+        if (!Monitor.TryEnter(Gate)) return null;
+        try { return Load().Receipts; }
+        finally { Monitor.Exit(Gate); }
+    }
+
     internal bool TryAdd(CandidateColdReceipt receipt, Func<bool> finalFence, CandidateColdPublicationGate? publication = null)
     {
         Validate(receipt);

@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using PaRuX.Contracts;
 using PaRuX.Services;
 
 namespace PaRuX.Views;
@@ -44,6 +45,8 @@ public sealed partial class ModelHubView
         var check = new Button { Content = T("Check this diagnostic", "Controlla questa diagnostica") };
         var stop = new Button { Content = T("Stop this diagnostic", "Ferma questa diagnostica") };
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var history = new Button { Content = T("Review saved cold diagnostic", "Esamina la diagnostica a freddo salvata") };
+        var historyStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
         AutomationProperties.SetAutomationId(start, "ModelHub_CandidateColdDiagnostic_" + key);
         AutomationProperties.SetAutomationId(check, "ModelHub_CandidateColdCheck_" + key);
         AutomationProperties.SetAutomationId(stop, "ModelHub_CandidateColdStop_" + key);
@@ -55,6 +58,10 @@ public sealed partial class ModelHubView
         panel.Children.Add(check);
         panel.Children.Add(stop);
         panel.Children.Add(status);
+        AutomationProperties.SetAutomationId(history, "ModelHub_CandidateColdHistory_" + key);
+        AutomationProperties.SetLiveSetting(historyStatus, AutomationLiveSetting.Polite);
+        panel.Children.Add(history);
+        panel.Children.Add(historyStatus);
         card.Children.Add(panel);
 
         long visit = _coldDiagnosticVisit;
@@ -83,6 +90,39 @@ public sealed partial class ModelHubView
         start.Click += async (_, _) => await ReviewAndStartAsync();
         check.Click += async (_, _) => await ReadOrStopAsync(false);
         stop.Click += async (_, _) => await ReadOrStopAsync(true);
+        history.Click += async (_, _) => await ReviewSavedHistoryAsync();
+
+        async Task ReviewSavedHistoryAsync()
+        {
+            if (_coldDiagnosticOperation is not null || XamlRoot is not { } root || !Owns(root)) return;
+            int generation = _refreshGeneration;
+            long reviewScope = _candidateUtilityStateVersion;
+            using var operation = new CancellationTokenSource();
+            _coldDiagnosticOperation = operation;
+            bool Owned() => ReferenceEquals(_coldDiagnosticOperation, operation) && Owns(root);
+            bool Current() => Owned() && !_refreshBusy && !_catalogStale && generation == _refreshGeneration
+                && reviewScope == _candidateUtilityStateVersion
+                && GeneralChatCandidateReview.Matches(review, CurrentGeneralChatCandidateReview(key, fileName));
+            string unavailable = T("Saved diagnostic unavailable for this review. No run started.",
+                "Diagnostica salvata non disponibile per questa verifica. Nessuna prova avviata.");
+            try
+            {
+                if (!Current()) { if (Owned()) historyStatus.Text = unavailable; return; }
+                history.IsEnabled = false;
+                historyStatus.Text = T("Checking the retained result for this exact file…",
+                    "Verifica dell’esito conservato per questo file esatto…");
+                var diagnostic = new ColdCandidateDiagnostic(review, peer);
+                var outcome = await diagnostic.ReadHistoryAsync(Current, PaRuXServerController.TryReadReviewedCoreIdentity,
+                    ReadColdHistoryAsync, operation.Token);
+                if (Owned()) historyStatus.Text = Current() && outcome is not null ? DescribeColdHistory(outcome) : unavailable;
+            }
+            catch (Exception) { if (Owned()) historyStatus.Text = unavailable; }
+            finally
+            {
+                if (Owned()) history.IsEnabled = true;
+                if (ReferenceEquals(_coldDiagnosticOperation, operation)) _coldDiagnosticOperation = null;
+            }
+        }
 
         async Task ReviewAndStartAsync()
         {
@@ -226,6 +266,42 @@ public sealed partial class ModelHubView
         string route, bool stop, CancellationToken ct) =>
         MediaCheckpointsClient.SendReviewedAsync<ColdCandidateDiagnostic.Status>(peer, route, null, ct,
             method: stop ? HttpMethod.Post : HttpMethod.Get, maximumResponseBytes: 4096, timeout: TimeSpan.FromSeconds(10));
+
+    private static Task<CandidateColdHistoryResponse> ReadColdHistoryAsync(WorkflowQueueIdentity peer, string key,
+        CandidateColdHistoryRequest request, CancellationToken ct) =>
+        MediaCheckpointsClient.SendReviewedAsync<CandidateColdHistoryResponse>(peer,
+            "/api/v1/models/discovery/" + Uri.EscapeDataString(key) + "/cold-diagnostic-receipt", request, ct,
+            maximumResponseBytes: 2048, timeout: TimeSpan.FromSeconds(35), readResponse: ColdCandidateDiagnostic.ReadHistoryReplyAsync);
+
+    private static string DescribeColdHistory(CandidateColdHistoryResponse value)
+    {
+        if (value is { Outcome: "retained_receipt", Observation: { } entry })
+        {
+            string observation = entry.CacheOutcome switch
+            {
+                "ColdObserved" => T("All three requests reported zero reused prompt tokens and matching prompt counts.",
+                    "Tutte e tre le richieste hanno riportato zero token del prompt riutilizzati e conteggi coerenti."),
+                "ReuseObserved" => T("The diagnostic recorded some reused prompt tokens.",
+                    "La diagnostica ha rilevato alcuni token del prompt riutilizzati."),
+                "NotCompleted" => T("The retained attempt did not complete.", "La prova conservata non è stata completata."),
+                _ => T("The retained result could not confirm cold cache.", "L’esito conservato non ha confermato la cache fredda.")
+            };
+            return T("Saved diagnostic (UTC): ", "Diagnostica salvata (UTC): ") + entry.RecordedUtc.ToString("u") + "\n"
+                + observation + " " + T("Historical only. No current speed, ranking or runtime was verified.",
+                    "Solo storico. Non verifica velocità, classifica o runtime attuali.");
+        }
+
+        return value.Outcome switch
+        {
+            "no_retained_receipt" => T("No diagnostic was retained for this exact reviewed file.",
+                "Non è stata conservata una diagnostica per questo file esatto."),
+            "reviewed_file_changed" => T("The reviewed file or its publisher evidence changed. Refresh Model Hub.",
+                "Il file esaminato o i dati del publisher sono cambiati. Aggiorna il Centro modelli."),
+            "history_unavailable" => T("The saved diagnostic could not be verified.", "Impossibile verificare la diagnostica salvata."),
+            _ => T("Diagnostic review is unavailable now. No run started.",
+                "La verifica della diagnostica non è disponibile ora. Nessuna prova avviata.")
+        };
+    }
 
     private static string AcceptedColdDiagnostic() => T("Private diagnostic accepted. Check this exact run here.",
         "Diagnostica privata accettata. Controlla qui questa prova esatta.");

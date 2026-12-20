@@ -51,6 +51,13 @@ public sealed record CandidateEvaluationReviewedPublisherPin(string Revision, st
         Revision == revision && Sha256 == sha256 && SizeBytes == sizeBytes;
 }
 
+/// <summary>Point-in-time owner observation of one retained private diagnostic, not usage proof.</summary>
+public sealed record CandidateColdHistoryRequest(string ManagedFileName, CandidateEvaluationReviewedPublisherPin Pin);
+public sealed record CandidateColdHistoryObservation(string CandidateKey, string ManagedFileName,
+    CandidateEvaluationReviewedPublisherPin Pin, string PerformanceRecipe, DateTime RecordedUtc,
+    string TerminalStatus, string CacheOutcome, int Repetitions);
+public sealed record CandidateColdHistoryResponse(string Outcome, CandidateColdHistoryObservation? Observation = null);
+
 public sealed class CandidateEvaluationJobAccepted
 {
     public string JobId { get; set; } = string.Empty;

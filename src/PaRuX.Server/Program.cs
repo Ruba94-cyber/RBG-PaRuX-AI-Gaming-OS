@@ -3597,6 +3597,13 @@ app.MapPost("/api/v1/models/discovery/{key}/evaluation-jobs", (
     CandidateColdDiagnosticWire.Start(key, body, jobs, runtime.GamingMode, context, json.Value.SerializerOptions))
     .WithMetadata(new RequestSizeLimitAttribute(1024));
 
+// A scoped read of one retained terminal diagnostic, never admission or job control.
+app.MapPost("/api/v1/models/discovery/{key}/cold-diagnostic-receipt",
+    (string key, JsonElement body, CandidateEvaluationJobService jobs, CandidateEvidenceService evidence,
+        CandidateColdReceiptStore store, LocalRuntimeService runtime, HttpContext context) =>
+        CandidateColdDiagnosticWire.ReadHistoryAsync(key, body, jobs, evidence, store, context, runtime.GamingCancellationToken))
+    .WithMetadata(new RequestSizeLimitAttribute(1024));
+
 app.MapGet("/api/v1/models/evaluation-jobs/{id}/cold-diagnostic",
     (string id, CandidateEvaluationJobService jobs, HttpContext context) =>
         CandidateColdDiagnosticWire.Observe(id, jobs, context, cancel: false));
