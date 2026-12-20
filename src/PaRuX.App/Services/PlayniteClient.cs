@@ -28,9 +28,13 @@ namespace PaRuX.Services
         public Task<GamingCallResult<PlayniteStatusDto>> GetStatusAsync(CancellationToken ct = default) =>
             SendAsync<PlayniteStatusDto>(HttpMethod.Get, Root + "/status", null, ct);
 
-        /// <summary>Status with a fresh process check (not the cached detection): used by the Playnite return watch.</summary>
+        /// <summary>Status with a fresh process check for explicit owner actions such as a reviewed mode switch.</summary>
         public Task<GamingCallResult<PlayniteStatusDto>> GetLiveStatusAsync(CancellationToken ct = default) =>
             SendAsync<PlayniteStatusDto>(HttpMethod.Get, Root + "/status?live=true", null, ct);
+
+        internal Task<PlayniteStatusDto?> ObserveRunningReturnStatusAsync(CancellationToken ct) =>
+            PlayniteReturnObservation.ReadAsync(
+                PaRuXServerController.Current.TryGetAuthenticatedRunningAsync, Http, ct);
 
         internal async Task<PlayniteControllerSessionDto?> ObserveControllerSessionAsync(CancellationToken ct)
         {

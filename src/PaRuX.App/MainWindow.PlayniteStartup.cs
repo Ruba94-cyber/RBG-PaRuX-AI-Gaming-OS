@@ -324,7 +324,7 @@ public sealed partial class MainWindow
             try
             {
                 PlayniteReturnWatchOutcome outcome = await PlayniteReturnWatcher.RunAsync(
-                    async ct => (await PlayniteClient.Current.GetLiveStatusAsync(ct)).Value,
+                    PlayniteClient.Current.ObserveRunningReturnStatusAsync,
                     (delay, ct) => Task.Delay(delay, ct),
                     () => App.IsShuttingDown || (!consoleHandoffWatcher && consoleEpoch != Volatile.Read(ref _playniteConsoleEpoch)),
                     Log.Write,

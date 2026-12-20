@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep Playnite return polling passive when Core stops
+
+Actual linked passive transport and established return decisions/wiring passed 93/93 versus 86/93 on the exact original production path. The background return watch no longer starts or recovers Core just to check that Playnite exited. A bounded read from the already authenticated running Core still uses the existing launcher epoch; rejected observations cannot confirm closure. Explicit mode Switch keeps its existing live read; support cleanup, TV launch and controller paths are unchanged. The two host-specific reviewed Switch fixture rows were not part of this harness. Actual Core or Playnite processes, focus, TV, controller and Windows remain NOT RUN.
+
+Base `52b8230`.
+
 ## 2026-12-20 — Redo a calculated mark change in the current video review
 
 Actual linked range, visit and media cancellation policy and exact callback replay with inert controls passed 358/358. The exact original production baseline passed 347/356 comparable cases, including nine expected behavioral failures; two new policy/wiring checks require the updated contract. Undo and redo retain the exact typed pair and timeline; direct edits, a new change, restoring a kept pair and retired or failed views clear the alternate. Focus handoff is confined to the current loaded enabled control. No media dispatch or copy is created; actual WinUI and focus, decoding, playback and export remain NOT RUN.
