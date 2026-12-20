@@ -29,11 +29,7 @@ namespace PaRuX.Views
         private static string T(string en, string it) =>
             System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "it" ? it : en;
 
-        private readonly TextBox _searchBox = new()
-        {
-            PlaceholderText = T("Search outputs by prompt, model, title, or file name…", "Cerca output per prompt, modello, titolo o nome file…"),
-            MinWidth = 280
-        };
+        private readonly TextBox _searchBox = new() { MinWidth = 0 };
         internal Control SearchInput => _searchBox;
 
         private readonly ComboBox _filterCombo = new();
@@ -50,7 +46,10 @@ namespace PaRuX.Views
         private readonly StackPanel _cardsPanel = new() { Spacing = 12 };
         private readonly Button _previousPage = new() { Content = T("Previous", "Precedente"), MinHeight = 40 };
         private readonly Button _nextPage = new() { Content = T("Next", "Successivo"), MinHeight = 40 };
-        private readonly TextBlock _pageStatus = new() { VerticalAlignment = VerticalAlignment.Center };
+        private readonly TextBlock _pageStatus = new()
+        {
+            VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap
+        };
         private int _pageIndex;
         private int _pageRenderRevision;
         private readonly MediaGalleryDeleteCoordinator _deleteCoordinator = new();
@@ -88,10 +87,10 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(this, "MediaGallery_View");
 
             _searchBox.PlaceholderText = T("Search outputs by prompt, model, title, or file name…", "Cerca output per prompt, modello, titolo o nome file…");
-            _refreshButton.Content = T("Refresh", "Aggiorna");
+            SetGalleryButtonCaption(_refreshButton, T("Refresh", "Aggiorna"));
             _emptyState.Text = T("No media outputs found in Artifact Workspace or generated folders.", "Nessun output multimediale trovato nell'area di lavoro degli artefatti o nelle cartelle generate.");
-            _previousPage.Content = T("Previous", "Precedente");
-            _nextPage.Content = T("Next", "Successivo");
+            SetGalleryButtonCaption(_previousPage, T("Previous", "Precedente"));
+            SetGalleryButtonCaption(_nextPage, T("Next", "Successivo"));
 
             var root = new StackPanel { Spacing = 12 };
 
@@ -115,54 +114,42 @@ namespace PaRuX.Views
             headerPanel.Children.Add(subtitle);
             root.Children.Add(headerPanel);
 
-            // Filter bar
-            var filterBar = new Grid
-            {
-                ColumnSpacing = 10,
-                RowSpacing = 8,
-                Margin = new Thickness(0, 4, 0, 4)
-            };
-            filterBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            filterBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            filterBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            filterBar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            filterBar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
+            // Keep the search field full width. Only measured controls share a row;
+            // constrained layouts stack the same live controls in the same tab order.
+            var filterBar = new StackPanel { Spacing = 8, Margin = new Thickness(0, 4, 0, 4) };
             AutomationProperties.SetAutomationId(_searchBox, "MediaGallery_Search_Box");
             _searchBox.TextChanged += (_, _) => { _pageIndex = 0; ApplyFilterAndSort(); };
-            _searchBox.MinWidth = 0;
-            Grid.SetColumnSpan(_searchBox, 2);
             filterBar.Children.Add(_searchBox);
 
-            _filterCombo.Items.Add(new ComboBoxItem { Content = T("All Media", "Tutti i file multimediali"), Tag = MediaGalleryFilter.All });
-            _filterCombo.Items.Add(new ComboBoxItem { Content = T("Images Only", "Solo immagini"), Tag = MediaGalleryFilter.ImagesOnly });
-            _filterCombo.Items.Add(new ComboBoxItem { Content = T("Videos Only", "Solo video"), Tag = MediaGalleryFilter.VideosOnly });
-            _filterCombo.Items.Add(new ComboBoxItem { Content = T("Final Only", "Solo finali"), Tag = MediaGalleryFilter.FinalOnly });
+            var filterActions = new MediaOutputActionPanel();
+            _filterCombo.Items.Add(GalleryFilterItem(T("All Media", "Tutti i file multimediali"), MediaGalleryFilter.All));
+            _filterCombo.Items.Add(GalleryFilterItem(T("Images Only", "Solo immagini"), MediaGalleryFilter.ImagesOnly));
+            _filterCombo.Items.Add(GalleryFilterItem(T("Videos Only", "Solo video"), MediaGalleryFilter.VideosOnly));
+            _filterCombo.Items.Add(GalleryFilterItem(T("Final Only", "Solo finali"), MediaGalleryFilter.FinalOnly));
             _filterCombo.SelectedIndex = 0;
             AutomationProperties.SetAutomationId(_filterCombo, "MediaGallery_Filter_Combo");
             AutomationProperties.SetName(_filterCombo, T("Filter media", "Filtra contenuti multimediali"));
             _filterCombo.SelectionChanged += (_, _) => { _pageIndex = 0; ApplyFilterAndSort(); };
-            Grid.SetRow(_filterCombo, 1);
             _filterCombo.HorizontalAlignment = HorizontalAlignment.Stretch;
-            filterBar.Children.Add(_filterCombo);
+            _filterCombo.MinWidth = 0;
+            filterActions.Children.Add(_filterCombo);
 
-            _sortCombo.Items.Add(new ComboBoxItem { Content = T("Newest First", "I più recenti prima"), Tag = MediaGallerySort.NewestFirst });
-            _sortCombo.Items.Add(new ComboBoxItem { Content = T("Oldest First", "I meno recenti prima"), Tag = MediaGallerySort.OldestFirst });
-            _sortCombo.Items.Add(new ComboBoxItem { Content = T("Title (A-Z)", "Titolo (A-Z)"), Tag = MediaGallerySort.TitleAscending });
-            _sortCombo.Items.Add(new ComboBoxItem { Content = T("File Size", "Dimensione file"), Tag = MediaGallerySort.SizeDescending });
+            _sortCombo.Items.Add(GalleryFilterItem(T("Newest First", "I più recenti prima"), MediaGallerySort.NewestFirst));
+            _sortCombo.Items.Add(GalleryFilterItem(T("Oldest First", "I meno recenti prima"), MediaGallerySort.OldestFirst));
+            _sortCombo.Items.Add(GalleryFilterItem(T("Title (A-Z)", "Titolo (A-Z)"), MediaGallerySort.TitleAscending));
+            _sortCombo.Items.Add(GalleryFilterItem(T("File Size", "Dimensione file"), MediaGallerySort.SizeDescending));
             _sortCombo.SelectedIndex = 0;
             AutomationProperties.SetAutomationId(_sortCombo, "MediaGallery_Sort_Combo");
             AutomationProperties.SetName(_sortCombo, T("Sort media", "Ordina contenuti multimediali"));
             _sortCombo.SelectionChanged += (_, _) => { _pageIndex = 0; ApplyFilterAndSort(); };
-            Grid.SetRow(_sortCombo, 1);
-            Grid.SetColumn(_sortCombo, 1);
-            filterBar.Children.Add(_sortCombo);
+            _sortCombo.HorizontalAlignment = HorizontalAlignment.Stretch;
+            _sortCombo.MinWidth = 0;
+            filterActions.Children.Add(_sortCombo);
 
             AutomationProperties.SetAutomationId(_refreshButton, "MediaGallery_Refresh_Button");
             _refreshButton.Click += async (_, _) => await RefreshAsync();
-            Grid.SetColumn(_refreshButton, 2);
-            filterBar.Children.Add(_refreshButton);
-
+            filterActions.Children.Add(_refreshButton);
+            filterBar.Children.Add(filterActions);
             root.Children.Add(filterBar);
 
             AutomationProperties.SetAutomationId(_status, "MediaGallery_Status_Text");
@@ -183,17 +170,30 @@ namespace PaRuX.Views
             AutomationProperties.SetName(_nextPage, T("Next media page", "Pagina multimediale successiva"));
             _previousPage.Click += (_, _) => NavigateGalleryPage(_previousPage, -1);
             _nextPage.Click += (_, _) => NavigateGalleryPage(_nextPage, 1);
-            var pager = new StackPanel
-            {
-                Orientation = Orientation.Horizontal, Spacing = 12,
-                HorizontalAlignment = HorizontalAlignment.Left
-            };
+            var pager = new MediaOutputActionPanel();
             pager.Children.Add(_previousPage);
             pager.Children.Add(_pageStatus);
             pager.Children.Add(_nextPage);
             root.Children.Add(pager);
 
             return root;
+        }
+
+        private static ComboBoxItem GalleryFilterItem(string caption, object tag)
+        {
+            var item = new ComboBoxItem
+            {
+                Content = new TextBlock { Text = caption, TextWrapping = TextWrapping.Wrap },
+                Tag = tag
+            };
+            AutomationProperties.SetName(item, caption);
+            return item;
+        }
+
+        private static void SetGalleryButtonCaption(Button button, string caption)
+        {
+            button.Content = new TextBlock { Text = caption, TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetName(button, caption);
         }
 
         public async Task RefreshAsync()

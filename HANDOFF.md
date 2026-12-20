@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep Gallery filtering and pagination reachable at narrow widths
+
+Gallery now uses the existing measured action panel for Filter, Sort, Refresh and Previous/Next; Search keeps the full width. Long localized labels wrap, controls retain automation IDs and names, and the same focus/navigation and 24-card pagination logic remains in place. Twelve focused layout/source tests and three extracted BuildUi, Measure, Arrange and navigation scenarios passed; original behavior passed one of three comparable action/layout cases. The fixture uses inert WinUI measurement, not a native rendering or DPI result. Native WinUI, screen-reader/keyboard behavior, and 100/125/150 percent DPI acceptance: NOT RUN.
+
+Integration range base `056abfa`.
+
 ## 2026-12-20 — Accept a valid empty Ollama embedding batch without starting a model
 
 The actual mapped modern Ollama embed endpoint returns the model alias and an empty embeddings array for an explicitly empty validated input array. It neither instantiates the embedding service nor reports unavailable metrics; malformed, cancelled or unsupported requests remain rejected and nonempty, legacy and OpenAI handling are unchanged. The response shape matches the upstream Ollama v0.13.5 handler and optional metric fields: https://github.com/ollama/ollama/blob/v0.13.5/server/routes.go and https://github.com/ollama/ollama/blob/v0.13.5/api/types.go#L2980. Exact mapped ASP.NET and adapter with inert runtime: 93 passed, versus 81/93 comparable on the original. Real SDK/socket, ONNX and Windows acceptance: NOT RUN.

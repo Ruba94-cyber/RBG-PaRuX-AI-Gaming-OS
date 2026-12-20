@@ -55,6 +55,31 @@ public sealed class MediaGalleryActionLayoutTests
     }
 
     [Fact]
+    public void Gallery_filters_and_paging_reuse_the_measured_layout_without_changing_actions()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "MediaGalleryView.cs"));
+        int begin = view.IndexOf("private UIElement BuildUi()", StringComparison.Ordinal);
+        int end = view.IndexOf("public async Task RefreshAsync()", StringComparison.Ordinal);
+        string setup = view[begin..end];
+        Assert.Contains("filterBar.Children.Add(_searchBox)", setup);
+        Assert.Contains("var filterActions = new MediaOutputActionPanel()", setup);
+        Assert.Contains("var pager = new MediaOutputActionPanel()", setup);
+        Assert.True(setup.IndexOf("filterActions.Children.Add(_filterCombo)", StringComparison.Ordinal)
+            < setup.IndexOf("filterActions.Children.Add(_sortCombo)", StringComparison.Ordinal));
+        Assert.True(setup.IndexOf("filterActions.Children.Add(_sortCombo)", StringComparison.Ordinal)
+            < setup.IndexOf("filterActions.Children.Add(_refreshButton)", StringComparison.Ordinal));
+        Assert.Contains("AutomationProperties.SetName(item, caption)", setup);
+        Assert.Contains("_refreshButton.Click += async (_, _) => await RefreshAsync();", setup);
+        Assert.Contains("NavigateGalleryPage(_previousPage, -1)", setup);
+        Assert.Contains("NavigateGalleryPage(_nextPage, 1)", setup);
+        Assert.DoesNotContain(".Focus(", setup);
+        Assert.DoesNotContain("Children.Clear", setup);
+    }
+
+    [Fact]
     public void The_view_measures_the_existing_buttons_with_no_reparenting_or_focus_calls()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);
