@@ -6003,18 +6003,34 @@ namespace PaRuX.Views
             }
             else
             {
-                try
+                if (reviewedRecommendation is not null)
                 {
-                    details = await ModelDownloadClient.Current.GetDetailsAsync(repoId, CancellationToken.None);
+                    RequireVisibleManualReview();
+                    manualCore = PaRuXServerController.TryReadReviewedCoreIdentity() ?? throw RecommendationNoLongerMatches();
+                }
+                if (reviewedRecommendation is not null)
+                {
+                    RequireVisibleManualReview();
+                    plan = await ModelDownloadClient.Current.ReviewGuidedTextWeightsAsync(manualCore!, repoId, choice, CancellationToken.None);
+                    RequireVisibleManualReview();
+                    details = new ModelRepoDetails { RepoId = plan.RepoId, Revision = plan.Revision, License = plan.TextWeightsPublisherDeclaredLicense };
                     detailsRetrieved = true;
                 }
-                catch (Exception ex)
+                else
                 {
-                    Log.Write("Model license metadata lookup failed for " + repoId + ": " + ex.Message);
+                    try
+                    {
+                        details = await ModelDownloadClient.Current.GetDetailsAsync(repoId, CancellationToken.None);
+                        detailsRetrieved = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Write("Model license metadata lookup failed for " + repoId + ": " + ex.Message);
+                    }
+                    plan = await ModelDownloadClient.Current.GetDownloadPlanAsync(
+                        repoId, string.IsNullOrWhiteSpace(choice.Quantization) ? null : choice.Quantization,
+                        choice.SetName, choice.Directory, choice.PartCount, CancellationToken.None);
                 }
-                plan = await ModelDownloadClient.Current.GetDownloadPlanAsync(
-                    repoId, string.IsNullOrWhiteSpace(choice.Quantization) ? null : choice.Quantization,
-                    choice.SetName, choice.Directory, choice.PartCount, CancellationToken.None);
             }
             if (!plan.Complete)
                 throw new InvalidOperationException("The selected set is incomplete at the source and cannot be downloaded.");
@@ -6035,7 +6051,10 @@ namespace PaRuX.Views
             ModelHardwareFitEstimate fit = ModelHardwareFitEstimator.Estimate(footprints.TextWeightBytes, _hardware);
             string? observedTextFit = ModelDiscoverPolicy.DownloadPlanDedicatedFitLabel(
                 footprints.TextWeightBytes, _hardware, StartItalian, fitReviewedUtc);
-            string visionFit = ModelHubGgufFitPresentation.DescribeVision(footprints, _hardware, StartItalian, fitReviewedUtc);
+            string visionFit = plan.TextWeightsOnly
+                ? T("This review downloads only text weights. It will not download a Vision projector.",
+                    "Questa verifica scarica solo i pesi testuali. Non scaricherà alcun proiettore visivo.")
+                : ModelHubGgufFitPresentation.DescribeVision(footprints, _hardware, StartItalian, fitReviewedUtc);
             var planContent = new StackPanel { Spacing = 8 };
             planContent.Children.Add(new TextBlock
             {
@@ -6077,7 +6096,7 @@ namespace PaRuX.Views
                     TextWrapping = TextWrapping.Wrap,
                     FontSize = 12
                 });
-            if (!string.IsNullOrWhiteSpace(plan.TextOnlyNote))
+            if (!plan.TextWeightsOnly && !string.IsNullOrWhiteSpace(plan.TextOnlyNote))
                 planContent.Children.Add(new TextBlock { Text = plan.TextOnlyNote, TextWrapping = TextWrapping.Wrap });
 
             ModelLicenseConsentPolicy.Decision licenseDecision = exact is null
@@ -6154,7 +6173,24 @@ namespace PaRuX.Views
                         ManualReviewId = exact?.ReviewId,
                         LicenseEvidence = licenseEvidence
                     };
-                    if (exact is null)
+                    if (reviewedRecommendation is not null)
+                    {
+                        try
+                        {
+                            RequireVisibleManualReview();
+                            jobsStarted = (await ModelDownloadClient.Current.StartReviewedTextWeightsPlanAsync(
+                                manualCore!, startRequest, CancellationToken.None)).Count;
+                            RequireVisibleManualReview();
+                        }
+                        catch (Exception ex) when (ex is HttpRequestException or LocalAiException or OperationCanceledException
+                            or System.Text.Json.JsonException or InvalidOperationException or InvalidDataException)
+                        {
+                            throw new InvalidOperationException(T(
+                                "The text-weight request could not be confirmed. Check Downloads before trying again.",
+                                "La richiesta dei pesi testuali non è stata confermata. Controlla i download prima di riprovare."));
+                        }
+                    }
+                    else if (exact is null)
                         jobsStarted = (await ModelDownloadClient.Current.StartDownloadPlanAsync(startRequest, CancellationToken.None)).Count;
                     else
                     {
@@ -6185,7 +6221,7 @@ namespace PaRuX.Views
 
             _status.Text = jobsStarted == 0
                 ? T("The existing set was verified. No download was needed.", "Il set esistente è stato verificato. Nessun download necessario.")
-                : exact is not null
+                : exact is not null || reviewedRecommendation is not null
                     ? T("Core confirmed this download request. See Downloads for the current result.",
                         "Core ha confermato la richiesta. Controlla l’esito attuale nei Download.")
                     : T("Queued the missing files for ", "Messi in coda i file mancanti per ") + plan.SetName + ".";
@@ -6206,6 +6242,7 @@ namespace PaRuX.Views
             List<RecommendedModelPublisherFile>? ReadReviewedRecommendationPins()
             {
                 if (reviewedRecommendation is null) return null;
+                RequireVisibleManualReview();
                 if (recommendationIsCurrent?.Invoke() != true
                     || ModelHubSplitSetPresentation.PinDiscoveryPlan(reviewedRecommendation, choice, plan, details)
                         is not { } pins)

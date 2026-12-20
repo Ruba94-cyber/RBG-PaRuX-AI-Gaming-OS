@@ -1,3 +1,5 @@
+using System.Linq;
+using System.Collections.Generic;
 using System;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
@@ -45,7 +47,8 @@ namespace PaRuX.Views
             ModelLicenseConsentPolicy.Decision decision,
             string? revision,
             Func<string, ModelDownloadLicenseEvidence, Task> startDownload,
-            CandidateUtilityReviewedPublisherPin? exactPublisher = null)
+            CandidateUtilityReviewedPublisherPin? exactPublisher = null,
+            IReadOnlyList<RecommendedModelPublisherFile>? guidedTextWeights = null)
         {
             string? normalizedRevision = ModelRevisionIdentity.Normalize(revision);
             if (normalizedRevision == null) return await ShowRevisionUnavailableAsync(xamlRoot);
@@ -53,7 +56,7 @@ namespace PaRuX.Views
 
             return await ConfirmAndStartCoreAsync(
                 xamlRoot, repoId, fileName, decision, normalizedRevision,
-                evidence => startDownload(normalizedRevision, evidence), exactPublisher);
+                evidence => startDownload(normalizedRevision, evidence), exactPublisher, guidedTextWeights);
         }
 
         private static async Task<bool> ConfirmAndStartCoreAsync(
@@ -63,8 +66,19 @@ namespace PaRuX.Views
             ModelLicenseConsentPolicy.Decision decision,
             string revision,
             Func<ModelDownloadLicenseEvidence, Task> startDownload,
-            CandidateUtilityReviewedPublisherPin? exactPublisher)
+            CandidateUtilityReviewedPublisherPin? exactPublisher,
+            IReadOnlyList<RecommendedModelPublisherFile>? guidedTextWeights)
         {
+            if (guidedTextWeights is not null && (guidedTextWeights.Count is < 1 or > 120 || exactPublisher is not null))
+                return false;
+            TextBlock TextWeightsDetails() => new()
+            {
+                Text = T("Text weights only. No Vision projector will be downloaded.", "Solo pesi testuali. Non verrà scaricato alcun proiettore visivo.")
+                    + "\n" + repoId + " @ " + revision + "\n"
+                    + string.Join("\n", guidedTextWeights!.Select(pin => pin.Path + " · "
+                        + pin.SizeBytes.ToString("N0", System.Globalization.CultureInfo.CurrentCulture) + " bytes · SHA-256 " + pin.Sha256)),
+                TextWrapping = TextWrapping.Wrap
+            };
             if (exactPublisher is not null && !exactPublisher.IsValid()) return false;
             if (startDownload == null) throw new ArgumentNullException(nameof(startDownload));
             ModelDownloadLicenseEvidence evidence = new()
@@ -88,6 +102,19 @@ namespace PaRuX.Views
                         DefaultButton = ContentDialogButton.Close
                     };
                     if (await exact.ShowAsync() != ContentDialogResult.Primary) return false;
+                }
+                if (guidedTextWeights is not null)
+                {
+                    var weights = new ContentDialog
+                    {
+                        XamlRoot = xamlRoot,
+                        Title = T("Review exact text weights", "Esamina i pesi testuali esatti"),
+                        Content = new ScrollViewer { Content = TextWeightsDetails(), MaxHeight = 340 },
+                        PrimaryButtonText = T("Download text weights", "Scarica i pesi testuali"),
+                        CloseButtonText = T("Cancel", "Annulla"),
+                        DefaultButton = ContentDialogButton.Close
+                    };
+                    if (await weights.ShowAsync() != ContentDialogResult.Primary) return false;
                 }
                 await startDownload(evidence);
                 return true;
@@ -123,6 +150,9 @@ namespace PaRuX.Views
 
             if (exactPublisher is not null)
                 content.Children.Add(ExactFileDetails(repoId, fileName, revision, exactPublisher, includeRevision: false));
+
+            if (guidedTextWeights is not null)
+                content.Children.Add(new ScrollViewer { Content = TextWeightsDetails(), MaxHeight = 160 });
 
             Uri? modelCardUri = ModelLicenseConsentPolicy.GetModelCardUri(repoId, revision);
             if (modelCardUri != null)

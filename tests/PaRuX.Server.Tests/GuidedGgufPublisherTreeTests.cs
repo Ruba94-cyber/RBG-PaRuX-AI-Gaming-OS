@@ -147,6 +147,72 @@ public sealed class GuidedGgufPublisherTreeTests
         Assert.Equal(3, handler.Requests.Count);
     }
 
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("legacy-full-review-without-projector", false)]
+    [InlineData("missing-shard", false)]
+    [InlineData("conflicting-shard", false)]
+    [InlineData("duplicate-companion-tree-row", false)]
+    [InlineData("unsignalled-extra-review-projector", false)]
+    public async Task Text_weight_review_still_replans_the_complete_tree_without_adding_a_vision_companion(
+        string scenario, bool admitted)
+    {
+        const string repo = "fixture/Qwen3-VL-8B-Instruct";
+        const string first = "repo/Qwen3-VL-8B-Instruct-Q4_K_M-00001-of-00002.gguf";
+        const string second = "repo/Qwen3-VL-8B-Instruct-Q4_K_M-00002-of-00002.gguf";
+        const string companion = "mmproj-Qwen3-VL-8B-F16.gguf";
+        var entries = new GgufSplitSetGrouper.Entry[] { new(first, 12, Digest), new(second, 12, Digest), new(companion, 12, Digest) };
+        ModelDownloadPlan full = ModelDownloadPlanner.Plan(repo, Revision, entries, "Q4_K_M");
+        Assert.Equal(companion, full.Projector?.FileName);
+        var reviewed = ModelDownloadPlanner.Plan(repo, Revision, entries, "Q4_K_M", textWeightsOnly: true);
+        Assert.True(reviewed.TextWeightsOnly);
+        Assert.Null(reviewed.Projector);
+        Assert.Equal(24L, reviewed.TotalBytes);
+        if (scenario == "legacy-full-review-without-projector") reviewed.TextWeightsOnly = false;
+        if (scenario == "unsignalled-extra-review-projector") reviewed.Projector = full.Projector;
+        string body = scenario switch
+        {
+            "missing-shard" => Body(first, companion),
+            "conflicting-shard" => Body(first, second, companion).Replace(Digest, new string('c', 64)),
+            "duplicate-companion-tree-row" => Body(first, second, companion, companion.ToUpperInvariant()),
+            _ => Body(first, second, companion)
+        };
+        using var handler = new Handler((_, _) => Page(body));
+        using var client = new HttpClient(handler);
+        if (!admitted)
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                GuidedGgufPublisherTree.VerifyAsync(client, reviewed, CancellationToken.None));
+        else
+        {
+            var verified = await GuidedGgufPublisherTree.VerifyAsync(client, reviewed, CancellationToken.None);
+            Assert.True(verified.TextWeightsOnly);
+            Assert.Null(verified.Projector);
+            Assert.Equal(new[] { first, second }, verified.Parts.Select(p => p.RepoFilePath));
+        }
+    }
+
+    [Fact]
+    public void The_desktop_guided_admissions_keep_the_same_core_and_have_no_generic_text_fallback()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string Read(string path) => File.ReadAllText(Path.Combine(root!.FullName, path));
+        string launch = Read("src/PaRuX.App/Views/OnboardingView.AutoSetup.cs");
+        string hub = Read("src/PaRuX.App/Views/ModelHubView.cs");
+        string client = Read("src/PaRuX.App/Services/ModelDownloadClient.cs");
+        string core = Read("src/PaRuX.Server/Program.cs");
+        Assert.Contains("ReviewGuidedTextWeightsAsync(peer, repoId, choice, ct)", launch);
+        Assert.Contains("StartReviewedTextWeightsPlanAsync(RequireTextWeightsReview(plan), request, ct)", launch);
+        Assert.Contains("guidedTextWeights: expectedPublisherFiles", launch);
+        Assert.Contains("ReviewGuidedTextWeightsAsync(manualCore!, repoId, choice", hub);
+        Assert.Contains("StartReviewedTextWeightsPlanAsync(", hub);
+        Assert.Contains("request, ct, requireWholeReply: true", client);
+        Assert.Contains("TextWeightsOnly: true, SupportsExpectedPublisherFiles: true, Projector: null", client);
+        Assert.Contains("/api/v1/models/download-plan/text-weights-review", core);
+        Assert.Contains("""("/api/v1/models/download-plan/start-publisher-pinned-text-weights", true, true)""", core);
+    }
+
     private static ModelDownloadPlan Reviewed() => ModelDownloadPlanner.Plan(Repo, Revision,
         [new(First, 12, Digest), new(Second, 12, Digest)], "Q4_K_M");
 

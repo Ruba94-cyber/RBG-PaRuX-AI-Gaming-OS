@@ -211,7 +211,7 @@ namespace PaRuX.Services
         bool HasBundledStandardPortableStarter();
         Task<IReadOnlyList<ModelQuantChoice>> GetQuantChoicesAsync(string repoId, CancellationToken ct);
         Task<AutoSetupFit> EstimateFitAsync(long totalBytes, CancellationToken ct);
-        Task<ModelDownloadPlan> GetPlanAsync(string repoId, ModelQuantChoice choice, CancellationToken ct);
+        Task<ModelDownloadPlan> GetPlanAsync(string repoId, ModelQuantChoice choice, CancellationToken ct, bool textWeightsOnly);
         /// <summary>True when every file of the plan is already in managed storage.</summary>
         /// <summary>Runs the existing licence review (ModelLicenseConsentPrompt) and, only if the user
         /// agrees, starts the pinned plan. Call ensureAdmission after consent and before queuing.
@@ -450,7 +450,9 @@ namespace PaRuX.Services
                 && string.Equals(part.FileName, path[(path.LastIndexOf('/') + 1)..], StringComparison.Ordinal))
             && plan.Parts.Select(part => part.Index).Distinct().Count() == plan.PartCount
             // A projector is also transferred by Core; a general-chat model pin cannot authorize an extra file.
-            && plan.Projector == null
+            && plan is { TextWeightsOnly: true, Projector: null, TextWeightsPublisherDeclaredLicense: { } license }
+            && string.Equals(model.DeclaredLicense, license, StringComparison.Ordinal)
+            && !ModelLicenseReviewRules.RequiresReview(license, metadataRetrieved: true)
             && MatchesPublisherInventory(model, plan.Parts.Select(part => (part.RepoFilePath, part.SizeBytes, part.Sha256)));
 
         internal static bool CurrentAdviceStillOffersReviewedArtifact(FirstModelAdvice? current, string reviewedRepoId,
@@ -909,7 +911,7 @@ namespace PaRuX.Services
                     : string.Join(", ", skipped) + " did not fit this PC's memory, so PaRuX chose " + candidate.Model.Title + " instead.";
             string repoId = candidate.Model.HuggingFaceRepoId;
 
-            ModelDownloadPlan plan = await _host.GetPlanAsync(repoId, choice, ct).ConfigureAwait(false);
+            ModelDownloadPlan plan = await _host.GetPlanAsync(repoId, choice, ct, textWeightsOnly: advice.DiscoveryFirst).ConfigureAwait(false);
             if (!AutoSetupModelPicker.CanUseDiscoveryEvidence(advice, candidate, _now()))
             {
                 Move(AutoSetupPhase.NoModelFits, DiscoveryEvidenceUnavailableMessage);

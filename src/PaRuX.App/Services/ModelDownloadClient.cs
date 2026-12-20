@@ -106,6 +106,36 @@ namespace PaRuX.Services
             SendManualGgufAsync<ManualGgufDownloadReceipt>(peer, HttpMethod.Post,
                 "/api/v1/models/download-plan/start-exact-reviewed", request, ct);
 
+        internal async Task<ModelDownloadPlan> ReviewGuidedTextWeightsAsync(WorkflowQueueIdentity peer,
+            string repoId, ModelQuantChoice choice, CancellationToken ct)
+        {
+            ModelDownloadPlan plan = await SendManualGgufAsync<ModelDownloadPlan>(peer, HttpMethod.Get,
+                "/api/v1/models/download-plan/text-weights-review?repoId=" + Uri.EscapeDataString(repoId)
+                + (string.IsNullOrWhiteSpace(choice.Quantization) ? string.Empty : "&quantization=" + Uri.EscapeDataString(choice.Quantization))
+                + "&setName=" + Uri.EscapeDataString(choice.SetName)
+                + "&directory=" + Uri.EscapeDataString(choice.Directory ?? "")
+                + "&partCount=" + choice.PartCount.ToString(System.Globalization.CultureInfo.InvariantCulture), null, ct,
+                requireWholeReply: true).ConfigureAwait(false);
+            if (plan is not { TextWeightsOnly: true, SupportsExpectedPublisherFiles: true, Projector: null })
+                throw new LocalAiException("Core did not confirm a text-only weight plan.");
+            return plan;
+        }
+
+        internal async Task<IReadOnlyList<ModelDownloadStatus>> StartReviewedTextWeightsPlanAsync(WorkflowQueueIdentity peer,
+            ModelDownloadPlanRequest request, CancellationToken ct)
+        {
+            if (request.ExpectedPublisherFiles is not { Count: > 0 } pins
+                || ModelRevisionIdentity.Normalize(request.Revision) is not { } revision)
+                throw new LocalAiException("An exact text-weight plan is required.");
+            GuidedTextWeightsDownloadReceipt receipt = await SendManualGgufAsync<GuidedTextWeightsDownloadReceipt>(
+                peer, HttpMethod.Post, "/api/v1/models/download-plan/start-publisher-pinned-text-weights",
+                request, ct, requireWholeReply: true).ConfigureAwait(false);
+            if (!receipt.TextWeightsOnly || receipt.Revision != revision
+                || !ModelHubSplitSetPresentation.MatchesPinnedJobs(receipt.Jobs, revision, pins))
+                throw new LocalAiException("Core did not confirm the admitted text-weight request.");
+            return receipt.Jobs;
+        }
+
         private static readonly JsonSerializerOptions ManualGgufWireJson = new(JsonSerializerDefaults.Web)
         {
             PropertyNameCaseInsensitive = false,
@@ -114,7 +144,8 @@ namespace PaRuX.Services
         };
 
         private static async Task<T> SendManualGgufAsync<T>(WorkflowQueueIdentity peer, HttpMethod method,
-            string path, object? body, CancellationToken ct, int maximumResponseBytes = 512 * 1024) where T : class
+            string path, object? body, CancellationToken ct, int maximumResponseBytes = 512 * 1024,
+            bool requireWholeReply = false) where T : class
         {
             RequireReviewedRecommendationCore(peer, ct);
             using HttpClient client = CreateRecommendationPeerClient(peer, TimeSpan.FromSeconds(30), maximumResponseBytes);
@@ -125,7 +156,10 @@ namespace PaRuX.Services
             using HttpResponseMessage response = await client.SendAsync(request, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
                 throw new LocalAiException("Core did not confirm the exact GGUF request (HTTP " + (int)response.StatusCode + ").");
-            T? value = await response.Content.ReadFromJsonAsync<T>(ManualGgufWireJson, ct).ConfigureAwait(false);
+            T? value = requireWholeReply
+                ? await CandidateManualChatReview.ReadWholeReviewedReplyAsync<T>(response, maximumResponseBytes,
+                    "Core did not return a whole reviewed text-weight receipt.", ct).ConfigureAwait(false)
+                : await response.Content.ReadFromJsonAsync<T>(ManualGgufWireJson, ct).ConfigureAwait(false);
             RequireReviewedRecommendationCore(peer, ct);
             return value ?? throw new LocalAiException("Core did not return an exact GGUF receipt.");
         }

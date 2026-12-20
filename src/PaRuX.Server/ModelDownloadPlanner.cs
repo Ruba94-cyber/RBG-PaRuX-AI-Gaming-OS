@@ -24,7 +24,8 @@ public static class ModelDownloadPlanner
         VisionProjectorManifest? manifest = null,
         string? setName = null,
         string? directory = null,
-        int? partCount = null)
+        int? partCount = null,
+        bool textWeightsOnly = false)
     {
         manifest ??= VisionProjectorManifest.Default;
         List<GgufSplitSetGrouper.Entry> all = entries
@@ -60,7 +61,7 @@ public static class ModelDownloadPlanner
         List<string> projectorPaths = repositoryProjectorPaths
             .Where(path => family != null && manifest.FamilyFor(path)?.Id == family.Id)
             .ToList();
-        string? projectorPath = manifest.ChooseProjector(projectorPaths);
+        string? projectorPath = textWeightsOnly ? null : manifest.ChooseProjector(projectorPaths);
         ModelDownloadPlanFile? projector = null;
         if (projectorPath is not null)
         {
@@ -73,7 +74,9 @@ public static class ModelDownloadPlanner
             projector = PlanFile(repoId, revision, projectorPath, 0, observations[0].SizeBytes, observations[0].Sha256);
         }
         bool needsProjectorNote = projectorPath == null && family is { VisionCapable: true };
-        string? textOnlyNote = needsProjectorNote
+        string? textOnlyNote = textWeightsOnly
+            ? "Only the reviewed text weights are included. No Vision projector is included."
+            : needsProjectorNote
             ? repositoryProjectorPaths.Count == 0
                 ? "This " + family!.Id + " model needs a vision projector, and this repository lists none. It will run text-only."
                 : "This " + family!.Id + " model needs a vision projector, but this repository lists projectors with no match for its family. It will run text-only."
@@ -91,6 +94,7 @@ public static class ModelDownloadPlanner
             MissingPartIndexes = chosen.MissingPartIndexes.ToList(),
             ConflictingPaths = chosen.ConflictingPaths.ToList(),
             Projector = projector,
+            TextWeightsOnly = textWeightsOnly,
             TextOnlyNote = textOnlyNote
         };
     }

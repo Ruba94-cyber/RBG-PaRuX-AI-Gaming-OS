@@ -50,6 +50,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         public bool LoraLane;
         public bool DeferGuidedMediaPlacement;
         public bool CreateOnlyPublication;
+        public bool GuidedAnonymousText { get; init; }
         public Func<bool>? PairedPermit;
         public Func<bool>? PairedContinue;
         public CancellationToken PairedNetworkCancellation;
@@ -138,6 +139,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     private readonly HttpClient _http;
     private readonly HttpClient _metadataProbe;
     private readonly HttpClient _manualPublicMetadata;
+    private readonly HttpClient _guidedAnonymousHttp;
     private readonly IModelDownloadCompletionHandler? _completionHandler;
     private readonly IModelDestinationSpaceProvider _destinationSpaceProvider;
     private readonly ConcurrentDictionary<string, Entry> _jobs = new();
@@ -206,6 +208,14 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         {
             AllowAutoRedirect = false,
             UseCookies = false,
+            ConnectTimeout = ModelDownloadTransferPolicy.Default.ConnectTimeout
+        }) { Timeout = Timeout.InfiniteTimeSpan };
+        _guidedAnonymousHttp = httpClient ?? new HttpClient(new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            UseProxy = !corporateModelNetwork || approvedProxy != null,
+            Proxy = approvedProxy,
             ConnectTimeout = ModelDownloadTransferPolicy.Default.ConnectTimeout
         }) { Timeout = Timeout.InfiniteTimeSpan };
         _completionHandler = completionHandler;
@@ -963,9 +973,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     private const int MaxHubApiRedirects = 3;
 
     private async Task<HfModelDetail?> FetchHfModelDetailAsync(string repoId, CancellationToken ct,
-        RuntimeDependencyInternetAdmission? planInternet = null, bool strictManual = false)
+        RuntimeDependencyInternetAdmission? planInternet = null, bool strictManual = false, bool requireUngated = false)
     {
-        HttpClient transport = strictManual ? _manualPublicMetadata : _http;
+        HttpClient transport = requireUngated ? RequireAnonymousGuidedTransport() : strictManual ? _manualPublicMetadata : _http;
         if (strictManual && (transport.DefaultRequestHeaders.Authorization is not null
             || transport.DefaultRequestHeaders.Contains("Cookie")))
             throw new InvalidDataException(ManualListingUnavailable);
@@ -1007,7 +1017,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 await using Stream stream = await response.Content.ReadAsStreamAsync(network);
                 if (!strictManual)
                     return await JsonSerializer.DeserializeAsync<HfModelDetail>(stream, JsonOptions, network);
-                HfModelDetail detail = await ReadStrictManualListingAsync(stream, network).ConfigureAwait(false);
+                HfModelDetail detail = await ReadStrictManualListingAsync(stream, network, requireUngated).ConfigureAwait(false);
                 network.ThrowIfCancellationRequested();
                 return detail;
             }
@@ -1027,6 +1037,21 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         string? directory = null, int? partCount = null) =>
         ReadDownloadPlanAsync(repoId, quantization, ct, setName, directory, partCount, null);
 
+    internal async Task<ModelDownloadPlan> PlanGuidedTextWeightsAsync(
+        string repoId, string? quantization, CancellationToken ct, string? setName, string? directory, int? partCount,
+        RuntimeDependencyInternetAdmission internet)
+    {
+        RequireGuidedTextSelection(setName, directory, partCount);
+        return (await ReadDownloadPlanObservationAsync(repoId, quantization, ct, setName, directory, partCount, internet,
+            strictManual: false, textWeightsOnly: true).ConfigureAwait(false)).Plan;
+    }
+
+    private static void RequireGuidedTextSelection(string? setName, string? directory, int? partCount)
+    {
+        if (partCount is not (>= 1 and <= 120) || string.IsNullOrWhiteSpace(setName) || directory is null)
+            throw new InvalidDataException("An exact guided text-weight selection is required. Nothing was downloaded.");
+    }
+
     private async Task<ModelDownloadPlan> ReadDownloadPlanAsync(
         string repoId, string? quantization, CancellationToken ct, string? setName,
         string? directory, int? partCount, RuntimeDependencyInternetAdmission? planInternet) =>
@@ -1035,24 +1060,37 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
 
     private async Task<(ModelDownloadPlan Plan, ManualPublisherLicense? Terms)> ReadDownloadPlanObservationAsync(
         string repoId, string? quantization, CancellationToken ct, string? setName,
-        string? directory, int? partCount, RuntimeDependencyInternetAdmission? planInternet, bool strictManual)
+        string? directory, int? partCount, RuntimeDependencyInternetAdmission? planInternet, bool strictManual,
+        bool textWeightsOnly = false)
     {
         string[] repoParts = (repoId ?? string.Empty).Trim().Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (repoParts.Length != 2 || repoParts.Any(part => !IsSafeRepoPart(part)))
             throw new InvalidDataException("repoId must be a simple Hugging Face owner/repository id.");
         string safeRepoId = repoParts[0] + "/" + repoParts[1];
 
-        HfModelDetail? detail = await FetchHfModelDetailAsync(safeRepoId, ct, planInternet, strictManual);
-        if (detail != null && !string.Equals(detail.Id, safeRepoId, StringComparison.OrdinalIgnoreCase))
+        HfModelDetail? detail = await FetchHfModelDetailAsync(safeRepoId, ct, planInternet,
+            strictManual: strictManual || textWeightsOnly, requireUngated: textWeightsOnly);
+        if (detail != null && !string.Equals(detail.Id, safeRepoId, textWeightsOnly
+                ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("The publisher listing did not identify the requested repository.");
         string? revision = ModelRevisionIdentity.Normalize(detail?.Sha);
         IEnumerable<GgufSplitSetGrouper.Entry> entries = (detail?.Siblings ?? new List<HfSibling>())
             .Where(s => s.RFilename.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
             .Select(ReadPublisherPlanEntry);
         ModelDownloadPlan plan = ModelDownloadPlanner.Plan(safeRepoId, revision, entries, quantization,
-            setName: setName, directory: directory, partCount: partCount);
+            setName: setName, directory: directory, partCount: partCount, textWeightsOnly: textWeightsOnly);
         plan.SupportsExpectedPublisherFiles = !strictManual;
-        return (plan, strictManual ? ReadManualPublisherTerms(detail?.CardData) : null);
+        ManualPublisherLicense? terms = strictManual || textWeightsOnly ? ReadManualPublisherTerms(detail?.CardData) : null;
+        if (textWeightsOnly)
+        {
+            if (detail is null || ModelLicenseReviewRules.RequiresReview(terms?.Declared, metadataRetrieved: true)
+                || !GeneralChatPublisherPipeline.AllowsGeneralChat(detail.PipelineTag)
+                || plan.Parts.Any(part => ModelLaneClassifier.Assign(safeRepoId, part.RepoFilePath, detail.Tags).Lane
+                    != ModelContentProfileIds.Standard))
+                throw new InvalidDataException("The publisher no longer confirms Standard text weights under permissive terms. Nothing was downloaded.");
+            plan.TextWeightsPublisherDeclaredLicense = terms!.Declared;
+        }
+        return (plan, terms);
     }
 
     private static GgufSplitSetGrouper.Entry ReadPublisherPlanEntry(HfSibling file)
@@ -1085,24 +1123,36 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             directory, partCount, expectedPublisherFiles, null);
 
     internal Task<IReadOnlyList<ModelDownloadStatus>> StartPublisherPinnedDownloadPlanAsync(
-        ModelDownloadPlanRequest request, RuntimeDependencyInternetAdmission internet, CancellationToken ct) =>
+        ModelDownloadPlanRequest request, RuntimeDependencyInternetAdmission internet, CancellationToken ct,
+        bool textWeightsOnly = false) =>
         StartModelDownloadPlanAsync(request.RepoId, request.Quantization, request.LicenseEvidence, ct,
             request.SetName, request.Revision, request.Directory, request.PartCount,
-            request.ExpectedPublisherFiles ?? throw new InvalidDataException("A reviewed publisher file inventory is required."), internet);
+            request.ExpectedPublisherFiles ?? throw new InvalidDataException("A reviewed publisher file inventory is required."), internet,
+            textWeightsOnly: textWeightsOnly);
 
     private async Task<IReadOnlyList<ModelDownloadStatus>> StartModelDownloadPlanAsync(
         string repoId, string? quantization, ModelDownloadLicenseEvidence? licenseEvidence, CancellationToken ct,
         string? setName, string? expectedRevision, string? directory, int? partCount,
         IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles, RuntimeDependencyInternetAdmission? planInternet,
-        ManualReview? manualReview = null)
+        ManualReview? manualReview = null, bool textWeightsOnly = false)
     {
+        if (textWeightsOnly)
+        {
+            RequireGuidedTextSelection(setName, directory, partCount);
+            if (manualReview is not null || expectedPublisherFiles is null || planInternet is null)
+                throw new InvalidDataException("An exact guided text-weight review is required. Nothing was downloaded.");
+        }
         if (!ModelRevisionIdentity.IsValid(expectedRevision))
             throw new InvalidDataException("A valid reviewed repository revision is required before downloading this set.");
         var expectedPins = expectedPublisherFiles == null ? null : SnapshotExpectedPublisherPins(expectedPublisherFiles);
         (ModelDownloadPlan plan, ManualPublisherLicense? observedTerms) = await ReadDownloadPlanObservationAsync(
-            repoId, quantization, ct, setName, directory, partCount, planInternet, strictManual: manualReview is not null);
+            repoId, quantization, ct, setName, directory, partCount, planInternet, strictManual: manualReview is not null,
+            textWeightsOnly: textWeightsOnly);
         if (!string.Equals(ModelRevisionIdentity.Normalize(expectedRevision), plan.Revision, StringComparison.Ordinal))
             throw new InvalidDataException("The repository revision changed after review. Refresh the plan and review the current terms before downloading.");
+        if (textWeightsOnly && (licenseEvidence is not { MetadataStatus: ModelLicenseMetadataStatus.Declared, ReviewRequired: false }
+            || !string.Equals(licenseEvidence.PublisherDeclaredLicense, plan.TextWeightsPublisherDeclaredLicense, StringComparison.Ordinal)))
+            throw new InvalidDataException("The publisher licence changed after the guided review. Nothing was downloaded.");
         if (!plan.Complete)
         {
             string detail = plan.ConflictingPaths.Count > 0
@@ -1140,10 +1190,10 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         if (manualReview is not null)
             licenseEvidence = MatchManualReview(manualReview, plan, files, observedTerms, licenseEvidence);
         else if (expectedPins != null)
-            await GuidedGgufPublisherTree.VerifyAsync(_metadataProbe, plan, ct,
+            await GuidedGgufPublisherTree.VerifyAsync(textWeightsOnly ? RequireAnonymousGuidedTransport() : _metadataProbe, plan, ct,
                 planInternet is null ? null : send => StartPlanOperation(planInternet, send, ct)).ConfigureAwait(false);
 
-        string planKey = CreatePlanDownloadKey(plan, files) + ":verified";
+        string planKey = CreatePlanDownloadKey(plan, files) + (textWeightsOnly ? ":guided-text-weights" : ":verified");
         PlanStartSlot startSlot = AcquirePlanStartSlot(planKey);
         try
         {
@@ -1244,9 +1294,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
 
         // A contradiction on the last shard or projector must be caught before the first
         // weight transfer is queued. Missing optional HEAD fields do not erase the API pins.
-        string? token = ResolveHubToken();
+        string? token = plan.TextWeightsOnly ? null : ResolveHubToken();
         foreach (ModelDownloadPlanFile part in toFetch)
-            await CheckPlannedFileHeadAsync(part, token, ct, planInternet).ConfigureAwait(false);
+            await CheckPlannedFileHeadAsync(part, token, ct, planInternet, plan.TextWeightsOnly).ConfigureAwait(false);
         CheckManualReviewAtDispatch(manualReview);
 
         // One callback for the whole set, fired when its last started file lands, naming the first part. A set
@@ -1281,7 +1331,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 started.Add(await CreateDownloadCoreAsync(request, ct, triggerCompletionHandler: false,
                     candidateKey: null, exactSizeBytes: part.SizeBytes,
                     requireAuthoritativeSize: false, splitSet: setCompletion, createOnlyPublication: true,
-                    plannedHeadPreflight: true, planInternet: planInternet, scopedPlanKey: planKey, manualReview: manualReview));
+                    plannedHeadPreflight: true, planInternet: planInternet, scopedPlanKey: planKey, manualReview: manualReview,
+                    guidedAnonymousText: plan.TextWeightsOnly));
             }
             CheckPlanInternet(planInternet, ct);
         }
@@ -1295,13 +1346,21 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     }
 
     private async Task CheckPlannedFileHeadAsync(ModelDownloadPlanFile part, string? token, CancellationToken ct,
-        RuntimeDependencyInternetAdmission? planInternet)
+        RuntimeDependencyInternetAdmission? planInternet, bool guidedAnonymousText)
     {
         try
         {
+            async Task<HttpResponseMessage> SendAsync(HttpRequestMessage message)
+            {
+                if (!guidedAnonymousText) return await _metadataProbe.SendAsync(message, ct).ConfigureAwait(false);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(30));
+                return await RequireAnonymousGuidedTransport()
+                    .SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            }
             using var request = new HttpRequestMessage(HttpMethod.Head, part.DownloadUrl);
             AttachHubAuthorization(request, token);
-            using HttpResponseMessage response = await StartPlanOperation(planInternet, () => _metadataProbe.SendAsync(request, ct), ct).ConfigureAwait(false);
+            using HttpResponseMessage response = await StartPlanOperation(planInternet, () => SendAsync(request), ct).ConfigureAwait(false);
             ValidatePublisherHeadPin(response, part.SizeBytes, part.Sha256!);
             if (IsRedirect(response.StatusCode) && response.Headers.Location is { } location)
             {
@@ -1310,7 +1369,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     throw new InvalidDataException("The selected model plan redirected outside trusted model hosts.");
                 using var redirected = new HttpRequestMessage(HttpMethod.Head, target);
                 AttachHubAuthorization(redirected, token);
-                using HttpResponseMessage followed = await StartPlanOperation(planInternet, () => _metadataProbe.SendAsync(redirected, ct), ct).ConfigureAwait(false);
+                using HttpResponseMessage followed = await StartPlanOperation(planInternet, () => SendAsync(redirected), ct).ConfigureAwait(false);
                 ValidatePublisherHeadPin(followed, part.SizeBytes, part.Sha256!);
             }
         }
@@ -1335,8 +1394,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         }
     }
 
-    private static string ModelPartialPath(string finalPath, bool createOnlyPublication, string? candidateKey, bool paired = false) =>
-        finalPath + (paired ? ".paired-model-part" : candidateKey is not null ? ".candidate-part"
+    private static string ModelPartialPath(string finalPath, bool createOnlyPublication, string? candidateKey, bool paired = false,
+        bool guidedAnonymousText = false) =>
+        finalPath + (guidedAnonymousText ? ".guided-text-part" : paired ? ".paired-model-part" : candidateKey is not null ? ".candidate-part"
             : createOnlyPublication ? ".guided-part" : ".partial");
 
     private static FileAttributes? TryReadGuidedPathAttributes(string path)
@@ -1805,7 +1865,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         CancellationToken pairedNetworkCancellation = default,
         CancellationToken? discoveredCandidateAdmissionEpoch = null,
         RuntimeDependencyInternetAdmission? planInternet = null, string? scopedPlanKey = null, ManualReview? manualReview = null,
-        OfficialGgufAdmission? officialAdmission = null, Func<Func<bool>, bool>? admitFreshDiscoveredTransfer = null)
+        OfficialGgufAdmission? officialAdmission = null, Func<Func<bool>, bool>? admitFreshDiscoveredTransfer = null,
+        bool guidedAnonymousText = false)
     {
         CheckPlanInternet(planInternet, ct);
         discoveredCandidateAdmissionEpoch?.ThrowIfCancellationRequested();
@@ -1836,7 +1897,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             return RecordRejectedDownload(request, replacementFailure, triggerCompletionHandler, candidateKey, exactSizeBytes);
         }
 
-        string? hubToken = pairedPermit is null ? ResolveHubToken() : null;
+        string? hubToken = !guidedAnonymousText && pairedPermit is null ? ResolveHubToken() : null;
         long knownSize = requireAuthoritativeSize ? 0 : exactSizeBytes ?? request.SizeBytes;
         string? sha256 = null;
         // The size the source itself declares, from the first successful probe. The caller's size only estimates admission,
@@ -1925,7 +1986,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             && TryAnswerFromVerifiedFile(request, sha256, probedDeclaredSize) is { } inPlace)
             return inPlace;
 
-        long alreadyOnDisk = GetReusablePartialLength(request, createOnlyPublication, candidateKey, pairedPermit is not null, sha256);
+        long alreadyOnDisk = GetReusablePartialLength(request, createOnlyPublication, candidateKey, pairedPermit is not null, sha256, guidedAnonymousText);
         long additionalBytes = AdmissionBytes(knownSize, alreadyOnDisk, TransferPolicy);
 
         // Admission only needs the shared managed-storage quota. Avoid probing physical drive
@@ -1967,6 +2028,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             LoraLane = loraLane,
             DeferGuidedMediaPlacement = deferGuidedMediaPlacement,
             CreateOnlyPublication = createOnlyPublication,
+            GuidedAnonymousText = guidedAnonymousText,
             PairedPermit = pairedPermit,
             PairedContinue = pairedContinue,
             PairedNetworkCancellation = pairedNetworkCancellation,
@@ -2356,9 +2418,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     /// partial is never appended to a newly revision-pinned download.
     /// </summary>
     private static long GetReusablePartialLength(ModelDownloadRequest request, bool createOnlyPublication, string? candidateKey, bool paired,
-        string? expectedSha256)
+        string? expectedSha256, bool guidedAnonymousText = false)
     {
-        string partialPath = ModelPartialPath(Path.Combine(ModelsDirectory, request.FileName), createOnlyPublication, candidateKey, paired);
+        string partialPath = ModelPartialPath(Path.Combine(ModelsDirectory, request.FileName), createOnlyPublication, candidateKey, paired, guidedAnonymousText);
         string identityPath = partialPath + ".source.json";
         try
         {
@@ -2655,6 +2717,14 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         : _stateDirectory is null ? null
         : LoraTokenStore.Load(_stateDirectory);
 
+    private HttpClient RequireAnonymousGuidedTransport()
+    {
+        if (_guidedAnonymousHttp.DefaultRequestHeaders.Authorization is not null
+            || _guidedAnonymousHttp.DefaultRequestHeaders.Contains("Cookie"))
+            throw new InvalidOperationException("Anonymous guided publisher access could not be established.");
+        return _guidedAnonymousHttp;
+    }
+
     private string? ResolveHubToken() =>
         _hubTokenOverride is not null ? _hubTokenOverride()
         : _stateDirectory is null ? null
@@ -2734,7 +2804,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         try
         {
             string partialPath = ModelPartialPath(Path.Combine(ModelsDirectory, entry.Request.FileName),
-                entry.CreateOnlyPublication, entry.CandidateKey, entry.PairedPermit is not null);
+                entry.CreateOnlyPublication, entry.CandidateKey, entry.PairedPermit is not null, entry.GuidedAnonymousText);
             // Resume can continue the same exact scoped entry. Recheck under its lock
             // after taking the destination slot, and don't delete a retired plan's reusable input.
             lock (entry.Gate)
@@ -2874,7 +2944,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         }
         Directory.CreateDirectory(ModelsDirectory);
         string finalPath = Path.Combine(ModelsDirectory, request.FileName);
-        string partialPath = ModelPartialPath(finalPath, entry.CreateOnlyPublication, entry.CandidateKey, entry.PairedPermit is not null);
+        string partialPath = ModelPartialPath(finalPath, entry.CreateOnlyPublication, entry.CandidateKey, entry.PairedPermit is not null, entry.GuidedAnonymousText);
         if (entry.CreateOnlyPublication && TryReadGuidedPathAttributes(finalPath) is not null)
         {
             ModelDownloadFailure occupied = entry.CandidateKey is not null ? CandidateDestinationOccupied()
@@ -3054,7 +3124,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     private async Task<string> RunTransferAttemptAsync(Entry entry, ModelDownloadRequest request, string partialPath, CancellationToken ct)
     {
         CheckPairedPermit(entry.PairedPermit);
-        string? hubToken = entry.PairedPermit is null ? ResolveHubToken() : null;
+        string? hubToken = !entry.GuidedAnonymousText && entry.PairedPermit is null ? ResolveHubToken() : null;
         bool pinnedStaging = entry.CreateOnlyPublication || entry.CandidateKey is not null;
         long alreadyDownloaded = PreparePartialForSource(request, partialPath,
             entry.ExactSizeBytes ?? entry.DeclaredSizeBytes, entry.Status.Sha256, pinnedStaging);
@@ -3091,7 +3161,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 // whole new file instead of a tail that would be appended to a stale prefix.
                 EntityTagHeaderValue? savedValidator = ResumeValidator.Read(partialPath);
                 HttpResponseMessage rangeResponse = await SendTransferRequestAsync(request.DownloadUrl, alreadyDownloaded, hubToken, ct, entry.LoraLane,
-                    savedValidator, entry.PairedPermit, entry.PlanInternet);
+                    savedValidator, entry.PairedPermit, entry.PlanInternet, entry.GuidedAnonymousText);
                 if (rangeResponse.StatusCode == HttpStatusCode.PartialContent &&
                     (savedValidator is null || rangeResponse.Headers.ETag is not { } reportedTag || savedValidator.Equals(reportedTag)) &&
                     TryReadCompleteModelTail(rangeResponse.Content.Headers, alreadyDownloaded, out long completeRangeTotal))
@@ -3123,7 +3193,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 }
             }
 
-            response ??= await SendTransferRequestAsync(request.DownloadUrl, 0, hubToken, ct, entry.LoraLane, pairedPermit: entry.PairedPermit, planInternet: entry.PlanInternet);
+            response ??= await SendTransferRequestAsync(request.DownloadUrl, 0, hubToken, ct, entry.LoraLane, pairedPermit: entry.PairedPermit, planInternet: entry.PlanInternet,
+                guidedAnonymousText: entry.GuidedAnonymousText);
             if (!response.IsSuccessStatusCode)
                 throw StatusFailure(response, entry.LoraLane ? ResolveLoraToken() is not null : hubToken is not null, entry.LoraLane);
 
@@ -3267,11 +3338,11 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     /// against the hub allow-list before any connection is made to it.</summary>
     private async Task<HttpResponseMessage> SendTransferRequestAsync(string url, long rangeFrom, string? hubToken, CancellationToken ct, bool loraLane = false,
         EntityTagHeaderValue? ifRangeValidator = null, Func<bool>? pairedPermit = null,
-        RuntimeDependencyInternetAdmission? planInternet = null)
+        RuntimeDependencyInternetAdmission? planInternet = null, bool guidedAnonymousText = false)
     {
         // In the LoRA lane the Hugging Face token is never used; the optional CivitAI token goes to the exact source host only.
         string? loraToken = loraLane ? ResolveLoraToken() : null;
-        if (loraLane) hubToken = null;
+        if (loraLane || guidedAnonymousText) hubToken = null;
         Uri current = new(url, UriKind.Absolute);
         for (int hop = 0; ; hop++)
         {
@@ -3292,7 +3363,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 {
                     CheckPairedPermit(pairedPermit);
                     response = await StartPlanOperation(planInternet,
-                        () => _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, connectBound.Token), ct);
+                        () => (guidedAnonymousText ? RequireAnonymousGuidedTransport() : _http)
+                            .SendAsync(message, HttpCompletionOption.ResponseHeadersRead, connectBound.Token), ct);
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested && planInternet?.IsCurrent != false)
                 {

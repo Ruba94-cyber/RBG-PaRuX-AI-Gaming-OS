@@ -1,3 +1,9 @@
+## 2026-12-20 — Review and admit exact guided text weights without a Vision projector
+
+The guided public Standard flow presents exact text shards under one attested Core, confirms positive scope on the separate reviewed plan and start, and replans the immutable full tree without queuing a companion. The scoped anonymous transport does not consult the Hub token, and distinct staging and the existing destination lock separate it from legacy partials. The actual Server caller graph compiled with an unrelated offline JS index signature stub; focused replay passed 323 checks versus 288 inherited and seven actual compiled-service inert cases passed including concurrent legacy isolation. Hosted route, live Hugging Face, Windows UI, GPU, actual recommendation and owned model use remain NOT RUN. AUTO remains off.
+
+Integration range base `6b9f79b`.
+
 ## 2026-12-20 — Reject impossible zero prompt counts in dedicated MCP streaming
 
 The final dispatch binds a one-bit nonblank user text observation to its exact returned response. MCP aggregation refuses that round's contradictory zero input and dependent cache, keeping independent output and visible/tool events. Actual source-linked SSE and inert final HTTP dispatch passed 116 checks versus 109 of the same suite on the exact baseline; 94 inherited checks passed before the new fixtures. Real provider, Windows and full build remain NOT RUN.

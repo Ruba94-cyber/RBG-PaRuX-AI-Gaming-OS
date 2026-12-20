@@ -397,6 +397,8 @@ public sealed class ModelHubSplitSetPresentationTests
     [InlineData("different-size", false)]
     [InlineData("old-core", false)]
     [InlineData("extra-projector", false)]
+    [InlineData("missing-text-scope", false)]
+    [InlineData("changed-plan-terms", false)]
     [InlineData("changed-license", false)]
     [InlineData("unavailable-license-evidence", false)]
     [InlineData("wrong-display-name", false)]
@@ -412,6 +414,8 @@ public sealed class ModelHubSplitSetPresentationTests
             case "different-size": plan.Parts[0].SizeBytes++; break;
             case "old-core": plan.SupportsExpectedPublisherFiles = false; break;
             case "extra-projector": plan.Projector = new() { FileName = "mmproj.gguf" }; break;
+            case "missing-text-scope": plan.TextWeightsOnly = false; break;
+            case "changed-plan-terms": plan.TextWeightsPublisherDeclaredLicense = "apache-2.0"; break;
             case "changed-license": details!.License = "apache-2.0"; break;
             case "unavailable-license-evidence": details = null; break;
             case "wrong-display-name": plan.Parts[0].FileName = "different-part.gguf"; break;
@@ -474,7 +478,7 @@ public sealed class ModelHubSplitSetPresentationTests
         {
             RepoId = repo, SetName = leaf, Revision = revision, Quantization = "Q4_K_M", PartCount = 1,
             Parts = [new() { Index = 1, FileName = leaf, RepoFilePath = leaf, SizeBytes = 100, Sha256 = sha }],
-            SupportsExpectedPublisherFiles = true
+            SupportsExpectedPublisherFiles = true, TextWeightsOnly = true, TextWeightsPublisherDeclaredLicense = "mit"
         };
         return (model, choice, plan, new() { RepoId = repo, Revision = revision, License = "mit" });
     }

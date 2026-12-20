@@ -3923,20 +3923,34 @@ app.MapGet("/api/v1/models/download-plan", (string repoId, string? quantization,
         token => models.PlanModelDownloadAsync(repoId, quantization, token, setName, directory, partCount),
         reportInvalidDataAsBadRequest: true));
 
+app.MapGet("/api/v1/models/download-plan/text-weights-review", (string repoId, string? quantization, string? setName,
+    string? directory, int? partCount, ModelDownloadService models, InternetSettingsService internet,
+    HttpContext context, CancellationToken ct) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return ModelHubMetadataAdmission.RunAsync(context, internet, ct,
+        token => models.PlanGuidedTextWeightsAsync(repoId, quantization, token, setName, directory, partCount,
+            RuntimeDependencyInternetAdmission.Capture(internet)
+                ?? throw new InvalidDataException("Public publisher metadata is unavailable.")),
+        reportInvalidDataAsBadRequest: true);
+}).RequireDesktopOwner();
+
 // The explicit verified alias lets newer Desktop clients refuse older Core versions
 // instead of accidentally falling back to their checksum-optional plan start.
-foreach ((string route, bool requirePublisherPins) in new[]
+foreach ((string route, bool requirePublisherPins, bool textWeightsOnly) in new[]
 {
-    ("/api/v1/models/download-plan/start", false),
-    ("/api/v1/models/download-plan/start-verified", false),
+    ("/api/v1/models/download-plan/start", false, false),
+    ("/api/v1/models/download-plan/start-verified", false, false),
     // A separate owner route lets clients fail closed against a Core that would ignore
     // the additive inventory property on the old start endpoints.
-    ("/api/v1/models/download-plan/start-publisher-pinned", true)
+    ("/api/v1/models/download-plan/start-publisher-pinned", true, false),
+    ("/api/v1/models/download-plan/start-publisher-pinned-text-weights", true, true)
 })
 {
     RouteHandlerBuilder startPlan = app.MapPost(route, async (ModelDownloadPlanRequest request,
-        ModelDownloadService models, InternetSettingsService internet, CancellationToken ct) =>
+        ModelDownloadService models, InternetSettingsService internet, HttpContext context, CancellationToken ct) =>
     {
+        if (textWeightsOnly) context.Response.Headers.CacheControl = "no-store";
         if (request.ManualReviewId is not null)
             return Results.BadRequest(new { error = "Use the exact reviewed GGUF start route for this review." });
         RuntimeDependencyInternetAdmission? transferInternet = requirePublisherPins
@@ -3950,10 +3964,13 @@ foreach ((string route, bool requirePublisherPins) in new[]
             ? CancellationTokenSource.CreateLinkedTokenSource(ct, transferInternet.Epoch) : null;
         try
         {
-            return Results.Ok(transferInternet is not null
-                ? await models.StartPublisherPinnedDownloadPlanAsync(request, transferInternet, admission!.Token)
+            var jobs = transferInternet is not null
+                ? await models.StartPublisherPinnedDownloadPlanAsync(request, transferInternet, admission!.Token, textWeightsOnly)
                 : await models.StartModelDownloadPlanAsync(request.RepoId, request.Quantization, request.LicenseEvidence, ct,
-                    request.SetName, request.Revision, request.Directory, request.PartCount, request.ExpectedPublisherFiles));
+                    request.SetName, request.Revision, request.Directory, request.PartCount, request.ExpectedPublisherFiles);
+            if (textWeightsOnly)
+                return Results.Ok(new GuidedTextWeightsDownloadReceipt(true, ModelRevisionIdentity.Normalize(request.Revision)!, jobs));
+            return Results.Ok(jobs);
         }
         catch (OperationCanceledException) when (transferInternet?.IsCurrent == false && !ct.IsCancellationRequested)
         { return Results.StatusCode(StatusCodes.Status403Forbidden); }

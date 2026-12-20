@@ -110,7 +110,8 @@ public sealed partial class ModelDownloadService
 
     // Exact review uses one bounded, anonymous observation of the public publisher listing.
     // Unknown fields do not affect admission. Aliases of decision-bearing fields are refused.
-    private static async Task<HfModelDetail> ReadStrictManualListingAsync(Stream stream, CancellationToken ct)
+    private static async Task<HfModelDetail> ReadStrictManualListingAsync(Stream stream, CancellationToken ct,
+        bool requireUngated = false)
     {
         using var bounded = new BoundedReadStream(stream, ManualListingByteLimit);
         try
@@ -118,7 +119,13 @@ public sealed partial class ModelDownloadService
             using JsonDocument document = await JsonDocument.ParseAsync(bounded,
                 new JsonDocumentOptions { MaxDepth = 24, AllowDuplicateProperties = false }, ct).ConfigureAwait(false);
             JsonElement root = document.RootElement;
-            RequireCanonicalMetadata(root, ["id", "sha", "private", "disabled", "cardData", "siblings"]);
+            RequireCanonicalMetadata(root, requireUngated
+                ? ["id", "sha", "private", "disabled", "gated", "pipeline_tag", "tags", "cardData", "siblings"]
+                : ["id", "sha", "private", "disabled", "cardData", "siblings"]);
+            if (requireUngated && (!root.TryGetProperty("gated", out JsonElement gated)
+                || gated.ValueKind != JsonValueKind.False || !root.TryGetProperty("private", out JsonElement isPrivate)
+                || isPrivate.ValueKind != JsonValueKind.False))
+                throw new InvalidDataException(ManualListingUnavailable);
             foreach (string flag in new[] { "private", "disabled" })
                 if (root.TryGetProperty(flag, out JsonElement value) && value.ValueKind != JsonValueKind.False)
                     throw new InvalidDataException(ManualListingUnavailable);

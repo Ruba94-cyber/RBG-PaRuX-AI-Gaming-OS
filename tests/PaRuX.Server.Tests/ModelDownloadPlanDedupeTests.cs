@@ -419,6 +419,136 @@ public sealed class ModelDownloadPlanDedupeTests
     }
 
     [Theory]
+    [InlineData("exact", true)]
+    [InlineData("changed-terms", false)]
+    [InlineData("extra-projector", false)]
+    [InlineData("changed-pin", false)]
+    [InlineData("gated", false)]
+    [InlineData("incomplete-tree", false)]
+    public async Task Guided_text_review_replans_only_exact_weights_without_attempting_a_companion_transfer(string scenario, bool allowed)
+    {
+        using var library = new IsolatedLibrary();
+        const string model = "Qwen3-VL-8B-Instruct-Q4_K_M.gguf";
+        const string projector = "mmproj-Qwen3-VL-8B-F16.gguf";
+        byte[] weightBytes = Enumerable.Repeat((byte)1, 64).ToArray();
+        byte[] projectorBytes = Enumerable.Repeat((byte)2, 64).ToArray();
+        File.WriteAllBytes(Path.Combine(library.Root, model), weightBytes);
+        var bodies = new Dictionary<string, byte[]> { [model] = weightBytes, [projector] = projectorBytes };
+        var rows = bodies.Select(portion => (portion.Key, portion.Value)).ToArray();
+        string listing = JsonSerializer.Serialize(new
+        {
+            id = "acme/split", sha = Revision, @private = false, gated = scenario == "gated",
+            cardData = new { license = scenario == "changed-terms" ? "mit" : "apache-2.0" },
+            siblings = rows.Select(row => new { rfilename = row.Key, size = row.Value.Length,
+                lfs = new { size = row.Value.Length, oid = PublisherPin(row.Key, row.Value).Sha256 } })
+        });
+        using var handler = new PlanTransferHandler(listing, bodies, Task.CompletedTask, expectedListings: 1)
+        { TreeJson = scenario == "incomplete-tree" ? Tree(new[] { (projector, projectorBytes) }) : Tree(rows) };
+        using var client = new HttpClient(handler);
+        var service = new ModelDownloadService(client, client);
+        var internet = new InternetSettingsService(Path.Combine(library.Root, "internet"));
+        internet.SetEnabled(true);
+        var grant = RuntimeDependencyInternetAdmission.Capture(internet)!;
+        const string set = "Qwen3-VL-8B-Instruct-Q4_K_M";
+        var request = new ModelDownloadPlanRequest
+        {
+            RepoId = "acme/split", Revision = Revision, Quantization = "Q4_K_M",
+            SetName = set, Directory = string.Empty, PartCount = 1,
+            ExpectedPublisherFiles = [PublisherPin(model, scenario == "changed-pin" ? projectorBytes : weightBytes)],
+            LicenseEvidence = new() { MetadataStatus = ModelLicenseMetadataStatus.Declared,
+                PublisherDeclaredLicense = "apache-2.0", MetadataObservedUtc = DateTime.UtcNow }
+        };
+        if (scenario == "extra-projector") request.ExpectedPublisherFiles!.Add(PublisherPin(projector, projectorBytes));
+        if (allowed)
+        {
+            var review = await service.PlanGuidedTextWeightsAsync(request.RepoId, request.Quantization,
+                CancellationToken.None, set, string.Empty, 1, grant);
+            Assert.True(review.TextWeightsOnly);
+            Assert.Equal("apache-2.0", review.TextWeightsPublisherDeclaredLicense);
+            Assert.Null(review.Projector);
+            Assert.Equal(model, Assert.Single(review.Parts).FileName);
+            Assert.Empty(await service.StartPublisherPinnedDownloadPlanAsync(request, grant, CancellationToken.None, textWeightsOnly: true));
+            Assert.Equal(1, handler.TreeCount);
+        }
+        else
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                service.StartPublisherPinnedDownloadPlanAsync(request, grant, CancellationToken.None, textWeightsOnly: true));
+
+        Assert.Equal(0, handler.HeadCount);
+        Assert.Equal(0, handler.TransferCount(model));
+        Assert.Equal(0, handler.TransferCount(projector));
+        Assert.False(File.Exists(Path.Combine(library.Root, projector)));
+        Assert.Empty(service.List());
+    }
+
+    [Fact]
+    public async Task Guided_text_transfer_does_not_consult_configured_token_or_adopt_legacy_job_or_partial()
+    {
+        using var library = new IsolatedLibrary();
+        const string model = "text-Q4_K_M.gguf";
+        byte[] body = [1, 2, 3];
+        var rows = new[] { (model, body) };
+        string listing = JsonSerializer.Serialize(new
+        {
+            id = "acme/split", sha = Revision, @private = false, gated = false,
+            cardData = new { license = "apache-2.0" },
+            siblings = rows.Select(row => new { rfilename = row.model, size = row.body.Length,
+                lfs = new { size = row.body.Length, oid = PublisherPin(row.model, row.body).Sha256 } })
+        });
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var handler = new PlanTransferHandler(listing, new Dictionary<string, byte[]> { [model] = body },
+            release.Task, expectedListings: 1) { TreeJson = Tree(rows) };
+        using var client = new HttpClient(handler);
+        int reads = 0;
+        var service = new ModelDownloadService(client, client, hubTokenProvider: () =>
+        {
+            Interlocked.Increment(ref reads);
+            return "fixture-configured-model-token";
+        });
+        int initialReads = Volatile.Read(ref reads);
+        var internet = new InternetSettingsService(Path.Combine(library.Root, "internet"));
+        internet.SetEnabled(true);
+        var grant = RuntimeDependencyInternetAdmission.Capture(internet)!;
+        var request = new ModelDownloadPlanRequest
+        {
+            RepoId = "acme/split", Revision = Revision, Quantization = "Q4_K_M", SetName = "text-Q4_K_M",
+            Directory = string.Empty, PartCount = 1, ExpectedPublisherFiles = [PublisherPin(model, body)],
+            LicenseEvidence = new() { MetadataStatus = ModelLicenseMetadataStatus.Declared,
+                PublisherDeclaredLicense = "apache-2.0", MetadataObservedUtc = DateTime.UtcNow }
+        };
+        string oldPartial = Path.Combine(library.Root, model + ".guided-part");
+        byte[] oldBytes = [91, 92];
+        File.WriteAllBytes(oldPartial, oldBytes);
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        ModelDownloadStatus? guided = null;
+        ModelDownloadStatus? legacy = null;
+        try
+        {
+            guided = Assert.Single(await service.StartPublisherPinnedDownloadPlanAsync(request, grant, timeout.Token, textWeightsOnly: true));
+            await handler.FirstTransferPerPartStarted.WaitAsync(timeout.Token);
+            Assert.Equal(0, handler.AuthorizedRequestCount);
+            Assert.Equal(initialReads, Volatile.Read(ref reads));
+            Assert.Equal(oldBytes, File.ReadAllBytes(oldPartial));
+
+            legacy = Assert.Single(await service.StartPublisherPinnedDownloadPlanAsync(request, grant, timeout.Token));
+            Assert.NotEqual(guided.Id, legacy.Id);
+            Assert.True(handler.AuthorizedRequestCount > 0);
+            release.TrySetResult();
+            Assert.Equal("completed", (await WaitForTerminalAsync(service, guided.Id).WaitAsync(timeout.Token)).Status);
+            Assert.Equal("failed", (await WaitForTerminalAsync(service, legacy.Id).WaitAsync(timeout.Token)).Status);
+            Assert.Equal(1, handler.TransferCount(model));
+            Assert.Equal(oldBytes, File.ReadAllBytes(oldPartial));
+        }
+        finally
+        {
+            release.TrySetResult();
+            if (guided is not null) service.Cancel(guided.Id);
+            if (legacy is not null) service.Cancel(legacy.Id);
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Verified_plan_reuses_only_exact_existing_bytes(bool matching)
@@ -699,10 +829,12 @@ public sealed class ModelDownloadPlanDedupeTests
         private int _listingCount;
         private int _headCount;
         private int _treeCount;
+        private int _authorizedRequestCount;
 
         public int ListingCount => Volatile.Read(ref _listingCount);
         public int HeadCount => Volatile.Read(ref _headCount);
         public int TreeCount => Volatile.Read(ref _treeCount);
+        public int AuthorizedRequestCount => Volatile.Read(ref _authorizedRequestCount);
         public string? TreeJson { get; set; }
 
         public Task FirstTransferPerPartStarted => _firstTransferPerPart.Task;
@@ -715,6 +847,7 @@ public sealed class ModelDownloadPlanDedupeTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            if (request.Headers.Authorization is not null) Interlocked.Increment(ref _authorizedRequestCount);
             string path = request.RequestUri!.AbsolutePath;
             if (path == "/api/models/acme/split/tree/" + Revision)
             {

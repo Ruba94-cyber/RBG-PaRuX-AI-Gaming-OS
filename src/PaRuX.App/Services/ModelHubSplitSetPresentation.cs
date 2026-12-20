@@ -342,11 +342,17 @@ namespace PaRuX.Services
         internal static bool MatchesExactManualReceipt(ManualGgufDownloadReceipt receipt, Guid expectedReview,
             string exactRevision, IReadOnlyList<RecommendedModelPublisherFile> pins)
         {
-            if (expectedReview == Guid.Empty || receipt.ReviewId != expectedReview
-                || receipt.Jobs is null || receipt.Jobs.Count > pins.Count) return false;
+            return expectedReview != Guid.Empty && receipt.ReviewId == expectedReview
+                && MatchesPinnedJobs(receipt.Jobs, exactRevision, pins);
+        }
+
+        internal static bool MatchesPinnedJobs(IReadOnlyList<ModelDownloadStatus>? jobs,
+            string exactRevision, IReadOnlyList<RecommendedModelPublisherFile> pins)
+        {
+            if (jobs is null || jobs.Count > pins.Count) return false;
             var ids = new HashSet<Guid>();
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (ModelDownloadStatus job in receipt.Jobs)
+            foreach (ModelDownloadStatus job in jobs)
             {
                 if (job is null || !Guid.TryParseExact(job.Id, "N", out Guid id) || id == Guid.Empty || !ids.Add(id)
                     || job.FileName is not { Length: > 0 } name || !names.Add(name)

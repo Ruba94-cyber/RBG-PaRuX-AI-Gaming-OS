@@ -20,7 +20,7 @@ internal static class GuidedGgufPublisherTree
         if (client.DefaultRequestHeaders.Authorization is not null
             || !ModelDiscoveryIdentity.IsSafeRepoId(reviewed.RepoId)
             || ModelRevisionIdentity.Normalize(reviewed.Revision) is not { } revision
-            || !reviewed.Complete || Pins(reviewed).Any(pin => pin.Item2 <= 0 || pin.Item3 is null))
+            || !reviewed.Complete || reviewed.TextWeightsOnly && reviewed.Projector is not null || Pins(reviewed).Any(pin => pin.Item2 <= 0 || pin.Item3 is null))
             throw new InvalidDataException(Failure);
         Uri route = new($"https://huggingface.co/api/models/{reviewed.RepoId}/tree/{revision}");
         Uri requestUri = new(route.AbsoluteUri + Query);
@@ -60,8 +60,9 @@ internal static class GuidedGgufPublisherTree
                     budget.Token.ThrowIfCancellationRequested();
                     ModelDownloadPlan verified = ModelDownloadPlanner.Plan(reviewed.RepoId, revision, files,
                         reviewed.Quantization, setName: reviewed.SetName, directory: reviewed.Directory,
-                        partCount: reviewed.PartCount);
-                    if (!verified.Complete || !Pins(verified).SequenceEqual(Pins(reviewed)))
+                        partCount: reviewed.PartCount, textWeightsOnly: reviewed.TextWeightsOnly);
+                    if (!verified.Complete || verified.TextWeightsOnly != reviewed.TextWeightsOnly
+                        || !Pins(verified).SequenceEqual(Pins(reviewed)))
                         throw new InvalidDataException("The publisher tree does not match the reviewed file set. Nothing was downloaded.");
                     return verified;
                 }

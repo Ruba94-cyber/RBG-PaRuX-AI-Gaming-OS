@@ -252,6 +252,12 @@ public sealed class ModelDownloadPlan
     public ModelDownloadPlanFile? Projector { get; set; }
     /// <summary>Core exposes the owner-only publisher-pinned admission route for this plan.</summary>
     public bool SupportsExpectedPublisherFiles { get; set; }
+    /// <summary>The owner reviewed only these text weights; no optional Vision companion can be queued.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TextWeightsOnly { get; set; }
+    /// <summary>Publisher licence from this exact anonymous guided text-weight observation.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? TextWeightsPublisherDeclaredLicense { get; set; }
     /// <summary>Shown to the user when the model's vision family needs a projector and the repository has
     /// none, so the model will run text-only. Null otherwise.</summary>
     public string? TextOnlyNote { get; set; }
@@ -266,6 +272,9 @@ public sealed record ManualGgufDownloadReview(Guid ReviewId, ModelDownloadPlan P
 
 /// <summary>An exact start receipt, not proof of transfer completion or runtime readiness.</summary>
 public sealed record ManualGgufDownloadReceipt(Guid ReviewId, IReadOnlyList<ModelDownloadStatus> Jobs);
+
+/// <summary>Owner-scoped text weights were admitted; this does not certify transfer completion or runtime readiness.</summary>
+public sealed record GuidedTextWeightsDownloadReceipt(bool TextWeightsOnly, string Revision, IReadOnlyList<ModelDownloadStatus> Jobs);
 
 /// <summary>Body for POST /api/v1/models/download-plan/start. Carries no URLs: the server plans the
 /// set from the repository itself, so a client cannot inject a source.</summary>

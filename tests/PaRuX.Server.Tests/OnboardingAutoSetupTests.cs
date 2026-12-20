@@ -78,7 +78,7 @@ namespace PaRuX.Server.Tests
                 FitReadSizes.Add(totalBytes);
                 return OnFit?.Invoke(totalBytes, ct) ?? Task.FromResult(Fit(totalBytes));
             }
-            public Task<ModelDownloadPlan> GetPlanAsync(string repoId, ModelQuantChoice choice, CancellationToken ct)
+            public Task<ModelDownloadPlan> GetPlanAsync(string repoId, ModelQuantChoice choice, CancellationToken ct, bool textWeightsOnly)
             {
                 PlanCalls++;
                 ChosenForPlan = choice;
@@ -87,6 +87,8 @@ namespace PaRuX.Server.Tests
                 {
                     RepoId = repoId, Revision = Rev, SetName = choice.SetName, Quantization = choice.Quantization,
                     Directory = choice.Directory, PartCount = 1, SupportsExpectedPublisherFiles = true,
+                    TextWeightsOnly = textWeightsOnly,
+                    TextWeightsPublisherDeclaredLicense = textWeightsOnly ? "apache-2.0" : null,
                     Parts = new List<ModelDownloadPlanFile>
                     {
                         new() { Index = 1, FileName = path.Length == 0 ? choice.SetName + ".gguf" : path.Split('/')[^1],
@@ -220,6 +222,7 @@ namespace PaRuX.Server.Tests
             candidate.Model.ProviderRevision = Rev;
             candidate.Model.ProviderFiles = new() { new() { Path = path, SizeBytes = size, Sha256 = Hash } };
             candidate.LicenseStatus = "permissive";
+            candidate.DeclaredLicense = candidate.Model.DeclaredLicense = "apache-2.0";
         }
 
         [Theory]
@@ -448,6 +451,26 @@ namespace PaRuX.Server.Tests
             Assert.Equal(duplicate ? AutoSetupPhase.Failed : AutoSetupPhase.Ready, outcome.Phase);
             Assert.Equal(duplicate ? 0 : 1, host.AssignCalls);
             Assert.Equal(0, host.AdmissionCalls);
+        }
+
+        [Theory]
+        [InlineData("exact", true)]
+        [InlineData("missing-mode", false)]
+        [InlineData("extra-projector", false)]
+        [InlineData("changed-terms", false)]
+        public async Task Discovery_onboarding_licenses_only_the_exact_text_scope(string scenario, bool admit)
+        {
+            var host = new FakeHost { AlterPlan = plan =>
+            {
+                if (scenario == "missing-mode") plan.TextWeightsOnly = false;
+                if (scenario == "extra-projector") plan.Projector = new() { FileName = "mmproj-fixture.gguf" };
+                if (scenario == "changed-terms") plan.TextWeightsPublisherDeclaredLicense = "mit";
+            } };
+            host.Polls.Enqueue([ReviewedCompletion(4 * Gb, ModelPath)]);
+            var result = await Make(host).RunAsync(CancellationToken.None);
+            Assert.Equal(admit ? 1 : 0, host.LicenceCalls);
+            Assert.Equal(admit ? 1 : 0, host.AdmissionCalls);
+            Assert.Equal(admit ? AutoSetupPhase.Ready : AutoSetupPhase.NoModelFits, result.Phase);
         }
 
         private static ModelDownloadStatus ReviewedCompletion(long size, string publisherPath) =>
@@ -1064,8 +1087,10 @@ namespace PaRuX.Server.Tests
             {
                 if (requestStop)
                 {
-                    Assert.Equal(AutoSetupPhase.Cancelled, store.Load().Phase);
-                    Assert.Equal(new[] { "first", "second" }, store.Load().DownloadIds);
+                    AutoSetupState? settled = store.Load();
+                    Assert.NotNull(settled);
+                    Assert.Equal(AutoSetupPhase.Cancelled, settled.Phase);
+                    Assert.Equal(new[] { "first", "second" }, settled.DownloadIds);
                     Assert.Equal(new[] { "first", "second" }, ids);
                     return Task.FromResult<IReadOnlyList<string>>(new[] { "second" });
                 }

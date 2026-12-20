@@ -327,10 +327,31 @@ namespace PaRuX.Views
                 };
             }
 
-            public Task<ModelDownloadPlan> GetPlanAsync(string repoId, ModelQuantChoice choice, CancellationToken ct) =>
-                ModelDownloadClient.Current.GetDownloadPlanAsync(repoId,
-                    string.IsNullOrWhiteSpace(choice.Quantization) || choice.Quantization == "unknown" ? null : choice.Quantization,
-                    choice.SetName, choice.Directory, choice.PartCount, ct);
+            private (WorkflowQueueIdentity Peer, ModelDownloadPlan Plan)? _reviewedTextWeights;
+
+            public async Task<ModelDownloadPlan> GetPlanAsync(string repoId, ModelQuantChoice choice, CancellationToken ct, bool textWeightsOnly)
+            {
+                _reviewedTextWeights = null;
+                if (!textWeightsOnly)
+                    return await ModelDownloadClient.Current.GetDownloadPlanAsync(repoId,
+                        string.IsNullOrWhiteSpace(choice.Quantization) || choice.Quantization == "unknown" ? null : choice.Quantization,
+                        choice.SetName, choice.Directory, choice.PartCount, ct).ConfigureAwait(false);
+
+                WorkflowQueueIdentity peer = PaRuXServerController.TryReadReviewedCoreIdentity()
+                    ?? throw new OnboardingDownloadCoreChangedException();
+                var plan = await ModelDownloadClient.Current.ReviewGuidedTextWeightsAsync(peer, repoId, choice, ct).ConfigureAwait(false);
+                _reviewedTextWeights = (peer, plan);
+                return plan;
+            }
+
+            private WorkflowQueueIdentity RequireTextWeightsReview(ModelDownloadPlan plan)
+            {
+                if (_reviewedTextWeights is not { } reviewed || !ReferenceEquals(plan, reviewed.Plan)
+                    || plan is not { TextWeightsOnly: true, Projector: null, SupportsExpectedPublisherFiles: true }
+                    || PaRuXServerController.TryReadReviewedCoreIdentity() != reviewed.Peer)
+                    throw new OnboardingDownloadCoreChangedException();
+                return reviewed.Peer;
+            }
 
             public AutoSetupDownloadOwner? AdmittedDownloadOwner { get; private set; }
 
@@ -343,16 +364,22 @@ namespace PaRuX.Views
                 _view.OnUiAsync<IReadOnlyList<string>?>(async () =>
                 {
                     if (_view.XamlRoot == null) throw new InvalidOperationException("The setup window is not visible.");
+                    if (expectedPublisherFiles is not null) RequireTextWeightsReview(plan);
                     ModelRepoDetails? details = null;
-                    bool retrieved = false;
-                    try
+                    bool retrieved = expectedPublisherFiles is not null;
+                    if (retrieved)
+                        details = new ModelRepoDetails { RepoId = plan.RepoId, Revision = plan.Revision, License = plan.TextWeightsPublisherDeclaredLicense };
+                    else
                     {
-                        details = await ModelDownloadClient.Current.GetDetailsAsync(plan.RepoId, ct);
-                        retrieved = true;
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        Log.Write("Auto setup licence metadata lookup failed for " + plan.RepoId + ": " + ex.Message);
+                        try
+                        {
+                            details = await ModelDownloadClient.Current.GetDetailsAsync(plan.RepoId, ct);
+                            retrieved = true;
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            Log.Write("Auto setup licence metadata lookup failed for " + plan.RepoId + ": " + ex.Message);
+                        }
                     }
 
                     if (ModelRevisionIdentity.IsValid(details?.Revision)
@@ -362,6 +389,7 @@ namespace PaRuX.Views
                     ModelLicenseConsentPolicy.Decision decision = ModelLicenseConsentPolicy.Evaluate(details?.License, retrieved);
                     AdmittedDownloadOwner = null;
                     List<string> ids = new();
+                    if (expectedPublisherFiles is not null) RequireTextWeightsReview(plan);
                     bool queued = await ModelLicenseConsentPrompt.ConfirmAndStartAtRevisionAsync(
                         _view.XamlRoot, plan.RepoId, plan.Parts.OrderBy(p => p.Index).First().FileName,
                         decision, plan.Revision,
@@ -369,9 +397,7 @@ namespace PaRuX.Views
                         {
                             ct.ThrowIfCancellationRequested();
                             WorkflowQueueIdentity? peer = expectedPublisherFiles is not null
-                                ? PaRuXServerController.TryReadReviewedCoreIdentity() : null;
-                            if (expectedPublisherFiles is not null && peer is null)
-                                throw new OnboardingDownloadCoreChangedException();
+                                ? RequireTextWeightsReview(plan) : null;
                             await ensureAdmissionAsync(expectedPublisherFiles is not null && peer is { } reviewedPeer
                                 ? token => ModelDownloadClient.Current.ReadReviewedOnboardingAdviceAsync(reviewedPeer, token)
                                 : null);
@@ -390,12 +416,13 @@ namespace PaRuX.Views
                                 LicenseEvidence = evidence
                             };
                             ModelDownloadClient client = ModelDownloadClient.Current;
-                            List<ModelDownloadStatus> started = peer is null
-                                ? await client.StartDownloadPlanAsync(request, ct)
-                                : await client.StartReviewedOnboardingPlanAsync(peer, request, ct);
+                            IReadOnlyList<ModelDownloadStatus> started = expectedPublisherFiles is not null
+                                ? await client.StartReviewedTextWeightsPlanAsync(RequireTextWeightsReview(plan), request, ct)
+                                : peer is null ? await client.StartDownloadPlanAsync(request, ct)
+                                    : await client.StartReviewedOnboardingPlanAsync(peer, request, ct);
                             AdmittedDownloadOwner = peer is null ? null : OwnerOf(peer);
                             ids.AddRange(started.Select(s => s.Id));
-                        });
+                        }, guidedTextWeights: expectedPublisherFiles);
                     return queued ? ids : null;
                 });
 
