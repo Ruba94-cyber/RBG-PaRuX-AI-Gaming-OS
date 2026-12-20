@@ -700,6 +700,93 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
         };
     }
 
+    [Theory]
+    [InlineData("trendingScore", "trending")]
+    [InlineData("downloads", "popular")]
+    public async Task Unavailable_feed_survives_reload_exact_refresh_and_failed_retry_until_broad_recovery(
+        string sort, string label)
+    {
+        using var online = ModelNetworkPolicy.OverrideForTests(false);
+        var feeds = new Dictionary<string, string[]>
+        {
+            ["lastModified"] = ["org/covered"],
+            ["trendingScore"] = ["org/covered"]
+        };
+        bool unavailable = true, failAll = false;
+        using var http = new HttpClient(new RecordingHandler(request =>
+            request.RequestUri!.AbsolutePath == "/api/models"
+                && (failAll || unavailable && request.RequestUri.Query.Contains("sort=" + sort + "&", StringComparison.Ordinal))
+            ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            : Reply(request, feeds)));
+        var store = new ModelDiscoveryCatalogStore(_directory);
+        DateTime now = new(2026, 12, 10, 10, 0, 0, DateTimeKind.Utc);
+        DateTime observed = now;
+        var service = new ModelDiscoveryService(new HuggingFaceModelDiscoveryProvider(http), store, () => now)
+            { GroupNoticeRoot = _directory };
+
+        var partial = await service.RefreshAsync(CancellationToken.None);
+        Assert.Equal("refreshed", partial.Outcome);
+        Assert.Equal(new[] { label }, partial.UnavailableCohorts);
+        CatalogHasBreadth(label);
+        Assert.Equal("active", Assert.Single(store.Load().Candidates).Disposition);
+        Assert.Equal(label == "trending" ? null : observed,
+            ModelDiscoveryObservation.CurrentBroadObservation(store.Load(), now));
+
+        now = now.AddMinutes(6);
+        var exact = await service.RefreshExplicitAsync(new() { RepositoryIds = ["org/exact"] }, CancellationToken.None);
+        Assert.Equal("refreshed", exact.Outcome);
+        Assert.Null(exact.UnavailableCohorts); // This call did not check any broad feeds.
+        Assert.Equal(observed, store.Load().LastBroadSuccessUtc);
+        Assert.Equal(now, store.Load().LastSuccessUtc);
+        CatalogHasBreadth(label);
+        Assert.Equal(2, store.Load().Candidates.Count(row => row.Disposition == "active"));
+        var shown = PaRuX.Services.DiscoveryRefreshStatusPresenter.PresentWithOnlinePolicy(
+            store.Load(), false, null, false, () => now);
+        Assert.True(shown.TooltipText?.Contains("2026-12-10 10:00:00 UTC", StringComparison.Ordinal));
+
+        failAll = true;
+        now = now.AddMinutes(6);
+        Assert.Equal("failed", (await service.RefreshAsync(CancellationToken.None)).Outcome);
+        CatalogHasBreadth(label);
+        Assert.Null(ModelDiscoveryObservation.CurrentBroadObservation(store.Load(), now));
+
+        failAll = unavailable = false;
+        now = now.AddMinutes(6);
+        Assert.Equal("refreshed", (await service.RefreshAsync(CancellationToken.None)).Outcome);
+        CatalogHasBreadth();
+        Assert.Equal(now, ModelDiscoveryObservation.CurrentBroadObservation(store.Load(), now));
+
+        void CatalogHasBreadth(params string[] labels)
+        {
+            using JsonDocument document = JsonDocument.Parse(File.ReadAllText(Path.Combine(
+                _directory, ModelDiscoveryCatalogStore.FileName)));
+            Assert.True(document.RootElement.TryGetProperty("unavailableBroadCohorts", out var recorded));
+            Assert.Equal(labels, recorded.EnumerateArray().Select(value => value.GetString()));
+            Assert.Null(store.Load().CapacityLimitedBroadRefreshUtc);
+        }
+    }
+
+    [Theory]
+    [InlineData("[]", false, false)]
+    [InlineData("[]", true, true)]
+    [InlineData("[\"future_feed\"]", true, false)]
+    [InlineData("[\"trending\",\"trending\"]", true, false)]
+    [InlineData("[null]", true, false)]
+    [InlineData("null", false, true)]
+    public void Stored_breadth_requires_known_distinct_labels_and_an_exact_broad_stamp(
+        string evidence, bool hasStamp, bool valid)
+    {
+        Directory.CreateDirectory(_directory);
+        string file = Path.Combine(_directory, ModelDiscoveryCatalogStore.FileName);
+        string stamp = hasStamp ? ",\"lastBroadSuccessUtc\":\"2026-12-10T10:00:00Z\"" : "";
+        string json = "{\"lastSuccessUtc\":\"2026-12-10T10:00:00Z\"" + stamp
+            + ",\"unavailableBroadCohorts\":" + evidence + "}";
+        File.WriteAllText(file, json);
+        var store = new ModelDiscoveryCatalogStore(_directory);
+        if (valid) Assert.Empty(store.Load().Candidates);
+        else Assert.Throws<InvalidDataException>(() => store.Load());
+    }
+
     private static HttpResponseMessage Reply(HttpRequestMessage request, Dictionary<string, string[]> feeds)
     {
         string path = request.RequestUri!.AbsolutePath;

@@ -62,6 +62,11 @@ public sealed class ModelDiscoveryCatalog
     /// <summary>Successful broad-cohort observation; exact repository lookups never renew it.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public DateTime? LastBroadSuccessUtc { get; set; }
+    /// <summary>Unavailable feeds in the exact stored broad observation. Null means its breadth
+    /// was not recorded; an empty list means no configured feed was wholly unavailable.
+    /// This does not attest individual repository details or capacity.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? UnavailableBroadCohorts { get; set; }
     /// <summary>The most recent broad attempt failed. Exact lookup success cannot clear this.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool BroadRefreshFailed { get; set; }

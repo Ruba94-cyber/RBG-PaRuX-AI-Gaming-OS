@@ -232,8 +232,10 @@ internal sealed class ModelDiscoveryService
                     throw new InvalidDataException("The discovery feed exceeds the Candidate limit.");
 
                 var bounded = explicitRepositoryIds is null ? discovered as BoundedModelDiscoveryBatch : null;
+                if (bounded is not null && !ModelDiscoveryObservation.IsValidBroadCohortObservation(bounded.UnavailableCohorts))
+                    throw new InvalidDataException("The discovery feed has invalid cohort observations.");
                 var unavailableCohorts = (bounded?.UnavailableCohorts ?? Array.Empty<string>())
-                    .Where(ModelDiscoveryObservation.IsKnownBroadCohort).ToHashSet(StringComparer.Ordinal);
+                    .ToHashSet(StringComparer.Ordinal);
 
                 bool IsUnavailable(string repository, string cohort) => unavailableCohorts.Contains(cohort)
                     || bounded?.UnavailableRepositoryDetails.Any(detail => detail.Cohort == cohort
@@ -300,6 +302,9 @@ internal sealed class ModelDiscoveryService
                     LastSuccessUtc = now,
                     LastBroadSuccessUtc = explicitRepositoryIds is null
                         ? now : previousBroad,
+                    UnavailableBroadCohorts = explicitRepositoryIds is null
+                        ? bounded is null ? null : unavailableCohorts.Order(StringComparer.Ordinal).ToList()
+                        : previousBroad is not null ? current.UnavailableBroadCohorts : null,
                     BroadRefreshFailed = explicitRepositoryIds is not null && (current.BroadRefreshFailed
                         || current.LastBroadSuccessUtc == null && current.LastErrorCode != null),
                     CapacityLimitedBroadRefreshUtc = explicitRepositoryIds is not null
@@ -316,12 +321,12 @@ internal sealed class ModelDiscoveryService
                 // publish its results or consume the next refresh window.
                 if (_isGamingActive?.Invoke() == true) return PausedByGaming();
                 _store.Save(updated);
-                if (bounded is { UnavailableCohorts.Count: > 0 })
+                if (updated.UnavailableBroadCohorts is { Count: > 0 } missing && explicitRepositoryIds is null)
                 {
                     ModelDiscoveryRefreshResult partial = Result("refreshed", updated,
                         capacityLimited ? "catalogue_feeds_and_capacity_limited" : "catalogue_feeds_unavailable",
                         "Only available feeds were refreshed. Previously observed candidates were not reverified by missing feeds.");
-                    partial.UnavailableCohorts = bounded.UnavailableCohorts.ToList();
+                    partial.UnavailableCohorts = missing.ToList();
                     return partial;
                 }
                 return capacityLimited

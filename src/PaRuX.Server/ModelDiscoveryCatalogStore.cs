@@ -76,6 +76,9 @@ internal sealed class ModelDiscoveryCatalogStore
             || !ValidUtc(catalog.LastSuccessUtc) || !ValidUtc(catalog.NextRefreshUtc)
             || !ValidUtc(catalog.CapacityLimitedBroadRefreshUtc) || !ValidUtc(catalog.LastBroadSuccessUtc)
             || (catalog.LastBroadSuccessUtc is { } broad && (catalog.LastSuccessUtc is null || broad > catalog.LastSuccessUtc))
+            || catalog.UnavailableBroadCohorts is { } unavailable
+                && (catalog.LastBroadSuccessUtc is not { } observed || observed <= DateTime.UnixEpoch
+                    || !ModelDiscoveryObservation.IsValidBroadCohortObservation(unavailable))
             || catalog.LastErrorCode is { Length: > 64 })
             throw new InvalidDataException("The model discovery catalog has invalid or unsupported data.");
         var keys = new HashSet<string>(StringComparer.Ordinal);

@@ -25,6 +25,7 @@ internal sealed record CandidateTrendingShortlist(DateTime ObservedUtc, IReadOnl
         IReadOnlyList<CandidateUtilityComparisonRequest> selection, DateTime nowUtc)
     {
         if (catalog.LastErrorCode is not null || catalog.BroadRefreshFailed ||
+            !ModelDiscoveryObservation.IsUsableTrendingBreadth(catalog) ||
             nowUtc.Kind != DateTimeKind.Utc ||
             ReadBroadObservation(catalog) is not { Kind: DateTimeKind.Utc } batch ||
             !IsFresh(batch, nowUtc) ||

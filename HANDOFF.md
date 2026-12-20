@@ -1,3 +1,9 @@
+## 2026-12-20 — Preserve unavailable text feeds in saved broad discovery
+
+Actual linked publisher, discovery service and persistence, shortlist, Desktop presenter and paging xUnit passed 113/113 versus 107/113 on the exact original baseline. Partial observations survive reload, a scoped success and a failed retry until broad recovery; bounded labels are tied to the exact broad stamp. No live provider, model download, promotion, native WinUI or inference run.
+
+Base `77b6d53`.
+
 ## 2026-12-20 — Avoid allocating saved-symbol path components
 
 Actual linked SQLite saved-symbol reader and path equivalence xUnit passed 56/56, including all 65,536 individual UTF-16 code units and malformed segments. Across 20 alternating pairs per synthetic workload all ordered results and truncation were identical. The common query p50/p95 were 419.20/528.78 to 382.78/457.63 ms, with 38.40 MB less median current-thread allocation; rare and no-result median latency did not improve. No native Windows, live indexing or comparative acceptance run.

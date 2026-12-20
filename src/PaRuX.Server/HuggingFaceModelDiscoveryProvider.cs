@@ -180,8 +180,8 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         if (byKey.Count == 0)
             throw new ModelDiscoveryFetchException("no_safe_gguf_candidate");
         if (byKey.Count <= ModelDiscoveryCatalogStore.MaximumCandidates)
-            return unavailableCohorts.Count == 0 && unavailableRepositoryDetails.Count == 0 ? byKey.Values.ToList()
-                : new BoundedModelDiscoveryBatch(byKey.Values.ToList(), capacityLimited: false, unavailableCohorts, unavailableRepositoryDetails);
+            return new BoundedModelDiscoveryBatch(byKey.Values.ToList(), capacityLimited: false,
+                unavailableCohorts, unavailableRepositoryDetails);
 
         // Take whole observed repositories in round-robin feed rank order. A full
         // downloads feed must not crowd out the first Trending/New/Updated offers,
