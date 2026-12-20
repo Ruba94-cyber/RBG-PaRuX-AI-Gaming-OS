@@ -25,20 +25,26 @@ namespace PaRuX
 
         private void InitializeCommandPalette()
         {
+            if (RootGrid is not { } shell) return;
             var accelerator = new KeyboardAccelerator { Key = VirtualKey.K, Modifiers = VirtualKeyModifiers.Control };
             accelerator.Invoked += async (_, args) =>
             {
-                args.Handled = true;
-                await ShowCommandPaletteAsync();
+                if (!args.Handled)
+                    await ShowCommandPaletteAsync(() => args.Handled = true);
             };
-            RootGrid.KeyboardAccelerators.Add(accelerator);
+            shell.KeyboardAccelerators.Add(accelerator);
             foreach (QuickAction qa in QuickActionCatalog.All)
             {
                 if (qa.AcceleratorKey is not char key) continue;
                 string id = qa.Id;
                 var quick = new KeyboardAccelerator { Key = (VirtualKey)key, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift };
-                quick.Invoked += (_, args) => { if (TryRunQuickAction(id)) args.Handled = true; };
-                RootGrid.KeyboardAccelerators.Add(quick);
+                quick.Invoked += (_, args) =>
+                {
+                    if (!args.Handled && !_commandPaletteOpen && Content?.XamlRoot is { } root
+                        && IsPaletteShellAvailable(root) && TryRunQuickAction(id))
+                        args.Handled = true;
+                };
+                shell.KeyboardAccelerators.Add(quick);
             }
         }
 
@@ -59,12 +65,14 @@ namespace PaRuX
                 return true;
             }
 
+            if (Content?.XamlRoot is not { } root) return false;
             ChatSession session = ChatSession.Current;
             var conversation = session.Conversation;
+            long revision = session.ConversationRevision;
             return _dispatcher.TryEnqueue(() =>
             {
                 if (!QuickActionCatalog.CanDeliverChatAction(ActiveWorkspaceTag(), conversation, session.Conversation,
-                    !App.IsShuttingDown && !FirstRunSetupScreenOpen,
+                    IsPaletteShellAvailable(root) && session.ConversationRevision == revision,
                     QuickActionWorkspace(id) is not null))
                     return;
 
@@ -111,7 +119,9 @@ namespace PaRuX
                 if (QuickActionWorkspace(qa.Id) is not null)
                     list.Add(new PaletteCommand(qa.Id, QuickActionCatalog.PaletteTitle(qa, UiText.IsItalian),
                         qa.Keywords, () => TryRunQuickAction(qa.Id)));
-            Add("new-chat", "New chat", "Nuova chat", "start conversation clear nuova conversazione", () => NewChat_Click(NewChatButton, new RoutedEventArgs()));
+            if (IsWorkspaceAllowedForSetup(ChatHomeNavigationPolicy.ChatWorkspaceTag))
+                Add("new-chat", "New chat", "Nuova chat", "start conversation clear nuova conversazione",
+                    () => NewChat_Click(NewChatButton, new RoutedEventArgs()));
             // Console mode is Playnite Fullscreen (the native PaRuX Console/TV shell was removed in gaming-removal step 3).
             if (IsWorkspaceAllowedForSetup(WorkspaceNavigationOrder.GamesWorkspaceTag))
                 Add("console", "Open Playnite Console (Fullscreen)", "Apri Playnite Console (schermo intero)", "console fullscreen tv controller big picture playnite schermo intero",
@@ -119,9 +129,30 @@ namespace PaRuX
             return list;
         }
 
-        private async System.Threading.Tasks.Task ShowCommandPaletteAsync()
+        private bool IsPaletteShellCurrent(XamlRoot root) =>
+            !App.IsShuttingDown && !FirstRunSetupScreenOpen && !PlayniteLauncherOpen
+            && ReferenceEquals(root, Content?.XamlRoot) && ReferenceEquals(root, RootGrid?.XamlRoot)
+            && OverlayEscapeManager.Instance.ActiveCount == 0;
+
+        private bool IsPaletteShellAvailable(XamlRoot root) =>
+            IsPaletteShellCurrent(root) && TopInteractivePopup() is null;
+
+        private async System.Threading.Tasks.Task ShowCommandPaletteAsync(Action onAdmitted)
         {
-            if (_commandPaletteOpen || App.IsShuttingDown || FirstRunSetupScreenOpen || Content?.XamlRoot is null) return;
+            if (_commandPaletteOpen || Content?.XamlRoot is not { } root || !IsPaletteShellAvailable(root)) return;
+            bool corporate = PaRuX.Contracts.CorporateMode.IsActive;
+            SetupProfile profile = SetupProfilePolicy.Parse(SettingsStore.Current.Data.SetupProfileId, corporate);
+            bool advanced = StudioModeToggle.IsOn;
+            string? workspace = ActiveWorkspaceTag();
+            ChatSession? chatSession = SetupProfilePolicy.Plan(profile, corporate).ShowAiWorkspaces ? ChatSession.Current : null;
+            long? chatRevision = chatSession?.ConversationRevision;
+
+            bool IsCurrent() =>
+                IsPaletteShellCurrent(root) && PaRuX.Contracts.CorporateMode.IsActive == corporate
+                && SetupProfilePolicy.Parse(SettingsStore.Current.Data.SetupProfileId, corporate) == profile
+                && StudioModeToggle.IsOn == advanced && string.Equals(ActiveWorkspaceTag(), workspace, StringComparison.Ordinal)
+                && chatSession?.ConversationRevision == chatRevision;
+
             _commandPaletteOpen = true;
             try
             {
@@ -142,7 +173,7 @@ namespace PaRuX
                 panel.Children.Add(empty);
                 var dialog = new ContentDialog
                 {
-                    XamlRoot = Content.XamlRoot,
+                    XamlRoot = root,
                     Title = ConsoleText("Command palette", "Tavolozza dei comandi"),
                     Content = panel,
                     CloseButtonText = ConsoleText("Close", "Chiudi"),
@@ -164,11 +195,12 @@ namespace PaRuX
                     empty.Visibility = shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
                     if (shown.Count > 0) list.SelectedIndex = 0;
                 }
-                void Run(PaletteCommand? command)
+                bool Select(PaletteCommand? command)
                 {
-                    if (command is null) return;
+                    if (command is null || chosen is not null || !IsCurrent()) return false;
                     chosen = command;
                     dialog.Hide();
+                    return true;
                 }
                 search.TextChanged += (_, _) => Refresh();
                 search.KeyDown += (_, e) =>
@@ -193,20 +225,38 @@ namespace PaRuX
                         e.Handled = true;
                     }
                     else if (e.Key == VirtualKey.Enter && !e.KeyStatus.WasKeyDown
-                        && list.SelectedItem is ListViewItem { Tag: PaletteCommand command })
+                        && list.SelectedItem is ListViewItem { Tag: PaletteCommand command } && Select(command))
                     {
-                        Run(command);
                         e.Handled = true;
                     }
 
                     static bool IsDown(VirtualKey key) =>
                         (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down) != 0;
                 };
-                list.ItemClick += (_, e) => Run((e.ClickedItem as ListViewItem)?.Tag as PaletteCommand);
+                list.ItemClick += (_, e) =>
+                {
+                    if (e.ClickedItem is ListViewItem item && list.Items.Contains(item))
+                        Select(item.Tag as PaletteCommand);
+                };
                 dialog.Opened += (_, _) => search.Focus(FocusState.Programmatic);
                 Refresh();
-                await dialog.ShowAsync();
-                chosen?.Run();
+                if (!IsCurrent() || !IsPaletteShellAvailable(root)) return;
+                // Setting Handled before ShowAsync would swallow Ctrl+K even when
+                // another modal already won the root. The WinRT operation starts
+                // synchronously; do not retain the accelerator event across the wait.
+                try
+                {
+                    var showing = dialog.ShowAsync();
+                    if (showing.Status == Windows.Foundation.AsyncStatus.Started) onAdmitted();
+                    await showing;
+                }
+                catch (Exception ex) when (ex.HResult == unchecked((int)0x8000000E))
+                {
+                    // WinUI can reject ShowAsync if a different ContentDialog owns the root.
+                    return;
+                }
+                if (chosen is not null && IsCurrent() && IsPaletteShellAvailable(root))
+                    chosen.Run();
             }
             finally { _commandPaletteOpen = false; }
         }

@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep command palette admission and selection in the current shell
+
+Actual linked command-palette source, navigation catalog and controlled callback replay passed 40/40 versus 17/39 on the original code. The accelerator refuses an unavailable shell or competing modal without marking the key as handled; only the first eligible selection can run after close. Root, overlay, edition, workspace, profile and Chat revision constrain delivery; stale queued content and GamingOnly chat action are withheld. Other visible eligible commands remain. Windows WinUI, physical keyboard, focus and DPI remain NOT RUN.
+
+Integration range base `dbe89b1`.
+
 ## 2026-12-20 — Verify exact offline split-asset recovery bytes
 
 The actual PowerShell split/join disposable-file replay passed 22/22. Unchanged baseline failed because it removed another staging file. Unique staging uses exclusive creation, one-copy stream verification, flush and no-replace publication by default; an explicit Force only permits atomic replacement of a completely verified output. Existing conflicts and failed recovery preserve prior output. No change to signed-artifact policy or release authority. Linux filesystem fixtures only; Windows PowerShell 5.1/NTFS, actual signed packages, publishing and installation remain NOT RUN.

@@ -69,6 +69,18 @@ public sealed class QuickActionCatalogTests
     }
 
     [Fact]
+    public void The_palette_shares_chat_visibility_and_rechecks_the_modal_scope_before_running()
+    {
+        string palette = Read("src", "PaRuX.App", "MainWindow.CommandPalette.cs");
+        Assert.Contains("if (IsWorkspaceAllowedForSetup(ChatHomeNavigationPolicy.ChatWorkspaceTag))", palette);
+        Assert.Contains("if (showing.Status == Windows.Foundation.AsyncStatus.Started) onAdmitted();", palette);
+        Assert.Contains("if (chosen is not null && IsCurrent() && IsPaletteShellAvailable(root))", palette);
+        Assert.Contains("chosen is not null || !IsCurrent()", palette);
+        Assert.Contains("ReferenceEquals(root, RootGrid?.XamlRoot)", palette);
+        Assert.Contains("IsPaletteShellAvailable(root) && session.ConversationRevision == revision", palette);
+    }
+
+    [Fact]
     public void The_window_wires_the_palette_and_accelerators_to_the_catalog_and_the_chat_entry_points_exist()
     {
         string palette = Read("src", "PaRuX.App", "MainWindow.CommandPalette.cs");
