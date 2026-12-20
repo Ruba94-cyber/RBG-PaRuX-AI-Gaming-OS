@@ -105,6 +105,10 @@ namespace PaRuX.Views
                     ui.Status.Text += "\n" + KT(
                         "Older workbook results are hidden. Rescan this source to index visible worksheets. Original files are unchanged.",
                         "I risultati precedenti dei fogli di calcolo sono nascosti. Indicizza di nuovo questa fonte per leggere i fogli visibili. I file originali non sono stati modificati.");
+                if (st.RtfCacheGuidance == KnowledgeRtfCacheGuidance.RescanRequired)
+                    ui.Status.Text += "\n" + KT(
+                        "Older RTF results are hidden. Rescan this source to rebuild them from the visible text. Original files are unchanged.",
+                        "I risultati RTF precedenti sono nascosti. Indicizza di nuovo questa fonte per ricostruirli dal testo visibile. I file originali non sono stati modificati.");
                 if (st.WordCacheGuidance == KnowledgeWordCacheGuidance.RescanRequired)
                     ui.Status.Text += "\n" + KT(
                         "Older Word results are hidden. Rescan this source to index the current text. Original files are unchanged.",

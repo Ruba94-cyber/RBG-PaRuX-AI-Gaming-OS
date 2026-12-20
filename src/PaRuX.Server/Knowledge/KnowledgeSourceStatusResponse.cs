@@ -6,6 +6,7 @@ internal static class KnowledgeSourceStatusResponse
     private static readonly CacheGuidance ArchiveRescanRequired = new("archive_rescan_required");
     private static readonly CacheGuidance PresentationRescanRequired = new("presentation_rescan_required");
     private static readonly CacheGuidance WorkbookRescanRequired = new("workbook_rescan_required");
+    private static readonly CacheGuidance RtfRescanRequired = new("rtf_rescan_required");
     private static readonly CacheGuidance WordRescanRequired = new("word_rescan_required");
 
     internal static IResult Create(HttpContext context, string sourceId, KnowledgeIndex index, KnowledgeJobStatus? job,
@@ -22,7 +23,8 @@ internal static class KnowledgeSourceStatusResponse
         bool presentationRescan = index.HasWithheldPresentationRows(sourceId);
         bool wordRescan = index.HasWithheldWordRows(sourceId);
         bool workbookRescan = index.HasWithheldWorkbookRows(sourceId);
-        if (!archiveRescan && !presentationRescan && !wordRescan && !workbookRescan && indexReview is null)
+        bool rtfRescan = index.HasWithheldRtfRows(sourceId);
+        if (!archiveRescan && !presentationRescan && !wordRescan && !workbookRescan && !rtfRescan && indexReview is null)
             return Results.Ok(new { job, files, chunks, problems });
 
         context.Response.Headers.CacheControl = "no-store";
@@ -32,6 +34,7 @@ internal static class KnowledgeSourceStatusResponse
         if (presentationRescan) response["presentationCacheGuidance"] = PresentationRescanRequired;
         if (wordRescan) response["wordCacheGuidance"] = WordRescanRequired;
         if (workbookRescan) response["workbookCacheGuidance"] = WorkbookRescanRequired;
+        if (rtfRescan) response["rtfCacheGuidance"] = RtfRescanRequired;
         return Results.Ok(response);
     }
 }

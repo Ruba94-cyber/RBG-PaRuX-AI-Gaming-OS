@@ -1,3 +1,9 @@
+## 2026-12-20 — Withhold old standalone RTF evidence until its exact rebuild
+
+Production-linked actual temporary SQLite, extractor, scoped status and formatter: 82 passed versus 81 on exact base. The test makes file-row DELETE impossible, rolls back a failed owned-chunk update, and then rebuilds the exact row ID, leaving neighboring sources unaffected. Old metadata visibility does not certify body evidence. No new job or source file mutation. Actual Windows/Office and archive behavior: NOT RUN.
+
+Integration range base `d76924d`.
+
 ## 2026-12-20 — Add the explicit native AMD or Intel dedicated-memory test lane
 
 Portable PowerShell exact-case, fresh no-skip report and existing-lane isolation fixtures: 24 passed. Existing semantic proof (88) and Corporate proof (10) passed. The added runner lane uses the existing unchanged physical test, Release x64, at most two CPUs and one xUnit thread; no dependency restore. Actual native Windows DXGI/PDH, AMD, Intel, eGPU and inference: NOT RUN.

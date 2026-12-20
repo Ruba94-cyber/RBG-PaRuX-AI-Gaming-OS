@@ -419,7 +419,9 @@ internal sealed class RtfExtractor : StreamExtractor
         "listtable", "listoverridetable", "rsidtbl", "generator", "header", "footer", "fldinst", "xmlnstbl", "mmath", "blipuid"
     };
 
-    public override string Name => "rtf";
+    internal const string PriorName = "rtf";
+    internal const string CurrentName = "rtf-unicode-fallback-v2";
+    public override string Name => CurrentName;
     protected override IReadOnlySet<string> Extensions => Exts;
 
     public override void Read(Stream stream, string fileName, ExtractionSink sink)

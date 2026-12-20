@@ -7,7 +7,7 @@ namespace PaRuX.Services;
 [Flags]
 internal enum WithheldDocumentProjections
 {
-    None = 0, Word = 1, Workbook = 2, Presentation = 4, Archive = 8,
+    None = 0, Word = 1, Workbook = 2, Presentation = 4, Archive = 8, Rtf = 16,
 }
 
 internal sealed record DocumentIndexUpdateCounts(int Indexed, int Unchanged, int MetadataOnly, int Failed,
@@ -21,6 +21,7 @@ internal sealed record DocumentIndexStatusEvidence(DocumentIndexUpdateCounts? Co
     internal static DocumentIndexStatusEvidence Read(JsonElement status, string sourceId)
     {
         WithheldDocumentProjections withheld = WithheldDocumentProjections.None;
+        if (HasGuidance("rtfCacheGuidance", "rtf_rescan_required")) withheld |= WithheldDocumentProjections.Rtf;
         if (HasGuidance("wordCacheGuidance", "word_rescan_required")) withheld |= WithheldDocumentProjections.Word;
         if (HasGuidance("workbookCacheGuidance", "workbook_rescan_required")) withheld |= WithheldDocumentProjections.Workbook;
         if (HasGuidance("presentationCacheGuidance", "presentation_rescan_required")) withheld |= WithheldDocumentProjections.Presentation;
@@ -84,7 +85,8 @@ internal sealed record DocumentIndexStatusEvidence(DocumentIndexUpdateCounts? Co
                 : $"Last update: {update.Indexed:N0} indexed · {update.Unchanged:N0} unchanged · {update.MetadataOnly:N0} metadata only · {update.Failed:N0} failed · {update.Skipped:N0} skipped · {update.Removed:N0} removed from index.");
         if (Withheld != WithheldDocumentProjections.None)
         {
-            var formats = new List<string>(4);
+            var formats = new List<string>(5);
+            if (Withheld.HasFlag(WithheldDocumentProjections.Rtf)) formats.Add("RTF");
             if (Withheld.HasFlag(WithheldDocumentProjections.Word)) formats.Add("Word");
             if (Withheld.HasFlag(WithheldDocumentProjections.Workbook)) formats.Add(italian ? "fogli di calcolo" : "spreadsheets");
             if (Withheld.HasFlag(WithheldDocumentProjections.Presentation)) formats.Add(italian ? "presentazioni" : "presentations");

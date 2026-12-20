@@ -330,6 +330,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         + PriorEmlExtractor + "', '" + PriorMsgExtractor + "', '"
         + EmailExtractor.PriorAttachmentName + "', '" + MsgExtractor.PriorAttachmentName + "'";
 
+    // Generic archive-member extraction does not set the top-level extractor tag.
+    // This older tag identifies standalone Rich Text Format projections only.
+    private const string PriorRtfExtractorSql = "'" + RtfExtractor.PriorName + "'";
+
     private const string PriorWordExtractorsSql = "'" + WordExtractor.PriorName + "', '" + WordExtractor.RevisionsOnlyName
         + "', '" + WordExtractor.DirectRunVisibilityName + "', '" + WordExtractor.AlternateVisibilityName
         + "', '" + WordExtractor.DirectOutlineName + "'";
@@ -347,6 +351,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         JsonExtractor.PriorName => JsonExtractor.CurrentName,
         NotebookExtractor.PriorName => NotebookExtractor.CurrentName,
         HtmlExtractor.PriorName => HtmlExtractor.CurrentName,
+        RtfExtractor.PriorName => RtfExtractor.CurrentName,
         SubtitleExtractor.PriorName => SubtitleExtractor.CurrentName,
         WordExtractor.PriorName or WordExtractor.RevisionsOnlyName
             or WordExtractor.DirectRunVisibilityName or WordExtractor.AlternateVisibilityName
@@ -367,7 +372,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         // or non-visible slide and sheet text. Old rows lack proof of current text.
         // Change retrieval eligibility, not stored content or source settings.
         const string sql = "CREATE VIEW kn_searchable_files AS SELECT f.* FROM kn_files f WHERE (f.extractor IS NULL OR f.extractor NOT IN ("
-            + PriorArchiveExtractorsSql + ", " + PriorPresentationExtractorsSql + ", " + PriorWordExtractorsSql + ", " + PriorWorkbookExtractorsSql + "))"
+            + PriorArchiveExtractorsSql + ", " + PriorPresentationExtractorsSql + ", " + PriorWordExtractorsSql + ", " + PriorWorkbookExtractorsSql + ", " + PriorRtfExtractorSql + "))"
             + " AND NOT (" + WithheldArchiveProjectionSql + ")";
         const string currentViewQuery = "SELECT sql FROM sqlite_master WHERE type='view' AND name='kn_searchable_files';";
         string? previous = Scalar(c, currentViewQuery) as string;
@@ -748,6 +753,17 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 continue;
             }
 
+            string? priorRtfHash = existing is { extractor: RtfExtractor.PriorName } priorRtf
+                && doc.Tier != DocumentTier.Failed && doc.Extractor == RtfExtractor.CurrentName
+                ? priorRtf.hash : null;
+            if (priorRtfHash != null && !Store(sourceId, file, info, ticks, hash, doc, duplicateOf,
+                existing!.Value.id, ocrMode, ct, priorRtfHash: priorRtfHash))
+            {
+                failed++;
+                AddProblem(Rel(root, file), "changed", "The prior RTF index row changed; retry this source.");
+                continue;
+            }
+
             if (doc.Tier == DocumentTier.Failed || (withheldTarget != null && doc.Extractor != withheldTarget))
             {
                 failed++;
@@ -775,8 +791,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 RecordProjectionProblems(file, new(doc.Note, doc.Tier == DocumentTier.MetadataOnly, doc.Truncated, false, 0));
             }
 
-            Store(sourceId, file, info, ticks, hash, doc, duplicateOf, existing?.id ?? movedAdditiveTwin?.id, ocrMode,
-                withheldTarget != null || additiveExisting || additiveTwin ? ct : CancellationToken.None);
+            if (priorRtfHash == null)
+                Store(sourceId, file, info, ticks, hash, doc, duplicateOf, existing?.id ?? movedAdditiveTwin?.id, ocrMode,
+                    withheldTarget != null || additiveExisting || additiveTwin ? ct : CancellationToken.None);
             // Duty cycle: after real work, rest for (1/duty - 1) times as long, so a light PC stays responsive.
             if (plan is { DutyCycle: > 0 and < 1 })
             {
@@ -1506,7 +1523,7 @@ WHERE file_id=$f AND id>$after ORDER BY id LIMIT 256;";
 
     private bool Store(string sourceId, string path, FileInfo info, long ticks, string hash, ExtractedDocument doc,
         long? duplicateOf, long? existingId, bool ocrMode, CancellationToken refreshCancellation,
-        LegacyCsvReplacement? legacyCsv = null)
+        LegacyCsvReplacement? legacyCsv = null, string? priorRtfHash = null)
     {
         refreshCancellation.ThrowIfCancellationRequested();
         var chunks = new List<(string text, DocumentPosition pos)>();
@@ -1533,12 +1550,19 @@ WHERE file_id=$f AND id>$after ORDER BY id LIMIT 256;";
                 guard.Parameters.AddWithValue("$hash", hash);
                 if (guard.ExecuteScalar() as string != legacyCsv.OldLabel || !legacyCsv.IsCurrent()) return false;
             }
-            if (existingId.HasValue) { DeleteChunks(c, tx, existingId.Value); using var del = c.CreateCommand(); del.Transaction = tx; del.CommandText = "DELETE FROM kn_files WHERE id=$i;"; del.Parameters.AddWithValue("$i", existingId.Value); del.ExecuteNonQuery(); }
+            if (existingId.HasValue && priorRtfHash == null) { DeleteChunks(c, tx, existingId.Value); using var del = c.CreateCommand(); del.Transaction = tx; del.CommandText = "DELETE FROM kn_files WHERE id=$i;"; del.Parameters.AddWithValue("$i", existingId.Value); del.ExecuteNonQuery(); }
             long fileId;
             using (SqliteCommand ins = c.CreateCommand())
             {
                 ins.Transaction = tx;
-                ins.CommandText = @"INSERT INTO kn_files(source_id,path,name,size,mtime_ticks,hash,tier,extractor,note,duplicate_of,indexed_utc,ocr_mode,projection_truncated)
+                // Only a same-path standalone RTF cutover may keep the previous
+                // file ID. Compare and update that row without deleting it; its
+                // owned chunks and indexes change in this same transaction.
+                ins.CommandText = priorRtfHash != null ? @"UPDATE kn_files SET name=$n,size=$z,mtime_ticks=$m,hash=$h,tier=$t,
+    extractor=$e,note=$o,duplicate_of=$d,indexed_utc=$u,ocr_mode=$ocr,projection_truncated=$truncated,
+    previous_indexed_version=0,pdf_empty_pages=NULL,pdf_ocr_available=NULL,pdf_ocr_last_unimproved_ticks=NULL
+WHERE id=$priorId AND source_id=$s AND path=$p COLLATE BINARY AND extractor=$priorExtractor AND hash=$priorHash
+RETURNING id;" : @"INSERT INTO kn_files(source_id,path,name,size,mtime_ticks,hash,tier,extractor,note,duplicate_of,indexed_utc,ocr_mode,projection_truncated)
 VALUES($s,$p,$n,$z,$m,$h,$t,$e,$o,$d,$u,$ocr,$truncated); SELECT last_insert_rowid();";
                 ins.Parameters.AddWithValue("$s", sourceId); ins.Parameters.AddWithValue("$p", path); ins.Parameters.AddWithValue("$n", Path.GetFileName(path));
                 ins.Parameters.AddWithValue("$z", info.Length); ins.Parameters.AddWithValue("$m", ticks); ins.Parameters.AddWithValue("$h", hash);
@@ -1547,7 +1571,18 @@ VALUES($s,$p,$n,$z,$m,$h,$t,$e,$o,$d,$u,$ocr,$truncated); SELECT last_insert_row
                 ins.Parameters.AddWithValue("$u", DateTime.UtcNow.ToString("O"));
                 ins.Parameters.AddWithValue("$ocr", ocrMode ? 1 : 0);
                 ins.Parameters.AddWithValue("$truncated", doc.Truncated ? 1 : 0);
-                fileId = (long)ins.ExecuteScalar()!;
+                if (priorRtfHash != null)
+                {
+                    if (existingId == null || doc.Tier == DocumentTier.Failed || doc.Extractor != RtfExtractor.CurrentName)
+                        return false;
+                    ins.Parameters.AddWithValue("$priorId", existingId.Value);
+                    ins.Parameters.AddWithValue("$priorExtractor", RtfExtractor.PriorName);
+                    ins.Parameters.AddWithValue("$priorHash", priorRtfHash);
+                    if (ins.ExecuteScalar() is not long matchedId || matchedId != existingId.Value) return false;
+                    fileId = matchedId;
+                    DeleteChunks(c, tx, fileId);
+                }
+                else fileId = (long)ins.ExecuteScalar()!;
             }
             // File name is searchable even for metadata-only files: it is stored as its own first chunk.
             var all = new List<(string text, DocumentPosition pos, float[]? vec)> { ("File: " + Path.GetFileName(path), new DocumentPosition(Heading: "file name"), null) };
@@ -1668,6 +1703,9 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
 
     internal bool HasWithheldWorkbookRows(string sourceId) =>
         HasWithheldExtractorRows(sourceId, PriorWorkbookExtractorsSql);
+
+    internal bool HasWithheldRtfRows(string sourceId) =>
+        HasWithheldExtractorRows(sourceId, PriorRtfExtractorSql);
 
     private bool HasWithheldExtractorRows(string sourceId, string extractorConstants)
     {
