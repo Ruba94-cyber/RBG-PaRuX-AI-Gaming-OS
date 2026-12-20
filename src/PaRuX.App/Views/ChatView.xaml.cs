@@ -3585,14 +3585,19 @@ namespace PaRuX.Views
 
         private void StopReadAloud()
         {
+            _readAloudReviewGeneration++;
             Interlocked.Exchange(ref _readAloudAttempt, null)?.Dispose();
             _wavPlayer.Stop();
             if (_readAloudButton != null)
             {
-                if (_activeNarrationPlayback != null) SetStoryNarrationButtonState(_readAloudButton, active: false);
+                if (_activeNarrationPlayback != null) SetStoryNarrationButtonState(_readAloudButton, active: false,
+                    range: ReferenceEquals(_readAloudButton, _activeNarrationRangeButton));
                 else SetReadAloudButtonState(_readAloudButton, active: false);
             }
             _activeNarrationPlayback = null;
+            _activeNarrationRange = null;
+            if (_activeNarrationRangeButton is { } rangeButton) rangeButton.Unloaded -= StopDetachedNarrationRange;
+            _activeNarrationRangeButton = null;
             _readAloudButton = null;
         }
 

@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -361,6 +362,54 @@ internal static class StoryNarrationWav
         byte[] original = await ReadVerifiedAsync(ScopedDirectory(managedRoot, selection.Target), receipt, ct);
         if (!Current()) throw Invalid();
         return ExtractValidationSample(original, startMilliseconds, ct);
+    }
+
+    internal readonly record struct PreviewRange(int StartMilliseconds, int EndMilliseconds)
+    {
+        internal static bool TryParse(string start, string end, StoryNarrationReceipt receipt, out PreviewRange range)
+        {
+            const System.Globalization.NumberStyles digits = System.Globalization.NumberStyles.None;
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            range = default;
+            if (start.Length is < 1 or > 5 || end.Length is < 1 or > 5
+                || start.Any(ch => ch is < '0' or > '9') || end.Any(ch => ch is < '0' or > '9')
+                || !int.TryParse(start, digits, culture, out int first) || !int.TryParse(end, digits, culture, out int last))
+                return false;
+            range = new(first, last);
+            return range.TryFrames(receipt, out _, out _);
+        }
+
+        internal bool TryFrames(StoryNarrationReceipt receipt, out int first, out int end)
+        {
+            first = end = 0;
+            if (!IsReceipt(receipt) || StartMilliseconds < 0 || EndMilliseconds <= StartMilliseconds
+                || EndMilliseconds > MaximumSeconds * 1000
+                || (long)EndMilliseconds * receipt.SampleRate > (long)receipt.Frames * 1000)
+                return false;
+            // Do not play any frame which extends past either reviewed boundary.
+            first = (int)(((long)StartMilliseconds * receipt.SampleRate + 999) / 1000);
+            end = (int)((long)EndMilliseconds * receipt.SampleRate / 1000);
+            return first < end;
+        }
+    }
+
+    internal static async Task<byte[]> ReadPreviewRangeAsync(string managedRoot, Conversation owner,
+        ChatCharacterReferencePolicy.NarrationPickerSelection selection, PreviewRange range,
+        Func<bool> ownsView, CancellationToken ct)
+    {
+        bool Current() => ownsView() && ChatCharacterReferencePolicy.MatchesNarrationVerification(owner, selection);
+        ct.ThrowIfCancellationRequested();
+        if (!Current() || selection.Receipt is not { } receipt || !range.TryFrames(receipt, out int first, out int end))
+            throw Invalid();
+        byte[] source = await ReadVerifiedAsync(ScopedDirectory(managedRoot, selection.Target), receipt, ct);
+        if (!Current()) throw Invalid();
+        ct.ThrowIfCancellationRequested();
+        // Copy whole original PCM frames into a transient WAV envelope; never resample or write source/copy.
+        byte[] playback = first == 0 && end == receipt.Frames ? source
+            : KeepFrames(source, first, end - first, receipt.SampleRate, receipt.Channels, ct).Bytes;
+        if (!Current()) throw Invalid();
+        ct.ThrowIfCancellationRequested();
+        return playback;
     }
 
     internal static async Task<string> SaveValidationSampleCopyAsync(string folder, Audio sample,

@@ -1,3 +1,9 @@
+## 2026-12-20 — Audition a reviewed range of existing storyboard narration
+
+Linked PCM, exact held synthetic WAV, parser, ownership, cancellation and existing read-aloud regressions: 61 passed versus 48 inherited; five C# files passed source syntax. No actual player, recording device, speech synthesis, Gaming or Windows acceptance: NOT RUN.
+
+Integration range base `375aaef`.
+
 ## 2026-12-20 — Bind Developer Browser online policy to the exact running Core
 
 Production-linked scope/parser regressions: 41 passed versus 14 inherited and exact navigation callback stand-ins: 7 passed. No new host, trust, permissions, browser startup outside existing owner path or Core wake. Native Windows, real browser, sockets/DNS, actual external requests and OS confinement: NOT RUN.

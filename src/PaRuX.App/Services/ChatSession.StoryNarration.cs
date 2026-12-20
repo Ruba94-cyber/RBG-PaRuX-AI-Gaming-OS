@@ -423,6 +423,12 @@ public sealed partial class ChatSession
         StoryNarrationWav.ReadValidationSampleAsync(StoryNarrationRoot, owner, selection, startMilliseconds,
             () => ReferenceEquals(owner, Conversation) && !GamingManager.Current.IsActive && ownsView(), ct);
 
+    internal Task<byte[]> ReadStoryNarrationRangeAsync(Conversation owner,
+        ChatCharacterReferencePolicy.NarrationPickerSelection selection, StoryNarrationWav.PreviewRange range,
+        Func<bool> ownsView, CancellationToken ct) =>
+        StoryNarrationWav.ReadPreviewRangeAsync(StoryNarrationRoot, owner, selection, range,
+            () => ReferenceEquals(owner, Conversation) && !owner.IsIncognito && !GamingManager.Current.IsActive && ownsView(), ct);
+
     internal async Task<byte[]?> ReadStoryNarrationAsync(ChatMessage marker, CancellationToken ct)
     {
         Conversation owner = Conversation;

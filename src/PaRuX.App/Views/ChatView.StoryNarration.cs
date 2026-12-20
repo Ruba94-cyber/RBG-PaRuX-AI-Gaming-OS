@@ -15,6 +15,10 @@ namespace PaRuX.Views;
 public sealed partial class ChatView
 {
     private ChatMessage? _activeNarrationPlayback;
+    private ChatCharacterReferencePolicy.NarrationPickerSelection? _activeNarrationRange;
+    private Button? _activeNarrationRangeButton;
+    private long _readAloudReviewGeneration;
+    private bool _narrationRangeReviewOpen;
 
     private bool TryStartStoryNarrationPicker(string text)
     {
@@ -120,6 +124,10 @@ public sealed partial class ChatView
                 && check.IsLoaded && ReferenceEquals(check.XamlRoot, root) && OwnsComposerVisit(owner, visit);
             await session.CheckDisplayedStoryNarrationAsync(owner, revision, marker, receipt, Owns);
         };
+        var range = BuildActionButton("", T("Preview narration range", "Ascolta un intervallo della narrazione"));
+        AutomationProperties.SetAutomationId(range, "StoryNarrationRangePreview");
+        range.Click += async (_, _) => await PreviewStoryNarrationRangeAsync(range, owner, marker, receipt, visit, revision);
+        row.Children.Add(range);
         if (StoryNarrationWav.SupportsValidationSample(receipt))
         {
             var sample = BuildActionButton("", T("Save speech validation sample", "Salva campione vocale di collaudo"));
@@ -226,7 +234,105 @@ public sealed partial class ChatView
         }
     }
 
-    private async Task ToggleStoryNarrationAsync(Button button, Conversation owner, ChatMessage marker)
+    private async Task PreviewStoryNarrationRangeAsync(Button trigger, Conversation owner, ChatMessage marker,
+        StoryNarrationReceipt receipt, ComposerAttachmentVisit? origin, long revision)
+    {
+        if (ReferenceEquals(_readAloudButton, trigger)) { StopReadAloud(); return; }
+        if (_narrationRangeReviewOpen || XamlRoot is not { } root) return;
+        var session = ChatSession.Current;
+        long generation = _readAloudReviewGeneration;
+        using var visit = CaptureVideoReviewVisit(owner);
+        if (visit is null || !visit.IsCurrent || session.ConversationRevision != revision
+            || !OwnsStoryNarrationPlaybackView(trigger, root) || !OwnsComposerVisit(owner, origin)
+            || ChatCharacterReferencePolicy.CaptureDisplayedNarrationVerification(owner, marker, receipt) is not { } exact)
+            return;
+        if (_readAloudAttempt is not null)
+        {
+            ShowTransientStatus(T("Stop the current audio before previewing this range.",
+                "Interrompi l’audio corrente prima di ascoltare questo intervallo."));
+            return;
+        }
+        using var lifetime = new CancellationTokenSource();
+        bool Current() => visit.IsCurrent && !lifetime.IsCancellationRequested && _readAloudAttempt is null
+            && generation == _readAloudReviewGeneration && session.ConversationRevision == revision
+            && OwnsStoryNarrationPlaybackView(trigger, root) && OwnsComposerVisit(owner, origin)
+            && ChatCharacterReferencePolicy.MatchesNarrationVerification(owner, exact);
+        if (!Current()) return;
+
+        int last = (int)((long)receipt.Frames * 1000 / receipt.SampleRate);
+        var start = new TextBox { Header = T("Start (ms)", "Inizio (ms)"), Text = "0", MaxLength = 5 };
+        var end = new TextBox { Header = T($"End (ms, max {last})", $"Fine (ms, max {last})"),
+            Text = Math.Min(1000, last).ToString(System.Globalization.CultureInfo.InvariantCulture), MaxLength = 5 };
+        AutomationProperties.SetAutomationId(start, "StoryNarrationRangeStart");
+        AutomationProperties.SetAutomationId(end, "StoryNarrationRangeEnd");
+        var prompt = new ContentDialog
+        {
+            XamlRoot = root, Title = T("Preview narration range", "Ascolta un intervallo della narrazione"),
+            Content = new StackPanel { Spacing = 8, Children = { start, end, new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap,
+                Text = T("Only the selected interval of this saved WAV will play. The narration is not changed.",
+                    "Viene riprodotto solo l’intervallo selezionato di questo WAV salvato. La narrazione non cambia.")
+            } } },
+            PrimaryButtonText = T("Play range", "Riproduci intervallo"),
+            CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
+        };
+        bool ReadRange(out StoryNarrationWav.PreviewRange range) =>
+            StoryNarrationWav.PreviewRange.TryParse(start.Text, end.Text, receipt, out range);
+        void UpdateBounds() => prompt.IsPrimaryButtonEnabled = Current() && ReadRange(out _);
+        start.TextChanged += (_, _) => UpdateBounds();
+        end.TextChanged += (_, _) => UpdateBounds();
+        StoryNarrationWav.PreviewRange? confirmed = null;
+        prompt.PrimaryButtonClick += (_, args) =>
+        {
+            if (!Current() || !ReadRange(out var range)) { args.Cancel = true; return; }
+            confirmed = range;
+        };
+        visit.ReleaseOnRetire(() =>
+        {
+            try { lifetime.Cancel(); }
+            catch (Exception ex) when (ex is ObjectDisposedException or AggregateException) { }
+            void Hide() { try { prompt.Hide(); } catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { } }
+            if (DispatcherQueue.HasThreadAccess) Hide(); else DispatcherQueue.TryEnqueue(Hide);
+        });
+        void OriginUnloaded(object sender, RoutedEventArgs args) => visit.Retire();
+        void StoryChanged(ChatMessage change)
+        {
+            if (change.CharacterReferenceAction is null && !ReferenceEquals(change, marker)) return;
+            void Check() { if (!Current()) visit.Retire(); }
+            if (DispatcherQueue.HasThreadAccess) Check(); else DispatcherQueue.TryEnqueue(Check);
+        }
+        _narrationRangeReviewOpen = true;
+        trigger.Unloaded += OriginUnloaded;
+        session.MessageAdded += StoryChanged;
+        session.MessageUpdated += StoryChanged;
+        try
+        {
+            UpdateBounds();
+            if (!Current() || await prompt.ShowAsync() != ContentDialogResult.Primary
+                || !Current() || confirmed is not { } selected) return;
+            byte[] wave = await session.ReadStoryNarrationRangeAsync(owner, exact, selected, Current, lifetime.Token);
+            if (!Current()) return;
+            await ToggleStoryNarrationAsync(trigger, owner, marker, exact, wave);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
+            or InvalidOperationException or System.Security.SecurityException or System.Runtime.InteropServices.COMException)
+        {
+            if (Current()) ShowTransientStatus(T("The selected narration range could not be verified.",
+                "Non è stato possibile verificare l’intervallo di narrazione selezionato."));
+        }
+        finally
+        {
+            session.MessageUpdated -= StoryChanged;
+            session.MessageAdded -= StoryChanged;
+            trigger.Unloaded -= OriginUnloaded;
+            _narrationRangeReviewOpen = false;
+        }
+    }
+
+    private async Task ToggleStoryNarrationAsync(Button button, Conversation owner, ChatMessage marker,
+        ChatCharacterReferencePolicy.NarrationPickerSelection? rangeSelection = null, byte[]? rangeWave = null)
     {
         if (XamlRoot is not { } root || !OwnsStoryNarrationPlaybackView(button, root)) return;
         if (ReferenceEquals(_readAloudButton, button)) { StopReadAloud(); return; }
@@ -235,6 +341,9 @@ public sealed partial class ChatView
             ShowTransientStatus(T("Local narration preview is paused during Gaming Mode.", "L’ascolto della narrazione è in pausa durante Gaming."));
             return;
         }
+
+        if (rangeSelection is not null && (_readAloudAttempt is not null || rangeWave is not { Length: > 0 }
+            || !ChatCharacterReferencePolicy.MatchesNarrationVerification(owner, rangeSelection))) return;
 
         var attempt = new ChatReadAloudAttempt(owner, marker);
         if (!attempt.Matches(ChatSession.Current.Conversation)) { attempt.Dispose(); return; }
@@ -248,9 +357,13 @@ public sealed partial class ChatView
         Volatile.Write(ref _readAloudAttempt, attempt);
         _readAloudButton = button;
         _activeNarrationPlayback = marker;
-        SetStoryNarrationButtonState(button, active: true);
+        _activeNarrationRange = rangeSelection;
+        _activeNarrationRangeButton = rangeSelection is null ? null : button;
+        if (_activeNarrationRangeButton is not null) button.Unloaded += StopDetachedNarrationRange;
+        SetStoryNarrationButtonState(button, active: true, range: rangeSelection is not null);
         bool Owns() => OwnsStoryNarrationPlaybackView(button, root) && OwnsReadAloud(attempt, root);
-        bool ExactScene() => Owns() && ChatCharacterReferencePolicy.TargetForNarrationMessage(owner, marker) is not null;
+        bool ExactScene() => Owns() && ChatCharacterReferencePolicy.TargetForNarrationMessage(owner, marker) is not null
+            && (rangeSelection is null || ChatCharacterReferencePolicy.MatchesNarrationVerification(owner, rangeSelection));
 
         try
         {
@@ -261,7 +374,8 @@ public sealed partial class ChatView
                 return;
             }
             var outcome = await attempt.RunWaveAsync(ExactScene,
-                ct => ChatSession.Current.ReadStoryNarrationAsync(marker, ct),
+                ct => rangeSelection is null ? ChatSession.Current.ReadStoryNarrationAsync(marker, ct)
+                    : Task.FromResult<byte[]?>(rangeWave),
                 (wave, ct) => _wavPlayer.PlayVerifiedAsync(wave, ct, ReadAloudCompletionFor(attempt),
                     failedForAttempt: ChatReadAloudCompletion.ForAttempt(attempt,
                         () => Volatile.Read(ref _readAloudAttempt), work => _dispatcher.TryEnqueue(() => work()), () =>
@@ -288,6 +402,12 @@ public sealed partial class ChatView
             "Questa narrazione non è più associata alla revisione corrente della scena in questa chat."));
     }
 
+    private void StopDetachedNarrationRange(object sender, RoutedEventArgs args)
+    {
+        if (ReferenceEquals(_activeNarrationRangeButton, sender) && ReferenceEquals(_readAloudButton, sender))
+            StopReadAloud();
+    }
+
     private bool OwnsStoryNarrationPlaybackView(Button button, XamlRoot root) =>
         IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root)
         && button.IsLoaded && ReferenceEquals(button.XamlRoot, root);
@@ -299,10 +419,12 @@ public sealed partial class ChatView
         if (_activeNarrationPlayback is not null) StopReadAloud();
     }
 
-    private static void SetStoryNarrationButtonState(Button button, bool active)
+    private static void SetStoryNarrationButtonState(Button button, bool active, bool range = false)
     {
         SetReadAloudButtonState(button, active);
-        string label = active ? T("Stop narration", "Interrompi la narrazione") : T("Play local narration", "Ascolta la narrazione locale");
+        string label = active ? T("Stop narration", "Interrompi la narrazione") : range
+            ? T("Preview narration range", "Ascolta un intervallo della narrazione")
+            : T("Play local narration", "Ascolta la narrazione locale");
         ToolTipService.SetToolTip(button, label);
         AutomationProperties.SetName(button, label);
     }
@@ -310,7 +432,9 @@ public sealed partial class ChatView
     private void StopStaleStoryNarration()
     {
         if (_activeNarrationPlayback is { } marker
-            && ChatCharacterReferencePolicy.TargetForNarrationMessage(ChatSession.Current.Conversation, marker) == null)
+            && (ChatCharacterReferencePolicy.TargetForNarrationMessage(ChatSession.Current.Conversation, marker) == null
+                || (_activeNarrationRange is { } exact
+                    && !ChatCharacterReferencePolicy.MatchesNarrationVerification(ChatSession.Current.Conversation, exact))))
             StopReadAloud();
     }
 }

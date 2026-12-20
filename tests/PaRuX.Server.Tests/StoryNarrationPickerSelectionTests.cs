@@ -226,6 +226,111 @@ public sealed class StoryNarrationPickerSelectionTests
         Assert.Contains("!confirmExactWrite()", history[reservation..commit]);
     }
 
+    [Theory]
+    [InlineData("0", "10", true)]
+    [InlineData("1", "3", true)]
+    [InlineData("9", "10", true)]
+    [InlineData("0", "11", false)]
+    [InlineData("3", "3", false)]
+    [InlineData("3", "2", false)]
+    [InlineData("-1", "3", false)]
+    [InlineData("1 ", "3", false)]
+    [InlineData("1", "٣", false)]
+    [InlineData("1", "3\0", false)]
+    [InlineData("100000", "3", false)]
+    public void Only_bounded_whole_milliseconds_inside_the_recorded_track_are_selectable(string start, string end, bool allowed)
+    {
+        var receipt = new StoryNarrationReceipt(Guid.NewGuid().ToString("N"), new string('A', 64), 44 + 441 * 4, 441, 44_100, 2);
+        Assert.Equal(allowed, StoryNarrationWav.PreviewRange.TryParse(start, end, receipt, out _));
+    }
+
+    [Fact]
+    public async Task Reopened_exact_track_previews_only_whole_original_stereo_frames_without_saving_or_resampling()
+    {
+        var root = Directory.CreateTempSubdirectory("parux-narration-range-");
+        try
+        {
+            var owner = Board();
+            var target = MakeNarrationTarget(owner, 1)!;
+            byte[] wave = SyntheticStereoWave();
+            var saved = await StoryNarrationWav.SaveAsync(StoryNarrationWav.ScopedDirectory(root.FullName, target),
+                StoryNarrationWav.Parse(wave), default);
+            Add(owner, "assistant", StoryNarration, "Exact", target.ScopeId, target.RevisionId).CharacterStoryNarration = saved.Receipt;
+            owner = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+                System.Text.Json.JsonSerializer.Serialize(owner))!;
+            var selection = CaptureNarrationVerification(owner, 1)!;
+            var range = new StoryNarrationWav.PreviewRange(1, 3);
+            byte[] playback = await StoryNarrationWav.ReadPreviewRangeAsync(root.FullName, owner, selection, range, () => true, default);
+            var parsed = StoryNarrationWav.Parse(playback);
+            Assert.Equal((87, 44_100, 2), (parsed.Frames, parsed.Rate, parsed.Channels));
+            Assert.Equal(wave.Skip(44 + 45 * 4).Take(87 * 4), playback.Skip(44));
+            Assert.Equal(wave, await File.ReadAllBytesAsync(saved.FullPath));
+            Assert.Single(root.GetFiles("*", SearchOption.AllDirectories));
+
+            int scopeReads = 0;
+            await Assert.ThrowsAsync<InvalidDataException>(() => StoryNarrationWav.ReadPreviewRangeAsync(root.FullName,
+                owner, selection, range, () => ++scopeReads == 1, default));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => StoryNarrationWav.ReadPreviewRangeAsync(root.FullName,
+                owner, selection, range, () => true, new CancellationToken(canceled: true)));
+            byte[] changed = (byte[])wave.Clone();
+            changed[46] ^= 1;
+            await File.WriteAllBytesAsync(saved.FullPath, changed);
+            await Assert.ThrowsAsync<InvalidDataException>(() => StoryNarrationWav.ReadPreviewRangeAsync(root.FullName,
+                owner, selection, range, () => true, default));
+            await File.WriteAllBytesAsync(saved.FullPath, wave);
+            owner.IsIncognito = true;
+            await Assert.ThrowsAsync<InvalidDataException>(() => StoryNarrationWav.ReadPreviewRangeAsync(root.FullName,
+                owner, selection, range, () => true, default));
+            owner.IsIncognito = false;
+            Add(owner, "assistant", StoryNarrationClear, "Removed", target.ScopeId, target.RevisionId);
+            await Assert.ThrowsAsync<InvalidDataException>(() => StoryNarrationWav.ReadPreviewRangeAsync(root.FullName,
+                owner, selection, range, () => true, default));
+            Assert.Equal(wave, await File.ReadAllBytesAsync(saved.FullPath));
+            Assert.Single(root.GetFiles("*", SearchOption.AllDirectories));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void The_range_button_plays_only_after_explicit_bounds_and_exact_unchanged_idle_player()
+    {
+        const string view = "src/PaRuX.App/Views/ChatView.StoryNarration.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, view))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, view));
+        string controls = source[source.IndexOf("private async Task PreviewStoryNarrationRangeAsync(", StringComparison.Ordinal)
+            ..source.IndexOf("private async Task ToggleStoryNarrationAsync(", StringComparison.Ordinal)];
+        Assert.Contains("generation == _readAloudReviewGeneration", controls);
+        Assert.Contains("OwnsComposerVisit(owner, origin)", controls);
+        Assert.Contains("await prompt.ShowAsync() != ContentDialogResult.Primary", controls);
+        Assert.Contains("if (!Current()) return;\n            await ToggleStoryNarrationAsync(trigger, owner, marker, exact, wave);", controls);
+        Assert.Contains("() => ReferenceEquals(owner, Conversation) && !owner.IsIncognito && !GamingManager.Current.IsActive && ownsView()",
+            File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.StoryNarration.cs")));
+        Assert.DoesNotContain("SaveAsync", controls);
+        Assert.DoesNotContain("Synthesize", controls);
+    }
+
+    private static byte[] SyntheticStereoWave()
+    {
+        int bytes = 441 * 4;
+        byte[] wave = new byte[44 + bytes];
+        "RIFF"u8.CopyTo(wave.AsSpan(0));
+        Write(4, 36 + bytes);
+        "WAVEfmt "u8.CopyTo(wave.AsSpan(8));
+        Write(16, 16);
+        Write(20, 1 | (2 << 16));
+        Write(24, 44_100);
+        Write(28, 44_100 * 4);
+        Write(32, 4 | (16 << 16));
+        "data"u8.CopyTo(wave.AsSpan(36));
+        Write(40, bytes);
+        for (int i = 0; i < bytes; i++) wave[44 + i] = (byte)(i * 43);
+        return wave;
+        void Write(int offset, int value) =>
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(wave.AsSpan(offset), value);
+    }
+
     private static NarrationPickerSelection? Capture(Conversation chat, int number) =>
         (NarrationPickerSelection?)Rule("CaptureNarrationVerification").Invoke(null, [chat, number]);
 
