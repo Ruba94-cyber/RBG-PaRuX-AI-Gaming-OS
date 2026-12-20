@@ -2346,29 +2346,38 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
     private IReadOnlyList<KnowledgeHit> SearchSemantic(string query, int topK, IReadOnlyCollection<string>? sources, CancellationToken ct, NamedFileSelection? namedFile)
     {
         ct.ThrowIfCancellationRequested();
-        if (_embedder is not { IsAvailable: true }) return Array.Empty<KnowledgeHit>();
-        var provider = _embedder is SwitchableEmbedder sw ? sw.Inner : _embedder;
+        var switchable = _embedder as SwitchableEmbedder;
+        object? selection = switchable?.SelectionStamp;
+        IRetrievalEmbeddingProvider? provider = switchable is not null ? switchable.AvailablePinnedProvider()
+            : _embedder is { IsAvailable: true } available ? available : null;
+        if (provider is null) return Array.Empty<KnowledgeHit>();
         var identity = provider.Identity;
         float threshold = provider.RelevanceThreshold;
+        bool ProviderStillCurrent() => provider.IsAvailable && provider.Identity == identity
+            && (switchable is null || (ReferenceEquals(switchable.SelectionStamp, selection)
+                && switchable.IsSelectedProvider(provider) && ReferenceEquals(switchable.SelectionStamp, selection)));
+
         ct.ThrowIfCancellationRequested();
+        if (!ProviderStillCurrent()) return Array.Empty<KnowledgeHit>();
         float[]? q = provider.TryEmbed(query);
         ct.ThrowIfCancellationRequested();
         if (q == null || q.Length != identity.Dimensions || !q.All(float.IsFinite) ||
-            _embedder.Identity.StableKey != identity.StableKey) return Array.Empty<KnowledgeHit>();
+            !ProviderStillCurrent()) return Array.Empty<KnowledgeHit>();
         lock (_gate)
         {
             ct.ThrowIfCancellationRequested();
-            if (!_embedder.IsAvailable || _embedder.Identity.StableKey != identity.StableKey)
+            if (!ProviderStillCurrent())
                 return Array.Empty<KnowledgeHit>();
             using SqliteConnection c = Open();
             // Global accelerators are not scoped to the admitted file version.
             var accelerated = namedFile is null ? TryAnnSearch(c, q, topK, sources, identity.StableKey, threshold, ct) : null;
             ct.ThrowIfCancellationRequested();
+            if (!ProviderStillCurrent()) return Array.Empty<KnowledgeHit>();
             if (accelerated != null) return accelerated;
             string? revision = TryReadExactSemanticRevision(c);
             if (revision == null) return Array.Empty<KnowledgeHit>();
             var best = VectorScores(c, q, topK, sources, identity.StableKey, threshold, ct, namedFile: namedFile);
-            if (!_embedder.IsAvailable || _embedder.Identity.StableKey != identity.StableKey)
+            if (!ProviderStillCurrent())
                 return Array.Empty<KnowledgeHit>();
             BeforeExactSemanticHydrationForTests?.Invoke();
             var hits = new Dictionary<long, KnowledgeHit>();
@@ -2381,7 +2390,7 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
             // can commit vector/membership changes between them even while this _gate is held.
             ct.ThrowIfCancellationRequested();
             if (revision != TryReadExactSemanticRevision(c) ||
-                !_embedder.IsAvailable || _embedder.Identity.StableKey != identity.StableKey)
+                !ProviderStillCurrent())
                 return Array.Empty<KnowledgeHit>();
             return hits.Values.OrderByDescending(h => h.Score).ThenBy(h => h.ChunkId).ToList();
         }

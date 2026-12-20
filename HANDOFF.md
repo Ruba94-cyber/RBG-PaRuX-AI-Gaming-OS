@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep semantic queries on their original provider selection
+
+Actual linked KnowledgeIndex, disposable SQLite and xUnit passed 16/16 versus 13/16 on the exact original baseline, including four selection cases and twelve existing rerank regressions. Provider replacement or a switch-and-return cannot publish the prior semantic results. No real model, native ONNX, Windows or timing benchmark was run.
+
+Base `5489eab`.
+
 ## 2026-12-20 — Check Hugging Face before explicit Start advice
 
 Actual linked recommendation coordinator passed 16/16 and exact Start/Chat/global source wiring passed 3/3; the original checkout has no Start refresh lane. The bounded metadata-only action remains separate from download, promotion and evaluation. No native WinUI, Internet request or model activity was tested.
