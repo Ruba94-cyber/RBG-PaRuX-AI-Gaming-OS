@@ -260,6 +260,25 @@ namespace PaRuX.Server.Tests
         }
 
         [Fact]
+        public void Partial_repository_verification_keeps_its_broad_date_after_an_exact_refresh()
+        {
+            var catalog = new ModelDiscoveryCatalog
+            {
+                LastSuccessUtc = BaseTimeUtc - TimeSpan.FromMinutes(2),
+                LastBroadSuccessUtc = BaseTimeUtc - TimeSpan.FromMinutes(14),
+                UnavailableBroadCohorts = ["new"],
+                IncompleteBroadRepositoryCohorts = ["trending"]
+            };
+            var shown = DiscoveryRefreshStatusPresenter.Present(catalog, null, null, BaseTimeUtc);
+            Assert.Contains("Repository checks were incomplete for: Trending.", shown.StatusText);
+            Assert.Contains("Feeds unavailable during the last broad check: New.", shown.StatusText);
+            Assert.Contains(catalog.LastBroadSuccessUtc.Value.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture), shown.TooltipText);
+            Assert.Equal("Verifica dei repository incompleta per: Di tendenza.",
+                DiscoveryRefreshStatusPresenter.DescribeIncompleteRepositoryChecks(["trending"], italian: true));
+            Assert.Null(DiscoveryRefreshStatusPresenter.DescribeIncompleteRepositoryChecks(["private/error"], italian: false));
+        }
+
+        [Fact]
         public void Present_WithoutLastSuccessOrNextCheck_FormatsExpectedFallback()
         {
             // Next check scheduled but never succeeded before

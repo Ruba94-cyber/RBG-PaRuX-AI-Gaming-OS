@@ -511,7 +511,11 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
         Assert.Equal(expectAffectedUnavailable ? "catalogue_feeds_unavailable" : null, result.ReasonCode);
         Assert.Equal(expectUnavailable, result.UnavailableCohorts?.Contains("trending") == true);
         Assert.Equal(expectAffectedUnavailable, result.UnavailableCohorts?.Contains("recently_updated") == true);
+        bool incompleteTrending = includeHealthyTrending && expectAffectedUnavailable;
+        Assert.Equal(incompleteTrending, result.IncompleteRepositoryCohorts?.Contains("trending") == true);
         ModelDiscoveryCatalog saved = service.GetCatalog();
+        Assert.Equal(incompleteTrending, saved.IncompleteBroadRepositoryCohorts?.Contains("trending") == true);
+        Assert.DoesNotContain("recently_updated", saved.IncompleteBroadRepositoryCohorts!);
         Assert.Contains(saved.Candidates, candidate => candidate.RepoId == "org/popular");
         Assert.DoesNotContain(saved.Candidates, candidate => candidate.RepoId == "org/affected");
         Assert.Equal(includeHealthyTrending, saved.Candidates.Any(candidate =>
@@ -556,9 +560,16 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
         fail = true;
         feeds["trendingScore"] = [aliasInFeed ? "Org/Affected" : "org/affected", "org/healthy"];
         now = now.AddMinutes(6);
-        Assert.Equal("refreshed", (await service.RefreshAsync(CancellationToken.None)).Outcome);
+        ModelDiscoveryRefreshResult partial = await service.RefreshAsync(CancellationToken.None);
+        Assert.Equal("refreshed", partial.Outcome);
+        Assert.Equal("catalogue_repository_checks_incomplete", partial.ReasonCode);
+        Assert.Equal(new[] { "trending" }, partial.IncompleteRepositoryCohorts);
 
-        var rows = store.Load().Candidates.ToDictionary(row => row.RepoId);
+        var retained = new ModelDiscoveryCatalogStore(_directory).Load();
+        Assert.Empty(retained.UnavailableBroadCohorts!);
+        Assert.Equal(new[] { "trending" }, retained.IncompleteBroadRepositoryCohorts);
+        Assert.Null(ModelDiscoveryObservation.CurrentBroadObservation(retained, now));
+        var rows = retained.Candidates.ToDictionary(row => row.RepoId);
         Assert.Equal("stale", rows["org/affected"].Disposition);
         Assert.Equal(first, rows["org/affected"].LastSeenUtc);
         Assert.Equal(new[] { "trending" }, rows["org/affected"].UnavailableCohortHistory);
@@ -566,6 +577,50 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
         Assert.Null(rows["org/omitted"].UnavailableCohortHistory);
         Assert.Equal("active", rows["org/healthy"].Disposition);
         Assert.Equal(now, rows["org/healthy"].LastSeenUtc);
+        Assert.Equal(now, ModelDiscoveryObservation.CandidateMetadataUtc(retained, rows["org/healthy"], now));
+
+        fail = false;
+        DateTime partialUtc = now;
+        now = now.AddMinutes(6);
+        ModelDiscoveryRefreshResult exact = await service.RefreshExplicitAsync(new() { RepositoryIds = ["org/affected"] }, default);
+        Assert.Equal("refreshed", exact.Outcome);
+        Assert.Null(exact.IncompleteRepositoryCohorts);
+        var rechecked = store.Load();
+        Assert.Equal(partialUtc, rechecked.LastBroadSuccessUtc);
+        Assert.Equal(new[] { "trending" }, rechecked.IncompleteBroadRepositoryCohorts);
+        Assert.Null(ModelDiscoveryObservation.CurrentBroadObservation(rechecked, now));
+        Assert.Empty(rechecked.Candidates.Single(row => row.RepoId == "org/affected").DiscoveryCohorts);
+
+        now = now.AddMinutes(6);
+        ModelDiscoveryRefreshResult recovered = await service.RefreshAsync(default);
+        Assert.Equal("refreshed", recovered.Outcome);
+        Assert.Null(recovered.ReasonCode);
+        var complete = store.Load();
+        Assert.Empty(complete.IncompleteBroadRepositoryCohorts!);
+        Assert.Equal(now, ModelDiscoveryObservation.CurrentBroadObservation(complete, now));
+    }
+
+    [Theory]
+    [InlineData("invalid label")]
+    [InlineData("duplicate")]
+    [InlineData("overlap")]
+    [InlineData("missing observation")]
+    public void Persisted_incomplete_coverage_refuses_ambiguous_or_unbound_labels(string scenario)
+    {
+        var observation = new DateTime(2026, 12, 10, 10, 0, 0, DateTimeKind.Utc);
+        var catalog = new ModelDiscoveryCatalog
+        {
+            LastSuccessUtc = observation,
+            LastBroadSuccessUtc = scenario == "missing observation" ? null : observation,
+            IncompleteBroadRepositoryCohorts = scenario switch
+            {
+                "invalid label" => ["publisher-private-text"],
+                "duplicate" => ["trending", "trending"],
+                _ => ["trending"]
+            },
+            UnavailableBroadCohorts = scenario == "overlap" ? ["trending"] : []
+        };
+        Assert.Throws<InvalidDataException>(() => new ModelDiscoveryCatalogStore(_directory).Save(catalog));
     }
 
     [Theory]

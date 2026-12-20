@@ -237,6 +237,18 @@ internal sealed class ModelDiscoveryService
                 var unavailableCohorts = (bounded?.UnavailableCohorts ?? Array.Empty<string>())
                     .ToHashSet(StringComparer.Ordinal);
 
+                // A failed repository lookup does not erase the good rows in
+                // its feed, nor qualify a fresh comparative Trending cohort.
+                // Keep only bounded coverage labels, separate from whole-feed
+                // outages and the exact per-repository history attribution.
+                List<string>? incompleteRepositoryCohorts = bounded?.UnavailableRepositoryDetails
+                    .Select(detail => detail.Cohort)
+                    .Where(cohort => !unavailableCohorts.Contains(cohort))
+                    .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+                if (incompleteRepositoryCohorts is not null
+                    && !ModelDiscoveryObservation.IsValidBroadCohortObservation(incompleteRepositoryCohorts))
+                    throw new InvalidDataException("The discovery feed has invalid repository detail observations.");
+
                 bool IsUnavailable(string repository, string cohort) => unavailableCohorts.Contains(cohort)
                     || bounded?.UnavailableRepositoryDetails.Any(detail => detail.Cohort == cohort
                         && string.Equals(detail.Repository, repository, StringComparison.OrdinalIgnoreCase)) == true;
@@ -305,6 +317,9 @@ internal sealed class ModelDiscoveryService
                     UnavailableBroadCohorts = explicitRepositoryIds is null
                         ? bounded is null ? null : unavailableCohorts.Order(StringComparer.Ordinal).ToList()
                         : previousBroad is not null ? current.UnavailableBroadCohorts : null,
+                    IncompleteBroadRepositoryCohorts = explicitRepositoryIds is null
+                        ? incompleteRepositoryCohorts
+                        : previousBroad is not null ? current.IncompleteBroadRepositoryCohorts : null,
                     BroadRefreshFailed = explicitRepositoryIds is not null && (current.BroadRefreshFailed
                         || current.LastBroadSuccessUtc == null && current.LastErrorCode != null),
                     CapacityLimitedBroadRefreshUtc = explicitRepositoryIds is not null
@@ -327,6 +342,16 @@ internal sealed class ModelDiscoveryService
                         capacityLimited ? "catalogue_feeds_and_capacity_limited" : "catalogue_feeds_unavailable",
                         "Only available feeds were refreshed. Previously observed candidates were not reverified by missing feeds.");
                     partial.UnavailableCohorts = missing.ToList();
+                    if (incompleteRepositoryCohorts is { Count: > 0 })
+                        partial.IncompleteRepositoryCohorts = incompleteRepositoryCohorts.ToList();
+                    return partial;
+                }
+                if (incompleteRepositoryCohorts is { Count: > 0 })
+                {
+                    ModelDiscoveryRefreshResult partial = Result("refreshed", updated,
+                        capacityLimited ? "catalogue_capacity_limited" : "catalogue_repository_checks_incomplete",
+                        "Some repository detail checks were incomplete. Verified listings remain available.");
+                    partial.IncompleteRepositoryCohorts = incompleteRepositoryCohorts.ToList();
                     return partial;
                 }
                 return capacityLimited

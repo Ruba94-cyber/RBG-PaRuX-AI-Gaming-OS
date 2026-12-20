@@ -164,6 +164,24 @@ public sealed class CandidateTrendingShortlistTests
     }
 
     [Theory]
+    [InlineData("trending", false)]
+    [InlineData("popular", true)]
+    [InlineData("new", true)]
+    [InlineData(null, true)]
+    public void Only_known_incompleteness_of_trending_refuses_its_independent_measurement_witness(
+        string? incomplete, bool admitted)
+    {
+        var row = Row();
+        var catalog = Catalogue(row);
+        catalog.LastBroadSuccessUtc = Now;
+        catalog.UnavailableBroadCohorts = [];
+        catalog.IncompleteBroadRepositoryCohorts = incomplete is null ? [] : [incomplete];
+        Assert.Equal(admitted, CandidateTrendingShortlist.Capture(catalog, [Pick], Now) is not null);
+        Assert.Equal(Now, ModelDiscoveryObservation.CandidateMetadataUtc(catalog, row, Now));
+        Assert.Equal("active", row.Disposition);
+    }
+
+    [Theory]
     [InlineData("prior-refresh")]
     [InlineData("failed-refresh")]
     [InlineData("no-trending")]

@@ -1,3 +1,9 @@
+## 2026-12-20 — Separate incomplete repository checks from fresh ranked Trending evidence
+
+Linked full provider using inert Hugging Face payloads, exact catalog/store, observed Trending shortlist and metadata presenters: 156 passed versus 139 on the same baseline set; 13 C# files passed source syntax. Exact manual records and setup remain usable; no download or authority change. Live Hugging Face in this slice, actual inference, full test suite and native Windows/WinUI: NOT RUN.
+
+Integration range base `083972e`.
+
 ## 2026-12-20 — Read only the exact Computer Use receipt during an existing signature review
 
 Production-linked receipt/custody tests: 50 passed (26 inherited); exact existing reviewed GET callback stand-ins: 6 passed. The established signature library and authority are unchanged. Actual Windows CNG, transport/UI, Computer Use and independently retained effect evidence: NOT RUN.

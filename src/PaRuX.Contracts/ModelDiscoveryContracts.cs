@@ -67,6 +67,10 @@ public sealed class ModelDiscoveryCatalog
     /// This does not attest individual repository details or capacity.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? UnavailableBroadCohorts { get; set; }
+    /// <summary>Otherwise available feeds with positively failed repository detail checks.
+    /// No repository IDs or provider data are retained here. Null is legacy/unknown.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? IncompleteBroadRepositoryCohorts { get; set; }
     /// <summary>The most recent broad attempt failed. Exact lookup success cannot clear this.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool BroadRefreshFailed { get; set; }
@@ -91,6 +95,9 @@ public sealed class ModelDiscoveryRefreshResult
     /// <summary>Public feed categories unavailable during this individual refresh, if any.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? UnavailableCohorts { get; set; }
+    /// <summary>Otherwise available feeds with incomplete repository details in this refresh.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? IncompleteRepositoryCohorts { get; set; }
     public string? Message { get; set; }
 }
 

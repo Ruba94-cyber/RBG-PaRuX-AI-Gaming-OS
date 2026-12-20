@@ -436,8 +436,9 @@ namespace PaRuX.Views
                 ModelDiscoveryRefreshResult result = await ModelDownloadClient.Current.RefreshDiscoveryAsync(cts.Token);
                 outcome = result.Outcome switch
                 {
-                    "refreshed" when result.ReasonCode is "catalogue_feeds_unavailable" or
-                        "catalogue_capacity_limited" or "catalogue_feeds_and_capacity_limited"
+                    "refreshed" when result.IncompleteRepositoryCohorts is { Count: > 0 }
+                        || result.ReasonCode is "catalogue_feeds_unavailable" or
+                            "catalogue_capacity_limited" or "catalogue_feeds_and_capacity_limited" or "catalogue_repository_checks_incomplete"
                         => T("Only part of public discovery was refreshed. ", "La ricerca pubblica è stata aggiornata solo in parte. "),
                     "refreshed" => null,
                     "cooldown" => T("Checked recently; no new request was made. ", "Già verificato di recente; nessuna nuova richiesta. "),

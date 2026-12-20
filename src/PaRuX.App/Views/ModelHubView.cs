@@ -1876,10 +1876,14 @@ namespace PaRuX.Views
             if (unavailable.Contains("recently_updated", StringComparer.Ordinal)) names.Add(StartItalian ? "aggiornati di recente" : "Recently updated");
             if (unavailable.Contains("trending", StringComparer.Ordinal)) names.Add(StartItalian ? "di tendenza" : "Trending");
             string missing = names.Count > 0 ? " (" + string.Join(", ", names) + ")" : "";
-            string message = StartItalian
-                ? "Catalogo aggiornato in parte: alcune fonti non erano disponibili" + missing + "."
-                : "Catalog partially refreshed: some feeds were unavailable" + missing + ".";
-            if (result.ReasonCode == "catalogue_feeds_and_capacity_limited")
+            bool missingFeeds = names.Count > 0 || result.ReasonCode is "catalogue_feeds_unavailable" or "catalogue_feeds_and_capacity_limited";
+            string message = missingFeeds
+                ? (StartItalian ? "Catalogo aggiornato in parte: alcune fonti non erano disponibili" : "Catalog partially refreshed: some feeds were unavailable")
+                    + missing + "."
+                : (StartItalian ? "Catalogo aggiornato in parte." : "Catalog partially refreshed.");
+            if (DiscoveryRefreshStatusPresenter.DescribeIncompleteRepositoryChecks(result.IncompleteRepositoryCohorts, StartItalian) is { } incomplete)
+                message += " " + incomplete;
+            if (result.ReasonCode is "catalogue_feeds_and_capacity_limited" or "catalogue_capacity_limited")
                 message += StartItalian ? " Alcuni repository sono esclusi anche per il limite del catalogo."
                     : " Some repositories also did not fit the catalog limit.";
             return message;
@@ -1906,7 +1910,8 @@ namespace PaRuX.Views
                 }
                 outcomeMessage = result.Outcome switch
                 {
-                    "refreshed" when result.ReasonCode is "catalogue_feeds_unavailable" or "catalogue_feeds_and_capacity_limited"
+                    "refreshed" when result.IncompleteRepositoryCohorts is { Count: > 0 }
+                        || result.ReasonCode is "catalogue_feeds_unavailable" or "catalogue_feeds_and_capacity_limited" or "catalogue_repository_checks_incomplete"
                         => PartialDiscoveryRefreshMessage(result),
                     "refreshed" when result.ReasonCode == "catalogue_capacity_limited" => StartItalian
                         ? "Catalogo aggiornato in parte: il limite del catalogo esclude alcuni repository."

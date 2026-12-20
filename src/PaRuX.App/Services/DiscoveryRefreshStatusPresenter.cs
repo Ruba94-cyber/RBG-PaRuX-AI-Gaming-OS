@@ -185,11 +185,32 @@ namespace PaRuX.Services
                     "Feed non disponibili nell’ultimo controllo generale: ") + sources + ".", broad);
             }
 
+            if (catalog.LastBroadSuccessUtc is { Kind: DateTimeKind.Utc } detailCheck
+                && detailCheck > DateTime.UnixEpoch && detailCheck <= success
+                && DescribeIncompleteRepositoryChecks(catalog.IncompleteBroadRepositoryCohorts, UiText.IsItalian) is { } incomplete)
+                AddNotice(incomplete, detailCheck);
+
             if (catalog.CapacityLimitedBroadRefreshUtc is { Kind: DateTimeKind.Utc } limited
                 && limited > DateTime.UnixEpoch && limited <= success)
                 AddNotice(UiText.Pick("The last broad results excluded some repositories due to the catalog limit.",
                     "L’ultima ricerca generale ha escluso alcuni repository per il limite del catalogo."), limited);
             return presentation;
+        }
+
+        internal static string? DescribeIncompleteRepositoryChecks(
+            System.Collections.Generic.IReadOnlyCollection<string>? cohorts, bool italian)
+        {
+            if (cohorts is not { Count: > 0 } || !ModelDiscoveryObservation.IsValidBroadCohortObservation(cohorts))
+                return null;
+            string names = string.Join(", ", cohorts.Select(cohort => cohort switch
+            {
+                "popular" => italian ? "Popolari" : "Popular",
+                "new" => italian ? "Nuovi" : "New",
+                "recently_updated" => italian ? "Aggiornati di recente" : "Recently updated",
+                "trending" => italian ? "Di tendenza" : "Trending",
+                _ => throw new InvalidOperationException()
+            }));
+            return (italian ? "Verifica dei repository incompleta per: " : "Repository checks were incomplete for: ") + names + ".";
         }
 
         /// <summary>

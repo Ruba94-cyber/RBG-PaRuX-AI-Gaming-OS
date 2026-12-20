@@ -31,11 +31,12 @@ public static class ModelDiscoveryObservation
     }
 
     // A legacy cache can still show positively observed Trending rows; no broad
-    // completeness is inferred. A recorded outage cannot attest Trending membership.
+    // completeness is inferred. A recorded outage or failed Trending detail probe cannot attest this cohort.
     public static bool IsUsableTrendingBreadth(ModelDiscoveryCatalog catalog) =>
-        catalog.UnavailableBroadCohorts is not { } unavailable
-        || IsValidBroadCohortObservation(unavailable)
-            && !unavailable.Contains("trending", StringComparer.Ordinal);
+        (catalog.UnavailableBroadCohorts is not { } unavailable
+            || IsValidBroadCohortObservation(unavailable) && !unavailable.Contains("trending", StringComparer.Ordinal))
+        && (catalog.IncompleteBroadRepositoryCohorts is not { } incomplete
+            || IsValidBroadCohortObservation(incomplete) && !incomplete.Contains("trending", StringComparer.Ordinal));
 
     public static DateTime? CandidateMetadataUtc(ModelDiscoveryCatalog? catalog, ModelDiscoveryCandidate candidate, DateTime nowUtc)
     {

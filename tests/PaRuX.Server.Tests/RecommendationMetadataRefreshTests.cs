@@ -11,6 +11,7 @@ public sealed class RecommendationMetadataRefreshTests
     [Theory]
     [InlineData("fresh", "Fresh")]
     [InlineData("partial", "Partial")]
+    [InlineData("partial detail coverage", "Partial")]
     [InlineData("cooldown", "CheckedRecently")]
     [InlineData("failure", "SavedOnly")]
     [InlineData("mismatch", "SavedOnly")]
@@ -43,7 +44,8 @@ public sealed class RecommendationMetadataRefreshTests
             return Task.FromResult(new ModelDiscoveryRefreshResult
             {
                 Outcome = scenario == "cooldown" ? "cooldown" : "refreshed", ObservedUtc = Checked,
-                ReasonCode = scenario == "partial" ? "catalogue_capacity_limited" : null
+                ReasonCode = scenario == "partial" ? "catalogue_capacity_limited" : null,
+                IncompleteRepositoryCohorts = scenario == "partial detail coverage" ? ["trending"] : null
             });
         }, _ =>
         {

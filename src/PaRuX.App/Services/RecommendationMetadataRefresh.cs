@@ -55,7 +55,8 @@ internal static class RecommendationMetadataRefresh
                 && observed == saved && observed <= DateTime.UtcNow)
             {
                 bool incomplete = receipt.ReasonCode is "catalogue_feeds_unavailable" or "catalogue_feeds_and_capacity_limited"
-                    or "catalogue_capacity_limited" || receipt.UnavailableCohorts is { Count: > 0 };
+                    or "catalogue_capacity_limited" or "catalogue_repository_checks_incomplete"
+                    || receipt.UnavailableCohorts is { Count: > 0 } || receipt.IncompleteRepositoryCohorts is { Count: > 0 };
                 outcome = incomplete ? RecommendationMetadataRefreshOutcome.Partial
                     : receipt.ReasonCode is null && receipt.ErrorCode is null
                         ? RecommendationMetadataRefreshOutcome.Fresh : RecommendationMetadataRefreshOutcome.SavedOnly;
