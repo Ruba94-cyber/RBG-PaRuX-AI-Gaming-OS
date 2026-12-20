@@ -4,9 +4,10 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $tokens = $null; $errors = $null
 $path = Join-Path $PSScriptRoot 'watch-media-assistant-idle.ps1'
+. (Join-Path $PSScriptRoot 'reviewed-local-observation.ps1')
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "Watcher syntax error: $errors" }
-foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStampAfter', 'Get-SharedIdleTiming', 'Select-NvidiaAdapterSample', 'Test-SameIdleCycle', 'Test-ImageIdleCycle', 'Test-SecondImageCycle', 'Get-ObservedBusyPeak', 'Get-ExplicitIdleStartTransition', 'Test-QuiescentBaselinePair', 'Test-PostReleaseVramSample')) {
+foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStampAfter', 'Get-SharedIdleTiming', 'Select-NvidiaAdapterSample', 'Test-SameIdleCycle', 'Test-ImageIdleCycle', 'Test-SecondImageCycle', 'Get-ObservedBusyPeak', 'Get-ExplicitIdleStartTransition', 'Test-QuiescentBaselinePair', 'Test-PostReleaseVramSample', 'Test-AssistantRoot', 'Test-SameAssistantRoot', 'Test-ConfirmedNativeAssistantExit')) {
     $definition = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
@@ -331,4 +332,44 @@ $interrupted = $null
 try { $null = & $pollFixture 16 } catch { $interrupted = $_.Exception.Message }
 Check 'exact polling refuses an unobserved intervening job instead of crediting a second peak' 1 ([int](
     $interrupted -ceq 'NOT RUN/another-media-job-started/2'))
+$expectedRoot = @{ processId = 431; startUtcTicks = 639000000000000000L }
+$terminalRoot = State released '2026-01-01T10:10:00Z' 14
+$terminalRoot.assistantUnloaded = $true
+$terminalRoot.exitedAssistant = $expectedRoot.Clone()
+Check 'an exact receipt and a positive independent handle exit are both required' 1 ([int](
+    Test-ConfirmedNativeAssistantExit $expectedRoot $terminalRoot $true))
+Check 'an unknown or failed wait is not a positive observation' 0 ([int](
+    Test-ConfirmedNativeAssistantExit $expectedRoot $terminalRoot $null))
+Check 'a nonsignalled original handle cannot credit a Core claim' 0 ([int](
+    Test-ConfirmedNativeAssistantExit $expectedRoot $terminalRoot $false))
+Check 'string states cannot fake a signalled OS handle' 0 ([int](
+    Test-ConfirmedNativeAssistantExit $expectedRoot $terminalRoot 'true'))
+$terminalRoot.exitedAssistant.startUtcTicks++
+Check 'same PID at a different creation time does not certify the old root' 0 ([int](
+    Test-ConfirmedNativeAssistantExit $expectedRoot $terminalRoot $true))
+$terminalRoot.exitedAssistant = $expectedRoot.Clone()
+$terminalRoot.exitedAssistant.processId++
+Check 'the exit of another process does not certify this assistant' 0 ([int](
+    Test-ConfirmedNativeAssistantExit $expectedRoot $terminalRoot $true))
+$terminalRoot.exitedAssistant = $expectedRoot.Clone()
+$terminalRoot.state = 'skipped'
+Check 'a Gaming or superseded release cannot pass even after exact process exit' 0 ([int](
+    Test-ConfirmedNativeAssistantExit $expectedRoot $terminalRoot $true))
+$terminalRoot.state = 'released'
+$terminalRoot.exitedAssistant = $null
+Check 'older Core booleans alone cannot certify exact process ownership' 0 ([int](
+    Test-ConfirmedNativeAssistantExit $expectedRoot $terminalRoot $true))
+$mapping = "0, GPU-00000000-1111-2222-3333-444444444444, 8000, 16384`n1, GPU-11111111-2222-3333-4444-555555555555, 500, 8192"
+$explicitAdapter = Select-NvidiaAdapterSample $mapping -1 'GPU-11111111-2222-3333-4444-555555555555'
+Check 'explicit native UUID isolates the intended adapter on multi-GPU systems' 500 $explicitAdapter.used
+$refused = $false
+try { $null = Select-NvidiaAdapterSample $mapping 0 'GPU-11111111-2222-3333-4444-555555555555' } catch { $refused = $true }
+Check 'a different GPU index cannot override the expected UUID' 1 ([int]$refused)
+$source = [IO.File]::ReadAllText($path)
+Check 'only one fixed owner GET uses the established connected-owner attestation' 1 ([int](
+    $source.Contains("'/api/v1/media/idle-release?observeAssistant=true'") -and ($source -split '/api/v1/').Count -eq 2 -and
+    $source.Contains('ReviewedShortlistAttestedPeer]::CreateHandler(') -and -not $source.Contains('HttpClientHandler]::new')))
+Check 'post-release VRAM retains a bound assistant before and after the sample' 1 ([int](
+    $source.Contains('Test-ConfirmedNativeAssistantExit $assistantIdentity $stateBefore') -and
+    $source.Contains('Test-ConfirmedNativeAssistantExit $assistantIdentity $stateAfter')))
 Write-Output "Passed $count offline VRAM phase checks."

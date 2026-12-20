@@ -230,6 +230,54 @@ public sealed class MediaIdleReleaseServiceTests
     }
 
     [Theory]
+    [InlineData("confirmed", "released", true)]
+    [InlineData("unconfirmed", "partially-released", false)]
+    [InlineData("cache-refused", "partially-released", true)]
+    [InlineData("gaming-retired", "skipped", false)]
+    public async Task Exact_exit_receipt_is_published_only_for_a_current_confirmed_root_exit(
+        string scenario, string state, bool expectExit)
+    {
+        bool retired = false;
+        var root = new MediaIdleReleaseService.AssistantRootIdentity(431, DateTime.UnixEpoch.Ticks);
+        var rig = new Rig(captureEpoch: () => () => retired)
+        {
+            FreeResult = () => scenario != "cache-refused",
+            AssistantAttempt = () => new(scenario != "unconfirmed", Exited: root)
+        };
+        var lease = await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None);
+        var busy = rig.Service.ObserveAssistant(() => root);
+        Assert.Equal(root, busy.ObservedAssistant);
+        Assert.Equal(1, busy.AssistantObservationVersion);
+        Assert.Null(rig.Service.Snapshot().ObservedAssistant);
+        Assert.Null(rig.Service.Snapshot().AssistantObservationVersion);
+        lease.Dispose();
+        (await rig.WaitForDelayAsync(0)).SetResult();
+        await rig.Service.WhenIdleForTests();
+        if (scenario == "gaming-retired") retired = true;
+        var terminal = rig.Service.ObserveAssistant(() => throw new InvalidOperationException("never probe a terminal receipt"));
+        Assert.Equal(state, terminal.State);
+        Assert.Equal(expectExit ? root : null, terminal.ExitedAssistant);
+        Assert.Null(terminal.ObservedAssistant);
+    }
+
+    [Fact]
+    public async Task A_new_cycle_during_assistant_query_cannot_inherit_the_old_live_observation()
+    {
+        var root = new MediaIdleReleaseService.AssistantRootIdentity(431, DateTime.UnixEpoch.Ticks);
+        var rig = new Rig();
+        var lease = await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None);
+        Assert.Null(rig.Service.ObserveAssistant(() => throw new IOException("inert liveness refusal")).ObservedAssistant);
+        var observation = rig.Service.ObserveAssistant(() =>
+        {
+            rig.Service.OnLeaseChanged("media:image", acquired: true, transition: 100);
+            return root;
+        });
+        Assert.Equal(100, observation.Cycle);
+        Assert.Null(observation.ObservedAssistant);
+        lease.Dispose();
+    }
+
+    [Theory]
     [InlineData("media:image", "media:image", true)]
     [InlineData("media:video", "media:video", false)]
     [InlineData("music-generate", "music-generate", false)]

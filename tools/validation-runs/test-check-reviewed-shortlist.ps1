@@ -10,6 +10,8 @@ foreach ($function in $ast.FindAll({ param($node)
     $node -is [Management.Automation.Language.FunctionDefinitionAst]
 }, $false)) { . ([scriptblock]::Create($function.Extent.Text)) }
 
+. (Join-Path $PSScriptRoot 'reviewed-local-observation.ps1')
+
 $count = 0
 function Check([bool]$ok, [string]$message) {
     if (-not $ok) { throw $message }

@@ -27,6 +27,8 @@ public sealed class MediaIdleReleaseService
         owner.StartsWith(JobOwnerPrefix, StringComparison.Ordinal)
         || owner is MusicJobOwner or ImageRaceJobOwner or ExplicitMediaStartCompleted or OwnedMediaRuntimeReplaced;
 
+    public sealed record AssistantRootIdentity(int ProcessId, long StartUtcTicks);
+
     public sealed record IdleReleaseStatus(string State, string Message, DateTime? AtUtc,
         bool? CachedModelsReleased = null, bool? AssistantUnloaded = null,
         Guid ObservationScope = default, long? Cycle = null, bool? ImageCycle = null,
@@ -34,11 +36,17 @@ public sealed class MediaIdleReleaseService
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         long? ExplicitIdleStartTransition = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        string? NotAttemptedReason = null);
+        string? NotAttemptedReason = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        AssistantRootIdentity? ObservedAssistant = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        AssistantRootIdentity? ExitedAssistant = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        int? AssistantObservationVersion = null);
 
     internal sealed record AssistantReleaseAttempt(bool? Confirmed,
         Func<CancellationToken, Task<AssistantReleaseAttempt>>? RetryBeforeStop = null,
-        bool ProcessGateBusy = false, bool SlotsBusy = false)
+        bool ProcessGateBusy = false, bool SlotsBusy = false, AssistantRootIdentity? Exited = null)
     {
         internal static AssistantReleaseAttempt BusyBeforeProbe(
             Func<CancellationToken, Task<AssistantReleaseAttempt>>? retry) => new(false, retry, ProcessGateBusy: true);
@@ -97,9 +105,27 @@ public sealed class MediaIdleReleaseService
             // unusable as passive-only evidence for whole-adapter recovery.
             if (_status.State is "released" or "partially-released"
                 && _gamingEpochRetired?.Invoke() == true)
-                return _status with { State = "skipped", Message = GamingInterruptedObservation };
+                return _status with { State = "skipped", Message = GamingInterruptedObservation, ExitedAssistant = null };
             return _status;
         }
+    }
+
+    /// <summary>Project a live, exactly owned assistant only for an unchanged image observation.
+    /// No path, model, runtime operation or admission is exposed.</summary>
+    internal IdleReleaseStatus ObserveAssistant(Func<AssistantRootIdentity?> observe)
+    {
+        IdleReleaseStatus before = Snapshot();
+        if (before.ImageCycle != true || before.State is not ("busy" or "armed"))
+            return before with { AssistantObservationVersion = 1 };
+        AssistantRootIdentity? assistant;
+        try { assistant = observe(); }
+        catch (Exception ex) when (IsObservationFailure(ex)) { assistant = null; }
+        IdleReleaseStatus after = Snapshot();
+        return after with
+        {
+            ObservedAssistant = ReferenceEquals(before, after) ? assistant : null,
+            AssistantObservationVersion = 1
+        };
     }
 
     /// <summary>Test seam: completes when the timer task armed most recently has finished.</summary>
@@ -235,7 +261,8 @@ public sealed class MediaIdleReleaseService
     private bool IsCurrent(CancellationTokenSource timer) { lock (_gate) return ReferenceEquals(_timer, timer); }
 
     private void Publish(CancellationTokenSource timer, string state, string message,
-        bool? cachedModelsReleased = null, bool? assistantUnloaded = null, string? notAttemptedReason = null)
+        bool? cachedModelsReleased = null, bool? assistantUnloaded = null, string? notAttemptedReason = null,
+        AssistantRootIdentity? exitedAssistant = null)
     {
         lock (_gate)
         {
@@ -249,7 +276,8 @@ public sealed class MediaIdleReleaseService
                 notAttemptedReason = null;
             }
             _status = new IdleReleaseStatus(state, message, _hooks.UtcNow(), cachedModelsReleased, assistantUnloaded,
-                _observationScope, _status.Cycle, _status.ImageCycle, NotAttemptedReason: notAttemptedReason);
+                _observationScope, _status.Cycle, _status.ImageCycle, NotAttemptedReason: notAttemptedReason,
+                ExitedAssistant: (state is "released" or "partially-released") && assistantUnloaded == true ? exitedAssistant : null);
         }
         Trace.TraceInformation("Media idle release: " + state + " - " + message);
     }
@@ -412,7 +440,7 @@ public sealed class MediaIdleReleaseService
             string state = freed && assistantReleased == true ? "released"
                 : freed || assistantReleased == true ? "partially-released"
                 : freeError is not null || assistantError is not null ? "failed" : "not-released";
-            Publish(timer, state, media + assistantMessage, freed, assistantReleased);
+            Publish(timer, state, media + assistantMessage, freed, assistantReleased, exitedAssistant: assistant.Exited);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)

@@ -2768,6 +2768,18 @@ public sealed class LocalAiProcessManager
     internal bool HasMediaAssistantProfile =>
         IsMediaAssistantProfile(ReadTrimmed(LocalAiPaths.ActiveProfileFile));
 
+    internal MediaIdleReleaseService.AssistantRootIdentity? ObserveOwnedMediaAssistantRoot()
+    {
+        if (!OperatingSystem.IsWindows() || GamingActive || !HasMediaAssistantProfile) return null;
+        int port = TextPort;
+        long lifecycle = TextLifecycleVersion;
+        TextLaunchBinding? launch = GetVerifiedCurrentTextLaunchBinding();
+        return launch is not null && ManagedListenerOwnership.IsStrictlyOwnedBy(port, launch.Identity.ProcessId)
+            && !GamingActive && HasMediaAssistantProfile && TextPort == port && TextLifecycleVersion == lifecycle
+            && ReferenceEquals(launch, GetVerifiedCurrentTextLaunchBinding())
+            ? new(launch.Identity.ProcessId, launch.Identity.StartTimeUtcTicks) : null;
+    }
+
     /// <summary>
     /// Called by the shared media idle timer under its exclusive GPU lease. Never unloads another
     /// profile or starts a replacement. A bounded slot probe protects out-of-band loopback work.
@@ -2820,7 +2832,9 @@ public sealed class LocalAiProcessManager
                     canCommit => TryStopObservedAssistant(launch, canCommit), caller, probeBudget.Token).ConfigureAwait(false);
                 if (observed == PassiveMediaAssistantRelease.StopOutcome.DeferredBusy && MatchesRecorded())
                     return MediaIdleReleaseService.AssistantReleaseAttempt.BusySlotsBeforeStop(token => Attempt(token, retry: true));
-                return new(observed == PassiveMediaAssistantRelease.StopOutcome.Exited);
+                return observed == PassiveMediaAssistantRelease.StopOutcome.Exited
+                    ? new(true, Exited: new(launch.Identity.ProcessId, launch.Identity.StartTimeUtcTicks))
+                    : new(false);
             }
             finally { _gate.Release(); }
         }

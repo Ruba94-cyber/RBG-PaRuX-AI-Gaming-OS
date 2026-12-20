@@ -2,6 +2,9 @@
 [CmdletBinding()]
 param(
     [string]$BootstrapPath,
+    [string]$CoreExecutable,
+    [string]$AssistantExecutable,
+    [string]$GpuUuid,
     [ValidateRange(-1, 15)][int]$GpuIndex = -1,
     [switch]$ConfiguredForTest,
     [switch]$TwoImageJobs
@@ -89,7 +92,7 @@ function Update-ObservationCheckpoint($previous, [Diagnostics.Stopwatch]$clock, 
     return $next
 }
 
-function Select-NvidiaAdapterSample([string]$output, [int]$index) {
+function Select-NvidiaAdapterSample([string]$output, [int]$index, [string]$expectedIdentity) {
     $observedIndices = [Collections.Generic.HashSet[int]]::new()
     $observedUuids = [Collections.Generic.HashSet[guid]]::new()
     $eligible = @()
@@ -104,8 +107,9 @@ function Select-NvidiaAdapterSample([string]$output, [int]$index) {
             $used -lt 0 -or $total -le 0 -or $used -gt $total) {
             throw 'Invalid or ambiguous GPU measurement.'
         }
-        if ($index -lt 0 -or $index -eq $candidateIndex) {
-            $eligible += @{ identity = 'GPU-' + $gpuId.ToString('D'); used = $used; total = $total }
+        $identity = 'GPU-' + $gpuId.ToString('D')
+        if (($index -lt 0 -or $index -eq $candidateIndex) -and (-not $expectedIdentity -or $identity -ceq $expectedIdentity)) {
+            $eligible += @{ identity = $identity; used = $used; total = $total }
         }
     }
     if ($eligible.Count -ne 1) { throw 'A unique NVIDIA adapter is required.' }
@@ -207,58 +211,53 @@ function Test-PostReleaseVramSample($receipt, [string]$adapterIdentity, [int]$ad
     return $true
 }
 
-if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
-    Complete-Observation 'NOT RUN' 'native-windows-required' 2
+function Test-AssistantRoot($observation) {
+    return ($observation -is [Collections.IDictionary] -and $observation.Count -eq 2 -and
+        (Test-ShortlistInt $observation['processId']) -and $observation['processId'] -gt 0 -and
+        $observation['processId'] -le [int]::MaxValue -and (Test-ShortlistInt $observation['startUtcTicks']) -and
+        $observation['startUtcTicks'] -gt 0 -and $observation['startUtcTicks'] -le [DateTime]::MaxValue.Ticks)
 }
-if (-not $ConfiguredForTest -or -not $BootstrapPath) {
-    Write-Information 'Keep PaRuX open with its local media assistant configured. Stop other GPU jobs, keep Gaming Mode off, and rerun with the current local Core bootstrap file and -ConfiguredForTest. Wait for ARMED before starting one image job. Do not start a game, chat or another media job during observation.' -InformationAction Continue
+
+function Test-SameAssistantRoot($expected, $actual) {
+    return ((Test-AssistantRoot $expected) -and (Test-AssistantRoot $actual) -and
+        $expected['processId'] -eq $actual['processId'] -and $expected['startUtcTicks'] -eq $actual['startUtcTicks'])
+}
+
+function Test-ConfirmedNativeAssistantExit($expected, $terminal, $independentExit) {
+    return ($null -ne $terminal -and $terminal.state -ceq 'released' -and
+        $terminal.assistantUnloaded -is [bool] -and $terminal.assistantUnloaded -and
+        (Test-SameAssistantRoot $expected $terminal['exitedAssistant']) -and
+        $independentExit -is [bool] -and $independentExit)
+}
+
+try {
+    . (Join-Path $PSScriptRoot 'require-native-windows-amd64.ps1')
+    Assert-PaRuXNativeWindowsAmd64
+} catch { Complete-Observation 'NOT RUN' 'native-windows-amd64-required' 2 }
+$expectedGpuId = [guid]::Empty
+if (-not $ConfiguredForTest -or -not $BootstrapPath -or -not $CoreExecutable -or -not $AssistantExecutable -or
+    $GpuUuid -notmatch '^GPU-[a-fA-F0-9-]{36}$' -or
+    -not [guid]::TryParseExact($GpuUuid.Substring(4), 'D', [ref]$expectedGpuId) -or $expectedGpuId -eq [guid]::Empty) {
+    Write-Information 'Keep PaRuX open, GPU otherwise idle, with Gaming off and the local media assistant configured. Supply the reviewed Core/assistant executable paths and NVIDIA GPU UUID. Wait for ARMED before the single image job.' -InformationAction Continue
     Complete-Observation 'NOT RUN' 'operator-preconditions-not-acknowledged' 2
 }
 
-$client = $null
+. (Join-Path $PSScriptRoot 'reviewed-local-observation.ps1')
+$client = $null; $assistant = $null; $assistantIdentity = $null
 try {
-    # Never use a proxy or follow a redirect with the private desktop credential.
-    # The operator supplies their own local Core bootstrap file; never echo it or its fields.
-    $path = [IO.Path]::GetFullPath($BootstrapPath)
-    if (-not [IO.Path]::IsPathFullyQualified($BootstrapPath) -or $path -notmatch '^[A-Za-z]:\\') {
-        Complete-Observation 'NOT RUN' 'fixed-local-bootstrap-required' 2
+    Add-Type -Path @((Join-Path $PSScriptRoot '../../src/PaRuX.Server/ConnectedPeerAttestation.cs'),
+        (Join-Path $PSScriptRoot 'review-shortlist-attested-peer.cs')) -CompilerOptions '/nullable:enable'
+    $expectedImage = Get-FixedShortlistFile $AssistantExecutable
+    if ($expectedImage.Name -ine 'llama-server.exe') { Complete-Observation 'NOT RUN' 'reviewed-assistant-image-required' 2 }
+    $peer = Read-ReviewedShortlistPeer $BootstrapPath $CoreExecutable
+    if (-not (Test-SameShortlistPeer $peer (Read-ReviewedShortlistPeer $BootstrapPath $CoreExecutable))) {
+        Complete-Observation 'NOT RUN' 'reviewed-core-changed' 2
     }
-    $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($path))
-    if ($drive.DriveType -ne [IO.DriveType]::Fixed) { Complete-Observation 'NOT RUN' 'fixed-local-bootstrap-required' 2 }
-    $file = [IO.FileInfo]::new($path)
-    if (-not $file.Exists -or (([long]$file.Attributes -band 0x00441400) -ne 0)) {
-        Complete-Observation 'NOT RUN' 'fixed-local-bootstrap-required' 2
-    }
-    for ($dir = $file.Directory; $null -ne $dir; $dir = $dir.Parent) {
-        if (([long]$dir.Attributes -band 0x00441400) -ne 0) {
-            Complete-Observation 'NOT RUN' 'fixed-local-bootstrap-required' 2
-        }
-    }
-    $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
-    try {
-        if ($stream.Length -lt 2 -or $stream.Length -gt 4096) { Complete-Observation 'NOT RUN' 'invalid-bootstrap' 2 }
-        $bytes = [byte[]]::new([int]$stream.Length)
-        $stream.ReadExactly($bytes)
-        $boot = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
-    } finally { $stream.Dispose() }
-    if ([string]$boot.endpoint -cnotmatch '^http://127[.]0[.]0[.]1:[0-9]{2,5}/?$') {
-        Complete-Observation 'NOT RUN' 'invalid-local-control-endpoint' 2
-    }
-    $endpoint = [uri]$boot.endpoint
-    $token = [string]$boot.token
-    if (-not $endpoint.IsAbsoluteUri -or $endpoint.Scheme -cne 'http' -or $endpoint.DnsSafeHost -cne '127.0.0.1' -or
-        $endpoint.Port -le 0 -or $endpoint.AbsolutePath -cne '/' -or $endpoint.UserInfo -or $endpoint.Query -or
-        $endpoint.Fragment -or $token -cnotmatch '^[A-Za-z0-9._-]{16,512}$') {
-        Complete-Observation 'NOT RUN' 'invalid-local-control-endpoint' 2
-    }
-    $handler = [Net.Http.HttpClientHandler]::new()
-    $handler.AllowAutoRedirect = $false
-    $handler.UseProxy = $false
+    $handler = [PaRuX.LocalValidation.ReviewedShortlistAttestedPeer]::CreateHandler(
+        $peer.uri.Port, $peer.pid, $peer.start, $peer.image)
     $client = [Net.Http.HttpClient]::new($handler)
     $client.Timeout = [TimeSpan]::FromSeconds(5)
-    $client.MaxResponseContentBufferSize = 4096
-    $client.DefaultRequestHeaders.Add('X-PaRuX-Token', $token)
-    $route = [uri]::new($endpoint, '/api/v1/media/idle-release')
+    $route = [uri]::new($peer.uri, '/api/v1/media/idle-release?observeAssistant=true')
 
     $smi = $null
     foreach ($candidate in @((Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'), (Join-Path $env:ProgramFiles 'NVIDIA Corporation\NVSMI\nvidia-smi.exe'))) {
@@ -271,17 +270,35 @@ try {
     if (-not $smi) { Complete-Observation 'NOT RUN' 'trusted-nvidia-query-not-available' 2 }
 
     function Read-IdleStatus {
-        $json = $client.GetStringAsync($route).GetAwaiter().GetResult() | ConvertFrom-Json
-        if ($null -eq $json -or -not $json.PSObject.Properties['observationScope'] -or -not $json.PSObject.Properties['cycle'] -or -not $json.PSObject.Properties['imageCycle']) {
+        if (-not (Test-SameShortlistPeer $peer (Read-ReviewedShortlistPeer $BootstrapPath $CoreExecutable))) {
+            Complete-Observation 'NOT RUN' 'reviewed-core-changed' 2
+        }
+        $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Get, $route)
+        $budget = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(5))
+        try {
+            $request.Headers.Add('X-PaRuX-Token', $peer.token)
+            $response = $client.SendAsync($request, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $budget.Token).GetAwaiter().GetResult()
+            try { $json = Read-ShortlistResponseEnvelope $response $budget.Token 4096 }
+            finally { $response.Dispose() }
+        } finally { $request.Dispose(); $budget.Dispose() }
+        if (-not (Test-SameShortlistPeer $peer (Read-ReviewedShortlistPeer $BootstrapPath $CoreExecutable))) {
+            Complete-Observation 'NOT RUN' 'reviewed-core-changed' 2
+        }
+        if (-not (Test-ShortlistInt $json['assistantObservationVersion']) -or $json['assistantObservationVersion'] -ne 1) {
+            Complete-Observation 'NOT RUN' 'core-assistant-observation-protocol-required' 2
+        }
+        if (-not $json.ContainsKey('observationScope') -or -not $json.ContainsKey('cycle') -or -not $json.ContainsKey('imageCycle')) {
             Complete-Observation 'NOT RUN' 'core-media-cycle-receipts-required' 2
         }
-        if ($json.state -cnotin @('idle', 'busy', 'armed', 'released', 'partially-released', 'not-released', 'skipped', 'failed') -or
-            ($null -ne $json.imageCycle -and $json.imageCycle -isnot [bool]) -or
-            ($null -ne $json.assistantUnloaded -and $json.assistantUnloaded -isnot [bool]) -or
-            ($null -ne $json.cachedModelsReleased -and $json.cachedModelsReleased -isnot [bool])) {
+        if ($json['state'] -cnotin @('idle', 'busy', 'armed', 'released', 'partially-released', 'not-released', 'skipped', 'failed') -or
+            ($null -ne $json['imageCycle'] -and $json['imageCycle'] -isnot [bool]) -or
+            ($null -ne $json['assistantUnloaded'] -and $json['assistantUnloaded'] -isnot [bool]) -or
+            ($null -ne $json['cachedModelsReleased'] -and $json['cachedModelsReleased'] -isnot [bool]) -or
+            ($json.ContainsKey('observedAssistant') -and -not (Test-AssistantRoot $json['observedAssistant'])) -or
+            ($json.ContainsKey('exitedAssistant') -and -not (Test-AssistantRoot $json['exitedAssistant']))) {
             throw 'Unexpected idle status schema.'
         }
-        return $json
+        return ,$json
     }
     function Read-Vram {
         $start = [Diagnostics.ProcessStartInfo]::new($smi)
@@ -306,7 +323,7 @@ try {
             $output = $read.GetAwaiter().GetResult()
             if ($output.Length -gt 4096) { throw 'Unexpected NVIDIA response.' }
         } finally { $process.Dispose() }
-        return (Select-NvidiaAdapterSample $output $GpuIndex)
+        return (Select-NvidiaAdapterSample $output $GpuIndex ('GPU-' + $expectedGpuId.ToString('D')))
     }
 
     $observationClock = [Diagnostics.Stopwatch]::StartNew()
@@ -356,6 +373,18 @@ try {
         $checkpoint = Update-ObservationCheckpoint $checkpoint $observationClock
         if ($gpu.identity -cne $device -or $gpu.total -ne $total) {
             Complete-Observation 'NOT RUN' 'adapter-changed' 2
+        }
+        if ($state.state -cin @('busy','armed') -and $state['observedAssistant']) {
+            if ($null -eq $assistant) {
+                if (-not (Test-ImageIdleCycle $state $state) -or $state.observationScope -cne $baselineAnchor.observationScope) {
+                    Complete-Observation 'NOT RUN' 'assistant-outside-reviewed-image-cycle' 2
+                }
+                $assistantIdentity = $state['observedAssistant']
+                $assistant = [PaRuX.LocalValidation.ReviewedShortlistAttestedPeer]::ObserveAssistant(
+                    [int]$assistantIdentity['processId'], [long]$assistantIdentity['startUtcTicks'], $expectedImage.FullName)
+            } elseif (-not (Test-SameAssistantRoot $assistantIdentity $state['observedAssistant'])) {
+                Complete-Observation 'NOT RUN' 'reviewed-assistant-changed' 2
+            }
         }
         if ($state.state -ceq 'busy') {
             if ($null -ne $armedAt) {
@@ -436,6 +465,10 @@ try {
     }
     if ($timing.state -ceq 'early') { Complete-Observation 'FAIL' 'release-observed-before-shared-timeout' 1 $sample }
     if ($timing.state -cne 'confirmed') { Complete-Observation 'NOT RUN' 'shared-timeout-measurement-unconfirmed' 2 $sample }
+    if ($null -eq $assistant -or -not (Test-ConfirmedNativeAssistantExit $assistantIdentity $state ($assistant.ReadPositiveExit()))) {
+        Complete-Observation 'NOT RUN' 'exact-native-assistant-exit-unconfirmed' 2 $sample
+    }
+    $sample['assistantRootExit'] = 'observed-on-retained-handle'
     $releasedReceipt = $state
     $after = @(for ($i = 0; $i -lt 3; $i++) {
         $checkpoint = Update-ObservationCheckpoint $checkpoint $observationClock $sample
@@ -443,7 +476,9 @@ try {
         $gpu = Read-Vram
         $stateAfter = Read-IdleStatus
         $checkpoint = Update-ObservationCheckpoint $checkpoint $observationClock $sample
-        if (-not (Test-PostReleaseVramSample $releasedReceipt $device $total $stateBefore $gpu $stateAfter)) {
+        if (-not (Test-PostReleaseVramSample $releasedReceipt $device $total $stateBefore $gpu $stateAfter) -or
+            -not (Test-ConfirmedNativeAssistantExit $assistantIdentity $stateBefore ($assistant.ReadPositiveExit())) -or
+            -not (Test-ConfirmedNativeAssistantExit $assistantIdentity $stateAfter ($assistant.ReadPositiveExit()))) {
             Complete-Observation 'NOT RUN' 'post-release-observation-interrupted' 2 $sample
         }
         $gpu.used
@@ -455,5 +490,6 @@ try {
 } catch {
     Complete-Observation 'NOT RUN' 'observation-unavailable' 2
 } finally {
+    if ($null -ne $assistant) { $assistant.Dispose() }
     if ($null -ne $client) { $client.Dispose() }
 }

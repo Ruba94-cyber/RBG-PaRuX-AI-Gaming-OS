@@ -18,6 +18,28 @@ public static class ReviewedShortlistAttestedPeer
         return identity.StartTimeUtcTicks;
     }
 
+    public static RetainedAssistant ObserveAssistant(int processId, long startedUtcTicks, string executable)
+    {
+        if (!new WindowsPeerProcessInspector().TryOpen(processId, out IPeerProcessLease lease))
+            throw new InvalidOperationException("The selected assistant process could not be opened.");
+        if (lease.StartTimeUtcTicks != startedUtcTicks
+            || !ConnectedPeerAttestation.SameImage(executable, lease.ImagePath)
+            || WindowsPeerProcessInspector.ReadPositiveExit(lease) is not false)
+        {
+            lease.Dispose();
+            throw new InvalidOperationException("The selected live assistant process could not be verified.");
+        }
+        return new RetainedAssistant(lease);
+    }
+
+    public sealed class RetainedAssistant : IDisposable
+    {
+        private readonly IPeerProcessLease _lease;
+        internal RetainedAssistant(IPeerProcessLease lease) => _lease = lease;
+        public bool? ReadPositiveExit() => WindowsPeerProcessInspector.ReadPositiveExit(_lease);
+        public void Dispose() => _lease.Dispose();
+    }
+
     public static SocketsHttpHandler CreateHandler(int port, int processId, long processStartUtcTicks, string executable)
     {
         if (port is < 1 or > 65535 || processId <= 0 || processStartUtcTicks <= 0 || string.IsNullOrWhiteSpace(executable))

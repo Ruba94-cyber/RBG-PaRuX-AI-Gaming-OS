@@ -557,6 +557,10 @@ internal sealed class WindowsPeerProcessInspector : IPeerProcessInspector
         }
     }
 
+    // Acceptance may count a real signalled handle as exit, never an unreadable handle.
+    internal static bool? ReadPositiveExit(IPeerProcessLease retained) => retained is Lease lease
+        ? lease.ReadPositiveExit() : null;
+
     private sealed class Lease : IPeerProcessLease
     {
         private readonly SafeProcessHandle _handle;
@@ -571,14 +575,21 @@ internal sealed class WindowsPeerProcessInspector : IPeerProcessInspector
         public long StartTimeUtcTicks { get; }
         public string ImagePath { get; }
 
-        public bool HasExited
+        // Connection attestation still treats an unreadable liveness result as exited.
+        public bool HasExited => ReadPositiveExit() is not false;
+
+        internal bool? ReadPositiveExit()
         {
-            get
+            try
             {
-                // Unreadable liveness is "exited": fail closed.
-                try { return WaitForSingleObject(_handle, 0) != 0x102 /* WAIT_TIMEOUT */; }
-                catch { return true; }
+                return WaitForSingleObject(_handle, 0) switch
+                {
+                    0 /* WAIT_OBJECT_0 */ => true,
+                    0x102 /* WAIT_TIMEOUT */ => false,
+                    _ => null
+                };
             }
+            catch { return null; }
         }
 
         public void Dispose() => _handle.Dispose();
