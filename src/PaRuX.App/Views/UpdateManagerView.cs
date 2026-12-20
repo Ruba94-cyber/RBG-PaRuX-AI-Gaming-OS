@@ -153,8 +153,12 @@ namespace PaRuX.Views
             {
                 UpdateManagerRefreshReport? report = await UpdateManagerRefreshReport.ReadAsync(
                     () => _session.IsCurrent(revision),
-                    new(() => RefreshAppAsync(revision), () => ShowReadUnavailable(_app,
-                        T("Application release could not be checked.", "Non è stato possibile verificare il rilascio dell’app."))),
+                    new(() => RefreshAppAsync(revision), () =>
+                    {
+                        ShowReadUnavailable(_app, T("Application release could not be checked.",
+                            "Non è stato possibile verificare il rilascio dell’app."));
+                        AddSavedStagedUpdateReview(revision);
+                    }),
                     new(() => ReadInventoryAsync(RefreshComponentsAsync), () => ShowReadUnavailable(_components,
                         T("Runtime inventory could not be read.", "Non è stato possibile leggere l’inventario dei runtime."))),
                     new(() => ReadInventoryAsync(RefreshModelsAsync), () => ShowReadUnavailable(_models,
@@ -240,8 +244,90 @@ namespace PaRuX.Views
                 Text = T("Security boundary: a trusted in-app upgrade requires the detached PaRuX release signature, an exact GitHub version/asset match and MSI SHA-256 verification. After UAC, the installed Update Helper independently re-verifies that same signed envelope, copies the MSI into Program Files protected staging, verifies the protected copy again, waits for PaRuX to exit, and only then starts Windows Installer. Project/model/runtime state lives outside Program Files and is not part of the MSI replacement.", "Confine di sicurezza: un aggiornamento attendibile in-app richiede la firma di rilascio PaRuX separata, una corrispondenza esatta di versione/asset su GitHub e la verifica SHA-256 dell'MSI. Dopo l'UAC, l'Update Helper installato riverifica in modo indipendente la stessa busta firmata, copia l'MSI nella staging protetta di Program Files, verifica di nuovo la copia protetta, attende che PaRuX esca e solo allora avvia Windows Installer. I dati di progetti, modelli ed esecuzioni restano fuori dalla cartella di installazione dell'MSI."),
                 FontSize = 12, TextWrapping = TextWrapping.Wrap, Opacity = 0.68
             });
+            AddSavedStagedUpdateReview(revision);
             return state;
         }
+
+        private void AddSavedStagedUpdateReview(object revision)
+        {
+            if (!AppUpdateClient.CanReviewSavedStagedEnvelope || !_session.IsCurrent(revision)) return;
+            var caption = new TextBlock
+            {
+                Text = T("Offline, you can verify a signed envelope already saved under PaRuX data > updates > app. This does not check for a newer release or install anything.",
+                    "Offline puoi verificare una busta firmata già salvata in PaRuX data > updates > app. Il controllo non cerca versioni più recenti e non installa nulla."),
+                TextWrapping = TextWrapping.Wrap, Opacity = 0.78
+            };
+            var read = new Button { Content = T("Verify a saved staged update…", "Verifica un aggiornamento già preparato…") };
+            var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(read, "UpdateManager_VerifySavedStaged_Button");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(status, Microsoft.UI.Xaml.Automation.AutomationLiveSetting.Polite);
+            read.Click += async (_, _) => await RunReviewedActionAsync(revision,
+                action => VerifySavedStagedUpdateAsync(action, read, status));
+            _app.Children.Add(caption);
+            _app.Children.Add(read);
+            _app.Children.Add(status);
+        }
+
+        private async Task VerifySavedStagedUpdateAsync(UpdateManagerSession.ActionLease action, Button button, TextBlock result)
+        {
+            var root = XamlRoot;
+            string? dataRoot = PaRuXDataRoot.ReadResolvedPath();
+            bool Owns() => _session.IsCurrent(action) && !App.IsShuttingDown && root is not null
+                && ReferenceEquals(XamlRoot, root) && ReferenceEquals(button.XamlRoot, root)
+                && ReferenceEquals(result.XamlRoot, root) && AppUpdateClient.CanReviewSavedStagedEnvelope
+                && dataRoot is not null
+                && string.Equals(dataRoot, PaRuXDataRoot.ReadResolvedPath(), StringComparison.Ordinal);
+
+            if (!Owns() || !button.IsEnabled || App.MainWin is not { } window) return;
+            using var check = new CancellationTokenSource();
+            _msiCacheReview = check;
+            CancellationToken ct = check.Token;
+            bool Current() => Owns() && !ct.IsCancellationRequested && ReferenceEquals(_msiCacheReview, check);
+            button.IsEnabled = false;
+            result.Text = string.Empty;
+            string unconfirmed = T("The selected staged update could not be confirmed. Nothing was changed.",
+                "Impossibile confermare l’aggiornamento preparato selezionato. Nessun file è stato modificato.");
+
+            try
+            {
+                var picker = new Windows.Storage.Pickers.FileOpenPicker
+                    { SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.ComputerFolder };
+                picker.FileTypeFilter.Add(".json");
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(window));
+                var selected = await picker.PickSingleFileAsync();
+                if (!Current() || selected?.Path is not { Length: > 0 } selectedPath) return;
+                result.Text = T("Verifying only the selected local update…", "Verifica del solo aggiornamento locale selezionato…");
+                var verified = await AppUpdateClient.Current.CheckSelectedSavedStagedEnvelopeAsync(selectedPath, dataRoot!, ct);
+                if (!Current()) return;
+                result.Text = SavedStagedCaption(verified, unconfirmed);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (Current()) result.Text = unconfirmed;
+            }
+            finally
+            {
+                if (ReferenceEquals(_msiCacheReview, check)) _msiCacheReview = null;
+                if (Owns()) button.IsEnabled = true;
+            }
+        }
+
+        private static string SavedStagedCaption(SavedStagedMsiReview verified, string unconfirmed) => verified.State switch
+        {
+            SavedStagedMsiState.OutsideCache => T("Choose an exact saved envelope inside the PaRuX update cache. The selected file was not read.",
+                "Seleziona una busta esatta nella cache degli aggiornamenti PaRuX. Il file selezionato non è stato letto."),
+            SavedStagedMsiState.EnvelopeMissing => T("The selected staged envelope is no longer present.",
+                "La busta preparata selezionata non è più presente."),
+            SavedStagedMsiState.NotNewer => T("Signed cached version ", "Versione firmata in cache ") + verified.Version
+                + T(" is not newer than this installation. The MSI was not checked.", " non è più recente di questa installazione. L’MSI non è stato controllato."),
+            SavedStagedMsiState.EnvelopeOnly => T("Signed cached version ", "Versione firmata in cache ") + verified.Version
+                + T(": envelope verified, matching MSI absent.", ": busta verificata, MSI corrispondente assente."),
+            SavedStagedMsiState.VerifiedPair => T("Signed cached version ", "Versione firmata in cache ") + verified.Version
+                + T(": exact staged MSI and envelope verified offline. This is not a latest-release check or approval to install.",
+                    ": MSI e busta preparati verificati offline. Non è una verifica dell’ultima versione né un’approvazione all’installazione."),
+            _ => unconfirmed
+        };
 
         private async Task RunReviewedActionAsync(object revision, Func<UpdateManagerSession.ActionLease, Task> run)
         {

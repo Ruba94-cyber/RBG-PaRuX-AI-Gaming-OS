@@ -1,3 +1,9 @@
+## 2026-12-20 — Verify one explicitly selected staged signed update offline
+
+Production-linked verifier and local cache/policy tests: 113 passed versus 94 inherited; exact Desktop callback stand-ins: 14 passed. No changes to the existing release signature verifier or trust anchor, no network/cache writes or installation. Native Windows picker and held handles, actual signed MSI and UAC: NOT RUN.
+
+Integration range base `8b1ba85`.
+
 ## 2026-12-20 — Keep STL keyboard controls in the active exact preview
 
 Production-linked viewport keyboard and pointer callbacks with inert controls: 84 passed versus 65 of 84 on the exact base. Plain arrows, intentional repeat and active focus behavior remain; no geometry changed or saved. Real Windows keyboard, Narrator and DPI: NOT RUN.

@@ -27,7 +27,7 @@ namespace PaRuX.Services
     /// operation, never compiled into PaRuX, never persisted by this client, and never becomes a
     /// trust anchor: the detached release signature remains mandatory for installation.
     /// </summary>
-    public sealed class AppUpdateClient
+    public sealed partial class AppUpdateClient
     {
         internal const string GitHubUpdateTokenEnvironmentVariable = "PARUX_GITHUB_UPDATE_TOKEN";
         // GitHub repository 1433574938 was renamed. Discovery uses the current
