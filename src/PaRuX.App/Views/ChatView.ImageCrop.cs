@@ -317,6 +317,9 @@ public sealed partial class ChatView
             {
                 if (e.Handled || moveSelection.IsChecked != true || pointerId.HasValue || selected is not { } current
                     || !CanMoveSelection()) return;
+                if (!moveSelection.IsLoaded || !moveSelection.IsEnabled
+                    || !ReferenceEquals(moveSelection.XamlRoot, root)
+                    || !ReferenceEquals(FocusManager.GetFocusedElement(root), moveSelection)) return;
                 (int dx, int dy) = e.Key switch
                 {
                     Windows.System.VirtualKey.Left => (-1, 0), Windows.System.VirtualKey.Right => (1, 0),
@@ -324,9 +327,12 @@ public sealed partial class ChatView
                     _ => (0, 0)
                 };
                 if (dx == 0 && dy == 0) return;
-                var shift = Microsoft.UI.Input.InputKeyboardSource
-                    .GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift);
-                bool coarse = (shift & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
+                static bool Down(Windows.System.VirtualKey key) =>
+                    (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+                        & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
+                if (Down(Windows.System.VirtualKey.Control) || Down(Windows.System.VirtualKey.Menu)
+                    || Down(Windows.System.VirtualKey.LeftWindows) || Down(Windows.System.VirtualKey.RightWindows)) return;
+                bool coarse = Down(Windows.System.VirtualKey.Shift);
                 SetFields(ChatImageCropGeometry.NudgePixels(width, height, current, dx, dy, coarse));
                 Select(ReadFields());
                 e.Handled = true;

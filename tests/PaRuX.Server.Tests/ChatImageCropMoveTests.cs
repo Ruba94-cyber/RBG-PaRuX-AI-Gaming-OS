@@ -176,12 +176,34 @@ public sealed class ChatImageCropMoveTests
         string interaction = view[begin..end];
         Assert.Contains("e.Handled || moveSelection.IsChecked != true || pointerId.HasValue", interaction);
         Assert.Contains("!CanMoveSelection()) return;", interaction);
-        Assert.Contains("GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift)", interaction);
+        Assert.Contains("bool coarse = Down(Windows.System.VirtualKey.Shift);", interaction);
         Assert.Contains("SetFields(ChatImageCropGeometry.NudgePixels(width, height, current, dx, dy, coarse));", interaction);
         Assert.Contains("Select(ReadFields());", interaction);
         Assert.DoesNotContain("Save", interaction);
         Assert.DoesNotContain("await ", interaction);
     }
+    [Fact]
+    public void Crop_nudge_only_claims_plain_or_shift_arrows_from_the_current_focused_control()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.ImageCrop.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int begin = view.IndexOf("moveSelection.PreviewKeyDown +=", StringComparison.Ordinal);
+        int end = view.IndexOf("oval.Checked +=", begin, StringComparison.Ordinal);
+        string interaction = view[begin..end];
+        int mutation = interaction.IndexOf("SetFields(ChatImageCropGeometry.NudgePixels", StringComparison.Ordinal);
+        Assert.True(mutation > 0);
+        string admission = interaction[..mutation];
+        Assert.Contains("!moveSelection.IsLoaded || !moveSelection.IsEnabled", admission);
+        Assert.Contains("!ReferenceEquals(moveSelection.XamlRoot, root)", admission);
+        Assert.Contains("!ReferenceEquals(FocusManager.GetFocusedElement(root), moveSelection)", admission);
+        Assert.Contains("if (Down(Windows.System.VirtualKey.Control) || Down(Windows.System.VirtualKey.Menu)", admission);
+        Assert.Contains("|| Down(Windows.System.VirtualKey.LeftWindows) || Down(Windows.System.VirtualKey.RightWindows)) return;", admission);
+        Assert.Contains("bool coarse = Down(Windows.System.VirtualKey.Shift);", admission);
+    }
+
     [Fact]
     public void Shape_switch_retires_pointer_before_capture_loss_and_never_adopts_an_unreleased_preview()
     {
