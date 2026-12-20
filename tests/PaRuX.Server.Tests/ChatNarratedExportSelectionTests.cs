@@ -164,7 +164,7 @@ public sealed class ChatNarratedExportSelectionTests
         int guard = view.IndexOf("MatchesNarrationExport(owner, reviewedBoard, reviewedNarration, exportRange)", begin, StringComparison.Ordinal);
         int read = view.IndexOf("await ReadNarratedStoryExportAsync(owner, selection, reviewedNarration!", begin, StringComparison.Ordinal);
         int encoder = view.IndexOf("await StoryMediaClient.AssembleNarratedAsync", begin, StringComparison.Ordinal);
-        int attach = view.IndexOf("AddCharacterMessage", encoder, StringComparison.Ordinal);
+        int attach = view.IndexOf("HistoryStore.SaveStoryboardExport(", encoder, StringComparison.Ordinal);
         Assert.True(freeze > begin && preflight > freeze && guard > preflight && read > guard && encoder > read && attach > encoder);
         Assert.Contains("narrated: true,\n                    exportRange:",
             view.Replace("\r\n", "\n"));

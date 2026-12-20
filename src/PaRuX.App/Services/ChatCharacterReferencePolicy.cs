@@ -3473,7 +3473,7 @@ internal static class ChatCharacterReferencePolicy
     // Recheck the selected records without opening a second time or claiming current-byte proof.
     // The local preflight and Core each independently verify the bytes they actually read.
     internal static bool MatchesStoryExportSelection(Conversation chat, Storyboard before, StoryClipManifest manifest, long imageLimit,
-        StorySceneRange? exportRange = null)
+        StorySceneRange? exportRange = null, bool exactLiveHandoff = false)
     {
         if (before.Scenes.Count == 0 || !MatchesRenderStoryboard(chat, before)
             || (exportRange is { } interval && !interval.Fits(before.Scenes.Count))) return false;
@@ -3487,7 +3487,8 @@ internal static class ChatCharacterReferencePolicy
             SceneClipInput expected = manifest.LocalSelection[i];
             try
             {
-                var (receipt, clip) = ReadRecordedSceneClip(chat, before, imageLimit, before.Scenes[order - 1], order);
+                var (receipt, clip) = ReadRecordedSceneClip(chat, before, imageLimit, before.Scenes[order - 1], order,
+                    exactLiveHandoff: exactLiveHandoff);
                 if (receipt != expected.Receipt || manifest.Clips[i] != receipt || clip.Id != expected.AttachmentId
                     || !string.Equals(clip.LocalPath, expected.RecordedPath, StringComparison.Ordinal))
                     return false;

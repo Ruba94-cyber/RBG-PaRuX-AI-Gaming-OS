@@ -2241,24 +2241,28 @@ namespace PaRuX.Services
                     CheckReportLifetime();
                 }
                 var manifest = await ChatCharacterReferencePolicy.BuildClipManifestAsync(owner, CharacterImageLimit,
-                    AppPaths.GeneratedVideosDir, cts.Token, reviewedScene?.RevisionId, exportRange);
+                    AppPaths.GeneratedVideosDir, cts.Token, reviewedScene?.RevisionId, exportRange, exactLiveHandoff: assemble);
                 RequireStoryOperation();
                 if (assemble)
                 {
                     if (reviewedBoard is null || !Guid.TryParseExact(reviewedBoard.ScopeId, "N", out _))
                         throw new StoryMediaException("missing_clip_receipt");
+                    var exportCheckpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true);
+                    if (exportCheckpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, exportCheckpoint))
+                        throw new StoryMediaException("story_export_history_unavailable");
+
+                    bool MatchesClips() => ChatCharacterReferencePolicy.MatchesStoryExportSelection(
+                        owner, reviewedBoard, manifest, CharacterImageLimit, exportRange, exactLiveHandoff: true);
+                    bool MatchesNarration() => reviewedNarration is null
+                        || ChatCharacterReferencePolicy.MatchesNarrationExport(owner, reviewedBoard, reviewedNarration, exportRange);
+                    bool CanCommitExport() => !cts.IsCancellationRequested && OwnsStoryVisit() && !gaming.IsActive
+                        && MatchesClips() && MatchesNarration();
+
                     void CheckExportSelection()
                     {
                         RequireStoryOperation();
-                        bool matches = exportRange is null
-                            ? (exportRange is null
-                            ? ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit)
-                            : ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit, exportRange))
-                            : ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit, exportRange);
-                        if (!matches) throw new StoryMediaException("story_export_selection_changed");
-                        if (reviewedNarration is not null
-                            && !ChatCharacterReferencePolicy.MatchesNarrationExport(owner, reviewedBoard, reviewedNarration, exportRange))
-                            throw new StoryMediaException("story_export_narration_changed");
+                        if (!MatchesClips()) throw new StoryMediaException("story_export_selection_changed");
+                        if (!MatchesNarration()) throw new StoryMediaException("story_export_narration_changed");
                     }
 
                     CheckExportSelection();
@@ -2300,38 +2304,27 @@ namespace PaRuX.Services
                         CharacterReferenceAction = ChatCharacterReferencePolicy.StorySummary,
                         CharacterReferenceOwnerId = ownerId, Attachments = [movie]
                     };
-                    bool saved = false;
-                    bool localCheckpoint;
+                    bool localCheckpoint = owner.Messages.Any(m => m.IsStreaming && m.TextGenerationId != null);
+                    bool attached = false;
                     lock (_persistGate)
                     {
                         CheckExportSelection();
-                        string previousTitle = owner.Title;
-                        string? previousProject = owner.ProjectId;
-                        owner.Messages.Add(result);
-                        localCheckpoint = owner.Messages.Any(m => m.IsStreaming && m.TextGenerationId != null);
-                        try
+                        DateTime? committed = HistoryStore.SaveStoryboardExport(
+                            owner, exportCheckpoint, result, localCheckpoint, CanCommitExport);
+                        if (!committed.HasValue) throw new StoryMediaException("story_export_history_unavailable");
+                        if (OwnsStoryVisit())
                         {
-                            PrepareConversationAttribution(owner);
-                            RequireStoryOperation();
-                            saved = HistoryStore.Save(owner, localCheckpoint);
-                        }
-                        finally
-                        {
-                            if (!saved)
-                            {
-                                owner.Messages.Remove(result);
-                                owner.Title = previousTitle;
-                                owner.ProjectId = previousProject;
-                            }
+                            owner.Messages.Add(result);
+                            owner.UpdatedUtc = committed.Value;
+                            attached = true;
                         }
                     }
-                    if (!saved) throw new StoryMediaException("story_export_history_unavailable");
-                    if (OwnsStoryVisit())
+                    if (attached && OwnsStoryVisit())
                     {
                         try { MessageAdded?.Invoke(result); }
                         catch (Exception) { } // The exact movie was already checkpointed.
                     }
-                    if (!localCheckpoint && OwnsStoryVisit())
+                    if (attached && !localCheckpoint && OwnsStoryVisit())
                         ConversationPersisted?.Invoke();
                     return;
                 }

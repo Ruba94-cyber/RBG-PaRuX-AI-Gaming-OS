@@ -187,6 +187,37 @@ public sealed class ChatStoryExportSelectionTests : IDisposable
         Assert.False(ChatCharacterReferencePolicy.MatchesStoryExportSelection(fixture.Chat, fixture.Board, manifest, ImageLimit, range));
     }
 
+    [Theory]
+    [InlineData("incomplete request")]
+    [InlineData("unconfirmed reply")]
+    [InlineData("same revision on another scope")]
+    public async Task Current_export_never_backtracks_after_a_later_attempt_in_a_reopened_chat(string interruption)
+    {
+        var original = await Story(exact: true);
+        var reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(original.Chat))!;
+        var board = ChatCharacterReferencePolicy.ReadStoryboard(reopened)!;
+        var manifest = await ChatCharacterReferencePolicy.BuildClipManifestAsync(reopened, ImageLimit,
+            _root.FullName, default, exactLiveHandoff: true);
+        Assert.True(ChatCharacterReferencePolicy.MatchesStoryExportSelection(reopened, board, manifest, ImageLimit,
+            exactLiveHandoff: true));
+        Assert.Equal(original.Manifest.Clips, manifest.Clips);
+        var scene = board.Scenes[0];
+        var request = Add(reopened, ChatCharacterReferencePolicy.Video, scene.Motion, scene: scene.RevisionId);
+        request.CharacterStoryScopeId = interruption == "same revision on another scope" ? Guid.NewGuid().ToString("N") : board.ScopeId;
+        if (interruption == "unconfirmed reply")
+        {
+            var reply = Add(reopened, ChatCharacterReferencePolicy.VideoRender, "Unconfirmed", role: "assistant", scene: scene.RevisionId);
+            reply.CharacterStoryScopeId = board.ScopeId;
+            reply.MediaJobState = ChatMediaJobReconciler.StoryboardUnconfirmed;
+        }
+        Assert.False(ChatCharacterReferencePolicy.MatchesStoryExportSelection(reopened, board, manifest, ImageLimit,
+            exactLiveHandoff: true));
+        var error = await Assert.ThrowsAsync<ChatCharacterReferencePolicy.StoryClipCheckException>(() =>
+            ChatCharacterReferencePolicy.BuildClipManifestAsync(reopened, ImageLimit, _root.FullName, default, exactLiveHandoff: true));
+        Assert.Equal(("missing", 1), (error.Code, error.Order));
+        Assert.All(original.Clips, clip => Assert.True(File.Exists(clip.Clip.LocalPath)));
+    }
+
     [Fact]
     public void Desktop_passes_the_range_only_to_the_existing_silent_route_after_verification()
     {
@@ -204,7 +235,8 @@ public sealed class ChatStoryExportSelectionTests : IDisposable
         int end = view.IndexOf("internal async Task ProvisionStoryRuntimeFromPickerAsync", start, StringComparison.Ordinal);
         string verify = view[start..end];
         Assert.Contains("cts.Token, reviewedScene?.RevisionId, exportRange", verify);
-        Assert.Contains("MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit, exportRange)", verify);
+        Assert.Contains("owner, reviewedBoard, manifest, CharacterImageLimit, exportRange, exactLiveHandoff: true", verify);
+        Assert.Contains("cts.Token, reviewedScene?.RevisionId, exportRange, exactLiveHandoff: assemble", verify);
         Assert.Contains("movie = await StoryMediaClient.AssembleAsync(selection, cts.Token)", verify);
         Assert.DoesNotContain("StoryMediaClient.ProvisionRuntimeAsync", verify);
         Assert.DoesNotContain("SendCharacterTurnAsync", verify);
@@ -223,10 +255,10 @@ public sealed class ChatStoryExportSelectionTests : IDisposable
         Assert.True(begin >= 0);
         int start = view.IndexOf("var reviewedBoard = ", begin, StringComparison.Ordinal);
         int manifest = view.IndexOf("BuildClipManifestAsync", begin, StringComparison.Ordinal);
-        int guard = view.IndexOf("MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit)", begin, StringComparison.Ordinal);
+        int guard = view.IndexOf("MatchesStoryExportSelection(", begin, StringComparison.Ordinal);
         int narrated = view.IndexOf("movie = await StoryMediaClient.AssembleNarratedAsync(", begin, StringComparison.Ordinal);
         int silent = view.IndexOf("movie = await StoryMediaClient.AssembleAsync(", begin, StringComparison.Ordinal);
-        int attach = view.IndexOf("owner.Messages.Add(result);", silent, StringComparison.Ordinal);
+        int attach = view.IndexOf("HistoryStore.SaveStoryboardExport(", silent, StringComparison.Ordinal);
         Assert.True(start > begin && manifest > start && guard > manifest && narrated > guard && silent > narrated && attach > silent);
         Assert.True(view.LastIndexOf("CheckExportSelection();", narrated, StringComparison.Ordinal) > guard);
         Assert.True(view.LastIndexOf("CheckExportSelection();", silent, StringComparison.Ordinal) > narrated);
@@ -248,17 +280,37 @@ public sealed class ChatStoryExportSelectionTests : IDisposable
         Assert.Contains("ConversationRevision == ownerVisit", method);
         Assert.Contains("ConversationChanged += RetireReport;", method);
         Assert.Contains("gaming.StateChanged += RetireReportForGaming;", method);
-        int checkpoint = method.IndexOf("owner.Messages.Add(result);", StringComparison.Ordinal);
+        int checkpoint = method.IndexOf("CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true)", StringComparison.Ordinal);
+        int send = method.IndexOf("await StoryMediaClient.AssembleAsync", StringComparison.Ordinal);
+        int commit = method.IndexOf("HistoryStore.SaveStoryboardExport(", StringComparison.Ordinal);
+        int publication = method.IndexOf("owner.Messages.Add(result);", commit, StringComparison.Ordinal);
         int confirmation = method.IndexOf("MessageAdded?.Invoke(result);", StringComparison.Ordinal);
-        Assert.True(checkpoint >= 0 && confirmation > checkpoint);
-        Assert.Contains("HistoryStore.Save(owner, localCheckpoint)", method[checkpoint..confirmation]);
-        Assert.Contains("IsStreaming && m.TextGenerationId != null", method[checkpoint..confirmation]);
-        Assert.Contains("PrepareConversationAttribution(owner);", method[checkpoint..confirmation]);
-        Assert.Contains("owner.Messages.Remove(result);", method[checkpoint..confirmation]);
-        Assert.Contains("owner.Title = previousTitle", method[checkpoint..confirmation]);
-        Assert.Contains("owner.ProjectId = previousProject", method[checkpoint..confirmation]);
-        Assert.Contains("if (!localCheckpoint && OwnsStoryVisit())", method[confirmation..]);
-        Assert.Contains("if (!saved) throw", method[checkpoint..confirmation]);
+        Assert.True(checkpoint >= 0 && send > checkpoint && commit > send && publication > commit && confirmation > publication);
+        Assert.Contains("HistoryStore.MatchesNamedStoryboardEditableHistory(owner, exportCheckpoint)", method[checkpoint..send]);
+        Assert.Contains("CanCommitExport", method[commit..publication]);
+        Assert.Contains("if (!committed.HasValue) throw", method[commit..publication]);
+        Assert.Contains("if (attached && !localCheckpoint && OwnsStoryVisit())", method[confirmation..]);
+        Assert.DoesNotContain("HistoryStore.Save(owner, localCheckpoint)", method[send..confirmation]);
+    }
+
+    [Fact]
+    public void Montage_checkpoint_reserves_the_saved_predecessor_and_rechecks_ownership_before_commit()
+    {
+        const string relative = "src/PaRuX.App/Services/HistoryStore.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, relative)))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, relative));
+        string store = view.Split("internal static DateTime? SaveStoryboardExport", StringSplitOptions.None)[1]
+            .Split("internal sealed record TrackedStoryboardClipCommit", StringSplitOptions.None)[0];
+        Assert.Contains("MatchesNamedStoryboardEditableHistory(owner, checkpoint)", store);
+        Assert.Contains("CloneConversation(owner)", store);
+        Assert.Contains("candidate.Messages.Add(result);", store);
+        Assert.Contains("SaveCore(candidate, localCheckpoint, checkpoint,", store);
+        Assert.Contains("ownsSelection() && MatchesStoryboardEditableHistory(staged, durable, stagedSuffix: 1)", store);
+        Assert.Contains("retainSupersededPath: false, confirmExactWrite: ownsSelection", store);
+        Assert.DoesNotContain("owner.Messages.Add(result);", store);
     }
 
     private sealed record Fixture(Conversation Chat, ChatCharacterReferencePolicy.Storyboard Board,
@@ -267,7 +319,7 @@ public sealed class ChatStoryExportSelectionTests : IDisposable
     private bool Current(Fixture fixture) =>
         ChatCharacterReferencePolicy.MatchesStoryExportSelection(fixture.Chat, fixture.Board, fixture.Manifest, ImageLimit);
 
-    private async Task<Fixture> Story()
+    private async Task<Fixture> Story(bool exact = false)
     {
         var chat = new Conversation();
         var pin = Image();
@@ -275,9 +327,11 @@ public sealed class ChatStoryExportSelectionTests : IDisposable
         Add(chat, ChatCharacterReferencePolicy.StoryStart, "Local fixture");
         var first = Add(chat, ChatCharacterReferencePolicy.StoryScene, "First | Still | Motion").MessageId!;
         var second = Add(chat, ChatCharacterReferencePolicy.StoryScene, "Second | Dawn | Walk").MessageId!;
-        var clips = new[] { MakeClip(chat, first, pin, 1), MakeClip(chat, second, pin, 2) };
         var board = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
-        var manifest = await ChatCharacterReferencePolicy.BuildClipManifestAsync(chat, ImageLimit, _root.FullName, default);
+        var clips = new[] { MakeClip(chat, first, pin, 1, exact ? board : null),
+            MakeClip(chat, second, pin, 2, exact ? board : null) };
+        var manifest = await ChatCharacterReferencePolicy.BuildClipManifestAsync(chat, ImageLimit, _root.FullName, default,
+            exactLiveHandoff: exact);
         return new(chat, board, manifest, clips);
     }
 
@@ -303,23 +357,29 @@ public sealed class ChatStoryExportSelectionTests : IDisposable
         return new() { LocalPath = path, FileName = "fixture.png", MediaType = "image/png", SizeBytes = bytes.Length };
     }
 
-    private (ChatMessage, ChatAttachment) MakeClip(Conversation chat, string revision, ChatAttachment pin, byte suffix)
+    private (ChatMessage, ChatAttachment) MakeClip(Conversation chat, string revision, ChatAttachment pin, byte suffix,
+        ChatCharacterReferencePolicy.Storyboard? exact = null)
     {
         var still = Image();
-        Add(chat, ChatCharacterReferencePolicy.Edit, "Still", pin, StartDigest, scene: revision);
+        var scene = exact?.Scenes.Single(item => item.RevisionId == revision);
+        Add(chat, ChatCharacterReferencePolicy.Edit, scene?.Still ?? "Still", pin, StartDigest, scene: revision)
+            .CharacterStoryScopeId = exact?.ScopeId;
         var rendered = Add(chat, ChatCharacterReferencePolicy.Render, "Rendered", digest: StartDigest,
             role: "assistant", scene: revision);
+        rendered.CharacterStoryScopeId = exact?.ScopeId;
         ChatMediaJobReconciler.BeginStep(rendered, "edit", chainVideoPending: false);
         ChatMediaJobReconciler.SetJobId(rendered, Guid.NewGuid().ToString("N"));
         ChatMediaJobReconciler.ApplyCompleted(rendered, still, rendered.MediaJobId!, "scene");
 
-        Add(chat, ChatCharacterReferencePolicy.Video, "Motion", still, StartDigest, scene: revision);
+        Add(chat, ChatCharacterReferencePolicy.Video, scene?.Motion ?? "Motion", still, StartDigest, scene: revision)
+            .CharacterStoryScopeId = exact?.ScopeId;
         byte[] bytes = [0, 0, 0, 12, 102, 116, 121, 112, 105, 115, 111, suffix];
         string path = Path.Combine(_root.FullName, Guid.NewGuid().ToString("N") + ".mp4");
         File.WriteAllBytes(path, bytes);
         var clip = new ChatAttachment { LocalPath = path, FileName = "fixture.mp4", MediaType = "video/mp4", SizeBytes = bytes.Length };
         var reply = Add(chat, ChatCharacterReferencePolicy.VideoRender, "Clip",
             digest: Convert.ToHexString(SHA256.HashData(bytes)), role: "assistant", scene: revision);
+        reply.CharacterStoryScopeId = exact?.ScopeId;
         ChatMediaJobReconciler.BeginStep(reply, "video", chainVideoPending: false);
         ChatMediaJobReconciler.SetJobId(reply, Guid.NewGuid().ToString("N"));
         ChatMediaJobReconciler.ApplyCompleted(reply, clip, reply.MediaJobId!, "scene");

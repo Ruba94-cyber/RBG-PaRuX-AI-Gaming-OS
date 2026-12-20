@@ -529,6 +529,23 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             return saved ? new(rows.AsReadOnly(), staged.UpdatedUtc) : null;
         }
 
+        internal static DateTime? SaveStoryboardExport(Conversation owner, NamedStoryboardCheckpoint checkpoint,
+            ChatMessage result, bool localCheckpoint, Func<bool> ownsSelection)
+        {
+            if (!ownsSelection() || !MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                || result.Role != "assistant" || result.CharacterReferenceAction != ChatCharacterReferencePolicy.StorySummary
+                || !ChatCharacterReferencePolicy.IsOwnedBy(owner, result)
+                || result.Attachments is not [{ MediaType: "video/mp4", SizeBytes: > 0 }]
+                || CloneConversation(owner) is not { } candidate) return null;
+            candidate.Messages.Add(result);
+            // The movie is not a new conversation and cannot replace a newer saved
+            // branch, changed narration, or later scene attempt in another copy.
+            return SaveCore(candidate, localCheckpoint, checkpoint,
+                (staged, durable) => ownsSelection() && MatchesStoryboardEditableHistory(staged, durable, stagedSuffix: 1),
+                retainSupersededPath: false, confirmExactWrite: ownsSelection)
+                ? candidate.UpdatedUtc : null;
+        }
+
         internal sealed record TrackedStoryboardClipCommit(ChatMessage Reply, DateTime UpdatedUtc);
 
         // Completion is staged on a copy. The guarded writer compares the exact
