@@ -1,3 +1,4 @@
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -50,6 +51,42 @@ public sealed class TextStoryboardDiscussionClientTests
     {
         using var response = Body("{}", code);
         Assert.Null(await TextStoryboardDiscussionClient.ReadExactReplyAsync(response, Request(), default));
+    }
+
+    [Theory]
+    [InlineData("content range", false)]
+    [InlineData("malformed range", false)]
+    [InlineData("short declared length", false)]
+    [InlineData("long declared length", false)]
+    [InlineData("multiple lengths", false)]
+    [InlineData("invalid length", false)]
+    [InlineData("matching length", true)]
+    [InlineData("absent length", true)]
+    public async Task Exact_scene_reply_requires_a_whole_body(string framing, bool accepted)
+    {
+        var request = Request();
+        var exact = new StoryboardDiscussionResponse(request.RequestId, request.Identity, request.RequestSha256(),
+            "Use the same lamp again.", "reviewed.gguf", "text-cuda", "reviewed_resident_standard");
+        string body = JsonSerializer.Serialize(exact, Json);
+        using HttpResponseMessage response = framing == "absent length"
+            ? new(HttpStatusCode.OK) { Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes(body))) }
+            : Body(body);
+        response.Content.Headers.ContentType = new("application/json");
+        var headers = response.Content.Headers;
+        int bytes = Encoding.UTF8.GetByteCount(body);
+        switch (framing)
+        {
+            case "content range": Assert.True(headers.TryAddWithoutValidation("Content-Range", "bytes 0-127/128")); break;
+            case "malformed range": Assert.True(headers.TryAddWithoutValidation("Content-Range", "invalid")); break;
+            case "short declared length": headers.ContentLength = bytes - 1; break;
+            case "long declared length": headers.ContentLength = bytes + 1; break;
+            case "multiple lengths":
+                Assert.True(headers.TryAddWithoutValidation("Content-Length", new[] { bytes.ToString(), bytes.ToString() })); break;
+            case "invalid length": Assert.True(headers.TryAddWithoutValidation("Content-Length", "invalid")); break;
+            case "matching length": headers.ContentLength = bytes; break;
+        }
+
+        Assert.Equal(accepted ? exact : null, await TextStoryboardDiscussionClient.ReadExactReplyAsync(response, request, default));
     }
 
     [Fact]

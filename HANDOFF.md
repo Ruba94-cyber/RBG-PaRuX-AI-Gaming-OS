@@ -1,3 +1,9 @@
+## 2026-12-20 — Require a whole reply for saved-scene discussion
+
+Actual linked Desktop storyboard discussion receipt and contracts passed 13/13 versus 7/13 on the exact original baseline. Valid and malformed range declarations, contradictory lengths, duplicate lengths and malformed lengths cannot certify an otherwise matching reply; complete bounded replies still work with or without a matching Content-Length. No real HTTP socket, Core, inference or Windows run.
+
+Base `49960f2`.
+
 ## 2026-12-20 — Accept the Go Ollama client's empty Generate template
 
 Actual linked Ollama request translation and focused xUnit passed 36/36 versus 35/36 on the exact original baseline. The [official Go GenerateRequest](https://github.com/ollama/ollama/blob/main/api/types.go#L2288-L2298) serializes an empty template by default, which previously refused an ordinary nonempty prompt. An empty template now translates exactly like omission, while whitespace, nonempty and malformed templates remain refused; Chat does not gain a template field. No live SDK, model, HTTP server or Windows was run.

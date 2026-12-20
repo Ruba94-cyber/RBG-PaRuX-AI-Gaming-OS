@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Net.Http;
 using System.Text.Json;
@@ -23,14 +24,25 @@ internal static partial class TextStoryboardDiscussionClient
     internal static async Task<StoryboardDiscussionResponse?> ReadExactReplyAsync(
         HttpResponseMessage response, StoryboardDiscussionRequest input, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         if (response.StatusCode != System.Net.HttpStatusCode.OK || response.Content.Headers.ContentType?.MediaType != "application/json"
-            || response.Content.Headers.ContentLength is > MaximumResponseBytes) return null;
+            || response.Content.Headers.NonValidated.Contains("Content-Range")
+            || response.Headers.NonValidated.Contains("Content-Range")) return null;
+        long? expectedBytes = null;
+        if (response.Content.Headers.NonValidated.TryGetValues("Content-Length", out var lengths))
+        {
+            if (lengths.Count != 1
+                || !long.TryParse(lengths.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out long declared)
+                || declared is <= 0 or > MaximumResponseBytes) return null;
+            expectedBytes = declared;
+        }
         try
         {
             await using Stream stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             var bytes = new byte[MaximumResponseBytes + 1];
             int read = await stream.ReadAtLeastAsync(bytes, bytes.Length, false, ct).ConfigureAwait(false);
-            if (read is 0 or > MaximumResponseBytes) return null;
+            ct.ThrowIfCancellationRequested();
+            if (read is 0 or > MaximumResponseBytes || (expectedBytes is long length && length != read)) return null;
             var reply = JsonSerializer.Deserialize<StoryboardDiscussionResponse>(bytes.AsSpan(0, read), Wire);
             ct.ThrowIfCancellationRequested();
             return reply is not null && reply.RequestId == input.RequestId && reply.Identity == input.Identity
