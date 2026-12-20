@@ -3980,6 +3980,16 @@ namespace PaRuX.Views
                     "Apre una revisione locale della vignetta selezionata. L’invio non salva né genera nulla."));
                 return;
             }
+            if (StoryboardStillComparison.Parse(text) is { PreviewReference: true } referencePreview)
+            {
+                bool local = referencePreview.Second > 0 && !ChatSession.Current.Conversation.IsIncognito
+                    && _pendingAttachments.Count == 0;
+                SetRoutePreview(local ? T("Pinned reference preview · local", "Anteprima riferimento fissato · locale")
+                    : T("Reference preview unavailable", "Anteprima riferimento non disponibile"));
+                ToolTipService.SetToolTip(RoutePill, T("Reviews one saved image without changing the active reference.",
+                    "Mostra un’immagine salvata senza cambiare il riferimento attivo."));
+                return;
+            }
             if (ChatCharacterReferencePolicy.StoryPreviousClipPreviewNumber(text) is { } previousScene)
             {
                 bool local = previousScene is >= 1 and <= 12 && !ChatSession.Current.Conversation.IsIncognito
@@ -4245,6 +4255,18 @@ namespace PaRuX.Views
                 else
                     ShowTransientStatus(T("That panel needs the current saved comic and a storyboard with room on the same pinned character.",
                         "Per usare quella vignetta servono il fumetto salvato corrente e uno storyboard con spazio per lo stesso personaggio fissato."));
+                return;
+            }
+            if (StoryboardStillComparison.Parse(slash.stripped) is { PreviewReference: true } referencePreview)
+            {
+                if (owner.IsIncognito || _pendingAttachments.Count != 0 || slash.skillId is not null)
+                    ShowTransientStatus(T("Preview the reference in its saved chat, without attachments or a one-time skill.",
+                        "Apri il riferimento nella sua chat salvata, senza allegati o competenze temporanee."));
+                else if (referencePreview.Second == 0)
+                    ShowTransientStatus(T("Say Preview pinned character reference, followed by its number.",
+                        "Scrivi Mostra l’anteprima del riferimento fissato, poi il numero e del personaggio."));
+                else
+                    _ = CompareRecordedStoryboardStillsAsync(owner, referencePreview, text);
                 return;
             }
             if (StoryboardStillComparison.Parse(slash.stripped) is { } stillPair)

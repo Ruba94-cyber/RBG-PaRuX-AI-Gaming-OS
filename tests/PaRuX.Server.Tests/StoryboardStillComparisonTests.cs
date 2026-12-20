@@ -117,6 +117,94 @@ public sealed class StoryboardStillComparisonTests
         finally { root.Delete(recursive: true); }
     }
 
+    [Theory]
+    [InlineData("Preview pinned character reference 2.", 2)]
+    [InlineData("Mostra l’anteprima del riferimento fissato 3 del personaggio!", 3)]
+    [InlineData("Mostra l'anteprima del riferimento fissato 1 del personaggio", 1)]
+    [InlineData("Preview pinned character reference 4", 0)]
+    [InlineData("Preview pinned character reference 01", 0)]
+    [InlineData("Preview pinned character reference", 0)]
+    [InlineData("Preview pinned character reference 2 and publish", 0)]
+    [InlineData("Preview pinned character reference 2\n", 0)]
+    [InlineData("Preview pinned character reference 2?", -1)]
+    [InlineData("Why preview pinned character reference 2", -1)]
+    public void Explicit_numbered_reference_preview_is_local_without_consuming_ordinary_questions(string command, int slot)
+    {
+        var selection = StoryboardStillComparison.Parse(command);
+        Assert.Equal(slot < 0 ? null : new StoryboardStillComparison.Selection(0, slot,
+            PreviewOnly: true, PreviewReference: true), selection);
+    }
+
+    [Fact]
+    public async Task Reviews_inactive_reference_bytes_from_saved_chat_without_a_storyboard_or_switch()
+    {
+        var root = Directory.CreateTempSubdirectory("parux-pinned-preview-");
+        try
+        {
+            var owner = new Conversation();
+            string selectedPath = Path.Combine(root.FullName, Guid.NewGuid().ToString("N") + ".png");
+            await File.WriteAllBytesAsync(selectedPath, Png);
+            var active = new ChatAttachment { LocalPath = Path.Combine(root.FullName, Guid.NewGuid().ToString("N") + ".png"),
+                FileName = "active.png", SizeBytes = Png.Length };
+            var selected = new ChatAttachment { LocalPath = selectedPath, FileName = "second.png", SizeBytes = Png.Length };
+            var pin = Row(owner, Pin, "Reference set");
+            pin.Attachments = [active, selected];
+            pin.CharacterReferenceIndex = 1;
+            pin.CharacterReferenceDigest = PinDigest;
+            pin.CharacterReferenceDigests = [PinDigest, Digest(Png)];
+            owner.Messages.Add(pin);
+            var selection = new StoryboardStillComparison.Selection(0, 2, PreviewOnly: true, PreviewReference: true);
+            Conversation Saved() => System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+                System.Text.Json.JsonSerializer.Serialize(owner))!;
+            var review = Assert.IsType<StoryboardStillComparison.Pair>(StoryboardStillComparison.Capture(owner, selection, Limit));
+            Assert.Equal(selected.Id, review.First.Id);
+            Assert.Equal(Digest(Png), review.First.Sha256);
+            Assert.Null(review.Second);
+            Assert.True(StoryboardStillComparison.MatchesSavedReferencePreview(owner, Saved(), selection, Limit, review));
+            Assert.False(StoryboardStillComparison.MatchesSavedReferencePreview(owner, null, selection, Limit, review));
+            var changed = Saved();
+            changed.Messages[0].Attachments[1].LocalPath = active.LocalPath;
+            Assert.False(StoryboardStillComparison.MatchesSavedReferencePreview(owner, changed, selection, Limit, review));
+            Assert.Equal(Png, await StoryboardStillComparison.ReadVerifiedAsync(review.First, root.FullName, root.FullName, default));
+            byte[] replacement = (byte[])Png.Clone();
+            replacement[^1] ^= 1;
+            await File.WriteAllBytesAsync(selectedPath, replacement);
+            Assert.Null(await StoryboardStillComparison.ReadVerifiedAsync(review.First, root.FullName, root.FullName, default));
+            Assert.Equal(1, pin.CharacterReferenceIndex);
+            Assert.Single(owner.Messages);
+
+            owner.IsIncognito = true;
+            Assert.Null(StoryboardStillComparison.Capture(owner, selection, Limit));
+            owner.IsIncognito = false;
+            owner.Messages.Add(new ChatMessage { MessageId = pin.MessageId!.ToUpperInvariant() });
+            Assert.Null(StoryboardStillComparison.Capture(owner, selection, Limit));
+            owner.Messages.RemoveAt(1);
+            owner.Messages.Add(Row(new Conversation(), Clear, "Foreign event"));
+            Assert.Null(StoryboardStillComparison.Capture(owner, selection, Limit));
+            owner.Messages.RemoveAt(1);
+            owner.Messages.Add(Row(owner, Clear, "Cleared"));
+            Assert.Null(StoryboardStillComparison.Capture(owner, selection, Limit));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void Reference_review_checks_the_same_read_only_saved_row_before_opening()
+    {
+        string composer = ReadFile("Views", "ChatView.xaml.cs");
+        int begin = composer.IndexOf("PreviewReference: true } referencePreview", StringComparison.Ordinal);
+        Assert.Contains("Pinned reference preview", composer[begin..]);
+        Assert.Contains("CompareRecordedStoryboardStillsAsync(owner, referencePreview, text)", composer);
+        string view = ReadFile("Views", "ChatView.StoryboardStillComparison.cs");
+        Assert.Contains("HistoryStore.CaptureNamedStoryboardCheckpoint(accepted.ChatId, readOnly: true)", view);
+        Assert.Contains("savedIdentity != checkpoint.Identity", view);
+        Assert.Contains("ChatCharacterReferencePolicy.Pin or ChatCharacterReferencePolicy.Clear", view);
+        Assert.Contains("!await MatchesSavedReferenceAsync() || !Current()", view);
+        Assert.Contains("StoryboardStillComparison.Parse(composed) is { PreviewReference: true }",
+            ReadFile("Services", "ChatSession.DictationAdmission.cs"));
+        Assert.Contains("Preview pinned character reference 1", ReadFile("Services", "ChatSession.cs"));
+    }
+
     [Fact]
     public void Composer_uses_exact_pair_before_send_and_does_not_persist_or_export()
     {

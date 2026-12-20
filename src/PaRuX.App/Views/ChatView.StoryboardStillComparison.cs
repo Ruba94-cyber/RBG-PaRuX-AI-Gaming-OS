@@ -29,7 +29,9 @@ public sealed partial class ChatView
         var accepted = StoryboardStillComparison.Capture(owner, selection, limit);
         if (accepted is null)
         {
-            ShowTransientStatus(selection.PreviewOnly
+            ShowTransientStatus(selection.PreviewReference
+                ? T("That numbered reference is unavailable in this chat.", "Quel riferimento numerato non è disponibile in questa chat.")
+                : selection.PreviewOnly
                 ? T("This scene needs a recorded local PNG still to preview.",
                     "Per l’anteprima serve un’immagine PNG locale registrata per questa scena.")
                 : selection.WithPinnedReference
@@ -43,6 +45,19 @@ public sealed partial class ChatView
         using var lifetime = new CancellationTokenSource();
         CancellationToken token = lifetime.Token;
         ContentDialog? dialog = null;
+        HistoryStore.NamedStoryboardRowIdentity? savedIdentity = null;
+        async Task<bool> MatchesSavedReferenceAsync()
+        {
+            if (!selection.PreviewReference) return true;
+            if (!Current()) return false;
+            var checkpoint = await Task.Run(() => HistoryStore.CaptureNamedStoryboardCheckpoint(accepted.ChatId, readOnly: true));
+            if (!Current() || checkpoint is null || (savedIdentity is not null && savedIdentity != checkpoint.Identity)
+                || !StoryboardStillComparison.MatchesSavedReferencePreview(owner, checkpoint.Conversation, selection, limit, accepted))
+                return false;
+            savedIdentity = checkpoint.Identity;
+            return true;
+        }
+
         bool Current()
         {
             try
@@ -71,6 +86,11 @@ public sealed partial class ChatView
         void StoryChanged(ChatMessage change)
         {
             if (change.CharacterReferenceAction is null) return;
+            if (selection.PreviewReference && change.CharacterReferenceAction is ChatCharacterReferencePolicy.Pin or ChatCharacterReferencePolicy.Clear)
+            {
+                visit.Retire();
+                return;
+            }
             void Check() { if (!Current()) visit.Retire(); }
             if (DispatcherQueue.HasThreadAccess) Check();
             else DispatcherQueue.TryEnqueue(Check);
@@ -91,6 +111,12 @@ public sealed partial class ChatView
         try
         {
             if (!Current()) return;
+            if (!await MatchesSavedReferenceAsync())
+            {
+                if (Current()) ShowTransientStatus(T("The saved reference could not be confirmed.",
+                    "Non è stato possibile confermare il riferimento salvato."));
+                return;
+            }
             var first = await StoryboardStillComparison.ReadVerifiedAsync(accepted.First, AppPaths.AttachmentsDir,
                 AppPaths.GeneratedImagesDir, token);
             if (!Current()) return;
@@ -100,7 +126,9 @@ public sealed partial class ChatView
             if (!Current()) return;
             if (first is null || (accepted.Second is not null && second is null))
             {
-                ShowTransientStatus(selection.PreviewOnly
+                ShowTransientStatus(selection.PreviewReference
+                    ? T("The exact local reference could not be verified.", "Non è stato possibile verificare il riferimento locale esatto.")
+                    : selection.PreviewOnly
                     ? T("The exact local still could not be verified. No preview was opened.",
                         "Non è stato possibile verificare l’immagine locale esatta. Nessuna anteprima aperta.")
                     : T("Both exact local stills could not be verified. No comparison was opened.",
@@ -121,7 +149,10 @@ public sealed partial class ChatView
             var body = new StackPanel { Spacing = 8 };
             body.Children.Add(new TextBlock
             {
-                Text = selection.PreviewOnly
+                Text = selection.PreviewReference
+                    ? T("Viewing this exact saved reference. The active reference was not changed.",
+                        "Stai visualizzando il riferimento salvato. Il riferimento attivo non è cambiato.")
+                    : selection.PreviewOnly
                     ? T("Viewing the exact recorded image for this scene. No image was generated or changed.",
                         "Stai visualizzando l’immagine registrata per questa scena. Nessuna immagine è stata generata o modificata.")
                     : accepted.First.IsReference
@@ -134,7 +165,9 @@ public sealed partial class ChatView
             body.Children.Add(images);
             dialog = new ContentDialog
             {
-                XamlRoot = root, Title = selection.PreviewOnly
+                XamlRoot = root, Title = selection.PreviewReference
+                    ? T("Preview pinned reference", "Anteprima riferimento fissato")
+                    : selection.PreviewOnly
                     ? T("Preview storyboard still", "Anteprima immagine dello storyboard")
                     : accepted.First.IsReference
                     ? T("Compare reference and storyboard scene", "Confronta riferimento e scena dello storyboard")
@@ -142,10 +175,11 @@ public sealed partial class ChatView
                 Content = new ScrollViewer { Content = body, MaxHeight = 480 },
                 CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close
             };
-            AutomationProperties.SetAutomationId(dialog, selection.PreviewOnly
+            AutomationProperties.SetAutomationId(dialog, selection.PreviewReference ? "Chat_PinnedReferencePreview" : selection.PreviewOnly
                 ? "Chat_StoryboardStillPreview" : "Chat_StoryboardStillComparison");
-            if (!Current()) return;
+            if (!Current() || !await MatchesSavedReferenceAsync() || !Current()) return;
             await dialog.ShowAsync();
+            if (selection.PreviewReference && (!OwnsUnchangedDraft() || !await MatchesSavedReferenceAsync())) return;
             if (OwnsUnchangedDraft())
             {
                 ChatDraftCoordinator.Current.ClearDraft(owner.Id);

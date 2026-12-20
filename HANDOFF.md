@@ -1,3 +1,9 @@
+## 2026-12-20 — Preview exact numbered pinned references from ordinary Chat
+
+Linked pure production guard, held synthetic image and saved-model JSON checks: 65 passed (53 inherited); no new persistence or sync/backup authority. Actual Windows, WinUI, native decoder, real HistoryStore SQLite route and GPU/ComfyUI: NOT RUN. Standalone historical MP4 digest recovery remains open.
+
+Integration range base `90a26b9`.
+
 ## 2026-12-20 — Bound the private Operator history to its exact visible session
 
 Controlled monotonic presentation checks: 7 passed. Exact Desktop callback stand-ins: 7 passed versus 1 on the unchanged base. Existing session status is read only while this modal is active; no renewal, store or permission change. Real account sessions and native WinUI/Windows: NOT RUN.

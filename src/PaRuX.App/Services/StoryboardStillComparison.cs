@@ -13,7 +13,8 @@ namespace PaRuX.Services;
 
 internal static class StoryboardStillComparison
 {
-    internal readonly record struct Selection(int First, int Second, bool WithPinnedReference = false, bool PreviewOnly = false);
+    internal readonly record struct Selection(int First, int Second, bool WithPinnedReference = false, bool PreviewOnly = false,
+        bool PreviewReference = false);
     internal sealed record Source(int Number, string Title, string Revision, string Id, string Name, string Path,
         string? JobId, long Size, string Sha256, bool IsReference = false, string MediaType = "image/png");
     internal sealed record Pair(string ChatId, string Scope, string? Activation, string PinId, int? PinIndex,
@@ -31,12 +32,26 @@ internal static class StoryboardStillComparison
         @"\A(?:compare the pinned character reference with storyboard scene (?<scene>[0-9]{1,2})|confronta il riferimento fissato del personaggio con la scena (?<scene>[0-9]{1,2}) dello storyboard)[.!]?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex ReferencePreviewCommand = new(
+        @"\A(?:preview pinned character reference (?<slot>[1-9][0-9]?)|mostra l['’]anteprima del riferimento fissato (?<slot>[1-9][0-9]?) del personaggio)[.!]?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     // Null means ordinary talk; a zero selection consumes a malformed explicit
     // visual command without forwarding it to a provider.
     internal static Selection? Parse(string? input)
     {
         string text = input?.Trim() ?? string.Empty;
         if (text.EndsWith('?')) return null;
+        if (StartsCommand(text, "preview pinned character reference")
+            || StartsCommand(text, "mostra l’anteprima del riferimento fissato")
+            || StartsCommand(text, "mostra l'anteprima del riferimento fissato"))
+        {
+            Match referencePreview = text.Length <= 130 && input?.IndexOfAny(['\r', '\n']) < 0
+                ? ReferencePreviewCommand.Match(text) : Match.Empty;
+            return new(0, referencePreview.Success && int.TryParse(referencePreview.Groups["slot"].Value, out int slot)
+                && slot <= MaximumReferenceSetCount ? slot : 0, PreviewOnly: true, PreviewReference: true);
+        }
+
         if (StartsCommand(text, "preview storyboard still")
             || ((StartsCommand(text, "mostra l’anteprima dell’immagine della scena")
                 || StartsCommand(text, "mostra l'anteprima dell'immagine della scena"))
@@ -75,6 +90,8 @@ internal static class StoryboardStillComparison
 
     internal static Pair? Capture(Conversation owner, Selection selection, long limit)
     {
+        if (selection.PreviewReference)
+            return CaptureReferencePreview(owner, selection, limit);
         if (owner.IsIncognito || selection.First == selection.Second
             || (selection.PreviewOnly && (selection.WithPinnedReference || selection.First != 0))
             || ReadStoryboard(owner) is not { ScopeId: { } scope } board
@@ -108,6 +125,33 @@ internal static class StoryboardStillComparison
                     job, still.SizeBytes, digest!) : null;
         }
     }
+
+    private static Pair? CaptureReferencePreview(Conversation owner, Selection selection, long limit)
+    {
+        if (owner.IsIncognito || !selection.PreviewOnly || selection.WithPinnedReference || selection.First != 0
+            || selection.Second is < 1 or > MaximumReferenceSetCount || owner.Messages.Count > 10_000
+            || !LocalStoryboardRenderArchive.IsCanonicalId(owner.Id)
+            || CurrentComicPin(owner) is not { MessageId: { } pinId, CharacterReferenceDigest: { } primary } pin
+            || !LocalStoryboardRenderArchive.IsCanonicalId(pinId) || !IsDigest(primary)
+            || !ReferenceEquals(pin, owner.Messages.LastOrDefault(message => message.CharacterReferenceAction is Pin or Clear))
+            || owner.Messages.Count(message => string.Equals(message.MessageId, pinId, StringComparison.OrdinalIgnoreCase)) != 1
+            || !ReadReferenceReview(owner, limit).Rows.Any(row => row.Number == selection.Second))
+            return null;
+
+        var image = pin.Attachments[selection.Second - 1];
+        string? digest = pin.CharacterReferenceDigests is { } digests ? digests[selection.Second - 1] : primary;
+        if (!IsDigest(digest) || !LocalStoryboardRenderArchive.IsCanonicalId(image.Id)
+            || SingleVideoStill([image], limit) is null || image.SizeBytes is <= 0 or > MaximumBytes)
+            return null;
+        var source = new Source(selection.Second, string.Empty, pinId, image.Id, image.FileName, image.LocalPath,
+            image.MediaJobId, image.SizeBytes, digest!, IsReference: true, MediaType: image.MediaType);
+        return new(owner.Id, string.Empty, null, pinId, pin.CharacterReferenceIndex, primary, source, null);
+    }
+
+    internal static bool MatchesSavedReferencePreview(Conversation owner, Conversation? saved,
+        Selection selection, long limit, Pair expected) =>
+        selection.PreviewReference && saved is not null && saved.Id == owner.Id
+        && expected == Capture(owner, selection, limit) && expected == Capture(saved, selection, limit);
 
     internal static async Task<byte[]?> ReadVerifiedAsync(Source selected, string attachmentsRoot, string generatedImagesRoot,
         CancellationToken ct)
