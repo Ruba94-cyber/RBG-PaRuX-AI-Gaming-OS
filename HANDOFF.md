@@ -1,3 +1,9 @@
+## 2026-12-20 — Validate reference benchmark delta shapes before crediting evidence
+
+Actual PowerShell reference SSE/accounting replay passed 121/121 versus 111/121 on the exact original production baseline; neighboring production competitive cell and winner gates passed 270/270. Non-object deltas, malformed reasoning and falsey malformed tool fields can no longer qualify exact comparative evidence. Shape-correct empty tool placeholders and otherwise valid visible text remain intact. No providers, inference, reference-device timing or Windows performance comparisons were run.
+
+Base `496558c`.
+
 ## 2026-12-20 — Keep draft removal controls on the current editor visit
 
 Actual linked WorkflowStepEditor, graph regression and exact removal/dependency/undo callback replay passed 44/44 versus 36/44 on the exact original production baseline. Retired controls can no longer remove or restore a draft step or focus an old dependency. Existing live controls retain the same edit and undo behavior, and no workflow save, queue, run or permission is introduced. Native WinUI and live workflow execution remain NOT RUN.

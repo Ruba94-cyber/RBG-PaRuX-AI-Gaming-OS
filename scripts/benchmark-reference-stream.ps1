@@ -218,7 +218,12 @@ function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
                 $missingCompletionId = $true
             }
         }
-        $delta = if (Has-Property $choice 'delta') { $choice.delta } else { $null }
+        $delta = $null
+        if (Has-Property $choice 'delta') { $delta = $choice.delta }
+        if ($null -ne $delta -and $delta -isnot [pscustomobject]) {
+            $outcome.invalidStream = $true
+            continue
+        }
         $content = if ((Has-Property $delta 'content') -and $delta.content -is [string]) { $delta.content } else { '' }
         if ((Has-Property $delta 'content') -and $null -ne $delta.content -and $delta.content -isnot [string]) {
             $outcome.invalidStream = $true
@@ -235,10 +240,22 @@ function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
         }
         $reasoning = $false
         foreach ($field in @('reasoning', 'reasoning_content', 'thinking')) {
-            if ((Has-Property $delta $field) -and $delta.$field) { $reasoning = $true }
+            if (-not (Has-Property $delta $field) -or $null -eq $delta.$field) { continue }
+            if ($delta.$field -isnot [string]) { $outcome.invalidStream = $true }
+            elseif ($delta.$field.Length -ne 0) { $reasoning = $true }
         }
-        $toolOutput = ((Has-Property $delta 'tool_calls') -and $delta.tool_calls) -or
-            ((Has-Property $delta 'function_call') -and $delta.function_call)
+        $toolOutput = $false
+        foreach ($field in @('tool_calls', 'function_call')) {
+            if (-not (Has-Property $delta $field) -or $null -eq $delta.$field) { continue }
+            $tool = $delta.$field
+            # Only shape-correct empty placeholders can witness absence.
+            # PowerShell truthiness alone accepts malformed false/zero values
+            # and even a single null array element as if no tool was reported.
+            if ($field -ceq 'tool_calls' -and $tool -is [array] -and $tool.Count -eq 0) { continue }
+            if ($field -ceq 'function_call' -and $tool -is [pscustomobject] -and
+                @($tool.PSObject.Properties).Count -eq 0) { continue }
+            $toolOutput = $true
+        }
         if ($content.Length -gt 0 -or $reasoning -or $toolOutput) {
             # A count/finish observed before more generated output is not the final
             # evidence; a new report must account for the longer reply itself.

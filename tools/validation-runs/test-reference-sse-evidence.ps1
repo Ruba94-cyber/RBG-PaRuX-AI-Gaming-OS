@@ -190,6 +190,30 @@ foreach ($case in $cases.GetEnumerator()) {
     Assert-Case ($r.invalidStream -and -not $sample.comparable -and
         $null -eq $sample.exactTokensPerSecond -and $sample.output -ceq 'sample') $case.Key
 }
+# Falsey values are not proof that hidden or tool output was absent.
+$badDeltaShapes = [ordered]@{
+    'numeric delta is not an omitted delta' = '0'
+    'array delta is not an omitted delta' = '[]'
+    'false reasoning is not empty text' = '{"reasoning":false}'
+    'numeric reasoning text is malformed' = '{"reasoning_content":0}'
+    'empty thinking object is not empty text' = '{"thinking":{}}'
+    'false tool calls is not an empty tool array' = '{"tool_calls":false}'
+    'null tool array member is not an empty tool array' = '{"tool_calls":[null]}'
+    'empty function name is not an empty function object' = '{"function_call":""}'
+    'empty function array is not an empty function object' = '{"function_call":[]}'
+}
+foreach ($case in $badDeltaShapes.GetEnumerator()) {
+    $stream = $visible + ('data: {"choices":[{"delta":' + $case.Value + '}]}' + "`n`n") + $stop + $usage + $done
+    $sample = Build-ReferenceSample (Observe $stream) ([System.Diagnostics.Stopwatch]::StartNew())
+    Assert-Case (-not $sample.comparable -and
+        $sample.inconclusiveReason -ceq 'provider stream did not contain unambiguous dispatched evidence' -and
+        $null -eq $sample.completionTokens -and $null -eq $sample.exactTokensPerSecond -and
+        $sample.output -ceq 'sample') $case.Key
+}
+$emptyShapes = 'data: {"choices":[{"delta":{"reasoning":"","reasoning_content":null,"thinking":"","tool_calls":[],"function_call":{}}}]}' + "`n`n"
+$sample = Build-ReferenceSample (Observe ($visible + $emptyShapes + $stop + $usage + $done)) ([System.Diagnostics.Stopwatch]::StartNew())
+Assert-Case ($sample.comparable -and -not $sample.reasoningObserved -and $sample.output -ceq 'sample') 'shape-correct empty optional fields remain compatible'
+
 $role = 'data: {"choices":[{"delta":{"role":"assistant","content":null,"refusal":"","audio":{}}}]}' + "`n`n"
 $sample = Build-ReferenceSample (Observe ($role + $visible + $stop + $usage + $done)) ([System.Diagnostics.Stopwatch]::StartNew())
 Assert-Case ($sample.comparable -and $sample.output -ceq 'sample') 'ordinary role delta and empty placeholders remain neutral'
