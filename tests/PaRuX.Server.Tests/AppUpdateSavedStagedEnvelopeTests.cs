@@ -164,6 +164,88 @@ public sealed class AppUpdateSavedStagedEnvelopeTests : IDisposable
         Assert.Equal(2, opened);
     }
 
+    [Theory]
+    [InlineData("recover", true, true)]
+    [InlineData("existing-exact", true, true)]
+    [InlineData("existing-different", false, true)]
+    [InlineData("competing-different", false, true)]
+    [InlineData("package-absent", false, false)]
+    [InlineData("package-different", false, false)]
+    [InlineData("retired-at-admission", false, false)]
+    [InlineData("retired-before-publication", false, false)]
+    [InlineData("readback-unavailable", false, true)]
+    public async Task Recover_uses_only_the_held_exact_package_and_never_replaces_any_cache_entry(
+        string scenario, bool expected, bool envelopePresent)
+    {
+        Directory.CreateDirectory(DirectoryPath);
+        string packagePath = Path.Combine(DirectoryPath, PackageName);
+        if (scenario != "package-absent")
+            await File.WriteAllBytesAsync(packagePath, scenario == "package-different" ? Package.Reverse().ToArray() : Package);
+        byte[] wrongEnvelope = Envelope.Reverse().ToArray();
+        if (scenario.StartsWith("existing-", StringComparison.Ordinal))
+            await File.WriteAllBytesAsync(PathToEnvelope, scenario == "existing-exact" ? Envelope : wrongEnvelope);
+
+        int scopeChecks = 0, packageOpens = 0, envelopeOpens = 0;
+        FileStream? heldPackage = null;
+        var manifest = new SignedAppUpdateManifest { Version = Target, PackageSizeBytes = Package.Length, PackageSha256 = PackageDigest };
+        Assert.Equal(expected, await AppUpdateClient.RecoverHeldStagedEnvelopeAsync(packagePath,
+            manifest, Envelope, Open, IsCurrent, default));
+
+        Assert.Equal(scenario == "retired-at-admission" ? 0 : 1, packageOpens);
+        if (heldPackage is not null) Assert.False(heldPackage.CanRead);
+        Assert.Equal(envelopePresent, File.Exists(PathToEnvelope));
+        if (envelopePresent)
+            Assert.Equal(scenario is "existing-different" or "competing-different" ? wrongEnvelope : Envelope,
+                await File.ReadAllBytesAsync(PathToEnvelope));
+        if (File.Exists(packagePath))
+            Assert.Equal(scenario == "package-different" ? Package.Reverse().ToArray() : Package, await File.ReadAllBytesAsync(packagePath));
+        Assert.DoesNotContain(Directory.GetFiles(DirectoryPath), file => Path.GetFileName(file).StartsWith(".pending-", StringComparison.Ordinal));
+
+        FileStream? Open(string name, CancellationToken _)
+        {
+            if (name == PackageName)
+            {
+                packageOpens++;
+                return File.Exists(packagePath) ? heldPackage = File.OpenRead(packagePath) : null;
+            }
+            Assert.Equal(EnvelopeName, name);
+            Assert.True(heldPackage?.CanRead);
+            envelopeOpens++;
+            if (scenario == "readback-unavailable" && envelopeOpens == 2) throw new IOException();
+            return File.Exists(PathToEnvelope) ? File.OpenRead(PathToEnvelope) : null;
+        }
+
+        bool IsCurrent()
+        {
+            scopeChecks++;
+            if (scenario == "competing-different" && scopeChecks == 4)
+                File.WriteAllBytes(PathToEnvelope, wrongEnvelope);
+            return scenario != "retired-at-admission"
+                && (scenario != "retired-before-publication" || scopeChecks < 4);
+        }
+    }
+
+    [Fact]
+    public async Task Cancellation_before_recovering_the_companion_never_creates_anything()
+    {
+        Directory.CreateDirectory(DirectoryPath);
+        string packagePath = Path.Combine(DirectoryPath, PackageName);
+        await File.WriteAllBytesAsync(packagePath, Package);
+        var manifest = new SignedAppUpdateManifest { Version = Target, PackageSizeBytes = Package.Length, PackageSha256 = PackageDigest };
+        using var cancel = new CancellationTokenSource();
+        int opened = 0;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => AppUpdateClient.RecoverHeldStagedEnvelopeAsync(
+            packagePath, manifest, Envelope, (leaf, _) =>
+            {
+                opened++;
+                Assert.Equal(PackageName, leaf);
+                cancel.Cancel();
+                return File.OpenRead(packagePath);
+            }, () => true, cancel.Token));
+        Assert.Equal(1, opened);
+        Assert.Equal(new[] { packagePath }, Directory.GetFiles(DirectoryPath));
+    }
+
     private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
     public void Dispose() => _root.Delete(recursive: true);
 }

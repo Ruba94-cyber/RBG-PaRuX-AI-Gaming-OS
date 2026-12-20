@@ -424,10 +424,9 @@ namespace PaRuX.Services
             }
         }
 
-        internal async Task<StagedMsiReviewState> CheckStagedUpdateAsync(AppReleaseStatus release, CancellationToken ct)
+        internal async Task<StagedMsiReviewState> CheckStagedUpdateAsync(AppReleaseStatus release, string? dataRoot, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            string? dataRoot = PaRuX.Contracts.PaRuXDataRoot.ReadResolvedPath();
             bool CurrentScope() => PaRuX.Contracts.PackageIdentity.AllowsInAppSelfUpdate
                 && !PaRuX.Contracts.CorporateMode.IsActive && dataRoot is not null
                 && string.Equals(dataRoot, PaRuX.Contracts.PaRuXDataRoot.ReadResolvedPath(), StringComparison.Ordinal);
@@ -581,7 +580,7 @@ namespace PaRuX.Services
                 .ConfigureAwait(false);
         }
 
-        internal static async Task<string> StageExactEnvelopeBytesAsync(string expectedDirectory, byte[] verifiedBytes, CancellationToken ct)
+        internal static async Task<string> StageExactEnvelopeBytesAsync(string expectedDirectory, byte[] verifiedBytes, CancellationToken ct, Action? checkBeforePublish = null)
         {
             ct.ThrowIfCancellationRequested();
             if (verifiedBytes.Length is 0 or > SignedAppUpdateVerifier.MaximumEnvelopeBytes)
@@ -591,7 +590,7 @@ namespace PaRuX.Services
             byte[] expected = verifiedBytes.AsSpan().ToArray();
             string finalPath = ExactEnvelopeCachePath(expectedDirectory, expected);
             return await ReuseOrStageVerifiedCacheFileAsync(finalPath,
-                (stream, token) => stream.WriteAsync(expected.AsMemory(), token).AsTask(), VerifyExactAsync, ct)
+                (stream, token) => stream.WriteAsync(expected.AsMemory(), token).AsTask(), VerifyExactAsync, ct, checkBeforePublish)
                 .ConfigureAwait(false);
 
             async Task VerifyExactAsync(string path, CancellationToken token)
@@ -623,7 +622,7 @@ namespace PaRuX.Services
         // bytes are reusable only for the same verified content, never replaced.
         private static async Task<string> ReuseOrStageVerifiedCacheFileAsync(string finalPath,
             Func<Stream, CancellationToken, Task> populate, Func<string, CancellationToken, Task> verify,
-            CancellationToken ct)
+            CancellationToken ct, Action? checkBeforePublish = null)
         {
             ct.ThrowIfCancellationRequested();
             if (ObserveOrdinaryCacheLeaf(finalPath))
@@ -639,6 +638,7 @@ namespace PaRuX.Services
             try
             {
                 RequireOrdinaryCacheDirectory(directory);
+                checkBeforePublish?.Invoke();
                 ct.ThrowIfCancellationRequested();
                 await using (var target = new FileStream(
                     pendingPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 8192,
@@ -652,6 +652,7 @@ namespace PaRuX.Services
                 await verify(pendingPath, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 RequireOrdinaryCacheDirectory(directory);
+                checkBeforePublish?.Invoke();
                 ct.ThrowIfCancellationRequested();
                 try
                 {

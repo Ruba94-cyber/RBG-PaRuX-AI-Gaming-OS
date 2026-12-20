@@ -1,3 +1,9 @@
+## 2026-12-20 — Recover only the missing signed companion for the reviewed local MSI
+
+An explicit separate local recovery verifies the already held package and current signed offer, allows only a create-only companion, and rechecks the persisted bytes before reporting success. Managed independent checks passed 123 versus 113 inherited; all 23 exact inert view callbacks passed, including nine recovery cases. Held slots, concurrent conflicting files, scope retirement and unconfirmed readback were exercised. Real Windows cache, native WinUI, actual signed package, UAC, installer and network remain NOT RUN.
+
+Integration range base `5dd42e2`.
+
 ## 2026-12-20 — Keep an ordinary Gaming pause until a resume is actually admitted
 
 The exact ordinary source entry holds the existing pause during validation and consumes it only with accepted worker admission or verified completion publication. Interrupted manual or automatic review never restarts by itself; manual supersession, Gaming reentry, overlapping attempts and owner Cancel or Remove remain scoped. Whole Server semantic verification used an unrelated offline JS signature stub. The in-process actual managed service passed 14 inert cases versus 3 comparable baseline cases; native Windows, live downloads, Playnite and GPU remain NOT RUN.

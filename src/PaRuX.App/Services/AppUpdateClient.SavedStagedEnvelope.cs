@@ -81,6 +81,79 @@ public sealed partial class AppUpdateClient
         catch (Exception ex) when (IsCacheObservationFailure(ex)) { return new(SavedStagedMsiState.Unconfirmed); }
     }
 
+    /// <summary>Recovers only the companion of the exact signed local package on a
+    /// positively observed MSI-only card. This is not a handoff or an install authorization.</summary>
+    internal async Task<bool> RecoverReviewedStagedEnvelopeAsync(ReviewedMsiUpdate reviewed, string dataRoot,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        bool CurrentScope() => CanReviewSavedStagedEnvelope
+            && string.Equals(dataRoot, PaRuXDataRoot.ReadResolvedPath(), StringComparison.Ordinal);
+
+        if (!CurrentScope() || Encoding.UTF8.GetByteCount(reviewed.EnvelopeJson) > SignedAppUpdateVerifier.MaximumEnvelopeBytes)
+            return false;
+        try
+        {
+            var manifest = SignedAppUpdateVerifier.RequireReviewedManifest(
+                reviewed.ToDownloadRequest().SignedManifest!, reviewed.EnvelopeJson, ReleaseTrustAnchor.PublicKeyPem);
+            RequireNewerMsiVersion(CurrentVersion, manifest.Version);
+            if (!CurrentScope() || CorporateModelImportPolicy.GetApprovedLocalPath(dataRoot) is null
+                || new DriveInfo(Path.GetPathRoot(dataRoot)!).DriveType != DriveType.Fixed)
+                return false;
+
+            string packagePath = ManagedMsiCachePath(dataRoot, manifest);
+            string directory = Path.GetDirectoryName(packagePath)!;
+            using var held = LocalDepthPackStorage.TryOpenExistingLocalReadDirectory(directory, ct);
+            if (held is null) return false;
+            return await RecoverHeldStagedEnvelopeAsync(packagePath, manifest, Encoding.UTF8.GetBytes(reviewed.EnvelopeJson),
+                held.TryOpenLeaf, CurrentScope, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsCacheObservationFailure(ex)) { return false; }
+    }
+
+    // The production caller holds the entire exact directory chain, and the same
+    // package handle stays open from hashing through companion publication/readback.
+    internal static async Task<bool> RecoverHeldStagedEnvelopeAsync(string packagePath, SignedAppUpdateManifest manifest,
+        byte[] verifiedEnvelope, Func<string, CancellationToken, FileStream?> openOptionalLeaf, Func<bool> scopeCurrent,
+        CancellationToken ct)
+    {
+        void RequireScope()
+        {
+            if (!scopeCurrent()) throw new InvalidDataException("The reviewed update cache is no longer current.");
+        }
+
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            RequireScope();
+            if (verifiedEnvelope.Length is 0 or > SignedAppUpdateVerifier.MaximumEnvelopeBytes) return false;
+            byte[] expected = verifiedEnvelope.AsSpan().ToArray();
+            string directory = Path.GetDirectoryName(packagePath)!;
+            string envelopePath = ExactEnvelopeCachePath(directory, expected);
+            string envelopeName = Path.GetFileName(envelopePath);
+            await using var package = openOptionalLeaf(Path.GetFileName(packagePath), ct);
+            if (package is null) return false;
+            await MsiAppUpdatePackage.VerifyHeldPackageAsync(package, manifest, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            RequireScope();
+
+            // Another writer may already have published the verified companion.
+            // Never replace an entry; only reuse it if its exact held bytes agree.
+            await using var existing = openOptionalLeaf(envelopeName, ct);
+            if (existing is not null)
+                await VerifyExactEnvelopeBytesAsync(existing, expected, ct).ConfigureAwait(false);
+            else
+                await StageExactEnvelopeBytesAsync(directory, expected, ct, RequireScope).ConfigureAwait(false);
+
+            await using var readback = openOptionalLeaf(envelopeName, ct);
+            if (readback is null) return false;
+            await VerifyExactEnvelopeBytesAsync(readback, expected, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            return scopeCurrent();
+        }
+        catch (Exception ex) when (IsCacheObservationFailure(ex)) { return false; }
+    }
+
     /// <summary>Exact held-cache observation. The production caller supplies the existing release verifier,
     /// not a user-selected key, trust setting, or a network source.</summary>
     internal static async Task<SavedStagedMsiReview> ObserveSelectedHeldEnvelopeAsync(SelectedEnvelopeCacheSlot slot,

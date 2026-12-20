@@ -223,9 +223,27 @@ namespace PaRuX.Views
                 var evidence = stagedStatus;
                 var checkStaged = new Button { Content = T("Check staged update files", "Controlla i file di aggiornamento preparati") };
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(checkStaged, "UpdateManager_CheckStagedMsi_Button");
+                string? recoveryRoot = null;
+                var recover = new Button
+                {
+                    Content = T("Recover the local signed envelope…", "Recupera la busta firmata locale…"),
+                    Visibility = Visibility.Collapsed
+                };
+                void ArmRecovery(string? observedRoot)
+                {
+                    recoveryRoot = AppUpdateClient.CanReviewSavedStagedEnvelope ? observedRoot : null;
+                    recover.Visibility = recoveryRoot is null ? Visibility.Collapsed : Visibility.Visible;
+                }
                 checkStaged.Click += async (_, _) => await RunReviewedActionAsync(revision,
-                    action => CheckStagedUpdateAsync(reviewed, action, checkStaged, evidence));
+                    action => CheckStagedUpdateAsync(reviewed, action, checkStaged, evidence, ArmRecovery));
+                recover.Click += async (_, _) =>
+                {
+                    if (recoveryRoot is not { } exactRoot) return;
+                    await RunReviewedActionAsync(revision,
+                        action => RecoverStagedUpdateAsync(reviewed, exactRoot, action, recover, evidence, ArmRecovery));
+                };
                 actions.Children.Add(checkStaged);
+                actions.Children.Add(recover);
             }
             if (state == UpdateSectionReadState.Read && release.UpdateAvailable && Uri.TryCreate(release.ReleaseUrl, UriKind.Absolute, out Uri? releaseUri))
             {
@@ -346,9 +364,10 @@ namespace PaRuX.Views
         }
 
         private async Task CheckStagedUpdateAsync(ReviewedMsiUpdate reviewed, UpdateManagerSession.ActionLease action,
-            Button button, TextBlock result)
+            Button button, TextBlock result, Action<string?> armRecovery)
         {
             var root = XamlRoot;
+            string? dataRoot = PaRuXDataRoot.ReadResolvedPath();
             bool OwnsCard() => _session.IsCurrent(action) && !App.IsShuttingDown && root is not null
                 && ReferenceEquals(XamlRoot, root) && ReferenceEquals(button.XamlRoot, root)
                 && ReferenceEquals(result.XamlRoot, root);
@@ -357,13 +376,17 @@ namespace PaRuX.Views
             _msiCacheReview = check;
             CancellationToken ct = check.Token;
             button.IsEnabled = false;
+            armRecovery(null);
             result.Text = T("Checking local update files only…", "Controllo dei soli file di aggiornamento locali…");
             string unconfirmed = T("The staged update files could not be confirmed. This check did not change any files.",
                 "Impossibile confermare i file di aggiornamento preparati. Il controllo non ha modificato alcun file.");
             try
             {
-                var state = await AppUpdateClient.Current.CheckStagedUpdateAsync(reviewed.ToDownloadRequest(), ct);
+                var state = await AppUpdateClient.Current.CheckStagedUpdateAsync(reviewed.ToDownloadRequest(), dataRoot, ct);
                 if (!OwnsCard() || ct.IsCancellationRequested || _msiCacheReview != check) return;
+                if (state == StagedMsiReviewState.VerifiedMsiOnly
+                    && string.Equals(dataRoot, PaRuXDataRoot.ReadResolvedPath(), StringComparison.Ordinal))
+                    armRecovery(dataRoot);
                 result.Text = state switch
                 {
                     StagedMsiReviewState.VerifiedPair => T("The staged MSI and its exact signed envelope were verified. A future install still requires fresh verification and approval.",
@@ -387,6 +410,57 @@ namespace PaRuX.Views
                 if (_msiCacheReview == check) _msiCacheReview = null;
                 if (OwnsCard()) button.IsEnabled = true;
             }
+        }
+
+        private async Task RecoverStagedUpdateAsync(ReviewedMsiUpdate reviewed, string dataRoot,
+            UpdateManagerSession.ActionLease action, Button button, TextBlock result, Action<string?> armRecovery)
+        {
+            var root = XamlRoot;
+            bool Owns() => _session.IsCurrent(action) && !App.IsShuttingDown && root is not null
+                && ReferenceEquals(XamlRoot, root) && ReferenceEquals(button.XamlRoot, root)
+                && ReferenceEquals(result.XamlRoot, root) && AppUpdateClient.CanReviewSavedStagedEnvelope
+                && string.Equals(dataRoot, PaRuXDataRoot.ReadResolvedPath(), StringComparison.Ordinal);
+            if (!Owns() || !button.IsEnabled) return;
+            using var recovery = new CancellationTokenSource();
+            _msiCacheReview = recovery;
+            CancellationToken ct = recovery.Token;
+            bool Current() => Owns() && !ct.IsCancellationRequested && ReferenceEquals(_msiCacheReview, recovery);
+            button.IsEnabled = false;
+            try
+            {
+                var confirm = new ContentDialog
+                {
+                    Title = T("Recover the signed envelope only?", "Recuperare soltanto la busta firmata?"),
+                    Content = T("PaRuX will recheck the existing local MSI for this reviewed version and save only its exact signed envelope. No files are downloaded or replaced. PaRuX will not install anything or request administrator approval.",
+                        "PaRuX ricontrollerà l’MSI locale della versione esaminata e salverà soltanto la sua busta firmata esatta. Non verrà scaricato o sostituito alcun file. PaRuX non installerà nulla e non chiederà l’approvazione dell’amministratore."),
+                    PrimaryButtonText = T("Recover envelope", "Recupera busta"),
+                    CloseButtonText = T("Cancel", "Annulla"),
+                    DefaultButton = ContentDialogButton.Close,
+                    XamlRoot = root
+                };
+                if (await confirm.ShowAsync() != ContentDialogResult.Primary || !Current()) return;
+                armRecovery(null);
+                result.Text = T("Rechecking the existing update…", "Nuova verifica dell’aggiornamento esistente…");
+                bool verified = await AppUpdateClient.Current.RecoverReviewedStagedEnvelopeAsync(reviewed, dataRoot, ct);
+                if (Current())
+                    result.Text = verified
+                        ? T("The exact local MSI and signed envelope are now verified for offline review. Nothing was installed.",
+                            "L’MSI locale e la busta firmata esatti sono verificati per la revisione offline. Non è stato installato nulla.")
+                        : RecoveryUnconfirmed();
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (Current()) result.Text = RecoveryUnconfirmed();
+            }
+            finally
+            {
+                if (ReferenceEquals(_msiCacheReview, recovery)) _msiCacheReview = null;
+                if (Owns()) button.IsEnabled = true;
+            }
+
+            static string RecoveryUnconfirmed() => T("Recovery could not be confirmed. Check the staged update files again before any further action.",
+                "Impossibile confermare il recupero. Ricontrolla i file di aggiornamento preparati prima di procedere.");
         }
 
         private async Task InstallAppUpdateAsync(ReviewedMsiUpdate reviewed, UpdateManagerSession.ActionLease action)
