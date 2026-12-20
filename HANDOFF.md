@@ -1,3 +1,9 @@
+## 2026-12-20 — Check the saved clip plan when recovering an assembled video
+
+An ordinary already-final receipt now requires its exact recorded clip plan. A held large artifact or the same inline snapshot must declare the planned joined or trimmed sample count before completion; a missing final does not reopen submission. Direct known legacy single-clip and Story paths stay separate. Source-linked recovery replay passed 70/70 versus 58/70 on the exact baseline with real JSON storage and MP4 checks. Full hosted project, FFmpeg, decoded frames, Windows and native rendering remain NOT RUN.
+
+Integration range base `b277edf`.
+
 ## 2026-12-20 — Skip one unnecessary rootless Playnite process-table scan
 
 Rootless full samples now skip the fixed-point descendant traversal only when neither a verified root nor a revalidated tracked parent can seed it. Focused source-linked checks passed 57/57 (56/57 on the exact baseline); 336 captured behavior rows matched. At 600 synthetic rows, median was 52.18 to 24.67 microseconds and allocation 109832 to 70640 bytes. Active-session tail timing was noisy; native Playnite, Windows, hardware and FPS were NOT RUN.

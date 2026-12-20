@@ -167,7 +167,7 @@ public sealed class VideoConcatFileTests
         finally { temp.Delete(true); }
     }
 
-    private static byte[] Joined(uint sizeCount, uint timingCount, bool extended = false, string? scenario = null)
+    internal static byte[] Joined(uint sizeCount, uint timingCount, bool extended = false, string? scenario = null)
     {
         uint[] values = Enumerable.Repeat(1u, (int)sizeCount).ToArray();
         if (scenario == "zero-sample-size") values[0] = 0;
@@ -232,6 +232,7 @@ public sealed class VideoConcatFileTests
         int completed = source.IndexOf("await RunMediaCommandAsync(args, resultPath, ct)", StringComparison.Ordinal);
         int publish = source.IndexOf("await VideoConcatFile.PublishCompletedMp4Async(resultPath, finalPath, requestedFrames, ct)", StringComparison.Ordinal);
         Assert.True(completed >= 0 && publish > completed);
-        Assert.Contains("paths.Count == 1 && generatedUniqueFrames == requestedFrames\n            ? paths[0]", source);
+        Assert.Contains("VideoConcatFile.RequiresAssembly(clipFrameCounts, requestedFrames)", source);
+        Assert.Contains(": paths.Single();", source);
     }
 }

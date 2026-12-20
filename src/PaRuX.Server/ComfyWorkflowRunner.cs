@@ -448,7 +448,8 @@ public sealed class ComfyWorkflowRunner
 
         VideoFamilyContract contract = ValidateRecoveredVideoClock(intent);
 
-        if (!string.IsNullOrWhiteSpace(intent.VideoFinalPath) && File.Exists(intent.VideoFinalPath))
+        if (intent.VideoFinalPath != null && (intent.StoryClip == null
+            || (!string.IsNullOrWhiteSpace(intent.VideoFinalPath) && File.Exists(intent.VideoFinalPath))))
             return ValidateRecoveredVideoFinalPath(intent.VideoFinalPath);
 
         MediaVideoClipRecord completedClip = intent.VideoClips[completedClipIndex];
@@ -635,10 +636,9 @@ public sealed class ComfyWorkflowRunner
     private async Task<string> FinalizeVideoAsync(List<string> paths, IReadOnlyList<int> clipFrameCounts,
         int requestedFrames, int fps, CancellationToken ct)
     {
-        int generatedUniqueFrames = clipFrameCounts.Sum() - Math.Max(0, clipFrameCounts.Count - 1);
-        string resultPath = paths.Count == 1 && generatedUniqueFrames == requestedFrames
-            ? paths[0]
-            : await ConcatenateWithFfmpegAsync(paths, clipFrameCounts, requestedFrames, fps, ct).ConfigureAwait(false);
+        string resultPath = VideoConcatFile.RequiresAssembly(clipFrameCounts, requestedFrames)
+            ? await ConcatenateWithFfmpegAsync(paths, clipFrameCounts, requestedFrames, fps, ct).ConfigureAwait(false)
+            : paths.Single();
         try
         {
             VideoFinalOutputObserver.Value?.Invoke(resultPath);

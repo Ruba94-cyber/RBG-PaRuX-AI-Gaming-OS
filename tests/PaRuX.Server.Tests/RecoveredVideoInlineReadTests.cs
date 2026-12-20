@@ -100,6 +100,52 @@ public sealed class RecoveredVideoInlineReadTests
         Assert.Equal(2, during.Requested);
     }
 
+    [Theory]
+    [InlineData(false, 72, true)]
+    [InlineData(false, 71, false)]
+    [InlineData(true, 72, true)]
+    [InlineData(true, 73, false)]
+    public async Task Recovered_assembly_admits_only_exact_declared_samples_in_the_returned_snapshot_or_held_stream(
+        bool sparse, int samples, bool accepted)
+    {
+        byte[] joined = VideoConcatFileTests.Joined((uint)samples, (uint)samples);
+        long length = sparse ? MediaJobService.MaximumRecoveredArtifactBytes + 1 : joined.Length;
+        byte[] visible = joined;
+        if (sparse)
+        {
+            // Place the original movie metadata before the unread sparse media
+            // tail. This stream exposes only structural bytes to the reader.
+            visible = [.. joined[..28], .. joined[(36 + samples)..],
+                .. Header("mdat", checked((uint)(length - (joined.Length - 8 - samples))))];
+        }
+        using var stream = new ObservedStream(visible, length);
+        if (!accepted)
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                MediaJobService.ReadRecoveredVideoInlineAsync(stream, default, expectedJoinedSamples: 72));
+        else
+        {
+            byte[]? recovered = await MediaJobService.ReadRecoveredVideoInlineAsync(stream, default, expectedJoinedSamples: 72);
+            if (sparse) Assert.Null(recovered);
+            else Assert.Equal(joined, recovered);
+        }
+        if (sparse) Assert.InRange(stream.Requested, 1, visible.Length);
+    }
+
+    [Theory]
+    [InlineData(true, "root/LOCALAI_VIDEOS", "root/LocalAI_videos", true)]
+    [InlineData(false, "root/LOCALAI_VIDEOS", "root/LocalAI_videos", false)]
+    [InlineData(false, "root/LocalAI_videos", "root/LocalAI_videos", true)]
+    [InlineData(true, "different/LOCALAI_VIDEOS", "root/LocalAI_videos", false)]
+    [InlineData(true, "ROOT/LOCALAI_VIDEOS", "root/LocalAI_videos", false)]
+    [InlineData(true, "root/OTHER", "root/other", false)]
+    public void Only_the_fixed_terminal_directory_alias_matches_under_the_same_canonical_parent(
+        bool windows, string clipDirectory, string finalDirectory, bool expected)
+    {
+        string basePath = Path.GetTempPath();
+        Assert.Equal(expected, MediaJobService.SharesRecoveredVideoDirectory(
+            Path.GetFullPath(clipDirectory, basePath), Path.GetFullPath(finalDirectory, basePath), windows));
+    }
+
     [Fact]
     public void Both_restart_paths_use_the_bounded_video_collector_before_completion()
     {
@@ -121,7 +167,10 @@ public sealed class RecoveredVideoInlineReadTests
         int end = view.IndexOf("private static MediaJobProvenance?", collector, StringComparison.Ordinal);
         Assert.True(end > collector);
         string collect = view[collector..end];
-        Assert.Contains("ReadRecoveredVideoInlineAsync(stream, ct)", collect);
+        Assert.Contains("ExpectedRecoveredJoinedSamples(entry.Intent, outputPath)", collect);
+        Assert.Contains("ReadRecoveredVideoInlineAsync(stream, ct, expectedJoinedSamples)", collect);
+        Assert.Contains("RequireCompleteMp4EnvelopeAsync(stream, ct, expectedJoinedSamples)", collect);
+        Assert.Contains("RequireCompleteMp4EnvelopeAsync(snapshot, ct, expectedJoinedSamples)", collect);
         Assert.DoesNotContain("File.ReadAllBytes", collect);
         Assert.Contains("StoryClipProvenance.RecordOutput(asset, outputPath, bytes", collect);
     }

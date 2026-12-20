@@ -31,8 +31,12 @@ internal static class VideoConcatFile
         File.Move(stagedPath, destination);
     }
 
-    internal static Task RequireCompleteMp4EnvelopeAsync(Stream stream, CancellationToken ct) =>
-        CompleteMp4Envelope.RequireCompleteAsync(stream, ct);
+    internal static Task RequireCompleteMp4EnvelopeAsync(Stream stream, CancellationToken ct,
+        int? expectedJoinedSamples = null) =>
+        CompleteMp4Envelope.RequireCompleteAsync(stream, ct, expectedJoinedSamples: expectedJoinedSamples);
+
+    internal static bool RequiresAssembly(IReadOnlyList<int> clipFrames, int requestedFrames) =>
+        clipFrames.Count != 1 || clipFrames[0] != requestedFrames;
 
     private static InvalidDataException InvalidOutput() =>
         new("The assembled video does not have a complete MP4 container. No final video was published.");

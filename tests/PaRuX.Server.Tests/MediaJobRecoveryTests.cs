@@ -782,21 +782,13 @@ public sealed class MediaJobRecoveryTests : IDisposable
     {
         string videoDirectory = Path.Combine(OutputRoot, "LocalAI_videos");
         Directory.CreateDirectory(videoDirectory);
-        string finalPath = Path.Combine(videoDirectory, "PaRuX_" + Guid.NewGuid().ToString("N") + "_final.mp4");
+        var record = Record("job-video-clock", "running", DateTime.UtcNow, type: "video");
+        string finalPath = KnownDirectVideo(record, videoDirectory, familyId, fps, 17);
         // Structural fixture only: ftyp, nonempty mdat and moov.
         byte[] original = completeEnvelope
             ? Convert.FromHexString("000000106674797069736F6D00000000000000096D64617401000000106D6F6F760000000000000000")
             : Encoding.ASCII.GetBytes("synthetic unfinished video");
         File.WriteAllBytes(finalPath, original);
-        var record = Record("job-video-clock", "running", DateTime.UtcNow, type: "video");
-        record.VideoFinalPath = finalPath;
-        record.VideoFamilyId = familyId;
-        record.VideoRunId = Guid.NewGuid().ToString("N");
-        record.VideoPrompt = "test scene";
-        record.VideoRequestedFrames = fps;
-        record.VideoClips = new List<MediaVideoClipRecord> { new() { FrameCount = 25 } };
-        record.Fps = fps;
-        record.DurationSeconds = 1;
         var store = new MediaJobStore(StateDir);
         store.Save(() => new[] { record });
         ComfyWorkflowRunner runner = NewRunner("http://127.0.0.1:9");
@@ -817,7 +809,8 @@ public sealed class MediaJobRecoveryTests : IDisposable
     {
         string videoDirectory = Path.Combine(OutputRoot, "LocalAI_videos");
         Directory.CreateDirectory(videoDirectory);
-        string finalPath = Path.Combine(videoDirectory, "PaRuX_" + Guid.NewGuid().ToString("N") + "_final.mp4");
+        var record = Record("job-video", "running", DateTime.UtcNow, type: "video");
+        string finalPath = KnownDirectVideo(record, videoDirectory, family: null, fps: 24, frames: 25);
         using (var sparse = new FileStream(finalPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
             long length = MediaJobService.MaximumRecoveredArtifactBytes + 1;
@@ -828,8 +821,6 @@ public sealed class MediaJobRecoveryTests : IDisposable
             sparse.Write(headers);
             sparse.SetLength(length);
         }
-        var record = Record("job-video", "running", DateTime.UtcNow, type: "video");
-        record.VideoFinalPath = finalPath;
         var store = new MediaJobStore(StateDir);
         store.Save(() => new[] { record });
         ComfyWorkflowRunner runner = NewRunner("http://127.0.0.1:9");
@@ -974,10 +965,9 @@ public sealed class MediaJobRecoveryTests : IDisposable
     {
         string videoDirectory = Path.Combine(OutputRoot, "LocalAI_videos");
         Directory.CreateDirectory(videoDirectory);
-        string finalPath = Path.Combine(videoDirectory, "PaRuX_" + Guid.NewGuid().ToString("N") + "_final.mp4");
-        File.WriteAllBytes(finalPath, Encoding.ASCII.GetBytes("final-video-bytes"));
         var record = Record("job-video", "running", DateTime.UtcNow, type: "video");
-        record.VideoFinalPath = finalPath;
+        string finalPath = KnownDirectVideo(record, videoDirectory, family: null, fps: 24, frames: 25);
+        File.WriteAllBytes(finalPath, Encoding.ASCII.GetBytes("final-video-bytes"));
         var store = new MediaJobStore(StateDir);
         store.Save(() => new[] { record });
         ComfyWorkflowRunner runner = NewRunner("http://127.0.0.1:9");
@@ -997,6 +987,90 @@ public sealed class MediaJobRecoveryTests : IDisposable
         Assert.DoesNotContain(finalPath, JsonSerializer.Serialize(status));
         Assert.DoesNotContain(finalPath, string.Join(Environment.NewLine, logger.Messages));
         Assert.Equal("media_recovery_output_failed", Assert.Single(store.Load()).ErrorCode);
+    }
+
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("trimmed-exact", true)]
+    [InlineData("legacy-direct", true)]
+    [InlineData("short", false)]
+    [InlineData("untrimmed", false)]
+    [InlineData("wrong-plan", false)]
+    [InlineData("wrong-clip-owner", false)]
+    [InlineData("legacy-ambiguous", false)]
+    [InlineData("missing-final", false)]
+    [InlineData("folder-case", false)]
+    public async Task Saved_ordinary_assembly_recovers_only_its_exact_planned_sample_count(string variant, bool expected)
+    {
+        string directory = Directory.CreateDirectory(Path.Combine(OutputRoot, "LocalAI_videos")).FullName;
+        var record = Record("job-video-assembly", "running", DateTime.UtcNow, type: "video");
+        string runId = Guid.NewGuid().ToString("N");
+        int requested = variant == "trimmed-exact" ? 16 : variant == "legacy-direct" ? 25 : 72;
+        uint actual = (uint)(requested + (variant == "short" ? -1 : variant == "untrimmed" ? 1 : 0));
+        bool direct = variant == "legacy-direct";
+        string path = Path.Combine(directory, "PaRuX_" + (direct ? runId + "_clip_1_fixture" : Guid.NewGuid().ToString("N")) + ".mp4");
+        byte[] bytes = direct
+            ? Convert.FromHexString("000000106674797069736F6D00000000000000096D64617401000000106D6F6F760000000000000000")
+            : VideoConcatFileTests.Joined(actual, actual);
+        if (variant != "missing-final") File.WriteAllBytes(path, bytes);
+        record.VideoFinalPath = path;
+        if (variant != "legacy-ambiguous")
+        {
+            record.VideoRunId = runId;
+            record.VideoPrompt = "fixture sequence";
+            record.VideoRequestedFrames = requested;
+            record.Fps = 24;
+            record.Width = 640;
+            record.Height = 352;
+            int[] frames = direct ? [25] : variant == "trimmed-exact" ? [17] : [49, 25];
+            for (int i = 0; i < frames.Length; i++)
+                record.VideoClips.Add(new()
+                {
+                    FrameCount = frames[i],
+                    OutputPath = Path.Combine(directory, $"PaRuX_{runId}_clip_{i + 1}_fixture.mp4")
+                });
+            if (variant == "wrong-plan") record.VideoClips[1].FrameCount = 29;
+            if (variant == "wrong-clip-owner")
+                record.VideoClips[1].OutputPath = Path.Combine(directory, "PaRuX_other_clip_2_fixture.mp4");
+            if (variant == "folder-case")
+            {
+                string alias = Path.Combine(OutputRoot, "LOCALAI_VIDEOS");
+                record.VideoClips[1].OutputPath = Path.Combine(alias, Path.GetFileName(record.VideoClips[1].OutputPath)!);
+                expected = OperatingSystem.IsWindows();
+            }
+        }
+
+        var store = new MediaJobStore(StateDir);
+        store.Save(() => new[] { record });
+        var runner = NewRunner("http://127.0.0.1:9");
+        runner.MediaProcessOverride = (_, _, _) => throw new InvalidOperationException("Recovery must not render.");
+        var jobs = NewService(store, runner);
+        await jobs.RecoverAsync(runner, CancellationToken.None, TimeSpan.FromSeconds(5));
+
+        MediaJobStatus status = jobs.Get(record.Id)!;
+        Assert.Equal(expected ? "completed" : "failed", status.Status);
+        Assert.Equal(expected ? null : "media_recovery_output_failed", status.ErrorCode);
+        if (expected) Assert.Equal(bytes, Convert.FromBase64String(status.Asset!.Base64Data));
+        else Assert.Null(status.Asset);
+        Assert.Equal(status.Status, Assert.Single(store.Load()).Status);
+        if (variant == "missing-final") Assert.False(File.Exists(path));
+        else Assert.Equal(bytes, File.ReadAllBytes(path));
+    }
+
+    private static string KnownDirectVideo(MediaJobRecord record, string directory, string? family, int fps, int frames)
+    {
+        record.VideoFamilyId = family;
+        record.VideoRunId = Guid.NewGuid().ToString("N");
+        record.VideoPrompt = "fixture scene";
+        record.VideoRequestedFrames = frames;
+        record.Width = 640;
+        record.Height = 352;
+        record.Fps = fps;
+        record.DurationSeconds = frames / (double)fps;
+        string path = Path.Combine(directory, "PaRuX_" + record.VideoRunId + "_clip_1_fixture.mp4");
+        record.VideoFinalPath = path;
+        record.VideoClips = [new() { FrameCount = frames, OutputPath = path }];
+        return path;
     }
 
     private ComfyWorkflowRunner NewRunner(string baseUrl) => new(null!, null!, null!)

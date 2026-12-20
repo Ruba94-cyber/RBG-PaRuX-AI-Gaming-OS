@@ -1041,8 +1041,11 @@ public sealed class MediaJobService
         if (entry.Work?.StopRequested == true) return;
         recoveryToken.ThrowIfCancellationRequested();
         string lastStage = StageOf(entry);
-        if (entry.Status.Type == "video" && !string.IsNullOrWhiteSpace(entry.Intent.VideoFinalPath)
-            && File.Exists(entry.Intent.VideoFinalPath))
+        // An ordinary final receipt, even if its file vanished, closes the
+        // older submission lane. Story keeps its separate recovery behavior.
+        if (entry.Status.Type == "video" && entry.Intent.VideoFinalPath != null
+            && (entry.Intent.StoryClip == null || (!string.IsNullOrWhiteSpace(entry.Intent.VideoFinalPath)
+                && File.Exists(entry.Intent.VideoFinalPath))))
         {
             try
             {
@@ -1473,9 +1476,13 @@ public sealed class MediaJobService
             StoryClipProvenance.RecordStreamedOutput(streamed, witness);
             return streamed;
         }
+        // Story has its own output provenance above and its existing inline
+        // fallback below. Do not treat either lane as ordinary assembly proof.
+        int? expectedJoinedSamples = entry.Intent.StoryClip == null
+            ? ExpectedRecoveredJoinedSamples(entry.Intent, outputPath) : null;
         await using var stream = new FileStream(outputPath, FileMode.Open, FileAccess.Read, FileShare.Read,
             bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.RandomAccess);
-        byte[]? bytes = await ReadRecoveredVideoInlineAsync(stream, ct).ConfigureAwait(false);
+        byte[]? bytes = await ReadRecoveredVideoInlineAsync(stream, ct, expectedJoinedSamples).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         // A larger artifact is kept as a path-only reference without collecting its bytes.
         if (bytes is null) return OutputReference(outputPath, entry.Intent);
@@ -1497,7 +1504,69 @@ public sealed class MediaJobService
         return asset;
     }
 
-    internal static async Task<byte[]?> ReadRecoveredVideoInlineAsync(Stream stream, CancellationToken ct)
+    internal static int? ExpectedRecoveredJoinedSamples(MediaJobRecord intent, string outputPath)
+    {
+        static InvalidDataException Invalid() =>
+            new("The saved video does not have a consistent original clip plan and final output.");
+        if (!HasVideoPlan(intent) || intent.VideoFinalPath != outputPath)
+            throw Invalid();
+
+        var contract = ComfyWorkflowRunner.ValidateRecoveredVideoClock(intent);
+        try { contract.RequireContinuationPlan(intent); }
+        catch (InvalidOperationException) { throw Invalid(); }
+        int[] clipFrames = intent.VideoClips.Select(clip => clip.FrameCount).ToArray();
+
+        // The intermediate clips can have been deleted after a successful
+        // assembly. Verify the journal identities, never reopen the inputs.
+        static bool Canonical(string? path)
+        {
+            if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path)) return false;
+            try { return string.Equals(path, Path.GetFullPath(path), StringComparison.Ordinal); }
+            catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException) { return false; }
+        }
+        if (!Canonical(outputPath) || !string.Equals(Path.GetExtension(outputPath), ".mp4", StringComparison.OrdinalIgnoreCase))
+            throw Invalid();
+        string? directory = Path.GetDirectoryName(outputPath);
+        for (int i = 0; i < intent.VideoClips.Count; i++)
+        {
+            string? clipPath = intent.VideoClips[i].OutputPath;
+            string expectedPrefix = "PaRuX_" + intent.VideoRunId + "_clip_" +
+                (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + "_";
+            if (!Canonical(clipPath) || !SharesRecoveredVideoDirectory(Path.GetDirectoryName(clipPath), directory, OperatingSystem.IsWindows())
+                || !string.Equals(Path.GetExtension(clipPath), ".mp4", StringComparison.OrdinalIgnoreCase)
+                || !Path.GetFileName(clipPath)!.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
+                throw Invalid();
+        }
+
+        if (!VideoConcatFile.RequiresAssembly(clipFrames, intent.VideoRequestedFrames))
+            return outputPath == intent.VideoClips[0].OutputPath ? null : throw Invalid();
+
+        // The current assembler always publishes a fresh plain GUID filename,
+        // never the preceding graph clip identity or an arbitrary older label.
+        string? stem = Path.GetFileNameWithoutExtension(outputPath);
+        if (stem == null || !stem.StartsWith("PaRuX_", StringComparison.Ordinal)
+            || !Guid.TryParseExact(stem.AsSpan("PaRuX_".Length), "N", out _))
+            throw Invalid();
+        return intent.VideoRequestedFrames;
+    }
+
+    internal static bool SharesRecoveredVideoDirectory(string? clipDirectory, string? finalDirectory, bool windows)
+    {
+        if (clipDirectory == null || finalDirectory == null) return false;
+        if (string.Equals(clipDirectory, finalDirectory, StringComparison.Ordinal)) return true;
+
+        // The graph can preserve a different spelling of the fixed output
+        // directory on Windows; the assembler always writes LocalAI_videos.
+        // Match only this terminal alias under the exact same lexical parent,
+        // never arbitrary case-folded directories or non-Windows aliases.
+        return windows
+            && string.Equals(Path.GetFileName(clipDirectory), "LocalAI_videos", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetFileName(finalDirectory), "LocalAI_videos", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetDirectoryName(clipDirectory), Path.GetDirectoryName(finalDirectory), StringComparison.Ordinal);
+    }
+
+    internal static async Task<byte[]?> ReadRecoveredVideoInlineAsync(Stream stream, CancellationToken ct,
+        int? expectedJoinedSamples = null)
     {
         ct.ThrowIfCancellationRequested();
         long length = stream.Length;
@@ -1506,7 +1575,7 @@ public sealed class MediaJobService
         {
             // Inspect headers on the same open file before publishing a
             // path-only receipt; never allocate or read the video payload.
-            await VideoConcatFile.RequireCompleteMp4EnvelopeAsync(stream, ct).ConfigureAwait(false);
+            await VideoConcatFile.RequireCompleteMp4EnvelopeAsync(stream, ct, expectedJoinedSamples).ConfigureAwait(false);
             if (stream.Length != length)
                 throw new InvalidDataException("The finished video output changed size during recovery.");
             ct.ThrowIfCancellationRequested();
@@ -1525,7 +1594,7 @@ public sealed class MediaJobService
         // Validate the snapshot that is returned, not a second observation
         // of the file. Complete framing does not prove decodability.
         using var snapshot = new MemoryStream(bytes, writable: false);
-        await VideoConcatFile.RequireCompleteMp4EnvelopeAsync(snapshot, ct).ConfigureAwait(false);
+        await VideoConcatFile.RequireCompleteMp4EnvelopeAsync(snapshot, ct, expectedJoinedSamples).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         return bytes;
     }
