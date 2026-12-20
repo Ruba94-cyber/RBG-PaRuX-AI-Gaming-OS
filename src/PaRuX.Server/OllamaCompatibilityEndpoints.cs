@@ -502,6 +502,7 @@ public static class OllamaCompatibilityEndpoints
         bool includeThinking;
         bool includeLogprobs;
         bool requiresManagedReasoningReplay;
+        bool observedUserInput;
         int? requestedTopLogprobs;
         OllamaStructuredFormat requestedFormat;
         string openAiRequest;
@@ -514,7 +515,7 @@ public static class OllamaCompatibilityEndpoints
             logicalModel = NormalizeCompletionSelector(ReadOptionalString(request, "model"));
             stream = ReadCompletionFlag(request, "stream", defaultValue: true);
             openAiRequest = TranslateCompletionRequest(request, logicalModel, generate,
-                allowManagedReasoningReplay: !generate, out requiresManagedReasoningReplay);
+                allowManagedReasoningReplay: !generate, out requiresManagedReasoningReplay, out observedUserInput);
             requestedFormat = OllamaStructuredCompletion.ForRequest(request["format"]);
             includeThinking = ReadCompletionFlag(request, "think", defaultValue: false);
             includeLogprobs = ReadCompletionFlag(request, "logprobs", defaultValue: false);
@@ -557,7 +558,7 @@ public static class OllamaCompatibilityEndpoints
             }
 
             string frame;
-            try { frame = FrameWithStructuredFormat(logicalModel, DateTime.UtcNow.ToString("o"), buffered.Body, generate, includeThinking, includeLogprobs, requestedTopLogprobs, offeredTools, requestedFormat); }
+            try { frame = FrameWithStructuredFormat(logicalModel, DateTime.UtcNow.ToString("o"), buffered.Body, generate, includeThinking, includeLogprobs, requestedTopLogprobs, offeredTools, requestedFormat, observedUserInput); }
             catch (OllamaCompatibilityException ex)
             {
                 response.StatusCode = StatusCodes.Status502BadGateway;
@@ -575,7 +576,7 @@ public static class OllamaCompatibilityEndpoints
         response.Headers["X-Accel-Buffering"] = "no";
 
         var translator = new OllamaStreamTranslator(response.Body, logicalModel, generate, includeThinking, includeLogprobs,
-            requestedTopLogprobs, offeredTools, requestedFormat);
+            requestedTopLogprobs, offeredTools, requestedFormat, observedUserInput);
         string streamingRequest = WithStreaming(openAiRequest);
         LocalApiCompletionResult streamed = requiresManagedReasoningReplay
             ? await localApi.StreamOllamaReasoningReplayAsync(streamingRequest, translator, ct)
@@ -703,7 +704,12 @@ public static class OllamaCompatibilityEndpoints
         root[name] is JsonValue value && value.TryGetValue(out bool flag) ? flag : defaultValue;
 
     internal static string TranslateCompletionRequest(JsonObject root, string model, bool generate,
-        bool allowManagedReasoningReplay, out bool requiresManagedReasoningReplay)
+        bool allowManagedReasoningReplay, out bool requiresManagedReasoningReplay) =>
+        TranslateCompletionRequest(root, model, generate, allowManagedReasoningReplay,
+            out requiresManagedReasoningReplay, out _);
+
+    internal static string TranslateCompletionRequest(JsonObject root, string model, bool generate,
+        bool allowManagedReasoningReplay, out bool requiresManagedReasoningReplay, out bool observedUserInput)
     {
         ValidateTopLevel(root, generate);
         requiresManagedReasoningReplay = false;
@@ -726,7 +732,25 @@ public static class OllamaCompatibilityEndpoints
         // An exactly empty local Ollama Generate prompt is a preload request, not a completion.
         if (generate && string.IsNullOrEmpty(ReadOptionalString(root, "prompt")))
             throw Unsupported("model preload with an empty generate prompt", "PaRuX owns model residency; supply a non-empty prompt for generation");
+        observedUserInput = HasObservedUserText(request["messages"] as JsonArray);
         return request.ToJsonString();
+    }
+
+    // A nonblank literal in the final user turn is strong enough to rule out
+    // a reported aggregate of zero; do not infer tokens from tool schemas,
+    // pictures, role markers, whitespace or older context a runtime may trim.
+    private static bool HasObservedUserText(JsonArray? messages)
+    {
+        if (messages is not { Count: > 0 } || messages[^1] is not JsonObject last
+            || last["role"] is not JsonValue role || !role.TryGetValue<string>(out var value) || value != "user")
+            return false;
+        JsonNode? content = last["content"];
+        return IsNonblank(content) || content is JsonArray parts && parts.Any(part =>
+            part is JsonObject item && item["type"] is JsonValue kind
+            && kind.TryGetValue<string>(out var type) && type == "text" && IsNonblank(item["text"]));
+
+        static bool IsNonblank(JsonNode? node) => node is JsonValue literal && literal.TryGetValue<string>(out var text)
+            && !string.IsNullOrWhiteSpace(text);
     }
 
     private static void ValidateTopLevel(JsonObject root, bool generate)
@@ -1262,7 +1286,7 @@ public static class OllamaCompatibilityEndpoints
 
     internal static string FrameWithStructuredFormat(
         string model, string createdAt, string openAiBody, bool generate, bool includeThinking, bool includeLogprobs, int? requestedTopLogprobs,
-        IReadOnlySet<string>? offeredTools, OllamaStructuredFormat requestedFormat)
+        IReadOnlySet<string>? offeredTools, OllamaStructuredFormat requestedFormat, bool observedUserInput = false)
     {
         using JsonDocument document = ParseBufferedReply(openAiBody);
         JsonElement root = document.RootElement;
@@ -1383,7 +1407,7 @@ public static class OllamaCompatibilityEndpoints
 
         if (!OllamaReportedTokenUsage.HasAmbiguousChoice(choices))
         {
-            CopyUsage(root, payload, message, content.Length > 0 || hasToolCalls || includeLogprobs);
+            CopyUsage(root, payload, message, content.Length > 0 || hasToolCalls || includeLogprobs, observedUserInput);
             if (doneReason == "stop" && !hasToolCalls)
                 OllamaProviderDurations.Read(root)?.Write(payload);
         }
@@ -1535,12 +1559,15 @@ public static class OllamaCompatibilityEndpoints
         return thinking;
     }
 
-    private static void CopyUsage(JsonElement root, JsonObject payload, JsonElement message, bool observedOutput)
+    private static void CopyUsage(JsonElement root, JsonObject payload, JsonElement message, bool observedOutput, bool observedUserInput)
     {
         OllamaReportedTokenUsage usage = OllamaReportedTokenUsage.Read(root);
         if (usage.Conflict) return;
-        if (usage.Prompt is int prompt) payload["prompt_eval_count"] = prompt;
-        if (usage.CachedPrompt is int cached) payload["prompt_eval_cached_count"] = cached;
+        if (usage.PromptForObservedInput(observedUserInput) is int prompt)
+        {
+            payload["prompt_eval_count"] = prompt;
+            if (usage.CachedPrompt is int cached) payload["prompt_eval_cached_count"] = cached;
+        }
         // A think=false caller still received provider-side accounting for any
         // reasoning. Inspect only known string fields, without decoding or relaying them.
         if (!observedOutput && usage.Completion == 0)

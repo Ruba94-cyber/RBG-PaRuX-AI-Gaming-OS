@@ -24,6 +24,7 @@ internal sealed class OllamaStreamTranslator : Stream
     private readonly bool _generate;
     private readonly bool _includeThinking;
     private readonly bool _includeLogprobs;
+    private readonly bool _observedUserInput;
     private readonly int? _requestedTopLogprobs;
     private readonly OllamaStreamToolProposals? _toolProposals;
     private JsonArray? _completedToolProposals;
@@ -120,13 +121,14 @@ internal sealed class OllamaStreamTranslator : Stream
     }
 
     internal OllamaStreamTranslator(Stream destination, string model, bool generate, bool includeThinking, bool includeLogprobs, int? requestedTopLogprobs, HashSet<string>? offeredTools = null,
-        OllamaStructuredFormat requestedFormat = OllamaStructuredFormat.None)
+        OllamaStructuredFormat requestedFormat = OllamaStructuredFormat.None, bool observedUserInput = false)
     {
         _destination = destination;
         _model = model;
         _generate = generate;
         _includeThinking = includeThinking;
         _includeLogprobs = includeLogprobs;
+        _observedUserInput = observedUserInput;
         _requestedTopLogprobs = requestedTopLogprobs;
         if (requestedFormat != OllamaStructuredFormat.None)
             _structuredOutput = new OllamaStructuredCompletion(requestedFormat);
@@ -447,11 +449,14 @@ internal sealed class OllamaStreamTranslator : Stream
             if (!_usagePredatesContent && !_usage.Conflict && !_usageIdentityConflict
                 && !(_missingUsageId && _usageCompletionId is not null))
             {
-                if (_usage.Prompt is int prompt) payload["prompt_eval_count"] = prompt;
-                if (_dispatchedDone && !_doneReasonConflict && !_cachedUsagePredatesFinish
-                    && PermitsExactCache(_doneReason) && (_doneReason != "tool_calls" || _confirmedToolStream)
-                    && _usage.CachedPrompt is int cached)
-                    payload["prompt_eval_cached_count"] = cached;
+                if (_usage.PromptForObservedInput(_observedUserInput) is int prompt)
+                {
+                    payload["prompt_eval_count"] = prompt;
+                    if (_dispatchedDone && !_doneReasonConflict && !_cachedUsagePredatesFinish
+                        && PermitsExactCache(_doneReason) && (_doneReason != "tool_calls" || _confirmedToolStream)
+                        && _usage.CachedPrompt is int cached)
+                        payload["prompt_eval_cached_count"] = cached;
+                }
                 bool observedOutput = _observedOutput || _completedToolProposals is { Count: > 0 };
                 if (_usage.CompletionForObservedOutput(observedOutput) is int completion) payload["eval_count"] = completion;
             }

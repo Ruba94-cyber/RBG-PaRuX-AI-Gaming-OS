@@ -1,3 +1,9 @@
+## 2026-12-20 — Do not publish an impossible exact Ollama prompt-token count
+
+Existing bridge translator, buffered and NDJSON callbacks with inert provider replies: 150 passed. Four actual boundary cases reproduced false prompt/cache zero on the unchanged base, with legitimate-zero controls preserved. No model or provider contacted. Native Windows/full chain and inference: NOT RUN.
+
+Integration range base `1d02320`.
+
 ## 2026-12-20 — Keep background removal on the exact selected image
 
 Exact managed reviewed source file, inert transport and native-stage callback stand-ins: 29 passed versus 2 inherited. Same-size same-time replacement, retired visit/Core, partial or invalid output, and unknown acceptance cannot trigger a fallback or repaint. Exact transport also bound against real peer-attestation source. Native WinUI, Windows path/peer behavior and real Cutout model: NOT RUN.

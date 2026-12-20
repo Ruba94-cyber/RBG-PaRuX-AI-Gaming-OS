@@ -15,6 +15,9 @@ internal readonly record struct OllamaReportedTokenUsage(int? ReportedPrompt, in
         && ReportedCachedPrompt is int count && count <= prompt ? count : null;
     internal bool HasCacheEvidence => ReportedCachedPrompt.HasValue || InvalidCachedPrompt;
 
+    internal int? PromptForObservedInput(bool observedInput) =>
+        observedInput && Prompt == 0 ? null : Prompt;
+
     // A provider can report a genuine zero for an immediate stop. Once this exact
     // completion produced tokens, an otherwise consistent zero is not exact evidence.
     internal int? CompletionForObservedOutput(bool observedOutput) =>
