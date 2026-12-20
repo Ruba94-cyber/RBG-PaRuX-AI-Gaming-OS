@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep draft removal controls on the current editor visit
+
+Actual linked WorkflowStepEditor, graph regression and exact removal/dependency/undo callback replay passed 44/44 versus 36/44 on the exact original production baseline. Retired controls can no longer remove or restore a draft step or focus an old dependency. Existing live controls retain the same edit and undo behavior, and no workflow save, queue, run or permission is introduced. Native WinUI and live workflow execution remain NOT RUN.
+
+Base `884c4cb`.
+
 ## 2026-12-20 — Navigate direct Rust macro definitions from saved symbols
 
 Actual linked Rust projection, incremental SQLite/Graph and saved-reader replay passed 76/76 versus 72/76 on the exact original production baseline. Supported macro_rules headers now provide a saved exact source location, without expanding macros, changing earlier declaration/file IDs or matching nested/comment/string examples. Rust-only epoch backfills unchanged Rust files, then reindexes moved/removed macro locations without disturbing other languages or owner links. A synthetic macro-free Linux extractor replay over 144 files and 33,408 lines reproduced all 7,200 rows. In six serial matched pairs the process-median p50 was 37.569 to 37.410 ms and p95 was 58.309 to 64.057 ms, with overlapping ranges and mixed tail results across trials; managed allocation increased by 5,760 bytes per corpus (+0.113%). No performance gain is claimed. Compiler/LSP, WinUI/Windows and the cross-language 50,000-file benchmark remain NOT RUN.

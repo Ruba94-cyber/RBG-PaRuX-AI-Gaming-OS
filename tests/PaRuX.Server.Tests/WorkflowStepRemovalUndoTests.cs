@@ -79,4 +79,32 @@ public sealed class WorkflowStepRemovalUndoTests
         Assert.Equal(draft.Count - 2, Assert.Single(draft[^1].DependsOnStepIndexes));
         Assert.Null(WorkflowStepEditor.Validate("Fixture", draft, italian: false));
     }
+
+    [Fact]
+    public void Removal_and_its_follow_up_controls_recheck_the_current_editor_before_touching_the_draft()
+    {
+        const string relative = "src/PaRuX.App/Views/WorkflowWorkspaceView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = view.IndexOf("bool OwnsRemovalRow()", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        int end = view.IndexOf("fields.Children.Add(remove);", start, StringComparison.Ordinal);
+        string row = view[start..end];
+        Assert.Contains("RangeVisitCurrent() && remove.IsLoaded && rendered == editorRender", row);
+        Assert.Contains("index < steps.Count && ReferenceEquals(steps[index], step)", row);
+        int callback = row.IndexOf("remove.Click +=", StringComparison.Ordinal);
+        int guard = row.IndexOf("if (!OwnsRemovalRow()) return;", callback, StringComparison.Ordinal);
+        int mutation = row.IndexOf("WorkflowStepEditor.RemoveWithUndo(steps, index)", callback, StringComparison.Ordinal);
+        Assert.True(guard > callback && mutation > guard);
+        int edit = row.IndexOf("editDependency.Click +=", StringComparison.Ordinal);
+        int focus = row.IndexOf("RenderSteps(consumer, focusDependency: index)", edit, StringComparison.Ordinal);
+        Assert.Contains("!OwnsRemovalRow() || !editDependency.IsLoaded", row[edit..focus]);
+        Assert.Contains("!dependents.Children.Contains(editDependency)) return;", row[edit..focus]);
+        int undo = view.IndexOf("undoRemove.Click +=", StringComparison.Ordinal);
+        int undoMutation = view.IndexOf("WorkflowStepEditor.TryUndoRemoval", undo, StringComparison.Ordinal);
+        Assert.Contains("!RangeVisitCurrent() || !undoRemove.IsLoaded", view[undo..undoMutation]);
+    }
+
 }

@@ -3673,9 +3673,11 @@ namespace PaRuX.Views
                     var remove = new Button { Content = T("Remove step", "Rimuovi passaggio"), IsEnabled = steps.Count > 1 };
                     AutomationProperties.SetAutomationId(remove, "Workflows_RemoveStep_" + i);
                     var dependents = new StackPanel { Spacing = 4 };
+                    bool OwnsRemovalRow() => RangeVisitCurrent() && remove.IsLoaded && rendered == editorRender
+                        && index < steps.Count && ReferenceEquals(steps[index], step);
                     remove.Click += (_, _) =>
                     {
-                        if (index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
+                        if (!OwnsRemovalRow()) return;
                         dependents.Children.Clear();
                         if (WorkflowStepEditor.RemoveWithUndo(steps, index) is not { } removed)
                         {
@@ -3705,9 +3707,11 @@ namespace PaRuX.Views
                                     "Workflows_EditBlockingDependency_" + index + "_" + consumer);
                                 editDependency.Click += (_, _) =>
                                 {
-                                    if (consumer >= steps.Count || !ReferenceEquals(steps[index], step)
+                                    if (!OwnsRemovalRow() || !editDependency.IsLoaded
+                                        || !dependents.Children.Contains(editDependency)) return;
+                                    if (consumer >= steps.Count
                                         || !ReferenceEquals(steps[consumer], expected)
-                                        || !expected.DependsOnStepIndexes.Contains(index))
+                                        || expected.DependsOnStepIndexes?.Contains(index) != true)
                                     {
                                         dependents.Children.Remove(editDependency);
                                         error.Text = T("That dependency has changed. Check the step again.",
@@ -3991,7 +3995,7 @@ namespace PaRuX.Views
             };
             undoRemove.Click += (_, _) =>
             {
-                if (lastRemoval is not { } ticket) return;
+                if (!RangeVisitCurrent() || !undoRemove.IsLoaded || lastRemoval is not { } ticket) return;
                 if (!WorkflowStepEditor.TryUndoRemoval(steps, ticket))
                 {
                     error.Text = T("The draft changed. No step was restored.",
