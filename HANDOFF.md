@@ -1,3 +1,9 @@
+## 2026-12-20 — Wait for a full quiet window after a long foreground inference
+
+Existing bounded Busy probes can enter one deferred same-cycle episode, following actual coordinator activity without polling or taking a lease. An exact continuous ten-minute interval is consumed atomically with the first and only cleanup admission. Exact owner, Gaming and shutdown retirement remain closed. Entire Server semantic validation used an unrelated offline JS signature stub. The actual compiled production coordinator and timer passed 124 fake-clock checks versus 113 on exact unchanged source. Windows process exit, ComfyUI/assistant inference, GPU and recovered VRAM remain NOT RUN.
+
+Integration range base `493e543`.
+
 ## 2026-12-20 — Return lost Playnite settings focus to the edited preference
 
 A save captures the exact focused control or its currently active ComboBox item before disabling preferences. After actual current readback the original focus is rescued only when focus is lost on the same foreground dialog; never selecting or invoking. Independently verified 22/22 managed callbacks versus 13/22 on exact before, and corrected combined scope suite 24/24. Tested the existing stop-streaming effective availability controls without altering production Stop behavior. Microsoft documents ItemsControlFromItemContainer at https://learn.microsoft.com/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.controls.itemscontrol.itemscontrolfromitemcontainer. Native WinUI/FlaUI, controller, TV and DPI remain NOT RUN.

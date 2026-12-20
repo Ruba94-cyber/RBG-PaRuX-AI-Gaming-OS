@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.Hosting;
 
 namespace PaRuX.Server;
 
@@ -65,7 +66,10 @@ public sealed class MediaIdleReleaseService
         TimeSpan IdleExpiry,
         Func<Func<bool>>? CaptureGamingEpochRetirement = null,
         Func<long, Func<bool>?>? ReadExplicitStartProof = null,
-        Func<long, Func<bool>?>? ReadAssistantDrainProof = null);
+        Func<long, Func<bool>?>? ReadAssistantDrainProof = null,
+        Func<long, CancellationToken, Task<MediaExecutionCoordinator.IdleReleaseDrain>>? WaitForDrain = null,
+        Func<CancellationToken>? CaptureGamingCancellation = null,
+        CancellationToken Shutdown = default);
 
     private readonly Hooks _hooks;
     private readonly object _gate = new();
@@ -76,9 +80,10 @@ public sealed class MediaIdleReleaseService
     private long _lastJobTransition;
     private string? _busyOwner;
     private Func<bool>? _gamingEpochRetired;
+    private CancellationToken _gamingCancellation;
     private Func<bool>? _assistantDrainScope;
 
-    public MediaIdleReleaseService(LocalRuntimeService runtime, LocalAiProcessManager process)
+    public MediaIdleReleaseService(LocalRuntimeService runtime, LocalAiProcessManager process, IHostApplicationLifetime lifetime)
         : this(new Hooks(
             () => runtime.GamingMode,
             process.TryFreeOwnedIdleMediaCacheAsync,
@@ -87,9 +92,11 @@ public sealed class MediaIdleReleaseService
             (delay, ct) => Task.Delay(delay, ct),
             () => DateTime.UtcNow,
             IdleExpiry,
-            runtime.CaptureGamingEpochRetirement,
-            MediaExecutionCoordinator.Current.ReadExplicitMediaStartProof,
-            MediaExecutionCoordinator.Current.ReadPassiveAssistantDrainProof))
+            ReadExplicitStartProof: MediaExecutionCoordinator.Current.ReadExplicitMediaStartProof,
+            ReadAssistantDrainProof: MediaExecutionCoordinator.Current.ReadPassiveAssistantDrainProof,
+            WaitForDrain: MediaExecutionCoordinator.Current.WaitForIdleReleaseDrainAsync,
+            CaptureGamingCancellation: () => runtime.GamingCancellationToken,
+            Shutdown: lifetime.ApplicationStopping))
     {
         MediaExecutionCoordinator.Current.RegisterPassiveAssistantDrainCapture(process.CapturePassiveAssistantDrain);
         MediaExecutionCoordinator.Current.MediaLeaseChanged += OnLeaseChanged;
@@ -146,6 +153,9 @@ public sealed class MediaIdleReleaseService
     internal void OnLeaseChanged(string owner, bool acquired, long transition)
     {
         if (!TracksJob(owner)) return;
+        // The runtime's token getter owns the Gaming gate. Never take that gate while
+        // holding the observer lock; Gaming cancellation may be settling the previous wait.
+        CancellationToken observedGaming = _hooks.CaptureGamingCancellation?.Invoke() ?? default;
         lock (_gate)
         {
             if (transition <= _lastJobTransition) return;
@@ -156,7 +166,11 @@ public sealed class MediaIdleReleaseService
                 _status.State == "busy" && _status.Cycle == transition - 1 &&
                 string.Equals(_busyOwner, owner, StringComparison.Ordinal) ? _status.Cycle : null;
             if (acquired || !cycle.HasValue)
-                _gamingEpochRetired = _hooks.CaptureGamingEpochRetirement?.Invoke();
+            {
+                _gamingCancellation = observedGaming;
+                _gamingEpochRetired = observedGaming.CanBeCanceled
+                    ? () => observedGaming.IsCancellationRequested : _hooks.CaptureGamingEpochRetirement?.Invoke();
+            }
             bool? imageCycle = cycle.HasValue ? owner == "media:image" : null;
             _busyOwner = acquired ? owner : null;
             _lastJobTransition = transition;
@@ -185,12 +199,17 @@ public sealed class MediaIdleReleaseService
                 return;
             }
 
-            var timer = new CancellationTokenSource();
+            CancellationTokenSource timer = _hooks.Shutdown.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(_hooks.Shutdown)
+                : new CancellationTokenSource();
             _timer = timer;
             _status = new IdleReleaseStatus("armed", "Idle release will be checked after " + (int)_hooks.IdleExpiry.TotalMinutes + " idle minutes; no unload or memory recovery has been confirmed.", _hooks.UtcNow(), ObservationScope: _observationScope, Cycle: cycle, ImageCycle: imageCycle);
             Func<bool>? epochRetired = _gamingEpochRetired;
             Func<bool>? assistantScope = _assistantDrainScope;
-            _running = Task.Run(() => RunAsync(timer, transition, epochRetired, explicitScope, assistantScope));
+            CancellationToken gamingCancellation = _gamingCancellation;
+            bool matchedMediaCycle = cycle.HasValue && !explicitStart;
+            _running = Task.Run(() => RunAsync(timer, transition, epochRetired, explicitScope, assistantScope,
+                matchedMediaCycle, gamingCancellation));
         }
     }
 
@@ -318,7 +337,7 @@ public sealed class MediaIdleReleaseService
         "Gaming Mode interrupted passive-release observation. Any recorded acknowledgements do not establish passive memory recovery.";
 
     private async Task RunAsync(CancellationTokenSource timer, long endedTransition, Func<bool>? epochRetired,
-        Func<bool>? explicitScope, Func<bool>? assistantDrainScope)
+        Func<bool>? explicitScope, Func<bool>? assistantDrainScope, bool matchedMediaCycle, CancellationToken gamingCancellation)
     {
         // Do not admit a new cleanup phase from a pre-Gaming cycle even if the
         // desktop has already reopened. A started callback keeps its own fences.
@@ -339,42 +358,33 @@ public sealed class MediaIdleReleaseService
             // Idle eviction must never join the writer-priority generation queue. Retry only
             // busy admission, not a release that already ran and returned an unconfirmed result.
             MediaExecutionCoordinator.Lease? acquired;
+            bool deferred = false;
             for (int attempt = 0; ; attempt++)
             {
-                timer.Token.ThrowIfCancellationRequested();
-                if (!IsCurrent(timer)) return;
-                if (GamingBlocksCleanup())
-                {
-                    Publish(timer, "skipped", "Gaming Mode interrupted this idle cycle; the timer did not attempt release.");
+                if (!CanContinue("Gaming Mode interrupted this idle cycle; the timer did not attempt release.", null))
                     return;
-                }
-
-                if (ExplicitScopeRetired())
-                {
-                    Publish(timer, "skipped", explicitRetired);
-                    return;
-                }
 
                 var admission = _hooks.TryAcquireLease(endedTransition);
                 acquired = admission.Lease;
                 if (admission.Outcome == MediaExecutionCoordinator.IdleReleaseAdmission.Acquired && acquired is not null)
                     break;
-                if (admission.Outcome is MediaExecutionCoordinator.IdleReleaseAdmission.Superseded
-                    or MediaExecutionCoordinator.IdleReleaseAdmission.Quarantined)
-                {
-                    Publish(timer, "not-released",
-                        admission.Outcome == MediaExecutionCoordinator.IdleReleaseAdmission.Superseded
-                            ? "New media work superseded the idle timer; no media release was attempted."
-                            : "A media worker owns quarantined GPU state; no idle release was attempted.",
-                        notAttemptedReason: admission.Outcome == MediaExecutionCoordinator.IdleReleaseAdmission.Superseded
-                            ? "superseded" : "worker-quarantined");
-                    return;
-                }
+                if (PublishDrainRefusal(admission.Outcome)) return;
                 if (attempt == BusyRetryCount)
                 {
-                    Publish(timer, "not-released", "Other GPU work did not become idle; no media release was attempted.",
-                        notAttemptedReason: "gpu-busy");
-                    return;
+                    if (!matchedMediaCycle || epochRetired is null || assistantDrainScope?.Invoke() != true
+                        || _hooks.WaitForDrain is not { } waitForDrain)
+                    {
+                        Publish(timer, "not-released", "Other GPU work did not become idle; no media release was attempted.",
+                            notAttemptedReason: "gpu-busy");
+                        return;
+                    }
+
+                    // One deferred episode for the exact media cycle. No capacity
+                    // is held until an uninterrupted full interval finally admits it.
+                    acquired = await AcquireAfterDeferredIdleAsync(waitForDrain).ConfigureAwait(false);
+                    if (acquired is null) return;
+                    deferred = true;
+                    break;
                 }
 
                 await _hooks.Delay(BusyRetryDelay, timer.Token).ConfigureAwait(false);
@@ -390,7 +400,13 @@ public sealed class MediaIdleReleaseService
                 if (!CanContinue("Gaming Mode interrupted this idle cycle; the timer did not attempt release.", null))
                     return;
 
-                try { freed = await _hooks.Free(timer.Token, actionScope).ConfigureAwait(false); }
+                if (deferred && assistantDrainScope?.Invoke() != true)
+                {
+                    Publish(timer, "not-released", "The exact media assistant changed before the deferred release.",
+                        notAttemptedReason: "runtime-replaced");
+                    return;
+                }
+                try { freed = await _hooks.Free(timer.Token, deferred ? assistantScope : actionScope).ConfigureAwait(false); }
                 catch (Exception ex) when (IsStepFailure(ex, timer.Token))
                 { freeError = ex.GetType().Name; }
 
@@ -430,6 +446,74 @@ public sealed class MediaIdleReleaseService
             }
 
             bool? assistantReleased = assistant.Confirmed;
+
+            bool PublishDrainRefusal(MediaExecutionCoordinator.IdleReleaseAdmission? outcome)
+            {
+                if (outcome is not (MediaExecutionCoordinator.IdleReleaseAdmission.Superseded
+                    or MediaExecutionCoordinator.IdleReleaseAdmission.Quarantined)) return false;
+                bool superseded = outcome == MediaExecutionCoordinator.IdleReleaseAdmission.Superseded;
+                Publish(timer, "not-released", superseded
+                    ? "New media work superseded the idle timer; no media release was attempted."
+                    : "A media worker owns quarantined GPU state; no idle release was attempted.",
+                    notAttemptedReason: superseded ? "superseded" : "worker-quarantined");
+                return true;
+            }
+
+            bool CanContinueDeferred()
+            {
+                if (!CanContinue(GamingInterruptedObservation, null)) return false;
+                if (assistantDrainScope?.Invoke() == true) return true;
+                Publish(timer, "not-released", "The exact media assistant changed before the deferred release.",
+                    notAttemptedReason: "runtime-replaced");
+                return false;
+            }
+
+            async Task<MediaExecutionCoordinator.Lease?> AcquireAfterDeferredIdleAsync(
+                Func<long, CancellationToken, Task<MediaExecutionCoordinator.IdleReleaseDrain>> waitForDrain)
+            {
+                using var episode = CancellationTokenSource.CreateLinkedTokenSource(timer.Token, gamingCancellation);
+                try
+                {
+                    while (CanContinueDeferred())
+                    {
+                        var observation = await waitForDrain(endedTransition, episode.Token).ConfigureAwait(false);
+                        if (!CanContinue(GamingInterruptedObservation, null) || PublishDrainRefusal(observation.Refusal)
+                            || !CanContinueDeferred())
+                            return null;
+                        if (observation.Activity is not { } activity || observation.AdmitAfterQuietInterval is not { } admit)
+                            return null;
+
+                        Publish(timer, "armed", "The exact work drained. Idle release will be checked after a fresh full inactivity interval.");
+                        using var interval = CancellationTokenSource.CreateLinkedTokenSource(episode.Token);
+                        Task quietDelay = _hooks.Delay(_hooks.IdleExpiry, interval.Token);
+                        if (await Task.WhenAny(quietDelay, activity).ConfigureAwait(false) == activity)
+                        {
+                            interval.Cancel();
+                            try { await quietDelay.ConfigureAwait(false); }
+                            catch (OperationCanceledException) when (interval.IsCancellationRequested) { }
+                            // The same exact episode can observe the next drain; this is
+                            // not a poll, a second cleanup or a new admission scope.
+                            continue;
+                        }
+                        await quietDelay.ConfigureAwait(false);
+                        if (!CanContinueDeferred()) return null;
+
+                        // Activity may have won just after the delay woke. The exact
+                        // coordinator generation is still checked atomically here.
+                        var admission = admit();
+                        if (admission.Outcome == MediaExecutionCoordinator.IdleReleaseAdmission.Acquired
+                            && admission.Lease is not null)
+                            return admission.Lease;
+                        if (PublishDrainRefusal(admission.Outcome)) return null;
+                    }
+                    return null;
+                }
+                catch (OperationCanceledException) when (!timer.IsCancellationRequested && gamingCancellation.IsCancellationRequested)
+                {
+                    Publish(timer, "skipped", GamingInterruptedObservation);
+                    return null;
+                }
+            }
 
             bool CanContinue(string gamingMessage, bool? cache)
             {

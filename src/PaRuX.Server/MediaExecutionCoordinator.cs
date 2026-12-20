@@ -206,7 +206,7 @@ public sealed class MediaExecutionCoordinator
         string normalized = ValidateOwner(owner);
         lock (_gate)
         {
-            if (_activeMediaLease != null || _activeText != 0 || _waitingMedia != 0)
+            if (!IsDrainedUnderLock())
             {
                 lease = null;
                 return false;
@@ -236,6 +236,44 @@ public sealed class MediaExecutionCoordinator
             }
 
             return TryAcquireMaintenance("media-prewarm:expire", out lease);
+        }
+    }
+
+    private bool IsDrainedUnderLock() => _activeMediaLease is null && _activeText == 0 && _waitingMedia == 0;
+
+    internal sealed record IdleReleaseDrain(IdleReleaseAdmission? Refusal,
+        Task? Activity = null, Func<(IdleReleaseAdmission Outcome, Lease? Lease)>? AdmitAfterQuietInterval = null);
+
+    // Observe actual drain without acquiring capacity or entering the writer queue.
+    internal async Task<IdleReleaseDrain> WaitForIdleReleaseDrainAsync(long endedTransition, CancellationToken ct)
+    {
+        while (true)
+        {
+            Task signal;
+            lock (_gate)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (_mediaQuarantined) return new(IdleReleaseAdmission.Quarantined);
+                if (endedTransition <= 0 || _lastTrackedMediaTransition != endedTransition)
+                    return new(IdleReleaseAdmission.Superseded);
+                signal = _stateChanged.Task;
+                if (IsDrainedUnderLock())
+                    return new(null, signal, () =>
+                    {
+                        lock (_gate)
+                        {
+                            if (_mediaQuarantined) return (IdleReleaseAdmission.Quarantined, null);
+                            if (endedTransition != _lastTrackedMediaTransition)
+                                return (IdleReleaseAdmission.Superseded, null);
+                            // Even completed activity within the renewed interval invalidates
+                            // the original quiescence. Taking our own lease consumes the stamp.
+                            if (!ReferenceEquals(signal, _stateChanged.Task))
+                                return (IdleReleaseAdmission.Busy, null);
+                            return TryAcquireIdleRelease(endedTransition);
+                        }
+                    });
+            }
+            await signal.WaitAsync(ct).ConfigureAwait(false);
         }
     }
 
