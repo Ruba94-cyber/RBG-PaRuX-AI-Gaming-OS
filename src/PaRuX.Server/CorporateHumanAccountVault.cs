@@ -14,6 +14,15 @@ namespace PaRuX.Server;
 internal enum CorporateHumanVaultOutcome { Applied, Denied, ReviewChanged, InvalidCredential, Unavailable }
 internal enum CorporateHumanAuditAction { EnrollDisabled = 1, ChangeAccess, RevokeSessions, ResetCredential }
 
+/// <summary>Internal admission witness only; transport identities and user-facing account rows cannot mint it.</summary>
+internal sealed class CorporateHumanCredentialWitness(string installation, string accountId, CorporateHumanRole role, long generation)
+{
+    internal string Installation { get; } = installation;
+    internal string AccountId { get; } = accountId;
+    internal CorporateHumanRole Role { get; } = role;
+    internal long Generation { get; } = generation;
+}
+
 internal sealed record CorporateHumanReviewStamp(string InstallationId, long RegistryRevision);
 
 internal sealed record CorporateHumanVaultResult(CorporateHumanVaultOutcome Outcome,
@@ -169,6 +178,42 @@ internal sealed class CorporateHumanAccountVault
             return Authorized(owner) ? registry : null;
         }
         catch (Exception ex) when (Unavailable(ex)) { return null; }
+    }
+
+    private static readonly CorporateHumanAccount DummyAccount = new(string.Empty, string.Empty, CorporateHumanRole.Viewer, false, 1);
+    private static readonly Lazy<string> DummyVerifier = new(() =>
+        new PasswordHasher<CorporateHumanAccount>().HashPassword(DummyAccount, Convert.ToHexString(RandomNumberGenerator.GetBytes(32))));
+
+    /// <summary>Verify an enabled named account with the standard Identity hasher. Never write on authentication.</summary>
+    internal CorporateHumanCredentialWitness? VerifyNamedHuman(HttpContext owner, string displayName, string password)
+    {
+        if (!Authorized(owner) || !CorporateNamedAccountReview.IsDisplayNameSafe(displayName) || !AdmitPassword(password))
+            return null;
+        try
+        {
+            using var db = OpenExisting();
+            using var read = db.BeginTransaction(deferred: true);
+            State state = ReadState(db, read);
+            var account = state.Registry.Accounts.Values.SingleOrDefault(row => row.Enabled
+                && string.Equals(row.DisplayName, displayName, StringComparison.Ordinal));
+            if (!Authorized(owner)) return null;
+            // Keep unknown/disabled names on the standard verification path without
+            // consulting their stored verifier. This is not a timing guarantee.
+            string verifier = account is null ? DummyVerifier.Value : state.Verifiers[account.Id];
+            var outcome = _credentials.VerifyHashedPassword(account ?? DummyAccount, verifier, password);
+            return account is not null && outcome is PasswordVerificationResult.Success or PasswordVerificationResult.SuccessRehashNeeded
+                && Authorized(owner) ? new(_installationId, account.Id, account.Role, account.SessionGeneration) : null;
+        }
+        catch (Exception ex) when (Unavailable(ex)) { return null; }
+    }
+
+    /// <summary>Admission at one SQLite snapshot, not an authorization receipt for a later mutation.</summary>
+    internal bool IsCurrentNamedHuman(HttpContext owner, CorporateHumanCredentialWitness identity)
+    {
+        if (!Authorized(owner) || identity.Installation != _installationId) return false;
+        var registry = ReadReviewedAccounts(owner);
+        return registry is not null && registry.Accounts.TryGetValue(identity.AccountId, out var account)
+            && account.Enabled && account.Role == identity.Role && account.SessionGeneration == identity.Generation && Authorized(owner);
     }
 
     internal CorporateHumanOwnerAuditPage? ReadOwnerAudit(HttpContext owner, int limit)

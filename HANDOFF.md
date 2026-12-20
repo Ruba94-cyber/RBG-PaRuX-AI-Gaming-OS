@@ -1,3 +1,9 @@
+## 2026-12-20 — Stage protected named Corporate human sessions
+
+Actual linked named-account, vault and owner-route regression replay passed 198/198 using isolated SQLite data and the standard Identity hasher. Tests cover disabled and revoked accounts, generation changes after role change or recovery, restart, expiry, bounded capacity, logout and concurrent verification. Session handles are in-process references, not wire or persisted credentials; the transport desktop owner is required but cannot substitute for the named credential. This is snapshot admission, not durable-operation enforcement. No HTTP, DI, Settings, startup, paired-device or backup boundary was changed. Native Windows, UI sign-in and operation enforcement remain NOT RUN.
+
+Integration range base `316aadd`.
+
 ## 2026-12-20 — Continue scoped Ollama reasoning chats over streaming
 
 Actual linked native AnswerAsync translator and existing SSE framing/pump replay passed 165/165, versus 135/137 comparable cases on the exact original path (both default and explicit streaming continuation previously refused). The fixture uses the first Ollama NDJSON result as the next official-style assistant history. The new mode uses only the existing current socket-attested managed text launch with reasoning preservation; it does not start, swap, or select a generic provider. Exact alias and turn ID, current scope, bounded UTF-8 SSE, supported finish and framed DONE must agree before signaling success. Prior unsupported tool, vision, pool, external and AUTO behavior is unchanged. See [official Go SDK types](https://github.com/ollama/ollama/blob/main/api/types.go) and [Ollama streamed thinking](https://docs.ollama.com/capabilities/thinking#stream-the-reasoning-trace). This used inert transport: stock SDK, actual local inference, Windows sockets and runtime acceptance remain NOT RUN.

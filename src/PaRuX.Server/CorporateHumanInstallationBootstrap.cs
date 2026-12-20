@@ -252,7 +252,9 @@ internal sealed class CorporateHumanInstallationBootstrap
 
     private sealed record RegistryObservation(CorporateHumanAccountRegistry Registry, Func<HttpContext, bool> Matches);
 
-    private RegistryObservation? ObserveNamedRegistry(HttpContext owner)
+    private sealed record BoundNamedVault(CorporateHumanAccountVault Vault, Func<HttpContext, bool> Matches);
+
+    private BoundNamedVault? BindNamedVault(HttpContext owner, Func<bool>? stillConfigured = null)
     {
         string? identity = AuthorizedOwner(owner);
         if (identity is null || !TryObserveRoots(out var package, out var server)
@@ -269,7 +271,8 @@ internal sealed class CorporateHumanInstallationBootstrap
         {
             long now = _clock.GetTimestamp();
             return now >= reviewedAt && _clock.GetElapsedTime(reviewedAt, now) <= ReviewLifetime
-                && AuthorizedOwner(current) == identity && TryObserveRoots(out var currentPackage, out var currentServer)
+                && (stillConfigured?.Invoke() ?? true) && AuthorizedOwner(current) == identity
+                && TryObserveRoots(out var currentPackage, out var currentServer)
                 && package == currentPackage && server == currentServer
                 && ObserveDirectory(_root, requiredPrivate: true) == DirectoryObservation.Ordinary
                 && WindowsCreation(_root) == rootCreation && ReadAnchor(_root, identity) == installation
@@ -277,9 +280,27 @@ internal sealed class CorporateHumanInstallationBootstrap
                 && WindowsCreation(vault) == vaultCreation && ObserveFile(database)
                 && (!OperatingSystem.IsWindows() || File.GetCreationTimeUtc(database) == databaseCreation);
         }
-        var scoped = new CorporateHumanAccountVault(vault, installation, _protector, () => Matches(owner), _clock);
-        var registry = scoped.ReadReviewedAccounts(owner);
-        return registry is not null && Matches(owner) ? new(registry, Matches) : null;
+        return new(new CorporateHumanAccountVault(vault, installation, _protector, () => Matches(owner), _clock), Matches);
+    }
+
+    private RegistryObservation? ObserveNamedRegistry(HttpContext owner)
+    {
+        if (BindNamedVault(owner) is not { } bound) return null;
+        var registry = bound.Vault.ReadReviewedAccounts(owner);
+        return registry is not null && bound.Matches(owner) ? new(registry, bound.Matches) : null;
+    }
+
+    internal CorporateHumanCredentialWitness? VerifyNamedHuman(HttpContext owner, string displayName,
+        string password, Func<bool> stillConfigured)
+    {
+        try { return BindNamedVault(owner, stillConfigured)?.Vault.VerifyNamedHuman(owner, displayName, password); }
+        catch (Exception ex) when (Unavailable(ex)) { return null; }
+    }
+
+    internal bool IsCurrentNamedHuman(HttpContext owner, CorporateHumanCredentialWitness identity, Func<bool> stillConfigured)
+    {
+        try { return BindNamedVault(owner, stillConfigured)?.Vault.IsCurrentNamedHuman(owner, identity) == true; }
+        catch (Exception ex) when (Unavailable(ex)) { return false; }
     }
 
     internal (EnrollmentReview? Review, bool Duplicate) ReviewEnrollment(HttpContext owner, string displayName, CorporateHumanRole role)
