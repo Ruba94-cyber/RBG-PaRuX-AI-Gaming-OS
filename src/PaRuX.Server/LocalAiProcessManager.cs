@@ -215,10 +215,11 @@ public sealed class LocalAiProcessManager
     /// </summary>
     internal static TextLaunchBinding? RecordTextLaunchIdentity(int processId, TextLaunchDescriptor? descriptor,
         IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries = null, string? descriptorRefusal = null,
-        int contextProbePort = 0, object? contextProbeWitness = null)
+        int contextProbePort = 0, object? contextProbeWitness = null, VisionTextLaunchProof? vision = null)
     {
         TextLaunchBinding? started = ConnectedPeerAttestation.TryCaptureIdentity(processId) is { } captured
-            ? new TextLaunchBinding(captured, descriptor, launchedPoolEntries, descriptorRefusal, contextProbePort, contextProbeWitness) : null;
+            ? new TextLaunchBinding(captured, descriptor, launchedPoolEntries, descriptorRefusal,
+                contextProbePort, contextProbeWitness, vision) : null;
         lock (TextLaunchProofGate)
         {
             Volatile.Write(ref _verifiedTextModelProof, null);
@@ -3548,12 +3549,16 @@ public sealed class LocalAiProcessManager
         // The actual-launch fence: derived from the very argv/environment given to this process
         // (after every override), not from what a caller intended to launch.
         TextLaunchDescriptor? launchDescriptor = null;
+        VisionTextLaunchProof? visionLaunch = null;
         string? descriptorRefusal = null;
         if (pidFile == LocalAiPaths.TextPidFile)
         {
-            TextLaunchDescriptorResult described = TextLaunchDescriptor.Create(
-                TextLaunchDescriptor.BackendForRuntimeDirectory(workingDirectory),
-                psi.ArgumentList.ToArray(), TextLaunchDescriptor.RelevantEnvironment(psi.Environment));
+            string? backend = TextLaunchDescriptor.BackendForRuntimeDirectory(workingDirectory);
+            string[] actualArguments = psi.ArgumentList.ToArray();
+            IReadOnlyDictionary<string, string> actualEnvironment = TextLaunchDescriptor.RelevantEnvironment(psi.Environment);
+            TextLaunchDescriptorResult described = TextLaunchDescriptor.Create(backend, actualArguments, actualEnvironment);
+            if (actualArguments.Contains("--mmproj", StringComparer.Ordinal))
+                visionLaunch = VisionTextLaunchProof.Capture(backend, actualArguments, actualEnvironment);
             launchDescriptor = described.Descriptor;
             // Publish the reason (never values) with the tracked process, not ahead of Process.Start.
             descriptorRefusal = described.Reason;
@@ -3610,7 +3615,7 @@ public sealed class LocalAiProcessManager
         // Bound to the verified PID record above, so the launch fence never describes a process PaRuX did not track.
         TextLaunchBinding? ownedTextLaunch = pidFile == LocalAiPaths.TextPidFile
             ? RecordTextLaunchIdentity(process.Id, launchDescriptor, launchedPoolEntries, descriptorRefusal,
-                contextProbePort, contextProbeWitness) : null;
+                contextProbePort, contextProbeWitness, visionLaunch) : null;
         if (profileToRecord != null)
         {
             try { WriteStateFile(LocalAiPaths.ActiveProfileFile, profileToRecord); }

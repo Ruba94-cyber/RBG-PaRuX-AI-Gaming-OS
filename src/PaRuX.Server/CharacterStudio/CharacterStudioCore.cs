@@ -42,6 +42,25 @@ internal static class CharacterCaptions
         return text.Length == 0 ? trigger : trigger + ", " + text;
     }
 
+    internal static string? ReviewAutomatic(string trigger, CharacterImage image, IReadOnlyDictionary<string, string> observations)
+    {
+        string? description = image.Source == CharacterImageSource.Generated ? image.Label
+            : image.Source == CharacterImageSource.User && observations.TryGetValue(image.Id, out string? seen) ? seen : null;
+        string caption = Format(trigger, description);
+        // A trigger alone is not an observation (e.g. empty reply or repeated trigger text).
+        return caption.Length > trigger.Length ? caption : null;
+    }
+
+    internal static bool MatchesReviewedInput(CharacterImage current, CharacterImage reviewed) =>
+        current.Id == reviewed.Id && current.File == reviewed.File && current.Sha256 == reviewed.Sha256
+        && current.Source == reviewed.Source && current.SizeBytes == reviewed.SizeBytes
+        && current.Label == reviewed.Label && current.Caption == reviewed.Caption;
+
+    // Existing explicit training supports a neutral local label without visual evidence.
+    // Materialize it only in the requested training dataset, not in the saved image caption.
+    internal static string ForTraining(string trigger, CharacterImage image) => HasTrigger(image.Caption, trigger)
+        ? image.Caption : Format(trigger, image.Source == CharacterImageSource.Generated ? image.Label : "photo");
+
     internal static bool HasTrigger(string? caption, string trigger) =>
         !string.IsNullOrWhiteSpace(caption) && caption.StartsWith(trigger, StringComparison.Ordinal);
 }

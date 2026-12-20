@@ -1,3 +1,9 @@
+## 2026-12-20 — Verify automatic Vision only on the already-running Standard model
+
+Actual linked Vision service, private exact argv and owned binding, and Character caption handler replay passed 86/86 with controlled loopback/process fixtures and disposable files; the inherited exact baseline checks passed 5/5. Ordinary automatic helper and auto-caption use only the already-running exact Standard Vision model with verified model, projector, alias, port and current assignment. A missing or retired runtime yields guidance, no request and no invented caption. Whole response limits, exact choice, strict typed JSON and no raw errors are enforced. The existing direct Vision route is unchanged. Neutral fallback remains only inside an explicitly requested local training dataset, not represented as an observation. No new Start, Stop, temporary runtime restore, real sockets, inference, Windows, WinUI or training were exercised.
+
+Integration range base `d588df4`.
+
 ## 2026-12-20 — Recover a displaced Corporate portable Chat choice
 
 Actual linked ASP.NET owner routes and disposable selection/persistence replay passed 21/21, including the separately extracted actual atomic writer and manual lease. Exact Desktop callback/client replay passed 27/27, and unchanged Web browser policy replay passed 4/4. The owner-only action requires explicit confirmation, a positively unavailable pinned choice, the existing ordinary local marked starter and observed CPU package, and exact reread of the intended durable role change. Present but uncertain selections do not qualify. No generic reset, fallback call, network, import or model launch. Actual Windows package signatures, WinUI, inference and complete native acceptance remain NOT RUN.

@@ -207,6 +207,8 @@ internal static bool IsLaunchRelevantEnvironment(string name) =>
         return null;
     }
 
+    internal static bool TakesArgumentValue(string flag) => SemanticValueFlags.Contains(flag) || EphemeralValueFlags.Contains(flag);
+
     internal static TextLaunchDescriptorResult Create(string? backend, IReadOnlyList<string>? arguments,
         IReadOnlyDictionary<string, string>? environment)
     {

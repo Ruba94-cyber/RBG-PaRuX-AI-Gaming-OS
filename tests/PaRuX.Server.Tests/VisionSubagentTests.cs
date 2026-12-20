@@ -84,16 +84,33 @@ public sealed class VisionSubagentTests
     }
 
     [Fact]
-    public void Scheduling_contract_runs_visual_delegation_before_the_chat_reader_lease()
+    public void Scheduling_contract_runs_visual_admission_before_the_chat_reader_lease()
     {
         string root = FindRepositoryRoot();
         string scheduling = File.ReadAllText(Path.Combine(root, "src", "PaRuX.Server", "ChatSchedulingEndpointExtensions.cs"));
         int delegateIndex = scheduling.IndexOf("DelegateIfNeededAsync", StringComparison.Ordinal);
         int readerIndex = scheduling.IndexOf("AcquireTextInferenceAsync(\"chat:interactive\"", StringComparison.Ordinal);
 
-        Assert.True(delegateIndex >= 0, "Visual delegation wiring disappeared from the chat endpoint.");
+        Assert.True(delegateIndex >= 0, "Visual admission wiring disappeared from the chat endpoint.");
         Assert.True(readerIndex > delegateIndex,
-            "The chat reader lease must be acquired after vision delegation or a helper model swap can self-deadlock.");
+            "Unavailable visual turns must be refused before the chat reader lease.");
+    }
+
+    [Fact]
+    public void Automatic_vision_never_replaces_or_restarts_a_resident()
+    {
+        string vision = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "PaRuX.Server", "VisionSubagentService.cs"));
+        int begin = vision.IndexOf("public async Task<bool> DelegateIfNeededAsync", StringComparison.Ordinal);
+        int end = vision.IndexOf("private sealed record VisionTurn", begin, StringComparison.Ordinal);
+        Assert.True(begin >= 0 && end > begin);
+        string direct = vision[begin..end];
+        Assert.Contains("if (current.ActiveHasVisionSupport) return false", direct, StringComparison.Ordinal);
+        Assert.Contains("throw new InvalidOperationException(Unavailable)", direct, StringComparison.Ordinal);
+        Assert.DoesNotContain("EnsureRoleLoadedAsync", vision, StringComparison.Ordinal);
+        Assert.DoesNotContain("StartText", vision, StringComparison.Ordinal);
+        Assert.DoesNotContain("StopText", vision, StringComparison.Ordinal);
+        Assert.DoesNotContain("RestoreDefaultText", vision, StringComparison.Ordinal);
+        Assert.Contains("CaptureStandardTurnAsync", vision, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using PaRuX.Contracts;
@@ -233,31 +234,80 @@ internal sealed class CharacterStudioService : IDisposable
 
     // ---- captions ---------------------------------------------------------------------------------------------------------------------
 
-    /// <summary>Writes a caption for every picture that lacks one: vision model for user photos when one is available, shot text for made pictures.</summary>
-    internal async Task<CharacterProfile> CaptionAsync(string id, CancellationToken ct)
+    /// <summary>Save exact observations for eligible user photos and existing shot labels for generated images.</summary>
+    internal async Task<CharacterProfile> CaptionAsync(string id, CancellationToken ct, bool requireCaption = true)
     {
         CharacterProfile c = SafeCharacter(id);
         var missing = c.Images.Where(i => !CharacterCaptions.HasTrigger(i.Caption, c.TriggerWord)).ToList();
         if (missing.Count == 0) return c;
-        var described = new Dictionary<string, string>();
+        VisionSubagentService.CaptionObservations? observed = null;
         var photos = missing.Where(i => i.Source == CharacterImageSource.User).ToList();
         if (photos.Count > 0 && _vision != null && !_runtime.GamingMode)
         {
             try
             {
-                var batch = photos.Select(i => (i.Id, File.ReadAllBytes(_store.ImagePath(id, i.File)!),
-                    i.File.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : i.File.EndsWith(".webp", StringComparison.OrdinalIgnoreCase) ? "image/webp" : "image/jpeg")).ToList();
-                foreach (var kv in await _vision.DescribeForCaptionsAsync(batch, ct).ConfigureAwait(false)) described[kv.Key] = kv.Value;
+                // Buffer one bounded, digest-verified managed photo at a time, never an entire dataset.
+                var batch = photos.Select(i => (i.Id,
+                    (Func<CancellationToken, Task<(byte[] Bytes, string MediaType)?>>)(token => ReadCaptionPhotoAsync(id, i, token)))).ToList();
+                observed = await _vision.DescribeForCaptionsAsync(batch, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { throw; }
-            catch (Exception) { /* no vision model: user photos get the plain trigger caption below */ }
+            catch (Exception) { /* Leave unobserved user photos without an automatic caption. */ }
+        }
+        ct.ThrowIfCancellationRequested();
+        var described = observed?.Images ?? new Dictionary<string, string>(StringComparer.Ordinal);
+        var prepared = missing.Select(i => (Image: i, Caption: CharacterCaptions.ReviewAutomatic(c.TriggerWord, i, described)))
+            .Where(item => item.Caption is not null).ToList();
+        if (prepared.Count == 0)
+        {
+            if (requireCaption) throw new CharacterStudioException("caption_observation_unavailable",
+                "No new caption could be verified.", "Start a PaRuX-managed Standard vision model with a compatible projector and retry.");
+            return c;
         }
         return _store.Mutate(id, x =>
         {
-            foreach (CharacterImage i in x.Images.Where(m => missing.Any(z => z.Id == m.Id)))
-                i.Caption = CharacterCaptions.Format(x.TriggerWord,
-                    described.TryGetValue(i.Id, out string? d) ? d : i.Source == CharacterImageSource.Generated ? i.Label : "photo");
+            ct.ThrowIfCancellationRequested();
+            if (!string.Equals(x.TriggerWord, c.TriggerWord, StringComparison.Ordinal))
+                throw new CharacterStudioException("caption_selection_changed", "The character changed during captioning.", "Review the current pictures and retry.");
+            bool canSavePhoto = observed?.CanSave() == true;
+            int applied = 0;
+            foreach (var item in prepared)
+            {
+                if (item.Image.Source == CharacterImageSource.User && !canSavePhoto) continue;
+                CharacterImage[] rows = x.Images.Where(m => m.Id == item.Image.Id).Take(2).ToArray();
+                if (rows is [var current] && CharacterCaptions.MatchesReviewedInput(current, item.Image))
+                {
+                    current.Caption = item.Caption!;
+                    applied++;
+                }
+            }
+            if (requireCaption && applied == 0) throw new CharacterStudioException("caption_selection_changed",
+                "The reviewed pictures changed during captioning.", "Review the current pictures and retry.");
         });
+    }
+
+    private async Task<(byte[] Bytes, string MediaType)?> ReadCaptionPhotoAsync(string characterId, CharacterImage image, CancellationToken ct)
+    {
+        string? path = _store.ImagePath(characterId, image.File);
+        if (path is null || image.SizeBytes is <= 0 or > CharacterStudioStore.MaxImageBytes || image.Sha256.Length != 64
+            || !image.Sha256.All(char.IsAsciiHexDigit)) return null;
+        const FileAttributes unavailable = FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.Device
+            | (FileAttributes)0x00040000 | (FileAttributes)0x00400000;
+        foreach (string item in OrdinaryAncestors(path))
+            if ((File.GetAttributes(item) & unavailable) != 0) return null;
+        await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        if (file.Length != image.SizeBytes) return null;
+        byte[] bytes = new byte[(int)image.SizeBytes];
+        await file.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
+        if (file.Length != image.SizeBytes || file.ReadByte() != -1 || !CryptographicOperations.FixedTimeEquals(
+            SHA256.HashData(bytes), Convert.FromHexString(image.Sha256))) return null;
+        return CharacterImageHeader.TryRead(bytes, out _, out _, out string mediaType, out _) ? (bytes, mediaType) : null;
+
+        static IEnumerable<string> OrdinaryAncestors(string path)
+        {
+            for (string? item = path; !string.IsNullOrEmpty(item); item = Path.GetDirectoryName(item)) yield return item;
+        }
     }
 
     // ---- plan and training ------------------------------------------------------------------------------------------------------------
@@ -315,7 +365,7 @@ internal sealed class CharacterStudioService : IDisposable
         }
         CharacterTrainerLaunch launch = _trainer.TryGetLaunch() ?? throw new CharacterStudioException("trainer_missing", "The training engine is not set up.", "Install it from this page.");
 
-        c = await CaptionAsync(id, ct).ConfigureAwait(false);
+        c = await CaptionAsync(id, ct, requireCaption: false).ConfigureAwait(false);
         string runDir = _store.RunDir(id), dataset = Path.Combine(runDir, "dataset");
         if (!resume && Directory.Exists(OutputDir(id))) Directory.Delete(OutputDir(id), true);
         Directory.CreateDirectory(runDir);
@@ -328,7 +378,7 @@ internal sealed class CharacterStudioService : IDisposable
             if (src == null) continue;
             string stem = "img" + (++n).ToString("000");
             File.Copy(src, Path.Combine(dataset, stem + Path.GetExtension(i.File)), true);
-            File.WriteAllText(Path.Combine(dataset, stem + ".txt"), i.Caption, new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(dataset, stem + ".txt"), CharacterCaptions.ForTraining(c.TriggerWord, i), new UTF8Encoding(false));
         }
         string yaml = CharacterTrainerConfig.Build(JobName(id), Path.Combine(runDir, "output"), dataset, c.TriggerWord, plan, n, c.BaseSeed,
             SamplePrompts(c));

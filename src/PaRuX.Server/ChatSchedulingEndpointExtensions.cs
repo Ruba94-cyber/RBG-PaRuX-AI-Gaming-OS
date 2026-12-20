@@ -10,11 +10,8 @@ namespace PaRuX.Server;
 /// valid media-internal path. Wrapping only the HTTP chat entry point protects every user chat turn
 /// for its complete SSE lifetime while leaving the media-internal helper inside writer authority.
 ///
-/// Visual delegation deliberately runs before the reader lease. A text-only main resident may need
-/// to be replaced temporarily by a vision helper and then restored; trying to perform that exclusive
-/// transition while this endpoint already owns a shared reader would self-deadlock. After delegation
-/// the request contains bounded textual observations instead of pixels, so the normal main-model
-/// route can acquire the reader and proceed unchanged.
+/// Visual admission runs before the reader lease. The existing direct Vision route continues,
+/// but a text-only resident does not authorize an implicit helper switch or transfer of the images.
 /// </summary>
 public static class ChatSchedulingEndpointExtensions
 {
@@ -73,8 +70,7 @@ public static class ChatSchedulingEndpointExtensions
                     using var linked = CancellationTokenSource.CreateLinkedTokenSource(
                         cancellationToken, runtime.GamingCancellationToken);
 
-                    // Must precede AcquireTextInferenceAsync: DelegateIfNeededAsync can own an
-                    // exclusive text transition while it swaps to the helper and restores main.
+                    // Refuse an unavailable visual route before acquiring the main inference lease.
                     await vision.DelegateIfNeededAsync(request, linked.Token).ConfigureAwait(false);
                     ChatPhaseTrace.Current?.Mark("vision_gate");
 
