@@ -839,7 +839,7 @@ public sealed class PlayniteLauncherTests
     }
 
     [Fact]
-    public void A_just_started_owned_playnite_refuses_the_other_mode_without_creating_an_instance()
+    public void A_just_started_owned_playnite_refuses_the_other_mode_without_focusing_or_creating_an_instance()
     {
         var (l, h, e, c, _) = Make();
         Assert.True(l.Launch(c, new PlayniteSettingsDto(), PlayniteModes.Desktop, null).Ok);
@@ -853,6 +853,8 @@ public sealed class PlayniteLauncherTests
         Assert.Equal(PlayniteModes.Desktop, result.Mode);
         Assert.Single(h.Starts);
         Assert.Equal(0, h.Last!.CloseCalls);
+        Assert.Null(result.OwnedLaunchReturnAnchor);
+        Assert.Empty(h.Focused);
     }
 
     [Fact]
@@ -872,13 +874,17 @@ public sealed class PlayniteLauncherTests
     }
 
     [Fact]
-    public void Running_in_the_other_mode_is_not_duplicated_nor_claimed_as_success()
+    public void External_Playnite_in_the_other_mode_is_not_focused_duplicated_or_claimed_as_success()
     {
         var (l, h, e, c, dir) = Make();
         e.Running.Add(new PlayniteRunningProcess(321, Path.Combine(dir, "Playnite.DesktopApp.exe")));
         var r = l.Launch(c, new PlayniteSettingsDto(), PlayniteModes.Console, null);
         Assert.False(r.Ok);
+        Assert.Equal("already-running", r.Outcome);
+        Assert.Equal(PlayniteModes.Desktop, r.Mode);
+        Assert.Null(r.OwnedLaunchReturnAnchor);
         Assert.Empty(h.Starts);
+        Assert.Empty(h.Focused);
     }
 
     [Fact]

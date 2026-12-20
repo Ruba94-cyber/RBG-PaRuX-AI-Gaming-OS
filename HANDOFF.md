@@ -1,3 +1,9 @@
+## 2026-12-20 — Do not raise Playnite when the requested mode did not open
+
+Actual linked Playnite Launcher, locator, preferences and PlayniteLauncherTests passed 87/87 versus 85/87 on the exact original baseline. The owned and external wrong-mode refusals no longer call the foreground host. Exact same-mode focus, launch ownership, reviewed switching and automatic TV cases remained green. Fake process/environment boundaries and disposable fixture settings only; no native Windows, Playnite, controller, TV or game run.
+
+Base `de778b0`.
+
 ## 2026-12-20 — Refuse private paired summaries before Desktop history retrieval
 
 Actual linked Desktop wire admission and paired pull with a controlled HTTP handler passed 45/45. The exact original baseline failed both comparable new checks, including requesting a document for an explicitly private summary, while all 30 earlier checks passed. Thirteen new direct admission cases apply only to the new helper. Local history and Core bootstrap were fixture boundaries; no live socket, real data, phone pairing or WinUI was run.

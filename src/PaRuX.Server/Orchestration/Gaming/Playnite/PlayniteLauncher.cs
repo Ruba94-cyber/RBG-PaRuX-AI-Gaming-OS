@@ -209,7 +209,8 @@ internal sealed class PlayniteLauncher
             {
                 if (requireConnectedDisplay) return Refused("Playnite is already running; nothing was changed.");
                 bool sameMode = string.Equals(_ownedMode, mode, StringComparison.Ordinal);
-                if (!TryDispatchStartup(() => _host.Focus(owned.Id), out bool focused))
+                bool focused = false;
+                if (sameMode && !TryDispatchStartup(() => _host.Focus(owned.Id), out focused))
                     return Refused("Playnite startup is no longer available; nothing was changed.");
                 return new PlayniteLaunchResultDto
                 {
@@ -234,7 +235,8 @@ internal sealed class PlayniteLauncher
             {
                 if (requireConnectedDisplay) return Refused("Playnite is already running; nothing was changed.");
                 bool sameMode = string.Equals(Path.GetFileName(running.ExePath), Path.GetFileName(exe), StringComparison.OrdinalIgnoreCase);
-                if (!TryDispatchStartup(() => _host.Focus(running.Pid), out bool focused))
+                bool focused = false;
+                if (sameMode && !TryDispatchStartup(() => _host.Focus(running.Pid), out focused))
                     return Refused("Playnite startup is no longer available; nothing was changed.");
                 return new PlayniteLaunchResultDto
                 {
