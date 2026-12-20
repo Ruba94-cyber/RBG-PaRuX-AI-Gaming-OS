@@ -119,26 +119,56 @@ public sealed class MusicService
         return expectedStamp;
     }
 
-    public async Task<MediaAsset> GenerateAsync(MusicGenerateRequest request, CancellationToken ct)
+    public Task<MediaAsset> GenerateAsync(MusicGenerateRequest request, CancellationToken ct) =>
+        GenerateCoreAsync(request, reviewed: null, ct);
+
+    internal Task<MediaAsset> GenerateReviewedAsync(ReviewedMusicGenerateRequest request, MediaSetupService setup,
+        CancellationToken ct)
+    {
+        if (request.Request is null || request.CheckpointReviewId == Guid.Empty)
+            throw ReviewedMusicCheckpointAdmission.Unavailable();
+        return GenerateCoreAsync(request.Request, token => ReviewedMusicCheckpointAdmission.Open(
+            () => setup.ReadMusicGenerationVerification(request.CheckpointReviewId),
+            proof => HoldReviewedMusicCheckpoint(proof.Stamp!, token), token), ct);
+    }
+
+    private static LocalDepthPackStorage.IReviewedAssetLease? HoldReviewedMusicCheckpoint(string stamp, CancellationToken ct)
+    {
+        if (Path.GetDirectoryName(CheckpointPath) is not { } folder) return null;
+        return LocalDepthPackStorage.TryHoldReviewedWindowsAsset(folder,
+            new(MusicWorkflow.CheckpointFileName, MusicWorkflow.CheckpointBytes, MusicWorkflow.CheckpointSha256, IsLfs: true),
+            "parux-local-music-v1\0"u8.ToArray(), stamp, ct);
+    }
+
+    private async Task<MediaAsset> GenerateCoreAsync(MusicGenerateRequest request,
+        Func<CancellationToken, ReviewedMusicCheckpointAdmission>? reviewed, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         long seed = request.Seed >= 0 ? request.Seed : Random.Shared.NextInt64(0, int.MaxValue);
         // Validates the request (empty prompt, bounds) before any GPU work or process start.
         Guid outputId = Guid.NewGuid();
         JsonObject workflow = MusicWorkflow.Build(request, seed, MusicWorkflow.CheckpointFileName, outputId);
-        MusicCheckpointInventory checkpoint = InspectCheckpoint(CheckpointPath, MusicWorkflow.CheckpointBytes);
-        if (checkpoint == MusicCheckpointInventory.Unusable)
-            throw new InvalidOperationException("The existing music checkpoint is not a local file of the expected size. It was left unchanged.");
-        if (checkpoint == MusicCheckpointInventory.Missing)
-            throw new InvalidOperationException("Music is not set up yet: the ACE-Step model is missing. Use \"Set up music\" in Create > Music.");
-        if (_runtime.GamingMode) throw new InvalidOperationException("Gaming Mode is active, so music generation is unavailable.");
+        if (reviewed is null)
+        {
+            // Existing manual and ordinary Chat calls retain their current admission.
+            MusicCheckpointInventory checkpoint = InspectCheckpoint(CheckpointPath, MusicWorkflow.CheckpointBytes);
+            if (checkpoint == MusicCheckpointInventory.Unusable)
+                throw new InvalidOperationException("The existing music checkpoint is not a local file of the expected size. It was left unchanged.");
+            if (checkpoint == MusicCheckpointInventory.Missing)
+                throw new InvalidOperationException("Music is not set up yet: the ACE-Step model is missing. Use \"Set up music\" in Create > Music.");
+        }
 
+        if (_runtime.GamingMode) throw new InvalidOperationException("Gaming Mode is active, so music generation is unavailable.");
+        using var admission = reviewed?.Invoke(ct);
         await using MediaExecutionCoordinator.Lease lease = await MediaExecutionCoordinator.Current
             .AcquireAsync(MediaIdleReleaseService.MusicJobOwner, ct).ConfigureAwait(false);
         try
         {
+            admission?.RequireCurrent(ct);
             await _runtime.PrepareForExclusiveMediaAsync(ct).ConfigureAwait(false);
+            admission?.RequireCurrent(ct);
             await _runtime.PrepareMediaRuntimeForAdmissionAsync(ct).ConfigureAwait(false);
+            admission?.RequireCurrent(ct);
             if (request.WriteLyrics && string.IsNullOrWhiteSpace(request.Lyrics) && _chat is not null && MusicLyrics.WantsLyrics(request.Prompt))
             {
                 string lyrics = await WriteLyricsAsync(request, ct).ConfigureAwait(false);
@@ -149,6 +179,7 @@ public sealed class MusicService
                         Language = request.Language, KeyScale = request.KeyScale
                     }, seed, MusicWorkflow.CheckpointFileName, outputId);
             }
+            admission?.RequireCurrent(ct);
             string promptId = await QueueAsync(workflow, ct).ConfigureAwait(false);
             string path;
             try { path = await WaitForOutputAsync(promptId, outputId, ct).ConfigureAwait(false); }

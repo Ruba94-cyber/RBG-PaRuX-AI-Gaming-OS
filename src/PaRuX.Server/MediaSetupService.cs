@@ -30,7 +30,9 @@ public sealed class MediaSetupService
     private bool _running;
     private MediaSetupStatus _last = new();
     private readonly Dictionary<string, MediaSetupStatus> _latestByType = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (string? Checkpoint, string? Stamp, DateTime Utc, GuidedMediaDiscoveryPin? DiscoveryPin)> _companionChecks = new(StringComparer.Ordinal);
+    internal sealed record CompanionCheck(string? Checkpoint, string? Stamp, DateTime Utc,
+        GuidedMediaDiscoveryPin? DiscoveryPin, Guid? MusicReviewId);
+    private readonly Dictionary<string, CompanionCheck> _companionChecks = new(StringComparer.Ordinal);
     private string _lastType = "image";
 
     internal Func<string, bool, MediaSetupPlan>? PlanOverride { get; init; }
@@ -263,6 +265,8 @@ public sealed class MediaSetupService
             status.CompanionsVerifiedUtc = type is ("3d" or "music") ? null : verifiedUtc;
             status.LocalMusicCheckpointVerificationAvailable = type == "music" && canObserveReceipt;
             status.LocalMusicCheckpointVerifiedUtc = type == "music" ? verifiedUtc : null;
+            status.LocalMusicCheckpointReviewId = type == "music" && plan.Ready && verifiedUtc is not null
+                && _companionChecks.TryGetValue("music", out var music) ? music.MusicReviewId : null;
             // Newly visible files do not settle a running/queued operation.
             // Keep its progress and cancellation visible until the worker reports a terminal result.
             status.Ready = status.State is not ("running" or "queued" or "waiting")
@@ -335,6 +339,20 @@ public sealed class MediaSetupService
         "cutout" => "Background removal",
         _ => "Image generation"
     };
+
+    internal CompanionCheck? ReadMusicGenerationVerification(Guid expected)
+    {
+        if (expected == Guid.Empty) return null;
+        lock (_gate)
+        {
+            if ((_lastType == "music" && _running) || _queuedTypes.Any(request => request.Type == "music")
+                || !_latestByType.TryGetValue("music", out var status) || status.State != "completed")
+                return null;
+            return _companionChecks.TryGetValue("music", out var proof) && proof.MusicReviewId == expected
+                && proof.Checkpoint == MusicWorkflow.CheckpointFileName && VerifiedDownload.IsValidSha256(proof.Stamp)
+                ? proof : null;
+        }
+    }
 
     private static string? CheckpointName(MediaSetupPlan plan, string type) =>
         plan.Steps.FirstOrDefault(step => step.Id == MediaSetupPlanner.GuidedCheckpointStepId(type))?.FileName;
@@ -1227,7 +1245,9 @@ public sealed class MediaSetupService
         {
             _last = new MediaSetupStatus { State = state, Message = message, Error = error, CurrentStepId = stepId };
             _latestByType[_lastType] = _last;
-            if (checkedCompanions) _companionChecks[_lastType] = (checkpoint, stamp, DateTime.UtcNow, discoveryPin);
+            if (checkedCompanions)
+                _companionChecks[_lastType] = new(checkpoint, stamp, DateTime.UtcNow, discoveryPin,
+                    _lastType == "music" ? Guid.NewGuid() : null);
         }
     }
 
@@ -1241,6 +1261,7 @@ public sealed class MediaSetupService
         State = s.State, Ready = s.Ready, InventoryReady = s.InventoryReady, CompanionsVerifiedUtc = s.CompanionsVerifiedUtc, CurrentStepId = s.CurrentStepId, Message = s.Message, Error = s.Error,
         LocalMusicCheckpointVerificationAvailable = s.LocalMusicCheckpointVerificationAvailable,
         LocalMusicCheckpointVerifiedUtc = s.LocalMusicCheckpointVerifiedUtc,
+        LocalMusicCheckpointReviewId = s.LocalMusicCheckpointReviewId,
         BytesDownloaded = s.BytesDownloaded, TotalBytes = s.TotalBytes, Steps = s.Steps.ToList()
     };
 

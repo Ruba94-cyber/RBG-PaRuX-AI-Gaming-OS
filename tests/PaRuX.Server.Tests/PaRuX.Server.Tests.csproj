@@ -38,6 +38,7 @@
     <Compile Include="..\..\src\PaRuX.Launcher\KillOnCloseJob.cs" Link="Linked\KillOnCloseJob.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatDocumentScopeState.cs" Link="Linked\ChatDocumentScopeState.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\WorkflowQueueSession.cs" Link="Linked\WorkflowQueueSession.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\ReviewedMusicTransport.cs" Link="CreateWorkspace\ReviewedMusicTransport.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SavedRepoSymbolPeerScope.cs" Link="Linked\SavedRepoSymbolPeerScope.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CorporateBackupExportCopy.cs" Link="Linked\CorporateBackupExportCopy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\HistoryBackupSafety.cs" Link="Linked\HistoryBackupSafety.cs" />

@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
+using PaRuX.Server;
 
 namespace PaRuX.Services
 {
@@ -31,6 +32,20 @@ namespace PaRuX.Services
             }
             MediaAsset? asset = await response.Content.ReadFromJsonAsync<MediaAsset>(cancellationToken: ct).ConfigureAwait(false);
             return asset ?? throw new LocalAiException("PaRuX Core returned no music.");
+        }
+
+        internal async Task<MediaAsset> GenerateReviewedAsync(MusicGenerateRequest request, Guid expectedReview, Func<bool> ownsVisit, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            WorkflowQueueIdentity core = PaRuXServerController.TryReadReviewedCoreIdentity()
+                ?? throw new LocalAiException("The running PaRuX Core is not available for music review.");
+            var peer = new ExpectedPeerIdentity(core.ProcessId, core.ProcessStartUtcTicks, core.ImagePath);
+            using var transport = new HttpClient(AttestedLoopbackHttp.CreateHandler(
+                endpoint => endpoint.Port == core.Endpoint.Port && PaRuXServerController.TryReadReviewedCoreIdentity() == core
+                    ? new[] { peer } : Array.Empty<ExpectedPeerIdentity>(),
+                allowUnattestedWhenPlatformUnsupported: false)) { Timeout = Timeout.InfiniteTimeSpan };
+            return await ReviewedMusicTransport.SendReviewedAsync(core, PaRuXServerController.TryReadReviewedCoreIdentity, ownsVisit,
+                transport, request, expectedReview, ct).ConfigureAwait(false);
         }
 
         /// <summary>Writes the generated audio into PaRuX's managed audio folder and returns the path.</summary>

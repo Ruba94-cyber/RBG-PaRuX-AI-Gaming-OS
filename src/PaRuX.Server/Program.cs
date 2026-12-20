@@ -5220,6 +5220,31 @@ app.MapPost("/api/v1/music/generate", async (MusicGenerateRequest request, Music
     }
 }).RequireDesktopOwner();
 
+// Distinct admission so an older Core cannot ignore the reviewed checkpoint
+// and silently run the ordinary request.
+app.MapPost("/api/v2/music/generate-reviewed", async (ReviewedMusicGenerateRequest request, MusicService music,
+    MediaSetupService setup, LocalRuntimeService runtime, CancellationToken ct) =>
+{
+    try
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, runtime.GamingCancellationToken);
+        return Results.Ok(await music.GenerateReviewedAsync(request, setup, linked.Token));
+    }
+    catch (InvalidDataException exception) when (exception.Message == ReviewedMusicCheckpointAdmission.Refusal)
+    {
+        return Results.StatusCode(StatusCodes.Status412PreconditionFailed);
+    }
+    catch (InvalidDataException exception) { return Results.BadRequest(new { error = exception.Message }); }
+    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+    {
+        return Results.Conflict(new { error = "Gaming Mode activated; music generation was stopped." });
+    }
+    catch (Exception exception) when (exception is not OperationCanceledException)
+    {
+        return Results.Json(new { error = exception.GetType().Name }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+}).RequireDesktopOwner();
+
 app.MapGamingEndpoints();
 app.MapPlayniteImportEndpoints();
 PaRuX.Server.Orchestration.Gaming.Playnite.PlayniteEndpoints.MapPlayniteEndpoints(app);

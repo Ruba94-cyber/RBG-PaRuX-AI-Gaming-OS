@@ -16,6 +16,11 @@ public sealed class MediaSetupStatus
     /// <summary>Point-in-time check of the music file only; it does not attest runtime installation or successful inference.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public DateTime? LocalMusicCheckpointVerifiedUtc { get; set; }
+    /// <summary>Opaque Core-session identity of the current verified managed music checkpoint.
+    /// No path, digest or execution authority; useful only with an owner-reviewed generation.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? LocalMusicCheckpointReviewId { get; set; }
+
     /// <summary>Point-in-time companion check in this Core session, not a continuous integrity guarantee.</summary>
     public DateTime? CompanionsVerifiedUtc { get; set; }
     public string? CurrentStepId { get; set; }

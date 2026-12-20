@@ -1,3 +1,9 @@
+## 2026-12-20 — Preserve separate verified and manual Music composition
+
+Production-linked admission, transport, owner gate and lane regressions: 40 passed (11 inherited); three Windows-only cases were not run. The verified managed file and ordinary parent are held across local admission without a per-song full rehash. No fallback from reviewed to manual; existing ordinary Chat and v1 are preserved. Native WinUI, Windows handle behavior, ComfyUI/ACE-Step, GPU and actual generation: NOT RUN.
+
+Integration range base `3060969`.
+
 ## 2026-12-20 — Require an exact ordinary managed file for verified speed evidence
 
 Source-linked owner-gated handler, file lease/hash/projection, ledger and installed-file route: 56 passed. The exact base passed 44 of 48 comparable checks and failed four ambiguous-file regressions; eight new pure metadata cases require the shared helper. No load or promotion occurs. Actual Windows file attributes, RTX speed and full suite: NOT RUN.

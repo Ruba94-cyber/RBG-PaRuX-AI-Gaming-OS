@@ -17,3 +17,7 @@ public sealed class MusicGenerateRequest
     /// <summary>When true and no lyrics were given, the small local assistant writes lyrics (in <see cref="Language"/>) before composing; instrumental requests stay instrumental.</summary>
     public bool WriteLyrics { get; set; }
 }
+
+
+/// <summary>Existing local Compose parameters scoped to one current setup verification, on the desktop-owner route only.</summary>
+public sealed record ReviewedMusicGenerateRequest(Guid CheckpointReviewId, MusicGenerateRequest Request);

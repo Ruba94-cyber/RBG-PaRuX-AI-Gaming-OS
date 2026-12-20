@@ -49,6 +49,14 @@ namespace PaRuX.Views
         public bool IsReady => _status?.Ready == true;
         public event Action<MediaSetupStatus?>? StatusChanged;
 
+        // Capture only the current visible setup projection. The reviewed
+        // Compose route rechecks the same opaque receipt against its Core.
+        internal Guid? CaptureCurrentMusicReview() =>
+            _type == "music" && _pollCts is { IsCancellationRequested: false } && IsLoaded
+            && !ChangingSetup && !_setupOutcomeUnconfirmed && _status is { Ready: true } status
+            && status.LocalMusicCheckpointReviewId is { } id && id != Guid.Empty ? id : null;
+
+
         public MediaSetupCard(string type, string label, DispatcherQueue dispatcher)
         {
             _type = type;

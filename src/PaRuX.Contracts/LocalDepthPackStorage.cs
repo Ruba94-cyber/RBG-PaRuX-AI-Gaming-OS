@@ -296,19 +296,71 @@ public static class LocalDepthPackStorage
             throw InvalidLocation();
         using var parent = FolderLease.Open(directory, createMissing: false, ct);
         using var stream = OpenSource(parent, asset);
-        return VerifyHeldAsset(stream, asset, expectedStamp, () =>
+        return VerifyHeldAsset(stream, asset, expectedStamp,
+            () => ReadVerifiedHeldAssetStamp(stream.SafeFileHandle, asset.Length, stampDomain), ct);
+    }
+
+    private static string? ReadVerifiedHeldAssetStamp(SafeFileHandle file, long length, byte[] stampDomain)
+    {
+        Span<byte> record = stackalloc byte[56];
+        if (!TryWriteInventoryRecord(file, length, record)
+            || BinaryPrimitives.ReadInt64LittleEndian(record[40..]) <= 0
+            || (BinaryPrimitives.ReadUInt64LittleEndian(record[8..]) == 0
+                && BinaryPrimitives.ReadUInt64LittleEndian(record[16..]) == 0)) return null;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(stampDomain);
+        hash.AppendData(record);
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+
+    internal interface IReviewedAssetLease : IDisposable
+    {
+        bool StillMatches();
+    }
+
+    private sealed class ReviewedAssetLease(FolderLease parent, FileStream input, LocalDepthAsset asset,
+        byte[] domain, string expectedStamp) : IReviewedAssetLease
+    {
+        public bool StillMatches() =>
+            ReadVerifiedHeldAssetStamp(input.SafeFileHandle, asset.Length, domain) == expectedStamp;
+
+        public void Dispose()
         {
-            Span<byte> record = stackalloc byte[56];
-            if (!TryWriteInventoryRecord(stream.SafeFileHandle, asset.Length, record)
-                || BinaryPrimitives.ReadInt64LittleEndian(record[40..]) <= 0
-                || (BinaryPrimitives.ReadUInt64LittleEndian(record[8..]) == 0
-                    && BinaryPrimitives.ReadUInt64LittleEndian(record[16..]) == 0))
-                return null;
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            hash.AppendData(stampDomain);
-            hash.AppendData(record);
-            return Convert.ToHexStringLower(hash.GetHashAndReset());
-        }, ct);
+            try { input.Dispose(); }
+            finally { parent.Dispose(); }
+        }
+    }
+
+    // A previous exact verification is reusable only on the matching held file.
+    // The local path and its ordinary held ancestors remain guarded on our
+    // side. This does not attest a different process's open or cached weights.
+    internal static IReviewedAssetLease? TryHoldReviewedWindowsAsset(string directory, LocalDepthAsset asset,
+        byte[] stampDomain, string expectedStamp, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        ct.ThrowIfCancellationRequested();
+        if (asset.Name is "" or "." or ".." || asset.Name.IndexOfAny(['/', '\\', ':']) >= 0
+            || string.IsNullOrEmpty(expectedStamp))
+            return null;
+        FolderLease? parent = null;
+        FileStream? input = null;
+        try
+        {
+            parent = FolderLease.Open(directory, createMissing: false, ct);
+            input = OpenSource(parent, asset);
+            var held = new ReviewedAssetLease(parent, input, asset, stampDomain, expectedStamp);
+            ct.ThrowIfCancellationRequested();
+            if (!held.StillMatches()) return null;
+            input = null;
+            parent = null;
+            return held;
+        }
+        catch (Exception ex) when (IsReadFailure(ex)) { return null; }
+        finally
+        {
+            try { input?.Dispose(); }
+            finally { parent?.Dispose(); }
+        }
     }
 
     internal static string? VerifyHeldAsset(Stream input, LocalDepthAsset asset, string expectedStamp,
