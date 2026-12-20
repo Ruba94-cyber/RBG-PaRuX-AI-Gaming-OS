@@ -123,11 +123,13 @@ namespace PaRuX.Services
             string revision, Guid runId, CancellationToken ct) =>
             SendReviewedScheduleAsync<StopGoalResearchRunReceipt>(peer, HttpMethod.Post,
                 GoalSchedules + "/" + Uri.EscapeDataString(revision) + "/stop",
-                new StopGoalResearchRunRequest(runId), ct);
+                new StopGoalResearchRunRequest(runId), ct, maximumResponseBytes: GoalResearchStopReceiptReader.MaximumResponseBytes,
+                readResponse: (response, token) => GoalResearchStopReceiptReader.ReadAsync(response, runId, token));
 
         private static async Task<T> SendReviewedScheduleAsync<T>(WorkflowQueueIdentity peer, HttpMethod method,
             string route, object? body, CancellationToken ct,
-            int maximumResponseBytes = 2 * 1024 * 1024, TimeSpan? timeout = null) where T : class
+            int maximumResponseBytes = 2 * 1024 * 1024, TimeSpan? timeout = null,
+            Func<HttpResponseMessage, CancellationToken, Task<T>>? readResponse = null) where T : class
         {
             // A successor process cannot inherit a dialog's exact run review.
             // Avoid EnsureRunning and fail closed at the original local owner.
@@ -135,7 +137,7 @@ namespace PaRuX.Services
             RequireReviewedSchedulePeer(peer);
             T response = await MediaCheckpointsClient.SendReviewedAsync<T>(peer, route, body, ct,
                 method: method, maximumResponseBytes: maximumResponseBytes,
-                timeout: timeout ?? TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+                timeout: timeout ?? TimeSpan.FromSeconds(15), readResponse: readResponse).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             RequireReviewedSchedulePeer(peer);
             return response;

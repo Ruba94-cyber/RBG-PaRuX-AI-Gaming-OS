@@ -1,3 +1,9 @@
+## 2026-12-20 — Require an exact receipt for research run Stop
+
+Actual linked Stop receipt reader and exact reviewed Desktop route and peer source checks passed 21/21 xUnit cases. The original source failed the new comparable exact route-wiring contract. Same-run, exact status, bounded length, malformed range, duplicate members and cancellation during body read were covered. No live Core, traffic, workflow dispatch, Windows or actual run mutation was tested.
+
+Base `b5a5ecf`.
+
 ## 2026-12-20 — Require character data in native DPI evidence stdout
 
 Actual PowerShell verifier passed 115/115 synthetic DPI matrix cases. The original verified reader admitted three new false-positive variants (nested failure, wrapped phase text and comment-split phase identity). Ordinary text and CDATA still count as text. No Windows, native DPI, FlaUI or device acceptance was run.
