@@ -1,3 +1,9 @@
+## 2026-12-20 — Verify exact offline split-asset recovery bytes
+
+The actual PowerShell split/join disposable-file replay passed 22/22. Unchanged baseline failed because it removed another staging file. Unique staging uses exclusive creation, one-copy stream verification, flush and no-replace publication by default; an explicit Force only permits atomic replacement of a completely verified output. Existing conflicts and failed recovery preserve prior output. No change to signed-artifact policy or release authority. Linux filesystem fixtures only; Windows PowerShell 5.1/NTFS, actual signed packages, publishing and installation remain NOT RUN.
+
+Integration range base `dbe89b1`.
+
 ## 2026-12-20 — Attest same-turn streamed Responses accounting
 
 Actual linked gateway parser, SSE body and Responses encoder replay passed 34/34 versus 14/34 on the original code. Exact counts require same provider turn/model, terminal counts, coherent categories and a framed DONE; malformed, duplicate, hidden reasoning, tool or late frames cannot claim exact accounting. The bounded final boundary preserves ordinary finish/text behavior if evidence is missing. This changes neither Anthropic shape, buffered routing, tools, authority nor model selection. See [Chat Completions streaming usage](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) and [Responses optional usage type](https://github.com/openai/openai-python/blob/main/src/openai/types/responses/response.py). Actual clients, native inference and Windows remain NOT RUN.
