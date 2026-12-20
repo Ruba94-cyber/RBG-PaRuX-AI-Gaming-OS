@@ -142,10 +142,10 @@ public sealed class BackupReviewedRestoreTests
         int start = settings.IndexOf("private async Task RestoreSelectedBackupAsync", StringComparison.Ordinal);
         Assert.True(start >= 0);
         string flow = settings[start..settings.IndexOf("// Core success is final", start, StringComparison.Ordinal)];
-        Assert.True(flow.IndexOf("TryReadReviewedCoreIdentity()", StringComparison.Ordinal)
-            < flow.IndexOf("ConfirmRestore(file.Name)", StringComparison.Ordinal));
-        Assert.True(flow.IndexOf("string digest = await zip.ReadDigestAsync(preflight)", StringComparison.Ordinal)
-            < flow.IndexOf("ConfirmRestore(file.Name)", StringComparison.Ordinal));
+        int core = flow.IndexOf("TryReadReviewedCoreIdentity()", StringComparison.Ordinal);
+        int archive = flow.IndexOf("var (digest, archiveReview) = await zip.ReviewAsync(preflight)", StringComparison.Ordinal);
+        int confirm = flow.IndexOf("ConfirmRestoreWithArchiveReview(file.Name, archiveReview", StringComparison.Ordinal);
+        Assert.True(core >= 0 && core < archive && archive < confirm);
         Assert.Contains("if (!OwnsRestore() || await zip.ReadDigestAsync(preflight) != digest || !OwnsRestore())", flow);
         Assert.Equal(2, flow.Split("ImportReviewedWithReceiptAsync(core, zip, digest,", StringSplitOptions.None).Length - 1);
         Assert.DoesNotContain("EnsureRunningAsync", flow);

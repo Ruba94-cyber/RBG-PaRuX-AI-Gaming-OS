@@ -1,3 +1,9 @@
+## 2026-12-20 — Preview fixed backup categories from the exact selected held archive
+
+Linked bounded ZIP, matching manifest, local pre/post custody and existing restore decision regressions: 101 passed versus 75 inherited. Additional metadata does not inspect member contents other than the bounded manifest, follow uncertain paths or reopen a replacement. Real Windows file handles, SMB/recall behavior, real archives and actual restore: NOT RUN.
+
+Integration range base `9fbd8e8`.
+
 ## 2026-12-20 — Separate Gaming whole-card telemetry from PaRuX process release
 
 Linked adapter parser, UUID coherence, cancellation, ownership, measurement and presentation: 55 passed versus 28 inherited; exact entry and Guard callbacks with inert adapters: 8 passed. No actual GPU/driver, Playnite, process stop, Windows/eGPU or FPS data: NOT RUN.

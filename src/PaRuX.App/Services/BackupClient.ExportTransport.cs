@@ -129,7 +129,7 @@ public sealed partial class BackupClient
             if (BinaryPrimitives.ReadUInt32LittleEndian(end) != 0x06054b50
                 || BinaryPrimitives.ReadUInt16LittleEndian(end[20..]) != last - i)
                 continue;
-            if (ReadExportDirectoryOffset(end, tail[..i], tailStart + i) is not long offset)
+            if (DescribeBackupDirectory(end[..EndRecordSize], tail[..i], tailStart + i) is not { Offset: var offset })
                 continue;
             if (directoryOffset != -1) return false; // Ambiguous end records are not a complete receipt.
             directoryOffset = offset;
@@ -137,9 +137,13 @@ public sealed partial class BackupClient
         return directoryOffset != -1;
     }
 
-    private static long? ReadExportDirectoryOffset(ReadOnlySpan<byte> end, ReadOnlySpan<byte> beforeEnd, long endOffset)
+    internal readonly record struct BackupDirectory(long Offset, long Size, ulong Count);
+
+    internal static BackupDirectory? DescribeBackupDirectory(ReadOnlySpan<byte> end, ReadOnlySpan<byte> beforeEnd, long endOffset)
     {
-        if (BinaryPrimitives.ReadUInt32LittleEndian(end[4..]) != 0) return null;
+        if (end.Length != EndRecordSize || endOffset < EndRecordSize
+            || BinaryPrimitives.ReadUInt32LittleEndian(end) != 0x06054b50
+            || BinaryPrimitives.ReadUInt32LittleEndian(end[4..]) != 0) return null;
         ushort classicCount = BinaryPrimitives.ReadUInt16LittleEndian(end[10..]);
         if (classicCount == 0 || BinaryPrimitives.ReadUInt16LittleEndian(end[8..]) != classicCount) return null;
         uint classicSize = BinaryPrimitives.ReadUInt32LittleEndian(end[12..]);
@@ -174,6 +178,6 @@ public sealed partial class BackupClient
         // Every central entry needs 46 fixed bytes, and the directory must
         // directly precede this end record (or its ZIP64 counterpart).
         return count != 0 && count <= size / 46 && offset >= 30 && offset <= directoryEnd
-            && size == directoryEnd - offset ? (long)offset : null;
+            && size == directoryEnd - offset ? new((long)offset, (long)size, count) : null;
     }
 }

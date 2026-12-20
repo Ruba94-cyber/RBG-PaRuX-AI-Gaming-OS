@@ -1629,9 +1629,9 @@ namespace PaRuX.Views
                     ?? throw new BackupRestoreReviewRetiredException();
                 using var zip = BackupRestoreUpload.Open(file.Path);
                 ShowBackupStatus("Checking the selected backup…");
-                string digest = await zip.ReadDigestAsync(preflight);
+                var (digest, archiveReview) = await zip.ReviewAsync(preflight);
                 if (!OwnsRestore()) throw new BackupRestoreReviewRetiredException();
-                var confirm = BackupRestoreDecisionPresenter.ConfirmRestore(file.Name);
+                var confirm = BackupRestoreDecisionPresenter.ConfirmRestoreWithArchiveReview(file.Name, archiveReview, UiText.IsItalian);
                 ContentDialogResult firstReview = await ShowBackupDialogAsync(confirm);
                 if (!IsCurrent()) return;
                 if (firstReview != ContentDialogResult.Primary)

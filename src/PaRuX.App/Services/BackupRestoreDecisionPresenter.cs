@@ -52,6 +52,40 @@ namespace PaRuX.Services
                 IsPrimaryDestructive: true);
         }
 
+        internal static BackupDialogDecision ConfirmRestoreWithArchiveReview(string? archiveName,
+            BackupArchiveReview.Summary? review, bool italian)
+        {
+            var decision = ConfirmRestore(archiveName);
+            string metadata = review is null
+                ? (italian ? "Riepilogo locale non disponibile." : "Local archive summary unavailable.")
+                : review.Counts.Count == 0
+                    ? (italian ? "Nessun archivio dati dichiarato." : "No data stores declared.")
+                    : (italian ? "Archivi dati dichiarati e presenti nella directory ZIP: " : "Data stores declared and listed in the ZIP: ")
+                        + string.Join("; ", review.Counts.Select(item => Label(item.Category, italian) + " ("
+                            + item.Stores.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")")) + ".";
+            string caution = italian
+                ? "Il riepilogo non verifica i dati, la privacy o la possibilità di ripristino."
+                : "This summary does not verify data, privacy, or restorability.";
+            string target = string.IsNullOrWhiteSpace(archiveName) ? (italian ? "questo backup" : "this backup") : $"\"{archiveName}\"";
+            string warning = italian
+                ? $"Il ripristino da {target} può sostituire i dati e le impostazioni correnti. L’operazione è distruttiva. Core verificherà tutto l’archivio prima del ripristino."
+                : $"Restoring from {target} can replace current data and settings. This is destructive. Core will validate the full archive before restoring.";
+            return decision with { Body = metadata + "\n\n" + caution + "\n\n" + warning };
+
+            static string Label(BackupArchiveReview.Category category, bool it) => category switch
+            {
+                BackupArchiveReview.Category.Conversations => it ? "Conversazioni" : "Conversations",
+                BackupArchiveReview.Category.MemoryAndDocuments => it ? "Memoria e configurazione documenti" : "Memory and document configuration",
+                BackupArchiveReview.Category.Settings => it ? "Impostazioni" : "Settings",
+                BackupArchiveReview.Category.AgentAndAutomation => it ? "Agenti e automazioni" : "Agents and automation",
+                BackupArchiveReview.Category.Workspace => it ? "Workspace e valutazioni" : "Workspace and evaluations",
+                BackupArchiveReview.Category.ModelSettings => it ? "Configurazione e metadati modelli" : "Model configuration and metadata",
+                BackupArchiveReview.Category.SkillsAndMedia => it ? "Competenze e workflow multimediali" : "Skills and media workflows",
+                BackupArchiveReview.Category.SecuritySettingsNotApplied => it ? "Impostazioni di sicurezza non applicate" : "Security settings not applied",
+                _ => it ? "Altri archivi dati" : "Other data stores"
+            };
+        }
+
         /// <summary>
         /// Explicit confirmation before deleting all safety snapshot archives.
         /// </summary>

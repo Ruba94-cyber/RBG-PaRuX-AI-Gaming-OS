@@ -40,7 +40,11 @@ internal sealed class BackupRestoreUpload : IDisposable
 
     internal HttpContent CreateReviewedContent(string digest) => new UploadContent(this, digest);
 
-    internal async Task<string> ReadDigestAsync(CancellationToken ct)
+    internal async Task<string> ReadDigestAsync(CancellationToken ct) =>
+        (await ReviewAsync(ct, inspect: false).ConfigureAwait(false)).Digest;
+
+    internal async Task<(string Digest, BackupArchiveReview.Summary? Contents)> ReviewAsync(
+        CancellationToken ct, bool inspect = true)
     {
         ct.ThrowIfCancellationRequested();
         if (Interlocked.CompareExchange(ref _writing, 1, 0) != 0)
@@ -48,6 +52,14 @@ internal sealed class BackupRestoreUpload : IDisposable
         try
         {
             if (_file.Length != _length) throw new IOException("The selected backup length changed.");
+            // The context-free worker reads only from the same existing file lease.
+            // A metadata-only preview is not an excuse to inspect remote locations.
+            BackupArchiveReview.Summary? contents = inspect && OperatingSystem.IsWindows()
+                ? await Task.Run(() => BackupArchiveReview.TryInspectVerifiedWindowsSelection(_file, _file.Name,
+                    root => new DriveInfo(root).DriveType,
+                    parent => CorporatePackagePathObservation.InspectDirectoryChain(parent),
+                    path => DocumentFileIntake.VerifyWindowsHandle(_file.SafeFileHandle, path), ct), ct).ConfigureAwait(false)
+                : null;
             _file.Position = 0;
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var buffer = new byte[64 * 1024];
@@ -61,7 +73,7 @@ internal sealed class BackupRestoreUpload : IDisposable
             }
             ct.ThrowIfCancellationRequested();
             if (_file.Length != _length) throw new IOException("The selected backup length changed.");
-            return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+            return (Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant(), contents);
         }
         finally { Volatile.Write(ref _writing, 0); }
     }
