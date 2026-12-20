@@ -128,6 +128,7 @@ public sealed class CorporateDocumentRuntimePresentationTests : IDisposable
         string cpu = Path.Combine(root, "LocalAI", "runtime", "llama.cpp-b1-cpu");
         Directory.CreateDirectory(cpu);
         File.WriteAllBytes(Path.Combine(cpu, "llama-server.exe"), new byte[8192]);
+        CorporateCpuPackageFixture.WriteAppLocalDependencies(cpu);
 
         string models = Path.Combine(root, "models");
         Directory.CreateDirectory(models);

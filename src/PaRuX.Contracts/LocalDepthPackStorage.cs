@@ -119,6 +119,54 @@ public static class LocalDepthPackStorage
         }
     }
 
+    /// <summary>Read only the existing fixed Corporate CPU members from held local handles.</summary>
+    internal static CorporateCpuBundleObservation ObserveCorporateCpuFiles(string candidate)
+    {
+        if (!OperatingSystem.IsWindows()) return new(CorporateCpuBundleState.Unconfirmed);
+        var held = new List<SafeFileHandle>(BundledCpuRuntimeSelection.CorporateWindowsCpuMembers.Count);
+        try
+        {
+            using var directory = FolderLease.Open(candidate, createMissing: false, default, corporateReadOnlyVolume: true);
+            foreach (string leaf in BundledCpuRuntimeSelection.CorporateWindowsCpuMembers)
+            {
+                var spelling = BundledCpuRuntimeSelection.InspectFixedMemberName(directory.Path, leaf);
+                if (spelling == DirectoryObservation.Missing)
+                    return new(leaf == "llama-server.exe" ? CorporateCpuBundleState.Missing : CorporateCpuBundleState.Incomplete);
+                if (spelling != DirectoryObservation.Ordinary) return new(CorporateCpuBundleState.Unconfirmed);
+                // OpenExact refuses redirected, recall-on-open and non-ordinary
+                // handles before any file metadata is used. It never loads a DLL.
+                held.Add(OpenExact(Path.Combine(directory.Path, leaf), GenericRead, ShareRead, OpenExisting, directory: false));
+            }
+
+            // Keep each fixed leaf and its ancestors open together while reading
+            // identity, size and timestamps. No library is loaded or data read.
+            Span<byte> stamp = stackalloc byte[56 * 5]; // one record per fixed file
+            if (held.Count * 56 != stamp.Length) return new(CorporateCpuBundleState.Unconfirmed);
+            long executableBytes = 0, executableWrite = 0;
+            for (int i = 0; i < held.Count; i++)
+            {
+                var file = held[i];
+                long bytes = RandomAccess.GetLength(file);
+                if (bytes < (i == 0 ? BundledCpuRuntimeSelection.MinimumCorporateExecutableBytes : 1))
+                    return new(CorporateCpuBundleState.Incomplete);
+                Span<byte> record = stamp.Slice(i * 56, 56);
+                if (!TryWriteInventoryRecord(file, bytes, record)
+                    || BinaryPrimitives.ReadUInt64LittleEndian(record[8..]) == 0
+                        && BinaryPrimitives.ReadUInt64LittleEndian(record[16..]) == 0)
+                    return new(CorporateCpuBundleState.Unconfirmed);
+                if (i == 0)
+                {
+                    executableBytes = bytes;
+                    executableWrite = DateTime.FromFileTimeUtc(BinaryPrimitives.ReadInt64LittleEndian(record[32..])).Ticks;
+                }
+            }
+            return new(CorporateCpuBundleState.Present, candidate, executableBytes, executableWrite)
+            { FileSetWitness = Convert.ToHexString(stamp) };
+        }
+        catch (Exception ex) when (IsReadFailure(ex)) { return new(CorporateCpuBundleState.Unconfirmed); }
+        finally { foreach (SafeFileHandle file in held) file.Dispose(); }
+    }
+
     /// <summary>Holds the existing ordinary Windows directory chain for an optional local read.
     /// No creation, recall, enumeration, writes, or link traversal are admitted.</summary>
     internal static HeldLocalReadDirectory? TryOpenExistingLocalReadDirectory(string path, CancellationToken ct)
@@ -457,11 +505,17 @@ public static class LocalDepthPackStorage
 
         private FolderLease(string path) => Path = path;
 
-        internal static FolderLease Open(string requested, bool createMissing, CancellationToken ct)
+        internal static FolderLease Open(string requested, bool createMissing, CancellationToken ct,
+            bool corporateReadOnlyVolume = false)
         {
             string path = NormalizeDirectory(requested);
             string root = System.IO.Path.GetPathRoot(path) ?? throw InvalidLocation();
-            if (new DriveInfo(root).DriveType != DriveType.Fixed) throw InvalidLocation();
+            // The fixed Corporate bundle observer uses the existing Corporate
+            // local-volume policy, not the depth importer/other held readers' fixed-only policy.
+            bool approved = corporateReadOnlyVolume
+                ? !createMissing && CorporateModelImportPolicy.GetApprovedLocalPath(path) == path
+                : new DriveInfo(root).DriveType == DriveType.Fixed;
+            if (!approved) throw InvalidLocation();
             var lease = new FolderLease(path);
             try
             {

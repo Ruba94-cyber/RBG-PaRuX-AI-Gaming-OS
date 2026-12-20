@@ -219,6 +219,7 @@ public sealed class CorporateLiteCoreTests : IDisposable
         string cpu = Path.Combine(root, "LocalAI", "runtime", "llama.cpp-b123-cpu");
         Directory.CreateDirectory(cpu);
         File.WriteAllBytes(Path.Combine(cpu, "llama-server.exe"), new byte[8192]);
+        CorporateCpuPackageFixture.WriteAppLocalDependencies(cpu);
         string models = Path.Combine(root, "models");
         Directory.CreateDirectory(models);
         string gguf = Path.Combine(models, "starter.gguf");

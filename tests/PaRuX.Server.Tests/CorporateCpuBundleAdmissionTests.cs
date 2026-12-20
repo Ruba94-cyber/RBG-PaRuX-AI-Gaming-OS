@@ -48,6 +48,87 @@ public sealed class CorporateCpuBundleAdmissionTests : IDisposable
         Assert.False(current.MatchesRunnableBundle(Readiness(CorporateCpuBundleState.Missing)));
     }
 
+    [Theory]
+    [InlineData("vcruntime140.dll", false)]
+    [InlineData("vcruntime140_1.dll", true)]
+    [InlineData("msvcp140.dll", false)]
+    [InlineData("msvcp140_1.dll", true)]
+    public void Missing_or_empty_required_app_local_file_never_uses_an_older_or_system_copy(string leaf, bool empty)
+    {
+        _ = CreateBundle("b9000", 4096);
+        string current = CreateBundle("b10000", 4096);
+        string member = Path.Combine(current, leaf);
+        if (empty) File.WriteAllBytes(member, []);
+        else File.Delete(member);
+        Assert.Null(Readiness(CorporateCpuBundleState.Incomplete).Directory);
+        Assert.Equal(current, BundledCpuRuntimeSelection.FindDirectory(Runtime, Executable));
+    }
+
+    [Fact]
+    public void App_local_metadata_change_retires_the_exact_executable_and_dependency_observation()
+    {
+        string selected = CreateBundle("b10000", 4096);
+        var before = Readiness(CorporateCpuBundleState.Present);
+        Assert.True(before.MatchesRunnableBundle(Readiness(CorporateCpuBundleState.Present)));
+        File.WriteAllBytes(Path.Combine(selected, "msvcp140_1.dll"), new byte[] { 1, 2, 3, 4 });
+        var after = Readiness(CorporateCpuBundleState.Present);
+        Assert.Equal(before.Bytes, after.Bytes);
+        Assert.Equal(before.LastWriteUtcTicks, after.LastWriteUtcTicks);
+        Assert.False(before.MatchesRunnableBundle(after));
+    }
+
+    [Theory]
+    [InlineData(FileAttributes.Offline)]
+    [InlineData((FileAttributes)0x00040000)]
+    [InlineData((FileAttributes)0x00400000)]
+    [InlineData(FileAttributes.ReparsePoint)]
+    public void Deferred_or_redirected_app_local_files_are_not_reported_as_ordinary_missing(FileAttributes unsafeFlag)
+    {
+        _ = CreateBundle("b9000", 4096);
+        string selected = CreateBundle("b10000", 4096);
+        string member = Path.Combine(selected, "vcruntime140_1.dll");
+        var observed = BundledCpuRuntimeSelection.ObserveCorporate(Runtime, Executable, path =>
+            File.GetAttributes(path) | (path == member ? unsafeFlag : 0));
+        Assert.Equal(CorporateCpuBundleState.Unconfirmed, observed.State);
+        Assert.Null(observed.Directory);
+    }
+
+    [UnixFixtureFact]
+    public void Case_equivalent_app_local_names_never_supply_package_readiness()
+    {
+        _ = CreateBundle("b9000", 4096);
+        string selected = CreateBundle("b10000", 4096);
+        File.WriteAllBytes(Path.Combine(selected, "MSVCP140.dll"), [1]);
+        if (Directory.GetFiles(selected).Length != 6) return;
+        Assert.Null(Readiness(CorporateCpuBundleState.Unconfirmed).Directory);
+    }
+
+    [Fact]
+    public void Corporate_packaged_cpu_gate_and_preflight_share_the_existing_builder_member_names()
+    {
+        string? repository = AppContext.BaseDirectory;
+        while (repository is not null && !File.Exists(Path.Combine(repository, "scripts", "build-corporate-lite.ps1")))
+            repository = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(repository));
+        Assert.NotNull(repository);
+        string source = File.ReadAllText(Path.Combine(repository, "scripts", "build-corporate-lite.ps1"));
+        foreach (string required in new[] { "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll" })
+        {
+            Assert.Contains("\"" + required + "\"", source, StringComparison.Ordinal);
+            Assert.Contains(required, BundledCpuRuntimeSelection.CorporateWindowsCpuMembers);
+        }
+        string runtime = File.ReadAllText(Path.Combine(repository, "src", "PaRuX.Server", "LocalAiProcessManager.cs"));
+        int a = runtime.IndexOf("private async Task<RuntimeResult> StartCorporateCpuTextAsync", StringComparison.Ordinal);
+        int b = runtime.IndexOf("CorporateCpuMemoryPlanner.ForModel(model, ram", a, StringComparison.Ordinal);
+        string entry = runtime[a..b];
+        int check = entry.IndexOf("LocalAiPaths.ObserveBundledCorporateCpuRuntime()", StringComparison.Ordinal);
+        int refuse = entry.IndexOf("if (runtime == null) return", StringComparison.Ordinal);
+        int stop = entry.IndexOf("!StopText()", StringComparison.Ordinal);
+        Assert.True(check >= 0 && check < refuse && refuse < stop);
+        int final = runtime.IndexOf("!bundle.MatchesRunnableBundle(LocalAiPaths.ObserveBundledCorporateCpuRuntime())", b, StringComparison.Ordinal);
+        Assert.True(final > b);
+        Assert.Contains("CorporateCpuBundleObservation.ChangedRecovery", runtime[final..]);
+    }
+
     [UnixFixtureFact]
     public void Windows_equivalent_runtime_candidates_do_not_select_duplicate_or_fall_back()
     {
@@ -124,6 +205,7 @@ public sealed class CorporateCpuBundleAdmissionTests : IDisposable
     {
         string candidate = Directory.CreateDirectory(Path.Combine(Runtime, $"llama.cpp-{tag}-cpu")).FullName;
         if (bytes is int count) File.WriteAllBytes(Path.Combine(candidate, Executable), new byte[count]);
+        CorporateCpuPackageFixture.WriteAppLocalDependencies(candidate);
         return candidate;
     }
 

@@ -239,6 +239,7 @@ public sealed class CorporateGpuBackendTests : IDisposable
         Directory.CreateDirectory(cpuDir);
         File.WriteAllBytes(Path.Combine(cpuDir, LocalAiPaths.LlamaServerExecutable),
             new byte[BundledCpuRuntimeSelection.MinimumCorporateExecutableBytes]);
+        CorporateCpuPackageFixture.WriteAppLocalDependencies(cpuDir);
         if (vulkanPresent)
         {
             Directory.CreateDirectory(LocalAiPaths.RuntimeVulkanPath);

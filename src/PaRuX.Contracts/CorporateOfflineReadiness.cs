@@ -157,11 +157,13 @@ public sealed record CorporateOfflineReadiness(
     }
 
     public static CorporateOfflineReadiness Inspect(string? dataRoot) =>
-        Inspect(dataRoot, File.GetAttributes, path => new FileInfo(path).Length);
+        Inspect(dataRoot, File.GetAttributes, path => new FileInfo(path).Length,
+            observeCpu: runtime => BundledCpuRuntimeSelection.ObserveCorporate(runtime, "llama-server.exe"));
 
     internal static CorporateOfflineReadiness Inspect(string? dataRoot,
         Func<string, FileAttributes> readAttributes, Func<string, long> readLength,
-        Func<string, DriveType>? readDriveType = null)
+        Func<string, DriveType>? readDriveType = null,
+        Func<string, CorporateCpuBundleObservation>? observeCpu = null)
     {
         static CorporateOfflineReadiness UnconfirmedRoot() =>
             new(false, false, false, false, null)
@@ -192,8 +194,10 @@ public sealed record CorporateOfflineReadiness(
         StarterCandidate chat = ObserveChatModelCandidate(Path.Combine(dataRoot, "models"), readAttributes, readDriveType: readDriveType);
         string? selected = Path.GetFileName(chat.Candidate);
 
-        var cpu = BundledCpuRuntimeSelection.ObserveCorporate(
-            Path.Combine(dataRoot, "LocalAI", "runtime"), "llama-server.exe");
+        string runtimeDirectory = Path.Combine(dataRoot, "LocalAI", "runtime");
+        var cpu = observeCpu is null
+            ? BundledCpuRuntimeSelection.ObserveCorporate(runtimeDirectory, "llama-server.exe", readAttributes)
+            : observeCpu(runtimeDirectory);
         string retrievalRoot = Path.Combine(dataRoot, "ai-runtimes");
         var embeddings = ObserveRetrievalBundle(Path.Combine(retrievalRoot, "embeddings"), readAttributes, readLength,
             ("model.onnx", MinimumMiniLmModelBytes), ("vocab.txt", 1_000), ("config.json", 1), ("tokenizer_config.json", 1));

@@ -50,6 +50,8 @@ public sealed class CorporateOfflineAssetAttributesTests : IDisposable
         Directory.CreateDirectory(older);
         Directory.CreateDirectory(newer);
         File.WriteAllBytes(olderExe, new byte[4096]);
+        CorporateCpuPackageFixture.WriteAppLocalDependencies(older);
+        CorporateCpuPackageFixture.WriteAppLocalDependencies(newer);
         if (location != "missing-executable") File.WriteAllBytes(newerExe, new byte[4096]);
 
         var visited = new List<string>();

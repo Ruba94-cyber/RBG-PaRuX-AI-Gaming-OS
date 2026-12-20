@@ -1,3 +1,9 @@
+## 2026-12-20 — Check the fixed Corporate CPU dependencies before launch
+
+Production-linked Corporate observations: 64 passed versus 53 inherited. Four extracted, inert launch-boundary checks passed for the exact existing pre-stop and prelaunch calls. Windows reads only metadata from the held package set; this does not authenticate DLL contents or prove loading. Real clean Windows handles, app-local loading, package installation and upgrade: NOT RUN.
+
+Integration range base `bbbcc7c`.
+
 ## 2026-12-20 — Show the exact settled scheduled research receipt on reopening
 
 Production-linked journal, store, presenter and view wiring: 91 passed. The unchanged base passed 78 inherited checks and failed the new exact wiring check; the other 12 new tests require the new helper. The synthetic stopped-run journal reopen recovered that exact interruption without displaying another run's material as its output or dispatching a job. Real Windows UI, research, Gaming, and paired phone: NOT RUN.

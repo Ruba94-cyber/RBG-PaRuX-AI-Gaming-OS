@@ -207,6 +207,7 @@ public sealed class CorporateChatRecoveryTests : IDisposable
         string runtime = Path.Combine(_root, "runtime");
         string cpu = Path.Combine(Directory.CreateDirectory(Path.Combine(runtime, "llama.cpp-b12345-cpu")).FullName, "llama-server.exe");
         File.WriteAllBytes(cpu, new byte[8192]);
+        CorporateCpuPackageFixture.WriteAppLocalDependencies(Path.GetDirectoryName(cpu)!);
         string roles = Path.Combine(_root, "model-role-overrides.json");
         File.WriteAllText(roles, JsonSerializer.Serialize(new Dictionary<string, string>
         {

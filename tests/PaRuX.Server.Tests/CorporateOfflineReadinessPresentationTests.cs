@@ -82,6 +82,8 @@ public sealed class CorporateOfflineReadinessPresentationTests
             const string executable = "llama-server.exe";
             string selectedFile = Path.Combine(newest, executable);
             File.WriteAllBytes(Path.Combine(older, executable), new byte[4096]);
+            CorporateCpuPackageFixture.WriteAppLocalDependencies(older);
+            CorporateCpuPackageFixture.WriteAppLocalDependencies(newest);
             File.WriteAllBytes(Path.Combine(nonCpu, executable), new byte[8192]);
 
             Assert.True(CorporateOfflineReadiness.Inspect(temp.FullName).CpuRuntimePresent);
